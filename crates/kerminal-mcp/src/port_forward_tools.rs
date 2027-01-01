@@ -1,4 +1,4 @@
-//! 四类 SSH 端口转发工具的受控参数映射。
+//! Controlled argument mapping for the four SSH port-forwarding tool categories.
 //!
 //! @author kongweiguang
 
@@ -47,7 +47,8 @@ struct CloseArgs {
     forward_id: String,
 }
 
-/// 对外仅接受冻结契约中的三个工具 ID，关闭与列表不持有任何额外转发状态。
+/// Externally accept only the three tool IDs in the frozen contract; close and list hold no
+/// extra forwarding state.
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -68,7 +69,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 保留有效代理协议与 scope 元数据，并按既有端点优先级解析绑定地址与转发方向。
+/// Preserve the effective proxy protocol and scope metadata, and resolve the bind address and
+/// forwarding direction by the existing endpoint priority.
 async fn create(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -156,7 +158,8 @@ async fn create(
     }
 }
 
-/// 本机或远端监听优先使用对应 bindHost，再用通用 bindHost，scope 不隐式改写地址。
+/// Local or remote listening prefers the corresponding bindHost, then the generic bindHost;
+/// scope does not implicitly rewrite the address.
 fn select_bind_host(args: &CreateArgs, is_remote: bool) -> Result<String, AppError> {
     let preferred = if is_remote {
         args.remote_bind_host.as_deref()
@@ -192,19 +195,21 @@ const FORWARD_KINDS: &[(&str, ForwardKind)] = &[
     ("remoteDynamic", ForwardKind::RemoteDynamic),
 ];
 
-/// 把旧协议 remote+socks5 且无固定目标规范化为远端动态转发。
+/// Normalize the legacy remote+socks5 protocol with no fixed target into a remote dynamic forward.
 fn parse_proxy_apply_scope(value: Option<&str>) -> Result<ProxyApplyScope, AppError> {
     lookup_wire_enum(PROXY_APPLY_SCOPES, value.unwrap_or("none"))
         .ok_or_else(|| AppError::invalid("proxyApplyScope 无效"))
 }
 
-/// 解析冻结 MCP schema 中的远端监听 scope；它作为请求元数据回显，不替代实际 bind。
+/// Parse the remote listen scope from the frozen MCP schema; it is echoed as request metadata
+/// and does not replace the actual bind.
 fn parse_remote_access_scope(value: &str) -> Result<RemoteAccessScope, AppError> {
     lookup_wire_enum(REMOTE_ACCESS_SCOPES, value)
         .ok_or_else(|| AppError::invalid("remoteAccessScope 无效"))
 }
 
-/// 未显式给出范围时按绑定地址分类；动态地址解析与接口探测不由此用例臆造。
+/// When no scope is given explicitly, classify by bind address; dynamic address resolution and
+/// interface probing are not fabricated by this use case.
 fn infer_remote_access_scope(host: &str) -> RemoteAccessScope {
     let host = host.trim();
     if host.eq_ignore_ascii_case("localhost")
@@ -226,12 +231,14 @@ fn infer_remote_access_scope(host: &str) -> RemoteAccessScope {
     RemoteAccessScope::Custom
 }
 
-/// 将小写 wire 值映射为固定的四种转发方向，未知值不会降级为本地转发。
+/// Map the lowercase wire value to the fixed four forwarding directions; an unknown value is
+/// never downgraded to a local forward.
 fn parse_kind(value: &str) -> Result<ForwardKind, AppError> {
     lookup_wire_enum(FORWARD_KINDS, value).ok_or_else(|| AppError::invalid("端口转发 kind 无效"))
 }
 
-/// 把已记录实例转成稳定 JSON，保留实际分配端点和运行故障码。
+/// Convert the recorded instance into stable JSON, preserving the actual assigned endpoint and
+/// runtime failure code.
 fn snapshot_value(snapshot: PortForwardSnapshot) -> Result<Value, AppError> {
     let forward = snapshot.forward;
     Ok(json!({
@@ -249,7 +256,7 @@ fn snapshot_value(snapshot: PortForwardSnapshot) -> Result<Value, AppError> {
     }))
 }
 
-/// 列表以一份快照作为 data，并同时把实例投影为 MCP entity。
+/// The list uses one snapshot as data while also projecting each instance as an MCP entity.
 async fn list(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
     let result = async {
         let _: EmptyArgs = parse_args(arguments)?;
@@ -270,7 +277,8 @@ async fn list(services: &McpServices, arguments: Map<String, Value>) -> CallTool
     }
 }
 
-/// 停止指定转发；stop 的幂等语义由 application 生命周期管理。
+/// Stop the specified forward; the idempotent semantics of stop are managed by the application
+/// lifecycle.
 async fn close(
     services: &McpServices,
     arguments: Map<String, Value>,

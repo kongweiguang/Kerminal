@@ -1,4 +1,5 @@
-//! 将作者源码与静态资源转换为可由宿主独立加载的已验证目录，全程不依赖外部 JS 工具链。
+//! Convert author source and static resources into a validated directory independently loadable by
+//! the host, with no external JS toolchain dependency throughout.
 //! @author kongweiguang
 
 use std::{
@@ -17,7 +18,8 @@ use crate::{Result, platform_name, windows_crt};
 
 const OWNER_MARKER: &[u8] = b"kerminal-plugin build v1\n";
 
-/// 暂存完整资源与可选 Rust Sidecar，并通过宿主同一校验后才替换旧构建，失败时保留上一次有效结果。
+/// Stage complete resources and the optional Rust Sidecar, and replace the old build only after
+/// passing the same host validation; on failure keep the last valid result.
 pub fn build(
     project: &Path,
     selected: Option<Platform>,
@@ -85,7 +87,8 @@ pub fn build(
                     .env("KERMINAL_PLUGIN_ID", &manifest.id)
                     .env("KERMINAL_PLUGIN_VERSION", &manifest.version)
                     .args(["build", "--release", "--target", target]);
-                // Windows 插件二进制必须静态链接 MSVC CRT，避免全新系统缺少 VCRUNTIME140.dll 无法拉起。
+                // Windows plugin binaries must statically link the MSVC CRT, avoiding a fresh system
+                // lacking VCRUNTIME140.dll being unable to launch.
                 windows_crt::apply_windows_crt_static_flags(&mut command, platform);
                 let status = command.status()?;
                 if !status.success() {
@@ -148,7 +151,8 @@ pub fn build(
     Ok(output)
 }
 
-/// 标记必须是本工具写入的普通文件，不能跟随链接或把任意同名文件当作覆盖授权。
+/// The marker must be a regular file written by this tool; do not follow links or treat any
+/// same-named file as overwrite authorization.
 fn verify_owner(owner: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(owner)?;
     if !metadata.is_file() || is_link(&metadata) || fs::read(owner)? != OWNER_MARKER {
@@ -157,7 +161,8 @@ fn verify_owner(owner: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 在替换结果前提交标记，首次构建即使标记创建失败也不会留下无法识别的新结果。
+/// Commit the marker before replacing the result, so even if marker creation fails on the first
+/// build no unrecognizable new result is left behind.
 fn ensure_owner(owner: &Path) -> Result<()> {
     match fs::OpenOptions::new()
         .write(true)
@@ -177,7 +182,8 @@ fn ensure_owner(owner: &Path) -> Result<()> {
     }
 }
 
-/// 递归复制仅限普通文件的资源树，避免把项目外的符号链接打入插件。
+/// Recursively copy a resource tree of regular files only, avoiding pulling symlinks outside the
+/// project into the plugin.
 fn copy_resources(source: &Path, destination: &Path) -> Result<()> {
     if !ordinary_directory(source)? {
         return Err("resources 必须是普通目录".into());
@@ -209,7 +215,8 @@ fn copy_resources(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Windows 的目录连接点也会重定向资源，必须连同普通符号链接拒绝。
+/// Windows directory junctions also redirect resources and must be rejected along with ordinary
+/// symlinks.
 fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -222,13 +229,15 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 判断目录本身而非跟随链接，避免覆盖工具目录之外的用户资料。
+/// Check the directory itself rather than following links, avoiding overwriting user data outside
+/// the tool directory.
 fn ordinary_directory(path: &Path) -> Result<bool> {
     let metadata = fs::symlink_metadata(path)?;
     Ok(metadata.is_dir() && !is_link(&metadata))
 }
 
-/// 定位 Rust 产物路径：Oneshot 优先查找 `kerminal-plugin-oneshot`，并兼容沿用 `kerminal-plugin-sidecar` 二进制名。
+/// Locate the Rust artifact path: Oneshot prefers `kerminal-plugin-oneshot`, with compatibility
+/// for the `kerminal-plugin-sidecar` binary name.
 ///
 /// @author kongweiguang
 fn resolve_runtime_artifact(release_dir: &Path, platform: Platform, is_oneshot: bool) -> PathBuf {
@@ -247,7 +256,8 @@ fn resolve_runtime_artifact(release_dir: &Path, platform: Platform, is_oneshot: 
     sidecar_path
 }
 
-/// 发布矩阵的四个目标使用明确映射，其他平台不能错误复用相邻架构。
+/// The four targets of the release matrix use an explicit mapping; other platforms cannot
+/// mistakenly reuse an adjacent architecture.
 fn rust_target(platform: Platform) -> Result<&'static str> {
     match platform {
         Platform::WindowsX86_64 => Ok("x86_64-pc-windows-msvc"),

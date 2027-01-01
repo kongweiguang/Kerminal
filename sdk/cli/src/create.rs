@@ -1,4 +1,5 @@
-//! 模板生成不覆盖现有仓库，输出在完全准备后一次性发布。
+//! Template generation does not overwrite an existing repository; output is published in one shot
+//! after full preparation.
 //! @author kongweiguang
 
 use std::{fs, path::Path};
@@ -9,7 +10,7 @@ use crate::Result;
 
 const RELEASE: &str = include_str!("../../templates/release.yml");
 
-/// 新建插件选择的运行态后端形态。
+/// Runtime backend shape selected when creating a new plugin.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,7 +20,8 @@ pub enum CreateBackend {
     Oneshot,
 }
 
-/// 保持既有三态之前的旧签名兼容，委托给支持 Oneshot 的统一入口。
+/// Keep the legacy signature compatibility before the three-state form, delegating to the unified
+/// entry that supports Oneshot.
 ///
 /// @author kongweiguang
 pub fn create(
@@ -42,7 +44,8 @@ pub fn create(
     )
 }
 
-/// 先由协议验证身份，再在同一父目录暂存；默认生成纯原生视图与 Rust Sidecar，可选 Oneshot 或无后端。
+/// Validate identity via the protocol first, then stage in the same parent directory; by default
+/// generate pure native views and a Rust Sidecar, with optional Oneshot or no backend.
 ///
 /// @author kongweiguang
 pub fn create_with_backend(
@@ -153,14 +156,16 @@ pub fn create_with_backend(
         ".gitignore",
         "# @author kongweiguang\n.kerminal/\n.kerminal-sdk/\ntarget/\n",
     )?;
-    // 目录竞争不能依赖预先 exists 检查；无覆盖重命名不支持时安全失败。
+    // Directory races cannot rely on a pre-exists check; safely fail when no-clobber rename is
+    // unsupported.
     tempfile::TempPath::try_from_path(staged)?
         .persist_noclobber(output)
         .map_err(|error| error.error)?;
     Ok(())
 }
 
-/// 路径只来自静态模板，父目录在私有暂存中创建而不会改写用户文件。
+/// Paths come only from static templates; parent directories are created in private staging and
+/// never rewrite user files.
 fn write_file(root: &Path, path: &str, content: &str) -> Result<()> {
     let target = root.join(path);
     fs::create_dir_all(target.parent().ok_or("模板路径缺少父目录")?)?;

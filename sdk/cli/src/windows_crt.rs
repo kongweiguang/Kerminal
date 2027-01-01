@@ -1,4 +1,5 @@
-//! Windows 插件二进制静态 CRT 注入与 PE 导入表守卫，避免全新系统缺少 `VCRUNTIME140.dll`。
+//! Windows plugin binary static CRT injection and PE import table guard, avoiding a fresh system
+//! lacking `VCRUNTIME140.dll`.
 //! @author kongweiguang
 
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
@@ -10,17 +11,19 @@ use crate::Result;
 const CRT_STATIC_FLAG: &str = "target-feature=+crt-static";
 const CRT_STATIC_ARGS: &str = "-C target-feature=+crt-static";
 
-/// 判断给定平台是否为需要校验静态 MSVC CRT 的 Windows 目标。
+/// Determine whether the given platform is a Windows target requiring static MSVC CRT validation.
 ///
 /// @author kongweiguang
 pub fn is_windows_platform(platform: Platform) -> bool {
     matches!(platform, Platform::WindowsX86_64 | Platform::WindowsAarch64)
 }
 
-/// 为 Windows MSVC 目标向 `cargo build` 注入 `-C target-feature=+crt-static`。
+/// Inject `-C target-feature=+crt-static` into `cargo build` for Windows MSVC targets.
 ///
-/// 按 Cargo 环境变量优先级（`CARGO_ENCODED_RUSTFLAGS` > `RUSTFLAGS` > `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`）
-/// 在保留已有编译参数的前提下补入静态 CRT 标志，防止外部环境设置了全局 `RUSTFLAGS` 时意外覆盖目标级配置。
+/// Per Cargo environment variable priority (`CARGO_ENCODED_RUSTFLAGS` > `RUSTFLAGS` >
+/// `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`), add the static CRT flag while preserving existing compile
+/// arguments, preventing a global `RUSTFLAGS` in the external environment from unexpectedly
+/// overriding target-level configuration.
 ///
 /// @author kongweiguang
 pub fn apply_windows_crt_static_flags(command: &mut Command, platform: Platform) {
@@ -30,7 +33,8 @@ pub fn apply_windows_crt_static_flags(command: &mut Command, platform: Platform)
     }
 }
 
-/// 纯函数解析需要写入子进程环境的 Rustflags 键值，便于单元测试覆盖全部 Cargo 优先级组合。
+/// Pure function resolving the Rustflags key-value to write into the child process environment,
+/// making it easy for unit tests to cover all Cargo priority combinations.
 ///
 /// @author kongweiguang
 pub fn resolve_windows_crt_rustflags(
@@ -78,10 +82,12 @@ pub fn resolve_windows_crt_rustflags(
     Some((target_key.to_owned(), CRT_STATIC_ARGS.to_owned()))
 }
 
-/// 校验插件目录内所有已落盘的 Windows 原生二进制均未动态链接 VC++ 运行库。
+/// Validate that all on-disk Windows native binaries in the plugin directory do not dynamically link
+/// the VC++ runtime.
 ///
-/// 指定 `platform` 时只校验对应平台入口；未指定平台时扫描 `runtime.main` 中所有在目录内存在的
-/// Windows 目标二进制，确保 `kerminal-plugin build/check/package` 均无法放行依赖 `VCRUNTIME140.dll` 的产物。
+/// With `platform` specified, validate only that platform entry; without a platform, scan all
+/// Windows target binaries present in the directory under `runtime.main`, ensuring the commands
+/// `kerminal-plugin build/check/package` cannot pass artifacts depending on `VCRUNTIME140.dll`.
 ///
 /// @author kongweiguang
 pub fn validate_package_windows_binaries(
@@ -110,7 +116,7 @@ pub fn validate_package_windows_binaries(
     Ok(())
 }
 
-/// 解析 Windows PE/PE32+ 导入表并拒绝任何动态 MSVC 运行库 DLL 依赖。
+/// Parse the Windows PE/PE32+ import table and reject any dynamic MSVC runtime DLL dependency.
 ///
 /// @author kongweiguang
 pub fn validate_windows_binary_crt_imports(executable: &Path) -> Result<()> {
@@ -141,7 +147,7 @@ pub fn validate_windows_binary_crt_imports(executable: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 识别全新 Windows 系统默认不自带的动态 Visual C++ / 调试 CRT DLL 前缀。
+/// Recognize dynamic Visual C++ / debug CRT DLL prefixes that fresh Windows systems lack by default.
 ///
 /// @author kongweiguang
 fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
@@ -154,7 +160,8 @@ fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
         || lower.starts_with("ucrtbased")
 }
 
-/// 最小化标准 PE/PE32+ Import Directory 解析器，不引入额外依赖，只提取导入 DLL 名称列表。
+/// Minimal standard PE/PE32+ Import Directory parser with no extra dependency, extracting only the
+/// imported DLL name list.
 ///
 /// @author kongweiguang
 pub fn parse_pe_imported_dlls(data: &[u8]) -> std::result::Result<Vec<String>, &'static str> {

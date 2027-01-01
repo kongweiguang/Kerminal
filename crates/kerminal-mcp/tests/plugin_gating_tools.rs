@@ -1,4 +1,5 @@
-//! 验证核心 MCP 目录暴露基线、全局与 Agent 会话作用域边界以及未知工具拒绝。
+//! Verify the core MCP catalog exposure baseline, the global and Agent session scope
+//! boundaries, and unknown tool rejection.
 //!
 //! @author kongweiguang
 
@@ -32,17 +33,18 @@ use rmcp::{
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
-/// 只记录 create/list 的内存会话服务；其余端口显式拒绝，避免测试伪装出未验证能力。
+/// An in-memory session service that only records create/list; the other ports explicitly reject,
+/// avoiding the test faking unverified capabilities.
 struct FakeSessionService;
 
 #[async_trait]
 impl SessionService for FakeSessionService {
-    /// 测试 fake 不创建真实 PTY。
+    /// The test fake does not create a real PTY.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 测试 fake 不创建真实 PTY。
+    /// The test fake does not create a real PTY.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -54,22 +56,22 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 目录基线测试不查询实时会话。
+    /// The catalog baseline test does not query live sessions.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         Ok(Vec::new())
     }
 
-    /// 测试 fake 没有真实 transport 元数据。
+    /// The test fake has no real transport metadata.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         Err(AppError::unsupported("test runtime metadata"))
     }
 
-    /// 测试 fake 不模拟输入字节流。
+    /// The test fake does not simulate the input byte stream.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         Err(AppError::unsupported("test terminal write"))
     }
 
-    /// 测试 fake 不模拟 GPUI 键盘编码。
+    /// The test fake does not simulate GPUI keyboard encoding.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -78,7 +80,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test terminal input event"))
     }
 
-    /// 测试 fake 不实现可见 UI 的命令行提交。
+    /// The test fake does not implement visible UI command-line submission.
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
@@ -86,12 +88,12 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test UI command line"))
     }
 
-    /// 测试 fake 不调整真实网格。
+    /// The test fake does not resize a real grid.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         Err(AppError::unsupported("test terminal resize"))
     }
 
-    /// 测试 fake 不维护主题 palette。
+    /// The test fake maintains no theme palette.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -100,7 +102,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test palette"))
     }
 
-    /// 测试 fake 不裁剪 scrollback。
+    /// The test fake does not clip scrollback.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -109,7 +111,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test scrollback limit"))
     }
 
-    /// 测试 fake 不生成 GPUI 渲染快照。
+    /// The test fake does not generate GPUI render snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -118,7 +120,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test render snapshot"))
     }
 
-    /// 测试 fake 不生成纯文本快照。
+    /// The test fake does not generate plain-text snapshots.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -127,12 +129,12 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test plaintext snapshot"))
     }
 
-    /// 测试 fake 不维护滚动视口。
+    /// The test fake maintains no scroll viewport.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         Err(AppError::unsupported("test scroll"))
     }
 
-    /// 测试 fake 不维护 UI 绑定滚动。
+    /// The test fake maintains no UI-bound scroll.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -141,7 +143,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test UI scroll"))
     }
 
-    /// 测试 fake 不维护网格选择。
+    /// The test fake maintains no grid selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -150,12 +152,12 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test selection"))
     }
 
-    /// 测试 fake 没有选中文本。
+    /// The test fake has no selected text.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 测试 fake 不实现 scrollback 搜索。
+    /// The test fake does not implement scrollback search.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -164,7 +166,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test search"))
     }
 
-    /// 测试 fake 没有可重连目标。
+    /// The test fake has no reconnectable target.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -176,12 +178,12 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test reconnect"))
     }
 
-    /// 测试 fake 不实现关闭。
+    /// The test fake does not implement close.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         Err(AppError::not_found("session not found"))
     }
 
-    /// 测试 fake 立即完成关闭，不维护独立 deadline。
+    /// The test fake completes close immediately and maintains no separate deadline.
     async fn close_until(
         &self,
         session_id: SessionId,
@@ -190,17 +192,17 @@ impl SessionService for FakeSessionService {
         self.close(session_id).await
     }
 
-    /// 测试 fake 没有需要清理的会话。
+    /// The test fake has no sessions to clean up.
     async fn close_all(&self) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试 fake 不广播 UI 更新。
+    /// The test fake does not broadcast UI updates.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         Err(AppError::unsupported("test subscribe"))
     }
 
-    /// 测试 fake 不执行交互 shell 命令。
+    /// The test fake does not execute interactive shell commands.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -213,7 +215,7 @@ impl SessionService for FakeSessionService {
     }
 }
 
-/// 构造仅包含核心默认能力的冻结插件注册表。
+/// Build a frozen plugin registry containing only the core default capabilities.
 ///
 /// @author kongweiguang
 fn default_plugin_registry() -> Arc<PluginRegistry> {
@@ -222,7 +224,7 @@ fn default_plugin_registry() -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("启用视图应可冻结"))
 }
 
-/// 启动真实 loopback server 并完成 RMCP 握手。
+/// Start a real loopback server and complete the RMCP handshake.
 async fn start_client(
     services: McpServices,
 ) -> (
@@ -247,7 +249,8 @@ async fn start_client(
     (client, server)
 }
 
-/// 关闭客户端并等待 server 回收，避免测试进程残留监听任务。
+/// Close the client and wait for the server to reclaim, avoiding leftover listener tasks in the
+/// test process.
 async fn stop(
     client: RunningService<RoleClient, InitializeRequestParams>,
     mut server: McpServerHandle,
@@ -259,7 +262,7 @@ async fn stop(
         .expect("MCP shutdown completes");
 }
 
-/// 返回当前 endpoint 真实暴露的工具名集合。
+/// Return the set of tool names actually exposed by the current endpoint.
 async fn tool_names(client: &RunningService<RoleClient, InitializeRequestParams>) -> Vec<String> {
     client
         .peer()
@@ -272,7 +275,8 @@ async fn tool_names(client: &RunningService<RoleClient, InitializeRequestParams>
         .collect()
 }
 
-/// 全启用时全局 endpoint 保持 22 个核心工具，会话 endpoint 增加 Agent 上下文工具。
+/// With everything enabled, the global endpoint keeps 22 core tools and the session endpoint adds
+/// the Agent context tool.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

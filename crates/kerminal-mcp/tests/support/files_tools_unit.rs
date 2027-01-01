@@ -13,7 +13,8 @@ use serde_json::json;
 
 use super::*;
 
-/// 验证 canonical endpoint 中不含凭据字段且按明示冲突策略进入队列请求。
+/// Verify canonical endpoints carry no credential fields and enter the queue request per the
+/// explicit conflict policy.
 #[test]
 fn canonical_transfer_request_preserves_policy_and_idle_budget() {
     let host_id = HostId::new();
@@ -51,7 +52,8 @@ fn canonical_transfer_request_preserves_policy_and_idle_budget() {
     assert!(transfer_request(snake_case_host_id).is_err());
 }
 
-/// 兼容旧 flat 上传参数，并保证路径方向不会在 MCP adapter 中翻转。
+/// Support legacy flat upload arguments and ensure path direction is not flipped in the MCP
+/// adapter.
 #[test]
 fn legacy_transfer_request_maps_upload_direction() {
     let host_id = HostId::new();
@@ -73,7 +75,8 @@ fn legacy_transfer_request_maps_upload_direction() {
     assert_eq!(request.conflict_policy, ConflictPolicy::Overwrite);
 }
 
-/// 锁定普通 SFTP 与容器队列的可跟踪目标和方向，防止已受理的容器传输退化为 unsupported。
+/// Lock the trackable targets and direction of ordinary SFTP and container queues, preventing an
+/// accepted container transfer from degrading to unsupported.
 ///
 /// @author kongweiguang
 #[test]
@@ -151,7 +154,7 @@ fn transfer_projection_preserves_canonical_endpoint_and_result_fields() {
     assert_eq!(upload["destination"], container["source"]);
 }
 
-/// 同一远端目录复制拒绝将目标嵌套进源路径或反向嵌套。
+/// Same-remote-directory copy rejects nesting the destination inside the source or vice versa.
 #[test]
 fn remote_directory_transfer_rejects_nested_paths() {
     let host_id = HostId::new();
@@ -168,7 +171,8 @@ fn remote_directory_transfer_rejects_nested_paths() {
     assert!(transfer_request(args).is_err());
 }
 
-/// 外部远端路径遵循历史反斜杠规范化，并拒绝危险的根目录变更目标。
+/// External remote paths follow legacy backslash normalization and reject dangerous
+/// root-mutation targets.
 #[test]
 fn remote_endpoint_normalizes_legacy_separators_and_rejects_root_mutation() {
     let host_id = HostId::new();
@@ -178,7 +182,8 @@ fn remote_endpoint_normalizes_legacy_separators_and_rejects_root_mutation() {
     assert!(remote_endpoint(host_id.as_str(), "/").is_err());
 }
 
-/// 内部 Skipped 终态保持明确 wire 值，不能伪装成 succeeded 或 failed。
+/// The internal Skipped terminal state keeps an explicit wire value and cannot masquerade as
+/// succeeded or failed.
 ///
 /// @author kongweiguang
 #[test]
@@ -221,7 +226,8 @@ fn skipped_transfer_projection_stays_distinct() {
     assert_eq!(projected["progress"]["bytesTransferred"], 0);
 }
 
-/// 无变更目录沿用旧版 completed wire 状态，并单独说明零目标回执与零提交字节。
+/// An unchanged directory keeps the legacy completed wire state and separately reports a
+/// zero-target receipt and zero committed bytes.
 ///
 /// @author kongweiguang
 #[test]
@@ -267,7 +273,8 @@ fn unchanged_directory_projection_preserves_completed_contract_and_reports_zero_
     assert_eq!(projected["commitSummary"]["committedBytes"], 0);
 }
 
-/// CommitUnknown 在外部恢复字段中不可重试，且只公开稳定失败类别。
+/// CommitUnknown is not retryable in external recovery fields and exposes only a stable failure
+/// category.
 ///
 /// @author kongweiguang
 #[test]
@@ -318,7 +325,7 @@ fn commit_unknown_projection_does_not_enable_retry() {
     assert_eq!(projected["commitSummary"]["committedBytes"], 17);
 }
 
-/// 只把 retry 操作中的未知提交结果映射为冻结的不可恢复错误族。
+/// Map only an unknown commit outcome in a retry operation to the frozen unrecoverable error family.
 #[test]
 fn unknown_commit_retry_keeps_legacy_unavailable_error_family() {
     let response = retry_failure(AppError::outcome_unknown("提交结果未确认"));

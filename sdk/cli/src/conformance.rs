@@ -1,4 +1,5 @@
-//! 一致性检查使用隔离进程与有界帧；专用压力探针必须显式启用。
+//! Conformance checks use isolated processes and bounded frames; the dedicated stress probe must
+//! be enabled explicitly.
 //! @author kongweiguang
 
 use std::{
@@ -19,7 +20,8 @@ use serde_json::{Value, json};
 
 use crate::Result;
 
-/// 隔离拉起受测插件二进制，固定最小环境变量与进程组/Job Object 约束。
+/// Launch the plugin binary under test in isolation, fixing a minimal environment and
+/// process-group/Job Object constraints.
 ///
 /// @author kongweiguang
 fn spawn_isolated_process(executable: &Path, id: &str, data_dir: &Path) -> Result<Process> {
@@ -46,7 +48,8 @@ fn spawn_isolated_process(executable: &Path, id: &str, data_dir: &Path) -> Resul
     Ok(Process(command.spawn()?))
 }
 
-/// 常规模式只验证所有 Sidecar 插件都应支持的握手、帧、心跳和关闭。
+/// Normal mode only verifies the handshake, frames, heartbeat, and shutdown every Sidecar plugin
+/// should support.
 pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<()> {
     let data = tempfile::tempdir()?;
     let mut process = spawn_isolated_process(executable, id, data.path())?;
@@ -111,7 +114,8 @@ pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<
     Ok(())
 }
 
-/// Oneshot 模式验证单次 JSON-RPC 请求/回复帧格式及响应后立即洁净退出，不发送常驻握手。
+/// Oneshot mode verifies the single JSON-RPC request/reply frame format and clean exit right after
+/// the response, without sending a persistent handshake.
 ///
 /// @author kongweiguang
 pub fn run_oneshot(executable: &Path, id: &str, timeout_ms: Option<u64>) -> Result<()> {
@@ -148,7 +152,8 @@ pub fn run_oneshot(executable: &Path, id: &str, timeout_ms: Option<u64>) -> Resu
     Ok(())
 }
 
-/// 只为测试插件启用阻塞方法；普通插件不因缺少测试方法被误判。
+/// Enable blocking methods only for test plugins; ordinary plugins are not misjudged for lacking
+/// test methods.
 fn probe_cancellation_and_backpressure(
     receiver: &Receiver<Result<Value>>,
     input: &mut FrameWriter,
@@ -184,7 +189,8 @@ fn probe_cancellation_and_backpressure(
     Ok(())
 }
 
-/// 帧读线程限制单行大小；主线程的绝对截止时间不被无响应进程阻塞。
+/// The frame reader thread bounds a single line's size; the main thread's absolute deadline is not
+/// blocked by an unresponsive process.
 fn read_frames(output: impl Read + Send + 'static) -> Receiver<Result<Value>> {
     let (sender, receiver) = mpsc::sync_channel(8);
     thread::spawn(move || {
@@ -214,7 +220,8 @@ fn read_frames(output: impl Read + Send + 'static) -> Receiver<Result<Value>> {
     receiver
 }
 
-/// 插件主动请求必须得到明确错误，避免测试宿主静默阻塞双向 RPC。
+/// Plugin-initiated requests must receive an explicit error, avoiding the test host silently
+/// blocking bidirectional RPC.
 fn receive(
     receiver: &Receiver<Result<Value>>,
     input: &mut FrameWriter,
@@ -249,7 +256,8 @@ fn receive(
     }
 }
 
-/// 成功回复必须对应原请求且结果为空对象，不能把错误或其他回执当成成功。
+/// A success reply must correspond to the original request with an empty object result; errors or
+/// other receipts must not be treated as success.
 fn expect_empty_result(
     receiver: &Receiver<Result<Value>>,
     input: &mut FrameWriter,
@@ -263,7 +271,8 @@ fn expect_empty_result(
     Ok(())
 }
 
-/// 每次写入完整 NDJSON 帧并立即刷新，确保取消和关闭不受缓冲影响。
+/// Write a complete NDJSON frame each time and flush immediately, ensuring cancellation and
+/// shutdown are not affected by buffering.
 fn send(output: &mut FrameWriter, message: Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(&message)?;
     if bytes.len() + 1 > MAX_RPC_BYTES {
@@ -283,7 +292,8 @@ struct FrameWriter {
 }
 
 impl FrameWriter {
-    /// 单独的写线程防止拒读 stdin 的子进程永久阻塞一致性检查；超时后由进程守卫回收。
+    /// A dedicated writer thread prevents a child process that refuses stdin from blocking the
+    /// conformance check forever; the process guard reclaims it after timeout.
     fn new(mut output: impl Write + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(1);
         thread::spawn(move || {
@@ -303,7 +313,8 @@ impl FrameWriter {
 struct Process(Box<dyn ChildWrapper>);
 
 impl Drop for Process {
-    /// 测试失败或超时时终止进程组/Job，避免留下 Sidecar 子进程。
+    /// Terminate the process group/Job on test failure or timeout, avoiding leftover Sidecar child
+    /// processes.
     fn drop(&mut self) {
         let _ = self.0.start_kill();
         if self.0.try_wait().ok().flatten().is_none() {

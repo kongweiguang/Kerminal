@@ -1,36 +1,43 @@
-//! 插件资产 URL 的纯语法契约：与安装器网络边界共用同一入口，市场登记侧可离线复用。
+//! Pure syntactic contract for plugin asset URLs: shares the same entry as the installer network
+//! boundary and can be reused offline by the marketplace registration side.
 //!
-//! 这里只判定"原文与解析结果一致、无歧义、无凭据泄露面"，不涉及 DNS、地址分类、
-//! 重定向策略或网络访问；这些仍由 `installer/network.rs` 的传输层负责。判定基于
-//! 工作区锁定的 `url` 2.5.8（含其 IDNA/ICU 适配），是宿主实际连接语义的唯一来源。
+//! This only judges "raw text matches parse result, unambiguous, no credential leak surface", and
+//! does not involve DNS, address classification, redirect policy, or network access; those remain
+//! the transport layer's job in `installer/network.rs`. The judgment is based on the workspace's
+//! locked `url` 2.5.8 (including its IDNA/ICU adaptation), the single source of the host's actual
+//! connection semantics.
 //!
 //! @author kongweiguang
 
 use url::Url;
 
-/// URL 语法拒绝原因；文案是源码常量，不拼接输入原文，避免 query 或凭据泄露。
+/// URL syntax rejection reason; messages are source constants that do not interpolate raw input,
+/// avoiding leaking query or credentials.
 ///
-/// 判别式枚举供安装器映射既有错误语义，也供 CLI 与市场测试区分失败类别，
-/// 不把所有失败混成一个通用错误。
+/// The discriminant enum lets the installer map existing error semantics and lets CLI and
+/// marketplace tests distinguish failure categories, rather than merging all failures into one
+/// generic error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AssetUrlRejection {
-    /// 原文结构歧义或解析失败：控制字符、反斜杠、首尾空格、多余斜杠 authority、
-    /// 缺少 authority 的绝对 http(s) 等。
+    /// Raw text structural ambiguity or parse failure: control characters, backslashes, leading or
+    /// trailing spaces, excess-slash authority, absolute http(s) lacking authority, etc.
     Malformed,
-    /// 协议不是 http/https。
+    /// The scheme is not http/https.
     UnsupportedScheme,
-    /// 缺少主机，或非默认端口缺失导致无法确定连接端口。
+    /// Missing host, or a non-default port missing so the connection port cannot be determined.
     MissingHost,
-    /// authority 中出现 userinfo（含解析后会被丢弃的空 userinfo，如 `http://@host/`）。
+    /// userinfo appears in the authority (including empty userinfo dropped after parsing, e.g.
+    /// `http://@host/`).
     UserInfo,
-    /// 存在 fragment。
+    /// A fragment is present.
     Fragment,
-    /// 端口为 0；解析器接受它，但没有任何可连接目标，登记和下载都应失败关闭。
+    /// Port is 0; the parser accepts it but there is no connectable target, so registration and
+    /// download should fail closed.
     ZeroPort,
 }
 
 impl AssetUrlRejection {
-    /// 固定中文文案；只说明拒绝规则，不回显 URL 任何部分。
+    /// Fixed Chinese message; describes only the rejection rule and echoes no part of the URL.
     pub fn describe(self) -> &'static str {
         match self {
             Self::Malformed => "格式无效",
@@ -44,30 +51,35 @@ impl AssetUrlRejection {
 }
 
 impl std::fmt::Display for AssetUrlRejection {
-    /// Display 同样只输出固定文案，调用方不能通过错误文本还原被拒的 URL。
+    /// Display likewise outputs only the fixed message; callers cannot reconstruct the rejected URL
+    /// from the error text.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.describe())
     }
 }
 
-/// 校验绝对资产 URL：原文结构与解析结果必须一致且无歧义，返回 WHATWG 解析产物。
+/// Validate an absolute asset URL: raw text structure and parse result must match unambiguously;
+/// returns the WHATWG parse product.
 ///
-/// 允许 HTTP(S)、公网/局域网/回环主机、IPv4/IPv6 字面量、非默认端口、合法
-/// Unicode IDN 原文与任意 path/query；拒绝 userinfo（含空 userinfo）、fragment、
-/// 控制字符、反斜杠、首尾空格、歧义 authority 和 0 端口。允许的地址类别、DNS、
-/// 重定向等传输层策略不在本契约范围内。
+/// Allows HTTP(S), public/LAN/loopback hosts, IPv4/IPv6 literals, non-default ports, valid Unicode
+/// IDN raw text, and any path/query; rejects userinfo (including empty userinfo), fragment, control
+/// characters, backslashes, leading/trailing spaces, ambiguous authority, and port 0. Allowed
+/// address categories, DNS, redirects, and other transport-layer policies are outside this
+/// contract.
 pub fn validate_asset_url(value: &str) -> Result<Url, AssetUrlRejection> {
     check_raw_reference(value)?;
     let url = Url::parse(value).map_err(|_| AssetUrlRejection::Malformed)?;
     validate_parsed_url(url)
 }
 
-/// 校验重定向 `Location` 原文并基于当前 URL 解析，拒绝与绝对地址同一套歧义。
+/// Validate a redirect `Location` raw text and resolve it against the current URL, rejecting the
+/// same ambiguities as absolute addresses.
 ///
-/// 相对路径、网络路径引用（`//host/path`）与同文档 query（`?x=y`）都会按
-/// WHATWG join 规则解析；join 前对 Location 原文执行与绝对 URL 相同的
-/// authority 检查，因为 `//@host/` 这类空 userinfo 会在 join 后被静默丢弃。
-/// 解析后的目标再经统一校验，保证每一跳与初始地址走同一入口。
+/// Relative paths, network-path references (`//host/path`), and same-document queries (`?x=y`) are
+/// resolved by WHATWG join rules; before join, the same authority check as absolute URLs is run on
+/// the Location raw text, because empty userinfo such as `//@host/` would be silently dropped
+/// after join. The parsed target then goes through unified validation, ensuring every hop uses the
+/// same entry as the initial address.
 pub fn validate_redirect_target(current: &Url, location: &str) -> Result<Url, AssetUrlRejection> {
     check_raw_reference(location)?;
     let next = current
@@ -76,16 +88,19 @@ pub fn validate_redirect_target(current: &Url, location: &str) -> Result<Url, As
     validate_parsed_url(next)
 }
 
-/// 在 WHATWG 解析前检查原文结构，弥补解析器会静默修复或丢弃的歧义。
+/// Check raw text structure before WHATWG parsing, covering ambiguities the parser would silently
+/// repair or drop.
 ///
-/// 锁定 url 2.5.8 会把 `https:///host` 可恢复解析成 `https://host`，并把
-/// `http://@host/`、`http://:@host/` 的空 userinfo 在序列化时丢掉，仅检查解析后的
-/// `username()`/`password()` 无法发现原文。这里只扫描 authority 片段，不限制
-/// path/query 中合法的 `@`，也不拒绝 Unicode 路径或可规范化的 IDN 主机。
+/// The locked url 2.5.8 can recover-parse `https:///host` into `https://host`, and drops empty
+/// userinfo of `http://@host/` and `http://:@host/` during serialization; checking only the parsed
+/// `username()`/`password()` cannot discover the raw text. Here only the authority fragment is
+/// scanned, not restricting a legitimate `@` in path/query, nor rejecting Unicode paths or
+/// normalizable IDN hosts.
 fn check_raw_reference(value: &str) -> Result<(), AssetUrlRejection> {
-    // 首尾空格会被解析器裁剪；控制字符在 path/query/fragment 中可能被忽略或
-    // 重新编码；反斜杠在特殊 scheme 中等同于斜杠。这些都让签名原文与连接目标
-    // 不一致，按失败关闭原则保守拒绝。中间空格会被一致地百分号编码，不拒绝。
+    // Leading/trailing spaces are trimmed by the parser; control characters in path/query/fragment
+    // may be ignored or re-encoded; backslashes equal slashes in special schemes. All of these make
+    // the signed raw text and the connection target diverge, so reject conservatively per
+    // fail-closed. Middle spaces are percent-encoded consistently and are not rejected.
     if value.trim_matches(' ').len() != value.len()
         || value.chars().any(char::is_control)
         || value.contains('\\')
@@ -98,10 +113,11 @@ fn check_raw_reference(value: &str) -> Result<(), AssetUrlRejection> {
     Ok(())
 }
 
-/// 只提取绝对 http(s) 或 `//` 网络路径引用的 authority 片段。
+/// Extract only the authority fragment of an absolute http(s) or `//` network-path reference.
 ///
-/// 其他 scheme 交由解析后的协议校验统一报 `UnsupportedScheme`；普通相对路径没有
-/// authority，返回 `None`，避免把 path/query 里的 `@` 或 `:` 误判成凭据。
+/// Other schemes are left to parsed-scheme validation to report `UnsupportedScheme` uniformly;
+/// an ordinary relative path has no authority and returns `None`, avoiding misjudging a `@` or `:`
+/// in path/query as credentials.
 fn raw_authority(value: &str) -> Result<Option<&str>, AssetUrlRejection> {
     let (scheme, rest) = match split_scheme(value) {
         Some((scheme, rest)) => (Some(scheme), rest),
@@ -113,8 +129,9 @@ fn raw_authority(value: &str) -> Result<Option<&str>, AssetUrlRejection> {
         return Ok(None);
     }
     let Some(after) = rest.strip_prefix("//") else {
-        // 绝对 http(s) 缺少 `//`（如 `https:/host`）意味着作者意图与实际 authority
-        // 不一致，拒绝；普通相对路径 `/path` 不含 authority，保持可用。
+        // An absolute http(s) missing `//` (e.g. `https:/host`) means the author's intent diverges
+        // from the actual authority, so reject; an ordinary relative path `/path` has no authority
+        // and stays usable.
         return if scheme.is_some() {
             Err(AssetUrlRejection::Malformed)
         } else {
@@ -122,7 +139,8 @@ fn raw_authority(value: &str) -> Result<Option<&str>, AssetUrlRejection> {
         };
     };
     if after.starts_with('/') {
-        // `https:////host`、相对 `///host` 会被解析器折叠成单 authority，拒绝歧义写法。
+        // `https:////host` and relative `///host` would be folded by the parser into a single
+        // authority; reject the ambiguous form.
         return Err(AssetUrlRejection::Malformed);
     }
     Ok(Some(
@@ -130,7 +148,8 @@ fn raw_authority(value: &str) -> Result<Option<&str>, AssetUrlRejection> {
     ))
 }
 
-/// 按 RFC 3986 语法识别 scheme 前缀，避免把 path/query 中的 `:` 误当成 scheme。
+/// Recognize the scheme prefix per RFC 3986 syntax, avoiding mistaking a `:` in path/query for a
+/// scheme.
 fn split_scheme(value: &str) -> Option<(&str, &str)> {
     let colon = value.find(':')?;
     let scheme = &value[..colon];
@@ -144,10 +163,12 @@ fn split_scheme(value: &str) -> Option<(&str, &str)> {
         .then_some((scheme, &value[colon + 1..]))
 }
 
-/// 已解析 URL 的统一校验：绝对地址与每一跳 Location 都必须经过同一入口。
+/// Unified validation of a parsed URL: the absolute address and every hop Location must go through
+/// the same entry.
 ///
-/// 0 端口在这里拒绝而不是依赖传输层，因为市场登记侧没有传输层可兜底，
-/// 两端共享同一失败关闭语义。
+/// Port 0 is rejected here rather than relying on the transport layer, because the marketplace
+/// registration side has no transport layer to fall back on; both ends share the same fail-closed
+/// semantics.
 fn validate_parsed_url(url: Url) -> Result<Url, AssetUrlRejection> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(AssetUrlRejection::UnsupportedScheme);

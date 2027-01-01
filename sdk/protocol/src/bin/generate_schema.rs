@@ -1,9 +1,10 @@
-//! 生成与当前 Rust 类型配套的静态 schema。
+//! Generate static schema matching the current Rust types.
 //! @author kongweiguang
 
 use std::{fs, path::Path};
 
-/// 生成器只写协议 crate 的 schema 目录，便于 SDK 检查漂移。
+/// The generator writes only to the protocol crate's schema directory, making it easy for the SDK
+/// to check drift.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema");
     fs::create_dir_all(&directory)?;

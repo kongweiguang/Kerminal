@@ -1,4 +1,5 @@
-//! 直接调用协议包的唯一目录校验入口，不维护另一套示例清单规则。
+//! Directly call the protocol package's single catalog validation entry, without maintaining a
+//! second set of example manifest rules.
 //! @author kongweiguang
 
 use std::env;
@@ -6,7 +7,8 @@ use std::path::Path;
 
 use kerminal_plugin_protocol::{ManifestPolicy, Platform, validate_package};
 
-/// 调用方显式指定可信来源与目标平台，避免本地测试绕过官方命名空间规则。
+/// The caller explicitly specifies the trusted source and target platform, avoiding local tests
+/// bypassing official namespace rules.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let root = args.next().ok_or("package directory required")?;

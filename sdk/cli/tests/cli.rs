@@ -1,4 +1,5 @@
-//! 从作者命令到协议校验的回归，使用临时项目避免触碰真实配置。
+//! Regression from author commands to protocol validation, using temp projects to avoid touching
+//! real configuration.
 //! @author kongweiguang
 
 use std::{
@@ -15,7 +16,8 @@ use kerminal_plugin_cli::{archive, conformance, windows_crt};
 use kerminal_plugin_protocol::{ManifestPolicy, Platform};
 use serde_json::json;
 
-/// 构造最小 PE32+ 文件并写入指定导入 DLL 列表，供跨平台测试 Windows 静态 CRT 门禁。
+/// Build a minimal PE32+ file with the specified imported DLL list, for cross-platform testing of
+/// the Windows static CRT gate.
 ///
 /// @author kongweiguang
 fn minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
@@ -62,7 +64,8 @@ fn minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
     image
 }
 
-/// 命令继承工具链但固定当前项目，确保不存在对用户配置根的隐式依赖。
+/// The command inherits the toolchain but fixes the current project, ensuring no implicit
+/// dependency on the user config root.
 fn cli(root: &Path, arguments: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_kerminal-plugin"))
         .current_dir(root)
@@ -74,7 +77,8 @@ fn cli(root: &Path, arguments: &[&str]) -> std::process::Output {
 struct TestProcess(Child);
 
 impl Drop for TestProcess {
-    /// 即使断言失败也清理测试启动的 CLI，由它的进程组释放模拟桌面。
+    /// Clean up the test-started CLI even if an assertion fails, letting its process group release
+    /// the simulated desktop.
     fn drop(&mut self) {
         if self.0.try_wait().ok().flatten().is_none() {
             let _ = self.0.kill();
@@ -84,7 +88,8 @@ impl Drop for TestProcess {
 }
 
 #[test]
-/// 无后端原生模板经静态视图复制、宿主校验和归档形成可重复的闭环，不依赖外部 JS 工具链。
+/// The no-backend native template forms a repeatable loop through static view copy, host validation,
+/// and archiving, with no external JS toolchain dependency.
 fn native_template_builds_checks_and_packages() {
     let directory = tempfile::tempdir().unwrap();
     let created = cli(directory.path(), &["create", "acme.notes", "--no-backend"]);
@@ -150,7 +155,8 @@ fn native_template_builds_checks_and_packages() {
 }
 
 #[test]
-/// 纯 Rust CLI 的许可输出只声明自身工具，不再携带内嵌打包器声明。
+/// The pure Rust CLI's license output declares only its own tool and no longer carries an embedded
+/// bundler notice.
 fn cli_licenses_prints_notice_without_esbuild() {
     let directory = tempfile::tempdir().unwrap();
     let output = cli(directory.path(), &["--licenses"]);
@@ -160,7 +166,8 @@ fn cli_licenses_prints_notice_without_esbuild() {
     assert!(!text.to_ascii_lowercase().contains("esbuild"));
 }
 
-/// 递归复制本地 SDK 目录并跳过构建产物，供隔离构建测试验证真实 `.kerminal-sdk/` 解析。
+/// Recursively copy the local SDK directory skipping build artifacts, for the isolated build test to
+/// verify real `.kerminal-sdk/` resolution.
 fn copy_directory_without_target(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for entry in fs::read_dir(source).unwrap() {
@@ -179,8 +186,9 @@ fn copy_directory_without_target(source: &Path, destination: &Path) {
     }
 }
 
-/// 在测试插件目录内准备含根 `Cargo.toml` 与 `sdk/{protocol,rust}` 的局部 `.kerminal-sdk/`，
-/// 验证模板 `Cargo.toml` 无需修改路径即可让 Cargo 向上以 `.kerminal-sdk/Cargo.toml` 作为 SDK 工作区根。
+/// Prepare a local `.kerminal-sdk/` inside the test plugin directory containing a root `Cargo.toml`
+/// and `sdk/{protocol,rust}`, verifying the template `Cargo.toml` lets Cargo use
+/// `.kerminal-sdk/Cargo.toml` as the SDK workspace root upward without path changes.
 fn stage_local_kerminal_sdk(project: &Path) {
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root_manifest = fs::read_to_string(workspace_root.join("Cargo.toml")).unwrap();
@@ -209,7 +217,9 @@ fn stage_local_kerminal_sdk(project: &Path) {
         &sdk_root.join("sdk/protocol"),
     );
     copy_directory_without_target(&workspace_root.join("sdk/rust"), &sdk_root.join("sdk/rust"));
-    // 复用主仓库 Cargo.lock 作为离线解析基线，防止上游传递依赖被 yank 后离线测试找不到缓存替代版本。
+    // Reuse the main repository's Cargo.lock as the offline resolution baseline, preventing an
+    // offline test from finding no cached replacement version after an upstream transitive
+    // dependency is yanked.
     fs::copy(
         workspace_root.join("Cargo.lock"),
         project.join("Cargo.lock"),
@@ -218,7 +228,8 @@ fn stage_local_kerminal_sdk(project: &Path) {
 }
 
 #[test]
-/// 默认模板生成 Rust Sidecar，验证模板确实使用 SDK、清单版本和独立 target。
+/// The default template generates a Rust Sidecar, verifying the template really uses the SDK,
+/// manifest version, and an independent target.
 fn sidecar_template_builds_with_manifest_identity() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -238,7 +249,8 @@ fn sidecar_template_builds_with_manifest_identity() {
     assert!(cargo.contains("exclude = [\".kerminal-sdk\"]"));
     let cargo_config = fs::read_to_string(project.join(".cargo/config.toml")).unwrap();
     assert!(cargo_config.contains("target-feature=+crt-static"));
-    // 测试不访问网络创建远程克隆，在项目内构造含 Cargo.toml 与 sdk/ 的真实 .kerminal-sdk 布局。
+    // The test does not access the network to create a remote clone; construct a real .kerminal-sdk
+    // layout containing Cargo.toml and sdk/ inside the project.
     stage_local_kerminal_sdk(&project);
     let manifest_path = project.join("kerminal-plugin.json");
     let mut manifest: serde_json::Value =
@@ -271,7 +283,8 @@ fn sidecar_template_builds_with_manifest_identity() {
 }
 
 #[test]
-/// 资源校验失败不得替换上一份有效视图，开发模式才可安全继续使用。
+/// A resource validation failure must not replace the previous valid view; only dev mode may safely
+/// continue using it.
 fn failed_build_keeps_previous_package() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -290,7 +303,8 @@ fn failed_build_keeps_previous_package() {
 }
 
 #[test]
-/// 标记遭替换后不得覆盖原目录，即使原产物和标记仍是普通文件。
+/// After the marker is replaced, the original directory must not be overwritten, even if the
+/// original artifact and marker are still regular files.
 fn build_refuses_foreign_owner_marker() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -310,7 +324,8 @@ fn build_refuses_foreign_owner_marker() {
 }
 
 #[test]
-/// 平台资产只携带当前 Sidecar，并且可直接交给同一个协议校验入口。
+/// A platform asset carries only the current Sidecar and can be passed directly to the same
+/// protocol validation entry.
 fn sidecar_package_contains_only_target_executable() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("input");
@@ -357,7 +372,8 @@ fn sidecar_package_contains_only_target_executable() {
 }
 
 #[test]
-/// 归档自身必须拒绝链接、穿越和祖先目录大小写别名，不能依靠解压后的清单补救。
+/// The archive itself must reject links, traversal, and ancestor directory case aliases, not rely on
+/// post-unpack manifest remediation.
 fn archive_rejects_links_traversal_and_case_aliases() {
     let directory = tempfile::tempdir().unwrap();
     for variant in ["link", "traversal", "case"] {
@@ -401,7 +417,8 @@ fn archive_rejects_links_traversal_and_case_aliases() {
 }
 
 #[test]
-/// 模板身份和目标目录由协议与无覆盖规则约束，旧模板和未知模板明确拒绝。
+/// Template identity and target directory are constrained by the protocol and no-clobber rules;
+/// legacy and unknown templates are explicitly rejected.
 fn create_rejects_invalid_ids_and_existing_targets() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -463,7 +480,8 @@ fn create_rejects_invalid_ids_and_existing_targets() {
 }
 
 #[test]
-/// 测试真实 Sidecar 进程，覆盖普通模式、专用压力探针和错误身份。
+/// Test the real Sidecar process, covering normal mode, the dedicated stress probe, and a wrong
+/// identity.
 fn conformance_verifies_protocol_and_fixture_probes() {
     let directory = tempfile::tempdir().unwrap();
     let executable = directory.path().join(if cfg!(windows) {
@@ -486,7 +504,8 @@ fn conformance_verifies_protocol_and_fixture_probes() {
 }
 
 #[test]
-/// 使用无窗口桌面桩验证真实监听、隔离配置根、重载文件和进程退出后的清理。
+/// Use a windowless desktop stub to verify real watching, the isolated config root, the reload
+/// file, and cleanup after process exit.
 fn dev_reloads_changed_source_in_an_isolated_root() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -572,7 +591,8 @@ fn dev_reloads_changed_source_in_an_isolated_root() {
 }
 
 #[test]
-/// Oneshot 模板生成单次执行清单与入口，验证构建、校验、平台打包与 conformance 往返。
+/// The Oneshot template generates a single-execution manifest and entry, verifying build, check,
+/// platform packaging, and the conformance round trip.
 fn oneshot_template_builds_checks_packages_and_passes_conformance() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -656,7 +676,8 @@ fn oneshot_template_builds_checks_packages_and_passes_conformance() {
 }
 
 #[test]
-/// Oneshot 平台资产同样只携带目标平台二进制，并保留可选 `timeout_ms` 契约校验。
+/// A Oneshot platform asset likewise carries only the target platform binary and preserves the
+/// optional `timeout_ms` contract validation.
 fn oneshot_package_contains_only_target_executable() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("input");
@@ -721,7 +742,8 @@ fn oneshot_package_contains_only_target_executable() {
 }
 
 #[test]
-/// Windows CRT 静态链接标志注入遵守 Cargo 环境变量优先级，不覆盖调用方既有编译参数。
+/// Windows CRT static-link flag injection respects Cargo environment variable priority and does not
+/// override the caller's existing compile arguments.
 ///
 /// @author kongweiguang
 fn windows_crt_rustflags_injection_respects_cargo_precedence() {
@@ -772,7 +794,8 @@ fn windows_crt_rustflags_injection_respects_cargo_precedence() {
 }
 
 #[test]
-/// `kerminal-plugin check/package` 必须拦截动态导入 `VCRUNTIME140.dll` 等 VC++ 运行库的 Windows 插件包。
+/// `kerminal-plugin check/package` must intercept Windows plugin packages that dynamically import
+/// VC++ runtime DLLs such as `VCRUNTIME140.dll`.
 ///
 /// @author kongweiguang
 fn package_and_check_reject_windows_dynamic_vc_crt_binary() {

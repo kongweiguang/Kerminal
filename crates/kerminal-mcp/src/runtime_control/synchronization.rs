@@ -1,4 +1,5 @@
-//! 保留 Agent endpoint 更新任务句柄，确保取消与重试不脱离资源 owner。
+//! Retain the Agent endpoint update task handle, ensuring cancellation and retry do not slip
+//! away from the resource owner.
 //!
 //! @author kongweiguang
 
@@ -14,12 +15,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::McpRuntimeController;
 
-/// 共享可重入等待的后台任务槽，超时后仍由同一 owner 持有以供再次等待。
+/// Shared background task slot with re-entrant waiting; after a timeout it is still held by the
+/// same owner for another wait.
 ///
 /// @author kongweiguang
 pub(super) type PendingEndpointSyncTask = Arc<Mutex<Option<JoinHandle<AppResult<()>>>>>;
 
-/// Agent context 更新任务的期望目标和 JoinHandle；deadline 到达后保留以便再次等待。
+/// The desired target and JoinHandle of the Agent context update task; kept after the deadline
+/// elapses for another wait.
 ///
 /// @author kongweiguang
 pub(super) struct PendingEndpointSync {
@@ -29,14 +32,16 @@ pub(super) struct PendingEndpointSync {
     pub(super) task: Option<PendingEndpointSyncTask>,
 }
 
-/// 等待 Agent endpoint 更新的结果，超时只终止等待，不丢失底层任务。
+/// Result of waiting for the Agent endpoint update; a timeout only ends the wait and does not
+/// lose the underlying task.
 pub(super) enum SyncTaskOutcome {
     Completed(AppResult<()>),
     DeadlineElapsed,
 }
 
 impl McpRuntimeController {
-    /// 同步 Agent endpoint 时不持有 listener owner 锁跨越应用用例调用。
+    /// Sync the Agent endpoint without holding the listener owner lock across application use
+    /// case calls.
     ///
     /// @author kongweiguang
     pub(super) async fn progress_endpoint_sync(
@@ -169,7 +174,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 任务已结束时移除对应句柄，但保留期望 endpoint 以便后续 CAS 重试。
+    /// Remove the handle once the task has finished, but keep the desired endpoint for a later
+    /// CAS retry.
     async fn clear_completed_sync_task(
         &self,
         task_owner: &Arc<Mutex<Option<JoinHandle<AppResult<()>>>>>,
@@ -187,7 +193,7 @@ impl McpRuntimeController {
         }
     }
 
-    /// 复制 controller shutdown token，避免在异步工作期间持有标准锁。
+    /// Clone the controller shutdown token, avoiding holding the standard lock during async work.
     fn active_controller_cancellation(&self) -> Option<CancellationToken> {
         self.active_shutdown
             .lock()
@@ -196,7 +202,8 @@ impl McpRuntimeController {
     }
 }
 
-/// 以可变 JoinHandle 等待；超时后把句柄留在共享 owner 中供调用方重试。
+/// Wait on a mutable JoinHandle; after a timeout leave the handle in the shared owner so the
+/// caller can retry.
 async fn await_sync_task(
     task_owner: &Arc<Mutex<Option<JoinHandle<AppResult<()>>>>>,
     deadline: Option<Instant>,
@@ -220,14 +227,16 @@ async fn await_sync_task(
     outcome
 }
 
-/// 把 endpoint worker panic 转为安全 application error 并保留诊断 source。
+/// Convert an endpoint worker panic into a safe application error while keeping the diagnostic
+/// source.
 fn join_result(result: Result<AppResult<()>, tokio::task::JoinError>) -> AppResult<()> {
     result.map_err(|error| {
         AppError::infrastructure_with_source("Agent endpoint synchronization task failed", error)
     })?
 }
 
-/// 收到取消后通知 Agent 用例协作退出，并等待它保留或提交实际 workspace 状态。
+/// After cancellation, tell the Agent use case to exit cooperatively and wait for it to keep or
+/// commit the actual workspace state.
 async fn run_endpoint_sync(
     agent_service: Arc<dyn AgentService>,
     endpoint: Option<String>,

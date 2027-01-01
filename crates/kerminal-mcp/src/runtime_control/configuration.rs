@@ -1,4 +1,4 @@
-//! MCP 监听配置的串行应用、回滚和敏感客户端配置生成。
+//! Serial application, rollback, and sensitive client config generation for MCP listen configuration.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,8 @@ use tokio_util::sync::CancellationToken;
 use super::McpRuntimeController;
 
 impl McpRuntimeController {
-    /// 在唯一配置门内先验证新端口、替换 listener，再以读取时 revision 提交设置。
+    /// Within the single configuration gate, validate the new port and replace the listener
+    /// first, then commit settings against the revision read at load time.
     pub(super) async fn apply_configuration(
         &self,
         mut requested: McpSettings,
@@ -41,8 +42,9 @@ impl McpRuntimeController {
                 "设置已变更，请重新读取后再应用 MCP 配置",
             ));
         }
-        // 启用意图只由手动启停用例维护；监听草稿来自 UI 的 struct 字面量，
-        // 不能让它缺省构造出的 false 覆盖用户已确认的自动启动选择。
+        // Enable intent is maintained only by manual start/stop use cases; the listen draft comes
+        // from a UI struct literal, so its default-constructed false must not override the user's
+        // confirmed auto-start choice.
         requested.auto_start = loaded.settings.mcp.auto_start;
         if requested.port == 0 {
             return Err(AppError::invalid("MCP 端口需要在 1 到 65535 之间"));
@@ -62,8 +64,10 @@ impl McpRuntimeController {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            // Running 快照里的启用意图可能落后于磁盘（例如运行中改过文件），它不描述
-            // 当前 listener；统一成权威值，避免只改意图就触发一次无意义的监听重启。
+            // The enable intent in the Running snapshot may lag behind disk (e.g. a file was
+            // edited while running) and does not describe the current listener; unify it to the
+            // authoritative value so changing only the intent does not trigger a pointless
+            // listener restart.
             current.auto_start = requested.auto_start;
             current
         } else {
@@ -148,7 +152,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 先收尾新 listener，再按旧配置恢复；任何清理或重启失败都保留真实状态供重试。
+    /// Wind down the new listener first, then restore from the old configuration; any cleanup
+    /// or restart failure keeps the real state for retry.
     async fn restore_configuration(&self, previous: McpSettings) -> AppResult<()> {
         self.stop_inner(Instant::now() + Duration::from_secs(5))
             .await?;
@@ -158,11 +163,13 @@ impl McpRuntimeController {
             .map(|_| ())
     }
 
-    /// 手动启停的意图必须在触碰 listener 前确认；结果未知只按权威回读核对，
-    /// 不重放写入，避免把另一次并发保存误当成自己的已提交结果。
+    /// Manual start/stop intent must be confirmed before touching the listener; an unknown result
+    /// is only reconciled by an authoritative readback, never by replaying the write, so another
+    /// concurrent save is not mistaken for our own committed result.
     ///
-    /// 有 deadline 时只在真正写盘前检查一次是否还有预算；已经开始原子替换就完整
-    /// 等待结果，不能用 `timeout` 丢弃 future 而留下无法判断的磁盘提交。
+    /// When a deadline is given, check remaining budget only once right before the actual disk
+    /// write; once an atomic replace has begun, wait for the full result rather than dropping the
+    /// future via `timeout` and leaving an indeterminate disk commit.
     pub(super) async fn persist_auto_start(
         &self,
         auto_start: bool,
@@ -192,7 +199,8 @@ impl McpRuntimeController {
         {
             Ok(saved) => Ok(saved),
             Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
-                // 只确认提交的同一份设置，避免采用另一笔编辑改变的端口或监听范围。
+                // Only confirm the same submitted settings, avoiding adopting a port or listen
+                // scope changed by another edit.
                 match preferences.load_settings().await {
                     Ok(readback) if readback.settings == next => Ok(readback),
                     Ok(_) | Err(_) => Err(error),
@@ -202,7 +210,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 结果必须来自当前运行中的 listener，避免复制已经过期的本机网卡地址。
+    /// The result must come from the currently running listener, avoiding copying stale local
+    /// interface addresses.
     pub(super) async fn current_lan_addresses(&self) -> AppResult<Vec<Ipv4Addr>> {
         let owner = self.owner.lock().await;
         if self.snapshot().state != McpRuntimeState::Running {
@@ -215,7 +224,8 @@ impl McpRuntimeController {
         Ok(server.lan_addresses().to_vec())
     }
 
-    /// 仅显式复制时从 Vault 读取令牌；地址必须是 listener 启动时验证的本机网卡。
+    /// Only read the token from the vault on explicit copy; the address must be a local interface
+    /// verified when the listener started.
     pub(super) async fn create_lan_client_config(
         &self,
         address: Ipv4Addr,

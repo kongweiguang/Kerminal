@@ -1,4 +1,5 @@
-//! Oneshot 插件模板入口：按单次请求接收一条 JSON-RPC 请求并在回执后立即退出。
+//! Oneshot plugin template entry: receives one JSON-RPC request per call and exits immediately
+//! after the receipt.
 //! @author kongweiguang
 
 use std::io::{self, BufRead, Read, Write};
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 
-/// 读取单条有界 NDJSON 请求，分派处理后写出唯一回执帧并退出。
+/// Read a single bounded NDJSON request, dispatch it, write the sole receipt frame, and exit.
 fn main() {
     if let Err(error) = run() {
         eprintln!("__PLUGIN_ID__: {error}");
@@ -15,7 +16,8 @@ fn main() {
     }
 }
 
-/// Oneshot 运行态不走常驻 `initialize` 握手，每次调用在单次进程往返内完成并退出。
+/// The Oneshot runtime does not perform a persistent `initialize` handshake; each call completes
+/// within a single process round trip and exits.
 fn run() -> Result<(), String> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
@@ -57,7 +59,8 @@ fn run() -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// 分派单次请求；支持视图基础方法与 `contributes.mcp_tools` 声明的 `mcp.call`。
+/// Dispatch a single request; supports the basic view methods and the `mcp.call` declared by
+/// `contributes.mcp_tools`.
 fn dispatch(method: &str, params: &Value) -> Result<Value, (i32, String)> {
     match method {
         "$/ping" => Ok(json!({})),

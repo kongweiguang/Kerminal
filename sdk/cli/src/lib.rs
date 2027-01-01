@@ -1,4 +1,5 @@
-//! 插件作者工具只依赖公开协议，避免复制宿主的清单规则。
+//! Plugin author tooling depends only on the public protocol, avoiding duplicating host manifest
+//! rules.
 //! @author kongweiguang
 
 pub mod archive;
@@ -15,14 +16,16 @@ use kerminal_plugin_protocol::Platform;
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-/// 借用协议枚举的序列化规则，避免维护与清单不一致的平台拼写。
+/// Borrow the protocol enum's serialization rules, avoiding maintaining platform spellings that
+/// diverge from the manifest.
 pub fn parse_platform(value: &str) -> Result<Platform> {
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
 }
 
-/// 平台标记始终采用协议序列化名称，确保资产名与安装器一致。
+/// The platform token always uses the protocol serialization name, ensuring asset names match the
+/// installer.
 pub fn platform_name(platform: Platform) -> Result<String> {
     serde_json::to_value(platform)?
         .as_str()

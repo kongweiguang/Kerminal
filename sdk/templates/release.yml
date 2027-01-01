@@ -1,9 +1,9 @@
 # @author kongweiguang
-# 推送前将仓库变量 KERMINAL_SDK_REF 设为包含 CLI 的 40 位提交 SHA。
-# 可选变量：KERMINAL_SDK_REPOSITORY（默认 kongweiguang/Kerminal）、
-# KERMINAL_PLUGIN_OFFICIAL（官方保留 ID 使用 true）。私有 SDK 仓库可配置 Secret KERMINAL_SDK_TOKEN。
-# macOS 签名 Secret：APPLE_CERTIFICATE_BASE64、APPLE_CERTIFICATE_PASSWORD、APPLE_SIGNING_IDENTITY。
-# 公证另需 Secret：APPLE_ID、APPLE_TEAM_ID、APPLE_APP_SPECIFIC_PASSWORD。
+# Before pushing, set the repository variable KERMINAL_SDK_REF to the 40-character commit SHA that contains the CLI.
+# Optional variables: KERMINAL_SDK_REPOSITORY (default kongweiguang/Kerminal),
+# KERMINAL_PLUGIN_OFFICIAL (true for the official reserved ID). A private SDK repository can configure the Secret KERMINAL_SDK_TOKEN.
+# macOS signing Secrets: APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY.
+# Notarization also needs Secrets: APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD.
 name: Release Kerminal plugin
 
 on:
@@ -128,7 +128,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-Content -LiteralPath 'kerminal-plugin.json' -Raw | ConvertFrom-Json
           if ($manifest.runtime.kind -in @('sidecar', 'oneshot')) {
-            # 每个平台执行其真实二进制；常规一致性检查不声称验证 fixture 专用的取消和背压探针。
+            # Run each platform's real binary; the normal conformance check does not claim to verify
+            # the fixture-only cancellation and backpressure probes.
             $main = $manifest.runtime.main.($env:PLUGIN_PLATFORM)
             $executable = Join-Path (Join-Path $PWD '.kerminal/build') $main
             & kerminal-plugin conformance $executable
@@ -162,7 +163,7 @@ jobs:
           fi
           signing_dir="$(mktemp -d "${RUNNER_TEMP}/kerminal-sign.XXXXXXXX")"
           keychain="${signing_dir}/signing.keychain-db"
-          # 临时钥匙串及证书即使在签名或公证失败时也会清除。
+          # The temporary keychain and certificate are cleaned up even if signing or notarization fails.
           cleanup() {
             security delete-keychain "$keychain" >/dev/null 2>&1 || true
             rm -rf "$signing_dir"
@@ -181,7 +182,7 @@ jobs:
             echo '::warning::未配置完整的 Apple 公证 Secret；该 macOS Sidecar 已签名但未公证。'
             exit 0
           fi
-          # notarytool 接受包含已签名独立可执行文件的 ZIP；提交结束后再生成 kplugin。
+          # notarytool accepts a ZIP containing the signed standalone executable; generate kplugin after submission.
           ditto -c -k --keepParent "$binary" "${signing_dir}/sidecar.zip"
           xcrun notarytool submit "${signing_dir}/sidecar.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "${signing_dir}/notarization.json"
           python3 - "${signing_dir}/notarization.json" <<'PY'
@@ -290,7 +291,7 @@ jobs:
               gh release upload "$RELEASE_TAG" "$asset"
             fi
           done
-          # 发布前回读全部资产，避免部分上传被当成完整 Release。
+          # Read back all assets before publishing, avoiding partial uploads being treated as a complete Release.
           mkdir -p "${RUNNER_TEMP}/verified-plugin-assets"
           for asset in dist/*.kplugin; do
             name="$(basename "$asset")"

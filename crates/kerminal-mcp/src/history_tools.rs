@@ -1,4 +1,4 @@
-//! MCP 命令历史的只读查询适配。
+//! Read-only query adapter for MCP command history.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,8 @@ struct HistorySearchArgs {
     limit: Option<usize>,
 }
 
-/// 仅派发冻结的 `history_search`；MCP 不获得历史写入、配置或目录管理入口。
+/// Dispatch only the frozen `history_search`; MCP gets no history write, configuration, or
+/// catalog management entry.
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -56,7 +57,8 @@ pub(crate) async fn dispatch(
     history_search(services, arguments, cancellation).await
 }
 
-/// 查询前后都观察 host 传入的取消令牌，确保迟到结果不会继续返回给已取消调用。
+/// Observe the cancellation token passed by the host before and after the query, ensuring
+/// late results are not returned to an already-cancelled call.
 ///
 /// @author kongweiguang
 pub(crate) async fn history_search(
@@ -113,7 +115,8 @@ pub(crate) async fn history_search(
     )
 }
 
-/// 投影单条命令历史的结构化安全字段，超长命令按 Unicode 边界有界截断，方便调用方程序化处理。
+/// Project the structured safe fields of a single command history entry; overlong commands are
+/// bounded-truncated at a Unicode boundary for programmatic handling by callers.
 ///
 /// @author kongweiguang
 fn project_history_entry(entry: &CommandHistoryEntry) -> Value {
@@ -136,7 +139,7 @@ fn project_history_entry(entry: &CommandHistoryEntry) -> Value {
     })
 }
 
-/// 映射历史目标枚举为稳定小写 wire 值。
+/// Map the history target enum to a stable lowercase wire value.
 ///
 /// @author kongweiguang
 const fn history_target_wire(target: CommandHistoryTarget) -> &'static str {
@@ -149,7 +152,7 @@ const fn history_target_wire(target: CommandHistoryTarget) -> &'static str {
     }
 }
 
-/// 映射历史来源枚举为稳定小写 wire 值。
+/// Map the history source enum to a stable lowercase wire value.
 ///
 /// @author kongweiguang
 const fn history_source_wire(source: CommandHistorySource) -> &'static str {
@@ -162,7 +165,8 @@ const fn history_source_wire(source: CommandHistorySource) -> &'static str {
     }
 }
 
-/// 把 MCP 边界字符串解析为领域值类型，并拒绝历史工具契约未公开的过滤枚举。
+/// Parse MCP boundary strings into domain value types, rejecting filter enums not exposed by
+/// the history tool contract.
 ///
 /// @author kongweiguang
 fn build_history_request(args: HistorySearchArgs) -> Result<CommandHistoryListRequest, AppError> {
@@ -212,7 +216,8 @@ fn build_history_request(args: HistorySearchArgs) -> Result<CommandHistoryListRe
     })
 }
 
-/// 保持旧工具的无命中提示和最近五条摘要；结构化结果仍为空对象以兼容冻结外部响应。
+/// Keep the legacy tool's no-match hint and latest-five summary; the structured result remains
+/// an empty object for compatibility with the frozen external response.
 fn summarize_history(entries: &[CommandHistoryEntry]) -> String {
     if entries.is_empty() {
         return "没有匹配的命令历史。".to_owned();

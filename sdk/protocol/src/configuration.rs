@@ -1,4 +1,5 @@
-//! 设置和主机字段采用标准 JSON Schema，并禁止校验期间读取外部资源。
+//! Settings and host fields use standard JSON Schema and forbid reading external resources during
+//! validation.
 //! @author kongweiguang
 
 use serde_json::Value;
@@ -13,7 +14,8 @@ pub struct ConfigurationSchema {
 }
 
 impl ConfigurationSchema {
-    /// 安装、启动和离线配置扫描共同编译同一份 schema，不运行插件进程。
+    /// Install, startup, and offline configuration scanning compile the same schema without running
+    /// a plugin process.
     pub fn parse(bytes: &[u8]) -> Result<Self, ProtocolError> {
         if bytes.len() > MAX_CONFIGURATION_SCHEMA_BYTES {
             return Err(invalid("configuration.schema", "配置 schema 超过大小上限"));
@@ -30,7 +32,8 @@ impl ConfigurationSchema {
         Ok(Self { document })
     }
 
-    /// 数据由标准验证器判断，错误不回显可能包含凭据的字段内容。
+    /// Data is judged by the standard validator; errors do not echo field content that may contain
+    /// credentials.
     pub fn validate(&self, value: &Value) -> Result<(), ProtocolError> {
         let validator = jsonschema::validator_for(&self.document)
             .map_err(|_| invalid("configuration.schema", "JSON Schema 无法编译"))?;
@@ -40,7 +43,8 @@ impl ConfigurationSchema {
     }
 }
 
-/// 只跟随本文件内部的片段引用，启动扫描不能触发网络或文件访问。
+/// Follow only fragment references inside this file; startup scanning must not trigger network or
+/// file access.
 fn validate_schema_references(schema: &Value, depth: usize) -> Result<(), ProtocolError> {
     if depth > 64 {
         return Err(invalid("configuration.schema", "JSON Schema 嵌套过深"));

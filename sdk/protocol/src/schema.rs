@@ -1,4 +1,4 @@
-//! 由 Rust 契约派生 JSON Schema，供 SDK 与编辑器使用。
+//! Derive JSON Schema from the Rust contract for use by the SDK and editors.
 //! @author kongweiguang
 
 use serde_json::{Value, json};
@@ -46,14 +46,14 @@ struct RpcTypeCatalog {
     progress: ProgressParams,
 }
 
-/// 清单 schema 与运行时解析共享 Rust 类型和扩展字段规则。
+/// The manifest schema and runtime parsing share Rust types and extension field rules.
 pub fn manifest_json_schema() -> Value {
     let mut schema: Value = schemars::schema_for!(PluginManifest).into();
     constrain_manifest_schema(&mut schema);
     strict_extensions(schema)
 }
 
-/// 原生组件 schema 由同一套节点枚举产生。
+/// The native component schema is produced from the same node enum.
 pub fn native_view_json_schema() -> Value {
     let mut schema: Value = schemars::schema_for!(NativeView).into();
     merge_native_node_properties(&mut schema);
@@ -61,7 +61,7 @@ pub fn native_view_json_schema() -> Value {
     strict_extensions(schema)
 }
 
-/// RPC 信封与请求类型保持与 Rust 协议模型一致。
+/// RPC envelope and request types stay consistent with the Rust protocol model.
 pub fn rpc_json_schema() -> Value {
     let mut schema: Value = schemars::schema_for!(RpcMessage).into();
     let catalog: Value = schemars::schema_for!(RpcTypeCatalog).into();
@@ -99,7 +99,8 @@ pub fn rpc_json_schema() -> Value {
             .get_mut("RpcResponse")
             .and_then(Value::as_object_mut)
         {
-            // 自定义反序列化要求 id 显式存在，且 error 存在时必须是对象。
+            // Custom deserialization requires id to be explicitly present, and error must be an
+            // object when present.
             if let Some(properties) = response
                 .get_mut("properties")
                 .and_then(Value::as_object_mut)
@@ -165,19 +166,20 @@ pub fn rpc_json_schema() -> Value {
     schema
 }
 
-/// 运行时接受空选项，但空值不得绕开存在时的具体字段规则。
+/// The runtime accepts a null option, but null must not bypass specific field rules when present.
 fn nullable(schema: Value) -> Value {
     json!({"anyOf":[schema, {"type":"null"}]})
 }
 
-/// 局部身份只使用 ASCII，Schema 的字符数与运行时的字节数因此一致。
+/// Local IDs use only ASCII, so the schema character count matches the runtime byte count.
 fn local_id_schema(max: usize) -> Value {
     json!({"type":"string", "minLength":1, "maxLength":max,
            "pattern":r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
            "not":{"pattern":r"[^A-Za-z0-9._-]"}})
 }
 
-/// MCP 工具名禁止点号并限制为跨宿主安全的 ASCII 字符集，与 `is_valid_mcp_tool_name` 同源。
+/// MCP tool names forbid dots and are restricted to the cross-host-safe ASCII charset, shared with
+/// `is_valid_mcp_tool_name`.
 ///
 /// @author kongweiguang
 fn mcp_tool_name_schema(max: usize) -> Value {
@@ -186,7 +188,8 @@ fn mcp_tool_name_schema(max: usize) -> Value {
            "not":{"pattern":r"[^A-Za-z0-9_-]"}})
 }
 
-/// 绑定只允许对象键链；只读形式的长度上限不包括前缀 $。
+/// Bindings allow only object key chains; the read-only form's length limit does not include the
+/// leading $.
 fn binding_schema(read_only: bool) -> Value {
     let (pattern, invalid, max) = if read_only {
         (
@@ -204,14 +207,15 @@ fn binding_schema(read_only: bool) -> Value {
     json!({"type":"string", "maxLength":max, "pattern":pattern, "not":{"pattern":invalid}})
 }
 
-/// 文案允许 Unicode，但不能只有空白字符或包含控制字符。
+/// Text allows Unicode but cannot be only whitespace or contain control characters.
 fn text_schema(max: usize) -> Value {
     json!({"type":"string", "minLength":1, "maxLength":max,
            "pattern":r"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]",
            "not":{"pattern":r"[\u0000-\u001F\u007F-\u009F]"}})
 }
 
-/// 包相对路径的静态约束跨平台一致，实际资源存在性仍由包校验器检查。
+/// Static constraints for package-relative paths are cross-platform consistent; actual resource
+/// existence is still checked by the package validator.
 fn package_path_schema() -> Value {
     json!({"type":"string", "minLength":1, "allOf":[
         {"not":{"pattern":r"(^/|/$|//)"}},
@@ -221,11 +225,13 @@ fn package_path_schema() -> Value {
     ]})
 }
 
-/// 图标声明允许两种互斥来源：包内相对路径或宿主内置图标名。
+/// Icon declarations allow two mutually exclusive sources: a package-relative path or a
+/// host-built-in icon name.
 ///
-/// 运行时用同一分类器决定“是否需要包内文件”，静态 schema 也必须同步放宽，
-/// 否则插件作者按 schema 校验会拒绝合法的内置图标名。内置名只接受 ASCII
-/// 字母、数字和连字符，与 `classify_icon_reference` 保持同一字符集。
+/// The runtime uses the same classifier to decide "whether a package file is needed", and the
+/// static schema must relax in sync; otherwise plugin authors validating by schema would reject
+/// valid built-in icon names. Built-in names accept only ASCII letters, digits, and hyphens,
+/// sharing the same charset as `classify_icon_reference`.
 fn icon_schema() -> Value {
     json!({"anyOf": [
         package_path_schema(),
@@ -238,19 +244,22 @@ fn icon_schema() -> Value {
     ]})
 }
 
-/// RPC 请求与响应共用双向 ID 格式，发起方前缀仍由宿主按方向核验。
+/// RPC requests and responses share the bidirectional ID format; the initiator prefix is still
+/// verified by the host by direction.
 fn rpc_id_schema() -> Value {
     json!({"type":"string", "minLength":3, "maxLength":128,
            "pattern":r"^(?:h:|p:)", "not":{"pattern":r"[\u0000-\u001F\u007F-\u009F]"}})
 }
 
-/// 方法长度和控制字符约束不能只交给运行时，否则编辑器会接受非法信封。
+/// Method length and control-character constraints cannot be left only to the runtime, otherwise
+/// editors would accept invalid envelopes.
 fn rpc_method_schema() -> Value {
     json!({"type":"string", "minLength":1, "maxLength":128,
            "not":{"pattern":r"[\u0000-\u001F\u007F-\u009F]"}})
 }
 
-/// 只覆盖已有字段的形状，避免新增节点时悄悄生成未声明属性。
+/// Overwrite only the shape of existing fields, avoiding quietly generating undeclared properties
+/// when new nodes are added.
 fn set_property_schema(object: &mut Value, name: &str, schema: Value) {
     if let Some(property) = object
         .get_mut("properties")
@@ -260,16 +269,19 @@ fn set_property_schema(object: &mut Value, name: &str, schema: Value) {
     }
 }
 
-/// 局部静态约束放入清单 Schema；跨字段身份与来源信任仍由运行时检查。
+/// Put local static constraints into the manifest Schema; cross-field identity and source trust
+/// are still checked by the runtime.
 fn constrain_manifest_schema(schema: &mut Value) {
     set_property_schema(schema, "schema", json!({"type":"integer", "const":1}));
     set_property_schema(
         schema,
         "id",
-        // 双重 not 包在 allOf 里：语法拒绝之外，还要镜像 domain PluginId::parse 的保留名
-        // 规则——Windows 保留设备名只看第一个点前的段（`conin$` 等含 $ 的名字其实已被
-        // 语法拒绝，保留在此是为了与 domain 列表一一对应，避免未来放宽语法时漏掉），
-        // `state.json` 与 `state-recovery-*.json` 是宿主状态文件的固定命名。
+        // The double not is wrapped in allOf: beyond syntax rejection, it must mirror the domain
+        // PluginId::parse reserved-name rules—Windows reserved device names look only at the segment
+        // before the first dot (`conin$` etc. containing $ are actually already rejected by syntax,
+        // kept here to correspond one-to-one with the domain list and avoid missing them if syntax
+        // is relaxed later), and `state.json` and `state-recovery-*.json` are fixed names of host
+        // state files.
         json!({"type":"string", "allOf":[
         {"not":{"pattern":r"[^a-z0-9.-]"}},
         {"not":{"anyOf":[
@@ -305,7 +317,8 @@ fn constrain_manifest_schema(schema: &mut Value) {
         categories["items"] = local_id_schema(128);
     }
     if let Some(permissions) = schema.pointer_mut("/properties/permissions") {
-        // 权限已退化为展示描述，重复项不再被安装器拒绝，schema 也不应额外收紧。
+        // Permissions have degraded to a display description; duplicates are no longer rejected by
+        // the installer, and the schema should not tighten either.
         permissions["items"] = json!({"type":"string"});
     }
     if let Some(views) = schema.pointer_mut("/properties/views") {
@@ -323,8 +336,9 @@ fn constrain_manifest_schema(schema: &mut Value) {
         if let Some(contribution) = definitions.get_mut(name) {
             set_property_schema(contribution, "id", local_id_schema(63));
             set_property_schema(contribution, "title", text_schema(512));
-            // 只有工具图标允许声明内置名；其它贡献的图标仍限定包内资源，
-            // 因为它们的渲染路径尚未接入内置图标目录。
+            // Only tool icons may declare a built-in name; other contributions' icons remain limited
+            // to package resources, because their render paths are not yet wired to the built-in
+            // icon catalog.
             let icon = if name == "ToolContribution" {
                 icon_schema()
             } else {
@@ -408,7 +422,8 @@ fn constrain_manifest_schema(schema: &mut Value) {
     }
 }
 
-/// 单节点约束写入 Schema，集合来源按 null 与缺省等价的互斥分支表达；跨节点约束由宿主校验。
+/// Write single-node constraints into the Schema; collection sources are expressed as mutually
+/// exclusive branches where null equals omitted; cross-node constraints are checked by the host.
 fn constrain_native_view_schema(schema: &mut Value) {
     set_property_schema(schema, "schema", json!({"type":"integer","const":1}));
     let Some(definitions) = schema.get_mut("$defs").and_then(Value::as_object_mut) else {
@@ -539,8 +554,9 @@ fn constrain_native_view_schema(schema: &mut Value) {
                     set_property_schema(variant, "bind", nullable(binding_schema(false)));
                     set_property_schema(variant, "schema", package_path_schema());
                 }
-                // 矩阵只能是实例数据里的只读绑定，静态字面量不进入 Schema；
-                // 具体方阵内容由宿主渲染前校验，Schema 只约束绑定与标签形状。
+                // The matrix can only be a read-only binding in instance data; static literals do
+                // not enter the Schema. The concrete matrix content is validated by the host before
+                // rendering; the Schema only constrains binding and label shapes.
                 "qrcode" => {
                     set_property_schema(variant, "matrix", binding_schema(true));
                     set_property_schema(variant, "label", nullable(text_schema(512)));
@@ -578,7 +594,8 @@ fn constrain_native_view_schema(schema: &mut Value) {
     }
 }
 
-/// serde 展平的通用字段也属于各个节点分支，合并后才能正确限制额外字段。
+/// Flattened shared fields from serde also belong to each node branch; only after merging can
+/// extra fields be correctly restricted.
 fn merge_native_node_properties(schema: &mut Value) {
     let Some(node) = schema
         .pointer_mut("/$defs/NativeNode")
@@ -599,7 +616,8 @@ fn merge_native_node_properties(schema: &mut Value) {
     }
 }
 
-/// 结构对象的扁平扩展映射只允许 x- 键；普通数据字典不受该限制。
+/// The flat extension map of structural objects allows only x- keys; ordinary data dictionaries
+/// are not subject to this restriction.
 fn strict_extensions(mut schema: Value) -> Value {
     match &mut schema {
         Value::Object(object) => {

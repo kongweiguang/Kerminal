@@ -1,4 +1,5 @@
-//! Agent MCP 响应的显式 wire 投影，隔离领域枚举和内部字段命名。
+//! Explicit wire projection of Agent MCP responses, isolating domain enums and
+//! internal field naming.
 //!
 //! @author kongweiguang
 
@@ -18,7 +19,7 @@ use kerminal_domain::agents::{
 use serde::Serialize;
 use serde_json::Value;
 
-/// 将未确认的恢复操作映射为错误 data 中的可追踪原 session 标识。
+/// Map an unconfirmed resume operation to a traceable original session id in the error data.
 pub(crate) fn resume_recovery_data(recovery: &AgentResumeRecovery) -> Value {
     let status = match recovery.status {
         AgentResumeRecoveryStatus::Pending => "pending",
@@ -30,7 +31,8 @@ pub(crate) fn resume_recovery_data(recovery: &AgentResumeRecovery) -> Value {
     })
 }
 
-/// 将 Agent 上下文投影成旧版顶层结构，终端摘要由统一 session summary mapper 提供。
+/// Project the Agent context into the legacy top-level shape; terminal summaries come
+/// from the shared session summary mapper.
 pub(crate) fn target_context_value(
     context: &AgentTargetContext,
     terminals: Vec<Value>,
@@ -75,9 +77,11 @@ pub(crate) fn target_context_value(
     })
 }
 
-/// 显式生成旧版 AgentSessionRecord，避免外部格式依赖 serde 对领域对象的推导。
+/// Explicitly build the legacy AgentSessionRecord, so the external format does not depend
+/// on serde inference over domain objects.
 impl AgentSessionRecordWire {
-    /// 逐层转换记录，确保每个领域值都经过对应 wire 映射。
+    /// Convert the record layer by layer, ensuring each domain value passes through its
+    /// corresponding wire mapping.
     fn from_projection(projection: &AgentSessionRecordProjection) -> Result<Self, AppError> {
         Ok(Self {
             session: AgentSessionRecordSessionWire::from_projection(&projection.session)?,
@@ -104,14 +108,16 @@ impl AgentSessionRecordWire {
     }
 }
 
-/// 将已校验的 application DTO 编码为 JSON，序列化失败保留内部 source 便于诊断。
+/// Encode the validated application DTO as JSON; serialization failures keep the internal
+/// source for diagnostics.
 fn to_value<T: Serialize>(wire: T) -> Result<Value, AppError> {
     serde_json::to_value(wire).map_err(|error| {
         AppError::infrastructure_with_source("Agent MCP response serialization failed", error)
     })
 }
 
-/// 外层记录沿用 AgentSessionRecord 的 camelCase；内层 session 保留模型原生 snake_case。
+/// The outer record keeps AgentSessionRecord's camelCase; the inner session retains the
+/// model's native snake_case.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentSessionRecordWire {
@@ -123,7 +129,8 @@ struct AgentSessionRecordWire {
     diagnostics: Vec<AgentSessionDiagnosticWire>,
 }
 
-/// 旧 MCP 将 AgentSession 直接序列化，故这里的字段名按模型 serde 的 snake_case 固定。
+/// The legacy MCP serialized AgentSession directly, so field names here follow the model
+/// serde's snake_case.
 #[derive(Serialize)]
 struct AgentSessionRecordSessionWire {
     schema_version: u32,
@@ -143,7 +150,7 @@ struct AgentSessionRecordSessionWire {
 }
 
 impl AgentSessionRecordSessionWire {
-    /// 映射旧 session.toml 字段并有意不暴露启动环境值。
+    /// Map the legacy session.toml fields and deliberately avoid exposing launch environment values.
     fn from_projection(projection: &AgentSessionRecordSessionProjection) -> Result<Self, AppError> {
         Ok(Self {
             schema_version: projection.schema_version,
@@ -191,7 +198,7 @@ enum AgentSessionScopeWire {
 }
 
 impl AgentSessionScopeWire {
-    /// 领域 scope 只允许通过显式分支进入 MCP wire。
+    /// A domain scope may only enter the MCP wire through an explicit branch.
     fn from_domain(scope: &AgentSessionScope) -> Result<Self, AppError> {
         match scope {
             AgentSessionScope::Tab { .. } => scope
@@ -221,7 +228,8 @@ struct AgentSessionTargetWire {
 }
 
 impl AgentSessionTargetWire {
-    /// 将首选目标值对象映射到旧 snake_case session.target 字段与小写状态。
+    /// Map the preferred-target value object to the legacy snake_case session.target fields
+    /// and lowercase status.
     fn from_domain(target: &AgentTargetBinding) -> Self {
         Self {
             binding_id: target.binding_id.clone(),
@@ -253,7 +261,8 @@ struct AgentProviderSessionWire {
 }
 
 impl AgentProviderSessionWire {
-    /// 按旧 ProviderSession serde 的 snake_case 投影已验证字段，不暴露值对象自身 serde。
+    /// Project validated fields per the legacy ProviderSession serde's snake_case, without
+    /// exposing the value object's own serde.
     fn from_domain(provider: &AgentProviderSession) -> Self {
         Self {
             schema_version: provider.schema_version,
@@ -279,7 +288,8 @@ struct AgentTargetBindingContextWire {
 }
 
 impl AgentTargetBindingContextWire {
-    /// 保留固定 target-binding.json 的旧嵌套结构，状态值不经领域 serde。
+    /// Preserve the fixed target-binding.json legacy nested structure; status values bypass
+    /// domain serde.
     fn from_projection(projection: &AgentTargetBindingContextProjection) -> Result<Self, AppError> {
         Ok(Self {
             schema_version: projection.schema_version,
@@ -315,7 +325,8 @@ struct AgentTargetBindingContextBindingWire {
 }
 
 impl AgentTargetBindingContextBindingWire {
-    /// 应用层只接受已知状态后才创建该投影，避免透传损坏文档中的任意枚举值。
+    /// The projection is only created after the application layer accepts a known status,
+    /// preventing arbitrary enum values in corrupted documents from passing through.
     fn from_projection(projection: &AgentTargetBindingContextBindingProjection) -> Self {
         Self {
             binding_id: projection.binding_id.clone(),
@@ -340,7 +351,8 @@ struct AgentTerminalContextWire {
 }
 
 impl AgentTerminalContextWire {
-    /// 暴露 context 文档中已保存的 Agent CLI 状态，不从 target 终端推断。
+    /// Expose the Agent CLI status saved in the context document; do not infer it from the
+    /// target terminal.
     fn from_projection(
         projection: &kerminal_application::agents::AgentTerminalContextProjection,
     ) -> Self {
@@ -363,7 +375,7 @@ struct AgentMcpEndpointContextWire {
 }
 
 impl AgentMcpEndpointContextWire {
-    /// 映射 workspace endpoint 文档；缺失 endpoint 继续以 JSON null 表示。
+    /// Map the workspace endpoint document; a missing endpoint is still represented as JSON null.
     fn from_projection(projection: &AgentMcpEndpointContextProjection) -> Self {
         Self {
             schema_version: projection.schema_version,
@@ -387,7 +399,8 @@ struct AgentSessionPathsWire {
 }
 
 impl AgentSessionPathsWire {
-    /// 映射 session 路径和三份受管 context 文件，路径来自 workspace repository。
+    /// Map the session paths and the three managed context files; paths come from the
+    /// workspace repository.
     fn from_projection(projection: &AgentSessionPathsProjection) -> Self {
         Self {
             workspace_root: projection.workspace_root.clone(),
@@ -409,7 +422,8 @@ struct AgentSessionContextPathsWire {
 }
 
 impl AgentSessionContextPathsWire {
-    /// 保留旧 paths.context 文件字段，方便调用方按规则直接读取真实受管路径。
+    /// Preserve the legacy paths.context file fields so callers can read the real managed
+    /// paths directly as needed.
     fn from_projection(projection: &AgentSessionContextPathsProjection) -> Self {
         Self {
             target_binding_json: projection.target_binding_json.clone(),
@@ -431,7 +445,7 @@ struct AgentSessionDiagnosticWire {
 }
 
 impl AgentSessionDiagnosticWire {
-    /// 把稳定且已脱敏的 application 诊断映射为旧版诊断字段。
+    /// Map the stable, already-redacted application diagnostics to the legacy diagnostic fields.
     fn from_projection(projection: &AgentSessionRecordDiagnostic) -> Self {
         Self {
             path: projection.path.clone(),
@@ -462,7 +476,8 @@ struct AgentTargetBindingSnapshotWire {
 }
 
 impl AgentTargetBindingSnapshotWire {
-    /// 仅构造旧 snapshot 必需且来自真实绑定的数据，不合成缺失 id 或 pane。
+    /// Build only the data required by the legacy snapshot that comes from a real binding;
+    /// never synthesize a missing id or pane.
     fn from_resolution(resolution: &AgentTargetResolution) -> Result<Self, AppError> {
         let binding = &resolution.binding;
         let target_terminal_session_id = binding
@@ -509,7 +524,8 @@ enum AgentTargetBindingSnapshotStatusWire {
 }
 
 impl AgentTargetBindingSnapshotStatusWire {
-    /// 旧 targetBinding snapshot 没有 Unbound 状态；缺绑定由调用方按原错误表示。
+    /// The legacy targetBinding snapshot has no Unbound status; missing bindings are
+    /// represented by the caller via the original error.
     fn from_domain(status: AgentTargetLiveStatus) -> Result<Self, AppError> {
         match status {
             AgentTargetLiveStatus::Ready => Ok(Self::Live),
@@ -549,7 +565,7 @@ struct AgentTargetSnapshotTextWire {
     redacted: bool,
 }
 
-/// 将绑定状态映射为 session.target 使用的小写 liveStatus。
+/// Map the binding status to the lowercase liveStatus used by session.target.
 fn target_live_status(status: AgentTargetLiveStatus) -> &'static str {
     match status {
         AgentTargetLiveStatus::Unbound => "unbound",

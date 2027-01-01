@@ -1,8 +1,10 @@
-//! 官方主机类型示例的 Rust Sidecar：检查 example.com 并维护按实例隔离的结果标签。
+//! Rust Sidecar for the official host-type example: checks example.com and maintains
+//! per-instance result labels.
 //! @author kongweiguang
 //!
-//! 插件启用后即被完全信任：Sidecar 以当前用户权限运行，网络请求由 Sidecar 直接
-//! 完成；清单不声明也不要求网络权限，实际连通范围受操作系统网络机制约束。
+//! Once a plugin is enabled it is fully trusted: the Sidecar runs with the current user's
+//! privileges and makes network requests directly; the manifest neither declares nor requires
+//! network permission, and the actual connectivity scope is constrained by OS network mechanisms.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -59,7 +61,8 @@ struct Ctx {
 }
 
 impl Ctx {
-    /// 双向调用宿主 API 并轮询取消标志，确保外部链接或视图补丁不会越过已取消动作。
+    /// Call the host API bidirectionally and poll the cancellation flag, ensuring external links or
+    /// view patches do not bypass an already-cancelled action.
     ///
     /// @author kongweiguang
     fn call(&self, method: &str, params: Value) -> RpcResult {
@@ -95,7 +98,8 @@ impl Ctx {
         }
     }
 
-    /// 取消只作用于当前请求；网络调用有 10 秒上限，最迟在该上限后释放线程。
+    /// Cancellation applies only to the current request; a network call has a 10-second cap, and
+    /// the thread is released at latest after that cap.
     fn cancelled(&self) -> bool {
         !self.request.is_empty()
             && self
@@ -106,7 +110,7 @@ impl Ctx {
                 .unwrap_or(true)
     }
 
-    /// 握手语言决定运行时文案；非中文统一回退英文。
+    /// The handshake locale determines runtime messages; non-Chinese falls back to English.
     fn chinese(&self) -> bool {
         self.shared
             .locale
@@ -116,7 +120,7 @@ impl Ctx {
     }
 }
 
-/// 普通模式只通过标准输入输出收发协议帧，诊断只写标准错误。
+/// Normal mode exchanges protocol frames only over stdin/stdout; diagnostics go only to stderr.
 fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     if let Err(error) = run() {
@@ -182,7 +186,8 @@ fn run() -> Result<(), String> {
             continue;
         }
         let Some(id) = frame.get("id").and_then(Value::as_str).map(str::to_owned) else {
-            // view.visibility 等通知没有业务副作用，初始化前也不能扩大能力。
+            // Notifications such as view.visibility have no business side effects, and capabilities
+            // must not be widened before initialization either.
             continue;
         };
         if method == "initialize" {
@@ -273,7 +278,8 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// 业务分派只接受协议列出的方法；未知方法返回类型化错误而不是静默成功。
+/// Business dispatch accepts only the methods listed by the protocol; unknown methods return a
+/// typed error rather than silent success.
 fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     match method {
         "host.test" => test_host(ctx, &params),
@@ -287,7 +293,8 @@ fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     }
 }
 
-/// 响应宿主桥接的 `mcp.call`，按清单 `contributes.mcp_tools` 探测允许列表内的目标地址。
+/// Respond to the host-bridged `mcp.call` and probe target addresses within the allowlist per the
+/// manifest's `contributes.mcp_tools`.
 ///
 /// @author kongweiguang
 fn mcp_call(ctx: &Ctx, params: &Value) -> RpcResult {
@@ -309,7 +316,8 @@ fn mcp_call(ctx: &Ctx, params: &Value) -> RpcResult {
     }))
 }
 
-/// 测试连接只接受明确允许的地址，网络失败不伪装成成功。
+/// The connection test accepts only explicitly allowed addresses; network failures are not
+/// disguised as success.
 fn test_host(ctx: &Ctx, params: &Value) -> RpcResult {
     let result = match endpoint(ctx, &params.get("config").cloned().unwrap_or(Value::Null)) {
         Ok(url) => probe(ctx, &url),
@@ -323,7 +331,8 @@ fn test_host(ctx: &Ctx, params: &Value) -> RpcResult {
     Ok(json!({"ok":result.ok,"message":result.message}))
 }
 
-/// 打开连接时先取得实际结果，标签状态包含原地址与结果供重启恢复。
+/// Opening a connection obtains the actual result first; the label state includes the original
+/// address and result for restore after restart.
 fn open_host(ctx: &Ctx, params: &Value) -> RpcResult {
     let url = endpoint(ctx, &params.get("config").cloned().unwrap_or(Value::Null))
         .map_err(|message| (-32100, message))?;
@@ -331,7 +340,8 @@ fn open_host(ctx: &Ctx, params: &Value) -> RpcResult {
     Ok(json!({"tab":"http-result","state":state_json(&state)}))
 }
 
-/// 恢复缺损状态时只给默认地址，避免使用未验证的任意网络目标。
+/// When restoring a missing state, give only the default address, avoiding using an unverified
+/// arbitrary network target.
 fn open_view(ctx: &Ctx, params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let saved = params.get("state").cloned().unwrap_or(Value::Null);
@@ -359,7 +369,8 @@ fn open_view(ctx: &Ctx, params: &Value) -> RpcResult {
     Ok(json!({"data":state_json(&state)}))
 }
 
-/// 处理视图动作：`refresh` 重新探测实例地址，`open_external` 通过安全外链 API 在系统浏览器打开。
+/// Handle view actions: `refresh` re-probes the instance address, and `open_external` opens in the
+/// system browser through the safe external-link API.
 fn action(ctx: &Ctx, params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let current = {
@@ -414,7 +425,8 @@ fn action(ctx: &Ctx, params: &Value) -> RpcResult {
     }
 }
 
-/// 状态快照携带当前结果；关闭时先取快照再释放实例，迟到网络回执不能重新写入。
+/// The state snapshot carries the current result; on close, take the snapshot before releasing the
+/// instance so a late network receipt cannot rewrite it.
 fn snapshot(ctx: &Ctx, params: &Value, close: bool) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let mut instances = ctx
@@ -432,7 +444,8 @@ fn snapshot(ctx: &Ctx, params: &Value, close: bool) -> RpcResult {
     Ok(json!({"state_version":1,"state":state_json(&state)}))
 }
 
-/// 只访问明确声明的域名；同时拒绝凭据、端口、片段和混淆主机名。
+/// Access only explicitly declared domains; also reject credentials, ports, fragments, and
+/// obfuscated host names.
 fn endpoint(ctx: &Ctx, config: &Value) -> Result<String, String> {
     let url = config
         .as_object()
@@ -443,13 +456,14 @@ fn endpoint(ctx: &Ctx, config: &Value) -> Result<String, String> {
     Ok(url.into())
 }
 
-/// 与旧示例的正则等价：仅 https://example.com 本身或其斜杠路径，不接受片段和端口。
+/// Equivalent to the old example's regex: only https://example.com itself or its slash paths,
+/// without accepting fragments or ports.
 fn allowed(raw: &str) -> bool {
     raw.strip_prefix("https://example.com")
         .is_some_and(|rest| rest.is_empty() || (rest.starts_with('/') && !rest.contains('#')))
 }
 
-/// 每次检查都有有限等待时间，不会把网络失败或重定向伪装成成功。
+/// Every check has a bounded wait and never disguises network failures or redirects as success.
 fn probe(ctx: &Ctx, url: &str) -> ResultState {
     let failed = || ResultState {
         url: url.into(),
@@ -489,7 +503,8 @@ fn state_json(state: &ResultState) -> Value {
     })
 }
 
-/// 文案在运行时依据握手语言选择，非中文语言统一回退英文。
+/// Messages are chosen at runtime by the handshake locale; non-Chinese languages fall back to
+/// English.
 fn text(ctx: &Ctx, key: &str) -> String {
     match (ctx.chinese(), key) {
         (true, "ok") => "HTTP 状态码".into(),
@@ -525,7 +540,7 @@ fn valid_identity(params: &Value) -> bool {
             == Some(PLUGIN_VERSION)
 }
 
-/// 所有输出共用一个锁和完整行，工作线程不会把两条 JSON 帧拼接。
+/// All output shares one lock and complete lines, so worker threads never interleave two JSON frames.
 fn emit(shared: &Shared, frame: &Value) -> Result<(), RpcError> {
     let mut bytes = serde_json::to_vec(frame).map_err(|_| internal("encode failed"))?;
     if bytes.len() + 1 > MAX_FRAME {
@@ -553,7 +568,7 @@ fn emit_error(shared: &Shared, id: &str, code: i32, message: &str) -> Result<(),
     )
 }
 
-/// 宿主回执只结算对应等待中的反向 RPC 请求。
+/// Host receipts settle only the corresponding pending reverse RPC request.
 ///
 /// @author kongweiguang
 fn handle_response(shared: &Shared, frame: &Value) {
@@ -582,7 +597,8 @@ fn handle_response(shared: &Shared, frame: &Value) {
     let _ = sender.send(result);
 }
 
-/// 关闭与 EOF 都先取消全部请求，再等待线程回收，避免进程提前退出留下在途动作。
+/// Both shutdown and EOF cancel all requests first, then wait for threads to reclaim, avoiding
+/// the process exiting early and leaving in-flight actions.
 fn cancel_all(shared: &Shared) {
     if let Ok(mut cancelled) = shared.cancelled.lock()
         && let Ok(active) = shared.active.lock()
@@ -591,7 +607,7 @@ fn cancel_all(shared: &Shared) {
     }
 }
 
-/// 已结束线程及时回收，避免长期运行持续累积句柄。
+/// Reap finished threads promptly, avoiding continuously accumulating handles in long-running use.
 fn reap(jobs: &mut Vec<JoinHandle<()>>) {
     let mut index = 0;
     while index < jobs.len() {
@@ -618,7 +634,8 @@ fn internal(message: &str) -> RpcError {
 mod tests {
     use super::*;
 
-    /// 主机类型只接受原示例允许的目标，绕过表单直接调用也不能扩大网络范围。
+    /// The host type accepts only targets allowed by the original example; calling directly while
+    /// bypassing the form must not widen the network scope either.
     #[test]
     fn endpoint_allowlist_matches_previous_example() {
         for url in [
@@ -642,7 +659,7 @@ mod tests {
         }
     }
 
-    /// 缺损状态回退默认地址，避免恢复未验证目标。
+    /// Missing state falls back to the default address, avoiding restoring an unverified target.
     #[test]
     fn default_url_stays_on_the_allowlist() {
         assert!(allowed(DEFAULT_URL));

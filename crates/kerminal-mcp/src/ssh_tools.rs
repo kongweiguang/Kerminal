@@ -1,4 +1,5 @@
-//! MCP SSH 命令工具到应用连接端口的适配；本模块不创建 SSH transport 或拼接网络路由。
+//! Adapter from the MCP SSH command tool to the application connection port; this module does
+//! not create an SSH transport or assemble network routes.
 //!
 //! @author kongweiguang
 
@@ -81,14 +82,16 @@ struct HostSelector {
     port: Option<u16>,
 }
 
-/// 同一已解析目标同时约束连接身份与兼容响应字段，借用配置避免复制含认证引用的主机记录。
+/// One resolved target constrains both the connection identity and compatible response fields;
+/// borrow the configuration to avoid copying host records that contain credential references.
 struct SshCommandTarget<'a> {
     host: &'a ManagedHost,
     group_name: Option<&'a str>,
     include_group: bool,
 }
 
-/// 两种 SSH 工具共有的单次命令输入；代理只属于远端脚本环境，限额仍在执行入口统一规范化。
+/// Single-command input shared by both SSH tools; the proxy belongs only to the remote script
+/// environment, and limits are still normalized uniformly at the execution entry.
 struct SshCommandInput<'a> {
     command: &'a str,
     cwd: Option<&'a str>,
@@ -113,7 +116,8 @@ struct CommandOutput {
 }
 
 impl StreamCapture {
-    /// 仅缓存各流的前 N 字节，继续计数并排空后续数据以免远端 SSH channel 被背压阻塞。
+    /// Cache only the first N bytes of each stream, keep counting, and drain the rest so the
+    /// remote SSH channel is not blocked by backpressure.
     fn new(limit: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(limit.min(8 * 1024)),
@@ -122,7 +126,8 @@ impl StreamCapture {
         }
     }
 
-    /// 以饱和计数保留观察到的长度，同时只把上限以内的字节交给外部 MCP host。
+    /// Keep the observed length with a saturating counter while handing only bytes within the
+    /// limit to the external MCP host.
     fn push(&mut self, bytes: &[u8]) {
         self.received = self.received.saturating_add(bytes.len());
         let remaining = self.limit.saturating_sub(self.bytes.len());
@@ -130,23 +135,27 @@ impl StreamCapture {
         self.bytes.extend_from_slice(&bytes[..visible]);
     }
 
-    /// 返回实际保留长度；与旧工具契约一致，stdoutBytes/stderrBytes 表示可见字节数。
+    /// Return the actually retained length; consistent with the legacy tool contract,
+    /// stdoutBytes/stderrBytes represent visible bytes.
     fn captured_bytes(&self) -> usize {
         self.bytes.len()
     }
 
-    /// 标记真实输出超出保留上限，但仍允许命令 reader 将数据流排空。
+    /// Mark that real output exceeded the retention limit while still letting the command reader
+    /// drain the stream.
     fn truncated(&self) -> bool {
         self.received > self.bytes.len()
     }
 
-    /// 只在响应边界以有损 UTF-8 转换，远端原始字节和每流截断边界保持独立。
+    /// Convert with lossy UTF-8 only at the response boundary; remote raw bytes and per-stream
+    /// truncation boundaries stay independent.
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.bytes).into_owned()
     }
 }
 
-/// 只保留一个 SSH 执行入口，hostId 与名称定位共享相同限额、消歧及连接回收。
+/// Keep only a single SSH execution entry; hostId and name lookup share the same limits,
+/// disambiguation, and connection reclamation.
 pub(crate) async fn dispatch(
     tool_id: &str,
     services: &McpServices,
@@ -159,8 +168,10 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 合并入口仍保留合取 selector 与 hostId 优先规则，旧 hostId 请求无需迁移参数。
-/// 先固定主机身份，再应用右栏执行位置设置，使各类 selector 共享同一条路由规则。
+/// The merged entry keeps the conjunctive selector and hostId priority, so legacy hostId
+/// requests need no parameter migration.
+/// Pin the host identity first, then apply the right-side execution location setting, so every
+/// selector shares one routing rule.
 ///
 /// @author kongweiguang
 pub(crate) async fn command(
@@ -255,9 +266,12 @@ pub(crate) async fn command(
     .await
 }
 
-/// 可见模式下，按持久绑定标识拦住发往同一主机的后台执行，断开连接期间也保留这条规则。
-/// SSH exec 与交互 Shell 的环境和回执不同，拒绝后由调用方选择显式的终端输入工具。
-/// 已迁移的绑定仍可能保存带协议前缀的稳定引用，存在同名主机时优先认领完整 ID。
+/// In visible mode, block background execution to the same host by its persistent binding
+/// identity; this rule also holds while disconnected.
+/// SSH exec and interactive shell differ in environment and receipts, so on rejection the caller
+/// chooses an explicit terminal input tool.
+/// Migrated bindings may still store a protocol-prefixed stable reference; prefer claiming the
+/// full ID when a same-named host exists.
 ///
 /// @author kongweiguang
 pub(crate) async fn enforce_agent_ssh_routing(
@@ -307,7 +321,8 @@ pub(crate) async fn enforce_agent_ssh_routing(
 }
 
 impl HostSelector {
-    /// 对可选字符串沿用旧工具的 trim-and-ignore-empty 规则，port 零不视为有效 selector。
+    /// Apply the legacy tool's trim-and-ignore-empty rule to optional strings; port zero is not
+    /// treated as a valid selector.
     fn from_args(args: &ResolvedCommandArgs) -> Self {
         Self {
             host_id: trimmed(args.host_id.as_deref()),
@@ -320,7 +335,8 @@ impl HostSelector {
         }
     }
 
-    /// 拒绝空 selector 集合，防止意外扫描全部主机并产生不可预测的目标选择。
+    /// Reject an empty selector set, preventing accidental scans of all hosts and unpredictable
+    /// target selection.
     fn has_any(&self) -> bool {
         self.host_id.is_some()
             || self.group_id.is_some()
@@ -332,7 +348,8 @@ impl HostSelector {
     }
 }
 
-/// 只保留非空首尾 trim 后的值，避免空白条件把 selector 误变成全匹配。
+/// Keep only trimmed non-empty values, avoiding whitespace conditions turning the selector into
+/// a match-all.
 fn trimmed(value: Option<&str>) -> Option<String> {
     crate::helpers::trimmed_non_empty(value).map(str::to_owned)
 }
@@ -343,9 +360,11 @@ enum TargetResolutionError<'a> {
     Invalid(AppError),
 }
 
-/// hostId 使用精确身份匹配；其它条件按旧逻辑合取并对名称、主机和用户名忽略大小写。
+/// hostId uses exact identity matching; other conditions are conjunctive per the legacy logic
+/// and ignore case for name, host, and username.
 ///
-/// 返回借用引用而非克隆整个主机集合，避免大主机目录解析时重复分配认证元数据。
+/// Return a borrowed reference rather than cloning the whole host set, avoiding reallocating
+/// credential metadata when resolving a large host catalog.
 ///
 /// @author kongweiguang
 fn resolve_host<'a>(
@@ -399,7 +418,7 @@ fn resolve_host<'a>(
     }
 }
 
-/// 为 groupName selector 和候选响应建立稳定 ID→名称索引。
+/// Build a stable ID→name index for the groupName selector and candidate responses.
 fn group_name_index(groups: &HostGroupSnapshot) -> HashMap<String, String> {
     groups
         .groups
@@ -408,7 +427,8 @@ fn group_name_index(groups: &HostGroupSnapshot) -> HashMap<String, String> {
         .collect()
 }
 
-/// 返回与旧工具相同的 host/group 摘要，不把认证模式或 vault 引用带到 Agent 响应。
+/// Return the same host/group summary as the legacy tool, without carrying auth mode or vault
+/// references into the Agent response.
 fn host_candidates<'a>(
     hosts: impl IntoIterator<Item = &'a ManagedHost>,
     group_names: &HashMap<String, String>,
@@ -429,7 +449,8 @@ fn host_candidates<'a>(
         .collect()
 }
 
-/// 让解析失败的 entities 与旧工具的候选主机引用保持一致，同时统一限制返回数量。
+/// Keep failed-resolution entities consistent with the legacy tool's candidate host references,
+/// while uniformly limiting the returned count.
 fn candidate_entities<'a>(
     hosts: impl IntoIterator<Item = &'a ManagedHost>,
     group_names: &HashMap<String, String>,
@@ -448,8 +469,10 @@ fn candidate_entities<'a>(
         .collect()
 }
 
-/// 两个 wire 入口共享脚本、代理环境与限额校验；借用输入只活到本次请求，不扩散到连接 owner。
-/// 连接与执行继续共享一个绝对 deadline 和 child token，目标上下文只携带已解析的固定身份。
+/// Both wire entries share script, proxy environment, and limit validation; borrowed input lives
+/// only for this request and does not spread to the connection owner.
+/// Connection and execution continue to share one absolute deadline and child token; the target
+/// context carries only the resolved fixed identity.
 ///
 /// @author kongweiguang
 async fn execute(
@@ -517,8 +540,10 @@ async fn execute(
     .await
 }
 
-/// 已认证 lease 独占本次 exec；连接目标及响应身份沿用同一借用上下文，避免在执行阶段重新解析。
-/// 取消、deadline 与清理顺序保持独立且显式，任何退出分支仍负责关闭本次 channel 与 lease。
+/// The authenticated lease is exclusive to this exec; connection target and response identity
+/// reuse the same borrowed context, avoiding re-resolution during execution.
+/// Cancellation, deadline, and cleanup order remain independent and explicit, and every exit
+/// branch is still responsible for closing this channel and lease.
 ///
 /// @author kongweiguang
 async fn execute_on_lease(
@@ -588,7 +613,8 @@ async fn execute_on_lease(
     )
 }
 
-/// 消费两条独立输出流直至真实 Exited 事件；超限后仍继续排空，避免 SSH 服务端停止写入。
+/// Consume both independent output streams until a real Exited event; keep draining past the
+/// limit so the SSH server does not stop writing.
 async fn collect_output(
     stream: &mut CommandStreamHandle,
     max_output_bytes: usize,
@@ -619,7 +645,8 @@ async fn collect_output(
     }
 }
 
-/// 以同一绝对期限关闭本次 channel 与其独占 lease，避免相对超时累计或丢弃 owner 清理。
+/// Close this channel and its exclusive lease at the same absolute deadline, avoiding cumulative
+/// relative timeouts or dropping owner cleanup.
 async fn close_stream_and_lease(
     stream: &mut CommandStreamHandle,
     lease: &RemoteConnectionLease,
@@ -632,12 +659,14 @@ async fn close_stream_and_lease(
     close_lease_until(lease, deadline, reason).await;
 }
 
-/// 将 MCP 命令清理 deadline 交给连接 owner，超时取消与 russh task join 由 owner 收口。
+/// Hand the MCP command cleanup deadline to the connection owner; timeout cancellation and the
+/// russh task join are finalized by the owner.
 async fn close_lease(lease: &RemoteConnectionLease, reason: &'static str) {
     close_lease_until(lease, TokioInstant::now() + CLOSE_TIMEOUT, reason).await;
 }
 
-/// 在既有关闭期限内由应用 owner 执行最终 cleanup，不以外层 timeout 丢弃 close future。
+/// Let the application owner perform final cleanup within the existing close deadline, without
+/// dropping the close future via an outer timeout.
 async fn close_lease_until(
     lease: &RemoteConnectionLease,
     deadline: TokioInstant,
@@ -648,8 +677,10 @@ async fn close_lease_until(
     }
 }
 
-/// 结构化输出和摘要读取同一 CommandOutput，保持各流长度、截断与退出状态对应，且不复制捕获缓冲。
-/// 非零退出继续使用旧版 remoteCommandFailed 投影，原始响应字段和摘要脱敏边界保持分离。
+/// Structured output and summary read the same CommandOutput, keeping per-stream lengths,
+/// truncation, and exit status consistent without copying capture buffers.
+/// Non-zero exit continues to use the legacy remoteCommandFailed projection; raw response
+/// fields and the summary redaction boundary remain separate.
 ///
 /// @author kongweiguang
 fn command_result(
@@ -706,7 +737,8 @@ fn command_result(
     }
 }
 
-/// 只在 MCP 响应边界构造 host DTO，防止 group 元数据缺失时伪造关联关系。
+/// Build the host DTO only at the MCP response boundary, preventing fabricated associations when
+/// group metadata is missing.
 fn host_details(host: &ManagedHost, include_group: bool) -> Value {
     json!({
         "id": host.id.as_str(),
@@ -718,7 +750,7 @@ fn host_details(host: &ManagedHost, include_group: bool) -> Value {
     })
 }
 
-/// 生成不包含认证配置、密钥路径或 vault ref 的实体引用。
+/// Generate an entity reference that contains no auth config, key path, or vault ref.
 fn host_entity(host: &ManagedHost, group_name: Option<&str>, include_group: bool) -> Value {
     let mut entity = json!({
         "type": "remoteHost",
@@ -735,7 +767,8 @@ fn host_entity(host: &ManagedHost, group_name: Option<&str>, include_group: bool
     entity
 }
 
-/// 把远程连接失败映射为冻结工具契约的 recoverable remoteFailure，保留脱敏应用错误文案。
+/// Map a remote connection failure to the frozen tool contract's recoverable remoteFailure,
+/// preserving the redacted application error message.
 fn remote_failure(error: AppError, entities: Vec<Value>) -> CallToolResult {
     crate::helpers::structured_error(
         error.public_message(),
@@ -747,7 +780,8 @@ fn remote_failure(error: AppError, entities: Vec<Value>) -> CallToolResult {
     )
 }
 
-/// 保留旧版 target-resolution errorKind 和候选字段；输入字符串仅在 JSON 中作为数据返回。
+/// Preserve the legacy target-resolution errorKind and candidate fields; input strings are
+/// returned only as data in JSON.
 fn selector_failure(
     message: &str,
     error_kind: &str,
@@ -758,7 +792,8 @@ fn selector_failure(
     crate::helpers::structured_error(message, error_kind, true, data, entities, next_hints)
 }
 
-/// 按 POSIX 单引号规则安全前置远端工作目录切换；拒绝空路径或含控制字符的路径。
+/// Safely prefix the remote working-directory switch per POSIX single-quote rules; reject
+/// empty paths or paths containing control characters.
 ///
 /// @author kongweiguang
 fn apply_working_directory(script: String, cwd: Option<&str>) -> AppResult<String> {
@@ -775,7 +810,8 @@ fn apply_working_directory(script: String, cwd: Option<&str>) -> AppResult<Strin
     Ok(format!("cd -- '{escaped}' && {script}"))
 }
 
-/// 复制旧 MCP proxyUrl 语义：只设置远端 HTTP(S)/SOCKS 环境，不修改 SSH proxy/jump route。
+/// Replicate the legacy MCP proxyUrl semantics: set only remote HTTP(S)/SOCKS environment
+/// variables, without modifying the SSH proxy/jump route.
 fn proxy_environment(
     proxy_url: Option<&str>,
     proxy_protocol: Option<&str>,
@@ -823,7 +859,8 @@ fn proxy_environment(
     Ok(environment)
 }
 
-/// 延续冻结服务的脚本规范化：统一换行、裁边空白、拒绝 NUL/空脚本并限制 16 Ki 字符。
+/// Continue the frozen service's script normalization: unify newlines, trim whitespace, reject
+/// NUL/empty scripts, and cap at 16 Ki characters.
 fn normalize_script(command: &str) -> AppResult<String> {
     if command.contains('\0') {
         return Err(AppError::invalid("SSH command cannot contain NUL"));
@@ -843,8 +880,10 @@ fn normalize_script(command: &str) -> AppResult<String> {
     })
 }
 
-/// 复用已有输出观测作为摘要上下文，防止平铺参数把 stdout/stderr 指标错配；文本沿用响应边界的解码结果。
-/// 保留旧版中英布局与摘要脱敏逻辑，不再复制或解码原始流缓冲。
+/// Reuse the existing output observations as summary context, preventing flat parameters from
+/// mismatching stdout/stderr metrics; text uses the response-boundary decoding result.
+/// Keep the legacy mixed layout and summary redaction logic without copying or decoding raw
+/// stream buffers again.
 ///
 /// @author kongweiguang
 fn summarize_command(
@@ -880,7 +919,8 @@ fn summarize_command(
     )
 }
 
-/// 限制摘要只展示前四行和 160 字符，掩码常见凭据赋值，原始字段仍遵循旧 JSON 契约。
+/// Limit the summary to the first four lines and 160 characters, masking common credential
+/// assignments, while raw fields still follow the legacy JSON contract.
 fn summarize_stream(label: &str, text: &str, bytes: usize, truncated: bool) -> String {
     let sample = text.lines().take(4).collect::<Vec<_>>().join(" ");
     let sample = sample.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -898,9 +938,11 @@ fn summarize_stream(label: &str, text: &str, bytes: usize, truncated: bool) -> S
     }
 }
 
-/// 对摘要副本中 password/token/secret/authorization 等常见赋值隐藏等号后内容。
+/// Hide the content after the equals sign for common assignments such as
+/// password/token/secret/authorization in the summary copy.
 ///
-/// 在单份 `lower` 视图同步更新下扫描，避免原实现每命中一次就整串重分配 `to_ascii_lowercase`。
+/// Scan with a single `lower` view updated in sync, avoiding the original implementation's
+/// whole-string `to_ascii_lowercase` reallocation on every match.
 ///
 /// @author kongweiguang
 fn redact_summary_sample(value: &str) -> (String, bool) {
@@ -935,7 +977,8 @@ fn redact_summary_sample(value: &str) -> (String, bool) {
                 redacted = true;
                 search_from = start + REPLACEMENT.len();
             } else {
-                // 空值（如 "password= ..."）未发生替换时只能停在 end，避免跳过多字节 UTF-8 字符边界。
+                // For an empty value (e.g. "password= ...") with no replacement, only stop at
+                // end to avoid skipping over a multi-byte UTF-8 character boundary.
                 search_from = end;
             }
             if search_from >= output.len() {
@@ -946,7 +989,8 @@ fn redact_summary_sample(value: &str) -> (String, bool) {
     (output, redacted)
 }
 
-/// 转成有界 stdout/stderr capture；测试不依赖 SSH 网络或外部服务。
+/// Convert to bounded stdout/stderr captures; tests do not depend on an SSH network or external
+/// service.
 #[cfg(test)]
 #[path = "../tests/unit/ssh_tools.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-//! MCP Streamable HTTP 服务宿主及桌面生命周期接口。
+//! MCP Streamable HTTP server host and desktop lifecycle interface.
 //!
 //! @author kongweiguang
 
@@ -43,14 +43,16 @@ use crate::{McpServices, protocol::KerminalMcpHandler};
 const DEFAULT_MCP_PORT: u16 = 37657;
 const MCP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// MCP 监听配置。端口 0 表示调用方显式请求系统分配可用端口。
+/// MCP listen configuration. Port 0 means the caller explicitly requests a system-assigned
+/// available port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct McpServerConfig {
     bind_address: SocketAddr,
 }
 
 impl McpServerConfig {
-    /// 只接受本机回环或显式局域网监听，不把任意公网地址当作可配置目标。
+    /// Accept only loopback or explicit LAN listening; arbitrary public addresses are not
+    /// configurable targets.
     pub fn new(bind_address: SocketAddr) -> AppResult<Self> {
         if bind_address.ip() != Ipv4Addr::LOCALHOST && bind_address.ip() != Ipv4Addr::UNSPECIFIED {
             return Err(AppError::invalid(
@@ -60,14 +62,15 @@ impl McpServerConfig {
         Ok(Self { bind_address })
     }
 
-    /// 返回显式配置的绑定地址，供宿主记录诊断但不写回用户配置。
+    /// Return the explicitly configured bind address for host diagnostics, without writing it
+    /// back to user configuration.
     pub const fn bind_address(self) -> SocketAddr {
         self.bind_address
     }
 }
 
 impl Default for McpServerConfig {
-    /// 缺省保持本机入口；用户明确选择的端口发生冲突时不静默改变端口。
+    /// Default to the local entry; do not silently change the port when the user-selected port conflicts.
     fn default() -> Self {
         Self {
             bind_address: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), DEFAULT_MCP_PORT),
@@ -75,11 +78,12 @@ impl Default for McpServerConfig {
     }
 }
 
-/// MCP 服务构造入口；持有服务生命周期而不占用 GPUI 线程。
+/// MCP server construction entry; holds the service lifecycle without occupying the GPUI thread.
 pub struct McpServer;
 
 impl McpServer {
-    /// 复用应用 runtime 和固定工具目录；每个 RMCP worker 登记生命周期令牌以便统一回收。
+    /// Reuse the application runtime and fixed tool catalog; each RMCP worker registers a
+    /// lifecycle token for unified reclamation.
     pub async fn start(
         runtime: &Handle,
         services: McpServices,
@@ -88,7 +92,8 @@ impl McpServer {
         Self::start_authorized(runtime, services, config, None, None).await
     }
 
-    /// 局域网 listener 必须携带经过 Vault 读取的令牌；本机入口继续允许无令牌启动。
+    /// A LAN listener must carry a token read from the vault; the local entry still allows
+    /// token-less start.
     pub async fn start_with_token(
         runtime: &Handle,
         services: McpServices,
@@ -98,7 +103,8 @@ impl McpServer {
         Self::start_authorized(runtime, services, config, Some(token), None).await
     }
 
-    /// 可注入预绑定 socket 与令牌，支持配置替换时先检查新端口而不释放旧 listener。
+    /// Accept a pre-bound socket and token so configuration replacement can check the new port
+    /// first without releasing the old listener.
     pub(crate) async fn start_authorized(
         runtime: &Handle,
         services: McpServices,
@@ -195,7 +201,8 @@ impl McpServer {
     }
 }
 
-/// 先用唯一 listener origin 拦截不规范头，补齐 RMCP 对 malformed Origin 返回 400 的状态码差异。
+/// First reject malformed headers against the single listener origin, covering the status-code
+/// difference where RMCP returns 400 for a malformed Origin.
 async fn validate_mcp_origin(
     State(allowed_origins): State<Vec<String>>,
     request: Request<Body>,
@@ -207,7 +214,8 @@ async fn validate_mcp_origin(
     StatusCode::FORBIDDEN.into_response()
 }
 
-/// 接受无 Origin 的原生客户端，只允许单个精确匹配的浏览器 Origin，拒绝重复和逗号合并值。
+/// Accept native clients without Origin; allow only a single exactly matching browser Origin and
+/// reject duplicates and comma-joined values.
 fn is_allowed_origin_header(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
     let mut values = headers.get_all(ORIGIN).iter();
     match (values.next(), values.next()) {
@@ -219,7 +227,8 @@ fn is_allowed_origin_header(headers: &HeaderMap, allowed_origins: &[String]) -> 
     }
 }
 
-/// 只相信传输层记录的 TCP 对端；转发头不能把远端请求伪装为本机。
+/// Trust only the TCP peer recorded by the transport layer; forwarding headers cannot disguise
+/// a remote request as local.
 async fn authorize_remote_peer(
     State(token): State<Option<Arc<McpAccessToken>>>,
     request: Request<Body>,
@@ -235,7 +244,8 @@ async fn authorize_remote_peer(
     }
 }
 
-/// 只有真实回环连接沿用原有免认证契约，远端必须提交唯一且匹配的 Bearer。
+/// Only real loopback connections keep the existing token-less contract; remote peers must
+/// present a single matching Bearer token.
 fn is_authorized_peer(
     peer: std::net::IpAddr,
     headers: &HeaderMap,
@@ -260,7 +270,8 @@ fn is_authorized_peer(
     })
 }
 
-/// 仅发布本机网卡实际 IPv4 地址，去重后按稳定顺序供 Host 校验与复制使用。
+/// Publish only the actual IPv4 addresses of local interfaces, deduplicated in stable order for
+/// Host validation and copying.
 pub(crate) async fn local_ipv4_addresses() -> AppResult<Vec<Ipv4Addr>> {
     tokio::task::spawn_blocking(|| {
         let networks = sysinfo::Networks::new_with_refreshed_list()
@@ -281,7 +292,8 @@ pub(crate) async fn local_ipv4_addresses() -> AppResult<Vec<Ipv4Addr>> {
     .map_err(|error| AppError::infrastructure_with_source("MCP 网卡地址读取失败", error))?
 }
 
-/// 运行中的 MCP server 句柄；显式 shutdown 等待连接与 listener 有序停止。
+/// Handle to the running MCP server; explicit shutdown waits for connections and the listener
+/// to stop in order.
 pub struct McpServerHandle {
     endpoint: String,
     lan_addresses: Vec<Ipv4Addr>,
@@ -293,38 +305,43 @@ pub struct McpServerHandle {
 }
 
 impl McpServerHandle {
-    /// 返回本次实际绑定的全局 MCP endpoint，包含系统分配的真实端口。
+    /// Return the actually bound global MCP endpoint for this run, including the real
+    /// system-assigned port.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
-    /// 只暴露本次 listener 已加入 Host 白名单的实际网卡地址。
+    /// Expose only the actual interface addresses that this listener added to the Host allowlist.
     pub fn lan_addresses(&self) -> &[Ipv4Addr] {
         &self.lan_addresses
     }
 
-    /// 返回该 listener 的取消信号副本，使外部资源 owner 可同步停止接入且仍保留本句柄等待 join。
+    /// Return a copy of the listener's cancellation signal so the external resource owner can
+    /// stop intake synchronously while this handle still waits for join.
     pub(crate) fn shutdown_signal(&self) -> CancellationToken {
         self.cancellation.clone()
     }
 
-    /// 为受管 Agent 构造只注入首选目标上下文的 endpoint，保持审批仍由 MCP host 负责。
+    /// Build the endpoint for a managed Agent that injects only the preferred-target context,
+    /// keeping approval with the MCP host.
     pub fn agent_endpoint(&self, agent_session_id: &AgentSessionId) -> String {
         agent_mcp_endpoint(&self.endpoint, agent_session_id)
     }
 
-    /// 便捷关闭入口使用短的本地预算；失败时保留句柄供组合根用共享 deadline 重试。
+    /// The convenience shutdown entry uses a short local budget; on failure keep the handle so
+    /// the composition root can retry with the shared deadline.
     pub async fn shutdown(&mut self) -> AppResult<()> {
         self.shutdown_until(Instant::now() + MCP_SHUTDOWN_TIMEOUT)
             .await
     }
 
-    /// 同步停止接受新请求并通知所有 HTTP stream 开始清理。
+    /// Synchronously stop accepting new requests and notify all HTTP streams to start cleanup.
     pub fn begin_shutdown(&self) {
         self.cancellation.cancel();
     }
 
-    /// 在单一 deadline 内推进清理；超时不消费 listener/tracker owner，允许调用方继续重试。
+    /// Advance cleanup within a single deadline; on timeout the listener/tracker owner is not
+    /// consumed, allowing the caller to keep retrying.
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.begin_shutdown();
         if self.shutdown_complete {
@@ -344,8 +361,8 @@ impl McpServerHandle {
             first_failure.get_or_insert(error);
         }
 
-        // RMCP 2.1 在内部 spawn 的 worker 不返回 JoinHandle；service factory 为每个
-        // handler 持有 token，只有 handler 真正析构后 tracker 才会完成。
+        // RMCP 2.1 internally spawned workers return no JoinHandle; the service factory holds a
+        // token per handler, and the tracker only completes after the handler is actually dropped.
         self.service_lifetimes.close();
         if let Err(error) = wait_service_lifetimes(&self.service_lifetimes, deadline).await {
             first_failure.get_or_insert(error);
@@ -359,7 +376,8 @@ impl McpServerHandle {
     }
 }
 
-/// 关闭当前所有 RMCP session；并发 join 发送任务，避免关闭流程留下新的 detached task。
+/// Close all current RMCP sessions; join sending tasks concurrently so shutdown leaves no new
+/// detached tasks.
 async fn close_sessions_once(
     sessions: &Arc<LocalSessionManager>,
     deadline: Instant,
@@ -412,7 +430,8 @@ async fn close_sessions_once(
     first_failure.map_or(Ok(()), Err)
 }
 
-/// 跨 await 只借用 owner 内的 listener 句柄；超时或外层取消都保留回收责任，完成后才清空。
+/// Borrow only the listener handle in the owner across awaits; timeout or outer cancellation
+/// keeps reclamation responsibility and clears it only after completion.
 ///
 /// @author kongweiguang
 async fn join_server_task(
@@ -441,7 +460,8 @@ async fn join_server_task(
     }
 }
 
-/// 等待所有 RMCP handler 生命周期令牌释放，确保内部 detached worker 不再持有服务对象。
+/// Wait for all RMCP handler lifecycle tokens to be released, ensuring internal detached
+/// workers no longer hold service objects.
 async fn wait_service_lifetimes(tracker: &TaskTracker, deadline: Instant) -> AppResult<()> {
     timeout_at(deadline, tracker.wait()).await.map_err(|error| {
         tracing::warn!("RMCP service workers remained alive at shutdown deadline");
@@ -449,7 +469,8 @@ async fn wait_service_lifetimes(tracker: &TaskTracker, deadline: Instant) -> App
     })
 }
 
-/// 从 session-scoped URL 注入显式 Agent ID，避免 MCP handler 从 Tab 或客户端默认值猜测。
+/// Inject the explicit Agent ID from the session-scoped URL, avoiding the MCP handler guessing
+/// from a Tab or client default.
 async fn inject_agent_session_scope(
     State(agent_service): State<Option<Arc<dyn AgentService>>>,
     mut request: Request<Body>,
@@ -496,7 +517,8 @@ async fn inject_agent_session_scope(
 }
 
 impl Drop for McpServerHandle {
-    /// Drop 只在 owner 最终被释放时 abort listener；正常关闭会先通过异步 API join。
+    /// Drop aborts the listener only when the owner is finally released; normal shutdown joins
+    /// via the async API first.
     fn drop(&mut self) {
         self.cancellation.cancel();
         if let Some(task) = &self.task {
@@ -505,7 +527,8 @@ impl Drop for McpServerHandle {
     }
 }
 
-/// 精确绑定用户选定端口；零只供隔离测试请求系统分配。
+/// Bind the user-selected port exactly; zero is only for isolated tests requesting a
+/// system-assigned port.
 pub(crate) async fn bind_listener(bind_address: SocketAddr) -> AppResult<TcpListener> {
     TcpListener::bind(bind_address).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {

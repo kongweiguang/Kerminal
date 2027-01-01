@@ -1,17 +1,19 @@
-//! 资产 URL 语法契约的判别性回归，样本同时作为 CLI 侧的黄金输入。
+//! Discriminative regression for the asset URL syntax contract; the samples also serve as golden
+//! inputs for the CLI side.
 //!
-//! 本文件的 ACCEPTED/REJECTED 列表与 `sdk/cli/tests/asset_url.rs` 保持逐字一致；
-//! 任一侧调整样本时必须同步另一侧，保证解析器、安装器网络适配与 CLI 三处
-//! 对同一输入给出同一结论。这里只覆盖纯语法：地址分类、DNS、重定向策略由
-//! `crates/infrastructure/tests/unit/plugin_install_network.rs` 负责。
+//! The ACCEPTED/REJECTED lists in this file stay verbatim identical to
+//! `sdk/cli/tests/asset_url.rs`; when either side adjusts samples, the other side must be updated
+//! in sync, ensuring the parser, installer network adapter, and CLI reach the same conclusion for
+//! the same input. This only covers pure syntax: address classification, DNS, and redirect policy
+//! are handled by `crates/infrastructure/tests/unit/plugin_install_network.rs`.
 //!
 //! @author kongweiguang
 
 use kerminal_plugin_protocol::{AssetUrlRejection, validate_asset_url, validate_redirect_target};
 use url::Url;
 
-/// 必须被接受的输入：合法 HTTP(S)、公网/局域网/回环、IPv4/IPv6、非默认端口、
-/// Unicode IDN 原文与 A-label（含宿主已证实的 `xn--2ba`）、合法 path/query。
+/// Inputs that must be accepted: valid HTTP(S), public/LAN/loopback, IPv4/IPv6, non-default ports,
+/// Unicode IDN raw text and A-labels (including the host-verified `xn--2ba`), valid path/query.
 const ACCEPTED: &[&str] = &[
     "https://example.com/asset",
     "http://example.com/asset?version=1&mirror=cn",
@@ -31,8 +33,9 @@ const ACCEPTED: &[&str] = &[
     "http://lan-host.local/asset",
 ];
 
-/// 必须被拒绝的输入与期望原因：歧义 authority、空/非空 userinfo、fragment、
-/// 控制字符、反斜杠、首尾空格、非 HTTP(S)、缺失主机与 0 端口。
+/// Inputs that must be rejected and the expected reason: ambiguous authority, empty/non-empty
+/// userinfo, fragment, control characters, backslashes, leading/trailing spaces, non-HTTP(S),
+/// missing host, and port 0.
 const REJECTED: &[(&str, AssetUrlRejection)] = &[
     (
         "ftp://example.com/asset",
@@ -85,7 +88,7 @@ const REJECTED: &[(&str, AssetUrlRejection)] = &[
 ];
 
 #[test]
-/// 接受列表全部通过，且 IDN 原文按 url crate 的 IDNA 规范化为 A-label。
+/// The accepted list all passes, and IDN raw text normalizes to A-labels per the url crate's IDNA.
 fn accepted_samples_pass_and_idn_normalizes() {
     for value in ACCEPTED {
         let url = validate_asset_url(value).unwrap_or_else(|reason| {
@@ -107,16 +110,18 @@ fn accepted_samples_pass_and_idn_normalizes() {
     }
     let idn = validate_asset_url("https://例子.测试/asset").expect("idn");
     assert!(idn.host_str().is_some_and(|host| host.starts_with("xn--")));
-    // 宿主已证实的 A-label：url 2.5.8 的 idna 1.1.0 接受 xn--2ba（解码为 ¿）。
+    // Host-verified A-label: url 2.5.8's idna 1.1.0 accepts xn--2ba (decodes to ¿).
     let a_label = validate_asset_url("https://xn--2ba.tv/asset").expect("a-label");
     assert_eq!(a_label.host_str(), Some("xn--2ba.tv"));
 }
 
 #[test]
-/// 拒绝列表逐条给出精确原因；错误文案只含固定规则，不回显输入任何部分。
+/// The rejected list gives the exact reason per entry; error text contains only fixed rules and
+/// echoes no part of the input.
 ///
-/// 空输入的 `contains("")` 恒真，不能用来判断泄露：空样本改为断言固定文案
-/// 非空且就是分类常量；非空样本仍严格检查原文不出现。
+/// `contains("")` on an empty input is always true and cannot be used to judge leaks: for empty
+/// samples, assert the fixed message is non-empty and is the classification constant; non-empty
+/// samples still strictly check the raw text does not appear.
 fn rejected_samples_fail_with_exact_reason_and_no_echo() {
     for (value, expected) in REJECTED {
         let reason = validate_asset_url(value).expect_err(&format!("expected rejection: {value}"));
@@ -134,10 +139,12 @@ fn rejected_samples_fail_with_exact_reason_and_no_echo() {
 }
 
 #[test]
-/// 重定向 Location 与绝对地址共用同一套语法判定，相对路径与网络路径引用仍可用。
+/// Redirect Location and absolute addresses share the same syntax judgment; relative paths and
+/// network-path references remain usable.
 fn redirect_targets_share_the_same_contract() {
     let current = Url::parse("https://public.example/asset").expect("base");
-    // 普通相对路径、带 @ 的 path/query、同文档 query 与安全网络路径引用。
+    // Ordinary relative paths, paths/queries containing @, same-document queries, and safe
+    // network-path references.
     assert_eq!(
         validate_redirect_target(&current, "/next")
             .expect("relative")
@@ -163,7 +170,8 @@ fn redirect_targets_share_the_same_contract() {
         "https://cdn.example/asset"
     );
 
-    // 歧义与凭据原文在 join 前即拒绝：空 userinfo 会被 join 静默丢弃。
+    // Ambiguity and credential raw text are rejected before join: empty userinfo would be silently
+    // dropped by join.
     for location in [
         "//@host/path",
         "//:@host/path",
@@ -181,7 +189,8 @@ fn redirect_targets_share_the_same_contract() {
 }
 
 #[test]
-/// 相对 Location 沿用基准的协议与主机；基准本身必须先通过资产校验。
+/// A relative Location inherits the base's scheme and host; the base itself must first pass asset
+/// validation.
 fn redirect_base_must_be_valid_and_relative_inherits_scheme() {
     let base = validate_asset_url("https://mirror.example:8443/a").expect("base");
     let next = validate_redirect_target(&base, "b").expect("relative join");

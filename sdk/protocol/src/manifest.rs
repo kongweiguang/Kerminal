@@ -1,4 +1,5 @@
-//! 声明式清单、平台与描述性权限；安装、启动和开发工具共用同一入口。
+//! Declarative manifest, platform, and descriptive permissions; install, startup, and dev tools
+//! share the same entry.
 //! @author kongweiguang
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,49 +13,59 @@ use crate::{ProtocolError, invalid, parse_json, validate_extensions, validate_pa
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const MANIFEST_FILE_NAME: &str = "kerminal-plugin.json";
-/// 内置 Lucide 图标名沿用稳定的 kebab-case 文本，长度上限只用于拒绝明显的
-/// 路径或任意长字符串，不试图枚举当前宿主版本的全部图标。
+/// Built-in Lucide icon names use stable kebab-case text; the length cap only rejects obvious paths
+/// or arbitrarily long strings and does not try to enumerate every icon of the current host
+/// version.
 pub const MAX_BUILTIN_ICON_NAME_LEN: usize = 64;
-/// Oneshot 插件单次执行超时下限（毫秒），避免零值或极小值导致无法完成进程启动。
+/// Lower bound (ms) of a Oneshot plugin's single-execution timeout, avoiding zero or tiny values
+/// preventing process startup.
 pub const MIN_ONESHOT_TIMEOUT_MS: u64 = 100;
-/// Oneshot 插件单次执行超时上限（毫秒），与双向 RPC 最长等待上限保持一致。
+/// Upper bound (ms) of a Oneshot plugin's single-execution timeout, consistent with the maximum
+/// bidirectional RPC wait.
 pub const MAX_ONESHOT_TIMEOUT_MS: u64 = 300_000;
-/// Oneshot 插件未显式声明超时时使用的默认超时（毫秒）。
+/// Default timeout (ms) used when a Oneshot plugin does not declare a timeout explicitly.
 pub const DEFAULT_ONESHOT_TIMEOUT_MS: u64 = 30_000;
-/// 单个插件最多声明的 MCP 工具数量，防止工具目录无界膨胀。
+/// Maximum number of MCP tools a single plugin may declare, preventing unbounded catalog growth.
 pub const MAX_MCP_TOOLS_PER_PLUGIN: usize = 64;
-/// MCP 工具完整暴露名称的最大字节长度，兼容主流模型与 Agent 宿主 `^[A-Za-z0-9_-]{1,64}$` 限制。
+/// Maximum byte length of a fully exposed MCP tool name, compatible with the `^[A-Za-z0-9_-]{1,64}$`
+/// restriction of mainstream models and Agent hosts.
 pub const MAX_MCP_TOOL_NAME_LEN: usize = 64;
-/// 外部插件 MCP 工具的统一前缀；因 `PluginId` 两段仅含 `[a-z0-9-]` 且永不含 `_`，
-/// 以单下划线拼接 `plugin_<publisher>_<name>_<tool>` 可 100% 无歧义反解析且避免 `.` 被宿主拒绝。
+/// Uniform prefix for external plugin MCP tools; because both segments of `PluginId` contain only
+/// `[a-z0-9-]` and never `_`, joining with single underscores as `plugin_<publisher>_<name>_<tool>`
+/// round-trips unambiguously 100% of the time and avoids `.` being rejected by hosts.
 pub const PLUGIN_MCP_TOOL_PREFIX: &str = "plugin_";
-/// 外部插件局部 MCP 工具名理论上限：完整名上限 64 减去 `plugin_`（7）与最短 `pp_nn_`（6）= 51 字节，
-/// 使 JSON Schema 静态校验与运行时完整名称长度约束精确对齐。
+/// Theoretical upper bound of a local MCP tool name for external plugins: full name cap 64 minus
+/// `plugin_` (7) and the shortest `pp_nn_` (6) = 51 bytes, aligning JSON Schema static validation
+/// exactly with the runtime full-name length constraint.
 pub const MAX_PLUGIN_MCP_LOCAL_TOOL_NAME_LEN: usize =
     MAX_MCP_TOOL_NAME_LEN - PLUGIN_MCP_TOOL_PREFIX.len() - 6;
-/// 单个 MCP 工具 `input_schema` 序列化体积上限。
+/// Upper bound of a single MCP tool `input_schema` serialized size.
 pub const MAX_MCP_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
 
-/// 图标声明只有两种来源：包内已验证的 SVG 资源，或宿主内置图标目录。
+/// Icon declarations have only two sources: a validated in-package SVG resource, or the host
+/// built-in icon catalog.
 ///
-/// 这个判定必须同时被清单校验、包清点和启动资源快照复用；如果各层各自按
-/// “是否以 .svg 结尾”猜测，内置图标名会被误当成缺失文件，带点的路径又可能
-/// 被当成图标名。因此把规则集中在协议层，由调用方只消费分类结果。
+/// This judgment must be reused by manifest validation, package enumeration, and the startup
+/// resource snapshot; if each layer guessed by "ends with .svg", built-in icon names would be
+/// mistaken for missing files and dotted paths might be mistaken for icon names. Therefore the rule
+/// is centralized in the protocol layer, and callers only consume the classification result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IconReference {
     Builtin,
     PackagePath,
 }
 
-/// 区分包内路径与内置图标名；路径继续走统一的 `validate_package_path`，
-/// 内置名则只接受 ASCII 字母、数字和连字符，避免把任意 URI 或 HTML 引入渲染层。
+/// Distinguish package paths from built-in icon names; paths still go through unified
+/// `validate_package_path`, while built-in names accept only ASCII letters, digits, and hyphens,
+/// avoiding introducing arbitrary URIs or HTML into the render layer.
 pub fn classify_icon_reference(value: &str) -> Result<IconReference, ProtocolError> {
     if value.is_empty() {
         return Err(invalid("icon", "图标声明不能为空"));
     }
-    // 含点或斜杠的值一律按包内相对路径处理：`.svg` 是现有兼容格式，
-    // 其他扩展名同样要求包内存在，由渲染层决定是否支持，而不是在这里静默
-    // 把它降级成内置名。
+    // Values containing a dot or slash are always treated as package-relative paths: `.svg` is the
+    // existing compatible format, other extensions likewise require the file to exist in the
+    // package and the render layer decides whether to support them, rather than silently
+    // downgrading to a built-in name here.
     if value.ends_with(".svg") || value.contains('/') || value.contains('.') {
         validate_package_path(value)?;
         return Ok(IconReference::PackagePath);
@@ -69,7 +80,8 @@ pub fn classify_icon_reference(value: &str) -> Result<IconReference, ProtocolErr
     Err(invalid("icon", "图标只能是包内 SVG 相对路径或内置图标名"))
 }
 
-/// 命名空间信任由调用方根据经过验证的来源决定，而不是相信清单自报。
+/// Namespace trust is decided by the caller from the validated source, not by trusting the manifest's
+/// self-report.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ManifestPolicy {
     #[default]
@@ -95,7 +107,8 @@ pub struct PluginManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub runtime: PluginRuntime,
-    /// 权限字符串仅作为插件能力描述保留，宿主不再据此限制任何宿主方法。
+    /// The permissions string is kept only as a plugin capability description; the host no longer
+    /// restricts any host method by it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<String>,
     #[serde(default)]
@@ -108,7 +121,8 @@ pub struct PluginManifest {
     pub extensions: BTreeMap<String, Value>,
 }
 
-/// 兼容宿主使用外部插件这一领域名称，同时只维护一种清单模型。
+/// Compatible with the host's domain name for external plugins, while maintaining only one manifest
+/// model.
 pub type ExternalPluginManifest = PluginManifest;
 
 #[derive(
@@ -132,7 +146,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// 不支持的平台返回空值，不能回退到其他架构的可执行文件。
+    /// Unsupported platforms return None and never fall back to another architecture's executable.
     pub fn current() -> Option<Self> {
         match (std::env::consts::OS, std::env::consts::ARCH) {
             ("windows", "x86_64") => Some(Self::WindowsX86_64),
@@ -178,26 +192,30 @@ pub enum PluginRuntime {
 }
 
 impl PluginRuntime {
-    /// Sidecar 的完全访问由执行形态隐含，仅用于界面展示而非授权判断。
+    /// Sidecar's full access is implied by the execution form and is only for UI display, not
+    /// authorization judgment.
     pub fn is_sidecar(&self) -> bool {
         matches!(self, Self::Sidecar { .. })
     }
 
-    /// Oneshot 为按请求拉起的一次性受控进程，不维护常驻进程状态。
+    /// Oneshot is a one-shot controlled process launched per request and maintains no persistent
+    /// process state.
     ///
     /// @author kongweiguang
     pub fn is_oneshot(&self) -> bool {
         matches!(self, Self::Oneshot { .. })
     }
 
-    /// Sidecar 与 Oneshot 均以当前用户完整权限执行原生二进制，用于界面安全披露而非授权门禁。
+    /// Both Sidecar and Oneshot run native binaries with the current user's full privileges, for UI
+    /// security disclosure rather than an authorization gate.
     ///
     /// @author kongweiguang
     pub fn runs_native_process(&self) -> bool {
         self.is_sidecar() || self.is_oneshot()
     }
 
-    /// 返回包含可执行入口的平台映射；纯声明插件没有二进制入口。
+    /// Return the platform map containing executable entries; pure declarative plugins have no binary
+    /// entry.
     ///
     /// @author kongweiguang
     pub fn main(&self) -> Option<&BTreeMap<Platform, String>> {
@@ -207,7 +225,8 @@ impl PluginRuntime {
         }
     }
 
-    /// 返回 Oneshot 运行形态声明的单次超时毫秒数；非 Oneshot 或未声明时返回 `None`。
+    /// Return the single-execution timeout in milliseconds declared by the Oneshot runtime form;
+    /// returns `None` for non-Oneshot or when undeclared.
     ///
     /// @author kongweiguang
     pub fn oneshot_timeout_ms(&self) -> Option<u64> {
@@ -305,7 +324,8 @@ pub struct CommandContribution {
     pub extensions: BTreeMap<String, Value>,
 }
 
-/// 插件通过清单暴露给外部 MCP 桥接的工具声明；局部名称在插件内唯一，输入须符合 JSON Schema。
+/// Tool declaration exposed by a plugin to the external MCP bridge through the manifest; the local
+/// name is unique within the plugin, and the input must conform to JSON Schema.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -318,7 +338,8 @@ pub struct McpToolContribution {
 }
 
 impl McpToolContribution {
-    /// 在插件进程被拉起前，按冻结清单中的 `input_schema` 校验外部 MCP 调用参数。
+    /// Validate external MCP call arguments against the frozen manifest's `input_schema` before the
+    /// plugin process is started.
     ///
     /// @author kongweiguang
     pub fn validate_arguments(&self, arguments: &Value) -> Result<(), ProtocolError> {
@@ -327,8 +348,9 @@ impl McpToolContribution {
     }
 }
 
-/// 校验 MCP 工具的 `input_schema`：必须是顶层 `type = "object"` 的本地自包含 JSON Schema，
-/// 禁止外部 `$ref` 与超限体积，并立即编译以保证调用期校验可用。
+/// Validate an MCP tool's `input_schema`: it must be a local self-contained JSON Schema with
+/// top-level `type = "object"`, forbidding external `$ref` and oversized content, and is compiled
+/// immediately to keep call-time validation usable.
 ///
 /// @author kongweiguang
 fn parse_mcp_tool_schema(value: &Value) -> Result<crate::ConfigurationSchema, ProtocolError> {
@@ -356,7 +378,8 @@ fn parse_mcp_tool_schema(value: &Value) -> Result<crate::ConfigurationSchema, Pr
     })
 }
 
-/// 宿主、安装器和开发工具共享此入口，不能各自放宽同一清单的规则。
+/// The host, installer, and dev tools share this entry and must not relax the same manifest's rules
+/// individually.
 pub fn parse_manifest(
     bytes: &[u8],
     policy: ManifestPolicy,
@@ -375,7 +398,8 @@ pub fn parse_manifest(
 }
 
 impl PluginManifest {
-    /// npm 风格范围由 node-semver 计算，避免把 Cargo 的版本范围当成 npm 语义。
+    /// npm-style ranges are computed by node-semver, avoiding treating Cargo's version range as npm
+    /// semantics.
     pub fn supports_host_api(&self, host_api: &str) -> Result<bool, ProtocolError> {
         let range = node_semver::Range::parse(&self.api)
             .map_err(|_| invalid("manifest.api", "无效的 npm 版本范围"))?;
@@ -384,7 +408,8 @@ impl PluginManifest {
         Ok(range.satisfies(&version))
     }
 
-    /// 安装前检查身份、引用与运行形态，文件内容再由同一个包校验入口检查。
+    /// Check identity, references, and runtime form before install; file content is then checked by
+    /// the same package validation entry.
     pub fn validate(&self, policy: ManifestPolicy) -> Result<(), ProtocolError> {
         validate_extensions(&self.extensions, "manifest")?;
         if self.schema != MANIFEST_SCHEMA_VERSION {
@@ -400,10 +425,12 @@ impl PluginManifest {
         {
             return Err(invalid("manifest.id", "插件 ID 或发布者无效"));
         }
-        // 身份在宿主侧直接用作 `plugins/<id>` 目录名，与 domain PluginId::parse 共用同一套
-        // 保留名规则：Windows 把设备名视为保留 stem 且只看第一个点前的段（所以 `acme.con`
-        // 仍合法），`state.toml`、`state.json` 与 `state-recovery-*.json` 是宿主状态文件的固定命名；
-        // SDK 若不在此拒绝，市场会构建出宿主无法反序列化的条目。
+        // The identity is used directly as the `plugins/<id>` directory name on the host side, sharing
+        // the same reserved-name rules as domain PluginId::parse: Windows treats device names as a
+        // reserved stem and only looks at the segment before the first dot (so `acme.con` is still
+        // legal), and `state.toml`, `state.json`, and `state-recovery-*.json` are fixed names of host
+        // state files; if the SDK did not reject them here, the marketplace would build entries the
+        // host cannot deserialize.
         let first_segment = self.id.split('.').next().unwrap_or(&self.id);
         let reserved = matches!(
             first_segment,
@@ -469,7 +496,8 @@ impl PluginManifest {
             validate_package_path(l10n)?;
         }
 
-        // 权限只作为展示描述，不参与安装校验，也不再限定运行形态。
+        // Permissions are only a display description, do not participate in install validation, and no
+        // longer restrict the runtime form.
         match &self.runtime {
             PluginRuntime::None { extensions } => validate_extensions(extensions, "runtime")?,
             PluginRuntime::Sidecar {
@@ -505,7 +533,8 @@ impl PluginManifest {
         self.validate_contributions()
     }
 
-    /// 不同贡献类型共享插件内的 ID 空间，避免注册顺序决定最终路由。
+    /// Different contribution types share the ID space within a plugin, avoiding registration order
+    /// deciding the final route.
     fn validate_contributions(&self) -> Result<(), ProtocolError> {
         let contributions = &self.contributes;
         validate_extensions(&contributions.extensions, "contributes")?;
@@ -588,7 +617,7 @@ impl PluginManifest {
         Ok(())
     }
 
-    /// 所有视图贡献均只接受清单中已声明的原生视图。
+    /// All view contributions accept only native views declared in the manifest.
     fn require_view(&self, view: &str) -> Result<(), ProtocolError> {
         match self.views.get(view) {
             Some(ViewDefinition::Native { .. }) => Ok(()),
@@ -597,7 +626,7 @@ impl PluginManifest {
     }
 }
 
-/// 身份规则与设计文档中的小写 ASCII 正则保持一致。
+/// Identity rules stay consistent with the lowercase ASCII regex in the design document.
 fn valid_id_segment(value: &str, max: usize) -> bool {
     (2..=max).contains(&value.len())
         && value.as_bytes()[0].is_ascii_lowercase_or_digit()
@@ -610,13 +639,14 @@ trait LowercaseOrDigit {
     fn is_ascii_lowercase_or_digit(&self) -> bool;
 }
 impl LowercaseOrDigit for u8 {
-    /// 身份不受区域设置影响，数字和小写字母才具有稳定含义。
+    /// Identity is unaffected by locale; only digits and lowercase letters have stable meaning.
     fn is_ascii_lowercase_or_digit(&self) -> bool {
         self.is_ascii_lowercase() || self.is_ascii_digit()
     }
 }
 
-/// 局部身份与注册器共用首尾规则，避免路径式或无法注册的名称进入运行时。
+/// Local IDs share head/tail rules with the registry, avoiding path-like or unregistrable names
+/// entering the runtime.
 pub(crate) fn valid_local_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -633,9 +663,11 @@ pub(crate) fn valid_local_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
 
-/// 校验 MCP 工具名称是否满足跨宿主安全规则：仅允许 `[A-Za-z0-9_-]`、首尾为字母或数字、长度 1..=64。
+/// Validate whether an MCP tool name satisfies the cross-host safety rule: only `[A-Za-z0-9_-]`,
+/// first and last characters alphanumeric, length 1..=64.
 ///
-/// 禁止 `.` 等字符是为了避免 OpenAI / Anthropic / Antigravity 等下游宿主按函数名正则拒绝或静默丢弃工具。
+/// Forbidding characters such as `.` prevents downstream hosts like OpenAI / Anthropic /
+/// Antigravity from rejecting or silently dropping tools by function-name regex.
 ///
 /// @author kongweiguang
 pub fn is_valid_mcp_tool_name(value: &str) -> bool {
@@ -654,19 +686,21 @@ pub fn is_valid_mcp_tool_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-/// 按统一命名空间拼装外部插件 MCP 工具完整名称 `plugin_<publisher>_<name>_<tool>`。
+/// Assemble the full external plugin MCP tool name `plugin_<publisher>_<name>_<tool>` under the
+/// unified namespace.
 ///
 /// @author kongweiguang
 pub fn format_plugin_mcp_tool_name(publisher: &str, name: &str, tool_name: &str) -> String {
     format!("{PLUGIN_MCP_TOOL_PREFIX}{publisher}_{name}_{tool_name}")
 }
 
-/// 保留国际化文本，但拒绝空文案和控制字符。
+/// Keep localized text but reject empty messages and control characters.
 pub(crate) fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
-/// 英文是兜底语言，不能只为当前开发环境提供翻译。
+/// English is the fallback language and must not only provide translations for the current dev
+/// environment.
 fn validate_localized(
     values: &BTreeMap<String, String>,
     location: &str,
@@ -682,7 +716,7 @@ fn validate_localized(
     Ok(())
 }
 
-/// 集中检查所有贡献的 ID，防止不同类型之间发生碰撞。
+/// Check all contribution IDs centrally to prevent collisions between different types.
 fn validate_contribution<'a>(
     id: &'a str,
     title: &str,

@@ -1,4 +1,5 @@
-//! 开发模式使用临时配置根和显式重载文件，不接触用户正式配置。
+//! Dev mode uses a temporary config root and an explicit reload file, never touching the user's
+//! real configuration.
 //! @author kongweiguang
 
 use std::{
@@ -15,7 +16,8 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 
 use crate::{Result, build};
 
-/// Kerminal 退出或监听失败时统一回收子进程与隔离配置根。
+/// Reclaim the child process and isolated config root uniformly when Kerminal exits or the watch
+/// fails.
 pub fn run(project: &Path, executable: Option<&Path>, policy: ManifestPolicy) -> Result<()> {
     let project = project.canonicalize()?;
     let plugin = build::build(&project, None, policy)?;
@@ -77,7 +79,8 @@ pub fn run(project: &Path, executable: Option<&Path>, policy: ManifestPolicy) ->
     }
 }
 
-/// 只响应源码和资源变更，构建产物和依赖目录不能触发无限重建。
+/// Respond only to source and resource changes; build artifacts and dependency directories must
+/// not trigger infinite rebuilds.
 fn relevant(project: &Path, event: &Event) -> bool {
     if !matches!(
         event.kind,
@@ -92,7 +95,8 @@ fn relevant(project: &Path, event: &Event) -> bool {
     })
 }
 
-/// 先完整写入同目录临时文件再替换，桌面端只会看到完整 JSON。
+/// Write fully to a same-directory temp file first, then replace, so the desktop only sees complete
+/// JSON.
 fn publish_reload(root: &Path, generation: u64, plugin: &Path) -> Result<()> {
     let directory = root.join("plugins");
     fs::create_dir_all(&directory)?;
@@ -115,7 +119,8 @@ fn publish_reload(root: &Path, generation: u64, plugin: &Path) -> Result<()> {
 struct ChildGuard(Box<dyn ChildWrapper>);
 
 impl Drop for ChildGuard {
-    /// 主进程退出后仍回收进程组，避免遗留使用临时配置根的子进程。
+    /// Reclaim the process group after the main process exits, avoiding leftover child processes
+    /// using the temporary config root.
     fn drop(&mut self) {
         let _ = self.0.start_kill();
         if self.0.try_wait().ok().flatten().is_none() {
@@ -124,7 +129,8 @@ impl Drop for ChildGuard {
     }
 }
 
-/// 默认桌面程序与 CLI 同目录，调用方也可明确指定独立候选。
+/// By default the desktop program sits beside the CLI; the caller may also specify a standalone
+/// candidate explicitly.
 pub fn desktop_path() -> Result<PathBuf> {
     Ok(std::env::current_exe()?
         .parent()

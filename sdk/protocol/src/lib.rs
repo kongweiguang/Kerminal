@@ -1,4 +1,5 @@
-//! 外部插件声明与线协议的唯一来源，不依赖宿主或界面实现。
+//! Single source of truth for external plugin declarations and the wire protocol, independent of
+//! the host or UI implementation.
 //! @author kongweiguang
 
 pub mod asset_url;
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
-/// 只暴露错误位置和规则，避免把用户数据或插件密钥写入日志。
+/// Expose only the error location and rule, avoiding writing user data or plugin secrets to logs.
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
     #[error("{location}: {reason}")]
@@ -40,7 +41,8 @@ pub enum ProtocolError {
     },
 }
 
-/// 统一构造带位置的校验错误，调用方无需解析实际插件内容。
+/// Construct a validation error with location uniformly; callers need not parse the actual plugin
+/// content.
 pub(crate) fn invalid(location: impl Into<String>, reason: impl Into<String>) -> ProtocolError {
     ProtocolError::Invalid {
         location: location.into(),
@@ -48,7 +50,8 @@ pub(crate) fn invalid(location: impl Into<String>, reason: impl Into<String>) ->
     }
 }
 
-/// 拒绝重复 JSON 键，避免安装器、宿主和 SDK 对同一字节作不同解释。
+/// Reject duplicate JSON keys, avoiding the installer, host, and SDK interpreting the same bytes
+/// differently.
 pub(crate) fn parse_json(bytes: &[u8], location: &str) -> Result<Value, ProtocolError> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let value = StrictValue
@@ -69,7 +72,7 @@ struct StrictValue;
 impl<'de> DeserializeSeed<'de> for StrictValue {
     type Value = Value;
 
-    /// 嵌套对象也复用同一访问器，确保重复字段无法藏在子对象中。
+    /// Nested objects reuse the same accessor, ensuring duplicate fields cannot hide in sub-objects.
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
         deserializer.deserialize_any(StrictVisitor)
     }
@@ -80,39 +83,39 @@ struct StrictVisitor;
 impl<'de> Visitor<'de> for StrictVisitor {
     type Value = Value;
 
-    /// 错误只说明格式要求，不回显可能包含秘密的值。
+    /// Errors only state the format requirement and do not echo values that may contain secrets.
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("没有重复键的 JSON 值")
     }
 
-    /// 保留 JSON 布尔值而不改变其语义。
+    /// Preserve JSON booleans without changing their semantics.
     fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Value, E> {
         Ok(value.into())
     }
-    /// 保留 JSON 有符号整数的范围。
+    /// Preserve the range of JSON signed integers.
     fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Value, E> {
         Ok(value.into())
     }
-    /// 保留 JSON 无符号整数的范围。
+    /// Preserve the range of JSON unsigned integers.
     fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Value, E> {
         Ok(value.into())
     }
-    /// 只接受 JSON 可以表达的有限浮点数。
+    /// Accept only finite floating-point numbers representable in JSON.
     fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Value, E> {
         serde_json::Number::from_f64(value)
             .map(Value::Number)
             .ok_or_else(|| E::custom("无效数字"))
     }
-    /// 保留文本供后续契约校验，不在解析阶段重写文案。
+    /// Keep text for later contract validation without rewriting messages during parsing.
     fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Value, E> {
         Ok(value.into())
     }
-    /// 空值必须与缺少字段区分。
+    /// Null must be distinguishable from a missing field.
     fn visit_unit<E: serde::de::Error>(self) -> Result<Value, E> {
         Ok(Value::Null)
     }
 
-    /// 所有数组元素继续递归检查对象键。
+    /// All array elements continue recursively checking object keys.
     fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
         while let Some(value) = access.next_element_seed(StrictValue)? {
@@ -121,7 +124,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
         Ok(Value::Array(values))
     }
 
-    /// 出现同名成员时立即拒绝，不能采用最后一个值覆盖。
+    /// Reject immediately when a duplicate member appears; the last value must not overwrite.
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
         let mut values = Map::new();
         while let Some(key) = access.next_key::<String>()? {
@@ -134,7 +137,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 }
 
-/// 类型化对象只接受预留的 x- 扩展；扩展值原样保留供往返使用。
+/// Typed objects accept only reserved x- extensions; extension values are kept as-is for round trips.
 pub(crate) fn validate_extensions(
     extensions: &BTreeMap<String, Value>,
     location: &str,

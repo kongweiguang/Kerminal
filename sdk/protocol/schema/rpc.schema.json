@@ -59,11 +59,11 @@
           "$ref": "#/$defs/HostOpenTerminalResult"
         }
       ],
-      "description": "`host.open` 的协议返回结果：内容标签或受控本地终端启动意图。\n\n使用 `untagged` 保持对既有 `{\"tab\": ..., \"state\": ...}` 返回格式的向后兼容，\n同时通过 `kind = \"terminal\"` + `deny_unknown_fields` 隔离终端打开载荷。\n\n@author kongweiguang"
+      "description": "Protocol result of `host.open`: a content tab or a controlled local terminal launch intent.\n\n`untagged` keeps backward compatibility with the existing `{\"tab\": ..., \"state\": ...}` response\nformat, while `kind = \"terminal\"` + `deny_unknown_fields` isolates the terminal open payload.\n\n@author kongweiguang"
     },
     "HostOpenTabResult": {
       "additionalProperties": false,
-      "description": "插件 `host.open` 打开原生内容标签时的结果。\n\n@author kongweiguang",
+      "description": "Result when a plugin's `host.open` opens a native content tab.\n\n@author kongweiguang",
       "properties": {
         "state": true,
         "tab": {
@@ -77,7 +77,7 @@
       "type": "object"
     },
     "HostOpenTerminalKind": {
-      "description": "终端打开载荷的固定类型标记，用于在联合反序列化中与传统内容标签结果严格区分。\n\n@author kongweiguang",
+      "description": "Fixed type marker of the terminal open payload, strictly distinguishing it from the legacy\ncontent-tab result in union deserialization.\n\n@author kongweiguang",
       "enum": [
         "terminal"
       ],
@@ -85,7 +85,7 @@
     },
     "HostOpenTerminalResult": {
       "additionalProperties": false,
-      "description": "插件 `host.open` 请求宿主拉起受控本地终端的结果；禁止携带任何明文凭据。\n\n@author kongweiguang",
+      "description": "Result when a plugin's `host.open` requests the host to launch a controlled local terminal; it\nmust not carry any plaintext credential.\n\n@author kongweiguang",
       "properties": {
         "args": {
           "items": {
@@ -246,7 +246,7 @@
     },
     "McpCallParams": {
       "additionalProperties": false,
-      "description": "宿主通过 `mcp.call` 调用插件声明的 MCP 工具。\n\n@author kongweiguang",
+      "description": "The host calls a plugin-declared MCP tool through `mcp.call`.\n\n@author kongweiguang",
       "properties": {
         "arguments": true,
         "tool": {
@@ -261,7 +261,7 @@
     },
     "McpCallResult": {
       "additionalProperties": false,
-      "description": "插件响应 `mcp.call` 的标准结果载荷。\n\n@author kongweiguang",
+      "description": "Standard result payload for a plugin responding to `mcp.call`.\n\n@author kongweiguang",
       "properties": {
         "content": true,
         "is_error": {
@@ -578,7 +578,7 @@
     },
     "ViewFetchSort": {
       "additionalProperties": false,
-      "description": "表格排序只传递列键和方向，宿主与插件使用同一份线协议类型。",
+      "description": "Table sorting passes only the column key and direction; host and plugin use the same wire type.",
       "properties": {
         "column": {
           "type": "string"
@@ -632,7 +632,7 @@
       "type": "object"
     },
     "ViewSortDirection": {
-      "description": "明确方向枚举，避免宿主与插件对不同字符串作出不一致的解释。",
+      "description": "Explicit direction enum, avoiding the host and plugin interpreting different strings inconsistently.",
       "enum": [
         "asc",
         "desc"

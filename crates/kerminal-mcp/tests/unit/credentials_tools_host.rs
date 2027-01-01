@@ -1,4 +1,4 @@
-//! MCP 无认证主机目录投影与省略 authType 更新回归。
+//! Regression for the MCP no-auth host catalog projection and updates omitting authType.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,8 @@ use zeroize::Zeroizing;
 
 use crate::{McpServices, protocol::tool_names};
 
-/// MCP 主机目录测试只需要一个可用会话占位，绝不调用终端能力。
+/// The MCP host catalog test needs only one usable session placeholder and never calls terminal
+/// capabilities.
 struct DummySessionService;
 
 #[async_trait]
@@ -172,7 +173,8 @@ impl SessionService for DummySessionService {
     }
 }
 
-/// 内存主机仓储支持列表、读取与 CAS 保存，足以覆盖 MCP 更新既有 NoAuth 主机。
+/// In-memory host repository supporting list, load, and CAS save, sufficient to cover the MCP
+/// update of an existing NoAuth host.
 struct MemoryHosts {
     hosts: Mutex<HashMap<String, ManagedHost>>,
     next_revision: AtomicUsize,
@@ -293,7 +295,8 @@ impl HostManagementRepository for MemoryHosts {
     }
 }
 
-/// Vault fake 只在需要保存新密码时提供密封回执，测试不接触真实密钥文件。
+/// The vault fake provides a sealed receipt only when saving a new password; the test never
+/// touches real key files.
 #[derive(Default)]
 struct MemoryVault {
     entries: Mutex<HashMap<String, Zeroizing<String>>>,
@@ -339,7 +342,8 @@ impl CredentialVaultRepository for MemoryVault {
 }
 
 impl MemoryVault {
-    /// 复制当前 Vault 内容快照，供拒绝测试确认没有任何隐含写入或覆盖。
+    /// Copy the current vault content snapshot, for rejection tests to confirm no implicit write or
+    /// overwrite occurred.
     fn snapshot(&self) -> HashMap<String, String> {
         self.entries
             .lock()
@@ -350,7 +354,8 @@ impl MemoryVault {
     }
 }
 
-/// 将指定主机与隔离 Vault 包装为内存仓储与服务，供断言 Vault 零变更的场景复用。
+/// Wrap the specified host and isolated vault into an in-memory repository and services, reused
+/// by scenarios asserting zero vault changes.
 fn fixture_for_host_with_vault(
     host: ManagedHost,
     vault: Arc<MemoryVault>,
@@ -364,12 +369,14 @@ fn fixture_for_host_with_vault(
     (repository, services, id)
 }
 
-/// 将指定主机包装为内存仓储与带凭据服务的 McpServices，供各来源更新场景复用。
+/// Wrap the specified host into an in-memory repository and credential-bearing McpServices,
+/// reused by each source-update scenario.
 fn fixture_for_host(host: ManagedHost) -> (Arc<MemoryHosts>, McpServices, HostId) {
     fixture_for_host_with_vault(host, Arc::new(MemoryVault::default()))
 }
 
-/// 预置带 RDP 密码引用的主机与已加密 Vault 条目，覆盖认证边界拒绝后的零写入断言。
+/// Seed a host with an RDP password reference and an encrypted vault entry, covering the
+/// zero-write assertion after auth-boundary rejection.
 fn rdp_fixture() -> (Arc<MemoryHosts>, McpServices, HostId, Arc<MemoryVault>) {
     let reference = "credential:kerminal:rdp-host:rdp-existing:target:password:v1";
     let vault = Arc::new(MemoryVault::default());
@@ -412,7 +419,8 @@ fn rdp_fixture() -> (Arc<MemoryHosts>, McpServices, HostId, Arc<MemoryVault>) {
     (repository, services, id, vault)
 }
 
-/// 构造指定认证模式与材料的 SSH 夹具主机，供 MCP 更新路径测试复用。
+/// Build an SSH fixture host with the specified auth mode and material, reused by MCP update-path
+/// tests.
 fn ssh_fixture_host(
     id: &str,
     authentication_mode: HostAuthenticationMode,
@@ -447,7 +455,8 @@ fn ssh_fixture_host(
     }
 }
 
-/// 通过生产 MCP 分派入口提交 upsert 参数，统一断言真实结果。
+/// Submit upsert arguments through the production MCP dispatch entry and assert the real result
+/// uniformly.
 async fn upsert(services: &McpServices, arguments: Value) -> rmcp::model::CallToolResult {
     let arguments: Map<String, Value> =
         serde_json::from_value(arguments).expect("valid argument object");
@@ -460,7 +469,8 @@ async fn upsert(services: &McpServices, arguments: Value) -> rmcp::model::CallTo
     .await
 }
 
-/// 预置显式无认证主机，返回仓储引用和带凭据服务的 McpServices。
+/// Seed an explicit no-auth host and return the repository reference and credential-bearing
+/// McpServices.
 fn no_auth_fixture() -> (Arc<MemoryHosts>, McpServices, HostId) {
     let host = ManagedHost {
         id: HostId::parse("no-auth-existing").expect("valid host id"),
@@ -492,7 +502,8 @@ fn no_auth_fixture() -> (Arc<MemoryHosts>, McpServices, HostId) {
     fixture_for_host(host)
 }
 
-/// 目录投影为无认证主机输出 authMode: "none"，且不暴露任何凭据引用或私钥路径。
+/// The catalog projects a no-auth host with authMode: "none" and exposes no credential reference
+/// or private-key path.
 #[tokio::test]
 async fn host_list_reports_no_auth_as_none() {
     let (_repository, services, id) = no_auth_fixture();
@@ -522,7 +533,8 @@ async fn host_list_reports_no_auth_as_none() {
     }
 }
 
-/// 省略 authType 更新既有 NoAuth 主机时保留无认证模式，并输出正确摘要与凭据状态。
+/// Updating an existing NoAuth host while omitting authType keeps no-auth mode and outputs the
+/// correct summary and credential status.
 #[tokio::test]
 async fn host_upsert_without_auth_type_preserves_existing_no_auth() {
     let (repository, services, id) = no_auth_fixture();
@@ -569,7 +581,8 @@ async fn host_upsert_without_auth_type_preserves_existing_no_auth() {
     assert_eq!(saved.authentication, Some(SshAuthentication::NoAuth));
 }
 
-/// 密码主机省略 authType 时沿用既有 Vault 密码；显式传入新密码时更新为新的 Vault 引用。
+/// A password host omitting authType reuses the existing vault password; an explicit new password
+/// updates to a new vault reference.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_upsert_reuses_and_replaces_password_vault_source() {
@@ -653,7 +666,8 @@ async fn host_upsert_reuses_and_replaces_password_vault_source() {
     assert_eq!(body["data"]["secretRef"], secret.as_str());
 }
 
-/// 文件私钥主机省略 authType 时按真实文件来源回执，更新口令后仍不伪报 Vault。
+/// A file-key host omitting authType reports the real file source and still does not falsely claim
+/// vault after updating the passphrase.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_upsert_preserves_file_private_key_source() {
@@ -739,7 +753,8 @@ async fn host_upsert_preserves_file_private_key_source() {
     ));
 }
 
-/// Vault 私钥主机既可省略 authType 沿用旧引用，也可从无认证主机接收新私钥写入 Vault。
+/// A vault-key host can either omit authType to reuse the old reference, or receive a new key from
+/// a no-auth host to write into the vault.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_upsert_reuses_and_writes_vault_private_key_source() {
@@ -822,7 +837,7 @@ async fn host_upsert_reuses_and_writes_vault_private_key_source() {
     );
 }
 
-/// Agent 主机省略 authType 时保留 Agent 模式，并回执无主机认证材料。
+/// An Agent host omitting authType keeps Agent mode and reports no host credential material.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_upsert_preserves_agent_source() {
@@ -859,7 +874,8 @@ async fn host_upsert_preserves_agent_source() {
     );
 }
 
-/// 既有私钥模式缺少路径与 Vault 凭据时必须在保存前拒绝，不得产生伪成功回执或改写主机。
+/// When an existing private-key mode lacks both a path and a vault credential, it must be rejected
+/// before saving, with no false-success receipt and no host rewrite.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_upsert_rejects_incomplete_private_key_before_save() {
@@ -897,7 +913,8 @@ async fn host_upsert_rejects_incomplete_private_key_before_save() {
     assert_eq!(after.authentication, before.authentication);
 }
 
-/// 冻结输入契约仍拒绝显式 authType=none，且失败不会修改既有主机。
+/// The frozen input contract still rejects explicit authType=none, and a failure does not modify
+/// the existing host.
 #[tokio::test]
 async fn host_upsert_rejects_explicit_no_auth_auth_type_contract() {
     let (repository, services, id) = no_auth_fixture();
@@ -930,7 +947,8 @@ async fn host_upsert_rejects_explicit_no_auth_auth_type_contract() {
     );
 }
 
-/// 断言 RDP 主机拒绝指定 authType 时，主机 revision、名称与 Vault 内容均保持原状。
+/// Assert that when an RDP host rejects the specified authType, host revision, name, and vault
+/// contents all remain unchanged.
 async fn assert_rdp_rejects_auth_type(auth_type: &str) {
     let (repository, services, id, vault) = rdp_fixture();
     let before = repository.host(id.as_str()).expect("seed RDP host");
@@ -969,13 +987,14 @@ async fn assert_rdp_rejects_auth_type(auth_type: &str) {
     assert_eq!(vault.snapshot(), vault_before, "authType {auth_type:?}");
 }
 
-/// 既有 RDP 主机省略 protocol 并显式传入 authType=none 时必须在保存前拒绝，不能当作密码写入。
+/// An existing RDP host omitting protocol and explicitly passing authType=none must be rejected
+/// before saving, not written as a password.
 #[tokio::test]
 async fn host_upsert_rejects_explicit_none_auth_type_for_existing_rdp_without_writes() {
     assert_rdp_rejects_auth_type("none").await;
 }
 
-/// 既有 RDP 主机对未知、带前后空格或混合大小写的 authType 同样拒绝且零写入。
+/// An existing RDP host likewise rejects unknown, padded, or mixed-case authType with zero writes.
 #[tokio::test]
 async fn host_upsert_rejects_unknown_or_padded_auth_type_for_existing_rdp_without_writes() {
     for auth_type in ["kerberos", " password ", " none ", "Password"] {
@@ -983,7 +1002,8 @@ async fn host_upsert_rejects_unknown_or_padded_auth_type_for_existing_rdp_withou
     }
 }
 
-/// 既有私钥主机的路径为空白或含控制字符时，MCP 更新必须在保存前拒绝且不改写主机。
+/// When an existing private-key host path is blank or contains control characters, the MCP update
+/// must reject before saving without rewriting the host.
 #[tokio::test]
 async fn host_upsert_rejects_invalid_private_key_path_before_save() {
     for invalid_path in [

@@ -1,4 +1,4 @@
-//! SSH 初始命令的 MCP wire 映射回归测试。
+//! Regression tests for the MCP wire mapping of SSH initial commands.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::ssh_initial_command_value;
 
-/// Shell 文本按原始脚本保留，wire 不把它误解释为可执行程序与 argv。
+/// Shell text is kept as the original script; wire does not misread it as an executable and argv.
 #[test]
 fn shell_command_keeps_script_semantics() {
     let command = SshInitialCommand::Shell("printf '%s' hello".to_owned());
@@ -18,7 +18,8 @@ fn shell_command_keeps_script_semantics() {
     );
 }
 
-/// 结构化启动命令逐项输出 argv，避免空格拼接丢失参数边界。
+/// A structured launch command outputs argv item by item, avoiding losing argument boundaries via
+/// space joining.
 #[test]
 fn process_command_keeps_program_and_argument_boundaries() {
     let command = SshInitialCommand::Process {
@@ -36,7 +37,8 @@ fn process_command_keeps_program_and_argument_boundaries() {
     );
 }
 
-/// 未指定初始命令时保留旧的可空状态，不构造空 shell 命令。
+/// When no initial command is specified, keep the legacy nullable state and do not construct an
+/// empty shell command.
 #[test]
 fn missing_command_stays_null() {
     assert!(ssh_initial_command_value(None).is_null());

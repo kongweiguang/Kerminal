@@ -1,4 +1,5 @@
-//! 外部插件 MCP 工具命名解析、载荷转换与分派边界单元测试。
+//! Unit tests for external plugin MCP tool name parsing, payload conversion, and dispatch
+//! boundaries.
 //!
 //! @author kongweiguang
 
@@ -300,7 +301,8 @@ fn sample_prepared(id: &str, tool_name: &str) -> Arc<PreparedPlugin> {
     })
 }
 
-/// 验证 `plugin_<publisher>_<name>_<tool>` 命名与反解析支持局部工具名带多个下划线，并拒绝点号、非法前缀或空工具名。
+/// Verify `plugin_<publisher>_<name>_<tool>` naming and parsing supports local tool names with
+/// multiple underscores, and rejects dots, invalid prefixes, or empty tool names.
 ///
 /// @author kongweiguang
 #[test]
@@ -321,14 +323,16 @@ fn plugin_tool_name_roundtrip_and_validation() {
     assert!(parse_plugin_tool_name("plugin.acme.git-tools.repo.status").is_none());
     assert!(parse_plugin_tool_name("plugin_acme_git-tools_repo.status").is_none());
 
-    // 超长插件工具名（> 64 字符）也必须被严格拒绝，防止宿主函数名校验拦截。
+    // Overlong plugin tool names (> 64 chars) must also be strictly rejected, preventing host
+    // function-name validation from blocking them.
     let too_long = format!("plugin_acme_git-tools_{}", "a".repeat(50));
     assert!(too_long.len() > 64);
     assert!(!kerminal_plugin_protocol::is_valid_mcp_tool_name(&too_long));
     assert!(parse_plugin_tool_name(&too_long).is_none());
 }
 
-/// 验证 `convert_plugin_mcp_result` 同时兼容 `McpCallResult` 结构与普通 JSON 对象响应。
+/// Verify `convert_plugin_mcp_result` is compatible with both the `McpCallResult` structure and
+/// plain JSON object responses.
 ///
 /// @author kongweiguang
 #[test]
@@ -366,7 +370,8 @@ fn convert_plugin_mcp_result_handles_protocol_and_plain_json() {
     ));
 }
 
-/// 验证已取消 token、禁用插件门禁和参数 schema 错误均在拉起进程前拦截。
+/// Verify a cancelled token, disabled plugin gating, and argument schema errors are all
+/// intercepted before starting a process.
 ///
 /// @author kongweiguang
 #[tokio::test]

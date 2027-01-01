@@ -1,8 +1,10 @@
-//! `asset-url` 子命令的批量 JSON 契约回归，复用协议契约测试的黄金样本。
+//! Batch JSON contract regression for the `asset-url` subcommand, reusing the golden samples of
+//! the protocol contract tests.
 //!
-//! 样本列表与 `sdk/protocol/tests/asset_url_contract.rs` 保持逐字一致；调整时必须
-//! 同步两侧。本测试通过真实二进制验证 stdin/stdout 行为：不联网、不读凭据，
-//! 含拒绝条目的批量请求以非零状态失败且逐条可区分。
+//! The sample lists stay verbatim identical to `sdk/protocol/tests/asset_url_contract.rs`; when
+//! adjusting them, update both sides in sync. This test verifies stdin/stdout behavior through the
+//! real binary: no network, no credential reads, and a batch request containing rejected entries
+//! fails with a non-zero status and distinguishable per-entry results.
 //!
 //! @author kongweiguang
 
@@ -10,7 +12,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-/// 必须被接受的输入：与协议契约测试的 ACCEPTED 逐字一致。
+/// Inputs that must be accepted: verbatim identical to ACCEPTED in the protocol contract tests.
 const ACCEPTED: &[&str] = &[
     "https://example.com/asset",
     "http://example.com/asset?version=1&mirror=cn",
@@ -30,7 +32,8 @@ const ACCEPTED: &[&str] = &[
     "http://lan-host.local/asset",
 ];
 
-/// 必须被拒绝的输入：与协议契约测试的 REJECTED 逐字一致（期望原因在断言中体现）。
+/// Inputs that must be rejected: verbatim identical to REJECTED in the protocol contract tests
+/// (the expected reason is reflected in assertions).
 const REJECTED: &[&str] = &[
     "ftp://example.com/asset",
     "data:text/plain,asset",
@@ -58,7 +61,7 @@ const REJECTED: &[&str] = &[
     "https://example.com:0/asset",
 ];
 
-/// 在临时目录中运行 CLI，注入 stdin 并捕获 stdout/stderr。
+/// Run the CLI in a temp directory, inject stdin, and capture stdout/stderr.
 fn run_cli(stdin: &str) -> (std::process::Output, String) {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_kerminal-plugin"))
@@ -75,13 +78,14 @@ fn run_cli(stdin: &str) -> (std::process::Output, String) {
         .write_all(stdin.as_bytes())
         .expect("write stdin");
     let output = child.wait_with_output().expect("CLI should finish");
-    // 先取 stdout 再交出 output，避免返回元组时把已被移动的结构体再借用一次。
+    // Take stdout before handing over output, avoiding borrowing the moved struct again when
+    // returning the tuple.
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     (output, stdout)
 }
 
 #[test]
-/// 全部接受的批量请求返回零状态，且逐条给出规范化 URL。
+/// An all-accepted batch request returns a zero status and gives the normalized URL per entry.
 fn accepted_batch_succeeds_with_normalized_urls() {
     let request = serde_json::json!({ "urls": ACCEPTED });
     let (output, stdout) = run_cli(&request.to_string());
@@ -98,12 +102,14 @@ fn accepted_batch_succeeds_with_normalized_urls() {
         assert_eq!(entry["index"], index);
         assert_eq!(entry["ok"], true, "{raw}");
         assert!(entry["normalized"].is_string(), "{raw}");
-        // 成功条目必须携带解析器字段，市场侧据此免于二次解析。
+        // Successful entries must carry parser fields, so the marketplace side can avoid a second
+        // parse.
         assert!(entry["scheme"].is_string(), "{raw}");
         assert!(entry["host"].is_string(), "{raw}");
         assert!(entry["port"].is_u64(), "{raw}");
     }
-    // IDN 原文按共享契约规范化为 A-label，登记侧可直接比对 xn--2ba 等宿主已证实标签。
+    // IDN originals normalize to A-labels per the shared contract, and the registration side can
+    // compare verified host labels such as xn--2ba directly.
     let normalized: Vec<&str> = results
         .iter()
         .filter_map(|entry| entry["normalized"].as_str())
@@ -115,10 +121,11 @@ fn accepted_batch_succeeds_with_normalized_urls() {
 }
 
 #[test]
-/// 成功条目的 scheme/host/port 来自同一解析对象：正常域名、IDN、IPv6、显式与默认端口。
+/// A successful entry's scheme/host/port come from the same parsed object: normal domains, IDN,
+/// IPv6, explicit and default ports.
 ///
-/// host 是解析器 `host_str()` 原样（IPv6 保留方括号），port 是有效端口
-/// （显式优先，否则该协议的默认值），scheme 一律小写。
+/// host is the parser's `host_str()` verbatim (IPv6 keeps brackets), port is the effective port
+/// (explicit takes precedence, otherwise the protocol default), and scheme is always lowercase.
 fn parsed_fields_cover_domains_idn_ipv6_and_ports() {
     let request = serde_json::json!({
         "urls": [
@@ -138,17 +145,17 @@ fn parsed_fields_cover_domains_idn_ipv6_and_ports() {
     let payload: Value = serde_json::from_str(&stdout).expect("stdout JSON");
     let results = payload["results"].as_array().expect("results array");
 
-    // 正常域名 + 默认端口；scheme 由解析器小写化。
+    // Normal domain + default port; scheme is lowercased by the parser.
     assert_eq!(results[0]["scheme"], "https");
     assert_eq!(results[0]["host"], "example.com");
     assert_eq!(results[0]["port"], 443);
-    // 显式端口优先于协议默认值。
+    // An explicit port takes precedence over the protocol default.
     assert_eq!(results[1]["scheme"], "http");
     assert_eq!(results[1]["port"], 8443);
-    // Unicode IDN 的 host 是解析器产出的 A-label 原样文本。
+    // The host of a Unicode IDN is the parser-produced A-label text verbatim.
     assert_eq!(results[2]["host"], "xn--fsqu00a.xn--0zwm56d");
     assert_eq!(results[2]["port"], 443);
-    // IPv6 的 host 保留方括号约定；port 是显式值。
+    // The IPv6 host keeps the bracket convention; port is the explicit value.
     assert_eq!(results[3]["host"], "[2001:db8::1]");
     assert_eq!(results[3]["port"], 8443);
     assert_eq!(results[4]["scheme"], "http");
@@ -157,7 +164,8 @@ fn parsed_fields_cover_domains_idn_ipv6_and_ports() {
 }
 
 #[test]
-/// 含拒绝条目的批量请求以非零状态失败，stdout 仍逐条给出可区分的错误分类。
+/// A batch request with rejected entries fails with a non-zero status, while stdout still gives a
+/// distinguishable error classification per entry.
 fn rejected_batch_fails_with_distinguishable_reasons() {
     let request = serde_json::json!({ "urls": REJECTED });
     let (output, stdout) = run_cli(&request.to_string());
@@ -170,13 +178,15 @@ fn rejected_batch_fails_with_distinguishable_reasons() {
         assert_eq!(entry["ok"], false, "{raw}");
         let reason = entry["error"].as_str().expect("error text");
         assert!(!reason.is_empty(), "{raw}");
-        // 错误文案是固定规则名，不能包含输入原文（前缀拼进错误也算泄露）；
-        // 空样本的 contains("") 恒真没有判别力，只在非空输入上检查。
+        // The error text is a fixed rule name and must not contain the raw input (even a prefix
+        // embedded in the error counts as a leak); an empty sample's contains("") is always true and
+        // not discriminative, so only check non-empty inputs.
         if !raw.is_empty() {
             assert!(!reason.contains(*raw), "error must not contain the input");
         }
     }
-    // 凭据类与片段类分别映射到不同固定文案，调用方可区分失败类别。
+    // Credential-like and fragment-like cases map to different fixed messages, so callers can
+    // distinguish failure categories.
     let userinfo = results[2]["error"].as_str().unwrap();
     let fragment = results[9]["error"].as_str().unwrap();
     let zero_port = results[22]["error"].as_str().unwrap();
@@ -186,9 +196,10 @@ fn rejected_batch_fails_with_distinguishable_reasons() {
 }
 
 #[test]
-/// 带敏感 query 的被拒 URL 不得把令牌带入 stdout/stderr 任一输出。
+/// A rejected URL with a sensitive query must not carry the token into either stdout or stderr.
 ///
-/// 断言失败日志本身也只输出布尔结果，不打印输出内容，避免测试自身泄露标记秘密。
+/// Assertion failure logs themselves output only booleans and do not print the output content,
+/// avoiding the test leaking the marker secret.
 fn rejected_url_with_secret_query_does_not_leak_marker() {
     let marker = "leaked-secret-marker-3f9d";
     let secret_url = format!("https://user:pass@example.com/asset?token={marker}");
@@ -201,10 +212,11 @@ fn rejected_url_with_secret_query_does_not_leak_marker() {
 }
 
 #[test]
-/// locations 检查要求合法 base，并把相对与绝对 Location 用同一契约判定。
+/// locations checks require a valid base and judge relative and absolute Locations under the same
+/// contract.
 ///
-/// 重定向目标的成功条目输出与初始 URL 相同的解析器字段，相对 Location
-/// 继承基准的 scheme/host，端口取基准的默认值。
+/// Successful redirect-target entries output the same parser fields as the initial URL; a relative
+/// Location inherits the base's scheme/host and takes the base's default port.
 fn locations_checks_use_base_and_share_contract() {
     let request = serde_json::json!({
         "base": "https://public.example:8443/asset",
@@ -219,28 +231,32 @@ fn locations_checks_use_base_and_share_contract() {
     assert_eq!(results[1]["ok"], true);
     assert_eq!(results[2]["ok"], false);
     assert_eq!(results[3]["ok"], false);
-    // 相对 Location 继承基准 origin：scheme/host 与基准一致，端口取基准显式值。
+    // A relative Location inherits the base origin: scheme/host match the base, and port takes
+    // the base's explicit value.
     assert_eq!(results[0]["scheme"], "https");
     assert_eq!(results[0]["host"], "public.example");
     assert_eq!(results[0]["port"], 8443);
     assert_eq!(results[0]["normalized"], "https://public.example:8443/next");
-    // 绝对重定向目标按自身 authority 输出字段。
+    // An absolute redirect target outputs fields by its own authority.
     assert_eq!(results[1]["host"], "cdn.example");
     assert_eq!(results[1]["port"], 443);
 }
 
 #[test]
-/// 非法 base、无效 JSON 与缺少字段都以明确错误失败，不能把无输入当成全部通过。
+/// Invalid base, invalid JSON, and missing fields all fail with explicit errors; no input must not
+/// be treated as all-passed.
 ///
-/// 显式 base 的校验先于必填字段检查：即使没有任何 urls/locations，
-/// 坏基准也必须按共享契约给出明确失败，不被更早的结构错误掩盖。
+/// Explicit base validation precedes required-field checks: even with no urls/locations, a bad
+/// base must yield an explicit failure per the shared contract, not be masked by an earlier
+/// structural error.
 fn invalid_requests_fail_explicitly() {
     for (request, marker) in [
         (
             r#"{"urls": [], "base": "http://@bad.example/"}"#,
             "base 不是合法",
         ),
-        // 无任何条目字段的请求同样先校验 base，再报缺少 urls/locations。
+        // A request with no entry fields also validates base first, then reports missing
+        // urls/locations.
         (r#"{"base": "http://example.com:0/"}"#, "base 不是合法"),
         (r#"{"locations": ["/next"]}"#, "base"),
         (r#"{"unknown": 1}"#, "请求 JSON 无效"),
@@ -254,7 +270,7 @@ fn invalid_requests_fail_explicitly() {
 }
 
 #[test]
-/// 缺少 urls 与 locations 的请求独立失败，与 base 错误可区分。
+/// A request missing both urls and locations fails independently, distinguishable from a base error.
 fn missing_entry_fields_fail_explicitly() {
     let (output, _) = run_cli(r#"{}"#);
     assert!(!output.status.success());
@@ -264,7 +280,8 @@ fn missing_entry_fields_fail_explicitly() {
 }
 
 #[test]
-/// 合法的无 locations base 不产生任何条目也不失败；请求契约允许只核对基准本身。
+/// A valid base without locations produces no entries and does not fail; the request contract
+/// allows checking only the base itself.
 fn valid_base_without_locations_succeeds() {
     let (output, stdout) = run_cli(r#"{"urls": [], "base": "https://mirror.example:8443/a"}"#);
     assert!(
@@ -278,10 +295,11 @@ fn valid_base_without_locations_succeeds() {
 }
 
 #[test]
-/// JSON 解析错误只输出固定文案：未知字段名原文（可能是误写成键的带凭据 URL）绝不回显。
+/// JSON parse errors output only fixed messages: the raw unknown field name (possibly a
+/// credential-bearing URL misspelled as a key) is never echoed.
 fn parse_errors_do_not_echo_sensitive_keys() {
-    // 调用方把带令牌的 URL 误写成 JSON 键时，serde_json 的 unknown field 错误
-    // 本会携带该键原文；这里断言 stderr 与 stdout 都不包含它。
+    // When a caller misspells a token-bearing URL as a JSON key, serde_json's unknown field error
+    // would carry the raw key; here we assert neither stderr nor stdout contains it.
     let secret_key = r#"{"https://example.com/asset?token=topsecret": 1}"#;
     let (output, stdout) = run_cli(secret_key);
     assert!(!output.status.success());
@@ -292,7 +310,8 @@ fn parse_errors_do_not_echo_sensitive_keys() {
 }
 
 #[test]
-/// asset-url 拒绝任何参数，保持纯计算入口不携带路径、凭据或副作用。
+/// asset-url rejects any arguments, keeping the pure-computation entry free of paths,
+/// credentials, or side effects.
 fn asset_url_rejects_arguments() {
     let output = Command::new(env!("CARGO_BIN_EXE_kerminal-plugin"))
         .args(["asset-url", "--out", "x"])

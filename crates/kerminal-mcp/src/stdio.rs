@@ -1,4 +1,5 @@
-//! MCP stdio 无窗口传输宿主；stdin/stdout 仅承载 JSON-RPC 帧，退出遵循有界回收。
+//! Headless MCP stdio transport host; stdin/stdout carry only JSON-RPC frames, and exit follows
+//! bounded reclamation.
 //!
 //! @author kongweiguang
 
@@ -17,9 +18,11 @@ use crate::{McpServices, McpTransportMode, protocol::KerminalMcpHandler};
 
 const STDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 以标准输入输出运行无窗口 MCP 服务；外部关闭信号或 stdin EOF 均触发有序收尾。
+/// Run the headless MCP service over standard input/output; an external shutdown signal or
+/// stdin EOF triggers orderly wind-down.
 ///
-/// 生产 stdio 入口先强制校验无头依赖完整，拒绝半装配对外发布完整工具目录。
+/// The production stdio entry first enforces that headless dependencies are complete, refusing
+/// to publish the full tool catalog from a half-wired setup.
 ///
 /// @author kongweiguang
 pub async fn serve_stdio(services: McpServices, shutdown: CancellationToken) -> AppResult<()> {
@@ -29,9 +32,11 @@ pub async fn serve_stdio(services: McpServices, shutdown: CancellationToken) -> 
     serve_transport(services, stdio(), shutdown).await
 }
 
-/// 面向任意 RMCP 传输运行同一套无头工具路由，供生产 stdio 与内存 duplex 协议测试共用。
+/// Run the same headless tool routing over any RMCP transport, shared by production stdio and
+/// in-memory duplex protocol tests.
 ///
-/// 若客户端在握手前直接关闭管道或进程收到取消信号，按正常收尾退出而不是上报误导性初始化错误。
+/// If the client closes the pipe before handshake or the process receives a cancellation signal,
+/// exit as a normal wind-down rather than reporting a misleading initialization error.
 ///
 /// @author kongweiguang
 pub async fn serve_transport<T, E, A>(
@@ -102,7 +107,8 @@ where
     Ok(())
 }
 
-/// 将 RMCP 循环退出原因映射为统一应用错误，避免静默吞掉 worker panic。
+/// Map the RMCP loop exit reason to a unified application error, avoiding silently swallowing a
+/// worker panic.
 ///
 /// @author kongweiguang
 fn handle_wait_result(

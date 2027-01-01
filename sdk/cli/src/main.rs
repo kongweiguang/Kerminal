@@ -1,4 +1,4 @@
-//! 开发命令仅报告已完成的步骤，失败均以非零状态退出。
+//! Dev commands report only completed steps; failures always exit with a non-zero status.
 //! @author kongweiguang
 
 use std::{
@@ -16,7 +16,8 @@ use kerminal_plugin_protocol::{
     ManifestPolicy, Platform, PluginRuntime, parse_manifest, validate_package,
 };
 
-/// 错误统一从 stderr 输出，避免调用方把失败当作发布成功。
+/// Errors are uniformly printed to stderr, avoiding callers treating a failure as a successful
+/// release.
 fn main() {
     if let Err(error) = execute() {
         eprintln!("kerminal-plugin: {error}");
@@ -24,7 +25,7 @@ fn main() {
     }
 }
 
-/// 严格拒绝未知和重复选项，使发布脚本中的笔误不会被忽略。
+/// Strictly reject unknown and duplicate options, so typos in release scripts are not ignored.
 fn execute() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);
     let command = arguments.next().unwrap_or_else(|| "help".into());
@@ -49,8 +50,9 @@ kerminal-plugin --licenses"
         );
         return Ok(());
     }
-    // asset-url 只从 stdin 读批量 JSON，不接受任何选项或位置参数，
-    // 保持纯计算契约：不发网络请求、不读取工作区或凭据。
+    // asset-url reads batch JSON only from stdin and accepts no options or positional arguments,
+    // keeping the pure-computation contract: no network requests, no reading the workspace or
+    // credentials.
     if command == "asset-url" {
         if arguments.next().is_some() {
             return Err("asset-url 不接受参数，请求请从 stdin 传入".into());
@@ -256,7 +258,8 @@ kerminal-plugin --licenses"
     Ok(())
 }
 
-/// 只在命令约定的名称后缀中识别平台，不把任意文件名视为可信资产。
+/// Recognize the platform only from the command-specified name suffix, not treating arbitrary file
+/// names as trusted assets.
 fn infer_asset_platform(path: &Path) -> Option<Platform> {
     let name = path.file_name()?.to_str()?;
     [
@@ -273,7 +276,7 @@ fn infer_asset_platform(path: &Path) -> Option<Platform> {
     .and_then(|platform| parse_platform(platform).ok())
 }
 
-/// 字符串选项拒绝非 UTF-8，路径选项则保留操作系统原始路径。
+/// String options reject non-UTF-8, while path options preserve the OS's raw path.
 fn option_text<'a>(
     options: &'a BTreeMap<String, Option<OsString>>,
     name: &str,
@@ -285,7 +288,7 @@ fn option_text<'a>(
         .transpose()
 }
 
-/// 路径使用 OsString，避免 Windows 非 ASCII 工作目录被错误转换。
+/// Paths use OsString, avoiding Windows non-ASCII working directories being converted incorrectly.
 fn option_path(options: &BTreeMap<String, Option<OsString>>, name: &str) -> Option<PathBuf> {
     options
         .get(name)
@@ -293,7 +296,8 @@ fn option_path(options: &BTreeMap<String, Option<OsString>>, name: &str) -> Opti
         .map(PathBuf::from)
 }
 
-/// 无位置参数的命令必须拒绝多余输入，避免脚本引用了错误目录却继续执行。
+/// Commands with no positional arguments must reject extra input, avoiding scripts continuing
+/// after referencing the wrong directory.
 fn require_no_positionals(positionals: &[OsString]) -> Result<()> {
     if positionals.is_empty() {
         Ok(())

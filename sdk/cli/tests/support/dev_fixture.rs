@@ -1,4 +1,5 @@
-//! 用无窗口进程模拟开发桌面，验证隔离根和重载文件的真实交接。
+//! Simulate the dev desktop with a windowless process, verifying the real handoff of the isolated
+//! root and reload file.
 //! @author kongweiguang
 
 use std::{
@@ -8,7 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// 只从受控测试目录报告真实参数，避免访问运行中的桌面或用户配置。
+/// Report real arguments only from the controlled test directory, avoiding touching a running
+/// desktop or user configuration.
 fn main() -> io::Result<()> {
     let control = PathBuf::from(
         env::var_os("KERMINAL_DEV_TEST_CONTROL")

@@ -1,4 +1,5 @@
-//! 只供 HTTP 生命周期测试装配命令用例，避免触碰真实配置或历史数据库。
+//! Wire command use cases only for the HTTP lifecycle test, avoiding touching real config or the
+//! history database.
 //!
 //! @author kongweiguang
 
@@ -29,7 +30,8 @@ struct UnusedHistoryRepository;
 struct UnusedCommandCatalog;
 struct UnusedSuggestions;
 
-/// 构造不访问磁盘的 CommandsService；fake session 不提供可信 prompt，历史仓储不会被调用。
+/// Build a CommandsService that does not access disk; the fake session provides no trusted
+/// prompt, so the history repository is never called.
 pub fn empty_commands_service(sessions: Arc<dyn SessionService>) -> CommandsService {
     CommandsService::new(
         Arc::new(UnusedHistoryRepository),
@@ -42,12 +44,14 @@ pub fn empty_commands_service(sessions: Arc<dyn SessionService>) -> CommandsServ
 
 #[async_trait]
 impl CommandHistoryRepository for UnusedHistoryRepository {
-    /// 标明 fake 仓储可用，历史提交一旦发生仍会进入 append 断言边界。
+    /// Mark the fake repository as available; any history submission would still hit the append
+    /// assertion boundary.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 此 HTTP lifecycle 不验证历史查询，因此拒绝意外扩大测试职责。
+    /// This HTTP lifecycle does not verify history queries and rejects to avoid unexpectedly
+    /// widening test scope.
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -57,21 +61,22 @@ impl CommandHistoryRepository for UnusedHistoryRepository {
         ))
     }
 
-    /// 生命周期 fixture 不提供可信 prompt；如意外记录历史则显式暴露错误。
+    /// The lifecycle fixture provides no trusted prompt; if history is accidentally recorded it
+    /// explicitly exposes the error.
     async fn append(&self, _draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
         ))
     }
 
-    /// 本测试不覆盖删除历史工具。
+    /// This test does not cover the delete-history tool.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
         ))
     }
 
-    /// 本测试不覆盖清理历史工具。
+    /// This test does not cover the clear-history tool.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
@@ -81,7 +86,8 @@ impl CommandHistoryRepository for UnusedHistoryRepository {
 
 #[async_trait]
 impl SnippetRepository for UnusedCommandCatalog {
-    /// HTTP lifecycle 不读取片段目录，防止测试碰触配置文件。
+    /// The HTTP lifecycle does not read the snippet catalog, preventing tests from touching
+    /// configuration files.
     async fn list(
         &self,
         _request: SnippetCatalogListRequest,
@@ -91,7 +97,8 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 生命周期测试不验证目录身份；拒绝而非伪造“不存在”，避免掩盖意外调用。
+    /// The lifecycle test does not verify catalog identity; it rejects rather than fabricating
+    /// "not found", avoiding masking accidental calls.
     async fn catalog_identity_exists(
         &self,
         _origin: SnippetCatalogOrigin,
@@ -102,7 +109,8 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 本测试不执行片段批量导入，保持文件与 journal 完全不触碰。
+    /// This test does not perform snippet batch import, leaving files and journals completely
+    /// untouched.
     async fn commit_import_batch(
         &self,
         _request: SnippetImportBatchRequest,
@@ -112,35 +120,36 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 本测试不查询片段导入状态，避免把未装配的导入服务伪装成状态结果。
+    /// This test does not query snippet import status, avoiding faking a status result from an
+    /// unwired import service.
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         Err(AppError::unsupported(
             "snippet import is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不读取用户片段定义。
+    /// The HTTP lifecycle does not read user snippet definitions.
     async fn get_user(&self, _snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不保存片段定义。
+    /// The HTTP lifecycle does not save snippet definitions.
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不删除片段定义。
+    /// The HTTP lifecycle does not delete snippet definitions.
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不读取片段版本快照。
+    /// The HTTP lifecycle does not read snippet version snapshots.
     async fn get_user_versioned(
         &self,
         _snippet_id: String,
@@ -150,7 +159,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// HTTP lifecycle 不执行版本化片段保存。
+    /// The HTTP lifecycle does not perform versioned snippet saves.
     async fn save_user_versioned(
         &self,
         _definition: SnippetDefinition,
@@ -161,7 +170,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// HTTP lifecycle 不执行版本化片段删除。
+    /// The HTTP lifecycle does not perform versioned snippet deletes.
     async fn delete_user_versioned(
         &self,
         _snippet_id: String,
@@ -175,35 +184,35 @@ impl SnippetRepository for UnusedCommandCatalog {
 
 #[async_trait]
 impl WorkflowRepository for UnusedCommandCatalog {
-    /// HTTP lifecycle 不读取工作流目录。
+    /// The HTTP lifecycle does not read the workflow catalog.
     async fn list(&self, _request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不读取工作流定义。
+    /// The HTTP lifecycle does not read workflow definitions.
     async fn get(&self, _workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不保存工作流定义。
+    /// The HTTP lifecycle does not save workflow definitions.
     async fn save(&self, _workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不删除工作流定义。
+    /// The HTTP lifecycle does not delete workflow definitions.
     async fn delete(&self, _workflow_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// HTTP lifecycle 不读取工作流版本快照。
+    /// The HTTP lifecycle does not read workflow version snapshots.
     async fn get_versioned(
         &self,
         _workflow_id: String,
@@ -213,7 +222,7 @@ impl WorkflowRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// HTTP lifecycle 不执行版本化工作流保存。
+    /// The HTTP lifecycle does not perform versioned workflow saves.
     async fn save_versioned(
         &self,
         _workflow: CommandWorkflow,
@@ -224,7 +233,7 @@ impl WorkflowRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// HTTP lifecycle 不执行版本化工作流删除。
+    /// The HTTP lifecycle does not perform versioned workflow deletes.
     async fn delete_versioned(
         &self,
         _workflow_id: String,
@@ -238,12 +247,12 @@ impl WorkflowRepository for UnusedCommandCatalog {
 
 #[async_trait]
 impl CommandSuggestionProvider for UnusedSuggestions {
-    /// 不声明候选来源，避免测试运行时启动建议 provider。
+    /// Declare no candidate sources, avoiding starting suggestion providers in test runs.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         Vec::new()
     }
 
-    /// HTTP lifecycle 不执行命令建议查询。
+    /// The HTTP lifecycle does not execute command suggestion queries.
     async fn suggest(
         &self,
         _request: CommandSuggestionRequest,

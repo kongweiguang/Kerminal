@@ -1,7 +1,8 @@
-//! 冻结工具目录与核心工具族、端点作用域的一致性回归。
+//! Consistency regression for the frozen tool catalog, core tool families, and endpoint scopes.
 //!
-//! 通过 `#[path]` 作为 `protocol` 的子模块编译，直接复用生产目录与工具族映射；
-//! 测试实现留在 `tests/unit/`，src 仅保留模块声明。
+//! Compiled as a submodule of `protocol` via `#[path]`, directly reusing production catalog and
+//! tool-family mapping; the test implementation stays in `tests/unit/`, while src keeps only the
+//! module declaration.
 //!
 //! @author kongweiguang
 
@@ -9,10 +10,12 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-/// 冻结目录中的核心工具数量、端点划分、工具族映射与已移除工具边界必须保持一致。
+/// The core tool count, endpoint partition, tool-family mapping, and removed-tool boundary in
+/// the frozen catalog must stay consistent.
 ///
-/// 撤回 13 个伪内置单元后，`"kerminal"` 为唯一核心提供方；这里同时断言
-/// 全局/会话作用域划分、已知工具家族映射以及已移除名称不会出现在目录中。
+/// After withdrawing 13 pseudo-built-in units, `"kerminal"` is the only core provider; this also
+/// asserts the global/session scope partition, known tool family mapping, and that removed names
+/// do not appear in the catalog.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,8 +36,9 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
     assert!(!global.contains(tool_names::KERMINAL_AGENT_TARGET_CONTEXT));
     assert!(!global.contains("ssh.exec"));
 
-    // 防回归门禁：所有暴露的内置工具名必须与 `BUILTIN_TOOL_FAMILIES` 精确一致，
-    // 且满足跨宿主安全规则（无点号、仅 [A-Za-z0-9_-]、长度 <= 64）并映射到已知工具族。
+    // Anti-regression gate: all exposed built-in tool names must exactly match
+    // `BUILTIN_TOOL_FAMILIES`, satisfy the cross-host safety rule (no dots, only [A-Za-z0-9_-],
+    // length <= 64), and map to a known tool family.
     let catalog_names = enabled
         .iter()
         .map(|definition| definition.name.as_str())

@@ -1,4 +1,4 @@
-//! MCP runtime 同步任务的取消收尾与重试顺序。
+//! Cancellation wind-down and retry ordering of the MCP runtime sync task.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use super::run_endpoint_sync;
 
 const TEST_ENDPOINT: &str = "http://127.0.0.1:37657";
 
-/// 只用于 runtime 任务测试；除 endpoint 同步外的 Agent 用例必须显式失败。
+/// Used only by the runtime task test; Agent use cases other than endpoint sync must explicitly fail.
 struct FakeAgentService {
     calls: Mutex<Vec<Option<String>>>,
     fail_first: AtomicBool,
@@ -35,7 +35,8 @@ struct FakeAgentService {
 }
 
 impl FakeAgentService {
-    /// 创建可选首调用失败或等待取消的 fake，避免测试依赖文件仓储与真实 CLI。
+    /// Create a fake that can fail its first call or wait for cancellation, avoiding the test
+    /// depending on a file repository or real CLI.
     fn new(fail_first: bool, entered: Option<oneshot::Sender<()>>) -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
@@ -45,7 +46,7 @@ impl FakeAgentService {
         }
     }
 
-    /// 返回由 Agent endpoint 应用用例实际收到的有序目标序列。
+    /// Return the ordered targets actually received by the Agent endpoint use case.
     fn calls(&self) -> Vec<Option<String>> {
         self.calls.lock().expect("test mutex is healthy").clone()
     }
@@ -53,7 +54,8 @@ impl FakeAgentService {
 
 #[async_trait]
 impl AgentService for FakeAgentService {
-    /// 首次失败用来验证同一 endpoint 能通过后续调用显式重试；等待模式验证取消后会收尾。
+    /// A first-call failure verifies the same endpoint can be explicitly retried later; wait mode
+    /// verifies cleanup after cancellation.
     async fn configure_mcp_endpoint(
         &self,
         endpoint: Option<String>,
@@ -82,7 +84,7 @@ impl AgentService for FakeAgentService {
         Ok(())
     }
 
-    /// Runtime 同步测试不读取 Launcher 目录，未调用时明确拒绝。
+    /// The runtime sync test does not read the Launcher catalog; explicitly reject when called.
     async fn launcher_catalog(
         &self,
         _cancellation: CancellationToken,
@@ -90,7 +92,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// Runtime 同步测试不改 Launcher 选择，未调用时明确拒绝。
+    /// The runtime sync test does not change the Launcher selection; explicitly reject when called.
     async fn select_launcher(
         &self,
         _key: kerminal_domain::agents::AgentLauncherKey,
@@ -99,7 +101,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的 Agent 创建能力明确返回 unsupported。
+    /// Agent creation, not called by this test, explicitly returns unsupported.
     async fn create(
         &self,
         _request: CreateAgentSessionRequest,
@@ -108,12 +110,12 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的历史列表能力明确返回 unsupported。
+    /// History listing, not called by this test, explicitly returns unsupported.
     async fn list(&self, _cancellation: CancellationToken) -> AppResult<Vec<AgentSessionView>> {
         unused_agent_operation()
     }
 
-    /// Runtime 控制测试不访问历史投影。
+    /// The runtime control test does not access the history projection.
     async fn history(
         &self,
         _request: AgentHistoryRequest,
@@ -122,7 +124,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// Runtime 控制测试不从旧启动快照创建 Agent。
+    /// The runtime control test does not create Agents from old launch snapshots.
     async fn create_from_history(
         &self,
         _request: CreateAgentSessionFromHistoryRequest,
@@ -131,7 +133,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// Runtime 控制测试不改名 Agent 历史。
+    /// The runtime control test does not rename Agent history.
     async fn rename_title(
         &self,
         _request: RenameAgentSessionTitleRequest,
@@ -140,7 +142,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的单项查询能力明确返回 unsupported。
+    /// Single-item lookup, not called by this test, explicitly returns unsupported.
     async fn get(
         &self,
         _agent_session_id: AgentSessionId,
@@ -149,7 +151,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的恢复能力明确返回 unsupported。
+    /// Resume, not called by this test, explicitly returns unsupported.
     async fn resume(
         &self,
         _agent_session_id: AgentSessionId,
@@ -158,7 +160,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的归档能力明确返回 unsupported。
+    /// Archive, not called by this test, explicitly returns unsupported.
     async fn archive(
         &self,
         _agent_session_id: AgentSessionId,
@@ -167,7 +169,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的目标绑定能力明确返回 unsupported。
+    /// Target binding, not called by this test, explicitly returns unsupported.
     async fn bind_preferred_target(
         &self,
         _agent_session_id: AgentSessionId,
@@ -177,7 +179,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的目标解析能力明确返回 unsupported。
+    /// Target resolution, not called by this test, explicitly returns unsupported.
     async fn resolve_preferred_target(
         &self,
         _agent_session_id: AgentSessionId,
@@ -186,7 +188,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的上下文读取能力明确返回 unsupported。
+    /// Context reading, not called by this test, explicitly returns unsupported.
     async fn target_context(
         &self,
         _agent_session_id: AgentSessionId,
@@ -196,7 +198,8 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 此测试只覆盖 MCP endpoint 生命周期，临时 Agent preview 不在该 fake 的业务范围内。
+    /// This test only covers the MCP endpoint lifecycle; temporary Agent preview is outside the
+    /// business scope of this fake.
     ///
     /// @author kongweiguang
     async fn preview_text(
@@ -209,7 +212,8 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 此测试不向 Agent CLI 提交文本，fake 明确拒绝避免伪造 writer ACK。
+    /// This test does not submit text to the Agent CLI; the fake explicitly rejects to avoid
+    /// fabricating a writer ACK.
     ///
     /// @author kongweiguang
     async fn send_command_block_text(
@@ -220,7 +224,7 @@ impl AgentService for FakeAgentService {
         unused_agent_operation()
     }
 
-    /// 未被此测试调用的快照写入能力明确返回 unsupported。
+    /// Snapshot writing, not called by this test, explicitly returns unsupported.
     async fn record_terminal_snapshot(
         &self,
         _request: AgentTerminalSnapshotRequest,
@@ -230,12 +234,14 @@ impl AgentService for FakeAgentService {
     }
 }
 
-/// 将测试范围外的 Agent 操作统一拒绝，避免 fake 意外制造成功状态。
+/// Reject all Agent operations outside the test scope uniformly, avoiding the fake accidentally
+/// producing a success state.
 fn unused_agent_operation<T>() -> AppResult<T> {
     Err(AppError::unsupported("unused test Agent operation"))
 }
 
-/// 请求取消后，runtime 同步 wrapper 必须等待 Agent workspace 用例完成清理。
+/// After a request cancellation, the runtime sync wrapper must wait for the Agent workspace use
+/// case to finish cleanup.
 #[tokio::test]
 async fn endpoint_sync_cancellation_waits_for_agent_cleanup() {
     let (entered_sender, entered_receiver) = oneshot::channel();
@@ -258,7 +264,8 @@ async fn endpoint_sync_cancellation_waits_for_agent_cleanup() {
     assert!(agent.cleanup_completed.load(Ordering::Acquire));
 }
 
-/// CAS 失败保留相同 endpoint 供显式重试，最终停止同步按顺序写入 None。
+/// A CAS failure keeps the same endpoint for explicit retry, and the final stop sync writes None
+/// in order.
 #[tokio::test]
 async fn endpoint_sync_failure_can_retry_then_clear_in_order() {
     let agent = Arc::new(FakeAgentService::new(true, None));
@@ -306,7 +313,8 @@ async fn endpoint_sync_failure_can_retry_then_clear_in_order() {
     );
 }
 
-/// endpoint 同步成功后、发布 Running 前若 shutdown 到达，状态必须保留在 Stopping。
+/// If shutdown arrives after endpoint sync succeeds but before Running is published, the state
+/// must remain Stopping.
 #[tokio::test]
 async fn shutdown_between_endpoint_ack_and_running_publish_wins() {
     let identity = Arc::new(());
@@ -328,7 +336,8 @@ async fn shutdown_between_endpoint_ack_and_running_publish_wins() {
         let allow_running_publish = allow_running_publish.clone();
         let identity = identity.clone();
         tokio::spawn(async move {
-            // 模拟真实 endpoint 用例已 ACK，但 start 尚未发布最终快照。
+            // Simulate a real endpoint use case having ACKed, while start has not yet published the
+            // final snapshot.
             endpoint_sync_completed.wait().await;
             allow_running_publish.wait().await;
             let running_state = published_state.clone();
@@ -359,7 +368,8 @@ async fn shutdown_between_endpoint_ack_and_running_publish_wins() {
     );
 }
 
-/// 旧 listener 的 shutdown token 不能让下一代 listener 发布自己的 Running 状态。
+/// An old listener's shutdown token cannot let the next-generation listener publish its own
+/// Running state.
 #[test]
 fn stale_listener_identity_cannot_publish_running() {
     let active_identity = Arc::new(());

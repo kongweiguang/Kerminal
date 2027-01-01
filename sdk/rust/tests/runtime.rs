@@ -1,4 +1,4 @@
-//! 使用真实双向流验证 Sidecar 协议调度与关闭。
+//! Verify Sidecar protocol scheduling and shutdown over real duplex streams.
 //! @author kongweiguang
 
 use std::time::Duration;
@@ -7,14 +7,15 @@ use kerminal_plugin_sdk::{Error, ProgressParams, Router};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// 与宿主相同地写入单行帧，测试不会绕过协议分帧。
+/// Write single-line frames like the host, so the test does not bypass protocol framing.
 async fn send(writer: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, value: Value) {
     let mut bytes = serde_json::to_vec(&value).unwrap();
     bytes.push(b'\n');
     writer.write_all(&bytes).await.unwrap();
 }
 
-/// 使用有限等待确认回复；协议阻塞时测试直接失败而非永久等待。
+/// Confirm the reply with a bounded wait; if the protocol blocks, the test fails directly rather
+/// than waiting forever.
 async fn receive(reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>) -> Value {
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line))
@@ -24,7 +25,8 @@ async fn receive(reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStr
     serde_json::from_str(&line).unwrap()
 }
 
-/// 长请求取消不能阻止心跳和关闭，也不能将取消串到其他请求。
+/// Cancelling a long request must not block heartbeat and shutdown, nor leak cancellation to other
+/// requests.
 #[tokio::test]
 async fn handshake_ping_cancel_and_shutdown() {
     let mut router = Router::new("acme.example", "1.0.0");
@@ -74,7 +76,7 @@ async fn handshake_ping_cancel_and_shutdown() {
         .unwrap();
 }
 
-/// 错误插件身份不能通过回显宿主参数冒充合法进程。
+/// A wrong plugin identity cannot impersonate a legitimate process by echoing host parameters.
 #[tokio::test]
 async fn rejects_wrong_identity() {
     let (host, plugin) = tokio::io::duplex(8192);
@@ -92,7 +94,8 @@ async fn rejects_wrong_identity() {
     );
 }
 
-/// 回调崩溃只结束该请求，之后仍可响应心跳并正常关闭。
+/// A callback panic ends only that request; the router can still respond to heartbeat and shut down
+/// normally.
 #[tokio::test]
 async fn handler_panic_returns_error_and_keeps_router_alive() {
     let mut router = Router::new("acme.example", "1.0.0");
@@ -125,7 +128,8 @@ async fn handler_panic_returns_error_and_keeps_router_alive() {
     task.await.unwrap().unwrap();
 }
 
-/// 输出已断开时不依赖输入继续到达，即可报告连接失败。
+/// When output is disconnected, a connection failure is reported without relying on further input
+/// arriving.
 #[tokio::test]
 async fn writer_failure_terminates_even_if_input_stays_open() {
     let (host_input, plugin_input) = tokio::io::duplex(8192);
@@ -144,7 +148,7 @@ async fn writer_failure_terminates_even_if_input_stays_open() {
     );
 }
 
-/// 上限包含换行符，与宿主监督器采用同一帧边界。
+/// The limit includes the newline, sharing the same frame boundary as the host supervisor.
 #[tokio::test]
 async fn rejects_frame_when_newline_exceeds_limit() {
     let (host, plugin) = tokio::io::duplex(65536);
@@ -163,7 +167,8 @@ async fn rejects_frame_when_newline_exceeds_limit() {
     );
 }
 
-/// 达到并发上限后拒绝额外请求，取消释放槽位后仍能接受新请求。
+/// Reject extra requests after reaching the concurrency cap; after cancellation frees a slot, new
+/// requests are still accepted.
 #[tokio::test]
 async fn bounds_requests_and_reuses_slot_after_cancellation() {
     let mut router = Router::new("acme.example", "1.0.0");
@@ -218,7 +223,8 @@ async fn bounds_requests_and_reuses_slot_after_cancellation() {
     task.await.unwrap().unwrap();
 }
 
-/// 从 SDK 路由经真实编码流回读进度，再用唯一协议 DTO 解码，防止便捷 API 与线协议漂移。
+/// Read progress back from the SDK router over real encoded streams and decode it with the single
+/// protocol DTO, preventing drift between the convenience API and the wire protocol.
 #[tokio::test]
 async fn progress_notification_uses_the_canonical_wire_contract() {
     let mut router = Router::new("acme.example", "1.0.0");

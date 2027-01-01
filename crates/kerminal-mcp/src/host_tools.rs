@@ -1,4 +1,5 @@
-//! MCP 只读主机目录发现适配，让外部 Agent 无需翻阅配置文件即可获取稳定 `hostId` 与分组。
+//! MCP read-only host catalog discovery adapter, letting external Agents obtain a stable
+//! `hostId` and groups without browsing configuration files.
 //!
 //! @author kongweiguang
 
@@ -37,7 +38,8 @@ struct HostListArgs {
     limit: Option<usize>,
 }
 
-/// 仅派发只读 `host_list`；严格过滤凭据引用、私钥路径和明文秘密，永不泄露 Vault 元数据。
+/// Dispatch only the read-only `host_list`; strictly filter credential references, private-key
+/// paths, and plaintext secrets, never leaking vault metadata.
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -52,7 +54,8 @@ pub(crate) async fn dispatch(
     list_hosts(services, arguments, cancellation).await
 }
 
-/// 列出已保存的主机与分组摘要，并按冻结插件启用视图标注各主机协议当前是否可用。
+/// List saved hosts and group summaries, marking whether each host protocol is currently
+/// available per the frozen plugin-enable view.
 ///
 /// @author kongweiguang
 async fn list_hosts(
@@ -222,7 +225,8 @@ async fn list_hosts(
     )
 }
 
-/// 投影只读安全主机摘要，显式排除密钥、私钥路径和 vault 引用，同时标注核心协议保持启用。
+/// Project a read-only safe host summary that explicitly excludes secrets, private-key paths,
+/// and vault references, while marking core protocols as enabled.
 ///
 /// @author kongweiguang
 fn project_host(host: &ManagedHost, group_name: Option<&str>) -> Value {
@@ -251,7 +255,8 @@ fn project_host(host: &ManagedHost, group_name: Option<&str>) -> Value {
     })
 }
 
-/// 远程协议与 wire 标识的单一映射表，消除 `remote_protocol_token` 与 `parse_protocol` 各自维护分支。
+/// Single mapping table from remote protocol to wire token, eliminating separately maintained
+/// branches in `remote_protocol_token` and `parse_protocol`.
 const REMOTE_PROTOCOLS: &[(&str, RemoteProtocol)] = &[
     ("ssh", RemoteProtocol::Ssh),
     ("sftp", RemoteProtocol::Sftp),
@@ -260,7 +265,8 @@ const REMOTE_PROTOCOLS: &[(&str, RemoteProtocol)] = &[
     ("serial", RemoteProtocol::Serial),
 ];
 
-/// 将领域远程协议枚举映射为稳定小写 wire 标识，供主机目录与凭据工具复用。
+/// Map the domain remote protocol enum to a stable lowercase wire token, shared by the host
+/// catalog and credential tools.
 ///
 /// @author kongweiguang
 pub(crate) fn remote_protocol_token(protocol: RemoteProtocol) -> &'static str {
@@ -270,7 +276,8 @@ pub(crate) fn remote_protocol_token(protocol: RemoteProtocol) -> &'static str {
         .unwrap_or("ssh")
 }
 
-/// 将外部协议筛选词映射为领域协议枚举，拒绝未知协议词避免静默返回空集。
+/// Map an external protocol filter term to the domain protocol enum, rejecting unknown terms
+/// so an empty result is not silently returned.
 ///
 /// @author kongweiguang
 fn parse_protocol(value: &str) -> Option<RemoteProtocol> {

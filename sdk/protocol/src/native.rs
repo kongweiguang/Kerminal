@@ -1,4 +1,5 @@
-//! 原生视图只描述语义组件，结构静态且不能注入样式或代码。
+//! Native views describe only semantic components; the structure is static and cannot inject styles
+//! or code.
 //! @author kongweiguang
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,13 +19,15 @@ pub const MAX_VIEW_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_VIEW_NODES: usize = 512;
 pub const MAX_VIEW_DEPTH: usize = 24;
 pub const MAX_INLINE_ROWS: usize = 500;
-/// QR 版本公式为 21 + 4n；177 对应版本 40，是当前规范的上限。
+/// The QR version formula is 21 + 4n; 177 corresponds to version 40, the upper limit of the current
+/// specification.
 pub const QR_MIN_MODULES: usize = 21;
 pub const QR_MAX_MODULES: usize = 177;
-/// 静区不进入插件矩阵，由宿主绘制时补齐；4 个模块是规范要求的最小值。
+/// The quiet zone does not enter the plugin matrix and is filled by the host when drawing; 4
+/// modules is the minimum required by the specification.
 pub const QR_QUIET_ZONE: usize = 4;
-/// 仅用于在逐行扫描前挡住异常大的数据：每行按 CRLF 预留 2 字节，再留一个行尾换行，
-/// 避免把合法 CRLF 矩阵误判为超限。
+/// Only used to block abnormally large data before line-by-line scanning: reserve 2 bytes per line
+/// for CRLF, plus one trailing newline, avoiding misjudging a legal CRLF matrix as over-limit.
 pub const MAX_QRCODE_BYTES: usize = QR_MAX_MODULES * (QR_MAX_MODULES + 2) + 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -70,7 +73,8 @@ pub enum CollectionSource {
     Rpc,
 }
 
-/// 各节点允许的宿主演示外观样式，替代原先非结构化的 `x-kerminal-appearance`。
+/// Host presentation appearance styles allowed for each node, replacing the former unstructured
+/// `x-kerminal-appearance`.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -112,7 +116,7 @@ macro_rules! native_nodes {
         }
 
         impl NativeNodeKind {
-            /// 全部节点使用相同的扩展字段策略，未知样式不会被静默接受。
+            /// All nodes use the same extension field policy; unknown styles are not silently accepted.
             fn extensions(&self) -> &BTreeMap<String, Value> {
                 match self { $( Self::$name { extensions, .. } => extensions, )* }
             }
@@ -134,8 +138,9 @@ native_nodes! {
     KeyValue { required { label: String, value: String } optional { copyable: bool, monospace: bool, tone: Tone } },
     Code { required { code: String } optional { language: String } },
     Progress { required { value: Value } optional { max: f64 } },
-    // 只承载插件生成的无静区模块方阵；宿主负责校验、加静区与原生绘制，
-    // 不接受 SVG、URL 或任意图片字节，避免插件内容越界到加载器或网络。
+    // Carries only plugin-generated module matrices without a quiet zone; the host validates, adds
+    // the quiet zone, and draws natively. SVG, URLs, or arbitrary image bytes are not accepted,
+    // avoiding plugin content crossing into loaders or the network.
     Qrcode { required { matrix: String } optional { label: String } },
     Empty { required { title: String } optional { icon: String, description: String } },
     Notice { required { text: String } optional { tone: Tone, appearance: Appearance } },
@@ -161,7 +166,8 @@ native_nodes! {
 pub enum PickerMode {
     Open,
     Save,
-    // 仅选择目录：即使平台选择器支持文件，也不能把文件路径写回目录语义的绑定。
+    // Directory selection only: even if the platform picker supports files, a file path must not
+    // be written back into a directory-semantics binding.
     Directory,
 }
 
@@ -211,7 +217,8 @@ pub struct TableColumn {
     pub extensions: BTreeMap<String, Value>,
 }
 
-/// 视图文件单独解析，保证打包检查和宿主加载采用相同的结构上限。
+/// View files are parsed separately, ensuring package checks and host loading use the same structural
+/// limits.
 pub fn parse_native_view(bytes: &[u8]) -> Result<NativeView, ProtocolError> {
     if bytes.len() > MAX_VIEW_BYTES {
         return Err(invalid("view", "视图文件超过大小上限"));
@@ -226,7 +233,8 @@ pub fn parse_native_view(bytes: &[u8]) -> Result<NativeView, ProtocolError> {
 }
 
 impl NativeView {
-    /// 在进入渲染器前一次检查全树，跨分支共享节点和深度预算。
+    /// Check the whole tree once before entering the renderer, sharing node and depth budgets across
+    /// branches.
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.schema != VIEW_SCHEMA_VERSION {
             return Err(invalid("view.schema", "不支持的视图版本"));
@@ -239,7 +247,8 @@ impl NativeView {
 }
 
 impl NativeNode {
-    /// 深度与数量按整棵树计算，避免大量同级组件绕过限制。
+    /// Depth and count are computed over the whole tree, avoiding many sibling components bypassing
+    /// the limit.
     fn validate<'a>(
         &'a self,
         depth: usize,
@@ -386,7 +395,8 @@ impl NativeNode {
                 }
             }
             Qrcode { matrix, label, .. } => {
-                // 矩阵必须来自实例数据；静态字面量无法随运行状态刷新，也容易绕过大小预算。
+                // The matrix must come from instance data; static literals cannot refresh with runtime
+                // state and easily bypass the size budget.
                 if !valid_binding(matrix, true)
                     || label
                         .as_deref()
@@ -481,7 +491,8 @@ impl NativeNode {
     }
 }
 
-/// 视图只保留第三方 `x-*` 私有元数据；已结构化的 `x-kerminal-*` 扩展一律在协议入口拒绝。
+/// Views keep only third-party `x-*` private metadata; structured `x-kerminal-*` extensions are
+/// rejected at the protocol entry.
 /// @author kongweiguang
 fn validate_native_extensions(
     extensions: &BTreeMap<String, Value>,
@@ -499,7 +510,8 @@ fn validate_native_extensions(
     Ok(())
 }
 
-/// 仅允许各节点变体自身语义支持的 `appearance`，防止跨节点误用导致静默失效。
+/// Allow only the `appearance` supported by each node variant's own semantics, preventing
+/// cross-node misuse from silently failing.
 /// @author kongweiguang
 fn valid_appearance_for_node(kind: &NativeNodeKind) -> bool {
     use Appearance::*;
@@ -544,7 +556,8 @@ fn valid_appearance_for_node(kind: &NativeNodeKind) -> bool {
     }
 }
 
-/// 双向绑定不带 $，只读绑定带 $；数组索引和表达式均不执行。
+/// Two-way bindings have no $, read-only bindings have $; array indices and expressions are not
+/// executed.
 fn valid_binding(path: &str, read_only: bool) -> bool {
     let path = if read_only {
         match path.strip_prefix('$') {
@@ -564,7 +577,8 @@ fn valid_binding(path: &str, read_only: bool) -> bool {
         })
 }
 
-/// 集合必须选择唯一来源；RPC 分页需要稳定 ID，内联初值受行数阈值约束。
+/// Collections must choose a single source; RPC pagination needs a stable ID, and inline initial
+/// values are constrained by the row threshold.
 fn validate_collection(
     id: Option<&str>,
     items: Option<&str>,
@@ -599,7 +613,7 @@ fn validate_collection(
     Ok(())
 }
 
-/// 集合与菜单共享相同的扩展和文案约束。
+/// Collections and menus share the same extension and message constraints.
 fn validate_collection_details(
     menu: Option<&[MenuItem]>,
     empty: Option<&EmptyState>,
@@ -616,7 +630,7 @@ fn validate_collection_details(
     Ok(())
 }
 
-/// 菜单动作只传递稳定身份，不接受可执行脚本。
+/// Menu actions pass only a stable identity and accept no executable script.
 fn validate_menu(items: &[MenuItem]) -> Result<(), ProtocolError> {
     for item in items {
         validate_native_extensions(&item.extensions, "view.menu")?;
@@ -627,11 +641,13 @@ fn validate_menu(items: &[MenuItem]) -> Result<(), ProtocolError> {
     Ok(())
 }
 
-/// 二维码矩阵在渲染前校验，且只允许不含静区的 0/1 方阵。
+/// Validate the QR matrix before rendering, allowing only a 0/1 square matrix without a quiet zone.
 ///
-/// 这里不承担编码，只验证插件自带的编码库输出，避免宿主引入二维码依赖；
-/// 严格拒绝空行、长度不一致、非 QR 版本边长以及超过版本 40 的输入，防止
-/// 任意长文本被当作图片或绘制指令，也保证上下文的行数预算可预期。
+/// This does not perform encoding; it only verifies the output of the plugin's own encoding library,
+/// avoiding the host pulling in a QR dependency. It strictly rejects empty lines, inconsistent
+/// lengths, side lengths not matching a QR version, and inputs beyond version 40, preventing
+/// arbitrarily long text from being treated as an image or drawing instructions and keeping the
+/// context row budget predictable.
 /// @author kongweiguang
 pub fn validate_qr_matrix(matrix: &str) -> Result<(), ProtocolError> {
     if matrix.len() > MAX_QRCODE_BYTES {

@@ -1,7 +1,9 @@
-//! MCP 工具适配层共享的参数解析、标识符校验、状态映射与结构化响应原语。
+//! Shared primitives for the MCP tool adapter layer: argument parsing, identifier validation,
+//! status mapping, and structured responses.
 //!
-//! 集中收敛跨工具重复的 JSON-RPC 错误封装、取消检查、空白裁剪、枚举 wire 映射与摘要截断，
-//! 确保所有工具对外保持统一安全的错误外形且不重复维护两份规则。
+//! Centralizes cross-tool duplication of JSON-RPC error envelopes, cancellation checks,
+//! whitespace trimming, enum wire mapping, and summary truncation, so every tool keeps a
+//! consistent, safe error shape without maintaining two copies of the rules.
 //!
 //! @author kongweiguang
 
@@ -16,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::McpServices;
 
-/// 若请求已取消，返回标准 `cancelled` 结构化错误，供各入口在执行业务前统一短路。
+/// If the request was cancelled, return the standard `cancelled` structured error so every
+/// entry point can short-circuit uniformly before doing business work.
 ///
 /// @author kongweiguang
 pub(crate) fn check_cancelled(
@@ -28,7 +31,8 @@ pub(crate) fn check_cancelled(
         .then(|| failure(AppError::cancelled(message)))
 }
 
-/// 将参数映射错误降为不含原始 JSON、命令或 secret 的稳定公开应用错误。
+/// Downgrade an argument-mapping error to a stable public application error that carries no
+/// raw JSON, command, or secret.
 ///
 /// @author kongweiguang
 pub(crate) fn parse_args<T: for<'de> Deserialize<'de>>(
@@ -40,7 +44,8 @@ pub(crate) fn parse_args<T: for<'de> Deserialize<'de>>(
     })
 }
 
-/// 按声明式 `(wire_token, value)` 表解析可选枚举参数，避免各工具重复手写 `match`。
+/// Resolve an optional enum argument from a declarative `(wire_token, value)` table, avoiding
+/// repeated hand-written `match` in each tool.
 ///
 /// @author kongweiguang
 pub(crate) fn lookup_wire_enum<T: Copy>(table: &[(&str, T)], value: &str) -> Option<T> {
@@ -49,14 +54,15 @@ pub(crate) fn lookup_wire_enum<T: Copy>(table: &[(&str, T)], value: &str) -> Opt
         .find_map(|(token, variant)| (*token == value).then_some(*variant))
 }
 
-/// 裁剪首尾空白并丢弃空字符串，避免空白筛选词被误当作精确匹配条件。
+/// Trim leading/trailing whitespace and drop empty strings, so a blank filter term is not
+/// mistaken for an exact-match condition.
 ///
 /// @author kongweiguang
 pub(crate) fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-/// 裁剪拥有所有权的可选字符串并过滤空值。
+/// Trim an owned optional string and filter out empty values.
 ///
 /// @author kongweiguang
 pub(crate) fn trimmed_owned(value: Option<String>) -> Option<String> {
@@ -65,7 +71,8 @@ pub(crate) fn trimmed_owned(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// 解析必填或已提供的领域 ID，失败时只返回稳定字段名错误而不泄露原始输入。
+/// Parse a required or already-provided domain ID; on failure return only a stable field-name
+/// error without leaking the raw input.
 ///
 /// @author kongweiguang
 pub(crate) fn parse_domain_id<T, E>(
@@ -76,9 +83,10 @@ pub(crate) fn parse_domain_id<T, E>(
     parse(raw).map_err(|_| AppError::invalid(error_message))
 }
 
-/// 合并路由 scope 与显式 Agent ID；不同身份不得把查询扩展到另一 Agent。
+/// Merge the routing scope with an explicit Agent ID; different identities must not expand a
+/// query into another Agent.
 ///
-/// `require_id` 为 true 时在两者均缺失的情况下返回 `agentSessionId is required`。
+/// When `require_id` is true and both are absent, returns `agentSessionId is required`.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_agent_scope(
@@ -100,7 +108,8 @@ pub(crate) fn resolve_agent_scope(
     }
 }
 
-/// 将终端生命周期映射为稳定小写 wire 标识，供终端摘要与运行态快照共用。
+/// Map the terminal lifecycle to a stable lowercase wire identifier shared by terminal
+/// summaries and runtime snapshots.
 ///
 /// @author kongweiguang
 pub(crate) const fn session_lifecycle_wire(lifecycle: SessionLifecycle) -> &'static str {
@@ -114,7 +123,8 @@ pub(crate) const fn session_lifecycle_wire(lifecycle: SessionLifecycle) -> &'sta
     }
 }
 
-/// 将 Agent 会话生命周期映射为稳定小写 wire 标识，供运行态快照与 `agent_wire` 共用。
+/// Map the Agent session lifecycle to a stable lowercase wire identifier shared by runtime
+/// snapshots and `agent_wire`.
 ///
 /// @author kongweiguang
 pub(crate) const fn agent_status_wire(status: AgentSessionStatus) -> &'static str {
@@ -125,14 +135,16 @@ pub(crate) const fn agent_status_wire(status: AgentSessionStatus) -> &'static st
     }
 }
 
-/// 将多行文本中的连续空白折叠为单空格，用于生成简洁单行摘要。
+/// Collapse consecutive whitespace in multi-line text into single spaces to produce a concise
+/// single-line summary.
 ///
 /// @author kongweiguang
 pub(crate) fn collapse_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 按 Unicode 字符边界截断文本，可选追加省略号，避免多字节字符被截断。
+/// Truncate text at a Unicode character boundary with an optional ellipsis, so multi-byte
+/// characters are never split.
 ///
 /// @author kongweiguang
 pub(crate) fn truncate_chars(value: &str, max_chars: usize, ellipsis: bool) -> (String, bool) {
@@ -146,7 +158,8 @@ pub(crate) fn truncate_chars(value: &str, max_chars: usize, ellipsis: bool) -> (
     }
 }
 
-/// 脱敏后可能使字符串变长；截断时严格回退到 UTF-8 字符边界并置位 `truncated`。
+/// Redaction can lengthen a string; when truncating, fall back strictly to a UTF-8 character
+/// boundary and set `truncated`.
 ///
 /// @author kongweiguang
 pub(crate) fn truncate_utf8_to_bytes(value: &mut String, max_bytes: usize, truncated: &mut bool) {
@@ -161,14 +174,16 @@ pub(crate) fn truncate_utf8_to_bytes(value: &mut String, max_bytes: usize, trunc
     *truncated = true;
 }
 
-/// 生成既兼容旧 MCP schema 又携带稳定顶层字段的结构化成功响应。
+/// Produce a structured success response compatible with the legacy MCP schema while carrying
+/// stable top-level fields.
 ///
 /// @author kongweiguang
 pub(crate) fn success(summary: String, data: Value, entities: Vec<Value>) -> CallToolResult {
     success_with_hints(summary, data, entities, Vec::new())
 }
 
-/// 生成带实时 `nextHints` 的结构化成功响应，复用既有顶层外形而不扩张协议。
+/// Produce a structured success response with live `nextHints`, reusing the existing top-level
+/// shape without expanding the protocol.
 ///
 /// @author kongweiguang
 pub(crate) fn success_with_hints(
@@ -185,7 +200,8 @@ pub(crate) fn success_with_hints(
     }))
 }
 
-/// 构造统一结构化错误响应，供所有自定义错误分类复用同一固定 JSON 外形。
+/// Build the unified structured error response so all custom error classifications share the
+/// same fixed JSON shape.
 ///
 /// @author kongweiguang
 pub(crate) fn structured_error<H: serde::Serialize>(
@@ -207,14 +223,16 @@ pub(crate) fn structured_error<H: serde::Serialize>(
     }))
 }
 
-/// 映射应用错误为 MCP 可见的稳定错误码；不泄露底层错误文本或凭据。
+/// Map an application error to a stable MCP-visible error code; do not leak underlying error
+/// text or credentials.
 ///
 /// @author kongweiguang
 pub(crate) fn failure(error: AppError) -> CallToolResult {
     failure_with_data(error, json!({}))
 }
 
-/// 生成带有可恢复查询标识的结构化错误，同时沿用 MCP 的固定安全错误外形。
+/// Build a structured error carrying recoverable query identifiers while reusing MCP's fixed
+/// safe error shape.
 ///
 /// @author kongweiguang
 pub(crate) fn failure_with_data(error: AppError, data: Value) -> CallToolResult {

@@ -1,4 +1,5 @@
-//! 验证外部插件 `contributes.mcp_tools` 到 MCP 协议目录、调用路由、取消/错误映射与自发现指南的完整端到端行为。
+//! Verify the complete end-to-end behavior from external plugin `contributes.mcp_tools` to the
+//! MCP protocol catalog, call routing, cancellation/error mapping, and self-discovery guides.
 //!
 //! @author kongweiguang
 
@@ -459,7 +460,8 @@ async fn call_tool_json(
         .expect("structured_content present")
 }
 
-/// 验证外部插件 MCP 工具的动态注册、权限/启用过滤、多结果格式调用、业务/超时错误及发现工具集成。
+/// Verify dynamic registration, permission/enable filtering, multi-result format calls, business/
+/// timeout errors, and discovery tool integration for external plugin MCP tools.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -553,7 +555,8 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let controller_slot = services.clone();
     let (client, server) = start_client(services).await;
 
-    // 模拟桌面启动阶段：server 启动后再由 install_external_plugins 注入插件运行时与语言区域。
+    // Simulate the desktop startup phase: after the server starts, install_external_plugins
+    // injects the plugin runtime and locale.
     let initial_tools = client
         .peer()
         .list_tools(None)
@@ -562,7 +565,8 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         .tools;
     assert_eq!(initial_tools.len(), 22);
 
-    // 未挂载插件运行时前，operation_guide(intent=plugin) 应干净回落到 overview。
+    // Before the plugin runtime is mounted, operation_guide(intent=plugin) should cleanly fall
+    // back to overview.
     let fallback_op = call_tool_json(
         &client,
         "kerminal_help",
@@ -593,7 +597,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         .expect("git_status exposed");
     assert_eq!(localized.description.as_deref(), Some("检查 Git 仓库状态"));
 
-    // 1) 普通 JSON 对象返回：Oneshot 以 generation=0 调用。
+    // 1) Plain JSON object return: Oneshot is called with generation=0.
     let plain_res = client
         .peer()
         .call_tool(
@@ -608,7 +612,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some(json!({ "repo": "/tmp/demo", "branch": "main", "clean": true }))
     );
 
-    // 2) McpCallResult 成功响应：Sidecar 自动激活为 generation=7。
+    // 2) McpCallResult success response: Sidecar auto-activates to generation=7.
     let sidecar_res = client
         .peer()
         .call_tool(CallToolRequestParams::new(
@@ -626,7 +630,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some(ContentBlock::Text(text)) if text.text == "sidecar ok"
     ));
 
-    // 3) McpCallResult(is_error=true) 透传工具级错误。
+    // 3) McpCallResult(is_error=true) passes through the tool-level error.
     let soft_err = client
         .peer()
         .call_tool(CallToolRequestParams::new("plugin_acme_oneshot_soft_error"))
@@ -638,7 +642,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some(ContentBlock::Text(text)) if text.text == "soft failure from plugin"
     ));
 
-    // 4) 插件业务错误码 (-32105) 保留在结构化错误中。
+    // 4) The plugin business error code (-32105) is kept in the structured error.
     let biz_err = client
         .peer()
         .call_tool(CallToolRequestParams::new(
@@ -662,7 +666,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some("branch is locked")
     );
 
-    // 5) 超时映射为 timeout errorKind。
+    // 5) Timeout maps to the timeout errorKind.
     let timeout_err = client
         .peer()
         .call_tool(CallToolRequestParams::new(
@@ -679,7 +683,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some("timeout")
     );
 
-    // 6) Schema 校验拦截，不触发模拟进程。
+    // 6) Schema validation intercepts without invoking the mock process.
     let before_invalid = process.recorded_calls().len();
     let invalid_args = client
         .peer()
@@ -696,7 +700,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     );
     assert_eq!(process.recorded_calls().len(), before_invalid);
 
-    // 7) 禁用插件工具返回 JSON-RPC METHOD_NOT_FOUND。
+    // 7) A disabled plugin tool returns JSON-RPC METHOD_NOT_FOUND.
     let disabled_call = client
         .peer()
         .call_tool(CallToolRequestParams::new(
@@ -708,7 +712,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Err(ServiceError::McpError(err)) if err.code == ErrorCode::METHOD_NOT_FOUND
     ));
 
-    // 8) guides_tools 与 runtime_snapshot 自发现核验。
+    // 8) Self-discovery verification for guides_tools and runtime_snapshot.
     let overview = call_tool_json(&client, "kerminal_help", json!({ "topic": "overview" })).await;
     assert_eq!(
         overview["data"]["externalPluginTools"]["namingPattern"],
@@ -760,7 +764,8 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
             .map(Vec::len),
         Some(5)
     );
-    // 本测试仅构造了窄 HTTP `McpServices`（未装配 `agents`），因此仅应产生预期的 `agentCapabilityUnavailable` 诊断。
+    // This test only wires a narrow HTTP `McpServices` (without `agents`), so only the expected
+    // `agentCapabilityUnavailable` diagnostic should be produced.
     let diagnostics = snapshot["data"]["diagnostics"]
         .as_array()
         .expect("diagnostics array");
@@ -777,7 +782,8 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     stop(client, server).await;
 }
 
-/// 验证服务端退出取消在途 `plugin_<publisher>_<name>_<tool>` 调用时，取消信号直达 `PluginProcessPort::call`。
+/// Verify that when server shutdown cancels an in-flight `plugin_<publisher>_<name>_<tool>` call,
+/// the cancellation signal reaches `PluginProcessPort::call` directly.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -835,7 +841,8 @@ async fn plugin_mcp_call_propagates_cancellation_during_shutdown() {
         .await
         .expect("cancellation reaches PluginProcessPort::call");
 
-    // 先取消客户端传输以终止 RMCP 默认的无限 SSE 重连退避，再等待在途调用任务收尾。
+    // Cancel the client transport first to stop RMCP's default infinite SSE reconnect backoff,
+    // then wait for the in-flight call task to finish.
     let _ = client.cancel().await;
     let _ = tokio::time::timeout(Duration::from_secs(3), in_flight).await;
 }

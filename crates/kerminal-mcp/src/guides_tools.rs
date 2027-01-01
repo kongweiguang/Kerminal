@@ -1,4 +1,4 @@
-//! MCP 自发现、配置与任务导航工具的只读实现。
+//! Read-only implementation of MCP self-discovery, configuration, and task navigation tools.
 //!
 //! @author kongweiguang
 
@@ -77,7 +77,8 @@ struct OperationGuideArgs {
     goal: Option<String>,
 }
 
-/// 按固定 catalog 分派只读发现用例；业务状态只从已装配的 application service 获取。
+/// Dispatch read-only discovery use cases by the fixed catalog; business state comes only
+/// from the assembled application services.
 pub(crate) async fn dispatch(
     tool_id: &str,
     services: &McpServices,
@@ -96,7 +97,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 一个只读入口按主题返回已有帮助；参数仍由对应主题 DTO 严格校验，不能触发执行。
+/// A single read-only entry point returns existing help by topic; arguments are still strictly
+/// validated by the topic DTO and must not trigger execution.
 fn help(services: &McpServices, mut arguments: Map<String, Value>) -> CallToolResult {
     let inferred = if ["toolId", "family", "query", "includeSchemas"]
         .iter()
@@ -119,8 +121,9 @@ fn help(services: &McpServices, mut arguments: Map<String, Value>) -> CallToolRe
     }
 }
 
-/// 意图的主工具至少有一个仍可用时才返回工作流；仅剩核心辅助工具时
-/// 回到 overview，避免用空壳步骤冒充请求的能力仍存在。
+/// Return a workflow only when at least one primary tool of the intent is still available;
+/// when only core auxiliary tools remain, fall back to overview instead of pretending the
+/// requested capability still exists with empty-shell steps.
 ///
 /// @author kongweiguang
 fn intent_has_primary_tool(intent: &str, available: &[String]) -> bool {
@@ -146,7 +149,8 @@ fn intent_has_primary_tool(intent: &str, available: &[String]) -> bool {
     }
 }
 
-/// 对仅接受无附加参数的帮助主题给出明确错误提示，避免跨主题混传参数时只报笼统错误。
+/// Give an explicit error for help topics that accept no extra arguments, so mixing
+/// cross-topic arguments does not produce only a generic error.
 ///
 /// @author kongweiguang
 fn reject_unexpected_topic_arguments(
@@ -182,7 +186,8 @@ fn reject_unexpected_topic_arguments(
     ))
 }
 
-/// 概览从当前 endpoint 的目录选择首呼，右栏助手先读取绑定，外部调用方保留独立执行入口。
+/// The overview picks its first calls from the current endpoint's catalog; the right-side
+/// assistant reads bindings first, while external callers keep an independent execution entry.
 ///
 /// @author kongweiguang
 fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
@@ -331,9 +336,12 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
     )
 }
 
-/// 导航只映射现有 UI 入口；保留区域 ID 与工具族，避免界面收敛破坏外部发现契约。
-/// 容器导航绑定经过校验的 SSH 宿主；Context UI 入口移除不影响 Agent 目标绑定、context 文件或后台工具调用。
-/// UI 能力与 MCP 目录分别描述，避免把容器和 tmux 面板误写成可调用工具族。
+/// Navigation only maps existing UI entry points; region IDs and tool families are preserved,
+/// so UI consolidation does not break the external discovery contract.
+/// Container navigation is bound to a validated SSH host; removing the Context UI entry does
+/// not affect Agent target binding, context files, or background tool calls.
+/// UI capabilities and the MCP catalog are described separately, so container and tmux panels
+/// are not misrepresented as callable tool families.
 ///
 /// @author kongweiguang
 fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
@@ -425,7 +433,8 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
     )
 }
 
-/// 从 application 唯一配置指南常量返回规则正文，避免模板和 MCP 文档产生两份事实源。
+/// Return the rule body from the application's single configuration guide constant, so the
+/// template and MCP docs do not diverge into two sources of truth.
 fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
     if let Some(error) = reject_unexpected_topic_arguments("config", &arguments) {
         return error;
@@ -460,7 +469,7 @@ fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
     )
 }
 
-/// 根据筛选条件查询当前目录的 schema，不将已移除工具描述为可调用。
+/// Query the current catalog schema by filters, without describing removed tools as callable.
 ///
 /// @author kongweiguang
 fn tool_help(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
@@ -526,7 +535,8 @@ fn tool_help(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
         .map(|tool| {
             let mut reference = (**tool).clone();
             reference["exampleArguments"] = example_arguments(&reference["inputSchema"]);
-            // SSH 的目标条件是联合约束；仅生成 schema.required 会遗漏可执行请求必需的目标。
+            // The SSH target condition is a union constraint; generating only schema.required
+            // would omit the targets needed for an executable request.
             if reference["toolId"] == tool_names::SSH_COMMAND {
                 reference["exampleArguments"]["hostId"] = json!("<saved-host-id>");
                 reference["exampleArguments"]["command"] = json!("pwd");
@@ -593,7 +603,8 @@ fn tool_help(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
     )
 }
 
-/// 将任务意图归一成可用工具序列，右栏助手先查询终端路由，避免把 SSH 当作固定路径。
+/// Normalize a task intent into a sequence of usable tools; the right-side assistant queries
+/// terminal routing first, avoiding treating SSH as a fixed path.
 ///
 /// @author kongweiguang
 fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
@@ -617,7 +628,9 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
         .filter(|id| catalog.iter().any(|tool| tool["toolId"] == **id))
         .cloned()
         .collect::<Vec<_>>();
-    // 仅当当前 endpoint 未暴露对应主工具（如全局 endpoint 缺少会话专用工具或无已启用外部插件工具）时回落到 overview。
+    // Fall back to overview only when the current endpoint does not expose the corresponding
+    // primary tool (e.g. a global endpoint lacks session-only tools or has no enabled external
+    // plugin tools).
     let mut intent = requested;
     let endpoint_scope_excludes_primary =
         requested == "session-terminal" && services.agent_scope.is_none();
@@ -704,7 +717,8 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
     )
 }
 
-/// 汇总 session 与 Agent / port forward 的实际应用快照；失败子系统用脱敏诊断单独标出。
+/// Aggregate the actual application snapshot of sessions, Agent, and port forwards; failing
+/// subsystems are marked separately with redacted diagnostics.
 async fn runtime_snapshot(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -743,7 +757,8 @@ async fn runtime_snapshot(
             }
         }
     } else if services.transport_mode == crate::McpTransportMode::HeadlessStdio {
-        // 无窗口 stdio 运行时不装配桌面内置 Agent 会话，属于预期边界而非降级异常。
+        // The headless stdio runtime does not wire desktop built-in Agent sessions; this is an
+        // expected boundary, not a degraded anomaly.
         Vec::new()
     } else {
         diagnostics.push(json!({"source":"agent.sessions","code":"agentCapabilityUnavailable","status":"degraded","severity":"warning"}));
@@ -809,7 +824,8 @@ async fn runtime_snapshot(
     )
 }
 
-/// 普通 endpoint 不推荐会话专用工具，避免帮助再次引导客户端调用隐藏入口。
+/// A normal endpoint does not recommend session-only tools, so help does not again guide
+/// clients to a hidden entry.
 ///
 /// @author kongweiguang
 fn refresh_tools(services: &McpServices) -> Vec<&'static str> {
@@ -820,12 +836,14 @@ fn refresh_tools(services: &McpServices) -> Vec<&'static str> {
     }
 }
 
-/// 为每个开放的配置文件类别返回统一路径，禁止 discovery 工具创造新的配置读写通道。
+/// Return a unified path for each open configuration file category; discovery tools must not
+/// create new configuration read/write channels.
 fn editable_files() -> &'static [&'static str] {
     EDITABLE_CONFIG_FILES
 }
 
-/// 给 schema 中的必填字段生成非可执行占位参数，避免帮助工具把示例误当真实目标。
+/// Generate non-executable placeholder arguments for schema-required fields, so the help tool
+/// does not treat examples as real targets.
 fn example_arguments(schema: &Value) -> Value {
     let mut example = Map::new();
     if let Some(required) = schema["required"].as_array() {
@@ -838,7 +856,7 @@ fn example_arguments(schema: &Value) -> Value {
     Value::Object(example)
 }
 
-/// 根据 JSON Schema 类型填入不会泄露数据的提示值，敏感字段永远使用占位符。
+/// Fill hint values by JSON Schema type without leaking data; sensitive fields always use a placeholder.
 fn example_value(name: &str, schema: &Value) -> Value {
     if is_sensitive_field(name) {
         return Value::String("<redacted>".to_owned());
@@ -856,7 +874,8 @@ fn example_value(name: &str, schema: &Value) -> Value {
     }
 }
 
-/// 识别凭据字段，防止从 schema 生成器把敏感信息误当作普通输入示例。
+/// Recognize credential fields so the schema generator does not mistake sensitive information
+/// for an ordinary input example.
 fn is_sensitive_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
@@ -871,7 +890,8 @@ fn is_sensitive_field(name: &str) -> bool {
     .any(|marker| name.contains(marker))
 }
 
-/// 以声明式表收敛 family 别名、intent 归一化和静态工具链，避免多处 `match` 各自维护产生漂移。
+/// Consolidate family aliases, intent normalization, and static tool chains into declarative
+/// tables, avoiding drift from separate `match` sites.
 const FAMILY_ALIASES: &[(&str, &str)] = &[
     ("guide", "discovery"),
     ("guides", "discovery"),
@@ -971,7 +991,8 @@ const CATEGORY_LABELS: &[(&str, &str)] = &[
     ("terminal", "终端"),
 ];
 
-/// 匹配仍受支持的帮助族别名，且始终按当前 catalog 顺序返回结果。
+/// Match help family aliases that are still supported, always returning results in current
+/// catalog order.
 ///
 /// @author kongweiguang
 fn family_matches(requested: &str, family: &str) -> bool {
@@ -981,9 +1002,11 @@ fn family_matches(requested: &str, family: &str) -> bool {
     canonical == family
 }
 
-/// 将用户筛选与已移除族名统一归一化，避免点号、下划线或连字符差异掩盖缺席能力。
+/// Normalize the user filter and removed family names uniformly, so dot, underscore, or hyphen
+/// differences do not hide absent capabilities.
 ///
-/// 过滤掉纯分隔符输入，避免 `.` / `_` 归一化为 `-` 后误命中全部缺席族。
+/// Filter out separator-only input, so `.` / `_` normalized to `-` does not falsely match all
+/// absent families.
 ///
 /// @author kongweiguang
 fn matching_absent_families(filter: &str) -> Vec<&'static str> {
@@ -1002,7 +1025,8 @@ fn matching_absent_families(filter: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// 归一化已支持的 intent；不支持的值回落到 overview 并在响应中保留原值和 note。
+/// Normalize a supported intent; unsupported values fall back to overview while the response
+/// keeps the original value and note.
 ///
 /// @author kongweiguang
 fn normalize_intent(intent: &str) -> &'static str {
@@ -1018,7 +1042,8 @@ fn normalize_intent(intent: &str) -> &'static str {
         .unwrap_or("overview")
 }
 
-/// 按 intent 提供一组真实 catalog ids；外部插件工具按当前启用目录动态聚合。
+/// Provide a set of real catalog ids per intent; external plugin tools are aggregated
+/// dynamically from the currently enabled catalog.
 ///
 /// @author kongweiguang
 fn intent_calls(intent: &str, catalog: &[Value]) -> Vec<String> {
@@ -1042,7 +1067,8 @@ fn intent_calls(intent: &str, catalog: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// 为工具序列生成简洁工作步骤，并在缺少真实可用工具时不伪称成功路径存在。
+/// Generate concise workflow steps for a tool sequence, without pretending a success path
+/// exists when real usable tools are missing.
 fn workflow_steps(intent: &str, tool_ids: &[String], catalog: &[Value]) -> Vec<Value> {
     tool_ids.iter().enumerate().map(|(index, tool_id)| json!({
         "id":format!("step-{}", index + 1),
@@ -1053,7 +1079,8 @@ fn workflow_steps(intent: &str, tool_ids: &[String], catalog: &[Value]) -> Vec<V
     })).collect()
 }
 
-/// 只提供固定步骤说明，右栏路由由 live 提示决定，避免自由文本干预目标选择。
+/// Provide only fixed step descriptions; right-side routing is decided by live hints, so free
+/// text does not interfere with target selection.
 ///
 /// @author kongweiguang
 fn step_description(intent: &str, tool_id: &str) -> &'static str {
@@ -1093,7 +1120,8 @@ fn step_description(intent: &str, tool_id: &str) -> &'static str {
     }
 }
 
-/// 从本次请求的同一目录快照读取必填项，避免流程与帮助使用不同的暴露集合。
+/// Read required fields from the same catalog snapshot of this request, so workflows and help
+/// use the same exposed set.
 fn required_arguments(tool_id: &str, catalog: &[Value]) -> Vec<String> {
     catalog
         .iter()
@@ -1109,24 +1137,28 @@ fn required_arguments(tool_id: &str, catalog: &[Value]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 生成各类应用领域可读类别名，保留 catalog 的原始 category 字段。
+/// Generate readable category names for each application domain, preserving the catalog's
+/// original category field.
 ///
 /// @author kongweiguang
 fn category_label(category: &str) -> &'static str {
     crate::helpers::lookup_wire_enum(CATEGORY_LABELS, category).unwrap_or("运行态工具")
 }
 
-/// 去掉空字符串查询项；优先级由 toolHelp handler 固定为 toolId、family、query。
+/// Drop empty-string query terms; priority is fixed by the toolHelp handler as toolId, family,
+/// then query.
 fn non_empty(value: Option<String>) -> Option<String> {
     crate::helpers::trimmed_owned(value)
 }
 
-/// 以 MCP wire 字段返回 Agent 生命周期枚举，避免领域状态直接序列化。
+/// Return the Agent lifecycle enum through MCP wire fields, avoiding direct domain state
+/// serialization.
 fn agent_status(status: kerminal_domain::agents::AgentSessionStatus) -> &'static str {
     crate::helpers::agent_status_wire(status)
 }
 
-/// 以 MCP wire 字段返回 terminal lifecycle，不暴露 PTY runtime 内部细节。
+/// Return the terminal lifecycle through MCP wire fields, without exposing PTY runtime
+/// internals.
 fn session_status(session: &SessionInfo) -> &'static str {
     crate::helpers::session_lifecycle_wire(session.lifecycle)
 }

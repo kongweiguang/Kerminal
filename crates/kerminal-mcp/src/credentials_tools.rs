@@ -1,4 +1,4 @@
-//! MCP 凭据工具到主机管理与加密 Vault 用例的显式适配。
+//! Explicit adapter from MCP credential tools to host management and encrypted vault use cases.
 //!
 //! @author kongweiguang
 
@@ -72,7 +72,8 @@ struct EncryptSecretArgs {
     plaintext: String,
 }
 
-/// 按冻结工具 ID 分派到应用用例；MCP 层不访问配置文件或 Vault adapter。
+/// Dispatch to application use cases by frozen tool ID; the MCP layer does not touch
+/// configuration files or vault adapters.
 pub(crate) async fn dispatch(
     tool_id: &str,
     services: &McpServices,
@@ -93,7 +94,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 主机保存时预期使用的认证材料来源；用于保存前拒绝不完整状态并生成真实回执。
+/// The credential material source expected when saving a host; used to reject incomplete
+/// states before saving and to produce a truthful receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UpsertCredentialSource {
     PasswordVault,
@@ -103,8 +105,10 @@ enum UpsertCredentialSource {
     NoAuth,
 }
 
-/// 保持冻结的凭据输入契约并扩展私钥/Agent 认证与免密更新；未声明字段保留既有主机配置。
-/// 凭据发布仍经过 vault-save→host-CAS，失败时不丢失可核对的旧引用。
+/// Keep the frozen credential input contract while extending private-key/Agent auth and
+/// secret-free updates; undeclared fields keep the existing host configuration.
+/// Credential publication still goes through vault-save→host-CAS, so a failure does not
+/// lose the verifiable old reference.
 ///
 /// @author kongweiguang
 async fn upsert_host(
@@ -154,7 +158,8 @@ async fn upsert_host(
             "credential upsert supports SSH, SFTP, and RDP hosts",
         ));
     }
-    // 更新既有主机且省略可选 port 时保留原端口；新建时按协议取默认端口（RDP=3389，其余=22）。
+    // When updating an existing host with optional port omitted, keep the original port;
+    // new hosts take the protocol default (RDP=3389, otherwise=22).
     let default_port = if protocol == RemoteProtocol::Rdp {
         3389
     } else {
@@ -209,7 +214,8 @@ async fn upsert_host(
                 };
                 credential_changes.push(HostCredentialChange::Replace { slot, secret });
             } else {
-                // 仅当既有主机原本就在当前协议槽位保存了密码凭据时才允许省略 password。
+                // Omitting password is only allowed when the existing host already stored a
+                // password credential in the current protocol slot.
                 let has_existing_password = existing.as_ref().is_some_and(|host| {
                     if protocol == RemoteProtocol::Rdp {
                         host.rdp_password.is_some()
@@ -244,8 +250,9 @@ async fn upsert_host(
                 }
                 UpsertCredentialSource::PrivateKeyVault
             } else {
-                // 文件私钥与 Vault 私钥都可在未重传 key 时沿用，但无路径且无 Vault 引用的
-                // 既有主机不得保存成功后再返回伪成功回执，必须在任何写入前拒绝。
+                // Both file keys and vault keys may be reused when the key is not resent, but an
+                // existing host with no path and no vault reference must be rejected before any
+                // write, rather than returning a false-success receipt after saving.
                 let existing_source =
                     if matches!(protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
                         existing.as_ref().and_then(existing_private_key_source)
@@ -298,8 +305,9 @@ async fn upsert_host(
             .as_ref()
             .map_or_else(Vec::new, |host| host.tags.clone()),
     };
-    // 仅在保持同一认证模式时沿用既有 authentication 引用；切换模式时清空旧变体，
-    // 让 save_host_with_credentials 写入新凭据并按原子清理语义回收不再引用的旧密钥。
+    // Only keep the existing authentication reference when the authentication mode stays the
+    // same; switching modes clears the old variant, letting save_host_with_credentials write
+    // new credentials and reclaim no-longer-referenced old keys under atomic cleanup semantics.
     let authentication = existing
         .as_ref()
         .filter(|host| {
@@ -422,7 +430,7 @@ async fn upsert_host(
     )
 }
 
-/// 加密保存独立凭据并返回旧版 secretRef 与索引元数据字段。
+/// Encrypt and save a standalone credential and return the legacy secretRef and index metadata fields.
 async fn encrypt_secret(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -492,7 +500,8 @@ async fn encrypt_secret(
     )
 }
 
-/// 用显式 ID 或历史 host/user/port 精确匹配既有条目，避免误建重复主机。
+/// Match an existing entry exactly by explicit ID or the historical host/user/port, avoiding
+/// accidental duplicate hosts.
 async fn find_existing_host(
     hosts: &HostManagementService,
     args: &HostUpsertArgs,
@@ -525,7 +534,7 @@ async fn find_existing_host(
         .cloned())
 }
 
-/// 空 groupId 表示清除分组，省略时保留现有分组归属。
+/// An empty groupId clears the group; omitting it keeps the existing group assignment.
 fn requested_group(requested: Option<String>, existing: Option<String>) -> Option<String> {
     match requested {
         Some(group) if group.trim().is_empty() => None,
@@ -534,7 +543,8 @@ fn requested_group(requested: Option<String>, existing: Option<String>) -> Optio
     }
 }
 
-/// 按显式 authType、传入凭据与既有主机状态推导认证模式，拒绝互相矛盾的凭据组合。
+/// Derive the authentication mode from the explicit authType, supplied credentials, and
+/// existing host state, rejecting contradictory credential combinations.
 ///
 /// @author kongweiguang
 fn resolve_authentication_mode(
@@ -549,7 +559,8 @@ fn resolve_authentication_mode(
             "password and privateKey cannot both be provided in the same request",
         ));
     }
-    // 先对所有协议统一严格解析显式 authType；协议能力判断不得把非法 token 静默降级。
+    // Parse the explicit authType strictly for all protocols first; protocol capability
+    // checks must not silently downgrade an invalid token.
     let requested = parse_requested_authentication_mode(requested)?;
     if protocol == RemoteProtocol::Rdp {
         if has_private_key
@@ -603,8 +614,8 @@ fn resolve_authentication_mode(
     }
 }
 
-/// 显式 authType 白名单只在空串沿用省略语义；不修剪空白，避免 `" none "`
-/// 或未知 token 被静默映射为默认认证模式。
+/// The explicit authType allowlist only treats an empty string as omitted; whitespace is not
+/// trimmed, so `" none "` or an unknown token is not silently mapped to the default mode.
 fn parse_requested_authentication_mode(
     requested: Option<&str>,
 ) -> Result<Option<HostAuthenticationMode>, AppError> {
@@ -619,7 +630,8 @@ fn parse_requested_authentication_mode(
     }
 }
 
-/// 判定既有主机的私钥来源；Vault 引用优先于同存的文件路径，与运行时解析顺序一致。
+/// Determine the private-key source of an existing host; a vault reference takes precedence
+/// over a co-existing file path, matching the runtime resolution order.
 fn existing_private_key_source(host: &ManagedHost) -> Option<UpsertCredentialSource> {
     if host.authentication_mode != HostAuthenticationMode::PrivateKey {
         return None;
@@ -637,7 +649,8 @@ fn existing_private_key_source(host: &ManagedHost) -> Option<UpsertCredentialSou
     }
 }
 
-/// 从保存后的主机快照重新判定真实来源，禁止把文件私钥或缺失材料伪报成 Vault 回执。
+/// Re-determine the real source from the saved host snapshot, forbidding a file key or
+/// missing material from being falsely reported as a vault receipt.
 fn saved_host_credential_source(host: &ManagedHost) -> Option<UpsertCredentialSource> {
     match host.authentication_mode {
         HostAuthenticationMode::Password => {
@@ -674,7 +687,8 @@ fn saved_host_credential_source(host: &ManagedHost) -> Option<UpsertCredentialSo
     }
 }
 
-/// 从成功保存的类型化主机快照取出当前认证模式对应的 opaque 凭据引用。
+/// Extract the opaque credential reference matching the current authentication mode from the
+/// successfully saved typed host snapshot.
 fn credential_reference(
     host: &kerminal_application::connections::management::ManagedHost,
 ) -> Option<CredentialRef> {
@@ -688,7 +702,8 @@ fn credential_reference(
     }
 }
 
-/// 先把一次性输入纳入零化容器，再校验大小，避免失败分支遗留普通明文字符串。
+/// Move one-shot input into a zeroizing container before size validation, so failure branches
+/// do not leave a plaintext String behind.
 fn secret_value(secret: String) -> Result<SecretValue, AppError> {
     let mut secret = Zeroizing::new(secret);
     if secret.trim().is_empty() || secret.len() > MAX_SECRET_BYTES {

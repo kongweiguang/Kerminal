@@ -1,4 +1,4 @@
-//! RMCP handler、按场景收敛的工具目录与具名用例路由。
+//! RMCP handler, scenario-scoped tool catalog, and named use-case routing.
 //!
 //! @author kongweiguang
 
@@ -28,8 +28,9 @@ use crate::{
 const TOOL_PAGE_SIZE: usize = 50;
 const FROZEN_TOOL_CATALOG: &str = include_str!("../resources/tool_catalog.json");
 
-/// 内置 MCP 工具名的单一定义源；全部采用无点号 `snake_case`（满足 `^[A-Za-z0-9_-]{1,64}$`），
-/// 避免 OpenAI / Anthropic / Antigravity 等宿主按函数名正则拦截或静默丢弃工具。
+/// Single source of truth for built-in MCP tool names; all use dot-free `snake_case`
+/// (matching `^[A-Za-z0-9_-]{1,64}$`), avoiding hosts like OpenAI / Anthropic / Antigravity
+/// rejecting or silently dropping tools by function-name regex.
 ///
 /// @author kongweiguang
 pub(crate) mod tool_names {
@@ -59,7 +60,8 @@ pub(crate) mod tool_names {
     pub(crate) const HISTORY_SEARCH: &str = "history_search";
 }
 
-/// 内置工具名与工具族的单一声明式映射表，消除 `tool_family` 分支与目录定义之间的漂移风险。
+/// Single declarative mapping table from built-in tool names to families, eliminating drift
+/// between `tool_family` branches and catalog definitions.
 const BUILTIN_TOOL_FAMILIES: &[(&str, &str)] = &[
     (tool_names::KERMINAL_HELP, "discovery"),
     (tool_names::KERMINAL_RUNTIME_SNAPSHOT, "discovery"),
@@ -89,7 +91,8 @@ const BUILTIN_TOOL_FAMILIES: &[(&str, &str)] = &[
     (tool_names::TERMINAL_CLOSE, "terminal"),
 ];
 
-/// 保留 legacy catalog 原始 wire 字段，避免 MCP Tool schema 与安全注解从 handler 推导。
+/// Preserve the legacy catalog's original wire fields, so the MCP Tool schema and safety
+/// annotations are not inferred from the handler.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ToolDefinition {
@@ -104,7 +107,8 @@ struct ToolDefinition {
     input_schema: Map<String, Value>,
 }
 
-/// 把冻结注解字段独立解码，避免把 domain 或 handler 类型直接暴露成 MCP 协议对象。
+/// Decode the frozen annotation fields independently, avoiding exposing domain or handler types
+/// directly as MCP protocol objects.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogAnnotations {
@@ -114,13 +118,14 @@ struct CatalogAnnotations {
     open_world_hint: bool,
 }
 
-/// Fixture 元数据可附加来源与版本信息，工具定义仍按原始数组顺序作为分页顺序。
+/// Fixture metadata may carry source and version info; tool definitions still follow the
+/// original array order as the pagination order.
 #[derive(Debug, Deserialize)]
 struct CatalogFixture {
     tools: Vec<ToolDefinition>,
 }
 
-/// 缓存固定核心目录，仅按当前 endpoint 的 Agent 上下文增加会话入口。
+/// Cache the fixed core catalog; only add session entries per the current endpoint's Agent context.
 fn frozen_catalog() -> &'static CatalogFixture {
     static CATALOG: OnceLock<CatalogFixture> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -129,9 +134,11 @@ fn frozen_catalog() -> &'static CatalogFixture {
     })
 }
 
-/// 目录与调用门禁共用选择规则，避免隐藏工具仍可通过猜测名称执行。
+/// Catalog and call gating share the selection rule, so hidden tools cannot still be executed
+/// by guessing their names.
 ///
-/// 动态拼接已启用外部插件声明的 `plugin_<publisher>_<name>_<tool>` 工具，使新启用/装配插件立即可发现。
+/// Dynamically concatenate enabled external plugin tools declared as
+/// `plugin_<publisher>_<name>_<tool>`, so newly enabled/wired plugins are immediately discoverable.
 ///
 /// @author kongweiguang
 fn tool_definitions(services: &McpServices) -> Vec<Tool> {
@@ -160,7 +167,8 @@ fn tool_definitions(services: &McpServices) -> Vec<Tool> {
     tools
 }
 
-/// 帮助仅描述当前 endpoint 可调用的工具，元数据与 tools/list 复用同一选择规则。
+/// Help describes only tools callable on the current endpoint; metadata and tools/list share
+/// the same selection rule.
 ///
 /// @author kongweiguang
 pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
@@ -190,7 +198,8 @@ pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
     entries
 }
 
-/// 以单一声明式表归并工具族，令 help 和 guide 对外呈现同一套可发现名称。
+/// Merge tool families in a single declarative table, so help and guide expose the same
+/// discoverable names.
 ///
 /// @author kongweiguang
 pub(crate) fn tool_family(tool_id: &str) -> &'static str {
@@ -203,7 +212,7 @@ pub(crate) fn tool_family(tool_id: &str) -> &'static str {
         .unwrap_or("unknown")
 }
 
-/// RMCP protocol adapter；业务调用仅经注入的 application service。
+/// RMCP protocol adapter; business calls go only through the injected application service.
 #[derive(Clone)]
 pub(crate) struct KerminalMcpHandler {
     services: McpServices,
@@ -212,7 +221,8 @@ pub(crate) struct KerminalMcpHandler {
 }
 
 impl KerminalMcpHandler {
-    /// 为 RMCP session worker 绑定跟踪令牌与服务关闭信号，使桌面停服能立即取消在途请求并等待释放。
+    /// Bind a tracking token and the service shutdown signal to the RMCP session worker, so
+    /// desktop shutdown can immediately cancel in-flight requests and wait for release.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -229,7 +239,7 @@ impl KerminalMcpHandler {
 }
 
 impl ServerHandler for KerminalMcpHandler {
-    /// 仅暴露运行态工具能力；没有 resources、prompts 或宿主审批能力。
+    /// Expose only runtime tool capabilities; there are no resources, prompts, or host approval capabilities.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("kerminal", env!("CARGO_PKG_VERSION")))
@@ -238,7 +248,8 @@ impl ServerHandler for KerminalMcpHandler {
             )
     }
 
-    /// 路由工具并让应用 executor 监督完整 handler；请求取消先传递给用例清理再返回。
+    /// Route tools and let the application executor supervise the full handler; request
+    /// cancellation is passed to the use case for cleanup before returning.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -246,8 +257,9 @@ impl ServerHandler for KerminalMcpHandler {
     ) -> Result<CallToolResponse, ErrorData> {
         let tool_id = request.name.to_string();
         let services = self.scoped_services(&context);
-        // 核心工具随内置提供方固有启用，外部插件工具按当前已启用清单动态暴露；
-        // 不在当前 endpoint 目录内时返回协议级未知错误。
+        // Core tools are inherently enabled with the built-in provider; external plugin tools
+        // are exposed dynamically per the current enabled list. A tool outside the current
+        // endpoint catalog returns a protocol-level unknown error.
         if !is_known_catalog_tool(&tool_id, &services)
             && !plugin_tools::is_known_plugin_tool(&tool_id, &services)
         {
@@ -269,7 +281,7 @@ impl ServerHandler for KerminalMcpHandler {
         Ok(CallToolResponse::Complete(output))
     }
 
-    /// 按 endpoint 的真实暴露集合分页，Agent 上下文工具只在会话 endpoint 出现。
+    /// Paginate by the endpoint's real exposed set; Agent context tools appear only on session endpoints.
     async fn list_tools(
         &self,
         request: Option<PaginatedRequestParams>,
@@ -300,9 +312,11 @@ impl ServerHandler for KerminalMcpHandler {
     }
 }
 
-/// 把请求范围里的 Agent 身份变成不可变 service facade，避免 handler 间共享 scope。
+/// Turn the Agent identity in request scope into an immutable service facade, avoiding shared
+/// scope across handlers.
 impl KerminalMcpHandler {
-    /// 为单次请求克隆并绑定 Agent scope，避免把请求身份写回共享服务或跨请求泄漏。
+    /// Clone and bind the Agent scope per request, avoiding writing request identity back to
+    /// shared services or leaking it across requests.
     fn scoped_services(&self, context: &RequestContext<RoleServer>) -> McpServices {
         context
             .extensions
@@ -314,7 +328,8 @@ impl KerminalMcpHandler {
     }
 }
 
-/// 显式注册工具 ID 到业务族 adapter，未知名称返回 None 而不猜测近似路由。
+/// Explicitly register tool IDs to business-family adapters; unknown names return None rather
+/// than guessing an approximate route.
 async fn dispatch_tool(
     tool_id: &str,
     services: &McpServices,
@@ -381,7 +396,8 @@ async fn dispatch_tool(
     }
 }
 
-/// 固定目录只区分全局核心与会话上下文；所有核心能力随 `"kerminal"` 固有可用。
+/// The fixed catalog only distinguishes global core from session context; all core capabilities
+/// are inherently available with `"kerminal"`.
 ///
 /// @author kongweiguang
 fn tool_in_catalog(definition: &ToolDefinition, services: &McpServices) -> bool {
@@ -390,7 +406,8 @@ fn tool_in_catalog(definition: &ToolDefinition, services: &McpServices) -> bool 
         && (!definition.agent_scoped || services.agent_scope.is_some())
 }
 
-/// 按静态目录与当前 endpoint 的会话范围判断工具是否暴露，供调用分派拒绝未知或越域名称。
+/// Determine whether a tool is exposed from the static catalog and the current endpoint's
+/// session scope, so dispatch rejects unknown or out-of-scope names.
 ///
 /// @author kongweiguang
 fn is_known_catalog_tool(tool_id: &str, services: &McpServices) -> bool {
@@ -400,7 +417,7 @@ fn is_known_catalog_tool(tool_id: &str, services: &McpServices) -> bool {
         .any(|definition| definition.name == tool_id && tool_in_catalog(definition, services))
 }
 
-/// 未知 MCP method 使用协议级 METHOD_NOT_FOUND，不伪装成业务执行错误。
+/// Unknown MCP methods use protocol-level METHOD_NOT_FOUND, not a disguised business error.
 fn unknown_tool(tool_id: &str) -> ErrorData {
     ErrorData::new(
         rmcp::model::ErrorCode::METHOD_NOT_FOUND,
@@ -409,12 +426,13 @@ fn unknown_tool(tool_id: &str) -> ErrorData {
     )
 }
 
-/// 将不合法的 cursor 映射为一致的 JSON-RPC invalid params 错误。
+/// Map an invalid cursor to a consistent JSON-RPC invalid params error.
 fn invalid_cursor(message: &'static str) -> ErrorData {
     ErrorData::new(rmcp::model::ErrorCode::INVALID_PARAMS, message, None)
 }
 
-/// 冻结目录与能力映射的一致性测试放在 tests/unit，src 只保留外置模块声明。
+/// Consistency tests for the frozen catalog and capability mapping live in tests/unit; src
+/// keeps only the external module declaration.
 ///
 /// @author kongweiguang
 #[cfg(test)]

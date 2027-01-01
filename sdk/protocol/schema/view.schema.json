@@ -1,7 +1,7 @@
 {
   "$defs": {
     "Appearance": {
-      "description": "各节点允许的宿主演示外观样式，替代原先非结构化的 `x-kerminal-appearance`。\n@author kongweiguang",
+      "description": "Host presentation appearance styles allowed for each node, replacing the former unstructured\n`x-kerminal-appearance`.\n@author kongweiguang",
       "enum": [
         "header",
         "stretch-first",

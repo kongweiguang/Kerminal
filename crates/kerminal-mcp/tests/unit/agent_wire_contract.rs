@@ -1,4 +1,4 @@
-//! Agent MCP 响应与 v0.3.45 记录及 snapshot 形状的独立契约测试。
+//! Independent contract tests for the Agent MCP response and v0.3.45 record and snapshot shapes.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 
 use super::{resume_recovery_data, target_context_value};
 
-/// 构造经领域构造器校验的固定业务值，使 wire 断言能够检查真实字段映射。
+/// Build fixed business values validated by domain constructors, so wire assertions can check the
+/// real field mapping.
 fn record_fixture() -> (
     AgentSessionRecordProjection,
     AgentSession,
@@ -174,7 +175,8 @@ fn record_fixture() -> (
     (projection, session, resolution)
 }
 
-/// 构造统一入口的真实上下文，避免为已下线的独立接口保留测试专用投影。
+/// Build a real context through the unified entry, avoiding a test-only projection for a
+/// deprecated standalone interface.
 fn context_fixture() -> AgentTargetContext {
     let (record, session, target) = record_fixture();
     AgentTargetContext {
@@ -192,7 +194,8 @@ fn context_fixture() -> AgentTargetContext {
     }
 }
 
-/// 锁定统一上下文中完整 AgentSessionRecord 字段，并确认 launch env 未跨 MCP 暴露。
+/// Lock the full AgentSessionRecord fields in the unified context and confirm launch env is not
+/// exposed across MCP.
 ///
 /// @author kongweiguang
 #[test]
@@ -337,7 +340,8 @@ fn target_context_keeps_full_record_shape_and_omits_launch_environment() {
     assert!(value["paths"]["context"]["terminalSnapshotJson"].is_string());
 }
 
-/// 上下文中的 AgentSession 对缺失 scope/target 仍显式返回 null，避免字段语义漂移。
+/// The context's AgentSession still explicitly returns null for missing scope/target, avoiding
+/// field semantics drift.
 #[test]
 fn target_context_preserves_null_optional_session_fields() {
     let mut context = context_fixture();
@@ -353,7 +357,8 @@ fn target_context_preserves_null_optional_session_fields() {
     assert!(value["session"]["target"].is_null());
 }
 
-/// 统一上下文区分无绑定和损坏的绑定，避免调用方把不完整的目标视为有效目标。
+/// The unified context distinguishes unbound from corrupted bindings, avoiding callers treating an
+/// incomplete target as a valid one.
 #[test]
 fn target_context_preserves_binding_snapshot_and_unbound_status() {
     let mut context = context_fixture();
@@ -391,7 +396,7 @@ fn target_context_preserves_binding_snapshot_and_unbound_status() {
     assert!(unbound["targetBinding"].is_null());
 }
 
-/// 锁定 target_context wire 字段；内部恢复能力不属于该 MCP 契约。
+/// Lock the target_context wire fields; internal recovery capability is not part of this MCP contract.
 ///
 /// @author kongweiguang
 #[test]
@@ -466,7 +471,8 @@ fn target_context_keeps_legacy_top_level_and_snapshot_envelope() {
     assert!(value["terminal"]["snapshot"].get("firstLine").is_none());
 }
 
-/// MCP 错误携带真实 terminalSessionId 与小写恢复状态，避免调用方误把未确认恢复当成功。
+/// The MCP error carries the real terminalSessionId and lowercase recovery status, avoiding callers
+/// mistaking an unconfirmed resume for success.
 #[test]
 fn resume_recovery_data_preserves_owner_and_explicit_wire_status() {
     let terminal_session_id = SessionId::new();
@@ -511,7 +517,8 @@ fn resume_recovery_data_preserves_owner_and_explicit_wire_status() {
     assert_eq!(response["data"]["status"], "pending");
 }
 
-/// 返回对象的精确 key 集合，避免只测部分字段而漏掉字段名回归。
+/// Return the exact key set of an object, avoiding testing only some fields and missing field-name
+/// regressions.
 fn object_keys(value: &Value) -> BTreeSet<String> {
     value
         .as_object()
@@ -521,7 +528,7 @@ fn object_keys(value: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// 统一构造字段名集合，JSON object 的序列化顺序不属于契约。
+/// Build field-name sets uniformly; JSON object serialization order is not part of the contract.
 fn keys(values: &[&str]) -> BTreeSet<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }

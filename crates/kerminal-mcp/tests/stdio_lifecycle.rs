@@ -1,4 +1,5 @@
-//! 验证无窗口 MCP stdio 传输的完整协议往返、无头语义、插件门禁与取消/EOF 收尾。
+//! Verify the full protocol round trip, headless semantics, plugin gating, and cancellation/EOF
+//! wind-down of the headless MCP stdio transport.
 //!
 //! @author kongweiguang
 
@@ -185,7 +186,7 @@ impl SessionService for EmptySessionService {
     }
 }
 
-/// 构造仅包含核心默认能力的冻结插件注册表。
+/// Build a frozen plugin registry containing only the core default capabilities.
 ///
 /// @author kongweiguang
 fn default_plugin_registry() -> Arc<PluginRegistry> {
@@ -219,7 +220,8 @@ fn call_params(name: &str, args: Value) -> CallToolRequestParams {
     CallToolRequestParams::new(name.to_owned()).with_arguments(arguments)
 }
 
-/// 无头装配校验必须明确列出所有缺失后台用例，且不强制要求桌面专属的 `agents`。
+/// Headless wiring validation must explicitly list all missing background use cases and must not
+/// require the desktop-only `agents`.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -251,7 +253,8 @@ async fn headless_validation_excludes_desktop_agents_and_blocks_partial_stdio() 
     assert!(serve_error.public_message().contains("装配不完整"));
 }
 
-/// 通过内存双向流验证 stdio 协议握手、20 个核心工具、无头快照无误告警及 EOF 优雅退出。
+/// Verify over an in-memory duplex stream the stdio protocol handshake, 20 core tools, no
+/// spurious headless snapshot warnings, and graceful exit on EOF.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -319,7 +322,8 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     server_result.expect("stdio server exits cleanly");
 }
 
-/// 核心能力随内置提供方固有启用时，stdio 目录包含 ssh_command 且外部取消令牌能立即收尾。
+/// With core capabilities inherently enabled by the built-in provider, the stdio catalog contains
+/// ssh_command and an external cancellation token winds down immediately.
 ///
 /// @author kongweiguang
 #[tokio::test]

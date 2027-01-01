@@ -1,4 +1,4 @@
-//! MCP SFTP 传输工具到统一 TransferService 的边界映射。
+//! Boundary mapping from MCP SFTP transfer tools to the unified TransferService.
 //!
 //! @author kongweiguang
 
@@ -111,7 +111,8 @@ struct OptionalTransferIdArgs {
     transfer_id: Option<String>,
 }
 
-/// 只把保留的传输工具路由到应用队列；此层不维护第二份连接或队列状态。
+/// Route only the retained transfer tools to the application queue; this layer keeps no
+/// second copy of connection or queue state.
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -143,7 +144,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 只读列出一层远端 SFTP 目录，满足 SFTP-only 主机浏览和传输前确认远端路径需求。
+/// List a single level of a remote SFTP directory read-only, serving SFTP-only host browsing
+/// and remote-path confirmation before transfers.
 ///
 /// @author kongweiguang
 async fn list_directory(
@@ -248,7 +250,8 @@ async fn list_directory(
     )
 }
 
-/// 将新 canonical endpoint 或兼容的旧 flat 上传/下载请求一次性转成应用队列请求。
+/// Convert a new canonical endpoint request or a compatible legacy flat upload/download
+/// request into an application queue request in one shot.
 ///
 /// @author kongweiguang
 async fn enqueue_transfer(
@@ -278,7 +281,8 @@ async fn enqueue_transfer(
     }
 }
 
-/// 查询全队列或单个 SFTP 任务的权威快照，不依赖容易丢帧的广播事件。
+/// Query the authoritative snapshot of the whole queue or a single SFTP task, without relying
+/// on lossy broadcast events.
 ///
 /// @author kongweiguang
 async fn list_transfers(
@@ -330,7 +334,8 @@ async fn list_transfers(
     )
 }
 
-/// 请求取消任务并返回当下状态；提交阶段由 TransferService 明确拒绝取消。
+/// Request cancellation and return the current state; during the commit phase TransferService
+/// explicitly rejects cancellation.
 ///
 /// @author kongweiguang
 async fn cancel_transfer(
@@ -369,7 +374,8 @@ async fn cancel_transfer(
     }
 }
 
-/// 按原任务身份创建唯一后继任务，重试请求不接受新的路径或冲突策略。
+/// Create a unique successor task under the original task identity; retry requests do not
+/// accept new paths or a different conflict policy.
 ///
 /// @author kongweiguang
 async fn retry_transfer(
@@ -392,8 +398,9 @@ async fn retry_transfer(
         Ok(transfers) => transfers,
         Err(error) => return failure(error),
     };
-    // 重试会按原请求重建入队任务，必须在调用队列前复用与 enqueue 相同的目标门禁；
-    // 否则禁用 SSH 后可通过重试绕过首次入队时的协议检查。
+    // Retry rebuilds the enqueued task from the original request, so it must reuse the same
+    // target gating as enqueue before calling the queue; otherwise retry could bypass the
+    // protocol check performed on first enqueue when SSH is disabled.
     match transfers.retry(&id).await {
         Ok(summary) => {
             let completed = matches!(
@@ -423,7 +430,8 @@ async fn retry_transfer(
     }
 }
 
-/// 仅在重试拒绝因提交结果未知时映射旧版专用错误族，不改变其他未知结果错误。
+/// Map the legacy dedicated error family only when a retry rejection is due to an unknown
+/// commit outcome; other unknown-outcome errors remain unchanged.
 ///
 /// @author kongweiguang
 fn retry_failure(error: AppError) -> CallToolResult {
@@ -444,7 +452,8 @@ fn retry_failure(error: AppError) -> CallToolResult {
     )
 }
 
-/// 按旧工具契约支持 canonical 端点和已投入使用的 flat upload/download 请求。
+/// Support canonical endpoints and the already-deployed flat upload/download requests under
+/// the legacy tool contract.
 ///
 /// @author kongweiguang
 fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest> {
@@ -495,7 +504,8 @@ fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest>
     })
 }
 
-/// 把外部 endpoint 转成不含凭据的领域目标，并阻止远程根目录作为复制端点。
+/// Convert an external endpoint into a credential-free domain target, and prevent the remote
+/// root directory from being used as a copy endpoint.
 ///
 /// @author kongweiguang
 fn transfer_endpoint(args: TransferEndpointArgs, label: &str) -> AppResult<FileEndpoint> {
@@ -505,7 +515,7 @@ fn transfer_endpoint(args: TransferEndpointArgs, label: &str) -> AppResult<FileE
     }
 }
 
-/// 校验本机路径文本并保留其原生 Windows/Unix 分隔符语义。
+/// Validate a local path string while preserving its native Windows/Unix separator semantics.
 ///
 /// @author kongweiguang
 fn local_endpoint(path: &str, label: &str) -> AppResult<FileEndpoint> {
@@ -519,7 +529,8 @@ fn local_endpoint(path: &str, label: &str) -> AppResult<FileEndpoint> {
     })
 }
 
-/// 将 opaque host id 和 POSIX 路径解析为受限传输端点，禁止把远程根目录作为复制目标。
+/// Parse an opaque host id and a POSIX path into a restricted transfer endpoint, forbidding the
+/// remote root directory as a copy target.
 ///
 /// @author kongweiguang
 fn remote_endpoint(host_id: &str, path: &str) -> AppResult<FileEndpoint> {
@@ -532,7 +543,8 @@ fn remote_endpoint(host_id: &str, path: &str) -> AppResult<FileEndpoint> {
     Ok(FileEndpoint::Remote { host_id, path })
 }
 
-/// 拒绝目录传输源与目标互为祖先，避免递归复制把一侧再次纳入另一侧。
+/// Reject directory transfers whose source and destination are ancestors of each other, so a
+/// recursive copy cannot fold one side into the other again.
 ///
 /// @author kongweiguang
 fn validate_directory_transfer(
@@ -576,7 +588,8 @@ fn validate_directory_transfer(
     Ok(())
 }
 
-/// 用 POSIX 路径分隔边界比较远端目录祖先关系，不解释 Windows 盘符语义。
+/// Compare remote directory ancestry using POSIX path separator boundaries; Windows drive
+/// semantics are not interpreted.
 ///
 /// @author kongweiguang
 fn remote_path_contains(parent: &str, candidate: &str) -> bool {
@@ -595,7 +608,8 @@ fn remote_path_contains(parent: &str, candidate: &str) -> bool {
         .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-/// 将用户冲突策略映射到领域队列，不在 MCP 自己挑选 rename 目标或实现 skip。
+/// Map the user's conflict policy to the domain queue; MCP does not pick rename targets or
+/// implement skip itself.
 ///
 /// @author kongweiguang
 fn conflict_policy(policy: ConflictPolicyArgs) -> ConflictPolicy {
@@ -606,7 +620,7 @@ fn conflict_policy(policy: ConflictPolicyArgs) -> ConflictPolicy {
     }
 }
 
-/// 将外部文件/目录标记映射为队列领域类型。
+/// Map the external file/directory marker to the queue domain type.
 ///
 /// @author kongweiguang
 fn transfer_kind(kind: TransferKindArgs) -> TransferKind {
@@ -616,7 +630,8 @@ fn transfer_kind(kind: TransferKindArgs) -> TransferKind {
     }
 }
 
-/// 入队处统一限制可覆盖的 idle 阈值，防止工具输入产生无界后台任务。
+/// Cap the overridable idle threshold at enqueue, preventing tool input from spawning
+/// unbounded background tasks.
 ///
 /// @author kongweiguang
 fn validate_idle_timeout(seconds: Option<u16>) -> AppResult<()> {
@@ -628,7 +643,8 @@ fn validate_idle_timeout(seconds: Option<u16>) -> AppResult<()> {
     Ok(())
 }
 
-/// 为外部查询投影传输摘要，不泄露后端错误、暂存路径或主机配置标签。
+/// Project a transfer summary for external queries, without leaking backend errors, staging
+/// paths, or host configuration labels.
 ///
 /// @author kongweiguang
 fn transfer_projection(summary: &TransferSummary) -> Value {
@@ -690,7 +706,7 @@ fn transfer_projection(summary: &TransferSummary) -> Value {
     projection
 }
 
-/// 生成统一 sftpTransfer entity，便于调用方按任务 id 合并队列状态。
+/// Produce the unified sftpTransfer entity so callers can merge queue state by task id.
 ///
 /// @author kongweiguang
 fn transfer_entity(summary: &TransferSummary) -> Value {
@@ -701,7 +717,8 @@ fn transfer_entity(summary: &TransferSummary) -> Value {
     })
 }
 
-/// 队列也承载容器归档传输，必须保留可回读的目标身份，不能把已受理的容器任务标成 unsupported。
+/// The queue also carries container archive transfers, so a readable target identity must be
+/// preserved; an accepted container task must not be marked unsupported.
 ///
 /// @author kongweiguang
 fn transfer_endpoint_value(endpoint: &FileEndpoint) -> Value {
@@ -730,7 +747,8 @@ fn transfer_endpoint_value(endpoint: &FileEndpoint) -> Value {
     }
 }
 
-/// 按源与目标端点类型精确报告传输方向，避免本机到本机复制误报为 remoteCopy。
+/// Report the transfer direction precisely by source and destination endpoint type, avoiding
+/// mislabeling a local-to-local copy as remoteCopy.
 ///
 /// @author kongweiguang
 fn transfer_operation(source: &FileEndpoint, destination: &FileEndpoint) -> &'static str {
@@ -748,7 +766,8 @@ fn transfer_operation(source: &FileEndpoint, destination: &FileEndpoint) -> &'st
     }
 }
 
-/// 按真实传输路径报告底层传输模式，本机复制不误报为 SFTP。
+/// Report the underlying transport mode by real transfer path, so a local copy is not
+/// mislabeled as SFTP.
 ///
 /// @author kongweiguang
 fn transfer_transport_mode(source: &FileEndpoint, destination: &FileEndpoint) -> &'static str {
@@ -762,7 +781,8 @@ fn transfer_transport_mode(source: &FileEndpoint, destination: &FileEndpoint) ->
     }
 }
 
-/// 映射领域任务生命周期到稳定 MCP 状态文本，保留内部 Skipped 的明确含义。
+/// Map the domain task lifecycle to stable MCP status text, preserving the explicit meaning of
+/// internal Skipped.
 ///
 /// @author kongweiguang
 fn transfer_status_value(status: TransferStatus) -> &'static str {
@@ -781,7 +801,8 @@ fn transfer_status_value(status: TransferStatus) -> &'static str {
     }
 }
 
-/// 为兼容旧协议把内部提交、恢复、取消阶段压成稳定短标签。
+/// Compress the internal commit, recovery, and cancel phases into stable short labels for
+/// legacy protocol compatibility.
 ///
 /// @author kongweiguang
 fn transfer_phase_value(status: TransferStatus) -> &'static str {
@@ -800,7 +821,8 @@ fn transfer_phase_value(status: TransferStatus) -> &'static str {
     }
 }
 
-/// 保持失败恢复类别稳定，不把易变底层错误文本写入 MCP 返回值。
+/// Keep failure-recovery categories stable; do not write volatile underlying error text into
+/// MCP return values.
 ///
 /// @author kongweiguang
 fn transfer_failure_kind_value(kind: kerminal_domain::files::TransferFailureKind) -> &'static str {
@@ -817,7 +839,7 @@ fn transfer_failure_kind_value(kind: kerminal_domain::files::TransferFailureKind
     }
 }
 
-/// 映射冲突策略到小写历史 wire 值。
+/// Map the conflict policy to the lowercase legacy wire value.
 ///
 /// @author kongweiguang
 fn conflict_policy_value(policy: ConflictPolicy) -> &'static str {
@@ -828,7 +850,8 @@ fn conflict_policy_value(policy: ConflictPolicy) -> &'static str {
     }
 }
 
-/// 根据失败类别、可重试性和后继关系返回可执行的下一步提示。
+/// Return actionable next-step hints based on failure category, retryability, and successor
+/// relationships.
 ///
 /// @author kongweiguang
 fn transfer_list_hints(transfers: &[TransferSummary]) -> Vec<String> {

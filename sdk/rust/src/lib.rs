@@ -1,4 +1,4 @@
-//! 异步 Sidecar 运行时；标准输出只用于有界 NDJSON 协议。
+//! Async Sidecar runtime; stdout is used only for the bounded NDJSON protocol.
 //! @author kongweiguang
 
 use std::{
@@ -24,14 +24,15 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 错误只包含插件主动提供的安全文案，避免内部异常意外进入协议。
+/// Errors contain only safe messages provided by the plugin, avoiding internal exceptions
+/// accidentally entering the protocol.
 #[derive(Clone, Debug)]
 pub struct Error {
     pub code: i32,
     pub message: String,
 }
 impl Error {
-    /// 显式构造协议错误，调用者负责选择稳定错误码。
+    /// Explicitly construct a protocol error; the caller chooses a stable error code.
     pub fn new(code: i32, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -43,7 +44,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 type HandlerFuture = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'static>>;
 type Handler = Arc<dyn Fn(Context, Value, CancellationToken) -> HandlerFuture + Send + Sync>;
 
-/// 克隆句柄共享连接和背压；请求取消只影响其自身。
+/// Cloned handles share the connection and backpressure; request cancellation affects only itself.
 #[derive(Clone)]
 pub struct Context {
     shared: Arc<Shared>,
@@ -58,16 +59,18 @@ enum Output {
     Final(Value),
 }
 
-/// 父请求退出时同步终止回调，避免关闭后后台任务继续访问插件资源。
+/// Terminate the callback synchronously when the parent request exits, avoiding background tasks
+/// still accessing plugin resources after close.
 struct AbortOnDrop(tokio::task::AbortHandle);
 impl Drop for AbortOnDrop {
-    /// 包装任务被取消时，中止仍在运行的用户回调。
+    /// Abort the still-running user callback when the wrapper task is cancelled.
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 impl Context {
-    /// 双向请求共享 64 个槽位；取消时释放槽位并通知宿主终止工作。
+    /// Bidirectional requests share 64 slots; on cancellation release the slot and notify the host
+    /// to terminate the work.
     pub async fn request(
         &self,
         method: &str,
@@ -101,7 +104,8 @@ impl Context {
         result
     }
 
-    /// 有界发送队列限制高频通知，避免插件无限累积内存。
+    /// The bounded send queue limits high-frequency notifications, avoiding unbounded memory growth
+    /// in the plugin.
     pub async fn notify(&self, method: &str, params: Value) -> Result<()> {
         self.shared
             .output
@@ -112,27 +116,29 @@ impl Context {
             .map_err(|_| Error::new(error_code::INTERNAL_ERROR, "connection closed"))
     }
 
-    /// 直接使用唯一协议 DTO，避免便捷方法把 message/percent 包进宿主无法解释的 value 字段。
+    /// Use the single protocol DTO directly, avoiding convenience methods wrapping message/percent
+    /// into a value field the host cannot interpret.
     pub async fn progress(&self, progress: ProgressParams) -> Result<()> {
         let params = serde_json::to_value(progress)
             .map_err(|_| Error::new(error_code::INVALID_PARAMS, "invalid progress"))?;
         self.notify("$/progress", params).await
     }
 
-    /// 标准错误由监督器收集，绝不污染标准输出协议帧。
+    /// Standard errors are collected by the supervisor and never pollute stdout protocol frames.
     pub fn log(&self, message: &str) {
         eprintln!("{message}");
     }
 }
 
-/// 路由在运行前冻结，SDK 接管握手、心跳、取消和退出。
+/// Routes are frozen before running; the SDK takes over handshake, heartbeat, cancellation, and exit.
 pub struct Router {
     id: String,
     version: String,
     handlers: HashMap<String, Handler>,
 }
 impl Router {
-    /// 身份由插件自身提供，防止错误程序盲目回显宿主期待的身份。
+    /// Identity is provided by the plugin itself, preventing a wrong program from blindly echoing
+    /// the identity the host expects.
     pub fn new(id: impl Into<String>, version: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -141,7 +147,8 @@ impl Router {
         }
     }
 
-    /// 重复及协议保留方法一律拒绝，避免注册顺序改变内置行为。
+    /// Duplicate and protocol-reserved methods are always rejected, avoiding registration order
+    /// changing built-in behavior.
     pub fn method<F, Fut>(&mut self, method: impl Into<String>, handler: F) -> Result<()>
     where
         F: Fn(Context, Value, CancellationToken) -> Fut + Send + Sync + 'static,
@@ -165,13 +172,15 @@ impl Router {
         Ok(())
     }
 
-    /// 正式入口复用可注入流的运行循环，便于测试相同的协议实现。
+    /// The formal entry reuses the injectable-stream run loop, making it easy to test the same
+    /// protocol implementation.
     pub async fn run(self) -> io::Result<()> {
         self.run_with_io(tokio::io::stdin(), tokio::io::stdout())
             .await
     }
 
-    /// 单一读取者保留请求身份，业务任务并发执行以便心跳和取消及时抵达。
+    /// A single reader preserves request identity, while business tasks run concurrently so
+    /// heartbeat and cancellation arrive promptly.
     pub async fn run_with_io<R, W>(self, input: R, output: W) -> io::Result<()>
     where
         R: AsyncRead + Unpin,
@@ -215,7 +224,8 @@ impl Router {
         let mut graceful = false;
         let mut tasks = tokio::task::JoinSet::new();
         let result = loop {
-            // 写入端故障时立即终止读取，避免宿主关闭输出后仍无限等待输入。
+            // Terminate reading immediately when the writer side fails, avoiding waiting forever for
+            // input after the host closes output.
             let bytes = tokio::select! {
                 written = &mut writer => break match written {
                     Ok(Err(error)) => Err(error),
@@ -359,7 +369,8 @@ impl Router {
                         let cx = cx.clone();
                         let active = active.clone();
                         tasks.spawn(async move {
-                            // 单独监督插件回调，panic 也必须释放请求槽并返回受控错误。
+                            // Supervise the plugin callback separately; a panic must also release the
+                            // request slot and return a controlled error.
                             let result = match handler {
                                 Some(handler) => {
                                     let child_cx = cx.clone();
@@ -378,7 +389,8 @@ impl Router {
                                 None => Err(Error::new(error_code::METHOD_NOT_FOUND, "method not found")),
                             };
                             let response = match result { Ok(value) => json!({"jsonrpc":"2.0","id":id,"result":value}), Err(error) => json!({"jsonrpc":"2.0","id":id,"error":{"code":error.code,"message":error.message}}) };
-                            // 回执可见前释放槽位，避免收到取消回执后立即重试仍误报过载。
+                            // Release the slot before the receipt becomes visible, avoiding a false
+                            // overload if retried right after a cancellation receipt.
                             active.lock().await.remove(&id);
                             let _ = cx.shared.output.send(Output::Frame(response)).await;
                         });
@@ -403,7 +415,8 @@ impl Router {
     }
 }
 
-/// 在复制之前检查上限，未终止或过长的帧不会无限扩张内存。
+/// Check the limit before copying, so unterminated or overly long frames do not grow memory
+/// unboundedly.
 async fn read_frame<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut frame = Vec::new();
     loop {
@@ -434,7 +447,8 @@ async fn read_frame<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Optio
     }
 }
 
-/// 集中登记路由并传播重复方法错误，保留正常 Rust 闭包签名。
+/// Register routes centrally and propagate duplicate-method errors, preserving normal Rust closure
+/// signatures.
 #[macro_export]
 macro_rules! routes {
     ($router:expr, $( $name:expr => $handler:expr ),+ $(,)?) => {{

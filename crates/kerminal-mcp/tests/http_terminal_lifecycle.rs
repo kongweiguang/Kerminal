@@ -1,4 +1,4 @@
-//! 使用 RMCP HTTP client 验证后台终端工具的真实协议往返。
+//! Verify the real protocol round trip of background terminal tools using the RMCP HTTP client.
 //!
 //! @author kongweiguang
 
@@ -75,7 +75,8 @@ struct FakeProfileRepository;
 
 struct FakeDefaultLocalShellProvider;
 
-/// 构造只供真实 HTTP lifecycle test 使用的 profile resolver，避免读取用户配置或主机环境。
+/// Build a profile resolver used only by the real HTTP lifecycle test, avoiding reading user
+/// configuration or host environment.
 fn test_profile_service() -> ProfileService {
     ProfileService::new(
         Arc::new(FakeProfileRepository),
@@ -85,22 +86,23 @@ fn test_profile_service() -> ProfileService {
 
 #[async_trait]
 impl ProfileRepository for FakeProfileRepository {
-    /// 返回无显式默认 profile 的状态，以覆盖应用平台 shell fallback 的真实用例路径。
+    /// Return a state with no explicit default profile, covering the real use-case path of the
+    /// application's platform shell fallback.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
 
-    /// 此 HTTP 测试只读取默认目标，不需要版本化编辑列表。
+    /// This HTTP test reads only the default target and needs no versioned edit list.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Err(AppError::unsupported("profile editor is outside this test"))
     }
 
-    /// 此 HTTP 测试不按 profile ID 读取配置。
+    /// This HTTP test does not read configuration by profile ID.
     async fn get_profile(&self, _id: &str) -> AppResult<Option<VersionedProfile>> {
         Err(AppError::unsupported("profile lookup is outside this test"))
     }
 
-    /// 此 HTTP 测试不修改文件化配置。
+    /// This HTTP test does not modify file-backed configuration.
     async fn save_profile(
         &self,
         _draft: ProfileDraft,
@@ -111,7 +113,7 @@ impl ProfileRepository for FakeProfileRepository {
         ))
     }
 
-    /// 此 HTTP 测试不删除 profile。
+    /// This HTTP test does not delete profiles.
     async fn delete_profile(
         &self,
         _id: &str,
@@ -122,7 +124,7 @@ impl ProfileRepository for FakeProfileRepository {
         ))
     }
 
-    /// 此 HTTP 测试不切换默认 profile。
+    /// This HTTP test does not switch the default profile.
     async fn set_default_profile(
         &self,
         _id: &str,
@@ -135,7 +137,8 @@ impl ProfileRepository for FakeProfileRepository {
 }
 
 impl DefaultLocalShellProvider for FakeDefaultLocalShellProvider {
-    /// 返回固定可断言的启动配置，证明 MCP 消费应用解析结果而非直接读取环境变量。
+    /// Return a fixed assertable launch configuration, proving MCP consumes the application
+    /// resolution result rather than reading environment variables directly.
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         Ok(LocalSessionTarget {
             program: OsString::from("fake-cli"),
@@ -149,7 +152,8 @@ impl DefaultLocalShellProvider for FakeDefaultLocalShellProvider {
     }
 }
 
-/// 验证桌面生产装配会一次列出所有缺失工具依赖，测试 server 仍可用窄 fake 验证单族协议。
+/// Verify desktop production wiring lists all missing tool dependencies at once, while the test
+/// server can still use narrow fakes to verify single-family protocol behavior.
 #[test]
 fn production_service_validation_lists_all_missing_capabilities() {
     let services = McpServices::new(Arc::new(FakeSessionService::default()));
@@ -177,7 +181,8 @@ fn production_service_validation_lists_all_missing_capabilities() {
     assert!(error.to_string().contains("MCP 服务装配不完整"));
 }
 
-/// 冻结启用视图是生产装配的必需依赖；注入后缺失列表不再包含 plugins。
+/// The frozen enable view is a required dependency of production wiring; once injected, the
+/// missing list no longer includes plugins.
 ///
 /// @author kongweiguang
 #[test]
@@ -203,7 +208,8 @@ fn production_service_validation_requires_plugin_registry() {
     assert!(missing.contains(&"agents"));
 }
 
-/// 以真实 listener 验证无 Origin 原生请求、精确同源请求及 DNS rebinding 拒绝边界。
+/// Verify with a real listener the no-Origin native request, exact same-origin request, and DNS
+/// rebinding rejection boundary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_origin_policy_allows_native_clients_and_rejects_untrusted_headers() {
     let mut server = McpServer::start(
@@ -262,7 +268,8 @@ async fn http_origin_policy_allows_native_clients_and_rejects_untrusted_headers(
         .expect("MCP shutdown completes");
 }
 
-/// 真实网卡连接按 TCP 对端要求令牌；本机回环仍能为现有 Agent 直接连接。
+/// A real interface connection requires a token per TCP peer; loopback can still connect directly
+/// for the existing Agent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lan_listener_authenticates_real_network_connections() {
     let token = kerminal_application::mcp_runtime::McpAccessToken::new(
@@ -311,7 +318,7 @@ async fn lan_listener_authenticates_real_network_connections() {
         .unwrap();
 }
 
-/// 发送受控原始 HTTP 字段，覆盖真实连接来源及伪造的代理头。
+/// Send controlled raw HTTP fields, covering the real connection source and spoofed proxy headers.
 async fn lan_status(endpoint: &str, token: Option<&str>, spoof_loopback: bool) -> u16 {
     let (authority, path) = endpoint
         .strip_prefix("http://")
@@ -347,12 +354,13 @@ async fn lan_status(endpoint: &str, token: Option<&str>, spoof_loopback: bool) -
         .unwrap()
 }
 
-/// 构造合法 MCP initialize 消息，隔离 HTTP 安全测试对 RMCP client helper 的依赖。
+/// Build a valid MCP initialize message, isolating the HTTP security test from RMCP client helpers.
 fn initialize_body() -> &'static str {
     r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"origin-test","version":"1.0.0"}}}"#
 }
 
-/// 用原生 TCP 发送一笔请求以控制 Host/Origin 的原始 HTTP 字段并断言真实响应状态。
+/// Send one request over raw TCP to control raw Host/Origin HTTP fields and assert the real
+/// response status.
 async fn post_initialize_status(endpoint: &str, host: &str, origins: &[&str], body: &str) -> u16 {
     let (authority, path) = endpoint
         .strip_prefix("http://")
@@ -388,7 +396,8 @@ async fn post_initialize_status(endpoint: &str, host: &str, origins: &[&str], bo
         .expect("HTTP response includes a numeric status")
 }
 
-/// 等到服务端开始读取请求体才返回连接；保留未完成 body 作为真实 graceful-shutdown 屏障，而非依赖调度时延。
+/// Return the connection only after the server begins reading the request body; keep the
+/// unfinished body as a real graceful-shutdown barrier rather than relying on scheduling delay.
 ///
 /// @author kongweiguang
 async fn open_incomplete_mcp_request(endpoint: &str) -> TcpStream {
@@ -427,7 +436,8 @@ async fn open_incomplete_mcp_request(endpoint: &str) -> TcpStream {
     .expect("MCP begins reading the controlled request body before the test deadline")
 }
 
-/// 固定核心目录经真实 HTTP 检查发现与拒绝边界，已移除工具不能靠猜名重新调用。
+/// Check discovery and rejection boundaries of the fixed core catalog over real HTTP; removed
+/// tools must not become callable by guessing names.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -548,7 +558,8 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         .expect("server shuts down");
 }
 
-/// 通过最小 application fake 隔离 PTY；检验真实 HTTP 生命周期、超时保留 owner 与在线客户端关闭。
+/// Isolate PTY with minimal application fakes; verify the real HTTP lifecycle, timeout retaining
+/// the owner, and shutdown with a live client.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -847,12 +858,14 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     assert_eq!(data(&closed)["data"]["closed"], true);
     assert!(sessions.sessions.lock().await.is_empty());
 
-    // 仅有在线 RMCP client 可能被同步清理完；100 Continue 屏障确保 listener 此时仍有真实未完成请求。
+    // Only an online RMCP client can be synchronously cleaned up; the 100 Continue barrier ensures
+    // the listener still has a real unfinished request at this point.
     let incomplete_request = open_incomplete_mcp_request(server.endpoint()).await;
     let expired_shutdown = server
         .shutdown_until(Instant::now() - Duration::from_millis(1))
         .await;
-    // 断言前释放受控 body 并重试原 owner，失败用例也不会遗留测试连接或跳过正常资源回收。
+    // Release the controlled body before asserting and retry the original owner, so a failing case
+    // leaves no test connection and does not skip normal resource reclamation.
     drop(incomplete_request);
     // RMCP client remains live here; retry must join its internal service guard before succeeding.
     tokio::time::timeout(
@@ -878,7 +891,8 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     );
 }
 
-/// 验证 Agent 范围工具仅使用 session 身份，内部恢复能力不扩展 MCP 接口。
+/// Verify Agent-scoped tools use only the session identity, and internal recovery capability does
+/// not extend the MCP interface.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1044,7 +1058,8 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
     server.shutdown().await.expect("MCP server shuts down");
 }
 
-/// 以结构化参数调用真实 RMCP client API，避免测试自行拼 JSON-RPC envelope。
+/// Call the real RMCP client API with structured arguments, avoiding hand-built JSON-RPC envelopes
+/// in tests.
 async fn call(
     client: &RunningService<RoleClient, InitializeRequestParams>,
     name: &'static str,
@@ -1059,7 +1074,8 @@ async fn call(
         .expect("tool request reaches the server")
 }
 
-/// 固定兼容区域与目标边界，同时确保默认工具布局不会被导航指南误报为不可调整。
+/// Keep the compatible area and target boundaries, while ensuring the default tool layout is not
+/// misreported as non-adjustable by the navigation guide.
 ///
 /// @author kongweiguang
 fn assert_app_guide_layout_contract(guide: &Value) {
@@ -1190,7 +1206,8 @@ fn assert_app_guide_layout_contract(guide: &Value) {
     }
 }
 
-/// 固定核心目录对外发布的顺序、Schema 与安全注解必须与 `tool_catalog.json` 权威定义完全一致。
+/// The fixed core catalog's published order, Schema, and safety annotations must exactly match
+/// the authoritative `tool_catalog.json` definition.
 ///
 /// @author kongweiguang
 fn assert_catalog_contract(actual: &[Tool]) {
@@ -1226,7 +1243,8 @@ fn assert_catalog_contract(actual: &[Tool]) {
     }
 }
 
-/// 从 RMCP 结构化响应读取旧版兼容 envelope，明确区分执行错误与 HTTP 错误。
+/// Read the legacy-compatible envelope from the RMCP structured response, clearly separating
+/// execution errors from HTTP errors.
 fn data(result: &rmcp::model::CallToolResult) -> Value {
     result
         .structured_content
@@ -1236,7 +1254,8 @@ fn data(result: &rmcp::model::CallToolResult) -> Value {
 
 #[async_trait]
 impl SessionService for FakeSessionService {
-    /// 在测试注册表中创建 MCP-owned session；不会构造 UI owner 或真实子进程。
+    /// Create an MCP-owned session in the test registry; does not construct a UI owner or real
+    /// child process.
     async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo> {
         let info = SessionInfo {
             session_id: SessionId::new(),
@@ -1256,7 +1275,8 @@ impl SessionService for FakeSessionService {
         Ok(info)
     }
 
-    /// 先拒绝已取消请求，之后复用同一 fake 创建路径验证 supervisor 接入。
+    /// Reject already-cancelled requests first, then reuse the same fake creation path to verify
+    /// supervisor wiring.
     async fn create_cancellable(
         &self,
         request: CreateSessionRequest,
@@ -1268,7 +1288,7 @@ impl SessionService for FakeSessionService {
         self.create(request).await
     }
 
-    /// 只列出 fake registry 内容，用于确认 close 后资源已释放。
+    /// List only the fake registry contents, used to confirm resources are released after close.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         Ok(self
             .sessions
@@ -1279,7 +1299,8 @@ impl SessionService for FakeSessionService {
             .collect())
     }
 
-    /// Fake transport 不伪造本地子进程 PID 或 OSC 133 状态，保持元数据契约与测试事实一致。
+    /// The fake transport does not fabricate local child process PID or OSC 133 state, keeping the
+    /// metadata contract consistent with test facts.
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         use kerminal_domain::connections::RemoteShellDialect;
         self.sessions
@@ -1296,7 +1317,8 @@ impl SessionService for FakeSessionService {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// 将输入写入指定 session 的 fake 输出缓存；失效 ID 不会回退到其它会话。
+    /// Write input to the specified session's fake output buffer; an invalid ID never falls back to
+    /// another session.
     async fn write(&self, session_id: SessionId, bytes: Vec<u8>) -> AppResult<()> {
         let mut sessions = self.sessions.lock().await;
         let session = sessions
@@ -1308,7 +1330,7 @@ impl SessionService for FakeSessionService {
         Ok(())
     }
 
-    /// 本测试不模拟 GPUI 键盘编码路径。
+    /// This test does not simulate the GPUI keyboard encoding path.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -1317,7 +1339,8 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test terminal input event"))
     }
 
-    /// MCP 生命周期 fake 不实现 UI owner 准入，必须拒绝而不能降级成无绑定写入。
+    /// The MCP lifecycle fake does not implement UI owner admission and must reject rather than
+    /// degrade into an unbound write.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -1329,7 +1352,7 @@ impl SessionService for FakeSessionService {
         ))
     }
 
-    /// 仅更新指定 fake session 的网格尺寸。
+    /// Update only the specified fake session's grid size.
     async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()> {
         let mut sessions = self.sessions.lock().await;
         let session = sessions
@@ -1339,7 +1362,8 @@ impl SessionService for FakeSessionService {
         Ok(())
     }
 
-    /// Fake 不渲染颜色，但实现 required palette port 以保持对真实 SessionService 的契约覆盖。
+    /// The fake does not render colors but implements the required palette port to keep contract
+    /// coverage over the real SessionService.
     async fn set_palette(&self, session_id: SessionId, _palette: TerminalPalette) -> AppResult<()> {
         self.sessions
             .lock()
@@ -1349,7 +1373,8 @@ impl SessionService for FakeSessionService {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// 测试 fake 不裁剪终端缓冲区，只校验显式会话仍存在并回传请求值。
+    /// The test fake does not clip the terminal buffer; it only checks the explicit session still
+    /// exists and echoes the requested value.
     async fn set_scrollback_limit(&self, session_id: SessionId, lines: usize) -> AppResult<usize> {
         self.sessions
             .lock()
@@ -1359,7 +1384,7 @@ impl SessionService for FakeSessionService {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// 本测试关注 MCP 纯文本路径，不生成 GPUI 渲染快照。
+    /// This test focuses on the MCP plain-text path and does not generate GPUI render snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -1368,7 +1393,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test render snapshot"))
     }
 
-    /// 返回受限窗口内的纯文本结果，以验证 MCP 使用显式 byte budget。
+    /// Return a plain-text result within a bounded window to verify MCP uses an explicit byte budget.
     async fn plaintext_snapshot(
         &self,
         session_id: SessionId,
@@ -1398,12 +1423,13 @@ impl SessionService for FakeSessionService {
         })
     }
 
-    /// 测试 fake 不维护滚动视口状态。
+    /// The test fake maintains no scroll viewport state.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         Err(AppError::unsupported("test scroll"))
     }
 
-    /// MCP fake 保留后台滚动契约，不冒充可见 UI/Agent owner 绑定。
+    /// The MCP fake keeps the background scroll contract and does not pretend to be a visible
+    /// UI/Agent owner binding.
     ///
     /// @author kongweiguang
     async fn scroll_ui(
@@ -1414,7 +1440,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test UI-bound scroll"))
     }
 
-    /// 测试 fake 不维护网格选择。
+    /// The test fake maintains no grid selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -1423,12 +1449,12 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test selection"))
     }
 
-    /// 测试 fake 没有终端 selection 内容。
+    /// The test fake has no terminal selection content.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 测试 fake 不实现 scrollback 搜索。
+    /// The test fake does not implement scrollback search.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -1437,7 +1463,8 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test search"))
     }
 
-    /// 测试 fake 没有远程可重连目标，并且先尊重 supervisor 的取消信号。
+    /// The test fake has no remote reconnectable target and respects the supervisor's cancellation
+    /// signal first.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -1449,7 +1476,7 @@ impl SessionService for FakeSessionService {
         Err(AppError::unsupported("test reconnect"))
     }
 
-    /// 关闭只会移除显式 ID，避免遗留测试资源。
+    /// Close removes only the explicit ID, avoiding leftover test resources.
     async fn close(&self, session_id: SessionId) -> AppResult<()> {
         self.sessions
             .lock()
@@ -1459,7 +1486,8 @@ impl SessionService for FakeSessionService {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// Fake 关闭立即释放指定 ID，匹配 production 的绝对 deadline 端口且不丢弃收尾 future。
+    /// The fake close releases the specified ID immediately, matching the production absolute
+    /// deadline port without dropping the wind-down future.
     async fn close_until(
         &self,
         session_id: SessionId,
@@ -1468,13 +1496,13 @@ impl SessionService for FakeSessionService {
         self.close(session_id).await
     }
 
-    /// 本测试不共享其它进程创建的 runtime session。
+    /// This test does not share runtime sessions created by other processes.
     async fn close_all(&self) -> AppResult<()> {
         self.sessions.lock().await.clear();
         Ok(())
     }
 
-    /// 测试 fake 不广播 UI 更新。
+    /// The test fake does not broadcast UI updates.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         let (_sender, receiver) = watch::channel(SessionChange {
             revision: 0,
@@ -1483,7 +1511,8 @@ impl SessionService for FakeSessionService {
         Ok(SessionSubscription::from_receiver(receiver))
     }
 
-    /// 该 MCP HTTP fake 不实现交互命令，只显式报告能力边界以满足完整 application port。
+    /// This MCP HTTP fake does not implement interactive commands and only explicitly reports the
+    /// capability boundary to satisfy the full application port.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,

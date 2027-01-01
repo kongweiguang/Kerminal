@@ -1,4 +1,4 @@
-//! MCP adapter 注入的应用用例边界。
+//! Application use-case boundary injected into the MCP adapter.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,8 @@ use kerminal_application::{
 use kerminal_domain::identity::AgentSessionId;
 use tokio_util::sync::CancellationToken;
 
-/// 动态挂载的外部插件运行时与语言环境，供 `McpServices` 在桌面异步装配或无头构造后复用同一共享槽位。
+/// Dynamically mounted external plugin runtime and locale, so `McpServices` can reuse the same
+/// shared slot after desktop async wiring or headless construction.
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
@@ -35,7 +36,8 @@ pub(crate) struct PluginRuntimeSlot {
     pub(crate) locale: Option<String>,
 }
 
-/// 标识 MCP 当前运行传输模式，供发现与快照工具如实报告能力，避免无头模式误报桌面 Agent 缺失。
+/// Identifies the current MCP transport mode so discovery and snapshot tools report capability
+/// truthfully and headless mode does not falsely report missing desktop Agents.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -46,7 +48,7 @@ pub enum McpTransportMode {
 }
 
 impl McpTransportMode {
-    /// 返回稳定协议标签，供 `kerminal_runtime_snapshot` 与 `kerminal_help` 复用。
+    /// Return a stable protocol label shared by `kerminal_runtime_snapshot` and `kerminal_help`.
     ///
     /// @author kongweiguang
     pub const fn as_str(self) -> &'static str {
@@ -57,7 +59,8 @@ impl McpTransportMode {
     }
 }
 
-/// MCP 只依赖应用服务端口，不直接持有基础设施对象或 GPUI 状态。
+/// MCP depends only on application service ports and directly holds no infrastructure objects or
+/// GPUI state.
 #[derive(Clone)]
 pub struct McpServices {
     pub(crate) sessions: Arc<dyn SessionService>,
@@ -71,19 +74,23 @@ pub struct McpServices {
     pub(crate) commands: Option<CommandsService>,
     pub(crate) profiles: Option<ProfileService>,
     pub(crate) configuration_validation: Option<ConfigurationValidationService>,
-    /// MCP 目录和请求门禁必须复用组合根冻结的同一份插件启用视图。
+    /// The MCP catalog and request gating must reuse the same plugin enable view frozen by the
+    /// composition root.
     pub(crate) plugins: Option<Arc<PluginRegistry>>,
-    /// 外部插件运行服务可通过共享槽位在桌面异步装配后注入，保证既有 MCP 控制器与请求句柄立即可见。
+    /// The external plugin runtime service can be injected through the shared slot after desktop
+    /// async wiring, making it immediately visible to existing MCP controllers and request handles.
     pub(crate) plugin_runtime: Arc<StdRwLock<PluginRuntimeSlot>>,
     pub(crate) task_executor: Option<ApplicationTaskExecutor>,
     pub(crate) agent_scope: Option<AgentSessionId>,
-    /// Agent 终端命令路由在每次请求时读取已提交设置，保持与设置页即时一致。
+    /// Agent terminal command routing reads committed settings per request, staying immediately
+    /// consistent with the settings page.
     pub(crate) preferences: Option<PreferencesService>,
     pub(crate) transport_mode: McpTransportMode,
 }
 
 impl McpServices {
-    /// 显式注入唯一终端会话服务，避免 MCP 自建第二套 PTY/session registry。
+    /// Explicitly inject the single terminal session service, avoiding MCP building a second
+    /// PTY/session registry.
     pub fn new(sessions: Arc<dyn SessionService>) -> Self {
         Self {
             sessions,
@@ -106,7 +113,8 @@ impl McpServices {
         }
     }
 
-    /// 显式声明当前服务运行的传输模式，无头 stdio 入口借此跳过桌面 Agent 降级告警。
+    /// Explicitly declare the transport mode the service runs in; the headless stdio entry uses
+    /// this to skip the desktop Agent degradation warning.
     ///
     /// @author kongweiguang
     pub fn with_transport_mode(mut self, transport_mode: McpTransportMode) -> Self {
@@ -114,19 +122,22 @@ impl McpServices {
         self
     }
 
-    /// 复用 composition root 的唯一 tracker，令 MCP 请求与应用退出共享取消和 join 生命周期。
+    /// Reuse the composition root's single tracker so MCP requests and application exit share
+    /// cancellation and join lifecycles.
     pub fn with_task_executor(mut self, executor: ApplicationTaskExecutor) -> Self {
         self.task_executor = Some(executor);
         self
     }
 
-    /// 注入 Agent 生命周期用例；MCP 只调度 application port，不读取会话文件。
+    /// Inject the Agent lifecycle use cases; MCP only dispatches to application ports and does
+    /// not read session files.
     pub fn with_agents(mut self, agents: Arc<dyn AgentService>) -> Self {
         self.agents = Some(agents);
         self
     }
 
-    /// 注入 SSH/主机管理/凭据用例，保持协议 adapter 不直接访问连接基础设施。
+    /// Inject SSH/host-management/credential use cases, keeping the protocol adapter from
+    /// directly accessing connection infrastructure.
     pub fn with_connections(
         mut self,
         remote: Arc<dyn RemoteConnectionService>,
@@ -139,7 +150,8 @@ impl McpServices {
         self
     }
 
-    /// 注入共享文件访问服务，供只读 `sftp_list` 复用既有远端 SFTP provider。
+    /// Inject the shared file access service so read-only `sftp_list` reuses the existing remote
+    /// SFTP provider.
     ///
     /// @author kongweiguang
     pub fn with_files(mut self, files: FileService) -> Self {
@@ -147,31 +159,34 @@ impl McpServices {
         self
     }
 
-    /// 只注入共享的传输队列，避免 MCP 为服务器文件操作再持有独立文件服务。
+    /// Inject only the shared transfer queue, avoiding MCP holding an independent file service
+    /// for server-side file operations.
     pub fn with_transfers(mut self, transfers: TransferService) -> Self {
         self.transfers = Some(transfers);
         self
     }
 
-    /// 注入应用的运维用例集合，以供端口转发复用唯一运行时。
+    /// Inject the application's operations use case set so port forwarding reuses the single runtime.
     pub fn with_operations(mut self, operations: OperationsService) -> Self {
         self.operations = Some(operations);
         self
     }
 
-    /// 注入命令历史查询与建议用例，不向 MCP 暴露历史写入或工作流 CRUD。
+    /// Inject command history query and suggestion use cases; MCP is not exposed history writes
+    /// or workflow CRUD.
     pub fn with_commands(mut self, commands: CommandsService) -> Self {
         self.commands = Some(commands);
         self
     }
 
-    /// 复用 composition root 的默认 profile 与平台 shell 解析，避免 MCP 探测环境变量或猜启动程序。
+    /// Reuse the composition root's default profile and platform shell resolution, avoiding MCP
+    /// probing environment variables or guessing the launch program.
     pub fn with_profiles(mut self, profiles: ProfileService) -> Self {
         self.profiles = Some(profiles);
         self
     }
 
-    /// 注入配置只读 validator；MCP 不解析 TOML 或读取配置文件路径。
+    /// Inject the read-only configuration validator; MCP does not parse TOML or read config paths.
     pub fn with_configuration_validation(
         mut self,
         validation: ConfigurationValidationService,
@@ -180,10 +195,12 @@ impl McpServices {
         self
     }
 
-    /// 复用组合根的设置仓储读取 Agent 命令路由，不复制设置或建立第二份缓存。
+    /// Reuse the composition root's settings repository to read Agent command routing, without
+    /// copying settings or building a second cache.
     ///
-    /// 请求时读取已提交值，使设置页切换无需重启 MCP；未注入时，右栏会话仍能写入
-    /// 显式指定的后台终端，但不能依赖未知路由写入可见终端。
+    /// Read committed values at request time, so switching in the settings page needs no MCP
+    /// restart; when not injected, the right-side session can still write to an explicitly given
+    /// background terminal but cannot rely on unknown routing to write to a visible terminal.
     ///
     /// @author kongweiguang
     pub fn with_preferences(mut self, preferences: PreferencesService) -> Self {
@@ -191,9 +208,11 @@ impl McpServices {
         self
     }
 
-    /// 注入组合根冻结的插件启用视图，MCP 目录和请求门禁据此隐藏或拒绝禁用能力。
+    /// Inject the plugin enable view frozen by the composition root; the MCP catalog and request
+    /// gating hide or reject disabled capabilities accordingly.
     ///
-    /// MCP 不重新读取插件状态或自行推导主机映射，避免与桌面 UI 出现不同的启用答案。
+    /// MCP does not re-read plugin state or derive host mappings itself, avoiding a different
+    /// enable answer than the desktop UI.
     ///
     /// @author kongweiguang
     pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
@@ -201,9 +220,11 @@ impl McpServices {
         self
     }
 
-    /// 注入外部插件运行时，使 MCP 能动态列举并调用已启用插件的 `contributes.mcp_tools`。
+    /// Inject the external plugin runtime so MCP can dynamically list and call enabled plugins'
+    /// `contributes.mcp_tools`.
     ///
-    /// 使用共享写锁槽位写入，保证构造阶段先克隆给 `McpRuntimeController` 的服务副本也能同步感知。
+    /// Written through the shared write-lock slot so service copies cloned to
+    /// `McpRuntimeController` during construction also observe it.
     ///
     /// @author kongweiguang
     pub fn with_plugin_runtime(self, runtime: Arc<PluginRuntimeService>) -> Self {
@@ -213,7 +234,7 @@ impl McpServices {
         self
     }
 
-    /// 指定外部插件工具描述本地化所使用的语言区域标识（默认 `"en"`）。
+    /// Specify the locale identifier used to localize external plugin tool descriptions (default `"en"`).
     ///
     /// @author kongweiguang
     pub fn with_plugin_locale(self, locale: impl Into<String>) -> Self {
@@ -223,7 +244,8 @@ impl McpServices {
         self
     }
 
-    /// 在运行时装配完成后更新外部插件运行时与语言区域，供桌面组合根延迟安装外部插件后注入。
+    /// Update the external plugin runtime and locale after runtime wiring, for the desktop
+    /// composition root to inject after late external plugin installation.
     ///
     /// @author kongweiguang
     pub fn set_plugin_runtime(
@@ -237,7 +259,8 @@ impl McpServices {
         }
     }
 
-    /// 读取当前生效的外部插件运行时与语言区域快照，锁中毒时显式降级为未就绪，避免 panic。
+    /// Read the currently effective external plugin runtime and locale snapshot; on lock
+    /// poisoning, explicitly degrade to not-ready to avoid panicking.
     ///
     /// @author kongweiguang
     pub(crate) fn plugin_runtime(&self) -> Option<(Arc<PluginRuntimeService>, String)> {
@@ -247,41 +270,45 @@ impl McpServices {
         Some((runtime, locale))
     }
 
-    /// 为受管 Agent 的 session-scoped endpoint 建立不可变调用上下文。
+    /// Establish an immutable call context for a managed Agent's session-scoped endpoint.
     pub fn for_agent_session(mut self, agent_session_id: AgentSessionId) -> Self {
         self.agent_scope = Some(agent_session_id);
         self
     }
 
-    /// 要求 Agent 能力已由桌面 composition root 装配，避免静默退化为无 Agent 的运行态。
+    /// Require Agent capability to be wired by the desktop composition root, avoiding silently
+    /// degrading into an Agent-less runtime.
     pub(crate) fn agent_service(&self) -> kerminal_application::AppResult<&dyn AgentService> {
         self.agents
             .as_deref()
             .ok_or_else(|| kerminal_application::AppError::unsupported("Agent runtime unavailable"))
     }
 
-    /// 要求 SSH 连接用例已由 composition root 装配，禁止工具自行构造协议连接。
+    /// Require the SSH connection use case to be wired by the composition root; tools are
+    /// forbidden from constructing protocol connections themselves.
     pub(crate) fn require_remote_connections(&self) -> AppResult<&dyn RemoteConnectionService> {
         self.remote_connections
             .as_deref()
             .ok_or_else(|| AppError::unsupported("SSH connection capability unavailable"))
     }
 
-    /// 要求文件型主机目录管理用例存在；MCP 不直接改写 hosts/*.toml。
+    /// Require the file-backed host catalog management use case; MCP does not directly rewrite
+    /// hosts/*.toml.
     pub(crate) fn require_host_management(&self) -> AppResult<&HostManagementService> {
         self.host_management
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Host management capability unavailable"))
     }
 
-    /// 要求凭据 vault 用例存在，秘密正文只在该应用边界短暂出现。
+    /// Require the credential vault use case; secret plaintext appears only briefly at this
+    /// application boundary.
     pub(crate) fn require_credentials(&self) -> AppResult<&CredentialService> {
         self.credentials
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Credential vault capability unavailable"))
     }
 
-    /// 要求统一文件服务存在，供只读 `sftp_list` 浏览远端目录。
+    /// Require the unified file service for read-only `sftp_list` remote directory browsing.
     ///
     /// @author kongweiguang
     pub(crate) fn require_files(&self) -> AppResult<&FileService> {
@@ -290,35 +317,40 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("File listing capability unavailable"))
     }
 
-    /// 要求统一传输队列用例存在，SFTP 和容器传输不可各自维护任务状态。
+    /// Require the unified transfer queue use case; SFTP and container transfers must not each
+    /// maintain task state separately.
     pub(crate) fn require_transfers(&self) -> AppResult<&TransferService> {
         self.transfers
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Transfer capability unavailable"))
     }
 
-    /// 要求运维用例集合存在；工具族从中调用目标明确的 application service。
+    /// Require the operations use case set; tool families call clearly targeted application
+    /// services through it.
     pub(crate) fn require_operations(&self) -> AppResult<&OperationsService> {
         self.operations
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Operations capability unavailable"))
     }
 
-    /// 要求命令服务存在；MCP 外部 adapter 只允许调用实际暴露的历史读取能力。
+    /// Require the command service; the MCP external adapter may only call the actually exposed
+    /// history read capability.
     pub(crate) fn require_commands(&self) -> AppResult<&CommandsService> {
         self.commands
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Command capability unavailable"))
     }
 
-    /// 要求本地 profile/shell 解析用例已装配，`terminal_create` 不自行读取主机环境。
+    /// Require the local profile/shell resolution use case to be wired; `terminal_create` does not
+    /// read the host environment itself.
     pub(crate) fn require_profiles(&self) -> AppResult<&ProfileService> {
         self.profiles
             .as_ref()
             .ok_or_else(|| AppError::unsupported("Local profile capability unavailable"))
     }
 
-    /// 要求只读配置 validator 已装配，避免工具在 MCP 层复刻运行时加载规则。
+    /// Require the read-only configuration validator to be wired, avoiding reimplementing
+    /// runtime load rules in the MCP layer.
     pub(crate) fn require_configuration_validation(
         &self,
     ) -> AppResult<&ConfigurationValidationService> {
@@ -327,21 +359,24 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("Configuration validation capability unavailable"))
     }
 
-    /// 在桌面启动 MCP 前一次检查所有目录工具的运行态依赖，阻止部分装配却发布完整目录。
+    /// Check all catalog tools' runtime dependencies once before desktop starts MCP, preventing
+    /// advertising the full catalog while only partially wired.
     ///
     /// @author kongweiguang
     pub fn validate_complete(&self) -> Result<(), McpServicesValidationError> {
         self.validate_dependencies(true)
     }
 
-    /// 无窗口 stdio 入口只校验核心后台用例，不强制装配桌面专属的内置 Agent 服务。
+    /// The headless stdio entry validates only core background use cases and does not force wiring
+    /// the desktop-only built-in Agent service.
     ///
     /// @author kongweiguang
     pub fn validate_headless(&self) -> Result<(), McpServicesValidationError> {
         self.validate_dependencies(false)
     }
 
-    /// 统一校验桌面与无头装配的必需依赖，避免两处检查口径随目录演进而漂移。
+    /// Validate required dependencies uniformly for desktop and headless wiring, avoiding drift
+    /// between the two check sets as the catalog evolves.
     ///
     /// @author kongweiguang
     fn validate_dependencies(
@@ -377,10 +412,13 @@ impl McpServices {
         }
     }
 
-    /// 在应用 tracker 内执行请求，并在请求取消、MCP 服务关闭或应用关闭时通知 handler 并等待其协作清理完成。
+    /// Execute a request inside the application tracker, notifying the handler on request
+    /// cancellation, MCP service shutdown, or application shutdown and waiting for its
+    /// cooperative cleanup to complete.
     ///
-    /// RMCP `StreamableHttpService` 不会把外层取消令牌传递给内部会话的 `context.ct`，
-    /// 因此需显式联动 `server_cancellation`，确保 `McpServerHandle::shutdown` 能立即唤醒在途工具调用。
+    /// RMCP `StreamableHttpService` does not pass the outer cancellation token into the internal
+    /// session's `context.ct`, so `server_cancellation` must be linked explicitly to ensure
+    /// `McpServerHandle::shutdown` wakes in-flight tool calls immediately.
     ///
     /// @author kongweiguang
     pub(crate) async fn run_request<T, Build, Fut>(
@@ -422,21 +460,23 @@ impl McpServices {
     }
 }
 
-/// 汇总桌面 MCP 生产装配中缺失的用例服务名称，错误文本不包含配置或凭据信息。
+/// Summarize the names of use-case services missing from desktop MCP production wiring; the
+/// error text contains no configuration or credential information.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct McpServicesValidationError {
     missing: Vec<&'static str>,
 }
 
 impl McpServicesValidationError {
-    /// 返回缺失服务名，供启动日志或 UI 以结构化方式说明装配问题。
+    /// Return the missing service names, for startup logs or UI to explain wiring issues structurally.
     pub fn missing_services(&self) -> &[&'static str] {
         &self.missing
     }
 }
 
 impl std::fmt::Display for McpServicesValidationError {
-    /// 用稳定的服务标识描述未完成的生产装配，避免把实现内部错误或秘密写入日志。
+    /// Describe incomplete production wiring with stable service identifiers, avoiding writing
+    /// internal implementation errors or secrets to logs.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -448,7 +488,8 @@ impl std::fmt::Display for McpServicesValidationError {
 
 impl std::error::Error for McpServicesValidationError {}
 
-/// 将请求取消、MCP 服务关闭和应用关闭合并到 handler child token，并等待 handler 完成自身资源清理。
+/// Merge request cancellation, MCP service shutdown, and application shutdown into the handler
+/// child token, and wait for the handler to finish its own resource cleanup.
 ///
 /// @author kongweiguang
 async fn run_cancellable_request<T, Build, Fut>(

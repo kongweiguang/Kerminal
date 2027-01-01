@@ -1,4 +1,4 @@
-//! MCP 终端工具到 SessionService 的显式适配。
+//! Explicit adapter from MCP terminal tools to SessionService.
 //!
 //! @author kongweiguang
 
@@ -102,7 +102,8 @@ struct ListArgs {
     agent_session_id: Option<String>,
 }
 
-/// 创建后台 session；默认 shell 经共享 ProfileService 解析，明确传入 shell 时保留调用方选择且不创建 Agent TUI。
+/// Create a background session; the default shell is resolved via the shared ProfileService, and
+/// an explicitly supplied shell keeps the caller's choice without creating an Agent TUI.
 ///
 /// @author kongweiguang
 pub(crate) async fn create(
@@ -233,12 +234,15 @@ pub(crate) async fn create(
     }
 }
 
-/// 原样提交 UTF-8 输入；历史资格和失败隔离由 application 用例处理，Agent endpoint 仍显式解析目标。
+/// Submit UTF-8 input verbatim; history eligibility and failure isolation are handled by the
+/// application use case, while the Agent endpoint still resolves its target explicitly.
 ///
-/// 右栏 Agent 的显式目标先按真实 owner 判定：只有 Running 的 MCP headless 会话
-/// 可以绕过路由设置，因为它由 terminal_create 为后台执行创建，不存在改写用户可见
-/// 终端的风险。其余显式目标和隐式首选目标都必须先读到已提交设置；设置缺失或不可读
-/// 时 fail closed，不能把生产装配缺项静默当成“可见终端”放行。
+/// An explicit target of the right-side Agent is first judged by its real owner: only a Running
+/// MCP headless session may bypass the routing setting, because it was created by
+/// terminal_create for background execution and carries no risk of rewriting a user-visible
+/// terminal. All other explicit targets and the implicit preferred target must read committed
+/// settings first; when settings are missing or unreadable, fail closed rather than silently
+/// treating a production wiring gap as "visible terminal".
 ///
 /// @author kongweiguang
 pub(crate) async fn write(
@@ -261,8 +265,9 @@ pub(crate) async fn write(
         return failure(AppError::invalid("waitMs must be between 0 and 5000"));
     }
     let scoped = services.agent_scope.is_some();
-    // 显式 scoped 目标先查真实会话，使已确认安全的 headless 写入不受设置读取故障影响；
-    // 同时避免在后台模式下先解析首选绑定、再发现目标是用户可见终端。
+    // An explicit scoped target looks up the real session first, so a confirmed-safe headless
+    // write is unaffected by a settings read failure, and background mode does not resolve the
+    // preferred binding first only to discover the target is user-visible.
     if scoped && let Some(explicit_session_id) = args.session_id.as_deref() {
         let session_id = match resolve_session_id(
             services,
@@ -292,19 +297,23 @@ pub(crate) async fn write(
             let Some(session) = session else {
                 return agent_background_session_missing();
             };
-            // 已退出或正在关闭的会话即使 owner 正确也不能继续写入；让调用方重新 create，
-            // 而不是把 application 的通用 not-found 当成可以回退到其它终端的信号。
+            // An exited or closing session cannot be written even with the right owner; let the
+            // caller re-create rather than treating the application's generic not-found as a signal
+            // that it may fall back to another terminal.
             if session.lifecycle != SessionLifecycle::Running {
                 return agent_background_session_missing();
             }
-            // 后台模式只接受 terminal_create 创建的 Running MCP headless 会话；
-            // Agent 自身的 CLI、UI pane 和内部 service 会话都不是命令落点。
+            // Background mode accepts only Running MCP headless sessions created by
+            // terminal_create; the Agent's own CLI, UI panes, and internal service sessions are
+            // not command landing points.
             return agent_write_requires_explicit_headless();
         }
         return write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await;
     }
-    // 隐式 scoped 写入必须在解析首选绑定之前确认路由，避免后台模式触碰用户可见终端。
-    // 全局 endpoint 即使携带显式 agentSessionId 也保持原行为，不受该开关约束。
+    // An implicit scoped write must confirm routing before resolving the preferred binding, so
+    // background mode does not touch a user-visible terminal.
+    // A global endpoint keeps its original behavior even with an explicit agentSessionId,
+    // unaffected by this switch.
     if scoped {
         let routing = match require_agent_command_routing(services).await {
             Ok(routing) => routing,
@@ -329,8 +338,9 @@ pub(crate) async fn write(
     write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await
 }
 
-/// 统一执行实际写入；可选 `wait_ms > 0` 时写后短暂等待并顺带回读最新脱敏输出尾段，
-/// 减少交互式命令场景下 Agent 额外的 snapshot 轮询往返。
+/// Execute the actual write uniformly; when optional `wait_ms > 0`, briefly wait after writing
+/// and also read back the latest redacted output tail, reducing extra snapshot polling round
+/// trips for the Agent in interactive command scenarios.
 ///
 /// @author kongweiguang
 async fn write_terminal_input(
@@ -393,7 +403,8 @@ async fn write_terminal_input(
     )
 }
 
-/// 返回终端引擎的有界纯文本快照；不会从活动 Tab 猜测 Agent 的输出来源。
+/// Return a bounded plain-text snapshot from the terminal engine; never guess the Agent's output
+/// source from the active Tab.
 pub(crate) async fn snapshot(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -501,12 +512,14 @@ pub(crate) async fn snapshot(
     )
 }
 
-/// 复用共享 helpers，避免历史模块和外部引用重复维护同一份错误/解析逻辑。
+/// Reuse the shared helpers, avoiding duplicate maintenance of the same error/parse logic in the
+/// history module and external references.
 pub(crate) use crate::helpers::{
     failure, failure_with_data, parse_args, success, success_with_hints, truncate_utf8_to_bytes,
 };
 
-/// 合并路由 scope 与显式 Agent ID；不同身份不得把会话查询扩展到另一 Agent。
+/// Merge the routing scope with an explicit Agent ID; different identities must not expand a
+/// session query into another Agent.
 fn resolve_agent_scope(
     services: &McpServices,
     explicit_id: Option<&str>,
@@ -514,7 +527,8 @@ fn resolve_agent_scope(
     crate::helpers::resolve_agent_scope(services, explicit_id, false)
 }
 
-/// 调整指定 session 的 PTY 网格；Agent 路由 scope 必须与显式 ID 一致，但不限制可操作的全局终端。
+/// Resize the specified session's PTY grid; the Agent routing scope must match the explicit ID,
+/// but the operable global terminals are not restricted.
 pub(crate) async fn resize(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -557,7 +571,8 @@ pub(crate) async fn resize(
     }
 }
 
-/// 关闭显式 session 并等待 application service 回收 transport；Agent 路由只核对会话上下文，不当作目标权限边界。
+/// Close the explicit session and wait for the application service to reclaim the transport;
+/// Agent routing only checks session context and is not a target permission boundary.
 pub(crate) async fn close(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -586,7 +601,8 @@ pub(crate) async fn close(
             return failure(AppError::invalid("session id"));
         }
     };
-    // 关闭属于资源回收路径：即使该会话依赖的插件已被禁用也必须允许释放，避免遗留 PTY/transport。
+    // Closing is a resource reclamation path: it must be allowed to release even if a plugin the
+    // session depends on has been disabled, avoiding leftover PTY/transport.
     match services.sessions.close(session_id.clone()).await {
         Ok(()) => success(
             "终端会话已关闭。".to_owned(),
@@ -597,7 +613,8 @@ pub(crate) async fn close(
     }
 }
 
-/// 列出 runtime 中真实存在的会话；Agent scope 只校验自身存活，不缩小 global session 能力。
+/// List sessions that actually exist in the runtime; the Agent scope only checks its own liveness
+/// and does not narrow the global session capability.
 pub(crate) async fn list(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -656,7 +673,8 @@ pub(crate) async fn list(
     )
 }
 
-/// 接受 Agent scope 前复核会话状态；未确认恢复仍可进入查询并显式返回原 owner 状态。
+/// Re-check session state before accepting an Agent scope; an unconfirmed resume can still enter
+/// a query and explicitly return the original owner state.
 pub(crate) async fn ensure_live_agent_scope(
     services: &McpServices,
     agent_id: AgentSessionId,
@@ -678,9 +696,11 @@ pub(crate) async fn ensure_live_agent_scope(
     Ok(())
 }
 
-/// 汇总运行态 session 的稳定字段，不序列化内部 transport 或实现状态。
+/// Summarize the stable fields of a runtime session without serializing internal transport or
+/// implementation state.
 pub(crate) async fn session_summary(services: &McpServices, session: &SessionInfo) -> Value {
-    // metadata 查询来自 session registry；失败时省略未知细节，不能把查询故障误报成集成已禁用。
+    // Metadata queries come from the session registry; on failure omit unknown details and do not
+    // misreport a query fault as the integration being disabled.
     let runtime = match services
         .sessions
         .runtime_metadata(session.session_id.clone())
@@ -782,7 +802,8 @@ pub(crate) async fn session_summary(services: &McpServices, session: &SessionInf
     summary
 }
 
-/// 将结构化 SSH 初始命令映射为稳定 wire 值，避免领域命令类型依赖 serde。
+/// Map the structured SSH initial command to a stable wire value, avoiding the domain command
+/// type depending on serde.
 fn ssh_initial_command_value(command: Option<&SshInitialCommand>) -> Value {
     match command {
         None => Value::Null,
@@ -798,7 +819,8 @@ fn ssh_initial_command_value(command: Option<&SshInitialCommand>) -> Value {
     }
 }
 
-/// 按 transport 报告的 launch hook 与实际 OSC 状态保留旧终端摘要语义。
+/// Preserve the legacy terminal summary semantics per the transport-reported launch hook and
+/// actual OSC state.
 fn session_shell_integration(session: &SessionInfo, metadata: SessionRuntimeMetadata) -> Value {
     let enabled = metadata.shell_integration_enabled;
     let reason = if enabled || metadata.shell_integration_observed || metadata.prompt_ready {
@@ -823,29 +845,33 @@ fn session_shell_integration(session: &SessionInfo, metadata: SessionRuntimeMeta
     })
 }
 
-/// 保留 `parse_session_id` 调用点，统一委派给共享领域 ID 解析。
+/// Keep the `parse_session_id` call site and delegate uniformly to shared domain ID parsing.
 fn parse_session_id(value: Option<&str>) -> Result<SessionId, AppError> {
     let value = value.ok_or_else(|| AppError::invalid("sessionId is required"))?;
     crate::helpers::parse_domain_id(value, SessionId::parse, "session id")
 }
 
-/// 创建非零的终端网格尺寸并拒绝超出协议字段宽度的请求。
+/// Create a non-zero terminal grid size and reject requests exceeding protocol field widths.
 fn terminal_size(columns: u16, rows: u16) -> Result<TerminalSize, AppError> {
     TerminalSize::new(columns, rows, 0, 0).map_err(|_| AppError::invalid("terminal size"))
 }
 
-/// Agent 终端命令的当前路由；与设置页共用同一已提交设置，不建立第二份运行态缓存。
+/// The current routing for Agent terminal commands; shares the same committed settings as the
+/// settings page and builds no second runtime cache.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentCommandRouting {
-    /// 写入首选可见终端，保持 0.4 之前的交互。
+    /// Write to the preferred visible terminal, preserving the pre-0.4 interaction.
     Visible,
-    /// 只允许显式 headless 会话，避免后台 Agent 改写用户正在看的终端。
+    /// Allow only an explicit headless session, avoiding a background Agent rewriting the
+    /// terminal the user is viewing.
     Background,
 }
 
-/// 读取已提交设置；未注入设置仓储时返回 None，保持旧 fixture 的空 nextHints 契约。
+/// Read committed settings; when no settings repository is injected return None, keeping the
+/// legacy fixture's empty nextHints contract.
 ///
-/// 真实读取失败必须上抛，不能静默把损坏或不可读配置当成“可见终端”继续写入。
+/// A real read failure must propagate; never silently treat corrupted or unreadable config as
+/// "visible terminal" and keep writing.
 ///
 /// @author kongweiguang
 async fn stored_agent_command_routing(
@@ -864,12 +890,16 @@ async fn stored_agent_command_routing(
     ))
 }
 
-/// 执行路径需要确定的策略；缺失设置仓储时不能猜测命令应该在哪执行。
+/// The execution path needs a definite policy; without a settings repository it must not guess
+/// where the command should execute.
 ///
-/// 生产组合根必须注入 preferences，只有离线 fixture 会缺省。显式 Running MCP
-/// headless 目标在调用本函数前已经放行，因此这里的拒绝不会阻断安全的后台会话；
-/// 其余隐式或可见目标拿不到路由时宁可失败，也不能默认按可见终端写入。
-/// 仅在失败路径分配完整 MCP 错误响应，保持既有响应结构和提示。
+/// The production composition root must inject preferences; only offline fixtures omit them. An
+/// explicit Running MCP headless target has already been allowed before calling this function,
+/// so rejection here does not block a safe background session; for other implicit or visible
+/// targets, when routing is unavailable it is better to fail than to default to writing to the
+/// visible terminal.
+/// Only allocate the full MCP error response on the failure path, keeping the existing response
+/// shape and hints.
 ///
 /// @author kongweiguang
 pub(crate) async fn require_agent_command_routing(
@@ -882,9 +912,11 @@ pub(crate) async fn require_agent_command_routing(
     }
 }
 
-/// 设置仓储缺失时拒绝依赖路由的写入，避免生产装配缺项被静默当成可见终端。
+/// Reject routing-dependent writes when the settings repository is missing, avoiding a silent
+/// "visible terminal" assumption on a production wiring gap.
 ///
-/// 替代路径仍是 terminal_create 创建的显式 headless 会话；该路径不读取本设置。
+/// The alternative path is still an explicit headless session created by terminal_create; that
+/// path does not read this setting.
 ///
 /// @author kongweiguang
 fn agent_routing_settings_unavailable() -> CallToolResult {
@@ -901,17 +933,19 @@ fn agent_routing_settings_unavailable() -> CallToolResult {
     )
 }
 
-/// 判断显式目标是否为 terminal_create 创建的 Running headless 会话。
+/// Determine whether the explicit target is a Running headless session created by terminal_create.
 ///
-/// 只接受 MCP owner：UI pane 是用户正在观看的终端，Agent 自身的 CLI 是助手进程，
-/// Service 会话属于内部编排目标；即使它们都是 headless，也不能作为右栏命令落点。
+/// Accept only the MCP owner: a UI pane is the terminal the user is watching, the Agent's own CLI
+/// is the assistant process, and a Service session is an internal orchestration target; even if
+/// they are all headless, they cannot be a right-side command landing point.
 ///
 /// @author kongweiguang
 fn is_running_mcp_session(session: &SessionInfo) -> bool {
     session.lifecycle == SessionLifecycle::Running && matches!(session.owner, SessionOwner::Mcp)
 }
 
-/// 用现有会话列表读取目标；不在 adapter 内维护第二份 session registry。
+/// Look up the target through the existing session list; do not maintain a second session
+/// registry in the adapter.
 ///
 /// @author kongweiguang
 async fn find_session(
@@ -926,9 +960,11 @@ async fn find_session(
         .find(|session| &session.session_id == session_id))
 }
 
-/// 后台模式下拒绝可见终端写入，并给出可执行的替代路径；`ssh_command` 随核心能力固有启用。
+/// In background mode reject visible-terminal writes and give an actionable alternative;
+/// `ssh_command` is inherently enabled with core capabilities.
 ///
-/// 提示保持 `&'static str`，以沿用稳定的 conflict 错误构造而不拼接用户输入。
+/// The hint stays `&'static str` to reuse the stable conflict error construction without
+/// interpolating user input.
 ///
 /// @author kongweiguang
 fn agent_write_requires_explicit_headless() -> CallToolResult {
@@ -943,11 +979,13 @@ fn agent_write_requires_explicit_headless() -> CallToolResult {
     )
 }
 
-/// 后台模式下显式 session 已消失或退出时，在 writer 前给出可恢复的替代路径。
+/// In background mode, when an explicit session has disappeared or exited, give a recoverable
+/// alternative before writing.
 ///
-/// 这里使用 conflict 而不是把 application 的 not-found 原样透出，是因为调用方真正
-/// 需要知道的是“不要回退到可见终端，重新创建一个 headless 会话”；退出中的会话
-/// 即使仍出现在列表里也不能继续写入。
+/// This uses conflict instead of passing through the application's not-found verbatim, because
+/// what the caller really needs to know is "do not fall back to the visible terminal; re-create a
+/// headless session"; a session that is exiting must not be written to even if it still appears
+/// in the list.
 ///
 /// @author kongweiguang
 fn agent_background_session_missing() -> CallToolResult {
@@ -964,9 +1002,11 @@ fn agent_background_session_missing() -> CallToolResult {
     )
 }
 
-/// 提示必须结合本次解析出的目标，避免开启可见模式时引导助手写入未绑定或已失效的终端。
+/// Hints must be tied to the target resolved in this call, avoiding guiding the assistant to
+/// write to an unbound or stale terminal when visible mode is on.
 ///
-/// 未注入设置仓储时保持原有空 nextHints；读取失败时不推测模式。
+/// With no settings repository injected, keep the original empty nextHints; on read failure do
+/// not speculate the mode.
 ///
 /// @author kongweiguang
 pub(crate) async fn agent_routing_hints(
@@ -994,7 +1034,8 @@ pub(crate) async fn agent_routing_hints(
 #[path = "../tests/unit/terminal_command_wire.rs"]
 mod terminal_command_wire_tests;
 
-/// 显式 session id 始终优先；仅内置 Agent endpoint 可省略 id 并解析其首选绑定。
+/// The explicit session id always takes precedence; only the built-in Agent endpoint may omit
+/// the id and resolve its preferred binding.
 async fn resolve_session_id(
     services: &McpServices,
     explicit_session_id: Option<&str>,

@@ -1,8 +1,9 @@
-//! Agent scoped endpoint 的同 Tab 双 pane 目标发现回归。
+//! Regression for same-Tab dual-pane target discovery on the Agent scoped endpoint.
 //!
-//! 这里复用 MCP 的真实分派入口与严格显式 session 语义，但 application 端口由内存 fake 提供，
-//! 因此只锁定 adapter 层的 tab/pane 投影、显式目标读取和“不回退”行为；真实 UI 分屏、
-//! application 目标解析与 PTY 仍需独立的原生/组合根验证。
+//! This reuses MCP's real dispatch entry and strict explicit session semantics, while the
+//! application ports are provided by an in-memory fake, so it only locks the adapter layer's
+//! tab/pane projection, explicit target reads, and "no fallback" behavior; real UI split panes,
+//! application target resolution, and PTY still need separate native/composition-root verification.
 //!
 //! @author kongweiguang
 
@@ -56,7 +57,8 @@ use tokio_util::sync::CancellationToken;
 #[path = "../support/commands_service.rs"]
 mod commands_service;
 
-/// 只服务本回归的内存会话表：真实实现快照/关闭语义，其余端口显式拒绝，避免伪成功。
+/// In-memory session table serving only this regression: it implements real snapshot/close
+/// semantics, while the other ports explicitly reject to avoid false success.
 #[derive(Default)]
 struct SplitSessions {
     sessions: Mutex<BTreeMap<SessionId, FakeSession>>,
@@ -69,7 +71,8 @@ struct FakeSession {
 }
 
 impl SplitSessions {
-    /// 预置一个同 Tab 的 UI pane；输出与 pane 身份一一对应，便于断言未串用目标。
+    /// Seed a UI pane in the same Tab; output maps one-to-one to pane identity, making it easy to
+    /// assert that targets are not mixed up.
     async fn seed_ui_pane(&self, tab_id: &TabId, pane_id: &PaneId, output: &str) -> SessionId {
         self.seed_session(
             SessionOwner::Ui {
@@ -81,30 +84,35 @@ impl SplitSessions {
         .await
     }
 
-    /// 预置显式 headless 会话，验证后台模式仍允许后台 Agent 使用自己的 PTY。
+    /// Seed an explicit headless session to verify background mode still lets a background Agent
+    /// use its own PTY.
     async fn seed_headless(&self, output: &str) -> SessionId {
         self.seed_session(SessionOwner::Mcp, output).await
     }
 
-    /// 预置助手自身的 CLI 会话，确认后台模式不会把命令写回 Agent 进程。
+    /// Seed the assistant's own CLI session, confirming background mode does not write commands
+    /// back to the Agent process.
     async fn seed_agent_cli(&self, agent_session_id: AgentSessionId, output: &str) -> SessionId {
         self.seed_session(SessionOwner::Agent { agent_session_id }, output)
             .await
     }
 
-    /// 预置已退出的 headless 会话，确认残留显式目标给出 terminal_create 恢复。
+    /// Seed an exited headless session, confirming a leftover explicit target yields a
+    /// terminal_create recovery.
     async fn seed_exited_headless(&self, output: &str) -> SessionId {
         self.seed_session_with_lifecycle(SessionOwner::Mcp, SessionLifecycle::Exited, output)
             .await
     }
 
-    /// 统一登记内存会话，避免不同 owner 的 fixture 出现不一致的 target/size 默认值。
+    /// Register in-memory sessions uniformly, avoiding inconsistent target/size defaults across
+    /// fixtures with different owners.
     async fn seed_session(&self, owner: SessionOwner, output: &str) -> SessionId {
         self.seed_session_with_lifecycle(owner, SessionLifecycle::Running, output)
             .await
     }
 
-    /// 允许路由回归显式构造已退出会话，验证 owner 与 lifecycle 一起决定可写性。
+    /// Allow the routing regression to explicitly construct exited sessions, verifying that owner
+    /// and lifecycle together determine writability.
     async fn seed_session_with_lifecycle(
         &self,
         owner: SessionOwner,
@@ -135,7 +143,8 @@ impl SplitSessions {
         session_id
     }
 
-    /// 返回已发生的写入，供断言拒绝发生在 writer 之前或 headless 写入确实到达。
+    /// Return the writes that have occurred, for asserting rejection happens before the writer or
+    /// that a headless write actually arrived.
     async fn writes(&self) -> Vec<(SessionId, Vec<u8>)> {
         self.writes.lock().await.clone()
     }
@@ -143,12 +152,13 @@ impl SplitSessions {
 
 #[async_trait]
 impl SessionService for SplitSessions {
-    /// 本回归直接预置 UI 会话，不允许经 MCP create 伪造分屏来源。
+    /// This regression seeds UI sessions directly and does not allow forging split-pane origins
+    /// via MCP create.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         unused_port()
     }
 
-    /// 创建路径不属于同 Tab pane 发现回归的范围。
+    /// The creation path is outside the scope of this same-Tab pane discovery regression.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -160,7 +170,8 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 返回当前登记会话，供 target_context 与显式快照按真实 list 路径查找。
+    /// Return currently registered sessions, so target_context and explicit snapshots look them up
+    /// via the real list path.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         Ok(self
             .sessions
@@ -171,7 +182,8 @@ impl SessionService for SplitSessions {
             .collect())
     }
 
-    /// 不伪造 PID/OSC 状态，只确认显式会话存在，避免运行时摘要影响本回归结论。
+    /// Do not fabricate PID/OSC state; only confirm the explicit session exists, avoiding runtime
+    /// summary influencing this regression's conclusion.
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         use kerminal_domain::connections::RemoteShellDialect;
         self.sessions
@@ -188,13 +200,14 @@ impl SessionService for SplitSessions {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// 记录显式写入；允许测试区分“策略拒绝”与“写入已经到达终端”。
+    /// Record explicit writes; lets tests distinguish "policy rejection" from "write already
+    /// reached the terminal".
     async fn write(&self, session_id: SessionId, bytes: Vec<u8>) -> AppResult<()> {
         self.writes.lock().await.push((session_id, bytes));
         Ok(())
     }
 
-    /// 本回归不模拟 GPUI 键盘编码。
+    /// This regression does not simulate GPUI keyboard encoding.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -203,7 +216,7 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归不执行可见 UI 命令行提交。
+    /// This regression does not perform visible UI command-line submission.
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
@@ -211,12 +224,12 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归不调整终端网格。
+    /// This regression does not resize the terminal grid.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本回归不维护主题色盘。
+    /// This regression maintains no theme palette.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -225,7 +238,7 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归不维护 scrollback 上限。
+    /// This regression maintains no scrollback limit.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -234,7 +247,8 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归关注纯文本显式目标，不生成 GPUI 渲染快照。
+    /// This regression focuses on plain-text explicit targets and does not generate GPUI render
+    /// snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -243,7 +257,8 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 返回指定 pane 自身的输出，并在显式 ID 失效时报错，绝不回退到另一个 pane。
+    /// Return the specified pane's own output, and error when an explicit ID is invalid, never
+    /// falling back to another pane.
     async fn plaintext_snapshot(
         &self,
         session_id: SessionId,
@@ -273,12 +288,12 @@ impl SessionService for SplitSessions {
         })
     }
 
-    /// 本回归不维护滚动视口。
+    /// This regression maintains no scroll viewport.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本回归不维护 UI 绑定滚动。
+    /// This regression maintains no UI-bound scroll.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -287,7 +302,7 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归不维护选区。
+    /// This regression maintains no selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -296,12 +311,12 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归没有选中文本。
+    /// This regression has no selected text.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 本回归不执行 scrollback 搜索。
+    /// This regression does not execute scrollback search.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -310,7 +325,7 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 本回归不重连会话。
+    /// This regression does not reconnect sessions.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -322,7 +337,8 @@ impl SessionService for SplitSessions {
         unused_port()
     }
 
-    /// 只移除显式登记的会话；重复关闭必须返回 not_found，不能落到其它 pane。
+    /// Remove only the explicitly registered session; a repeated close must return not_found and
+    /// must not land on another pane.
     async fn close(&self, session_id: SessionId) -> AppResult<()> {
         self.sessions
             .lock()
@@ -332,7 +348,7 @@ impl SessionService for SplitSessions {
             .ok_or_else(|| AppError::not_found("session not found"))
     }
 
-    /// 测试 fake 立即完成关闭，不维护独立 deadline。
+    /// The test fake completes close immediately and maintains no separate deadline.
     async fn close_until(
         &self,
         session_id: SessionId,
@@ -341,17 +357,17 @@ impl SessionService for SplitSessions {
         self.close(session_id).await
     }
 
-    /// 本回归不整体关闭终端 runtime。
+    /// This regression does not close the entire terminal runtime.
     async fn close_all(&self) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本回归不订阅 UI 更新。
+    /// This regression does not subscribe to UI updates.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         unused_port()
     }
 
-    /// 本回归不执行交互 shell 命令。
+    /// This regression does not execute interactive shell commands.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -364,7 +380,8 @@ impl SessionService for SplitSessions {
     }
 }
 
-/// 只实现本回归需要的 Agent 用例；目标读取始终来自预置绑定，给快照/关闭不会重绑它。
+/// Implements only the Agent use cases needed by this regression; target reads always come from
+/// the pre-set binding, and snapshot/close does not rebind it.
 struct SplitAgent {
     view: AgentSessionView,
     context: AgentTargetContext,
@@ -373,7 +390,8 @@ struct SplitAgent {
 }
 
 impl SplitAgent {
-    /// 保存一份显式首选 pane 的上下文，返回 clone 以免 MCP 调用反向改写预置绑定。
+    /// Save a context with an explicit preferred pane and return a clone so MCP calls do not
+    /// write back and alter the pre-set binding.
     fn new(view: AgentSessionView, context: AgentTargetContext) -> Self {
         Self {
             view,
@@ -383,12 +401,14 @@ impl SplitAgent {
         }
     }
 
-    /// 返回被 MCP 记录过快照的显式目标，用于确认读取非首选 pane 未替换首选绑定。
+    /// Return explicit targets that MCP has recorded snapshots for, to confirm reading a
+    /// non-preferred pane did not replace the preferred binding.
     async fn recorded_targets(&self) -> Vec<SessionId> {
         self.recorded.lock().await.clone()
     }
 
-    /// 返回首选绑定解析次数，用于验证后台模式隐式写入在解析前就被拒绝。
+    /// Return the preferred binding resolution count, to verify a background-mode implicit write
+    /// is rejected before resolution.
     async fn resolution_count(&self) -> usize {
         self.resolutions.lock().await.len()
     }
@@ -396,7 +416,7 @@ impl SplitAgent {
 
 #[async_trait]
 impl AgentService for SplitAgent {
-    /// 本回归不更新 workspace endpoint。
+    /// This regression does not update the workspace endpoint.
     async fn configure_mcp_endpoint(
         &self,
         _endpoint: Option<String>,
@@ -405,7 +425,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不读取 Launcher 目录。
+    /// This regression does not read the Launcher catalog.
     async fn launcher_catalog(
         &self,
         _cancellation: CancellationToken,
@@ -413,7 +433,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不保存 Launcher 选择。
+    /// This regression does not save the Launcher selection.
     async fn select_launcher(
         &self,
         _key: kerminal_domain::agents::AgentLauncherKey,
@@ -422,7 +442,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不创建 Agent、终端或分屏。
+    /// This regression does not create Agents, terminals, or split panes.
     async fn create(
         &self,
         _request: CreateAgentSessionRequest,
@@ -431,12 +451,12 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归只读取一个固定 Agent。
+    /// This regression only reads a single fixed Agent.
     async fn list(&self, _cancellation: CancellationToken) -> AppResult<Vec<AgentSessionView>> {
         unused_port()
     }
 
-    /// 本回归不读取历史筛选投影。
+    /// This regression does not read the history filter projection.
     async fn history(
         &self,
         _request: AgentHistoryRequest,
@@ -445,7 +465,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不从历史启动新会话。
+    /// This regression does not start new sessions from history.
     async fn create_from_history(
         &self,
         _request: CreateAgentSessionFromHistoryRequest,
@@ -454,7 +474,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不改名会话。
+    /// This regression does not rename sessions.
     async fn rename_title(
         &self,
         _request: RenameAgentSessionTitleRequest,
@@ -463,7 +483,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 返回固定 Active Agent，供 scoped endpoint 的存活复核通过。
+    /// Return the fixed Active Agent so the scoped endpoint's liveness re-check passes.
     async fn get(
         &self,
         agent_session_id: AgentSessionId,
@@ -478,7 +498,7 @@ impl AgentService for SplitAgent {
         Ok(self.view.clone())
     }
 
-    /// 本回归不恢复 CLI。
+    /// This regression does not resume the CLI.
     async fn resume(
         &self,
         _agent_session_id: AgentSessionId,
@@ -487,7 +507,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不归档 Agent。
+    /// This regression does not archive Agents.
     async fn archive(
         &self,
         _agent_session_id: AgentSessionId,
@@ -496,7 +516,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 普通快照/关闭不得经由这里重绑首选目标。
+    /// Ordinary snapshot/close must not rebind the preferred target through this path.
     async fn bind_preferred_target(
         &self,
         _agent_session_id: AgentSessionId,
@@ -506,7 +526,8 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 返回预置首选绑定，供可见模式隐式写入走真实解析路径。
+    /// Return the pre-set preferred binding so visible-mode implicit writes take the real
+    /// resolution path.
     async fn resolve_preferred_target(
         &self,
         agent_session_id: AgentSessionId,
@@ -524,7 +545,8 @@ impl AgentService for SplitAgent {
         Ok(self.context.target.clone())
     }
 
-    /// 返回含两个 UI pane 的稳定上下文；每次读取都保留原首选绑定。
+    /// Return a stable context containing two UI panes; each read keeps the original preferred
+    /// binding.
     async fn target_context(
         &self,
         agent_session_id: AgentSessionId,
@@ -540,7 +562,7 @@ impl AgentService for SplitAgent {
         Ok(self.context.clone())
     }
 
-    /// 本回归不生成文本预览。
+    /// This regression does not generate text previews.
     async fn preview_text(
         &self,
         _agent_session_id: AgentSessionId,
@@ -551,7 +573,7 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 本回归不向 Agent CLI 提交文本。
+    /// This regression does not submit text to the Agent CLI.
     async fn send_command_block_text(
         &self,
         _request: SendAgentCommandRequest,
@@ -560,7 +582,8 @@ impl AgentService for SplitAgent {
         unused_port()
     }
 
-    /// 记录显式读取的 pane 快照；这是观察行为，不能改变次选目标为首选绑定。
+    /// Record the explicitly read pane snapshot; this is an observation and must not change the
+    /// secondary target into the preferred binding.
     async fn record_terminal_snapshot(
         &self,
         request: AgentTerminalSnapshotRequest,
@@ -574,7 +597,7 @@ impl AgentService for SplitAgent {
     }
 }
 
-/// 构造可被 Agent 会话和 target_context 共同引用的 Agent CLI terminal。
+/// Build an Agent CLI terminal that can be referenced by both the Agent session and target_context.
 fn agent_cli(agent_id: &AgentSessionId) -> SessionInfo {
     SessionInfo {
         session_id: SessionId::new(),
@@ -593,7 +616,8 @@ fn agent_cli(agent_id: &AgentSessionId) -> SessionInfo {
     }
 }
 
-/// 构造仅含稳定绑定身份的 domain session，避免测试从 UI 焦点推导绑定。
+/// Build a domain session containing only a stable binding identity, avoiding tests deriving a
+/// binding from UI focus.
 fn agent_record(
     agent_id: &AgentSessionId,
     tab_id: &TabId,
@@ -689,7 +713,8 @@ fn agent_record(
     (session, record)
 }
 
-/// 组装固定首选 pane 的上下文；快照文本对应首选 pane，避免与次选 pane 内容混淆。
+/// Assemble a context with a fixed preferred pane; the snapshot text corresponds to the preferred
+/// pane, avoiding confusion with the secondary pane content.
 fn target_context(
     agent_id: &AgentSessionId,
     session: AgentSession,
@@ -726,7 +751,8 @@ fn target_context(
     }
 }
 
-/// 把 JSON 参数转成工具分派的 Map，保持生产解析路径而不是直接构造响应。
+/// Convert JSON arguments into the dispatch Map, keeping the production parse path rather than
+/// constructing responses directly.
 fn args(value: Value) -> Map<String, Value> {
     value
         .as_object()
@@ -734,7 +760,7 @@ fn args(value: Value) -> Map<String, Value> {
         .expect("tool arguments are objects")
 }
 
-/// 读取成功响应的 structured content；缺失即说明分派外形漂移。
+/// Read the structured content of a success response; absence means the dispatch shape drifted.
 fn success_data(result: &rmcp::model::CallToolResult) -> &Value {
     result
         .structured_content
@@ -742,12 +768,14 @@ fn success_data(result: &rmcp::model::CallToolResult) -> &Value {
         .expect("tool returns structured content")
 }
 
-/// 未涉及的应用端口必须显式失败，避免 fake 制造未验证的成功路径。
+/// Uninvolved application ports must explicitly fail, avoiding the fake fabricating an
+/// unverified success path.
 fn unused_port<T>() -> AppResult<T> {
     Err(AppError::unsupported("unused split target test port"))
 }
 
-/// 固定 Agent 命令路由设置，验证 MCP 每次请求读取已提交值而非启动快照。
+/// Fixed Agent command routing settings, verifying MCP reads the committed value per request
+/// rather than a startup snapshot.
 struct RoutingSettingsRepository {
     enabled: bool,
     fail: bool,
@@ -755,7 +783,8 @@ struct RoutingSettingsRepository {
 
 #[async_trait]
 impl SettingsRepository for RoutingSettingsRepository {
-    /// 返回当前路由设置；fail 模拟真实配置不可读，确保调用方不能默认按可见终端放行。
+    /// Return the current routing setting; fail simulates unreadable real config, ensuring callers
+    /// cannot default to allowing visible-terminal writes.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         if self.fail {
             return Err(AppError::infrastructure("test settings unreadable"));
@@ -768,7 +797,8 @@ impl SettingsRepository for RoutingSettingsRepository {
         })
     }
 
-    /// 路由回归不写入设置，返回同一投影即可避免测试依赖磁盘 CAS。
+    /// The routing regression does not write settings; returning the same projection avoids
+    /// depending on disk CAS.
     async fn save_settings(
         &self,
         settings: SettingsSnapshot,
@@ -783,7 +813,7 @@ impl SettingsRepository for RoutingSettingsRepository {
 
 #[async_trait]
 impl ConfigurationRepository for RoutingSettingsRepository {
-    /// 测试仓储恒为可写状态，隔离启动恢复逻辑。
+    /// The test repository is always writable, isolating startup restore logic.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -791,14 +821,14 @@ impl ConfigurationRepository for RoutingSettingsRepository {
         }
     }
 
-    /// 路由回归只走 typed 设置端口，不解析原始文档。
+    /// The routing regression only uses the typed settings port and does not parse raw documents.
     async fn read(&self, _path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         Err(AppError::unsupported(
             "routing regression only uses typed settings",
         ))
     }
 
-    /// 路由回归不模拟原始文件写入。
+    /// The routing regression does not simulate raw file writes.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -810,13 +840,13 @@ impl ConfigurationRepository for RoutingSettingsRepository {
         ))
     }
 
-    /// 测试仓储不播种指南，保持当前版本状态。
+    /// The test repository does not seed the guide and keeps the current version state.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
 }
 
-/// 构造启用或关闭可见终端的设置服务。
+/// Build a settings service that enables or disables the visible terminal.
 fn routing_preferences(enabled: bool) -> PreferencesService {
     PreferencesService::new(Arc::new(RoutingSettingsRepository {
         enabled,
@@ -824,7 +854,8 @@ fn routing_preferences(enabled: bool) -> PreferencesService {
     }))
 }
 
-/// 构造读取必然失败的设置服务，验证写入不会静默回落到可见终端。
+/// Build a settings service whose read always fails, verifying writes do not silently fall back
+/// to the visible terminal.
 fn unreadable_routing_preferences() -> PreferencesService {
     PreferencesService::new(Arc::new(RoutingSettingsRepository {
         enabled: true,
@@ -832,7 +863,8 @@ fn unreadable_routing_preferences() -> PreferencesService {
     }))
 }
 
-/// 同 Tab UI 会话与首选绑定的公共 fixture；headless 会话用于验证后台显式写入。
+/// Shared fixture for the same-Tab UI session and preferred binding; the headless session is used
+/// to verify background explicit writes.
 struct RoutingFixture {
     sessions: Arc<SplitSessions>,
     agent: Arc<SplitAgent>,
@@ -842,7 +874,8 @@ struct RoutingFixture {
 }
 
 impl RoutingFixture {
-    /// 复用 scoped endpoint 与真实分派入口装配服务，仅在需要时注入设置仓储。
+    /// Assemble services with the scoped endpoint and real dispatch entry, injecting the settings
+    /// repository only when needed.
     fn services(&self, preferences: Option<PreferencesService>, scoped: bool) -> McpServices {
         let mut services = McpServices::new(self.sessions.clone())
             .with_agents(self.agent.clone())
@@ -859,7 +892,7 @@ impl RoutingFixture {
     }
 }
 
-/// 构造带首选 UI pane 与独立 headless 会话的 scoped Agent。
+/// Build a scoped Agent with a preferred UI pane and an independent headless session.
 async fn routing_fixture() -> RoutingFixture {
     let agent_id = AgentSessionId::new();
     let tab_id = TabId::new();
@@ -907,7 +940,8 @@ async fn routing_fixture() -> RoutingFixture {
     }
 }
 
-/// 同一台服务器的后台执行门禁按 Agent 作用域和设置判定，断线时仍保留原绑定身份。
+/// Background execution gating for the same server is decided by Agent scope and settings; the
+/// original binding identity is retained while disconnected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -968,11 +1002,14 @@ async fn visible_agent_rejects_background_ssh_to_bound_host() {
     }
 }
 
-/// 同 Tab 两个 UI pane 可经 scoped target_context 发现，显式读取次选 pane 不会重绑首选目标。
+/// Two UI panes in the same Tab are discoverable through scoped target_context; explicitly reading
+/// the secondary pane does not rebind the preferred target.
 ///
-/// 回归覆盖：terminals 中两个 pane 的 tabId/paneId 准确；显式 snapshot 只读取指定 pane；
-/// target_context 仍返回原首选 pane；已关闭或不存在显式目标返回 not_found 且无回退。
-/// 真实 application target_context 与 UI 分屏不在本 fixture 内，需另行原生验证。
+/// The regression covers: tabId/paneId of both panes in terminals are accurate; explicit snapshot
+/// reads only the specified pane; target_context still returns the original preferred pane; a
+/// closed or missing explicit target returns not_found with no fallback.
+/// The real application target_context and UI split panes are outside this fixture and need
+/// separate native verification.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1196,7 +1233,8 @@ async fn agent_scoped_context_discovers_split_panes_and_keeps_explicit_targets()
     );
 }
 
-/// 从真实 HTTP 路径核对助手身份，确保自发现和终端写入都读取相同的会话作用域。
+/// Verify assistant identity through the real HTTP path, ensuring self-discovery and terminal
+/// writes both read the same session scope.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1259,11 +1297,13 @@ async fn scoped_http_write_obeys_background_preference() {
     server.shutdown().await.expect("关闭隔离的 MCP 服务");
 }
 
-/// 后台模式拒绝 scoped 可见终端写入，同时保留显式 headless、全局工具和只读上下文。
+/// Background mode rejects scoped visible-terminal writes while keeping explicit headless, global
+/// tools, and read-only context.
 ///
-/// 回归覆盖：隐式写入不解析 preferred；显式 UI、Agent CLI 与已退出会话写到不了 writer；
-/// 显式 Running MCP headless 仍可写入（包括设置不可读时）；全局调用即使携带
-/// agentSessionId 也不受该开关影响；隐式写入在设置不可读时不放行。
+/// The regression covers: implicit writes do not resolve preferred; explicit UI, Agent CLI, and
+/// exited sessions cannot reach the writer; explicit Running MCP headless remains writable
+/// (including when settings are unreadable); global calls with agentSessionId are unaffected by
+/// this switch; implicit writes do not pass when settings are unreadable.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1321,8 +1361,9 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "explicit UI rejection must happen before the writer"
     );
 
-    // 显式 headless id 已不存在时也必须在 writer 前失败，并提示重新 create，
-    // 不能把 application 的通用 not-found 当成可以回退到可见终端的信号。
+    // When the explicit headless id no longer exists, it must also fail before the writer and
+    // prompt a re-create, not treat the application's generic not-found as a signal that it may
+    // fall back to the visible terminal.
     let missing_session = SessionId::new();
     let missing = terminal_tools::write(
         &services,
@@ -1344,7 +1385,8 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "missing background session must fail before the writer"
     );
 
-    // Agent 自身的 CLI 与 UI 一样不是后台命令落点；只有 terminal_create 的 MCP 会话可写。
+    // The Agent's own CLI is not a background command landing point, just like the UI; only a
+    // terminal_create MCP session is writable.
     let agent_cli_session = fixture
         .sessions
         .seed_agent_cli(fixture.agent_id.clone(), "agent cli output")
@@ -1369,7 +1411,8 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "Agent CLI rejection must happen before the writer"
     );
 
-    // Service 会话虽然也是 headless，但属于内部编排目标；后台模式只接受 MCP owner。
+    // Although a Service session is also headless, it is an internal orchestration target;
+    // background mode accepts only the MCP owner.
     let service_session = fixture
         .sessions
         .seed_session(
@@ -1399,7 +1442,8 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "internal service sessions are not background command targets"
     );
 
-    // 已退出的显式 headless 也不能继续写入；残留目标是重新 create 的信号。
+    // An exited explicit headless session cannot continue writing either; a leftover target is a
+    // signal to re-create.
     let exited_session = fixture
         .sessions
         .seed_exited_headless("exited headless output")
@@ -1424,7 +1468,8 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "exited background session must fail before the writer"
     );
 
-    // 全局 endpoint 即使显式携带 agentSessionId，也不属于右侧栏 scoped 路由。
+    // Even with an explicit agentSessionId, the global endpoint is not part of the right-side
+    // scoped routing.
     let global = fixture.services(Some(routing_preferences(false)), false);
     let global_write = terminal_tools::write(
         &global,
@@ -1497,8 +1542,9 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "unreadable settings must not silently fall back to visible mode"
     );
 
-    // 显式 Running MCP headless 已由 owner/lifecycle 确认为安全目标，
-    // 不读取路由设置也应继续执行，避免设置故障切断后台恢复路径。
+    // An explicit Running MCP headless session is already confirmed safe by owner/lifecycle, so it
+    // should continue even without reading routing settings, avoiding a settings failure cutting
+    // off the background recovery path.
     let unreadable_headless = terminal_tools::write(
         &unreadable,
         args(json!({
@@ -1516,7 +1562,8 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         "explicit running MCP headless stays writable when settings are unreadable"
     );
 
-    // 隐式写入无法确认目标是否可见，设置不可读时必须失败，不能解析首选绑定。
+    // An implicit write cannot confirm whether the target is visible, so it must fail when
+    // settings are unreadable and must not resolve the preferred binding.
     let unreadable_implicit = terminal_tools::write(
         &unreadable,
         args(json!({
@@ -1556,10 +1603,12 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
     );
 }
 
-/// 未注入设置仓储时 scoped 写入不能默认按可见终端放行。
+/// Without an injected settings repository, a scoped write must not default to allowing the
+/// visible terminal.
 ///
-/// 显式 Running MCP headless 是唯一不依赖路由设置的写入路径；离线 fixture 的
-/// 只读上下文仍保持原有空提示契约，避免为了补设置仓储扩大测试装配。
+/// An explicit Running MCP headless session is the only write path not depending on routing
+/// settings; the offline fixture's read-only context keeps the original empty-hint contract,
+/// avoiding expanding test wiring just to add a settings repository.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1640,7 +1689,8 @@ async fn missing_routing_settings_fail_closed_except_explicit_mcp_headless() {
     );
 }
 
-/// 可见模式保持首选目标解析与写入，并在 scoped target_context 中提示绑定的主终端 Tab。
+/// Visible mode keeps preferred-target resolution and writes, and hints the bound main terminal
+/// Tab in scoped target_context.
 ///
 /// @author kongweiguang
 #[tokio::test]

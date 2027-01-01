@@ -1,4 +1,4 @@
-//! ssh_tools 私有单元测试。
+//! Private unit tests for ssh_tools.
 //
 // @author kongweiguang
 
@@ -6,7 +6,8 @@ use super::{
     HostSelector, StreamCapture, normalize_script, proxy_environment, redact_summary_sample,
 };
 
-/// 确保输入保留原始 shell 脚本语义，但只在远端明确识别环境字段前执行规范化。
+/// Ensure input preserves original shell script semantics, normalized only before the remote
+/// explicitly recognizes environment fields.
 #[test]
 fn normalizes_script_line_endings_and_rejects_empty_or_nul() {
     assert_eq!(
@@ -17,7 +18,8 @@ fn normalizes_script_line_endings_and_rejects_empty_or_nul() {
     assert!(normalize_script("echo\0x").is_err());
 }
 
-/// 确保代理 URL 仅落入旧兼容环境变量，并且 SOCKS 协议不会改写 SSH route。
+/// Ensure the proxy URL only goes into legacy-compatible environment variables, and the SOCKS
+/// protocol does not rewrite the SSH route.
 #[test]
 fn proxy_environment_matches_legacy_protocol_mapping() {
     let http = proxy_environment(Some("http://user:pass@proxy.example:8080"), None).unwrap();
@@ -39,7 +41,8 @@ fn proxy_environment_matches_legacy_protocol_mapping() {
     assert!(proxy_environment(Some("http://proxy\nexport X=1"), None).is_err());
 }
 
-/// 验证每个输出流独立限制缓存并继续计数，确保事件消费不会在截断处停止。
+/// Verify each output stream independently bounds its cache and keeps counting, ensuring event
+/// consumption does not stop at the truncation point.
 #[test]
 fn capture_is_bounded_and_reports_truncation() {
     let mut capture = StreamCapture::new(3);
@@ -50,14 +53,16 @@ fn capture_is_bounded_and_reports_truncation() {
     assert!(capture.truncated());
 }
 
-/// 确认没有 selector 时不会误选，后续 resolver 可明确返回 missingTarget。
+/// Confirm an empty selector does not misselect, and the later resolver can explicitly return
+/// missingTarget.
 #[test]
 fn empty_selector_is_rejected_and_defaults_are_empty() {
     let selector = HostSelector::default();
     assert!(!selector.has_any());
 }
 
-/// 合并后的命令入口必须同时接受旧 hostId 请求和名称定位，且不扩展为接收连接密码。
+/// The merged command entry must accept both legacy hostId requests and name lookup, without
+/// expanding to accept connection passwords.
 #[test]
 fn unified_command_accepts_both_selectors_and_rejects_inline_credentials() {
     let direct: super::ResolvedCommandArgs = serde_json::from_value(serde_json::json!({
@@ -84,7 +89,8 @@ fn unified_command_accepts_both_selectors_and_rejects_inline_credentials() {
     );
 }
 
-/// 摘要副本隐藏最常见明文凭据，同时不改写实际捕获的 stdout 字段。
+/// The summary copy hides the most common plaintext credentials while not rewriting the actually
+/// captured stdout field.
 #[test]
 fn summary_sample_masks_common_secret_assignments() {
     let (sample, redacted) = redact_summary_sample("user=kong token=abc123 done");
@@ -92,7 +98,8 @@ fn summary_sample_masks_common_secret_assignments() {
     assert!(sample.contains("token=[redacted]"));
     assert!(!sample.contains("abc123"));
 
-    // 空赋值后紧跟多字节 UTF-8 文本不得越界切分字符导致 panic。
+    // An empty assignment followed by multi-byte UTF-8 text must not split characters out of
+    // bounds and panic.
     let (empty_utf8, empty_redacted) = redact_summary_sample("password= a中中中");
     assert!(!empty_redacted);
     assert_eq!(empty_utf8, "password= a中中中");

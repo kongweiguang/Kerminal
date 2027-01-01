@@ -1,7 +1,8 @@
-//! 外部插件 `contributes.mcp_tools` 到 MCP 协议目录与运行调用的桥接实现。
+//! Bridge from external plugin `contributes.mcp_tools` to the MCP protocol catalog and runtime calls.
 //!
-//! 统一以 `plugin_<publisher>_<plugin_name>_<tool_name>` 命名对外暴露已启用插件声明的 MCP 工具，
-//! 复用 `PluginRuntimeService` 与 `PluginRegistry` 门禁，不单独维护插件进程或配置缓存。
+//! MCP tools declared by enabled plugins are exposed uniformly as
+//! `plugin_<publisher>_<plugin_name>_<tool_name>`, reusing `PluginRuntimeService` and
+//! `PluginRegistry` gating without separately maintaining plugin processes or configuration caches.
 //!
 //! @author kongweiguang
 
@@ -27,10 +28,13 @@ use crate::{
 pub(crate) const PLUGIN_TOOL_PREFIX: &str = PLUGIN_MCP_TOOL_PREFIX;
 const PLUGIN_TOOL_FAMILY: &str = "plugin";
 
-/// 将 `(plugin_id, tool_name)` 拼装为跨宿主安全的 MCP 工具名 `plugin_<publisher>_<name>_<tool>`。
+/// Assemble `(plugin_id, tool_name)` into the cross-host-safe MCP tool name
+/// `plugin_<publisher>_<name>_<tool>`.
 ///
-/// 因 `PluginId` 两段严格仅含 `[a-z0-9-]` 且绝不含 `_`，以单下划线分段既彻底规避 `.` 字符，
-/// 又保证任意含多个下划线的局部 `tool_name`（如 `git_status`）都能 100% 无歧义反解析。
+/// Because both segments of `PluginId` strictly contain only `[a-z0-9-]` and never `_`,
+/// splitting on single underscores fully avoids `.` characters while guaranteeing that any
+/// local `tool_name` containing multiple underscores (e.g. `git_status`) round-trips
+/// unambiguously 100% of the time.
 ///
 /// @author kongweiguang
 pub(crate) fn format_plugin_tool_name(plugin: &PluginId, tool_name: &str) -> String {
@@ -41,9 +45,10 @@ pub(crate) fn format_plugin_tool_name(plugin: &PluginId, tool_name: &str) -> Str
     format_plugin_mcp_tool_name(publisher, name, tool_name)
 }
 
-/// 将 `plugin_<publisher>_<name>_<tool>` 解析回已校验的 `PluginId` 与局部工具名。
+/// Parse `plugin_<publisher>_<name>_<tool>` back into a validated `PluginId` and local tool name.
 ///
-/// 拒绝包含 `.`、超长或非法字符的名称；前两段按 `_` 切分还原 `publisher.name` 后复用 `PluginId::parse`。
+/// Reject names containing `.`, or that are overlong or contain invalid characters; split the
+/// first two segments on `_` to restore `publisher.name`, then reuse `PluginId::parse`.
 ///
 /// @author kongweiguang
 pub(crate) fn parse_plugin_tool_name(full_name: &str) -> Option<(PluginId, String)> {
@@ -60,9 +65,10 @@ pub(crate) fn parse_plugin_tool_name(full_name: &str) -> Option<(PluginId, Strin
     Some((plugin, tool_name.to_owned()))
 }
 
-/// 检查插件在当前服务上下文中是否处于启用状态。
+/// Check whether the plugin is enabled in the current service context.
 ///
-/// 当组合根注入了冻结的 `PluginRegistry` 时严格以其启用视图为准，防止仅凭运行时残留条目越权调用。
+/// When the composition root injects a frozen `PluginRegistry`, strictly follow its enabled
+/// view, preventing leftover runtime entries from being used to call beyond permissions.
 ///
 /// @author kongweiguang
 fn is_plugin_enabled(services: &McpServices, plugin: &PluginId) -> bool {
@@ -72,7 +78,8 @@ fn is_plugin_enabled(services: &McpServices, plugin: &PluginId) -> bool {
         .is_none_or(|registry| registry.is_enabled(plugin.as_str()))
 }
 
-/// 枚举当前已启用且通过清单校验的外部插件 MCP 工具声明，按固定确定性顺序返回。
+/// Enumerate external plugin MCP tool declarations that are currently enabled and pass
+/// manifest validation, in a fixed deterministic order.
 ///
 /// @author kongweiguang
 pub(crate) fn list_enabled_plugin_tools(services: &McpServices) -> Vec<PluginMcpToolDeclaration> {
@@ -94,7 +101,7 @@ pub(crate) fn list_enabled_plugin_tools(services: &McpServices) -> Vec<PluginMcp
         .collect()
 }
 
-/// 将已启用外部插件声明的 MCP 工具转换为 RMCP `Tool` 目录项。
+/// Convert MCP tools declared by enabled external plugins into RMCP `Tool` catalog entries.
 ///
 /// @author kongweiguang
 pub(crate) fn plugin_tool_definitions(services: &McpServices) -> Vec<Tool> {
@@ -125,9 +132,10 @@ pub(crate) fn plugin_tool_definitions(services: &McpServices) -> Vec<Tool> {
         .collect()
 }
 
-/// 生成供 `kerminal_help` / `kerminal_runtime_snapshot` 消费的外部插件工具目录条目。
+/// Generate external plugin tool catalog entries for `kerminal_help` / `kerminal_runtime_snapshot`.
 ///
-/// 保持与内置静态目录项相同的字段结构，方便发现工具统一筛选与生成参数示例。
+/// Keep the same field structure as built-in static catalog entries, so discovery tools can
+/// filter uniformly and generate argument examples.
 ///
 /// @author kongweiguang
 pub(crate) fn plugin_catalog_entries(services: &McpServices) -> Vec<Value> {
@@ -156,7 +164,8 @@ pub(crate) fn plugin_catalog_entries(services: &McpServices) -> Vec<Value> {
         .collect()
 }
 
-/// 判断给定工具 ID 是否对应当前启用且可调用的外部插件 MCP 工具。
+/// Determine whether the given tool ID corresponds to a currently enabled and callable external
+/// plugin MCP tool.
 ///
 /// @author kongweiguang
 pub(crate) fn is_known_plugin_tool(tool_id: &str, services: &McpServices) -> bool {
@@ -171,10 +180,12 @@ pub(crate) fn is_known_plugin_tool(tool_id: &str, services: &McpServices) -> boo
         .any(|item| item.plugin == plugin_id && item.tool.name == tool_name)
 }
 
-/// 分派外部插件 `plugin_<publisher>_<name>_<tool>` 调用：校验启用状态与参数 schema，并传递截止时间与取消令牌。
+/// Dispatch an external plugin `plugin_<publisher>_<name>_<tool>` call: validate the enabled
+/// state and argument schema, and pass the deadline and cancellation token.
 ///
-/// 使用 `MAX_ONESHOT_TIMEOUT_MS` 作为外层 MCP 请求上限，由 `ProcessSupervisor` 按具体 Oneshot 清单的
-/// `timeout_ms` 进一步收窄，从而既尊重插件自定义超时又防止无界挂起。
+/// Use `MAX_ONESHOT_TIMEOUT_MS` as the outer MCP request cap; `ProcessSupervisor` further narrows
+/// it per the concrete Oneshot manifest's `timeout_ms`, respecting plugin custom timeouts while
+/// preventing unbounded hangs.
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -245,10 +256,11 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 将插件 `mcp.call` 的返回载荷转换为 MCP `CallToolResult`。
+/// Convert the payload returned by plugin `mcp.call` into an MCP `CallToolResult`.
 ///
-/// 优先识别 `McpCallResult`（`content` / `structured_content` / `is_error`）及标准 RMCP camelCase 结果，
-/// 其余普通 JSON 对象保留为 `structuredContent` 以便外部 Agent 直接消费结构化字段。
+/// Prefer recognizing `McpCallResult` (`content` / `structured_content` / `is_error`) and the
+/// standard RMCP camelCase result; other ordinary JSON objects are kept as `structuredContent`
+/// so external Agents can consume structured fields directly.
 ///
 /// @author kongweiguang
 fn convert_plugin_mcp_result(value: Value) -> CallToolResult {
@@ -289,7 +301,7 @@ fn convert_plugin_mcp_result(value: Value) -> CallToolResult {
     }
 }
 
-/// 将插件返回的 `content` 载荷规整为 RMCP `ContentBlock` 列表。
+/// Normalize the plugin-returned `content` payload into an RMCP `ContentBlock` list.
 ///
 /// @author kongweiguang
 fn content_blocks_from_plugin_value(
@@ -328,7 +340,8 @@ fn content_blocks_from_plugin_value(
     }
 }
 
-/// 映射插件运行错误到 MCP 结构化错误：业务错误码保留插件脱敏提示，基础设施错误走统一安全映射。
+/// Map plugin runtime errors to MCP structured errors: business error codes keep the plugin's
+/// redacted message, while infrastructure errors use the unified safe mapping.
 ///
 /// @author kongweiguang
 fn map_plugin_call_error(plugin_id: &PluginId, tool_name: &str, error: AppError) -> CallToolResult {
@@ -345,7 +358,8 @@ fn map_plugin_call_error(plugin_id: &PluginId, tool_name: &str, error: AppError)
             Vec::new(),
             Vec::<&str>::new(),
         );
-        // 保留顶层 errorCode 字段以维持外部插件业务错误码的既有 wire 契约。
+        // Keep the top-level errorCode field to preserve the existing wire contract for
+        // external plugin business error codes.
         if let Some(Value::Object(object)) = result.structured_content.as_mut() {
             object.insert("errorCode".to_owned(), json!(business.code()));
         }

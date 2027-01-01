@@ -21,7 +21,8 @@ use super::{
 
 #[async_trait::async_trait]
 impl McpRuntimeControl for McpRuntimeController {
-    /// 立即读取最近发布状态，不等待控制门或持久 workspace 同步。
+    /// Read the most recently published state immediately, without waiting for the control gate
+    /// or persistent workspace sync.
     fn snapshot(&self) -> McpRuntimeSnapshot {
         match self.snapshot.read() {
             Ok(snapshot) => snapshot.clone(),
@@ -29,7 +30,8 @@ impl McpRuntimeControl for McpRuntimeController {
         }
     }
 
-    /// 串行读取已保存设置后启动，避免与端口替换或停止操作交错。
+    /// Start after reading saved settings serially, avoiding interleaving with port replacement
+    /// or stop operations.
     async fn start(&self, cancellation: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
         let _configuration = tokio::select! {
             _ = cancellation.cancelled() => return Err(AppError::cancelled("MCP start was cancelled")),
@@ -44,7 +46,8 @@ impl McpRuntimeControl for McpRuntimeController {
         self.start_core(cancellation, None).await
     }
 
-    /// 停止 listener 后清理活动 Agent endpoint；超时仍由 controller 持有句柄供再次尝试。
+    /// Stop the listener and then clean up the active Agent endpoint; on timeout the controller
+    /// still holds the handle for another attempt.
     async fn stop_until(&self, deadline: Instant) -> AppResult<McpRuntimeSnapshot> {
         let _configuration = tokio::time::timeout_at(deadline, self.configuration_gate.lock())
             .await
@@ -52,10 +55,12 @@ impl McpRuntimeControl for McpRuntimeController {
         self.stop_inner(deadline).await
     }
 
-    /// 启动恢复在同一配置门内只读一次设置，并用该已验证快照直接启动。
+    /// Startup restore reads settings only once inside the same configuration gate and starts
+    /// directly from that validated snapshot.
     ///
-    /// 不能先读 `autoStart` 再调用普通 `start`：两次读取之间外部可能关闭自动启动或
-    /// 改写端口，导致本次启动采用与确认值不同的配置。
+    /// Do not read `autoStart` first and then call the ordinary `start`: between the two reads
+    /// auto-start may be disabled or the port changed, causing this start to use a configuration
+    /// different from the confirmed value.
     async fn restore_on_startup(
         &self,
         cancellation: CancellationToken,
@@ -75,10 +80,11 @@ impl McpRuntimeControl for McpRuntimeController {
             .await
     }
 
-    /// 用户手动启动先固化启用意图，再复用同一 owner 的启动流程。
+    /// A manual start first persists the enable intent, then reuses the same owner's start flow.
     ///
-    /// 设置提交一旦真正开始就不再被取消丢弃；端口占用等启动失败只影响本次启动，
-    /// 已确认的 `autoStart` 留给下一次启动或用户显式关闭，避免“本次成功、重启丢失”。
+    /// Once settings commit has really begun it is no longer discarded by cancellation; start
+    /// failures such as port-in-use only affect this start, and the confirmed `autoStart` remains
+    /// for the next start or explicit user disable, avoiding "succeeds now, lost on restart".
     async fn start_manually(
         &self,
         cancellation: CancellationToken,
@@ -98,16 +104,19 @@ impl McpRuntimeControl for McpRuntimeController {
             .await
     }
 
-    /// 用户手动停止先确认关闭意图，再收尾同一 owner；未能确认意图时不能先拆 listener。
+    /// A manual stop first confirms the disable intent, then winds down the same owner; if the
+    /// intent cannot be confirmed, the listener must not be torn down first.
     ///
-    /// 收尾失败或超时保留原 handle 供再次尝试，而磁盘上的 `autoStart = false` 已保证
-    /// 下次启动不会重新拉起；`Failed` 且无 listener 时也在这里清空失败状态。
+    /// A wind-down failure or timeout keeps the original handle for another attempt, while
+    /// `autoStart = false` on disk guarantees the next start will not relaunch it; `Failed` with no
+    /// listener also clears the failure state here.
     async fn stop_manually_until(&self, deadline: Instant) -> AppResult<McpRuntimeSnapshot> {
         let _configuration = tokio::time::timeout_at(deadline, self.configuration_gate.lock())
             .await
             .map_err(|_| AppError::timeout("MCP configuration operation"))?;
-        // 截止时间已耗尽时不要开始一次无法在本轮收尾的磁盘提交；已经开始的提交
-        // 仍会完整等待，不能通过 timeout 丢弃 future 制造“盘上结果未知”。
+        // Do not start a disk commit that cannot be wound down in this round once the deadline
+        // has elapsed; a commit already begun is still awaited to completion, and the future
+        // must not be dropped via timeout to fabricate an "unknown disk result".
         if Instant::now() >= deadline {
             return Err(AppError::timeout("MCP configuration operation"));
         }
@@ -115,7 +124,8 @@ impl McpRuntimeControl for McpRuntimeController {
         self.stop_inner(deadline).await
     }
 
-    /// 监听和设置写入复用同一串行 owner，避免与启停并发交错。
+    /// Listening and settings writes reuse the same serial owner, avoiding interleaving with
+    /// concurrent start/stop.
     async fn apply_settings(
         &self,
         settings: kerminal_application::preferences::settings::McpSettings,
@@ -126,12 +136,13 @@ impl McpRuntimeControl for McpRuntimeController {
             .await
     }
 
-    /// 只列出当前 listener 已允许的网卡地址。
+    /// List only the interface addresses currently allowed by the listener.
     async fn lan_addresses(&self) -> AppResult<Vec<std::net::Ipv4Addr>> {
         self.current_lan_addresses().await
     }
 
-    /// 敏感客户端配置只在显式复制时创建，不写入普通状态快照。
+    /// Sensitive client config is created only on explicit copy and is not written into the
+    /// ordinary state snapshot.
     async fn lan_client_config(
         &self,
         address: std::net::Ipv4Addr,
@@ -139,7 +150,8 @@ impl McpRuntimeControl for McpRuntimeController {
         self.create_lan_client_config(address).await
     }
 
-    /// 同步关闭 intake 并向当前 listener/启动中的 Agent context 同步发取消信号。
+    /// Synchronously close intake and send cancellation to the current listener and starting
+    /// Agent context.
     fn begin_shutdown(&self) {
         request_runtime_shutdown(&self.active_shutdown, &self.shutting_down);
         let current = self.snapshot();
@@ -159,7 +171,8 @@ impl McpRuntimeControl for McpRuntimeController {
         }
     }
 
-    /// 用桌面统一 deadline 停止 runtime；失败时保留 handle 与 endpoint sync task。
+    /// Stop the runtime with the desktop's shared deadline; on failure keep the handle and
+    /// endpoint sync task.
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         self.begin_shutdown();
         self.stop_until(deadline).await.map(|_| ())
@@ -167,10 +180,12 @@ impl McpRuntimeControl for McpRuntimeController {
 }
 
 impl McpRuntimeController {
-    /// 用配置门内已确认的设置启动，不再回读偏好；手动启动与启动恢复共用这一路径。
+    /// Start with settings confirmed inside the configuration gate, without re-reading
+    /// preferences; manual start and startup restore share this path.
     ///
-    /// 只有没有现存 listener 时才替换启动草稿；运行中的监听地址必须以实际 handle
-    /// 为准，不能因为一次确认动作把快照改到尚未绑定的端口。
+    /// Only replace the start draft when there is no existing listener; a running listen address
+    /// must follow the actual handle, and a confirmation action must not move the snapshot to an
+    /// unbound port.
     async fn start_from_settings(
         &self,
         settings: McpSettings,
@@ -182,7 +197,8 @@ impl McpRuntimeController {
         self.start_core(cancellation, None).await
     }
 
-    /// 启动唯一 listener 并同步 Agent workspace endpoint；失败保留 listener 及重试 owner。
+    /// Start the single listener and sync the Agent workspace endpoint; on failure keep the
+    /// listener and the retry owner.
     pub(super) async fn start_core(
         &self,
         cancellation: CancellationToken,
@@ -279,8 +295,9 @@ impl McpRuntimeController {
                 } else {
                     None
                 };
-                // 每次 listener 启动都沿用 controller 的唯一设置仓储；Agent 命令路由
-                // 在请求时读取已提交值，不因启停或重启产生第二份快照。
+                // Every listener start reuses the controller's single settings repository; Agent
+                // command routing reads the committed value at request time, so start/stop or
+                // restart does not produce a second snapshot.
                 let mut services = self.services.clone();
                 if services.preferences.is_none() {
                     services.preferences = self.preferences.clone();
@@ -375,7 +392,8 @@ impl McpRuntimeController {
         self.publish_running_if_current(&owner, &identity, endpoint)
     }
 
-    /// 仅在当前 listener、endpoint 同步与 shutdown token 仍属于同一代 owner 时发布 Running。
+    /// Publish Running only when the current listener, endpoint sync, and shutdown token still
+    /// belong to the same generation of owner.
     fn publish_running_if_current(
         &self,
         owner: &RuntimeOwner,

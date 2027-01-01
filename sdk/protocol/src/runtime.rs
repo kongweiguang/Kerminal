@@ -1,4 +1,4 @@
-//! Kerminal Plugin RPC v1 的双向消息形状与宿主方法支持列表。
+//! Bidirectional message shapes and host method support list for Kerminal Plugin RPC v1.
 //! @author kongweiguang
 
 use std::collections::BTreeMap;
@@ -15,9 +15,10 @@ pub const MAX_PENDING_REQUESTS: usize = 64;
 pub const MAX_STATE_BYTES: usize = 1024 * 1024;
 pub const MAX_VIEW_STATE_BYTES: usize = 256 * 1024;
 pub const MAX_VIEW_PATCH_BYTES: usize = 1024 * 1024;
-/// 宿主调用插件 MCP 工具的标准 JSON-RPC 方法名。
+/// The standard JSON-RPC method name for the host to call a plugin MCP tool.
 pub const PLUGIN_METHOD_MCP_CALL: &str = "mcp.call";
-/// `HostOpenResult::Terminal` 结构化校验上限，防止无界参数与环境变量注入。
+/// Structural validation limits for `HostOpenResult::Terminal`, preventing unbounded arguments and
+/// environment variable injection.
 pub const MAX_TERMINAL_OPEN_ARGS: usize = 128;
 pub const MAX_TERMINAL_OPEN_ARG_BYTES: usize = 8192;
 pub const MAX_TERMINAL_OPEN_PROGRAM_BYTES: usize = 1024;
@@ -55,7 +56,8 @@ pub struct RpcRequest {
 }
 
 impl RpcRequest {
-    /// 请求 ID 由发起方显式命名，双向 RPC 的计数器不能互相覆盖。
+    /// The request ID is explicitly named by the initiator; counters of bidirectional RPC must not
+    /// overwrite each other.
     pub fn new(id: impl Into<String>, method: impl Into<String>, params: Value) -> Self {
         Self {
             jsonrpc: "2.0".into(),
@@ -65,7 +67,8 @@ impl RpcRequest {
         }
     }
 
-    /// 只校验信封和方向，实例、代次及参数由收到消息的宿主校验。
+    /// Validate only the envelope and direction; the host that receives the message validates
+    /// instance, generation, and arguments.
     pub fn validate(&self, peer: RpcPeer) -> Result<(), ProtocolError> {
         validate_header(&self.jsonrpc, &self.method, self.params.as_ref())?;
         let prefix = match peer {
@@ -97,7 +100,7 @@ pub struct RpcNotification {
 }
 
 impl RpcNotification {
-    /// 通知没有 ID，不会意外占用请求配额或被当成回复。
+    /// Notifications have no ID and never accidentally consume request quota or count as replies.
     pub fn new(method: impl Into<String>, params: Value) -> Self {
         Self {
             jsonrpc: "2.0".into(),
@@ -106,20 +109,21 @@ impl RpcNotification {
         }
     }
 
-    /// 协议保留的 $/ 方法同样允许通过信封检查。
+    /// Protocol-reserved $/ methods are likewise allowed through the envelope check.
     pub fn validate(&self) -> Result<(), ProtocolError> {
         validate_header(&self.jsonrpc, &self.method, self.params.as_ref())
     }
 }
 
-/// 保留显式 null，让信封校验区分非法参数与省略参数。
+/// Preserve explicit null so envelope validation distinguishes invalid parameters from omitted ones.
 fn present_params<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 
-/// JSON-RPC 参数只接受对象或数组，具体方法还需校验对应参数结构。
+/// JSON-RPC parameters accept only objects or arrays; concrete methods still validate their
+/// corresponding parameter structure.
 fn validate_header(
     version: &str,
     method: &str,
@@ -165,21 +169,21 @@ pub struct RpcResponse {
     pub error: Option<RpcError>,
 }
 
-/// 响应必须显式包含 id，即便无法识别请求而使用 null。
+/// A response must explicitly include id, even as null when the request cannot be identified.
 fn present_response_id<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer)
 }
 
-/// null 是合法成功结果，不能与缺失的 result 合并。
+/// null is a valid success result and must not be merged with a missing result.
 fn present_result<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 
-/// 显式的 null 不是有效错误对象，不能把它当作缺失字段。
+/// An explicit null is not a valid error object and must not be treated as a missing field.
 fn present_error<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<RpcError>, D::Error> {
@@ -187,7 +191,8 @@ fn present_error<'de, D: serde::Deserializer<'de>>(
 }
 
 impl RpcResponse {
-    /// 回复必须恰有一个结果；无法识别请求时仅错误回复允许空 ID。
+    /// A reply must have exactly one outcome; only an error reply may use an empty ID when the
+    /// request cannot be identified.
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.jsonrpc != "2.0"
             || self.result.is_some() == self.error.is_some()
@@ -247,7 +252,8 @@ pub struct InitializeResult {
 }
 
 impl InitializeResult {
-    /// 进程必须证明自己对应本次清单，旧进程不能借重启复用身份。
+    /// The process must prove it corresponds to this manifest; an old process cannot reuse identity
+    /// across a restart.
     pub fn validate_for(&self, request: &InitializeParams) -> Result<(), ProtocolError> {
         if self.protocol != PROTOCOL_VERSION
             || self.protocol != request.protocol
@@ -319,7 +325,7 @@ pub struct ViewFetchParams {
     pub sort: Option<ViewFetchSort>,
 }
 
-/// 表格排序只传递列键和方向，宿主与插件使用同一份线协议类型。
+/// Table sorting passes only the column key and direction; host and plugin use the same wire type.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewFetchSort {
@@ -327,7 +333,7 @@ pub struct ViewFetchSort {
     pub direction: ViewSortDirection,
 }
 
-/// 明确方向枚举，避免宿主与插件对不同字符串作出不一致的解释。
+/// Explicit direction enum, avoiding the host and plugin interpreting different strings inconsistently.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ViewSortDirection {
@@ -396,7 +402,8 @@ pub struct HostTestResult {
     pub message: Option<String>,
 }
 
-/// 终端打开载荷的固定类型标记，用于在联合反序列化中与传统内容标签结果严格区分。
+/// Fixed type marker of the terminal open payload, strictly distinguishing it from the legacy
+/// content-tab result in union deserialization.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -405,7 +412,7 @@ pub enum HostOpenTerminalKind {
     Terminal,
 }
 
-/// 插件 `host.open` 打开原生内容标签时的结果。
+/// Result when a plugin's `host.open` opens a native content tab.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -415,7 +422,8 @@ pub struct HostOpenTabResult {
     pub state: Value,
 }
 
-/// 插件 `host.open` 请求宿主拉起受控本地终端的结果；禁止携带任何明文凭据。
+/// Result when a plugin's `host.open` requests the host to launch a controlled local terminal; it
+/// must not carry any plaintext credential.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -432,7 +440,9 @@ pub struct HostOpenTerminalResult {
 }
 
 impl HostOpenTerminalResult {
-    /// 结构化校验终端启动载荷：限制长度与控制字符、要求绝对工作目录、禁止注入类环境变量及明文凭据。
+    /// Structurally validate the terminal launch payload: limit length and control characters,
+    /// require an absolute working directory, and forbid injection-like environment variables and
+    /// plaintext credentials.
     ///
     /// @author kongweiguang
     pub fn validate(&self) -> Result<(), ProtocolError> {
@@ -486,7 +496,8 @@ impl HostOpenTerminalResult {
     }
 }
 
-/// 协议层跨平台判断绝对工作目录（支持 POSIX `/` 路径、Windows 盘符路径与 UNC 路径）。
+/// Cross-platform absolute working directory check at the protocol layer (supports POSIX `/` paths,
+/// Windows drive paths, and UNC paths).
 ///
 /// @author kongweiguang
 fn is_absolute_cwd(path: &str) -> bool {
@@ -504,7 +515,8 @@ fn is_absolute_cwd(path: &str) -> bool {
     path.starts_with("\\\\") && path.len() > 2
 }
 
-/// 阻止通过注入类环境变量劫持动态库/解释器，或通过环境变量夹带明文凭据。
+/// Prevent hijacking dynamic libraries/interpreters through injection-like environment variables, or
+/// smuggling plaintext credentials through environment variables.
 ///
 /// @author kongweiguang
 fn is_forbidden_terminal_env_key(key: &str) -> bool {
@@ -557,7 +569,8 @@ fn is_forbidden_terminal_env_key(key: &str) -> bool {
     .any(|suffix| upper.ends_with(suffix))
 }
 
-/// 拦截明显的内联私钥块，防止插件把私钥或凭据文本夹带进终端打开意图。
+/// Block obvious inline private key blocks, preventing plugins from smuggling private key or
+/// credential text into a terminal open intent.
 ///
 /// @author kongweiguang
 fn contains_inline_secret_material(text: &str) -> bool {
@@ -565,10 +578,10 @@ fn contains_inline_secret_material(text: &str) -> bool {
     upper.contains("-----BEGIN ") && upper.contains("PRIVATE KEY-----")
 }
 
-/// `host.open` 的协议返回结果：内容标签或受控本地终端启动意图。
+/// Protocol result of `host.open`: a content tab or a controlled local terminal launch intent.
 ///
-/// 使用 `untagged` 保持对既有 `{"tab": ..., "state": ...}` 返回格式的向后兼容，
-/// 同时通过 `kind = "terminal"` + `deny_unknown_fields` 隔离终端打开载荷。
+/// `untagged` keeps backward compatibility with the existing `{"tab": ..., "state": ...}` response
+/// format, while `kind = "terminal"` + `deny_unknown_fields` isolates the terminal open payload.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -578,7 +591,7 @@ pub enum HostOpenResult {
     Terminal(HostOpenTerminalResult),
 }
 
-/// 宿主通过 `mcp.call` 调用插件声明的 MCP 工具。
+/// The host calls a plugin-declared MCP tool through `mcp.call`.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -588,7 +601,7 @@ pub struct McpCallParams {
     pub arguments: Value,
 }
 
-/// 插件响应 `mcp.call` 的标准结果载荷。
+/// Standard result payload for a plugin responding to `mcp.call`.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -625,7 +638,8 @@ pub struct ProgressParams {
     pub percent: Option<f64>,
 }
 
-/// 只校验宿主是否实现该方法；插件启用后不再按权限拒绝任何已知能力。
+/// Only check whether the host implements the method; once a plugin is enabled it is no longer
+/// rejected by permission for any known capability.
 pub fn host_method_supported(method: &str) -> Result<(), ProtocolError> {
     match method {
         "view.update" | "settings.get" | "state.get" | "state.set" | "log" | "$/progress"

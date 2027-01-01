@@ -1,4 +1,4 @@
-//! `history_search` 的输入兼容与安全摘要测试。
+//! Input compatibility and safe summary tests for `history_search`.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,8 @@ use kerminal_domain::commands::{CommandHistoryEntry, CommandHistorySource, Comma
 
 use crate::history_tools::{HistorySearchArgs, build_history_request, summarize_history};
 
-/// 只填充历史值对象的必需字段，测试关注查询映射而非 SQLite 适配细节。
+/// Fill only the required fields of the history value object; the test focuses on query mapping
+/// rather than SQLite adapter details.
 fn history_entry(command: String, target: CommandHistoryTarget) -> CommandHistoryEntry {
     CommandHistoryEntry {
         id: String::new(),
@@ -24,7 +25,8 @@ fn history_entry(command: String, target: CommandHistoryTarget) -> CommandHistor
     }
 }
 
-/// MCP 参数保留大小写的冻结枚举和值字段，不把历史外的 Workflow source 扩展给外部 host。
+/// MCP arguments preserve case for the frozen enums and value fields and do not expose the
+/// non-history Workflow source to external hosts.
 #[test]
 fn maps_frozen_history_filters_and_rejects_unpublished_sources() {
     let request = build_history_request(HistorySearchArgs {
@@ -54,7 +56,8 @@ fn maps_frozen_history_filters_and_rejects_unpublished_sources() {
     assert!(unsupported.is_err());
 }
 
-/// 空结果提示和最近五条样本保持现有 MCP 文本契约且不输出整段历史集合。
+/// The empty-result hint and latest-five sample keep the existing MCP text contract and do not
+/// output the entire history collection.
 #[test]
 fn summarizes_empty_history_and_only_five_recent_entries() {
     assert_eq!(summarize_history(&[]), "没有匹配的命令历史。");
@@ -67,7 +70,7 @@ fn summarizes_empty_history_and_only_five_recent_entries() {
     assert!(!summary.contains("命令 5"));
 }
 
-/// 摘要的字符截断不会切断多字节 UTF-8 字符。
+/// Summary character truncation does not split multi-byte UTF-8 characters.
 #[test]
 fn truncates_unicode_summary_on_character_boundaries() {
     let entry = history_entry("界".repeat(200), CommandHistoryTarget::Ssh);

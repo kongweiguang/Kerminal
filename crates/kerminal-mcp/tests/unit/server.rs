@@ -1,4 +1,5 @@
-//! Listener join 的取消安全回归；用受控任务验证 owner 不因等待 future 被丢弃而失联。
+//! Cancellation-safety regression for listener join; controlled tasks verify the owner is not lost
+//! when a wait future is dropped.
 //!
 //! @author kongweiguang
 
@@ -16,7 +17,8 @@ use tokio_util::task::TaskTracker;
 
 use super::join_server_task;
 
-/// 远端必须使用唯一有效的 Bearer；伪造转发头不能获得回环豁免。
+/// Remote peers must use a single valid Bearer; spoofed forwarding headers cannot obtain a
+/// loopback exemption.
 #[test]
 fn lan_auth_uses_real_peer_and_rejects_missing_wrong_or_duplicate_tokens() {
     let token = kerminal_application::mcp_runtime::McpAccessToken::new(
@@ -48,7 +50,8 @@ fn lan_auth_uses_real_peer_and_rejects_missing_wrong_or_duplicate_tokens() {
     assert!(!super::is_authorized_peer(remote, &headers, None));
 }
 
-/// 单次 poll 后真正丢弃等待 future；断言前释放 gate 并等待 tracker，旧实现失败也不泄漏任务。
+/// Truly drop the wait future after a single poll; release the gate and wait for the tracker before
+/// asserting, so the old implementation failing does not leak tasks.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -97,7 +100,8 @@ async fn dropping_listener_join_future_preserves_owner_for_retry() {
     assert!(owner.is_none(), "only the completed join clears its owner");
 }
 
-/// 过期 deadline 不消费句柄；同一受控任务放行后必须能用新 deadline 回收，而非留下 detached worker。
+/// An expired deadline does not consume the handle; once the same controlled task is released it
+/// must be reclaimable with a fresh deadline, rather than leaving a detached worker.
 ///
 /// @author kongweiguang
 #[tokio::test]

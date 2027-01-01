@@ -1,4 +1,4 @@
-//! MCP 对文件化配置 validator 的窄适配。
+//! Narrow adapter from MCP to the file-based configuration validator.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,8 @@ struct ValidateArgs {
     scope: Option<String>,
 }
 
-/// 通过应用层只读 validator 校验真实配置，并将无效报告作为正常业务结果返回。
+/// Validate real configuration through the application-layer read-only validator, and
+/// return an invalid report as a normal business result.
 pub(crate) async fn validate(
     services: &McpServices,
     arguments: Map<String, Value>,

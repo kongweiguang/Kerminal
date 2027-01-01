@@ -1,4 +1,4 @@
-//! 安全读取和写入 gzip tar，清单规则由协议 crate 统一负责。
+//! Safely read and write gzip tar; manifest rules are handled uniformly by the protocol crate.
 //! @author kongweiguang
 
 use std::{
@@ -17,7 +17,8 @@ use tempfile::TempDir;
 
 use crate::{Result, platform_name, windows_crt};
 
-/// 目录和归档最终都经过同一个协议校验与 Windows 静态 CRT 门禁，来源策略由调用方显式指定。
+/// Both directories and archives ultimately pass the same protocol validation and Windows static
+/// CRT gate; the source policy is explicitly specified by the caller.
 ///
 /// @author kongweiguang
 pub fn check(
@@ -40,7 +41,8 @@ pub fn check(
     Ok(package)
 }
 
-/// 解压只接受普通文件和目录，限制在写入前执行且不信任归档内的链接与大小。
+/// Unpacking accepts only regular files and directories, enforces limits before writing, and does
+/// not trust links or sizes inside the archive.
 pub fn unpack(path: &Path) -> Result<TempDir> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file()
@@ -118,7 +120,8 @@ pub fn unpack(path: &Path) -> Result<TempDir> {
     Ok(directory)
 }
 
-/// 同时记录祖先路径，避免隐式目录在大小写不敏感平台合并成另一目录。
+/// Also record ancestor paths, avoiding implicit directories merging into another directory on
+/// case-insensitive platforms.
 fn register_path(paths: &mut BTreeMap<String, String>, path: &str) -> Result<()> {
     let mut current = String::new();
     for segment in path.split('/') {
@@ -139,7 +142,8 @@ fn register_path(paths: &mut BTreeMap<String, String>, path: &str) -> Result<()>
     Ok(())
 }
 
-/// 只打包已校验清单中的文件，且平台包排除其他平台的 Sidecar 或 Oneshot 可执行文件。
+/// Package only files in the validated manifest, and platform packages exclude Sidecar or Oneshot
+/// executables of other platforms.
 pub fn package(
     root: &Path,
     output_dir: &Path,

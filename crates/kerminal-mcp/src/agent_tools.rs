@@ -1,4 +1,4 @@
-//! Agent 会话运行态工具的协议映射。
+//! Protocol mapping for Agent session runtime tools.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,8 @@ struct AgentContextArgs {
     max_bytes: Option<usize>,
 }
 
-/// 统一返回 Agent 记录、绑定和有界终端上下文，避免调用方拼接多个不同代次的查询。
+/// Return the agent record, bindings, and bounded terminal context together, so callers
+/// do not have to stitch together queries from different generations.
 ///
 /// @author kongweiguang
 pub(crate) async fn target_context(
@@ -132,7 +133,8 @@ pub(crate) async fn target_context(
                 max_bytes,
             ) {
                 Ok(value) => {
-                    // scoped endpoint 的提示反映已提交设置；全局/测试装配保持原空提示。
+                    // Hints for the scoped endpoint reflect committed settings; global/test
+                    // wiring keeps the original empty hints.
                     let hints = if services.agent_scope.is_some() {
                         terminal_tools::agent_routing_hints(
                             services,

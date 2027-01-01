@@ -1,4 +1,4 @@
-//! 覆盖独立插件契约边界，不启动桌面或真实插件进程。
+//! Cover standalone plugin contract boundaries without starting the desktop or a real plugin process.
 //! @author kongweiguang
 
 use std::{fs, path::Path};
@@ -16,12 +16,13 @@ const TRAVERSAL: &[u8] =
 const DEEP_VIEW: &[u8] =
     include_bytes!("../../../tests/fixtures/plugins/manifests/view-too-deep.json");
 
-/// 每项变更都从真实样本出发，避免无效样本因其他字段提前失败。
+/// Each mutation starts from the real sample, avoiding an invalid sample failing early due to other
+/// fields.
 fn valid_manifest() -> Value {
     serde_json::from_slice(VALID).unwrap()
 }
 
-/// 统一从字节调用公开入口，覆盖与安装器相同的解析路径。
+/// Call the public entry from bytes uniformly, covering the same parse path as the installer.
 fn parse(value: &Value) -> Result<PluginManifest, ProtocolError> {
     parse_manifest(
         &serde_json::to_vec(value).unwrap(),
@@ -29,7 +30,7 @@ fn parse(value: &Value) -> Result<PluginManifest, ProtocolError> {
     )
 }
 
-/// 模拟包内普通文件，不依赖宿主配置目录。
+/// Simulate an ordinary in-package file without depending on the host config directory.
 fn write_file(root: &Path, path: &str, bytes: &[u8]) {
     let target = root.join(path);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -37,7 +38,8 @@ fn write_file(root: &Path, path: &str, bytes: &[u8]) {
 }
 
 #[test]
-/// 保留命名空间由已验证来源决定，普通本地包不能自称官方。
+/// The reserved namespace is decided by the validated source; an ordinary local package cannot claim
+/// to be official.
 fn manifest_fixtures_enforce_identity_and_unknown_fields() {
     assert!(parse_manifest(VALID, ManifestPolicy::ThirdParty).is_ok());
     assert!(parse_manifest(UNKNOWN, ManifestPolicy::ThirdParty).is_err());
@@ -54,7 +56,7 @@ fn manifest_fixtures_enforce_identity_and_unknown_fields() {
 }
 
 #[test]
-/// 身份、英文回退、SemVer 与 npm 范围各自在边界拒绝无效值。
+/// Identity, English fallback, SemVer, and npm ranges each reject invalid values at the boundary.
 fn manifest_fields_validate_independently() {
     for (field, invalid_value) in [
         ("schema", json!(2)),
@@ -83,7 +85,8 @@ fn manifest_fields_validate_independently() {
 }
 
 #[test]
-/// 旧权限字符串仍可解析，但不再决定运行形态或授予任何网络能力。
+/// Legacy permission strings remain parseable but no longer determine the runtime form or grant any
+/// network capability.
 fn legacy_permission_strings_parse_without_grants() {
     let mut value = valid_manifest();
     value["runtime"] = json!({"kind":"script","main":"dist/main.js","activation":"startup"});
@@ -107,7 +110,8 @@ fn legacy_permission_strings_parse_without_grants() {
             "unknown"
         ]
     );
-    // 完全访问不再限定 Sidecar：没有运行时也可以声明，且不产生任何授权。
+    // Full access is no longer limited to Sidecar: it can be declared without a runtime and grants
+    // no authorization.
     value["permissions"] = json!(["full-access"]);
     assert!(parse(&value).is_ok());
     value["runtime"] =
@@ -119,7 +123,8 @@ fn legacy_permission_strings_parse_without_grants() {
 }
 
 #[test]
-/// 协议 v1 只承认 none 与 sidecar；旧 script 清单必须在解析边界拒绝，不能悄悄按无进程插件运行。
+/// Protocol v1 recognizes only none and sidecar; legacy script manifests must be rejected at the
+/// parse boundary and must not quietly run as a process-less plugin.
 fn script_runtime_is_rejected() {
     let mut value = valid_manifest();
     value["runtime"] = json!({"kind":"script","main":"dist/main.js"});
@@ -129,7 +134,8 @@ fn script_runtime_is_rejected() {
 }
 
 #[test]
-/// 旧清单中的描述性权限可继续解析但不产生授权；已移除的 webview 视图必须在解析与 Schema 边界被拒绝。
+/// Descriptive permissions in legacy manifests remain parseable without granting authorization; the
+/// removed webview view must be rejected at both the parse and Schema boundaries.
 fn legacy_permissions_parse_without_effect_and_webview_views_are_rejected() {
     let mut value = valid_manifest();
     value["permissions"] = json!(["ui.notify", "network:example.com"]);
@@ -157,14 +163,14 @@ fn legacy_permissions_parse_without_effect_and_webview_views_are_rejected() {
 }
 
 #[test]
-/// 重复键不能让不同实现选择不同的 ID 或权限。
+/// Duplicate keys must not let different implementations pick different IDs or permissions.
 fn duplicate_json_keys_are_rejected() {
     let duplicate = br#"{"schema":1,"id":"acme.notes","id":"evil.notes","name":{"en":"Notes"},"description":{"en":"Notes"},"version":"1.2.0","api":"^1.0","publisher":"acme","runtime":{"kind":"none"}}"#;
     assert!(parse_manifest(duplicate, ManifestPolicy::ThirdParty).is_err());
 }
 
 #[test]
-/// 包内路径允许 UTF-8 文件名，但不能越界或形成 Windows 设备别名。
+/// Package paths allow UTF-8 file names but cannot escape the root or form Windows device aliases.
 fn package_paths_are_portable() {
     for valid in ["views/面板.json", "assets/icon.svg", "bin/console.exe"] {
         assert!(validate_package_path(valid).is_ok(), "{valid}");
@@ -188,7 +194,7 @@ fn package_paths_are_portable() {
 }
 
 #[test]
-/// 贡献共享局部命名空间，所有视图贡献均只接受已声明的原生视图。
+/// Contributions share the local namespace; all view contributions accept only declared native views.
 fn contribution_references_and_ids_are_checked() {
     let mut value = valid_manifest();
     value["views"] = json!({"panel":{"kind":"native","file":"views/panel.json"}, "editor":{"kind":"native","file":"views/editor.json"}});
@@ -211,7 +217,7 @@ fn contribution_references_and_ids_are_checked() {
 }
 
 #[test]
-/// 示例中的工具栏、只读绑定、菜单与空态可按原文通过解析。
+/// The example's toolbar, read-only bindings, menus, and empty state parse as written.
 fn documented_native_view_is_accepted() {
     let view = json!({"schema":1,"data":{"query":"","items":[],"busy":false},"root":{"type":"stack","gap":"md","children":[
         {"type":"toolbar","children":[{"type":"input","bind":"query","placeholder":"%search%","on_submit":"search"},
@@ -223,7 +229,7 @@ fn documented_native_view_is_accepted() {
 }
 
 #[test]
-/// 所有 v1 组件分别接受一条有效声明，避免遗漏某个 UI 类别。
+/// All v1 components each accept a valid declaration, avoiding missing a UI category.
 fn all_native_node_kinds_parse() {
     let nodes = vec![
         json!({"type":"stack","children":[]}),
@@ -270,7 +276,8 @@ fn all_native_node_kinds_parse() {
 }
 
 #[test]
-/// 二维码矩阵只接受不含静区的 21+4n 方阵，目录选择模式不改变既有 open/save 契约。
+/// The QR matrix accepts only a 21+4n square without a quiet zone; directory picker mode does not
+/// change the existing open/save contract.
 fn qrcode_matrix_and_directory_picker_follow_contract() {
     let matrix = |side: usize| {
         (0..side)
@@ -312,7 +319,7 @@ fn qrcode_matrix_and_directory_picker_follow_contract() {
 }
 
 #[test]
-/// 树限制、未知样式和非法绑定在渲染前被拒绝。
+/// Tree limits, unknown styles, and invalid bindings are rejected before rendering.
 fn native_view_rejects_unsafe_or_oversized_structures() {
     assert!(parse_native_view(DEEP_VIEW).is_err());
     let children = (0..512)
@@ -335,7 +342,7 @@ fn native_view_rejects_unsafe_or_oversized_structures() {
 }
 
 #[test]
-/// 配置校验使用标准 JSON Schema，并禁止读取远程或本地引用。
+/// Configuration validation uses standard JSON Schema and forbids reading remote or local references.
 fn configuration_schema_is_offline_and_checks_values() {
     let schema = ConfigurationSchema::parse(br#"{"type":"object","properties":{"port":{"type":"integer","minimum":1,"maximum":65535},"token":{"type":"string","x-secret":true}},"required":["port"]}"#).unwrap();
     assert!(schema.validate(&json!({"port":22})).is_ok());
@@ -345,7 +352,8 @@ fn configuration_schema_is_offline_and_checks_values() {
 }
 
 #[test]
-/// 包清点与引用检查共用实际文件，缺失资源不能被描述性清单掩盖。
+/// Package inventory and reference checks share actual files; missing resources cannot be hidden by
+/// a descriptive manifest.
 fn package_checks_real_files_and_platform() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -368,7 +376,7 @@ fn package_checks_real_files_and_platform() {
 }
 
 #[test]
-/// 硬链接能绕过目录边界，因此即使文件内容正常也必须拒绝。
+/// Hard links can bypass the directory boundary, so even valid file content must be rejected.
 fn package_rejects_hard_links() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -379,7 +387,8 @@ fn package_rejects_hard_links() {
 }
 
 #[test]
-/// JSON-RPC 双向请求 ID 分离，null 成功结果不会变成缺失结果。
+/// JSON-RPC bidirectional request IDs are separated; a null success result does not become a missing
+/// result.
 fn rpc_envelopes_handshake_and_permission_mapping() {
     let request = RpcRequest::new("h:1", "initialize", json!({}));
     assert!(request.validate(RpcPeer::Host).is_ok());
@@ -454,7 +463,7 @@ fn rpc_envelopes_handshake_and_permission_mapping() {
 }
 
 #[test]
-/// 编辑器 schema 必须与安装器一样接受 x- 扩展并拒绝未知字段。
+/// The editor schema must accept x- extensions and reject unknown fields just like the installer.
 fn generated_manifest_schema_matches_parser_extensions() {
     let schema = schema::manifest_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -466,7 +475,8 @@ fn generated_manifest_schema_matches_parser_extensions() {
 }
 
 #[test]
-/// 视图通用字段与每个节点分支一起生效，schema 不能误拒合法的 ID 和可见性。
+/// View shared fields take effect with each node branch; the schema must not falsely reject valid ID
+/// and visibility.
 fn generated_view_schema_matches_flattened_node_fields() {
     let schema = schema::native_view_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -478,7 +488,8 @@ fn generated_view_schema_matches_flattened_node_fields() {
 }
 
 #[test]
-/// SDK 可以从同一份 RPC schema 找到握手和视图消息，信封不能包含两个结果。
+/// The SDK can find handshake and view messages from the same RPC schema; the envelope cannot
+/// contain two outcomes.
 fn generated_rpc_schema_includes_payload_types_and_exact_outcomes() {
     let schema = schema::rpc_json_schema();
     assert!(schema.pointer("/$defs/InitializeParams").is_some());
@@ -492,7 +503,7 @@ fn generated_rpc_schema_includes_payload_types_and_exact_outcomes() {
 }
 
 #[test]
-/// 仓库中的 schema 必须与 Rust 类型生成结果一致，避免 SDK 使用过期契约。
+/// Checked-in schemas must match Rust type generation, avoiding the SDK using a stale contract.
 fn checked_in_schemas_match_generated_contracts() {
     for (bytes, generated) in [
         (
@@ -513,7 +524,7 @@ fn checked_in_schemas_match_generated_contracts() {
 }
 
 #[test]
-/// 内置图标名不要求包内文件，包内路径仍保持原有存在性校验。
+/// Built-in icon names require no package file; package paths keep the original existence check.
 fn icons_accept_builtin_names_without_package_files() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -545,7 +556,7 @@ fn icons_accept_builtin_names_without_package_files() {
         "静态 schema 必须与运行时接受同一份内置图标声明"
     );
 
-    // 现有 `.svg` 声明继续走包内路径校验，缺失文件仍然失败。
+    // Existing `.svg` declarations still go through package path validation; a missing file still fails.
     manifest["icon"] = json!("assets/icon.svg");
     write_file(
         root,
@@ -558,7 +569,8 @@ fn icons_accept_builtin_names_without_package_files() {
 }
 
 #[test]
-/// 引用只来自节点契约中的资源和展示文案，插件私有数据不得被当作引用解释。
+/// References come only from resources and display text in the node contract; plugin-private data
+/// must not be interpreted as a reference.
 fn package_references_ignore_extension_and_option_payloads() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -639,7 +651,8 @@ fn package_references_ignore_extension_and_option_payloads() {
 }
 
 #[test]
-/// 所有用户触发的动作都使用同一套身份规则，禁止让输入或集合绕过按钮约束。
+/// All user-triggered actions use the same identity rules, forbidding inputs or collections from
+/// bypassing the button constraints.
 fn all_native_action_fields_reject_invalid_identifiers() {
     for node in [
         json!({"type":"input","bind":"query","on_submit":"bad action"}),
@@ -658,7 +671,8 @@ fn all_native_action_fields_reject_invalid_identifiers() {
 }
 
 #[test]
-/// 旧版依赖中的子 schema 与现代 dependentSchemas 一样禁止外部引用和非法私有标记。
+/// Sub-schemas in legacy dependencies forbid external references and illegal private markers just
+/// like modern dependentSchemas.
 fn configuration_validates_legacy_schema_dependencies() {
     let valid = json!({"$schema":"http://json-schema.org/draft-07/schema#","type":"object","dependencies":{"flag":["secret"],"secret":{"properties":{"secret":{"type":"string","x-secret":true}}}}});
     assert!(ConfigurationSchema::parse(&serde_json::to_vec(&valid).unwrap()).is_ok());
@@ -671,7 +685,8 @@ fn configuration_validates_legacy_schema_dependencies() {
 }
 
 #[test]
-/// 同一分页消息既支持原有调用，也携带树父键与表格排序且拒绝未知方向。
+/// The same pagination message supports both the original call and the tree parent key and table
+/// sort, while rejecting unknown directions.
 fn view_fetch_supports_tree_parent_and_table_sort() {
     let plain = json!({"instance":"i1","node":"items","range":[0,50]});
     let parsed: ViewFetchParams = serde_json::from_value(plain.clone()).unwrap();
@@ -697,7 +712,8 @@ fn view_fetch_supports_tree_parent_and_table_sort() {
 }
 
 #[test]
-/// 生成的响应契约必须匹配解析与校验：错误不能为 null，所有响应都需要 id。
+/// The generated response contract must match parsing and validation: error cannot be null, and all
+/// responses need an id.
 fn generated_rpc_response_schema_matches_runtime_null_and_id_rules() {
     let schema = schema::rpc_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -727,7 +743,8 @@ fn generated_rpc_response_schema_matches_runtime_null_and_id_rules() {
 }
 
 #[test]
-/// 信封 Schema 和实际收发方向共享 ID、方法、参数的边界。
+/// The envelope Schema and the actual send/receive directions share ID, method, and parameter
+/// boundaries.
 fn rpc_envelope_schema_matches_runtime_header_validation() {
     let schema = schema::rpc_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -835,7 +852,8 @@ fn rpc_envelope_schema_matches_runtime_header_validation() {
 }
 
 #[test]
-/// 权限在 schema 中只是字符串数组；旧网络写法、未知值和重复项都不再被拒绝。
+/// Permissions in the schema are just a string array; legacy network forms, unknown values, and
+/// duplicates are no longer rejected.
 fn permissions_schema_is_descriptive_string_array() {
     let schema = schema::manifest_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -858,7 +876,7 @@ fn permissions_schema_is_descriptive_string_array() {
 }
 
 #[test]
-/// 可在 Schema 中判断的节点形状和绑定规则与宿主解析保持一致。
+/// Node shapes and binding rules judgeable in the Schema stay consistent with host parsing.
 fn native_view_schema_matches_local_runtime_constraints() {
     let schema = schema::native_view_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -975,7 +993,8 @@ fn native_view_schema_matches_local_runtime_constraints() {
     }
 }
 
-/// 已废弃的 `x-kerminal-*` 扩展在解析入口被拒绝，且 `keyvalue` 标签与内容参与包内翻译检查。
+/// Removed `x-kerminal-*` extensions are rejected at the parse entry, and the `keyvalue` label and
+/// value participate in in-package translation checks.
 /// @author kongweiguang
 #[test]
 fn removed_kerminal_extensions_are_rejected_and_keyvalue_collects_l10n() {
@@ -1024,7 +1043,8 @@ fn removed_kerminal_extensions_are_rejected_and_keyvalue_collects_l10n() {
 }
 
 #[test]
-/// 清单中独立可判断的版本、标识、翻译、运行形态和贡献约束同步到 Schema。
+/// Manifest constraints independently judgeable in the Schema (version, identity, translation,
+/// runtime form, contributions) are synced to the Schema.
 fn manifest_schema_matches_local_runtime_constraints() {
     let schema = schema::manifest_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -1067,7 +1087,8 @@ fn manifest_schema_matches_local_runtime_constraints() {
 }
 
 #[test]
-/// 局部身份必须与注册器一致，分隔符只能出现在首尾字母数字之间。
+/// Local IDs must match the registry; separators may appear only between leading/trailing
+/// alphanumerics.
 fn local_ids_share_registry_boundary_rules() {
     let manifest_schema = schema::manifest_json_schema();
     let manifest_validator = jsonschema::validator_for(&manifest_schema).unwrap();
@@ -1116,7 +1137,8 @@ fn local_ids_share_registry_boundary_rules() {
 }
 
 #[test]
-/// 常见跨平台路径边界在离线 Schema 和真实路径校验中必须保持一致。
+/// Common cross-platform path boundaries must stay consistent between the offline Schema and real
+/// path validation.
 fn package_path_schema_matches_portable_path_validation() {
     let schema = schema::manifest_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -1155,7 +1177,8 @@ fn package_path_schema_matches_portable_path_validation() {
 }
 
 #[test]
-/// 扩展键与运行时一致地允许换行，Schema 不能额外限制插件私有扩展名。
+/// Extension keys allow newlines consistently with the runtime; the Schema must not additionally
+/// restrict plugin-private extension names.
 fn extension_keys_use_the_same_prefix_rule_in_schema_and_runtime() {
     let mut manifest = valid_manifest();
     manifest["x-\n"] = json!({"nested":true});
@@ -1169,11 +1192,13 @@ fn extension_keys_use_the_same_prefix_rule_in_schema_and_runtime() {
 }
 
 #[test]
-/// 清单身份保留名必须与宿主 PluginId::parse 同判，市场才能构建出宿主可反序列化的条目。
+/// Manifest identity reserved names must match host PluginId::parse so the marketplace can build
+/// entries the host can deserialize.
 fn manifest_id_reserved_names_match_host_identity_rules() {
     let schema = schema::manifest_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
-    // Windows 保留设备名只看第一个点前的段，所以整份 ID 与宿主目录名冲突的样本都要拒绝。
+    // Windows reserved device names look only at the segment before the first dot, so samples where
+    // the whole ID conflicts with a host directory name must all be rejected.
     let reserved_publishers = [
         "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
         "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "conin$",
@@ -1203,8 +1228,9 @@ fn manifest_id_reserved_names_match_host_identity_rules() {
         assert!(parse(&manifest).is_err(), "runtime state file: {id}");
         assert!(!validator.is_valid(&manifest), "schema state file: {id}");
     }
-    // 保留名只看第一个点前的段：设备名出现在 name 位或带前缀时仍是合法身份；
-    // `com0` 不在任何一侧的保留列表里，也不能被 Schema 额外收紧。
+    // Reserved names look only at the segment before the first dot: a device name in the name slot
+    // or with a prefix is still a legal identity; `com0` is not in either side's reserved list and
+    // must not be additionally tightened by the Schema.
     for id in [
         "acme.notes",
         "acme.con",
@@ -1222,10 +1248,11 @@ fn manifest_id_reserved_names_match_host_identity_rules() {
         assert!(parse(&manifest).is_ok(), "runtime legal id: {id}");
         assert!(validator.is_valid(&manifest), "schema legal id: {id}");
     }
-    // `kerminal` 不是设备名，`kerminal.con` 不触发保留名规则：Official 接受、
-    // ThirdParty 只因官方命名空间策略拒绝。保留名分支的 location 同为 manifest.id，
-    // 所以必须连 reason 一起断言，避免把身份规则拒绝误当策略拒绝。Schema 只约束
-    // 身份形状，不参与来源信任判断。
+    // `kerminal` is not a device name, and `kerminal.con` does not trigger the reserved-name rule:
+    // Official accepts it, while ThirdParty rejects only for the official namespace policy. The
+    // reserved-name branch uses the same location manifest.id, so reason must be asserted too,
+    // avoiding mistaking an identity-rule rejection for a policy rejection. The Schema constrains
+    // only the identity shape and does not participate in source trust.
     let mut official = valid_manifest();
     official["id"] = json!("kerminal.con");
     official["publisher"] = json!("kerminal");
@@ -1237,8 +1264,9 @@ fn manifest_id_reserved_names_match_host_identity_rules() {
         other => panic!("官方命名空间拒绝应来自 manifest.id 策略: {other:?}"),
     }
     assert!(validator.is_valid(&official));
-    // `state-recovery-` 前缀与 `.json` 后缀之间的字符只能来自身份语法允许的集合，
-    // 越界的样本在两侧都因语法拒绝，而不是因保留名拒绝。
+    // Characters between the `state-recovery-` prefix and the `.json` suffix may only come from the
+    // identity syntax allowlist; out-of-range samples are rejected on both sides for syntax, not
+    // for a reserved name.
     let mut manifest = valid_manifest();
     manifest["id"] = json!("acme.state.json");
     manifest["publisher"] = json!("acme");
@@ -1247,7 +1275,8 @@ fn manifest_id_reserved_names_match_host_identity_rules() {
 }
 
 #[test]
-/// 三种集合都必须恰选一种数据来源；可选字段的 null 与缺省具有相同语义。
+/// All three collection kinds must choose exactly one data source; null and omitted for optional
+/// fields have the same semantics.
 fn collection_rpc_and_inline_sources_are_mutually_exclusive() {
     let schema = schema::native_view_json_schema();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -1292,7 +1321,8 @@ fn collection_rpc_and_inline_sources_are_mutually_exclusive() {
 }
 
 #[test]
-/// Oneshot 运行形态与 Sidecar 共享平台二进制校验与防软链检查，并额外约束可选超时范围。
+/// The Oneshot runtime form shares platform binary validation and symlink protection with Sidecar,
+/// and additionally constrains the optional timeout range.
 ///
 /// @author kongweiguang
 fn oneshot_runtime_validates_platforms_timeout_and_package_files() {
@@ -1338,7 +1368,8 @@ fn oneshot_runtime_validates_platforms_timeout_and_package_files() {
 }
 
 #[test]
-/// `contributes.mcp_tools` 校验数量上限、名称规则、schema 安全性，并与 `mcp.call` 契约一致。
+/// `contributes.mcp_tools` validates the count cap, name rule, schema safety, and matches the
+/// `mcp.call` contract.
 ///
 /// @author kongweiguang
 fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
@@ -1367,7 +1398,8 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
     );
     assert!(tool.validate_arguments(&json!({})).is_err());
 
-    // 带点号的名称拒绝（避免下游 LLM/Agent 宿主拒绝或静默丢弃），同时校验完整暴露名不超过 64 字符。
+    // Reject dotted names (avoiding downstream LLM/Agent hosts rejecting or silently dropping them),
+    // while also validating that the fully exposed name is at most 64 characters.
     let mut dotted = manifest.clone();
     dotted["contributes"]["mcp_tools"][0]["name"] = json!("http.probe");
     assert!(parse(&dotted).is_err());
@@ -1378,7 +1410,7 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
     assert!(parse(&too_long).is_err());
     assert!(!manifest_validator.is_valid(&too_long));
 
-    // 重复名称拒绝。
+    // Duplicate names are rejected.
     let mut dup = manifest.clone();
     let entry = dup["contributes"]["mcp_tools"][0].clone();
     dup["contributes"]["mcp_tools"]
@@ -1387,7 +1419,7 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
         .push(entry);
     assert!(parse(&dup).is_err());
 
-    // 数量上限拒绝。
+    // Count cap exceeded is rejected.
     let mut too_many = manifest.clone();
     let list = (0..=MAX_MCP_TOOLS_PER_PLUGIN)
         .map(|i| {
@@ -1402,7 +1434,7 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
     assert!(parse(&too_many).is_err());
     assert!(!manifest_validator.is_valid(&too_many));
 
-    // 外部 $ref 与非 object schema 拒绝。
+    // External $ref and non-object schemas are rejected.
     for bad_schema in [
         json!({"type": "string"}),
         json!({"type": "object", "$ref": "https://example.com/schema.json"}),
@@ -1424,7 +1456,8 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
 }
 
 #[test]
-/// `HostOpenResult` 同时向后兼容既有 `tab` 载荷并严格校验新增的 `terminal` 载荷。
+/// `HostOpenResult` stays backward compatible with the existing `tab` payload while strictly
+/// validating the new `terminal` payload.
 ///
 /// @author kongweiguang
 fn host_open_result_supports_tab_and_validates_terminal_payload() {

@@ -1,4 +1,4 @@
-//! Desktop MCP runtime 的唯一 listener owner 与 Agent endpoint 同步适配。
+//! Single listener owner for the desktop MCP runtime and Agent endpoint sync adapter.
 //!
 //! @author kongweiguang
 
@@ -34,22 +34,26 @@ use tokio_util::sync::CancellationToken;
 use crate::{McpServerConfig, McpServerHandle, McpServices};
 use synchronization::PendingEndpointSync;
 
-/// listener 与尚未完成的 Agent context 同步都由此 owner 持有，不能因界面取消而脱离跟踪。
+/// The listener and any unfinished Agent context sync are both held by this owner and must
+/// not slip out of tracking when the UI cancels.
 #[derive(Default)]
 struct RuntimeOwner {
     server: Option<McpServerHandle>,
-    /// 标识一次 listener 所有权，避免异步同步完成后把旧启动结果发布到新 owner。
+    /// Identifies a single listener ownership, so async sync completion does not publish an old
+    /// start result to a new owner.
     server_identity: Option<Arc<()>>,
     pending_sync: Option<PendingEndpointSync>,
 }
 
-/// 将 shutdown token 与创建它的 listener identity 绑定，防止旧代 token 冒充当前 owner。
+/// Bind the shutdown token to the listener identity that created it, preventing an old-generation
+/// token from impersonating the current owner.
 pub(super) struct ActiveShutdown {
     pub(super) identity: Arc<()>,
     pub(super) cancellation: CancellationToken,
 }
 
-/// Desktop MCP 的 application port adapter；不构造第二组服务或 session registry。
+/// Application port adapter for the desktop MCP; does not construct a second set of services
+/// or session registry.
 pub struct McpRuntimeController {
     runtime: Handle,
     services: McpServices,
@@ -69,7 +73,8 @@ pub struct McpRuntimeController {
 }
 
 impl McpRuntimeController {
-    /// 复用桌面已装配的服务和 Tokio runtime；服务缺失只让 MCP 显示不可用，不阻断主窗口。
+    /// Reuse the services and Tokio runtime already assembled by the desktop; missing services
+    /// only make MCP show unavailable and do not block the main window.
     pub fn new(
         runtime: Handle,
         services: McpServices,
@@ -112,7 +117,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 桌面注入同一设置仓储与 Vault；本机构造不读取或创建令牌。
+    /// The desktop injects the same settings repository and vault; local construction neither
+    /// reads nor creates a token.
     pub fn with_preferences(
         runtime: Handle,
         services: McpServices,
@@ -127,9 +133,11 @@ impl McpRuntimeController {
         controller
     }
 
-    /// 在外部插件装配完成后向共享服务槽位注入 `PluginRuntimeService` 与当前界面语言区域。
+    /// Inject `PluginRuntimeService` and the current UI locale into the shared service slot after
+    /// external plugin wiring completes.
     ///
-    /// 桌面 HTTP MCP 控制器先于外部插件装配构造；写入共享槽位可让新建及已有请求上下文立即可见。
+    /// The desktop HTTP MCP controller is constructed before external plugin wiring; writing to
+    /// the shared slot makes them immediately visible to both new and existing request contexts.
     ///
     /// @author kongweiguang
     pub fn set_plugin_runtime(
@@ -140,7 +148,8 @@ impl McpRuntimeController {
         self.services.set_plugin_runtime(plugin_runtime, locale);
     }
 
-    /// 配置读取不持锁跨越异步操作，避免通知和退出阻塞在网络或磁盘 I/O 上。
+    /// Configuration reads do not hold a lock across async operations, avoiding blocking
+    /// notifications and exit on network or disk I/O.
     fn current_config(&self) -> McpServerConfig {
         *self
             .config
@@ -148,7 +157,8 @@ impl McpRuntimeController {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// 替换运行配置只在串行门内调用，已保存设置和 listener 的真实状态分别显示。
+    /// Replacing runtime configuration is only called inside the serial gate; saved settings and
+    /// the listener's real state are shown separately.
     fn set_config(&self, settings: McpSettings) -> AppResult<()> {
         let ip = match settings.bind_mode {
             kerminal_application::preferences::settings::McpBindMode::Loopback => {
@@ -170,7 +180,8 @@ impl McpRuntimeController {
         Ok(())
     }
 
-    /// 以非阻塞锁发布状态快照，UI 可在 listener join 或 workspace 写入期间持续刷新。
+    /// Publish the state snapshot with a non-blocking lock, so the UI can keep refreshing while
+    /// the listener joins or the workspace writes.
     fn publish(&self, snapshot: McpRuntimeSnapshot) {
         match self.snapshot.write() {
             Ok(mut current) => *current = snapshot,
@@ -178,7 +189,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 监听范围来自实际 listener 配置，外部改写的设置草稿不能冒充运行态。
+    /// The listen scope comes from the actual listener configuration; externally edited settings
+    /// drafts cannot impersonate runtime state.
     fn current_bind_mode(&self) -> McpBindMode {
         if self.current_config().bind_address().ip() == std::net::Ipv4Addr::UNSPECIFIED {
             McpBindMode::Lan
@@ -187,7 +199,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 只把 application 的稳定公开错误文案放进状态，不泄露 source 或路径。
+    /// Put only the application's stable public error message into state, without leaking source
+    /// or paths.
     fn snapshot_with_failure(
         &self,
         state: McpRuntimeState,
@@ -206,7 +219,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 生成旧桌面设置页使用的 MCP client 配置，地址必须来自实际绑定的 handle。
+    /// Generate the MCP client config used by the legacy desktop settings page; the address must
+    /// come from the actually bound handle.
     fn client_json(endpoint: &str) -> String {
         serde_json::json!({
             "mcpServers": {
@@ -219,7 +233,8 @@ impl McpRuntimeController {
         .to_string()
     }
 
-    /// 尝试向桌面通知策略发送真实 bind/start 失败事件；通知失败不覆盖 MCP 原始错误。
+    /// Try to send a real bind/start failure event to the desktop notification policy; a
+    /// notification failure does not override the original MCP error.
     async fn notify_start_failure(&self, error: &AppError) {
         let visibility = self
             .notifications
@@ -244,7 +259,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 拒绝缺少生产工具族的启动请求，避免 advertize 全目录但部分服务未装配。
+    /// Reject start requests missing production tool families, avoiding advertising the whole
+    /// catalog while some services are unwired.
     fn ensure_available(&self) -> AppResult<()> {
         if self.unavailable_reason.is_some() {
             Err(AppError::unsupported(
@@ -257,7 +273,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 获取串行控制门；仅在等待门期间响应取消，取得 owner 后操作会自行完成或保留重试句柄。
+    /// Acquire the serial control gate; only the wait for the gate is cancellable, and once the
+    /// owner is obtained the operation completes on its own or keeps a retry handle.
     async fn acquire_start_gate(
         &self,
         cancellation: &CancellationToken,
@@ -269,7 +286,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 等待控制门直到桌面共享 deadline，超时只中止等待，不丢现存 listener owner。
+    /// Wait for the control gate until the desktop shared deadline; timeout only aborts the wait
+    /// and does not drop the existing listener owner.
     async fn acquire_stop_gate(&self, deadline: Instant) -> AppResult<MutexGuard<'_, ()>> {
         timeout_at(deadline, self.operation_gate.lock())
             .await
@@ -281,7 +299,8 @@ impl McpRuntimeController {
             })
     }
 
-    /// 计算真实状态快照；只有 listener 存在且所有 Agent context 已同步时才开放 client JSON。
+    /// Compute the real state snapshot; client JSON is exposed only when a listener exists and
+    /// all Agent contexts are synced.
     fn running_snapshot(&self, endpoint: String) -> McpRuntimeSnapshot {
         McpRuntimeSnapshot {
             client_json: Some(Self::client_json(&endpoint)),
@@ -294,7 +313,8 @@ impl McpRuntimeController {
         }
     }
 
-    /// 生成状态中的 endpoint 与绑定 handle 一致，不从设置或请求方推算。
+    /// The endpoint in the generated state matches the bound handle; it is not derived from
+    /// settings or the requester.
     fn current_endpoint(owner: &RuntimeOwner) -> Option<String> {
         owner
             .server
@@ -302,7 +322,8 @@ impl McpRuntimeController {
             .map(|server| server.endpoint().to_owned())
     }
 
-    /// 用同一 owner 完成 stop 和 endpoint 清理；超时或 CAS 冲突保留原始同步任务供重试。
+    /// Complete stop and endpoint cleanup with the same owner; timeout or CAS conflict keeps the
+    /// original sync task for retry.
     async fn stop_inner(&self, deadline: Instant) -> AppResult<McpRuntimeSnapshot> {
         let _gate = self.acquire_stop_gate(deadline).await?;
         let mut owner = timeout_at(deadline, self.owner.lock())
@@ -314,9 +335,10 @@ impl McpRuntimeController {
 
         if !had_server && owner.pending_sync.is_none() {
             let current = self.snapshot();
-            // 只有 owner 中没有可重试的 listener 或 endpoint 同步任务时才走这里；
-            // 存在未收尾资源时继续走下方真实 shutdown/同步路径，不能用状态清理掩盖 owner。
-            // Failed 会清掉旧失败原因，让下一次启动从明确的 Stopped 状态开始。
+            // This path is only taken when the owner has no retryable listener or endpoint sync
+            // task; if unfinished resources exist, continue to the real shutdown/sync path below
+            // and never mask the owner with state cleanup.
+            // Failed clears the old failure reason so the next start begins from a clear Stopped state.
             if matches!(
                 current.state,
                 McpRuntimeState::Starting | McpRuntimeState::Failed
@@ -373,7 +395,8 @@ impl McpRuntimeController {
             return Ok(self.snapshot());
         }
 
-        // 停止后的 None 写只由本次 stop owner 驱动；不受桌面 shutdown token 再次取消。
+        // The post-stop None write is driven only by this stop owner; it is not cancelled again
+        // by the desktop shutdown token.
         drop(owner);
         let sync_result = self
             .progress_endpoint_sync(None, None, Some(deadline))
@@ -393,7 +416,7 @@ impl McpRuntimeController {
     }
 }
 
-/// 在同一把短时同步锁下序列化关闭请求与 Running 快照发布。
+/// Serialize close requests and Running snapshot publication under the same short sync lock.
 ///
 /// @author kongweiguang
 pub(super) fn with_running_publication_gate(
@@ -418,7 +441,7 @@ pub(super) fn with_running_publication_gate(
     may_publish
 }
 
-/// 让 listener 取消和 shutdown 标记在 Running 发布门内线性化。
+/// Linearize listener cancellation and the shutdown flag within the Running publication gate.
 ///
 /// @author kongweiguang
 pub(super) fn request_runtime_shutdown(

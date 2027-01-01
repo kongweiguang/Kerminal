@@ -1,4 +1,4 @@
-//! Scope 回归测试使用的最小 Agent 查询用例。
+//! Minimal Agent query use cases used by scope regression tests.
 //!
 //! @author kongweiguang
 
@@ -15,13 +15,14 @@ use kerminal_application::{
 use kerminal_domain::{agents::AgentTargetBinding, identity::AgentSessionId};
 use tokio_util::sync::CancellationToken;
 
-/// HTTP endpoint middleware 只允许读取固定 Agent，所有未涉及用例都明确拒绝。
+/// The HTTP endpoint middleware only allows reading a fixed Agent; all uninvolved use cases
+/// explicitly reject.
 pub struct FixedAgentService {
     view: AgentSessionView,
 }
 
 impl FixedAgentService {
-    /// 固定一个真实有效状态投影，供路由中间件验证 session-scoped endpoint。
+    /// Fix a real valid state projection for the routing middleware to verify the session-scoped endpoint.
     pub fn new(view: AgentSessionView) -> Self {
         Self { view }
     }
@@ -29,7 +30,7 @@ impl FixedAgentService {
 
 #[async_trait]
 impl AgentService for FixedAgentService {
-    /// 本测试不改写受管 Agent 的 MCP endpoint。
+    /// This test does not rewrite the managed Agent's MCP endpoint.
     async fn configure_mcp_endpoint(
         &self,
         _endpoint: Option<String>,
@@ -38,7 +39,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 此测试只验证固定 Agent 的 scope，不查询 Launcher 配置。
+    /// This test only verifies the fixed Agent's scope and does not query Launcher config.
     async fn launcher_catalog(
         &self,
         _cancellation: CancellationToken,
@@ -46,7 +47,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 此测试不保存 Launcher 选择。
+    /// This test does not save the Launcher selection.
     async fn select_launcher(
         &self,
         _key: kerminal_domain::agents::AgentLauncherKey,
@@ -55,7 +56,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试只验证现有 Agent 的工具 scope，不创建 Agent。
+    /// This test only verifies the existing Agent's tool scope and does not create an Agent.
     async fn create(
         &self,
         _request: CreateAgentSessionRequest,
@@ -64,12 +65,12 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不查询 Agent 列表。
+    /// This test does not query the Agent list.
     async fn list(&self, _cancellation: CancellationToken) -> AppResult<Vec<AgentSessionView>> {
         unused_operation()
     }
 
-    /// Scope fake 不查询历史筛选投影。
+    /// The scope fake does not query the history filter projection.
     async fn history(
         &self,
         _request: AgentHistoryRequest,
@@ -78,7 +79,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// Scope fake 不创建基于历史启动快照的新会话。
+    /// The scope fake does not create a new session from a history launch snapshot.
     async fn create_from_history(
         &self,
         _request: CreateAgentSessionFromHistoryRequest,
@@ -87,7 +88,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// Scope fake 不改名历史 Agent。
+    /// The scope fake does not rename history Agents.
     async fn rename_title(
         &self,
         _request: RenameAgentSessionTitleRequest,
@@ -96,7 +97,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 返回固定有效 Agent；其它 ID 不得映射到这个 endpoint owner。
+    /// Return the fixed valid Agent; other IDs must not map to this endpoint owner.
     async fn get(
         &self,
         agent_session_id: AgentSessionId,
@@ -111,7 +112,7 @@ impl AgentService for FixedAgentService {
         Ok(self.view.clone())
     }
 
-    /// 本测试不恢复 Agent CLI。
+    /// This test does not resume the Agent CLI.
     async fn resume(
         &self,
         _agent_session_id: AgentSessionId,
@@ -120,7 +121,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不归档 Agent。
+    /// This test does not archive Agents.
     async fn archive(
         &self,
         _agent_session_id: AgentSessionId,
@@ -129,7 +130,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不改变 Agent 首选终端。
+    /// This test does not change the Agent's preferred terminal.
     async fn bind_preferred_target(
         &self,
         _agent_session_id: AgentSessionId,
@@ -139,7 +140,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不解析 Agent 的首选终端。
+    /// This test does not resolve the Agent's preferred terminal.
     async fn resolve_preferred_target(
         &self,
         _agent_session_id: AgentSessionId,
@@ -148,7 +149,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不读取 Agent 目标上下文。
+    /// This test does not read the Agent target context.
     async fn target_context(
         &self,
         _agent_session_id: AgentSessionId,
@@ -158,7 +159,8 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 此固定 fake 只服务 endpoint scope 查询，不提供未测试的文本预览能力。
+    /// This fixed fake only serves endpoint scope queries and does not provide the untested text
+    /// preview capability.
     ///
     /// @author kongweiguang
     async fn preview_text(
@@ -171,7 +173,8 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 此固定 fake 不控制 Agent CLI writer，避免把 MCP scope 测试误作真实发送验证。
+    /// This fixed fake does not control the Agent CLI writer, avoiding mistaking the MCP scope test
+    /// for real send verification.
     ///
     /// @author kongweiguang
     async fn send_command_block_text(
@@ -182,7 +185,7 @@ impl AgentService for FixedAgentService {
         unused_operation()
     }
 
-    /// 本测试不记录 Agent 终端快照。
+    /// This test does not record Agent terminal snapshots.
     async fn record_terminal_snapshot(
         &self,
         _request: AgentTerminalSnapshotRequest,
@@ -192,7 +195,7 @@ impl AgentService for FixedAgentService {
     }
 }
 
-/// 未涉及的 Agent 操作必须显式失败，避免测试 fake 制造伪成功。
+/// Uninvolved Agent operations must explicitly fail, avoiding the test fake fabricating false success.
 fn unused_operation<T>() -> AppResult<T> {
     Err(AppError::unsupported("unused test Agent operation"))
 }

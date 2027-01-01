@@ -170,7 +170,7 @@
     },
     "McpToolContribution": {
       "additionalProperties": false,
-      "description": "插件通过清单暴露给外部 MCP 桥接的工具声明；局部名称在插件内唯一，输入须符合 JSON Schema。\n\n@author kongweiguang",
+      "description": "Tool declaration exposed by a plugin to the external MCP bridge through the manifest; the local\nname is unique within the plugin, and the input must conform to JSON Schema.\n\n@author kongweiguang",
       "patternProperties": {
         "^x-[\\s\\S]+": {}
       },
@@ -1021,7 +1021,7 @@
       "type": "object"
     },
     "permissions": {
-      "description": "权限字符串仅作为插件能力描述保留，宿主不再据此限制任何宿主方法。",
+      "description": "The permissions string is kept only as a plugin capability description; the host no longer\nrestricts any host method by it.",
       "items": {
         "type": "string"
       },

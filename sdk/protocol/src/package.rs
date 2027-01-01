@@ -1,4 +1,5 @@
-//! 已解压目录的统一清点与引用验证；归档读取方仍须在解压前拒绝危险条目。
+//! Unified inventory and reference validation for unpacked directories; archive readers must still
+//! reject dangerous entries before unpacking.
 //! @author kongweiguang
 
 use std::{
@@ -34,7 +35,8 @@ pub struct ValidatedPackage {
 }
 
 impl ValidatedPackage {
-    /// 平台包只需包含当前平台的 Sidecar 或 Oneshot，但必须由安装器核对目标平台。
+    /// A platform package only needs to contain the current platform's Sidecar or Oneshot, but the
+    /// installer must verify the target platform.
     pub fn validate_for_platform(&self, platform: Platform) -> Result<(), ProtocolError> {
         match &self.manifest.runtime {
             PluginRuntime::None { .. } if platform == Platform::Any => Ok(()),
@@ -51,7 +53,8 @@ impl ValidatedPackage {
     }
 }
 
-/// 对可移植相对路径采用统一规则，包括在非 Windows 环境拒绝 Windows 别名。
+/// Apply unified rules to portable relative paths, including rejecting Windows aliases on non-Windows
+/// environments.
 pub fn validate_package_path(path: &str) -> Result<(), ProtocolError> {
     if path.is_empty() || path.starts_with('/') || path.contains(['\\', ':', '\0']) {
         return Err(invalid("package.path", "路径必须是正斜杠分隔的相对路径"));
@@ -86,7 +89,8 @@ pub fn validate_package_path(path: &str) -> Result<(), ProtocolError> {
     Ok(())
 }
 
-/// 唯一的目录校验入口同时清点文件、检查所有引用并解析静态视图和配置 schema。
+/// The single directory validation entry inventories files, checks all references, and parses static
+/// views and configuration schemas.
 pub fn validate_package(
     root: &Path,
     policy: ManifestPolicy,
@@ -165,7 +169,8 @@ pub fn validate_package(
     })
 }
 
-/// 只扫描实际解压目录；归档阶段必须单独限制原始条目类型和重复路径。
+/// Scan only the actual unpacked directory; the archive stage must separately restrict raw entry
+/// types and duplicate paths.
 fn inventory(root: &Path) -> Result<BTreeMap<String, PackageFile>, ProtocolError> {
     let root_metadata = fs::symlink_metadata(root).map_err(|source| ProtocolError::Io {
         location: "package.root".into(),
@@ -235,7 +240,7 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, PackageFile>, ProtocolError
     Ok(files)
 }
 
-/// 所有平台都拒绝符号链接；Windows 还拒绝其他重解析点。
+/// All platforms reject symlinks; Windows also rejects other reparse points.
 fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -251,7 +256,8 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 硬链接会让外部路径绕开包目录边界，因此遇到多个链接即拒绝。
+/// Hard links let external paths bypass the package directory boundary, so reject when multiple links
+/// are found.
 #[cfg(unix)]
 fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), ProtocolError> {
     use std::os::unix::fs::MetadataExt;
@@ -261,7 +267,8 @@ fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), Proto
     Ok(())
 }
 
-/// Windows 的稳定标准库不公开链接数，使用已打开文件的句柄查询。
+/// Windows's stable standard library does not expose the link count, so query it via the opened
+/// file's handle.
 #[cfg(windows)]
 fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), ProtocolError> {
     use std::os::windows::io::AsRawHandle;
@@ -286,13 +293,13 @@ fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), Proto
     Ok(())
 }
 
-/// 无法核验链接数的平台不得把未知状态当作安全通过。
+/// Platforms unable to verify the link count must not treat the unknown state as safely passing.
 #[cfg(not(any(unix, windows)))]
 fn ensure_single_link(_path: &Path, _metadata: &fs::Metadata) -> Result<(), ProtocolError> {
     Err(invalid("package", "当前平台不支持硬链接检查"))
 }
 
-/// 只接受清点中大小写完全一致的普通文件。
+/// Accept only regular files whose case exactly matches the inventory.
 fn require_file(files: &BTreeMap<String, PackageFile>, path: &str) -> Result<(), ProtocolError> {
     validate_package_path(path)?;
     if !files.contains_key(path) {
@@ -301,7 +308,8 @@ fn require_file(files: &BTreeMap<String, PackageFile>, path: &str) -> Result<(),
     Ok(())
 }
 
-/// 读取前检查清点结果和实际大小，避免对大型资产无界分配。
+/// Check the inventory result and actual size before reading, avoiding unbounded allocation for large
+/// assets.
 fn read_package_file(
     root: &Path,
     files: &BTreeMap<String, PackageFile>,
@@ -330,7 +338,8 @@ fn read_package_file(
     Ok(bytes)
 }
 
-/// 仅收集完整的翻译标记，不把普通字符串拆成表达式执行。
+/// Collect only complete translation markers, without splitting ordinary strings into executed
+/// expressions.
 fn collect_l10n(text: &str, keys: &mut BTreeSet<String>) {
     if let Some(key) = text
         .strip_prefix('%')
@@ -341,7 +350,8 @@ fn collect_l10n(text: &str, keys: &mut BTreeSet<String>) {
     }
 }
 
-/// 按节点类型检查真实引用，扩展数据与选项值是插件私有数据而非界面声明。
+/// Check real references by node type; extension data and option values are plugin-private data,
+/// not UI declarations.
 fn inspect_node_references(
     node: &NativeNode,
     files: &BTreeMap<String, PackageFile>,
@@ -439,7 +449,8 @@ fn inspect_node_references(
     Ok(())
 }
 
-/// 内置图标名由宿主解析，包含路径的图标必须在已校验包中存在。
+/// Built-in icon names are resolved by the host; icons containing paths must exist in the validated
+/// package.
 fn inspect_icon_reference(
     icon: Option<&str>,
     files: &BTreeMap<String, PackageFile>,
@@ -447,29 +458,31 @@ fn inspect_icon_reference(
     if let Some(icon) = icon {
         match classify_icon_reference(icon)? {
             IconReference::PackagePath => require_file(files, icon)?,
-            // 内置名不需要包内文件；宿主会在渲染前按内置目录安全解析，
-            // 未知名称由界面回退占位图标。
+            // Built-in names need no package file; the host resolves them safely against the built-in
+            // catalog before rendering, and unknown names fall back to a placeholder icon in the UI.
             IconReference::Builtin => {}
         }
     }
     Ok(())
 }
 
-/// 可选文案缺失时不产生翻译依赖，避免把其他字段当作展示文本。
+/// When optional text is absent, produce no translation dependency, avoiding treating other fields
+/// as display text.
 fn collect_optional_l10n(text: Option<&str>, keys: &mut BTreeSet<String>) {
     if let Some(text) = text {
         collect_l10n(text, keys);
     }
 }
 
-/// 菜单只解析标签，不解析动作标识或插件扩展。
+/// Menus parse only labels, not action identifiers or plugin extensions.
 fn collect_menu_l10n(items: &[MenuItem], keys: &mut BTreeSet<String>) {
     for item in items {
         collect_l10n(&item.label, keys);
     }
 }
 
-/// 集合的菜单和空态使用相同的引用规则，避免不同集合出现行为差异。
+/// Collection menus and empty states use the same reference rules, avoiding behavior differences
+/// across collections.
 fn inspect_collection_references(
     menu: Option<&[MenuItem]>,
     empty: Option<&EmptyState>,
@@ -486,7 +499,8 @@ fn inspect_collection_references(
     Ok(())
 }
 
-/// 英文翻译必须覆盖视图使用的键并提供非空文案，避免安装通过后注册失败；其他语言允许回退英文。
+/// English translations must cover the keys used by views and provide non-empty text, avoiding
+/// registration failure after install passes; other languages may fall back to English.
 fn validate_localizations(
     root: &Path,
     files: &BTreeMap<String, PackageFile>,

@@ -1,7 +1,8 @@
-//! 验证帮助与运行态快照与核心目录、端点作用域的一致性。
+//! Verify consistency of help and runtime snapshot with the core catalog and endpoint scope.
 //!
-//! 帮助工具容易被外部 Agent 当作调用入口，因此这里走真实 RMCP 往返，
-//! 同时核对目录、工作流、快照工具族与 refreshTools，而不是只测内部映射。
+//! Help tools are easily treated by external Agents as a call entry, so this test runs a real
+//! RMCP round trip and checks the catalog, workflows, snapshot tool families, and refreshTools,
+//! rather than only testing internal mapping.
 //!
 //! @author kongweiguang
 
@@ -36,18 +37,19 @@ use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
-/// 帮助工具不需要真实 PTY；空会话列表足以驱动 runtime_snapshot，其余端口显式拒绝。
+/// Help tools do not need a real PTY; an empty session list suffices to drive runtime_snapshot,
+/// while the other ports explicitly reject.
 #[derive(Default)]
 struct EmptySessionService;
 
 #[async_trait]
 impl SessionService for EmptySessionService {
-    /// 帮助测试不创建真实会话，显式拒绝避免隐藏 fake 能力。
+    /// The help test does not create real sessions; explicit rejection avoids hiding fake capabilities.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 取消路径与 create 同样拒绝，保持 fake 的边界可见。
+    /// The cancellation path rejects just like create, keeping the fake's boundary visible.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -59,22 +61,23 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 快照只读取空列表，确保运行态数据来自实际 application service。
+    /// The snapshot only reads an empty list, ensuring runtime data comes from the actual
+    /// application service.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         Ok(Vec::new())
     }
 
-    /// 测试 fake 没有真实 transport 元数据。
+    /// The test fake has no real transport metadata.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         Err(AppError::unsupported("test runtime metadata"))
     }
 
-    /// 测试 fake 不模拟输入字节流。
+    /// The test fake does not simulate the input byte stream.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         Err(AppError::unsupported("test terminal write"))
     }
 
-    /// 测试 fake 不模拟 GPUI 键盘编码。
+    /// The test fake does not simulate GPUI keyboard encoding.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -83,7 +86,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test terminal input event"))
     }
 
-    /// 测试 fake 不实现可见 UI 的命令行提交。
+    /// The test fake does not implement visible UI command-line submission.
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
@@ -91,7 +94,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test UI command line"))
     }
 
-    /// 测试 fake 不调整真实网格。
+    /// The test fake does not resize a real grid.
     async fn resize(
         &self,
         _session_id: SessionId,
@@ -100,7 +103,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test terminal resize"))
     }
 
-    /// 测试 fake 不维护主题 palette。
+    /// The test fake maintains no theme palette.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -109,7 +112,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test palette"))
     }
 
-    /// 测试 fake 不裁剪 scrollback。
+    /// The test fake does not clip scrollback.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -118,7 +121,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test scrollback limit"))
     }
 
-    /// 测试 fake 不生成 GPUI 渲染快照。
+    /// The test fake does not generate GPUI render snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -127,7 +130,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test render snapshot"))
     }
 
-    /// 测试 fake 不生成纯文本快照。
+    /// The test fake does not generate plain-text snapshots.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -136,12 +139,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test plaintext snapshot"))
     }
 
-    /// 测试 fake 不维护滚动视口。
+    /// The test fake maintains no scroll viewport.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         Err(AppError::unsupported("test scroll"))
     }
 
-    /// 测试 fake 不维护 UI 绑定滚动。
+    /// The test fake maintains no UI-bound scroll.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -150,7 +153,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test UI scroll"))
     }
 
-    /// 测试 fake 不维护网格选择。
+    /// The test fake maintains no grid selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -159,12 +162,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test selection"))
     }
 
-    /// 测试 fake 没有选中文本。
+    /// The test fake has no selected text.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 测试 fake 不实现 scrollback 搜索。
+    /// The test fake does not implement scrollback search.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -173,7 +176,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test search"))
     }
 
-    /// 测试 fake 没有可重连目标。
+    /// The test fake has no reconnectable target.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -185,12 +188,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test reconnect"))
     }
 
-    /// 测试 fake 没有可关闭会话。
+    /// The test fake has no closable session.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         Err(AppError::not_found("session not found"))
     }
 
-    /// 测试 fake 立即完成关闭，不维护独立 deadline。
+    /// The test fake completes close immediately and maintains no separate deadline.
     async fn close_until(
         &self,
         session_id: SessionId,
@@ -199,17 +202,17 @@ impl SessionService for EmptySessionService {
         self.close(session_id).await
     }
 
-    /// 测试 fake 没有可清理的会话。
+    /// The test fake has no sessions to clean up.
     async fn close_all(&self) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试 fake 不广播 UI 更新。
+    /// The test fake does not broadcast UI updates.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         Err(AppError::unsupported("test subscribe"))
     }
 
-    /// 测试 fake 不执行交互 shell 命令。
+    /// The test fake does not execute interactive shell commands.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -222,7 +225,7 @@ impl SessionService for EmptySessionService {
     }
 }
 
-/// 构造仅包含核心默认能力的冻结插件注册表。
+/// Build a frozen plugin registry containing only the core default capabilities.
 ///
 /// @author kongweiguang
 fn default_plugin_registry() -> Arc<PluginRegistry> {
@@ -231,7 +234,7 @@ fn default_plugin_registry() -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("启用视图应可冻结"))
 }
 
-/// 启动真实 loopback server 并完成 RMCP 握手。
+/// Start a real loopback server and complete the RMCP handshake.
 async fn start_client(
     services: McpServices,
 ) -> (
@@ -256,7 +259,8 @@ async fn start_client(
     (client, server)
 }
 
-/// 关闭客户端并等待 server 回收，避免测试进程残留监听任务。
+/// Close the client and wait for the server to reclaim, avoiding leftover listener tasks in the
+/// test process.
 async fn stop(
     client: RunningService<RoleClient, InitializeRequestParams>,
     server: McpServerHandle,
@@ -269,7 +273,7 @@ async fn stop(
         .expect("MCP shutdown completes");
 }
 
-/// 以真实 RMCP client 调用帮助工具并取完整结构化 envelope。
+/// Call the help tool with a real RMCP client and take the full structured envelope.
 async fn call_envelope(
     client: &RunningService<RoleClient, InitializeRequestParams>,
     name: &'static str,
@@ -286,18 +290,21 @@ async fn call_envelope(
         .expect("Kerminal returns structured content")
 }
 
-/// 以真实 RMCP client 调用帮助工具并取结构化 envelope 中的业务数据。
+/// Call the help tool with a real RMCP client and take the business data inside the structured
+/// envelope.
 async fn call(
     client: &RunningService<RoleClient, InitializeRequestParams>,
     name: &'static str,
     args: Value,
 ) -> Value {
     let result = call_envelope(client, name, args).await;
-    // 成功 envelope 统一包在 data 下；帮助断言只关心业务字段。
+    // The success envelope is uniformly wrapped under data; help assertions only care about
+    // business fields.
     result["data"].clone()
 }
 
-/// 返回当前 endpoint 真实暴露的工具名集合，供帮助表面做同一集合比较。
+/// Return the set of tool names actually exposed by the current endpoint, for set comparison
+/// across help surfaces.
 async fn tool_names(client: &RunningService<RoleClient, InitializeRequestParams>) -> Vec<String> {
     client
         .peer()
@@ -310,7 +317,7 @@ async fn tool_names(client: &RunningService<RoleClient, InitializeRequestParams>
         .collect()
 }
 
-/// 汇总所有区域的工具族 id，便于对裁剪结果做集合断言。
+/// Summarize the tool family ids of all areas for set assertions on the trimmed result.
 fn area_families(app: &Value) -> Vec<String> {
     app["areas"]
         .as_array()
@@ -322,7 +329,8 @@ fn area_families(app: &Value) -> Vec<String> {
         .collect()
 }
 
-/// 全启用时保持五区域结构、容器面板说明和既有推荐入口。
+/// With everything enabled, keep the five-area structure, container panel description, and
+/// existing recommended entries.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -393,7 +401,8 @@ async fn full_enablement_keeps_guide_structure() {
     stop(client, server).await;
 }
 
-/// 会话 endpoint 在默认核心能力下保持 target_context 推荐，不回落到核心终端读取。
+/// The session endpoint keeps the target_context recommendation under default core
+/// capabilities and does not fall back to core terminal reads.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -424,7 +433,8 @@ async fn agent_recommendations_keep_target_context() {
     stop(client, server).await;
 }
 
-/// 帮助的实体、writeToolIds 与 tool_help 必须与 tools/list 共用同一核心目录可见集合。
+/// The help entities, writeToolIds, and tool_help must share the same core catalog visible set
+/// as tools/list.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -496,9 +506,11 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
     stop(client, server).await;
 }
 
-/// 全局 endpoint 上的 session-terminal 意图缺少主工具是范围限制，不是能力禁用。
+/// The missing primary tool for the session-terminal intent on a global endpoint is a scope
+/// limitation, not a disabled capability.
 ///
-/// 误报 capabilities disabled 会引导调用方去扩展页徒劳启用插件。
+/// Falsely reporting capabilities disabled would send callers to the extensions page to enable
+/// plugins in vain.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
