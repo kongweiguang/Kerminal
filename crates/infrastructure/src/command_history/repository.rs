@@ -1,5 +1,8 @@
 //! 命令历史 application port 的 SQLite adapter。
 //!
+//! 查询与清理按非空过滤条件动态拼装参数化谓词，使 SQLite 能命中复合索引；
+//! 写入统一记录 `created_at_unix_ms` 并按行数上限自动裁剪，避免数据库无限膨胀。
+//!
 //! @author kongweiguang
 
 use std::{io, sync::Arc};
@@ -19,16 +22,24 @@ use kerminal_domain::{
     },
     identity::{HostId, PaneId, SessionId, TabId},
 };
-use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
+use rusqlite::{
+    Connection, OptionalExtension, Row, params, params_from_iter,
+    types::{Type, Value as SqlValue},
+};
 use tokio::task;
 use uuid::Uuid;
 
 use crate::storage::StorageCoordinator;
 
-use super::{CommandHistoryInitError, SqliteCommandHistoryInner, open_inner};
+use super::{
+    CommandHistoryInitError, SqliteCommandHistoryInner, open_inner, should_check_row_cap,
+    target_as_str, unix_timestamp_millis,
+};
 
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
+/// 命令历史单库最多保留的最新记录数，超限后按时间与 rowid 倒序裁剪最旧条目。
+const MAX_COMMAND_HISTORY_ROWS: i64 = 50_000;
 
 /// 多 async 用例共享一条串行化 SQLite connection，事务边界由 repository 显式管理。
 #[derive(Clone)]
@@ -44,7 +55,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
         self.availability
     }
 
-    /// 按过滤条件查询最多 500 项，稳定按创建时间和 rowid 倒序。
+    /// 按过滤条件查询最多 500 项，稳定按毫秒时间戳和 rowid 倒序。
     async fn list(
         &self,
         request: CommandHistoryListRequest,
@@ -57,7 +68,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 前缀比较在 SQLite 截断前完成，独立于历史面板的包含搜索和大小写规则。
+    /// 前缀比较采用 UTF-8 字节序范围谓词且先于结果截断，避免 BLOB 截取阻断索引利用。
     async fn list_prefix(
         &self,
         mut request: CommandHistoryListRequest,
@@ -104,7 +115,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 接收共享配置存储协调器，确保迁移、备份与其它持久化事务共用文件锁。
+    /// 接收共享配置存储协调器，确保备份与其它持久化事务共用文件锁。
     pub fn open(storage: StorageCoordinator) -> Result<Self, CommandHistoryInitError> {
         let inner = open_inner(storage)?;
         Ok(Self {
@@ -140,17 +151,13 @@ impl SqliteCommandHistoryRepository {
             ) => Err(AppError::configuration_corrupt(
                 "命令历史不可用，需要检查或恢复",
             )),
-            (
-                CommandHistoryAvailability::Unavailable {
-                    reason: CommandHistoryUnavailableReason::MigrationRequired(_),
-                },
-                _,
-            ) => Err(AppError::infrastructure("命令历史需要先执行0.4数据迁移")),
             _ => Err(AppError::infrastructure("命令历史当前不可用")),
         }
     }
 
-    /// 普通搜索保留原 LIKE 行为；可选前缀按 UTF-8 字节精确比较且先于结果上限。
+    /// 按实际提供的非空条件动态构造 WHERE 谓词，消除 `(? IS NULL OR col = ?)` 对索引优化器的阻断。
+    ///
+    /// @author kongweiguang
     fn list_sync(
         &self,
         request: CommandHistoryListRequest,
@@ -164,45 +171,21 @@ impl SqliteCommandHistoryRepository {
             .map(str::to_lowercase)
             .map(|value| like_contains_pattern(&value));
         let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as i64;
+        let (sql, values) = build_list_query(&request, query, prefix, limit);
         let connection = self.lock_connection()?;
         let mut statement = connection
-            .prepare(
-                "SELECT id, command, source, target, session_id, pane_id, tab_id, profile_id, remote_host_id, cwd, shell, created_at
-                 FROM command_history
-                 WHERE (?1 IS NULL OR source = ?1)
-                   AND (?2 IS NULL OR target = ?2)
-                   AND (?3 IS NULL OR pane_id = ?3)
-                   AND (?4 IS NULL OR remote_host_id = ?4)
-                   AND (?5 IS NULL OR session_id = ?5)
-                   AND (?6 IS NULL OR lower(command) LIKE ?6 ESCAPE '\\'
-                     OR lower(coalesce(cwd, '')) LIKE ?6 ESCAPE '\\'
-                     OR lower(coalesce(shell, '')) LIKE ?6 ESCAPE '\\'
-                     OR lower(coalesce(remote_host_id, '')) LIKE ?6 ESCAPE '\\'
-                     OR lower(coalesce(pane_id, '')) LIKE ?6 ESCAPE '\\')
-                   AND (?7 IS NULL OR substr(CAST(command AS BLOB), 1, length(CAST(?7 AS BLOB))) = CAST(?7 AS BLOB))
-                 ORDER BY created_at DESC, rowid DESC LIMIT ?8",
-            )
+            .prepare_cached(&sql)
             .map_err(|source| map_sqlite_error("准备命令历史查询失败", source))?;
         let rows = statement
-            .query_map(
-                params![
-                    request.source.map(source_as_str),
-                    request.target.map(target_as_str),
-                    request.pane_id.as_ref().map(PaneId::as_str),
-                    request.remote_host_id.as_ref().map(HostId::as_str),
-                    request.session_id.as_ref().map(SessionId::as_str),
-                    query,
-                    prefix,
-                    limit,
-                ],
-                history_from_row,
-            )
+            .query_map(params_from_iter(values), history_from_row)
             .map_err(|source| map_sqlite_error("查询命令历史失败", source))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|source| map_sqlite_error("读取命令历史结果失败", source))
     }
 
-    /// 在一个 SQLite 事务内插入记录并读取数据库生成的时间戳。
+    /// 在同一事务内写入毫秒时间戳、回读数据库生成字段，并按间隔执行行数上限裁剪。
+    ///
+    /// @author kongweiguang
     fn append_sync(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         let normalized = NormalizedCommandHistory::new(&draft.command)
             .map_err(|_| AppError::invalid("历史命令为空或超过长度限制"))?;
@@ -222,6 +205,7 @@ impl SqliteCommandHistoryRepository {
         )
         .map_err(|_| AppError::invalid("历史上下文超过长度限制"))?;
 
+        let now_unix_ms = unix_timestamp_millis()?;
         let inner = self.require_inner()?;
         let _storage_guard = inner
             .storage
@@ -235,11 +219,17 @@ impl SqliteCommandHistoryRepository {
         let transaction = connection
             .transaction()
             .map_err(|source| map_sqlite_error("开始命令历史事务失败", source))?;
-        transaction
-            .execute(
-                "INSERT INTO command_history (id, command, source, target, session_id, pane_id, tab_id, profile_id, remote_host_id, cwd, shell)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
+        {
+            let mut insert = transaction
+                .prepare_cached(
+                    "INSERT INTO command_history (
+                        id, command, source, target, session_id, pane_id, tab_id,
+                        profile_id, remote_host_id, cwd, shell, created_at_unix_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                )
+                .map_err(|source| map_sqlite_error("准备命令历史写入失败", source))?;
+            insert
+                .execute(params![
                     entry_id,
                     normalized.command,
                     source_as_str(draft.source),
@@ -251,19 +241,24 @@ impl SqliteCommandHistoryRepository {
                     draft.remote_host_id.as_ref().map(HostId::as_str),
                     draft.cwd,
                     draft.shell,
-                ],
-            )
-            .map_err(|source| map_sqlite_error("写入命令历史失败", source))?;
+                    now_unix_ms,
+                ])
+                .map_err(|source| map_sqlite_error("写入命令历史失败", source))?;
+        }
         let entry = query_history_by_id(&transaction, &entry_id)
             .map_err(|source| map_sqlite_error("读取新命令历史失败", source))?
             .ok_or_else(|| AppError::infrastructure("新建命令历史记录丢失"))?;
+        if should_check_row_cap(&inner.history_inserts_since_prune) {
+            prune_excess_history_rows(&transaction, MAX_COMMAND_HISTORY_ROWS)
+                .map_err(|source| map_sqlite_error("裁剪超限命令历史失败", source))?;
+        }
         transaction
             .commit()
             .map_err(|source| map_sqlite_error("提交命令历史事务失败", source))?;
         Ok(entry)
     }
 
-    /// 删除单行时也用共享存储锁，防止工作区同步读取到事务中间状态。
+    /// 删除单行时使用共享存储锁和缓存语句，防止工作区同步读取到事务中间状态。
     fn delete_sync(&self, entry_id: &str) -> AppResult<bool> {
         if entry_id.is_empty()
             || entry_id.chars().count() > 160
@@ -280,14 +275,20 @@ impl SqliteCommandHistoryRepository {
             .connection
             .lock()
             .map_err(|_| AppError::infrastructure("命令数据库连接状态异常"))?;
-        connection
-            .execute("DELETE FROM command_history WHERE id = ?1", [entry_id])
+        let mut statement = connection
+            .prepare_cached("DELETE FROM command_history WHERE id = ?1")
+            .map_err(|source| map_sqlite_error("准备命令历史删除失败", source))?;
+        statement
+            .execute([entry_id])
             .map(|affected| affected > 0)
             .map_err(|source| map_sqlite_error("删除命令历史失败", source))
     }
 
-    /// 使用参数化谓词按类型化上下文清理，不接受任意 SQL 或字符串拼接条件。
+    /// 仅针对非空上下文动态构造参数化 WHERE，使范围清理直接命中对应复合索引。
+    ///
+    /// @author kongweiguang
     fn clear_sync(&self, request: CommandHistoryClearRequest) -> AppResult<u64> {
+        let (sql, values) = build_clear_query(&request);
         let inner = self.require_inner()?;
         let _storage_guard = inner
             .storage
@@ -297,18 +298,11 @@ impl SqliteCommandHistoryRepository {
             .connection
             .lock()
             .map_err(|_| AppError::infrastructure("命令数据库连接状态异常"))?;
-        let affected = connection
-            .execute(
-                "DELETE FROM command_history WHERE (?1 IS NULL OR target = ?1)
-                   AND (?2 IS NULL OR session_id = ?2)
-                   AND (?3 IS NULL OR pane_id = ?3) AND (?4 IS NULL OR remote_host_id = ?4)",
-                params![
-                    request.target.map(target_as_str),
-                    request.session_id.as_ref().map(SessionId::as_str),
-                    request.pane_id.as_ref().map(PaneId::as_str),
-                    request.remote_host_id.as_ref().map(HostId::as_str),
-                ],
-            )
+        let mut statement = connection
+            .prepare_cached(&sql)
+            .map_err(|source| map_sqlite_error("准备命令历史清理失败", source))?;
+        let affected = statement
+            .execute(params_from_iter(values))
             .map_err(|source| map_sqlite_error("清理命令历史失败", source))?;
         u64::try_from(affected).map_err(|_| AppError::infrastructure("命令历史删除计数溢出"))
     }
@@ -322,22 +316,151 @@ impl SqliteCommandHistoryRepository {
     }
 }
 
+/// 根据非空过滤项构造查询语句与绑定值，所有用户值均走参数绑定，杜绝拼接 SQL 注入。
+fn build_list_query(
+    request: &CommandHistoryListRequest,
+    query: Option<String>,
+    prefix: Option<String>,
+    limit: i64,
+) -> (String, Vec<SqlValue>) {
+    let mut clauses = Vec::new();
+    let mut values = Vec::new();
+    if let Some(source) = request.source {
+        values.push(SqlValue::Text(source_as_str(source).to_owned()));
+        clauses.push(format!("source = ?{}", values.len()));
+    }
+    if let Some(target) = request.target {
+        values.push(SqlValue::Text(target_as_str(target).to_owned()));
+        clauses.push(format!("target = ?{}", values.len()));
+    }
+    if let Some(pane_id) = request.pane_id.as_ref() {
+        values.push(SqlValue::Text(pane_id.as_str().to_owned()));
+        clauses.push(format!("pane_id = ?{}", values.len()));
+    }
+    if let Some(remote_host_id) = request.remote_host_id.as_ref() {
+        values.push(SqlValue::Text(remote_host_id.as_str().to_owned()));
+        clauses.push(format!("remote_host_id = ?{}", values.len()));
+    }
+    if let Some(session_id) = request.session_id.as_ref() {
+        values.push(SqlValue::Text(session_id.as_str().to_owned()));
+        clauses.push(format!("session_id = ?{}", values.len()));
+    }
+    if let Some(pattern) = query {
+        values.push(SqlValue::Text(pattern));
+        let idx = values.len();
+        clauses.push(format!(
+            "(lower(command) LIKE ?{idx} ESCAPE '\\' \
+             OR lower(coalesce(cwd, '')) LIKE ?{idx} ESCAPE '\\' \
+             OR lower(coalesce(shell, '')) LIKE ?{idx} ESCAPE '\\' \
+             OR lower(coalesce(remote_host_id, '')) LIKE ?{idx} ESCAPE '\\' \
+             OR lower(coalesce(pane_id, '')) LIKE ?{idx} ESCAPE '\\')"
+        ));
+    }
+    if let Some(prefix) = prefix.filter(|value| !value.is_empty()) {
+        let upper = next_utf8_prefix(&prefix);
+        values.push(SqlValue::Text(prefix));
+        clauses.push(format!("command >= ?{}", values.len()));
+        if let Some(upper_bound) = upper {
+            values.push(SqlValue::Text(upper_bound));
+            clauses.push(format!("command < ?{}", values.len()));
+        }
+    }
+    let mut sql = String::from(
+        "SELECT id, command, source, target, session_id, pane_id, tab_id, profile_id, remote_host_id, cwd, shell, created_at \
+         FROM command_history",
+    );
+    if !clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
+    }
+    values.push(SqlValue::Integer(limit));
+    sql.push_str(&format!(
+        " ORDER BY created_at_unix_ms DESC, rowid DESC LIMIT ?{}",
+        values.len()
+    ));
+    (sql, values)
+}
+
+/// 根据非空范围条件构造 DELETE 语句；全部为空时直接清空表以保持原有语义。
+fn build_clear_query(request: &CommandHistoryClearRequest) -> (String, Vec<SqlValue>) {
+    let mut clauses = Vec::new();
+    let mut values = Vec::new();
+    if let Some(target) = request.target {
+        values.push(SqlValue::Text(target_as_str(target).to_owned()));
+        clauses.push(format!("target = ?{}", values.len()));
+    }
+    if let Some(session_id) = request.session_id.as_ref() {
+        values.push(SqlValue::Text(session_id.as_str().to_owned()));
+        clauses.push(format!("session_id = ?{}", values.len()));
+    }
+    if let Some(pane_id) = request.pane_id.as_ref() {
+        values.push(SqlValue::Text(pane_id.as_str().to_owned()));
+        clauses.push(format!("pane_id = ?{}", values.len()));
+    }
+    if let Some(remote_host_id) = request.remote_host_id.as_ref() {
+        values.push(SqlValue::Text(remote_host_id.as_str().to_owned()));
+        clauses.push(format!("remote_host_id = ?{}", values.len()));
+    }
+    let mut sql = String::from("DELETE FROM command_history");
+    if !clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
+    }
+    (sql, values)
+}
+
+/// 按时间与 rowid 倒序保留最新 `max_rows` 条命令历史，依靠升序覆盖索引反向扫描完成裁剪。
+fn prune_excess_history_rows(
+    connection: &Connection,
+    max_rows: i64,
+) -> Result<usize, rusqlite::Error> {
+    let mut statement = connection.prepare_cached(
+        "DELETE FROM command_history \
+         WHERE rowid IN ( \
+             SELECT rowid FROM command_history \
+             ORDER BY created_at_unix_ms DESC, rowid DESC \
+             LIMIT -1 OFFSET ?1 \
+         )",
+    )?;
+    statement.execute([max_rows])
+}
+
+/// 计算 UTF-8 字典序下 `prefix` 的最小严格上界，以纯文本范围比较替代 BLOB 截取。
+/// SQLite TEXT 默认使用 BINARY（无符号 UTF-8 字节序），与 Unicode 标量值顺序严格等价。
+fn next_utf8_prefix(prefix: &str) -> Option<String> {
+    let mut chars: Vec<char> = prefix.chars().collect();
+    while let Some(last) = chars.pop() {
+        if let Some(next) = next_unicode_scalar(last) {
+            chars.push(next);
+            return Some(chars.into_iter().collect());
+        }
+    }
+    None
+}
+
+/// 返回紧随给定 Unicode 标量值的下一个有效标量值，跳过 UTF-16 代理项空洞。
+fn next_unicode_scalar(value: char) -> Option<char> {
+    let code = value as u32;
+    if code == char::MAX as u32 {
+        return None;
+    }
+    let next = if code == 0xD7FF { 0xE000 } else { code + 1 };
+    char::from_u32(next)
+}
+
 /// 根据历史 id 查询已提交或当前事务中的完整领域 entry。
 fn query_history_by_id(
     connection: &Connection,
     entry_id: &str,
 ) -> Result<Option<CommandHistoryEntry>, rusqlite::Error> {
-    connection
-        .query_row(
-            "SELECT id, command, source, target, session_id, pane_id, tab_id, profile_id, remote_host_id, cwd, shell, created_at
-             FROM command_history WHERE id = ?1",
-            [entry_id],
-            history_from_row,
-        )
-        .optional()
+    let mut statement = connection.prepare_cached(
+        "SELECT id, command, source, target, session_id, pane_id, tab_id, profile_id, remote_host_id, cwd, shell, created_at \
+         FROM command_history WHERE id = ?1",
+    )?;
+    statement.query_row([entry_id], history_from_row).optional()
 }
 
-/// 将 SQLite row 中的旧稳定字符串转换为领域新类型。
+/// 将 SQLite row 中的稳定枚举字符串转换为领域新类型。
 fn history_from_row(row: &Row<'_>) -> Result<CommandHistoryEntry, rusqlite::Error> {
     let source_text: String = row.get(2)?;
     let target_text: String = row.get(3)?;
@@ -387,7 +510,7 @@ fn invalid_column_value(index: usize) -> rusqlite::Error {
     )
 }
 
-/// 将用户输入来源映射为 v1 数据库中保存的稳定枚举文本。
+/// 将命令来源映射为数据库保存的稳定枚举文本。
 const fn source_as_str(source: CommandHistorySource) -> &'static str {
     match source {
         CommandHistorySource::User => "user",
@@ -398,7 +521,7 @@ const fn source_as_str(source: CommandHistorySource) -> &'static str {
     }
 }
 
-/// 解析旧 SQLite 中的 source 值，未知值不能强行归入 user。
+/// 解析 SQLite 中的 source 值，未知值不能强行归入 user。
 fn parse_source(source: &str) -> Option<CommandHistorySource> {
     match source {
         "user" => Some(CommandHistorySource::User),
@@ -410,25 +533,14 @@ fn parse_source(source: &str) -> Option<CommandHistorySource> {
     }
 }
 
-/// 将领域 Container target 映射为旧版 `dockerContainer` 数据库字符串。
-const fn target_as_str(target: CommandHistoryTarget) -> &'static str {
-    match target {
-        CommandHistoryTarget::Local => "local",
-        CommandHistoryTarget::Ssh => "ssh",
-        CommandHistoryTarget::Telnet => "telnet",
-        CommandHistoryTarget::Serial => "serial",
-        CommandHistoryTarget::Container => "dockerContainer",
-    }
-}
-
-/// 解析旧 SQLite target 值，保留 dockerContainer 的现有 schema 拼写。
+/// 解析 SQLite target 值，仅接受规范名称 `container`。
 fn parse_target(target: &str) -> Option<CommandHistoryTarget> {
     match target {
         "local" => Some(CommandHistoryTarget::Local),
         "ssh" => Some(CommandHistoryTarget::Ssh),
         "telnet" => Some(CommandHistoryTarget::Telnet),
         "serial" => Some(CommandHistoryTarget::Serial),
-        "dockerContainer" => Some(CommandHistoryTarget::Container),
+        "container" => Some(CommandHistoryTarget::Container),
         _ => None,
     }
 }

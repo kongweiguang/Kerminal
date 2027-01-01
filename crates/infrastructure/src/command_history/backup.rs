@@ -15,33 +15,12 @@ use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 use super::error::CommandHistoryInitError;
 
-/// 普通手动备份保留原有复制语义；迁移的写前检查由独立入口显式选择。
+/// 通过临时 staging 文件执行在线备份并原子发布，目标已存在时拒绝覆盖。
 ///
 /// @author kongweiguang
 pub(super) fn create_backup(
     source: &Connection,
     destination: &Path,
-) -> Result<(), CommandHistoryInitError> {
-    create_backup_inner(source, destination, false)
-}
-
-/// SQLite 只读源不会加载 CHECK 表达式，必须在可写 staging 上检查后再发布迁移副本。
-///
-/// @author kongweiguang
-pub(super) fn create_migration_backup(
-    source: &Connection,
-    destination: &Path,
-) -> Result<(), CommandHistoryInitError> {
-    create_backup_inner(source, destination, true)
-}
-
-/// 复用同一 staging、原子新建和清理边界；迁移校验失败不能留下已发布的目标。
-///
-/// @author kongweiguang
-fn create_backup_inner(
-    source: &Connection,
-    destination: &Path,
-    validate_migration: bool,
 ) -> Result<(), CommandHistoryInitError> {
     let parent = destination
         .parent()
@@ -50,7 +29,7 @@ fn create_backup_inner(
     let _ = destination
         .file_name()
         .ok_or(CommandHistoryInitError::InvalidBackupPath)?;
-    std::fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent)?;
     match fs::symlink_metadata(destination) {
         Ok(_) => {
             return Err(CommandHistoryInitError::Io(std::io::Error::new(
@@ -69,9 +48,6 @@ fn create_backup_inner(
             backup.run_to_completion(128, Duration::from_millis(20), None)?;
         }
         target.pragma_update(None, "journal_mode", "DELETE")?;
-        if validate_migration {
-            check_integrity(&target)?;
-        }
         drop(target);
         match commit_staged_file(&staged, destination, CommitMode::CreateNew) {
             Ok(()) => Ok(()),
@@ -86,18 +62,6 @@ fn create_backup_inner(
         (Ok(()), Err(error)) => Err(error),
         (Ok(()), Ok(())) => Ok(()),
     }
-}
-
-/// 只读源可检查页结构，但 CHECK 约束须在可写副本检查；错误摘要不回显 SQLite 检查正文。
-///
-/// @author kongweiguang
-pub(super) fn check_integrity(connection: &Connection) -> Result<(), CommandHistoryInitError> {
-    let result: String =
-        connection.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
-    if result != "ok" {
-        return Err(CommandHistoryInitError::IntegrityCheckFailed);
-    }
-    Ok(())
 }
 
 /// 将 staging 文件置于目标目录，保证 rename 与最终备份位于同一卷。

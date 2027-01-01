@@ -1,12 +1,11 @@
-//! 片段收藏与使用回执适配到既有 command.sqlite v3 表。
+//! 片段收藏与使用回执适配到精简 command.sqlite v4 表。
+//!
+//! 批量读取合并为单条按 origin 分组的 `IN` 查询以消除 N+1；
+//! 使用回执表按行数上限自动裁剪，保留 `snippet_preferences` 中的累计统计与收藏。
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::HashSet,
-    io,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashSet, io};
 
 use async_trait::async_trait;
 use kerminal_application::{
@@ -21,11 +20,16 @@ use kerminal_domain::commands::{
     SnippetCatalogOrigin, SnippetPreference, SnippetPreferenceKey, SnippetUsageAction,
     SnippetUsageClearResult, SnippetUsageReceipt, SnippetUsageRecordRequest,
 };
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
+use rusqlite::{
+    Connection, OptionalExtension, Row, TransactionBehavior, params, params_from_iter,
+    types::{Type, Value as SqlValue},
+};
 
-use super::SqliteCommandHistoryRepository;
+use super::{SqliteCommandHistoryRepository, should_check_row_cap, unix_timestamp_millis};
 
 const MAX_PREFERENCE_KEYS: usize = 500;
+/// 幂等使用回执单库最多保留的最新条数，超限仅裁剪回执而不影响偏好表统计。
+const MAX_SNIPPET_USAGE_RECEIPTS: i64 = 50_000;
 
 #[async_trait]
 impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
@@ -74,7 +78,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 偏好状态沿用 command.sqlite 的启动诊断，不把未来 schema 或损坏库降级为空列表。
+    /// 偏好状态沿用 command.sqlite 的启动诊断，不把不匹配 schema 或损坏库降级为空列表。
     fn availability(&self) -> SnippetPreferenceAvailability {
         let availability = CommandHistoryRepository::availability(self);
         match availability {
@@ -89,7 +93,9 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 只按已过滤目录页的稳定 key 读取最多 500 行，缺失行仍表示默认偏好。
+    /// 将最多 500 个去重后的 key 合并为单条按 origin 分组的参数化 `IN` 查询，消除 N+1 往返。
+    ///
+    /// @author kongweiguang
     fn list_snippet_preferences_sync(
         &self,
         keys: Vec<SnippetPreferenceKey>,
@@ -97,16 +103,25 @@ impl SqliteCommandHistoryRepository {
         if keys.len() > MAX_PREFERENCE_KEYS {
             return Err(AppError::invalid("单次片段偏好查询数量超限"));
         }
-        for key in &keys {
-            validate_key(key)?;
+        let mut user_ids = Vec::new();
+        let mut builtin_ids = Vec::new();
+        let mut seen = HashSet::with_capacity(keys.len());
+        for key in keys {
+            validate_key(&key)?;
+            if !seen.insert((key.origin, key.snippet_id.clone())) {
+                continue;
+            }
+            match key.origin {
+                SnippetCatalogOrigin::User => user_ids.push(key.snippet_id),
+                SnippetCatalogOrigin::Builtin => builtin_ids.push(key.snippet_id),
+            }
         }
-        if keys.is_empty() {
-            self.require_inner()?;
+        let inner = self.require_inner()?;
+        if user_ids.is_empty() && builtin_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut seen = HashSet::with_capacity(keys.len());
 
-        let inner = self.require_inner()?;
+        let (sql, values) = build_batch_preferences_query(&user_ids, &builtin_ids);
         let _storage_guard = inner
             .storage
             .lock()
@@ -115,30 +130,15 @@ impl SqliteCommandHistoryRepository {
             .connection
             .lock()
             .map_err(|_| AppError::infrastructure("命令数据库连接状态异常"))?;
+        // IN 占位符数量随调用方变化，不使用 prepare_cached 以免冲刷固定热语句缓存。
         let mut statement = connection
-            .prepare(
-                "SELECT origin, snippet_id, favorite, use_count, last_action, last_used_at_unix_ms
-                 FROM snippet_preferences WHERE origin = ?1 AND snippet_id = ?2",
-            )
-            .map_err(|source| sqlite_error("准备片段偏好查询失败", source))?;
-        let mut preferences = Vec::with_capacity(keys.len());
-        for key in keys {
-            let identity = (key.origin, key.snippet_id.clone());
-            if !seen.insert(identity) {
-                continue;
-            }
-            let preference = statement
-                .query_row(
-                    params![origin_as_str(key.origin), key.snippet_id],
-                    preference_from_row,
-                )
-                .optional()
-                .map_err(|source| sqlite_error("读取片段偏好失败", source))?;
-            if let Some(preference) = preference {
-                preferences.push(preference);
-            }
-        }
-        Ok(preferences)
+            .prepare(&sql)
+            .map_err(|source| sqlite_error("准备片段偏好批量查询失败", source))?;
+        let rows = statement
+            .query_map(params_from_iter(values), preference_from_row)
+            .map_err(|source| sqlite_error("执行片段偏好批量查询失败", source))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|source| sqlite_error("读取片段偏好结果失败", source))
     }
 
     /// 收藏写入通过即时事务串行化，并只在提交错误时按目标 favorite 回读确认语义结果。
@@ -160,16 +160,24 @@ impl SqliteCommandHistoryRepository {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|source| sqlite_error("开始片段收藏事务失败", source))?;
-        transaction
-            .execute(
-                "INSERT INTO snippet_preferences (origin, snippet_id, favorite)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(origin, snippet_id) DO UPDATE SET
-                    favorite = excluded.favorite,
-                    updated_at = datetime('now')",
-                params![origin_as_str(key.origin), key.snippet_id, favorite as i64],
-            )
-            .map_err(|source| sqlite_error("保存片段收藏失败", source))?;
+        {
+            let mut statement = transaction
+                .prepare_cached(
+                    "INSERT INTO snippet_preferences (origin, snippet_id, favorite) \
+                     VALUES (?1, ?2, ?3) \
+                     ON CONFLICT(origin, snippet_id) DO UPDATE SET \
+                        favorite = excluded.favorite, \
+                        updated_at = datetime('now')",
+                )
+                .map_err(|source| sqlite_error("准备片段收藏写入失败", source))?;
+            statement
+                .execute(params![
+                    origin_as_str(key.origin),
+                    key.snippet_id,
+                    favorite as i64
+                ])
+                .map_err(|source| sqlite_error("保存片段收藏失败", source))?;
+        }
         let preference = query_preference(&transaction, &key)
             .map_err(|source| sqlite_error("读取片段收藏结果失败", source))?
             .ok_or_else(|| AppError::infrastructure("片段收藏写入后未找到偏好行"))?;
@@ -188,6 +196,8 @@ impl SqliteCommandHistoryRepository {
     }
 
     /// 回执与计数使用一笔即时事务；重复 ID 仅在来源、片段和动作完全一致时幂等返回。
+    ///
+    /// @author kongweiguang
     fn record_snippet_usage_sync(
         &self,
         request: SnippetUsageRecordRequest,
@@ -208,21 +218,25 @@ impl SqliteCommandHistoryRepository {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|source| sqlite_error("开始片段使用事务失败", source))?;
 
-        let inserted = transaction
-            .execute(
-                "INSERT INTO snippet_usage_receipts (
-                    receipt_id, origin, snippet_id, action, created_at_unix_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(receipt_id) DO NOTHING",
-                params![
+        let inserted = {
+            let mut statement = transaction
+                .prepare_cached(
+                    "INSERT INTO snippet_usage_receipts ( \
+                        receipt_id, origin, snippet_id, action, created_at_unix_ms \
+                     ) VALUES (?1, ?2, ?3, ?4, ?5) \
+                     ON CONFLICT(receipt_id) DO NOTHING",
+                )
+                .map_err(|source| sqlite_error("准备片段使用回执写入失败", source))?;
+            statement
+                .execute(params![
                     request.receipt_id,
                     origin_as_str(request.key.origin),
                     request.key.snippet_id,
                     action_as_str(request.action),
                     now,
-                ],
-            )
-            .map_err(|source| sqlite_error("写入片段使用回执失败", source))?;
+                ])
+                .map_err(|source| sqlite_error("写入片段使用回执失败", source))?
+        };
 
         if inserted == 0 {
             let existing = query_receipt(&transaction, &request.receipt_id)
@@ -236,24 +250,33 @@ impl SqliteCommandHistoryRepository {
             ));
         }
 
-        transaction
-            .execute(
-                "INSERT INTO snippet_preferences (
-                    origin, snippet_id, use_count, last_action, last_used_at_unix_ms
-                 ) VALUES (?1, ?2, 1, ?3, ?4)
-                 ON CONFLICT(origin, snippet_id) DO UPDATE SET
-                    use_count = snippet_preferences.use_count + 1,
-                    last_action = excluded.last_action,
-                    last_used_at_unix_ms = excluded.last_used_at_unix_ms,
-                    updated_at = datetime('now')",
-                params![
+        {
+            let mut statement = transaction
+                .prepare_cached(
+                    "INSERT INTO snippet_preferences ( \
+                        origin, snippet_id, use_count, last_action, last_used_at_unix_ms \
+                     ) VALUES (?1, ?2, 1, ?3, ?4) \
+                     ON CONFLICT(origin, snippet_id) DO UPDATE SET \
+                        use_count = snippet_preferences.use_count + 1, \
+                        last_action = excluded.last_action, \
+                        last_used_at_unix_ms = excluded.last_used_at_unix_ms, \
+                        updated_at = datetime('now')",
+                )
+                .map_err(|source| sqlite_error("准备片段使用统计更新失败", source))?;
+            statement
+                .execute(params![
                     origin_as_str(request.key.origin),
                     request.key.snippet_id,
                     action_as_str(request.action),
                     now,
-                ],
-            )
-            .map_err(|source| sqlite_error("更新片段使用统计失败", source))?;
+                ])
+                .map_err(|source| sqlite_error("更新片段使用统计失败", source))?;
+        }
+
+        if should_check_row_cap(&inner.receipt_inserts_since_prune) {
+            prune_excess_receipt_rows(&transaction, MAX_SNIPPET_USAGE_RECEIPTS)
+                .map_err(|source| sqlite_error("裁剪超限片段回执失败", source))?;
+        }
 
         let receipt = SnippetUsageReceipt {
             receipt_id: request.receipt_id.clone(),
@@ -295,17 +318,26 @@ impl SqliteCommandHistoryRepository {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|source| sqlite_error("开始片段统计清理事务失败", source))?;
-        let receipts_removed = transaction
-            .execute("DELETE FROM snippet_usage_receipts", [])
-            .map_err(|source| sqlite_error("清理片段使用回执失败", source))?;
-        let preferences_reset = transaction
-            .execute(
-                "UPDATE snippet_preferences SET use_count = 0, last_action = NULL,
-                    last_used_at_unix_ms = NULL, updated_at = datetime('now')
-                 WHERE use_count <> 0 OR last_action IS NOT NULL OR last_used_at_unix_ms IS NOT NULL",
-                [],
-            )
-            .map_err(|source| sqlite_error("重置片段使用统计失败", source))?;
+        let receipts_removed = {
+            let mut statement = transaction
+                .prepare_cached("DELETE FROM snippet_usage_receipts")
+                .map_err(|source| sqlite_error("准备片段使用回执清理失败", source))?;
+            statement
+                .execute([])
+                .map_err(|source| sqlite_error("清理片段使用回执失败", source))?
+        };
+        let preferences_reset = {
+            let mut statement = transaction
+                .prepare_cached(
+                    "UPDATE snippet_preferences SET use_count = 0, last_action = NULL, \
+                        last_used_at_unix_ms = NULL, updated_at = datetime('now') \
+                     WHERE use_count <> 0 OR last_action IS NOT NULL OR last_used_at_unix_ms IS NOT NULL",
+                )
+                .map_err(|source| sqlite_error("准备片段使用统计重置失败", source))?;
+            statement
+                .execute([])
+                .map_err(|source| sqlite_error("重置片段使用统计失败", source))?
+        };
         let result = SnippetUsageClearResult {
             receipts_removed: u64::try_from(receipts_removed)
                 .map_err(|_| AppError::infrastructure("片段回执删除计数超出范围"))?,
@@ -327,14 +359,58 @@ impl SqliteCommandHistoryRepository {
     }
 }
 
+/// 构造按 `origin` 分组的批量主键查询，让 SQLite 对两个分支均走主键索引查找。
+fn build_batch_preferences_query(
+    user_ids: &[String],
+    builtin_ids: &[String],
+) -> (String, Vec<SqlValue>) {
+    let mut values = Vec::with_capacity(user_ids.len() + builtin_ids.len());
+    let mut branches = Vec::with_capacity(2);
+    for (origin, ids) in [("user", user_ids), ("builtin", builtin_ids)] {
+        if ids.is_empty() {
+            continue;
+        }
+        let placeholders = ids
+            .iter()
+            .map(|id| {
+                values.push(SqlValue::Text(id.clone()));
+                format!("?{}", values.len())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        branches.push(format!(
+            "(origin = '{origin}' AND snippet_id IN ({placeholders}))"
+        ));
+    }
+    let sql = format!(
+        "SELECT origin, snippet_id, favorite, use_count, last_action, last_used_at_unix_ms \
+         FROM snippet_preferences WHERE {}",
+        branches.join(" OR ")
+    );
+    (sql, values)
+}
+
+/// 仅保留最新 `max_rows` 条使用回执，依靠升序覆盖索引反向扫描避免临时排序。
+fn prune_excess_receipt_rows(
+    connection: &Connection,
+    max_rows: i64,
+) -> Result<usize, rusqlite::Error> {
+    let mut statement = connection.prepare_cached(
+        "DELETE FROM snippet_usage_receipts \
+         WHERE rowid IN ( \
+             SELECT rowid FROM snippet_usage_receipts \
+             ORDER BY created_at_unix_ms DESC, rowid DESC \
+             LIMIT -1 OFFSET ?1 \
+         )",
+    )?;
+    statement.execute([max_rows])
+}
+
 /// 将历史库的不可用类别映射到偏好端口，保持本地终端可用且不隐藏故障原因。
 fn map_unavailable_reason(
     reason: CommandHistoryUnavailableReason,
 ) -> SnippetPreferenceUnavailableReason {
     match reason {
-        CommandHistoryUnavailableReason::MigrationRequired(version) => {
-            SnippetPreferenceUnavailableReason::MigrationRequired(version)
-        }
         CommandHistoryUnavailableReason::UnsupportedSchemaVersion(version) => {
             SnippetPreferenceUnavailableReason::UnsupportedSchemaVersion(version)
         }
@@ -410,25 +486,24 @@ fn query_receipt(
     connection: &Connection,
     receipt_id: &str,
 ) -> Result<Option<SnippetUsageReceipt>, rusqlite::Error> {
-    connection
-        .query_row(
-            "SELECT receipt_id, origin, snippet_id, action, created_at_unix_ms
-             FROM snippet_usage_receipts WHERE receipt_id = ?1",
-            [receipt_id],
-            |row| {
-                let origin_text: String = row.get(1)?;
-                let action_text: String = row.get(3)?;
-                Ok(SnippetUsageReceipt {
-                    receipt_id: row.get(0)?,
-                    key: SnippetPreferenceKey {
-                        origin: parse_origin(&origin_text).ok_or_else(|| invalid_text_column(1))?,
-                        snippet_id: row.get(2)?,
-                    },
-                    action: parse_action(&action_text).ok_or_else(|| invalid_text_column(3))?,
-                    occurred_at_unix_ms: row.get(4)?,
-                })
-            },
-        )
+    let mut statement = connection.prepare_cached(
+        "SELECT receipt_id, origin, snippet_id, action, created_at_unix_ms \
+         FROM snippet_usage_receipts WHERE receipt_id = ?1",
+    )?;
+    statement
+        .query_row([receipt_id], |row| {
+            let origin_text: String = row.get(1)?;
+            let action_text: String = row.get(3)?;
+            Ok(SnippetUsageReceipt {
+                receipt_id: row.get(0)?,
+                key: SnippetPreferenceKey {
+                    origin: parse_origin(&origin_text).ok_or_else(|| invalid_text_column(1))?,
+                    snippet_id: row.get(2)?,
+                },
+                action: parse_action(&action_text).ok_or_else(|| invalid_text_column(3))?,
+                occurred_at_unix_ms: row.get(4)?,
+            })
+        })
         .optional()
 }
 
@@ -437,10 +512,12 @@ fn query_preference(
     connection: &Connection,
     key: &SnippetPreferenceKey,
 ) -> Result<Option<SnippetPreference>, rusqlite::Error> {
-    connection
+    let mut statement = connection.prepare_cached(
+        "SELECT origin, snippet_id, favorite, use_count, last_action, last_used_at_unix_ms \
+         FROM snippet_preferences WHERE origin = ?1 AND snippet_id = ?2",
+    )?;
+    statement
         .query_row(
-            "SELECT origin, snippet_id, favorite, use_count, last_action, last_used_at_unix_ms
-             FROM snippet_preferences WHERE origin = ?1 AND snippet_id = ?2",
             params![origin_as_str(key.origin), key.snippet_id],
             preference_from_row,
         )
@@ -457,9 +534,9 @@ fn usage_state_is_clear(connection: &Connection) -> Result<bool, rusqlite::Error
         return Ok(false);
     }
     connection.query_row(
-        "SELECT NOT EXISTS (
-            SELECT 1 FROM snippet_preferences
-            WHERE use_count <> 0 OR last_action IS NOT NULL OR last_used_at_unix_ms IS NOT NULL
+        "SELECT NOT EXISTS ( \
+            SELECT 1 FROM snippet_preferences \
+            WHERE use_count <> 0 OR last_action IS NOT NULL OR last_used_at_unix_ms IS NOT NULL \
          )",
         [],
         |row| row.get(0),
@@ -474,7 +551,7 @@ const fn origin_as_str(origin: SnippetCatalogOrigin) -> &'static str {
     }
 }
 
-/// 将 v3 存储值解析为已知来源，未知值不能归并到用户片段。
+/// 将存储值解析为已知来源，未知值不能归并到用户片段。
 fn parse_origin(value: &str) -> Option<SnippetCatalogOrigin> {
     match value {
         "user" => Some(SnippetCatalogOrigin::User),
@@ -483,7 +560,7 @@ fn parse_origin(value: &str) -> Option<SnippetCatalogOrigin> {
     }
 }
 
-/// v3 固定使用 `copyRendered`，不把领域 enum 的 serde 表示写入数据库。
+/// 固定使用 `copyRendered`，不把领域 enum 的 serde 表示写入数据库。
 const fn action_as_str(action: SnippetUsageAction) -> &'static str {
     match action {
         SnippetUsageAction::Insert => "insert",
@@ -492,7 +569,7 @@ const fn action_as_str(action: SnippetUsageAction) -> &'static str {
     }
 }
 
-/// 读取旧数据库动作列，拒绝未知值以保持可见恢复而非错误投影。
+/// 读取数据库动作列，拒绝未知值以保持可见恢复而非错误投影。
 fn parse_action(value: &str) -> Option<SnippetUsageAction> {
     match value {
         "insert" => Some(SnippetUsageAction::Insert),
@@ -500,17 +577,6 @@ fn parse_action(value: &str) -> Option<SnippetUsageAction> {
         "copyRendered" => Some(SnippetUsageAction::CopyRendered),
         _ => None,
     }
-}
-
-/// 使用系统 UTC Unix 毫秒生成单调语义时间字段，时钟回拨或溢出均显式失败。
-fn unix_timestamp_millis() -> AppResult<i64> {
-    let duration = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|source| {
-            AppError::infrastructure_with_source("系统时间早于 Unix epoch", source)
-        })?;
-    i64::try_from(duration.as_millis())
-        .map_err(|_| AppError::infrastructure("系统时间超出片段偏好范围"))
 }
 
 /// 为未知数据库文本值构造不回显行内容的转换错误。

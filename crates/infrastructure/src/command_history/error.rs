@@ -9,12 +9,9 @@ use std::{error::Error, fmt, io};
 pub enum CommandHistoryInitError {
     Io(io::Error),
     Sqlite(rusqlite::Error),
-    BackupFailed(Box<CommandHistoryInitError>),
-    MigrationRequired(u32),
     UnsupportedSchemaVersion(u32),
     InvalidSchemaVersion,
     InvalidSchemaStructure,
-    IntegrityCheckFailed,
     InvalidBackupPath,
     StorageLockUnavailable,
 }
@@ -27,11 +24,6 @@ impl fmt::Display for CommandHistoryInitError {
         match self {
             Self::Io(_) => formatter.write_str("command history storage I/O failed"),
             Self::Sqlite(_) => formatter.write_str("command history database failed"),
-            Self::BackupFailed(_) => formatter.write_str("command history migration backup failed"),
-            Self::MigrationRequired(version) => write!(
-                formatter,
-                "command history schema version {version} requires explicit migration"
-            ),
             Self::UnsupportedSchemaVersion(version) => {
                 write!(
                     formatter,
@@ -43,9 +35,6 @@ impl fmt::Display for CommandHistoryInitError {
             }
             Self::InvalidSchemaStructure => {
                 formatter.write_str("command history schema structure is invalid")
-            }
-            Self::IntegrityCheckFailed => {
-                formatter.write_str("command history database integrity check failed")
             }
             Self::InvalidBackupPath => {
                 formatter.write_str("command history backup path is invalid")
@@ -63,7 +52,6 @@ impl Error for CommandHistoryInitError {
         match self {
             Self::Io(error) => Some(error),
             Self::Sqlite(error) => Some(error),
-            Self::BackupFailed(error) => Some(error.as_ref()),
             _ => None,
         }
     }
