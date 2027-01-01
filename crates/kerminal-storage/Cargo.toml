@@ -10,28 +10,60 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+arc-swap.workspace = true
+argon2.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+kerminal-application.workspace = true
+kerminal-domain.workspace = true
+kerminal-plugin-protocol.workspace = true
+keyring.workspace = true
+notify.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
 portable-pty.workspace = true
 process-wrap.workspace = true
+regex.workspace = true
+reqwest.workspace = true
 rustls.workspace = true
+semver.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sysinfo.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+rustls-pemfile.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+reqwest = { workspace = true, features = ["system-proxy"] }
 windows.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_Threading",

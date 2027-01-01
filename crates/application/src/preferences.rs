@@ -49,7 +49,7 @@ pub use settings::{
 };
 
 /// Configure the rules for sharing between the root configuration, MCP configuration guidelines, and local documents. This helps prevent conflicts when multiple entries maintain conflicting copies of the same configuration.
-pub const CONFIG_GUIDE: &str = include_str!("../resources/config-guide.md");
+pub const CONFIG_GUIDE: &str = include_str!("../../kerminal-storage/resources/config-guide.md");
 
 /// Revision number of the configuration guidelines; this file is used to distinguish managed versions from user-defined documents, along with a summary of the content.
 pub const CONFIG_GUIDE_REVISION: u32 = 23;

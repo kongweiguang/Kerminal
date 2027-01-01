@@ -139,7 +139,7 @@ impl super::VaultStore {
     /// The caller already holds a shared lock of the same type. Reusing Vault log recovery and atomic commits helps avoid nested locks.
     ///
     /// @author kongweiguang
-    pub(crate) fn remove_with_storage_lock(
+    pub fn remove_with_storage_lock(
         &self,
         _guard: &StorageLock<'_>,
         reference: &CredentialRef,

@@ -12,7 +12,7 @@ use kerminal_application::{
         DataMigrationReadiness, DataMigrationReport, DataMigrationService, StartupDisposition,
     },
 };
-use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
+use kerminal_storage::data_migration::FileDataMigrationRepository;
 
 use crate::config_root::ConfigRoot;
 

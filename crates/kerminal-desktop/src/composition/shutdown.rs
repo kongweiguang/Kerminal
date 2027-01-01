@@ -5,8 +5,8 @@
 use std::{error::Error, fmt, future::Future};
 
 use kerminal_application::{AppError, AppResult};
-use kerminal_infrastructure::configuration_changes::ConfigurationChangeWatcher;
 use kerminal_rdp::SystemRdpPlatformLauncher;
+use kerminal_storage::configuration_changes::ConfigurationChangeWatcher;
 use tokio::{
     task::JoinHandle,
     time::{Instant, timeout_at},

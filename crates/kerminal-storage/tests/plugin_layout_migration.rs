@@ -6,11 +6,11 @@ use std::path::Path;
 
 use kerminal_application::data_migration::PluginLayoutReadiness;
 use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId, PluginStoreState};
-use kerminal_infrastructure::{
-    plugins::{boot::ProtocolBootValidator, layout, store::PluginStore},
+use kerminal_plugin_protocol::Platform;
+use kerminal_storage::{
+    plugin_store::{boot::ProtocolBootValidator, layout, store::PluginStore},
     storage::StorageCoordinator,
 };
-use kerminal_plugin_protocol::Platform;
 
 /// The test plugins that meet the minimum validation requirements have been written into the directory for storage.
 fn write_valid_package(directory: &Path, id: &str, version: &str) {
@@ -100,7 +100,7 @@ pending_failures = []
         std::fs::write(&legacy_path, &raw_bytes).expect("写入 legacy v2 状态");
 
         let inspection =
-            kerminal_infrastructure::data_migration::plugins::inspect(&root).expect("只读预检");
+            kerminal_storage::data_migration::plugins::inspect(&root).expect("只读预检");
         assert_eq!(inspection.readiness(), PluginLayoutReadiness::Current);
         assert!(inspection.blockers.is_empty());
         assert!(
@@ -109,7 +109,7 @@ pending_failures = []
                 .iter()
                 .any(|issue| issue.code == "plugin_legacy_state" && issue.auto_recoverable)
         );
-        kerminal_infrastructure::data_migration::plugins::migrate_locked(&root).expect("自动隔离");
+        kerminal_storage::data_migration::plugins::migrate_locked(&root).expect("自动隔离");
         assert!(!legacy_path.exists(), "{filename} 应已隔离");
         let preserved = std::fs::read_dir(root.join(".kerminal-recovery"))
             .expect("恢复目录")
@@ -154,7 +154,7 @@ fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
         std::fs::write(&target, bytes).expect("写入旧版材料");
 
         let inspection =
-            kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+            kerminal_storage::data_migration::plugins::inspect(root).expect("只读预检");
         assert!(!inspection.requires_builtin_only(), "{relative}");
         assert!(inspection.blockers.is_empty(), "{relative}");
         assert!(
@@ -163,7 +163,7 @@ fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
                 .iter()
                 .all(|issue| issue.auto_recoverable)
         );
-        kerminal_infrastructure::data_migration::plugins::migrate_locked(root).expect("自动隔离");
+        kerminal_storage::data_migration::plugins::migrate_locked(root).expect("自动隔离");
         assert!(!target.exists(), "{relative}");
         let preserved = std::fs::read_dir(root.join(".kerminal-recovery"))
             .expect("恢复目录")
@@ -180,16 +180,14 @@ fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
     std::fs::create_dir_all(target.parent().unwrap()).expect("父目录");
     std::fs::write(&target, b"schema = 4\n").expect("写入未来 schema");
     let before = std::fs::read(&target).expect("未来状态原文");
-    let inspection =
-        kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+    let inspection = kerminal_storage::data_migration::plugins::inspect(root).expect("只读预检");
     assert!(inspection.requires_builtin_only());
     assert!(inspection.issues().iter().any(|issue| {
         issue.code == "plugin_future_schema"
             && issue.impact
                 == kerminal_application::data_migration::RecoveryImpact::FeatureUnavailable
     }));
-    kerminal_infrastructure::data_migration::plugins::migrate_locked(root)
-        .expect("受保护布局不阻断");
+    kerminal_storage::data_migration::plugins::migrate_locked(root).expect("受保护布局不阻断");
     assert_eq!(std::fs::read(&target).expect("原文保留"), before);
     assert!(!root.join(".kerminal-recovery").exists());
 }

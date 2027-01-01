@@ -29,7 +29,7 @@ use super::{
     layout,
     store::{self, PluginRecoveryDisposition},
 };
-use kerminal_storage::storage::{AtomicCommitError, remove_file_with_parent_sync};
+use crate::storage::{AtomicCommitError, remove_file_with_parent_sync};
 
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 const RECOVERY_ROOT: &str = ".kerminal-recovery";

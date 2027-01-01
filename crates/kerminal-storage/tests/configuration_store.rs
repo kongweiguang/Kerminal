@@ -19,7 +19,7 @@ use kerminal_domain::{
     preferences::{ConfigDocumentPath, ConfigurationMode},
     sessions::LocalSessionTarget,
 };
-use kerminal_infrastructure::configuration::ConfigurationStore;
+use kerminal_storage::configuration::ConfigurationStore;
 use sha2::Digest;
 
 const LEGACY_SETTINGS: &str =

@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::connections::management::{
+use crate::auth_validation::{
     AuthenticationFieldError, AuthenticationFieldPresence,
     validate_authentication_fields_for_protocol_name,
 };

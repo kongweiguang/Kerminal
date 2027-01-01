@@ -6,7 +6,7 @@ use kerminal_application::{
     mcp_runtime::{MCP_TOKEN_REFERENCE, McpTokenStore},
     preferences::{PreferencesService, settings::McpBindMode},
 };
-use kerminal_infrastructure::{
+use kerminal_storage::{
     configuration::ConfigurationStore, storage::StorageCoordinator, vault::VaultStore,
 };
 use std::{fs, sync::Arc};

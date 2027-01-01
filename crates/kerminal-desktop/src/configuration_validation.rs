@@ -11,7 +11,7 @@ use std::{
 use kerminal_application::{
     connections::host_types::HostConfigurationCatalog, preferences::ConfigurationValidationScope,
 };
-use kerminal_infrastructure::configuration::ConfigurationStore;
+use kerminal_storage::configuration::ConfigurationStore;
 
 const VALIDATE_CONFIG_ARGUMENT: &str = "--validate-config";
 const INVALID_REPORT_EXIT_CODE: i32 = 1;

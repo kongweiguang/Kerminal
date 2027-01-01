@@ -34,7 +34,7 @@ impl ConfigurationStore {
     /// The independent file lock covers the entire process of asynchronous transactions; it does not hold any shared storage locks, thus avoiding deadlocks with the vault or configuration read/write operations.
     ///
     /// @author kongweiguang
-    pub(crate) fn acquire_local_host_operation(&self) -> AppResult<fs::File> {
+    pub fn acquire_local_host_operation(&self) -> AppResult<fs::File> {
         let _lock = self.inner.storage.lock().map_err(|source| {
             AppError::infrastructure_with_source("无法锁定本地主机操作目录", source)
         })?;
@@ -89,10 +89,7 @@ impl ConfigurationStore {
     /// First, register the unique operation. After the process exits, it is still possible to determine whether the ciphertext remains or has been removed from the current references on the host.
     ///
     /// @author kongweiguang
-    pub(crate) fn begin_local_host_recovery(
-        &self,
-        token: &LocalHostSaveRecoveryToken,
-    ) -> AppResult<()> {
+    pub fn begin_local_host_recovery(&self, token: &LocalHostSaveRecoveryToken) -> AppResult<()> {
         self.ensure_writable()?;
         let _lock = self.inner.storage.lock().map_err(|source| {
             AppError::infrastructure_with_source("无法锁定本地主机恢复记录", source)
@@ -135,9 +132,7 @@ impl ConfigurationStore {
     /// Only bounded, non-linked logs are read, and reference ownership is re-verified. Damaged records cannot trigger any credential deletion operations.
     ///
     /// @author kongweiguang
-    pub(crate) fn pending_local_host_recovery(
-        &self,
-    ) -> AppResult<Option<LocalHostSaveRecoveryToken>> {
+    pub fn pending_local_host_recovery(&self) -> AppResult<Option<LocalHostSaveRecoveryToken>> {
         let _lock = self.inner.storage.lock().map_err(|source| {
             AppError::infrastructure_with_source("无法锁定本地主机恢复记录", source)
         })?;
@@ -147,10 +142,7 @@ impl ConfigurationStore {
     /// Only logs that are completely identical to the completed operations will be deleted. Repeated cleanup of missing records ensures idempotence.
     ///
     /// @author kongweiguang
-    pub(crate) fn finish_local_host_recovery(
-        &self,
-        token: &LocalHostSaveRecoveryToken,
-    ) -> AppResult<()> {
+    pub fn finish_local_host_recovery(&self, token: &LocalHostSaveRecoveryToken) -> AppResult<()> {
         let _lock = self.inner.storage.lock().map_err(|source| {
             AppError::infrastructure_with_source("无法锁定本地主机恢复记录", source)
         })?;

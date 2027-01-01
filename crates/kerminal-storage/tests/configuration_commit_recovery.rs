@@ -10,7 +10,7 @@ use kerminal_application::{
     PublicErrorCode,
     preferences::{AppColorScheme, SettingsRepository, SettingsSnapshot},
 };
-use kerminal_infrastructure::configuration::ConfigurationStore;
+use kerminal_storage::configuration::ConfigurationStore;
 
 /// Using the handle that actually refuses to delete the shared file causes the ReplaceFileW
 /// operation to fail; unknown results mean that existing committed bytes cannot be deleted. Reading

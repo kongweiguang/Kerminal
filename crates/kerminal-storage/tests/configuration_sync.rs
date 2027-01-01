@@ -43,7 +43,7 @@ use kerminal_domain::{
     },
     identity::HostId,
 };
-use kerminal_infrastructure::{
+use kerminal_storage::{
     configuration::{ConfigurationStore, host_configuration_catalog},
     configuration_sync::EntitySyncRepository,
     data_migration::FileDataMigrationRepository,

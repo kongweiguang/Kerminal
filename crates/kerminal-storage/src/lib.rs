@@ -3,8 +3,16 @@
 //!
 //! @author kongweiguang
 
+pub mod auth_validation;
+pub mod configuration;
+pub mod configuration_changes;
+pub mod configuration_sync;
+pub mod data_migration;
+pub mod plugin_store;
 pub mod process_tree;
 pub mod storage;
+pub mod vault;
+pub mod workspace;
 
 /// Idempotently installs the process-wide rustls `ring` crypto provider so that `reqwest` (`rustls-no-provider`) can establish TLS connections from any entry point or test.
 ///

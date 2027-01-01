@@ -20,7 +20,7 @@ use kerminal_domain::{
     identity::SessionId,
     preferences::{ConfigurationMode, ConfigurationRecoveryState},
 };
-use kerminal_infrastructure::configuration::ConfigurationStore;
+use kerminal_storage::configuration::ConfigurationStore;
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast},

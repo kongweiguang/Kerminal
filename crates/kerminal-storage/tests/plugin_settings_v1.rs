@@ -13,8 +13,8 @@ use kerminal_domain::{
     plugins::PluginId,
     preferences::{ConfigDocumentPath, ConfigRevision},
 };
-use kerminal_infrastructure::{configuration::ConfigurationStore, vault::VaultStore};
 use kerminal_plugin_protocol::ConfigurationSchema;
+use kerminal_storage::{configuration::ConfigurationStore, vault::VaultStore};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

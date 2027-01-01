@@ -17,7 +17,7 @@ use std::{
 use kerminal_domain::plugins::{PluginFingerprint, PluginId};
 use sha2::{Digest, Sha256};
 
-use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 pub const PLUGINS_DIRECTORY: &str = "plugins";
 pub const DATA_DIRECTORY: &str = "data";
@@ -419,9 +419,7 @@ fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), Layou
 ///
 /// `layout`, `boot`, and `installer::download` are reused to avoid the need for duplicate `unsafe` blocks in multiple places.
 #[cfg(windows)]
-pub(super) fn is_single_link_handle(
-    file: &impl std::os::windows::io::AsRawHandle,
-) -> io::Result<bool> {
+pub fn is_single_link_handle(file: &impl std::os::windows::io::AsRawHandle) -> io::Result<bool> {
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };

@@ -12,8 +12,8 @@ use kerminal_application::configuration_changes::{
 };
 use kerminal_application::preferences::ConfigurationRepository;
 use kerminal_domain::preferences::{ConfigDocumentPath, ConfigurationMode};
-use kerminal_infrastructure::configuration::ConfigurationStore;
-use kerminal_infrastructure::configuration_changes::ConfigurationChangeWatcher;
+use kerminal_storage::configuration::ConfigurationStore;
+use kerminal_storage::configuration_changes::ConfigurationChangeWatcher;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 

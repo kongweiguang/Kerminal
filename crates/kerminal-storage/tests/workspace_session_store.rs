@@ -11,7 +11,7 @@ use kerminal_application::{
         WorkspaceSessionRepository, WorkspaceSessionRevision,
     },
 };
-use kerminal_infrastructure::{storage::StorageCoordinator, workspace::WorkspaceSessionStore};
+use kerminal_storage::{storage::StorageCoordinator, workspace::WorkspaceSessionStore};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 

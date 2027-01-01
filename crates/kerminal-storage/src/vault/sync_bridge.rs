@@ -1,6 +1,6 @@
 //! It serves as an internal, controlled bridge between the Vault and the end-to-end encryption synchronization engine.
 //!
-//! For internal use only within the `kerminal-infrastructure` crate: Used within the shared
+//! For internal use only within the `kerminal-storage` crate: Used within the shared
 //! `StorageCoordinator` lock mechanism. The DEK is securely exported for envelope encryption
 //! purposes. It can also be used to align or re-encrypt the local Vault when new devices are
 //! connected. Additionally, it allows for read/write operations on the encrypted `VaultEntry`

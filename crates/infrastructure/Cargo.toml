@@ -15,26 +15,19 @@ acceptance = []
 kerminal-plugin-protocol.workspace = true
 anyhow.workspace = true
 arc-swap.workspace = true
-argon2.workspace = true
 async-trait.workspace = true
 base64.workspace = true
-chacha20poly1305.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 fast-socks5.workspace = true
-flate2.workspace = true
 getrandom.workspace = true
-hkdf.workspace = true
-hmac.workspace = true
 kerminal-application.workspace = true
 kerminal-domain.workspace = true
 kerminal-platform.workspace = true
 kerminal-plugin-host.workspace = true
 kerminal-storage.workspace = true
 kerminal-terminal.workspace = true
-keyring.workspace = true
 justelnet_core.workspace = true
-notify.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 portable-pty.workspace = true
@@ -44,7 +37,6 @@ russh.workspace = true
 russh_sftp.workspace = true
 rustls.workspace = true
 regex.workspace = true
-reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 semver.workspace = true
@@ -95,8 +87,6 @@ harness = false
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Update check and download inherit the Windows system proxy, avoiding direct-connection updater timeouts when the browser can reach the network.
-reqwest = { workspace = true, features = ["system-proxy"] }
 windows.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

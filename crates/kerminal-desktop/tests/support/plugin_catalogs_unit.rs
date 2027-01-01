@@ -68,8 +68,8 @@ fn migration_catalogs_never_write_to_the_root() {
                         .all(|provider| provider.source.is_builtin()),
                     "{case} 退回内置目录时不应包含外部插件"
                 );
-                let inspection = kerminal_infrastructure::data_migration::plugins::inspect(&root)
-                    .expect("只读预检");
+                let inspection =
+                    kerminal_storage::data_migration::plugins::inspect(&root).expect("只读预检");
                 assert!(inspection.blockers.is_empty(), "{case}");
                 assert!(!inspection.issues().is_empty(), "{case}");
                 assert_eq!(
@@ -137,7 +137,7 @@ fn broken_state_is_reported_instead_of_bricking_startup() {
         assert_eq!(snapshot(root), before, "{case} 不得写盘");
         assert!(!root.join(".storage.lock").exists(), "{case}");
         let inspection =
-            kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+            kerminal_storage::data_migration::plugins::inspect(root).expect("只读预检");
         assert!(inspection.blockers.is_empty(), "{case}");
         assert!(!inspection.issues().is_empty(), "{case}");
         assert_eq!(

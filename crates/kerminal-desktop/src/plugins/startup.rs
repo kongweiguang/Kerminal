@@ -103,7 +103,7 @@ impl StartupPlugins {
         let store = PluginStore::new(storage)
             .map_err(|source| AppError::infrastructure_with_source("初始化插件存储失败", source))?;
         // Future schemas, forked recovery records, or unsafe directories must degrade to built-in mode before any write transaction.
-        let layout = kerminal_infrastructure::data_migration::plugins::inspect(store.root())
+        let layout = kerminal_storage::data_migration::plugins::inspect(store.root())
             .map_err(|source| AppError::infrastructure_with_source("检查插件布局失败", source))?;
         if layout.requires_builtin_only() {
             return Ok(Self::builtin_only_from_store(store, options));

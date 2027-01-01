@@ -14,7 +14,7 @@ use kerminal_application::data_migration::{
     DataMigrationBlocker, DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository,
     StartupDisposition,
 };
-use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
+use kerminal_storage::data_migration::FileDataMigrationRepository;
 use tempfile::tempdir;
 
 fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) {

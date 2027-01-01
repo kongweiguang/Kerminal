@@ -9,7 +9,7 @@ use std::{
 use kerminal_domain::plugins::{
     PLUGIN_STORE_SCHEMA, PluginBootPhase, PluginId, PluginSource, PluginVersion,
 };
-use kerminal_plugin_host::{
+use kerminal_storage::plugin_store::{
     boot::{BootPackageError, BootPackageValidator},
     layout,
     store::{PluginStore, PluginStoreError},
@@ -402,8 +402,8 @@ fn dev_links_override_disk_and_invalid_entries_are_cleaned() {
 #[test]
 /// The snapshot, translation, schema, and resources within the package are all derived from the memory snapshot. Any changes to the files will not affect the current session.
 fn protocol_boot_freezes_views_translations_and_resources() {
-    use kerminal_plugin_host::boot::ProtocolBootValidator;
     use kerminal_plugin_protocol::{MANIFEST_FILE_NAME, Platform};
+    use kerminal_storage::plugin_store::boot::ProtocolBootValidator;
     use serde_json::json;
 
     let root = tempfile::tempdir().unwrap();

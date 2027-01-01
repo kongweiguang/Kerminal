@@ -2,12 +2,12 @@
 //! @author kongweiguang
 
 use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
-use kerminal_infrastructure::{
+use kerminal_plugin_protocol::Platform;
+use kerminal_storage::{
     data_migration::FileDataMigrationRepository,
-    plugins::{boot::ProtocolBootValidator, layout, store::PluginStore},
+    plugin_store::{boot::ProtocolBootValidator, layout, store::PluginStore},
     storage::StorageCoordinator,
 };
-use kerminal_plugin_protocol::Platform;
 
 /// First, initialize the root of the current format. Then, execute the plugin startup snapshot. Repeating the startup process and performing idempotent prechecks will preserve the original state.
 #[test]
@@ -72,8 +72,8 @@ fn unrecognized_plugin_state_heals_or_degrades_without_overwriting() {
         std::fs::create_dir(root.path().join("plugins")).expect("插件目录");
         let path = root.path().join(relative);
         std::fs::write(&path, bytes).expect("待分类状态");
-        let inspection = kerminal_infrastructure::data_migration::plugins::inspect(root.path())
-            .expect("只读预检");
+        let inspection =
+            kerminal_storage::data_migration::plugins::inspect(root.path()).expect("只读预检");
         assert_eq!(inspection.requires_builtin_only(), expects_builtin_only);
         assert!(inspection.blockers.is_empty());
         assert!(
@@ -81,8 +81,7 @@ fn unrecognized_plugin_state_heals_or_degrades_without_overwriting() {
                 != kerminal_application::data_migration::PluginLayoutReadiness::Blocked
         );
         let before = std::fs::read(&path).expect("原文");
-        kerminal_infrastructure::data_migration::plugins::migrate_locked(root.path())
-            .expect("不阻断");
+        kerminal_storage::data_migration::plugins::migrate_locked(root.path()).expect("不阻断");
         if expects_builtin_only {
             assert_eq!(std::fs::read(&path).expect("原文保留"), before);
             assert!(!root.path().join(".kerminal-recovery").exists());
@@ -115,8 +114,7 @@ fn plugin_recovery_never_overwrites_unrelated_user_notes() {
         .expect("插件引导写出有效状态");
     let state_before = std::fs::read(layout::state_path(root.path())).expect("状态原文");
 
-    kerminal_infrastructure::data_migration::plugins::migrate_locked(root.path())
-        .expect("插件自愈");
+    kerminal_storage::data_migration::plugins::migrate_locked(root.path()).expect("插件自愈");
     assert_eq!(
         std::fs::read_to_string(&note).expect("用户资料仍在"),
         "保留用户原文"

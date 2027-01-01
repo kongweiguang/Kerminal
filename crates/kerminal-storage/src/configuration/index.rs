@@ -17,19 +17,19 @@ pub use kerminal_application::connections::management::HostCatalogSnapshot;
 use kerminal_application::connections::management::HostGroupSnapshot;
 use kerminal_application::preferences::{VersionedProfile, VersionedSettings};
 
-/// Internal cache entry holding the `application`-authoritative, zero-clone, pre-sorted `Arc<HostCatalogSnapshot>` and consistent metadata stamps.
+/// Cache entry holding the `application`-authoritative, zero-clone, pre-sorted `Arc<HostCatalogSnapshot>` and consistent metadata stamps.
 #[derive(Clone)]
-pub(crate) struct CachedHostCatalog {
-    pub(crate) snapshot: Arc<HostCatalogSnapshot>,
+pub struct CachedHostCatalog {
+    pub snapshot: Arc<HostCatalogSnapshot>,
     /// In non-watcher mode, record `hosts/` directory mtime for cheap detection of external create/delete/rename.
-    pub(crate) directory_modified: Option<SystemTime>,
+    pub directory_modified: Option<SystemTime>,
     /// Whether an active watcher was observed when the cache entry was built (a quick re-check still runs without one).
-    pub(crate) cached_with_watcher: bool,
+    pub cached_with_watcher: bool,
 }
 
 impl CachedHostCatalog {
     /// Build a shared snapshot entry from one decode pass over the three host vectors, keeping only one pre-sorted slice in memory.
-    pub(crate) fn from_snapshot(
+    pub fn from_snapshot(
         snapshot: HostCatalogSnapshot,
         directory_modified: Option<SystemTime>,
         cached_with_watcher: bool,

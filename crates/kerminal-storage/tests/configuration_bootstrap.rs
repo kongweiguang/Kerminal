@@ -9,7 +9,7 @@ use std::{
 
 use kerminal_application::preferences::ConfigurationValidationScope;
 use kerminal_domain::preferences::ConfigurationMode;
-use kerminal_infrastructure::configuration::ConfigurationStore;
+use kerminal_storage::configuration::ConfigurationStore;
 
 struct TemporaryConfigRoot(PathBuf);
 

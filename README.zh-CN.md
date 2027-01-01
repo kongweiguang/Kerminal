@@ -67,7 +67,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 - **单例「设置」工作区标签。** 设置以全高无外框标签页呈现，可与终端标签自由切换、即时预览外壳变化并自动保存。
 - **六区自定义工具栏。** 支持在顶部导航栏左右、左边栏底部左右、右边栏上下共六个锚点区直接拖拽调整图标位置与显隐，并为各工具面板独立设置停靠方向（贴靠右栏、左侧、顶部、底部或自由浮窗）；空区域自动收起归还画布空间。
-- **主题、配置与加密同步。** 浅色 / 深色 / 跟随系统 × 6 套应用配色（Kerminal、JetBrains、Fleet、Xcode、Claude、VS Code），独立终端色盘并支持零依赖导入 `.itermcolors` / `.toml` 主题；支持 3 档界面密度、窗口透明度、磨砂模糊与背景图材质、全平台自定义快捷键、人类可读的 TOML 配置文件、`XChaCha20-Poly1305` 加密凭据 Vault 与带写权限探测的端到端加密 Git 配置同步。详见[配置指南](crates/application/resources/config-guide.md)。
+- **主题、配置与加密同步。** 浅色 / 深色 / 跟随系统 × 6 套应用配色（Kerminal、JetBrains、Fleet、Xcode、Claude、VS Code），独立终端色盘并支持零依赖导入 `.itermcolors` / `.toml` 主题；支持 3 档界面密度、窗口透明度、磨砂模糊与背景图材质、全平台自定义快捷键、人类可读的 TOML 配置文件、`XChaCha20-Poly1305` 加密凭据 Vault 与带写权限探测的端到端加密 Git 配置同步。详见[配置指南](crates/kerminal-storage/resources/config-guide.md)。
 
 <details>
 <summary>查看浅色外观设置与六区自定义工具栏截图</summary>

@@ -16,7 +16,7 @@ use kerminal_application::configuration_changes::{
 };
 use kerminal_application::connections::host_types::HostConfigurationCatalog;
 use kerminal_application::preferences::{
-    CONFIG_GUIDE, CONFIG_GUIDE_REVISION, ConfigurationGuideStatus, ConfigurationRepository,
+    CONFIG_GUIDE_REVISION, ConfigurationGuideStatus, ConfigurationRepository,
     ConfigurationValidationReport, ConfigurationValidationRepository, ConfigurationValidationScope,
     ProfileDraft, ProfileRepository, ProfileRevision, SettingsRepository, SettingsSnapshot,
     VersionedProfile, VersionedSettings,
@@ -43,10 +43,18 @@ pub mod theme_import_fs;
 pub(crate) mod toml_store;
 mod validation;
 
+pub use host_group_transaction::{
+    DeletedHostDocument, HostGroupCascadeTransactionResult, HostGroupTransactionResult,
+};
 pub(crate) use host_types::ensure_builtin_types;
 pub use host_types::host_configuration_catalog;
-pub use index::HostCatalogSnapshot;
-pub(crate) use index::{CachedHostCatalog, WatcherRegistration};
+pub(crate) use index::WatcherRegistration;
+pub use index::{CachedHostCatalog, HostCatalogSnapshot};
+
+/// Single-source configuration guide embedded from `crates/kerminal-storage/resources/config-guide.md`.
+///
+/// @author kongweiguang
+pub const CONFIG_GUIDE: &str = include_str!("../resources/config-guide.md");
 
 pub(crate) const CONFIG_GUIDE_MARKER_PREFIX: &str =
     "<!-- kerminal-generated-config-guide revision=";
@@ -77,13 +85,13 @@ impl ConfigurationStore {
     /// Local hosts read back directly still go through the same schema and ciphertext-reference validation, avoiding bypassing the startup scan.
     ///
     /// @author kongweiguang
-    pub(crate) fn validate_host_source(id: &str, source: &str) -> AppResult<()> {
+    pub fn validate_host_source(id: &str, source: &str) -> AppResult<()> {
         validation::validate_document(&ConfigDocumentPath::Host(id.to_owned()), source)
             .map_err(|source| AppError::configuration_corrupt("本地主机配置").with_source(source))
     }
 
     /// External edits may be read before the watcher fires; host projections must re-validate against the same frozen directory.
-    pub(crate) fn validate_host_document(&self, id: &str, source: &str) -> AppResult<()> {
+    pub fn validate_host_document(&self, id: &str, source: &str) -> AppResult<()> {
         validation::validate_document_with_host_types(
             &ConfigDocumentPath::Host(id.to_owned()),
             source,
@@ -222,12 +230,12 @@ impl ConfigurationStore {
     }
 
     /// Return whether an active `ConfigurationChangeWatcher` currently exists.
-    pub(crate) fn has_active_watcher(&self) -> bool {
+    pub fn has_active_watcher(&self) -> bool {
         self.inner.index.has_active_watcher()
     }
 
     /// Quickly confirm on hot read paths that no unfinished transaction directory exists; when a directory exists, fall back to exact journal validation.
-    pub(crate) fn ensure_transactions_absent_fast(&self) -> AppResult<()> {
+    pub fn ensure_transactions_absent_fast(&self) -> AppResult<()> {
         if self.has_active_watcher() && self.recovery_state().mode == ConfigurationMode::ReadWrite {
             return Ok(());
         }
@@ -243,18 +251,18 @@ impl ConfigurationStore {
     }
 
     /// Read the host directory cache of the write-through in-memory index.
-    pub(crate) fn cached_hosts(&self) -> Option<Arc<CachedHostCatalog>> {
+    pub fn cached_hosts(&self) -> Option<Arc<CachedHostCatalog>> {
         self.inner.index.get_hosts()
     }
 
     /// Write the fully validated host directory snapshot.
-    pub(crate) fn set_cached_hosts(&self, catalog: Arc<CachedHostCatalog>) {
+    pub fn set_cached_hosts(&self, catalog: Arc<CachedHostCatalog>) {
         self.inner.index.set_hosts(catalog);
     }
 
     /// Read the host-group snapshot of the write-through in-memory index; always verify the single-file `hosts/groups.toml` metadata stamp,
     /// avoiding stale snapshots from external rewrites or corruption within the active watcher's 120ms debounce window.
-    pub(crate) fn cached_groups(
+    pub fn cached_groups(
         &self,
     ) -> Option<Arc<kerminal_application::connections::management::HostGroupSnapshot>> {
         let entry = self.inner.index.get_groups()?;
@@ -264,7 +272,7 @@ impl ConfigurationStore {
     }
 
     /// Write-through update of the host-group snapshot.
-    pub(crate) fn set_cached_groups(
+    pub fn set_cached_groups(
         &self,
         groups: Arc<kerminal_application::connections::management::HostGroupSnapshot>,
     ) {
@@ -414,7 +422,7 @@ impl ConfigurationStore {
     /// Reuse reads and the transaction gate when credential cleanup already holds the same storage lock, avoiding deadlocks from re-locking.
     ///
     /// @author kongweiguang
-    pub(crate) fn read_host_document_locked(
+    pub fn read_host_document_locked(
         &self,
         lock: &StorageLock<'_>,
         host_id: &str,
@@ -431,7 +439,7 @@ impl ConfigurationStore {
     /// double journal-metadata probing per file.
     ///
     /// @author kongweiguang
-    pub(crate) fn read_host_document_in_snapshot_locked(
+    pub fn read_host_document_in_snapshot_locked(
         &self,
         _lock: &StorageLock<'_>,
         host_id: &str,
@@ -442,10 +450,7 @@ impl ConfigurationStore {
     /// Even an empty host directory must check config transactions; unfinished transactions must never be mistaken for nonexistent references.
     ///
     /// @author kongweiguang
-    pub(crate) fn ensure_host_documents_readable_locked(
-        &self,
-        _lock: &StorageLock<'_>,
-    ) -> AppResult<()> {
+    pub fn ensure_host_documents_readable_locked(&self, _lock: &StorageLock<'_>) -> AppResult<()> {
         self.ensure_configuration_transactions_absent()?;
         Ok(())
     }

@@ -23,8 +23,8 @@ use kerminal_application::{
 use kerminal_domain::preferences::{
     ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationRecoveryState,
 };
-use kerminal_infrastructure::configuration::ConfigurationStore;
 use kerminal_mcp::{McpRuntimeController, McpServices};
+use kerminal_storage::configuration::ConfigurationStore;
 use tokio::{
     net::{TcpListener, TcpStream},
     runtime::Handle,

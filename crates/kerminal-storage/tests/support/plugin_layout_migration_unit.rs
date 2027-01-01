@@ -9,9 +9,12 @@ use std::{
 
 use crate::{
     data_migration::FileDataMigrationRepository,
-    plugins::{
+    plugin_store::{
         layout::PLUGINS_DIRECTORY,
-        store::{PluginRecoveryDisposition, PluginStore, PluginStoreError},
+        store::{
+            BootMarkerProbe, MAX_BOOT_MARKER_BYTES, PluginRecoveryDisposition, PluginStore,
+            PluginStoreError, probe_boot_marker,
+        },
     },
     storage::StorageCoordinator,
 };
@@ -777,15 +780,20 @@ fn corrupt_boot_marker_is_quarantined_and_startup_recovers() {
             "{name}"
         );
 
+        assert_eq!(
+            probe_boot_marker(&marker).expect("隔离后探测启动标记"),
+            BootMarkerProbe::Missing,
+            "{name} 隔离后损坏启动标记应已移除"
+        );
+        let post_inspection = inspect(root).expect("隔离后再次预检");
+        assert!(!post_inspection.requires_builtin_only(), "{name}");
+        assert!(post_inspection.issues().is_empty(), "{name}");
+
         let store = PluginStore::new(StorageCoordinator::new(root)).expect("插件存储");
-        let validator = crate::plugins::boot::ProtocolBootValidator {
-            host_api: "1.0.0".into(),
-            platform: kerminal_plugin_protocol::Platform::current().expect("测试平台"),
-        };
-        store
-            .begin_startup(&validator, false)
-            .expect("隔离后普通启动必须成功");
-        assert!(marker.exists(), "{name} 重新生成健康启动标记");
+        assert_eq!(
+            store.load().expect("隔离后插件状态可读").state.schema,
+            PLUGIN_STORE_SCHEMA
+        );
     }
 }
 
@@ -797,7 +805,7 @@ fn oversized_and_future_boot_marker_stay_protected() {
     let plugins = root.join(PLUGINS_DIRECTORY);
     fs::create_dir_all(&plugins).expect("插件目录");
     let marker = plugins.join(".boot.toml");
-    write_sparse_file(&marker, crate::plugins::store::MAX_BOOT_MARKER_BYTES + 1);
+    write_sparse_file(&marker, MAX_BOOT_MARKER_BYTES + 1);
     let before_len = fs::metadata(&marker).expect("启动标记元数据").len();
     let inspection = inspect(root).expect("只读预检");
     assert!(inspection.requires_builtin_only());

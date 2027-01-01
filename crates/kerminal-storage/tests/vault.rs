@@ -26,7 +26,7 @@ use kerminal_domain::{
     },
     identity::HostId,
 };
-use kerminal_infrastructure::{storage::StorageCoordinator, vault::VaultStore};
+use kerminal_storage::{storage::StorageCoordinator, vault::VaultStore};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -487,7 +487,7 @@ fn sync_lock_rejects_unrecoverable_pair_journal() {
 
     assert!(matches!(
         store.lock_for_sync(),
-        Err(kerminal_infrastructure::vault::VaultError::RecoveryRequired)
+        Err(kerminal_storage::vault::VaultError::RecoveryRequired)
     ));
     assert_eq!(
         fs::read(&vault_path).expect("read vault after rejected sync"),

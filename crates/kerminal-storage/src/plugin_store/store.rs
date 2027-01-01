@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::layout::{self, LayoutError};
-use kerminal_storage::storage::{
+use crate::storage::{
     AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file,
     commit_staged_file_with_replace_retry, remove_file_with_parent_sync,
 };
@@ -47,14 +47,14 @@ pub enum BootMarkerProbe {
 }
 
 /// The original classification of TOML top-level integer tokens; enables detection of i64/u64 overflows before the TOML parser processes the data.
-pub(crate) enum TomlIntegerToken {
+pub enum TomlIntegerToken {
     Value(u64),
     Overflow(String),
     NotInteger,
 }
 
 /// The original classification for JSON schema numbers is as follows: `as_u64() == None` no longer always means “damaged”.
-pub(crate) enum JsonSchemaNumber {
+pub enum JsonSchemaNumber {
     Value(u64),
     Future(String),
     Invalid,
@@ -63,7 +63,7 @@ pub(crate) enum JsonSchemaNumber {
 /// Scans the decimal integer values of the top-level keys in the TOML format. This helps prevent the parser from losing future schema information due to integer overflow issues.
 ///
 /// @author kongweiguang
-pub(crate) fn scan_top_level_toml_integer(text: &str, key: &str) -> Option<TomlIntegerToken> {
+pub fn scan_top_level_toml_integer(text: &str, key: &str) -> Option<TomlIntegerToken> {
     let mut in_table = false;
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -179,7 +179,7 @@ fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
 /// When serde_json fails due to excessive large integers, restore the positive integer evidence from the top-level object `"schema"`.
 ///
 /// @author kongweiguang
-pub(crate) fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonSchemaNumber> {
+pub fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonSchemaNumber> {
     let bytes = text.as_bytes();
     let mut containers: Vec<u8> = Vec::new();
     let mut expect_key = false;
@@ -256,7 +256,7 @@ pub(crate) fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonS
 /// In the category of JSON schemas, numbers are categorized accordingly. Positive integers that exceed the limit of u64, as well as equivalent large floating-point numbers, will be considered as “future generations”.
 ///
 /// @author kongweiguang
-pub(crate) fn probe_json_schema_number(value: &serde_json::Value) -> Option<JsonSchemaNumber> {
+pub fn probe_json_schema_number(value: &serde_json::Value) -> Option<JsonSchemaNumber> {
     let serde_json::Value::Number(number) = value else {
         return None;
     };
@@ -288,7 +288,7 @@ struct BootMarkerDocument {
 /// Read and validate `.boot.toml`; do not create directories, locks, or any other writes.
 ///
 /// @author kongweiguang
-pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
+pub fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -621,7 +621,7 @@ impl PluginStore {
     }
 
     /// The version release and status management mechanisms share the same lock. Cleanup operations cannot interfere with either of these processes.
-    pub(super) fn publish_and_compare(
+    pub fn publish_and_compare(
         &self,
         expected: &PluginStoreSnapshot,
         next: PluginStoreState,
@@ -948,7 +948,7 @@ fn read_bounded_regular_file(
 /// Strictly follow the current `PLUGIN_STORE_SCHEMA` (3) specification for `state.toml`; versions from earlier or future versions are not allowed.
 ///
 /// @author kongweiguang
-pub(crate) fn parse_toml_state(bytes: &[u8]) -> Result<PluginStoreState, PluginStoreError> {
+pub fn parse_toml_state(bytes: &[u8]) -> Result<PluginStoreState, PluginStoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| PluginStoreError::InvalidState)?;
     let state: PluginStoreState =
         toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
@@ -1046,7 +1046,7 @@ fn finish_recovery_cleanup(
 }
 
 /// The name matching does not depend on case sensitivity in Windows, and it intentionally includes corrupted, linked, or non-standard files.
-pub(crate) fn is_recovery_name(name: &std::ffi::OsStr) -> bool {
+pub fn is_recovery_name(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy().to_ascii_lowercase();
     name.starts_with("state-recovery-") && name.ends_with(".json")
 }
@@ -1069,7 +1069,7 @@ fn parse_recovery(bytes: &[u8]) -> Option<(PluginStoreState, RecoveryBaseline)> 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/plugin_store_recovery.rs"]
+#[path = "../../tests/unit/plugin_store_recovery.rs"]
 mod tests;
 
 /// When the final path is accessed, following the link is prohibited. This prevents the target from being replaced after metadata checks, thereby ensuring that the link is still accessible.
@@ -1114,7 +1114,7 @@ pub(super) fn empty_snapshot() -> PluginStoreSnapshot {
 /// It is a read-only recovery entry that does not require the root path to be absolutized. The
 /// classifier only performs preliminary checks; it cannot create locks or modify user data
 /// structures due to the parsing of paths.
-pub(crate) fn inspect_recovery_readonly_at(
+pub fn inspect_recovery_readonly_at(
     root: &Path,
     path: &Path,
 ) -> Result<PluginRecoveryInspection, PluginStoreError> {
@@ -1127,7 +1127,7 @@ pub(crate) fn inspect_recovery_readonly_at(
 /// Verify that the upper limit of the v3 status field is correct, and that the format is valid.
 ///
 /// @author kongweiguang
-pub(crate) fn validate_state(state: &PluginStoreState) -> Result<(), PluginStoreError> {
+pub fn validate_state(state: &PluginStoreState) -> Result<(), PluginStoreError> {
     if state.schema != PLUGIN_STORE_SCHEMA
         || state.enabled.len() > MAX_PLUGINS
         || state.dev_links.len() > MAX_PLUGINS

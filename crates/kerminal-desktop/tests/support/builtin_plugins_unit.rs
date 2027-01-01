@@ -8,7 +8,7 @@ use gpui_kit::{App, Window};
 use kerminal_application::{
     AppError, AppResult, connections::host_types::HostConfigurationCatalog, plugins::PluginRegistry,
 };
-use kerminal_infrastructure::configuration::host_configuration_catalog;
+use kerminal_storage::configuration::host_configuration_catalog;
 use kerminal_ui::plugins::{
     content::{ContentFactory, ContentInstance, ContentKind, ContentSavedState, ContentScope},
     tools::{ToolContext, ToolFactory, ToolInstance, ToolPresentation, ToolScope},

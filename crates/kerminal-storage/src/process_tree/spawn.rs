@@ -144,9 +144,7 @@ impl ManagedTokioChild {
     /// Return the borrowed state; when the deadline times out, only the future state is lost. The caller still holds the child state, allowing for retrying the cleanup process.
     ///
     /// After successful retrieval, the “reclaimed” flag will be set. The Drop process requires seeing this flag to avoid repeated termination attempts.
-    pub fn wait(
-        &mut self,
-    ) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> {
+    pub fn wait(&mut self) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> {
         let reaped = Arc::clone(&self.reaped);
         Box::pin(async move {
             let result = self.inner.wait().await;
@@ -175,10 +173,7 @@ impl ManagedTokioChild {
     /// process has indeed been reclaimed. Before confirmation, Drop still needs to perform a
     /// fallback termination according to the platform's requirements; otherwise, the remaining
     /// process group or job may continue to occupy the pipeline.
-    pub async fn terminate_tree_until(
-        &mut self,
-        deadline: tokio::time::Instant,
-    ) -> io::Result<()> {
+    pub async fn terminate_tree_until(&mut self, deadline: tokio::time::Instant) -> io::Result<()> {
         #[cfg(unix)]
         let result = terminate_tokio_process_group(&mut *self.inner, deadline).await;
         #[cfg(windows)]

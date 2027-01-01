@@ -101,7 +101,7 @@ fn validator_command_returns_invalid_status_without_rewriting_the_document() {
 #[test]
 fn validator_uses_the_supplied_host_catalog() {
     use kerminal_application::connections::host_types::HostConfigurationType;
-    use kerminal_infrastructure::configuration::host_configuration_catalog;
+    use kerminal_storage::configuration::host_configuration_catalog;
 
     let root = tempfile::tempdir().expect("隔离配置根");
     std::fs::write(root.path().join(".gitignore"), "secrets/vault-key.toml\n")

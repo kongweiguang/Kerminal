@@ -1,7 +1,7 @@
 //! The plugin directory has read-only pre-checking for gate operations and self-healing isolation entries.
 //!
 //! Classification rules are unified and confined to
-//! `crates/infrastructure/src/plugins/inspection.rs`: only the current `PLUGIN_STORE_SCHEMA` (3)
+//! `crates/kerminal-storage/src/plugin_store/inspection.rs`: only the current `PLUGIN_STORE_SCHEMA` (3)
 //! state is accepted. Older states, residual files, crash-related temporary files, damaged files,
 //! and records that can be proven to have been restored will be kept in `.kerminal-recovery/`
 //! during the maintenance phase before being removed. Future schema changes, unsafe paths, and
@@ -17,7 +17,7 @@ use kerminal_application::{
     data_migration::{PluginLayoutOutcome, PluginLayoutReport},
 };
 
-pub use crate::plugins::inspection::{
+pub use crate::plugin_store::inspection::{
     PluginLayoutClass, PluginLayoutInspection, PluginQuarantineEntry, PluginQuarantineReport,
     QuarantinedPluginItem, inspect, reconcile_with_quarantine,
 };
@@ -40,7 +40,7 @@ fn inspect_for_migration_with(
                 message = error.public_message(),
                 "插件布局预检局部失败，已切换内置模式"
             );
-            crate::plugins::inspection::builtin_fallback_inspection(root)
+            crate::plugin_store::inspection::builtin_fallback_inspection(root)
         }
     }
 }

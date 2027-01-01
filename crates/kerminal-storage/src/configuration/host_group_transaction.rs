@@ -30,28 +30,28 @@ const GROUP_SCHEMA_VERSION: u32 = 1;
 
 /// Confirmed result of a group transaction; the complete groups document and revision come from the same atomic transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HostGroupTransactionResult {
-    pub(crate) groups: ConfigDocument,
-    pub(crate) reassigned_hosts: usize,
+pub struct HostGroupTransactionResult {
+    pub groups: ConfigDocument,
+    pub reassigned_hosts: usize,
 }
 
 /// Raw documents of hosts removed by a group cascade-delete transaction, letting the repository extract credential references after transaction confirmation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DeletedHostDocument {
-    pub(crate) host_id: String,
-    pub(crate) revision: ConfigRevision,
-    pub(crate) source: String,
+pub struct DeletedHostDocument {
+    pub host_id: String,
+    pub revision: ConfigRevision,
+    pub source: String,
 }
 
 /// Confirmed result of a group cascade-delete transaction; hosts in the group are deleted and the groups document has removed the group.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HostGroupCascadeTransactionResult {
-    pub(crate) groups: ConfigDocument,
-    pub(crate) deleted_hosts: Vec<DeletedHostDocument>,
+pub struct HostGroupCascadeTransactionResult {
+    pub groups: ConfigDocument,
+    pub deleted_hosts: Vec<DeletedHostDocument>,
 }
 
 #[derive(Clone, Debug)]
@@ -63,7 +63,7 @@ struct HostDocumentSnapshot {
 
 impl ConfigurationStore {
     /// Delete a single host with the shared lock and raw-byte CAS; when directory sync after deletion is unknown, credential cleanup is not triggered.
-    pub(crate) fn delete_host_document(
+    pub fn delete_host_document(
         &self,
         host_id: &kerminal_domain::identity::HostId,
         expected_revision: &ConfigRevision,
@@ -127,7 +127,7 @@ impl ConfigurationStore {
     /// Inside the lock, verify full revisions of local and remote hosts before migrating groups; templates do not participate in host membership.
     ///
     /// @author kongweiguang
-    pub(crate) fn delete_host_group_and_reassign(
+    pub fn delete_host_group_and_reassign(
         &self,
         group_id: String,
         destination_group_id: Option<String>,
@@ -258,7 +258,7 @@ impl ConfigurationStore {
     /// crash recovery idempotently completes remaining host deletions and the groups update, leaving no dangling group_id.
     ///
     /// @author kongweiguang
-    pub(crate) fn delete_host_group_and_hosts(
+    pub fn delete_host_group_and_hosts(
         &self,
         group_id: String,
         expected_group_revision: ConfigRevision,

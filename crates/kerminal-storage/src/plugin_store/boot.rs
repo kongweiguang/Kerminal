@@ -29,7 +29,7 @@ use super::{
     layout::{self, LayoutError},
     store::{PluginStore, PluginStoreError, PluginStoreSnapshot, empty_snapshot, layout_error},
 };
-use kerminal_storage::storage::remove_file_with_parent_sync;
+use crate::storage::remove_file_with_parent_sync;
 
 /// The host uses the same protocol verifier to access this port. The startup and installation processes do not need to be explained separately.
 pub trait BootPackageValidator {
@@ -71,7 +71,7 @@ impl ProtocolBootValidator {
     /// Only the package-level verification is completed, and the verified content is returned. No UI resource snapshots are created in advance.
     ///
     /// @author kongweiguang
-    pub(super) fn validated_package(
+    pub fn validated_package(
         &self,
         directory: &Path,
         id: &PluginId,
@@ -115,7 +115,7 @@ impl ProtocolBootValidator {
 }
 
 const MAX_LOCALE_BYTES: u64 = 1024 * 1024;
-pub(super) const MAX_UI_RESOURCE_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_UI_RESOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_UI_SNAPSHOT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_UI_SNAPSHOT_FILES: usize = 1024;
 
@@ -229,7 +229,7 @@ fn collect_icon_paths(
 }
 
 /// Check each level of the path again and open the handle to prevent resources from exceeding the allocated size during linking or reading.
-pub(super) fn read_snapshot_file(
+pub fn read_snapshot_file(
     root: &Path,
     path: &str,
     expected: u64,
@@ -933,7 +933,7 @@ pub(super) fn read_discovered_package<V: BootPackageValidator>(
 }
 
 /// Status files, recovery materials, shared directories, and point directories are not considered to be part of the plugin’s identity.
-pub(super) fn is_reserved_plugin_entry(name: &str) -> bool {
+pub fn is_reserved_plugin_entry(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.')
         || name == layout::DATA_DIRECTORY
@@ -945,13 +945,13 @@ pub(super) fn is_reserved_plugin_entry(name: &str) -> bool {
 }
 
 /// The restricted read detection only retrieves the ID, version, and execution type. It does not parse the view data, execute any operations, or write anything back to the database.
-pub(super) struct ProbedManifest {
+pub struct ProbedManifest {
     pub id: String,
     pub version: String,
     pub runtime_kind: String,
 }
 
-pub(super) fn probe_manifest(directory: &Path) -> Option<ProbedManifest> {
+pub fn probe_manifest(directory: &Path) -> Option<ProbedManifest> {
     let path = directory.join(kerminal_plugin_protocol::MANIFEST_FILE_NAME);
     let metadata = fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file()

@@ -39,7 +39,7 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::identity::{HostId, TabId};
-use kerminal_infrastructure::configuration::host_configuration_catalog;
+use kerminal_storage::configuration::host_configuration_catalog;
 use kerminal_ui::plugins::{
     content::{
         ContentCloseFuture, ContentFactory, ContentInstance, ContentInstanceIdentity, ContentKind,
