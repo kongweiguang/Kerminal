@@ -1009,18 +1009,21 @@ impl TerminalEngine {
         Ok(())
     }
 
-    /// 更新 Alacritty 的 viewport offset；未发生实际位移时不推进 revision 或使行缓存失效。
+    /// 更新 Alacritty 的 viewport offset；位移到达边界时仍推进 revision 以保持显式滚动回执契约，
+    /// 但保留行缓存与 `cached_rows` 避免无意义的全屏重建。
     ///
     /// @author kongweiguang
     pub fn scroll(&mut self, lines: i32) {
         let previous_offset = self.term.grid().display_offset();
         self.term.scroll_display(Scroll::Delta(lines));
-        if self.term.grid().display_offset() == previous_offset {
-            return;
+        let moved = self.term.grid().display_offset() != previous_offset;
+        if moved {
+            self.invalidate_all_render_rows();
         }
-        self.invalidate_all_render_rows();
         self.revision = self.revision.wrapping_add(1);
-        self.record_full_damage();
+        if moved {
+            self.record_full_damage();
+        }
         self.term.reset_damage();
     }
 

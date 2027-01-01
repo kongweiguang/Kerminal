@@ -54,6 +54,7 @@ async fn reader_forwards_validated_clipboard_and_desktop_notifications() {
         .expect("unique fixture")
         .host_signals = HostSignalPublisher::new(sender);
     session.shell_integration.lock().await.session_generation = 42;
+    session.set_shell_session_generation(42);
     deliver(
         &session,
         b"\x1b]52;c;aGVsbG8=\x07\x1b]52;c;YQBi\x07\x1b]9;hello notice\x07\x07",
@@ -106,6 +107,7 @@ async fn command_completion_clear_and_prompt_navigation_share_session_state() {
         .host_signals = HostSignalPublisher::new(manager.host_signals.clone());
     let session_id = session.session_id.clone();
     session.shell_integration.lock().await.session_generation = 93;
+    session.set_shell_session_generation(93);
     manager
         .sessions
         .lock()

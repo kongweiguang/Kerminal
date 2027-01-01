@@ -508,3 +508,24 @@ fn selection_tombstone_advances_revision_and_invalidates_snapshot_cache() {
     assert!(updated.revision > after_scroll.revision);
     assert!(updated.selection.is_none());
 }
+
+/// 验证零历史边界上的显式 `scroll(1)` 仍推进 revision（回执契约），同时复用行缓存避免全屏重建。
+///
+/// @author kongweiguang
+#[test]
+fn scroll_at_boundary_advances_revision_while_reusing_cached_rows() {
+    let mut engine = engine(16, 3);
+    engine.process_output(b"empty-history");
+    let before = engine.render_snapshot(RenderSnapshotRequest::default());
+    assert_eq!(before.scrollback_offset, 0);
+
+    engine.scroll(1);
+    let after = engine.render_snapshot(RenderSnapshotRequest {
+        since_revision: Some(before.revision),
+    });
+
+    assert!(after.revision > before.revision);
+    assert_eq!(after.scrollback_offset, 0);
+    assert!(after.dirty_rows.is_empty());
+    assert!(Arc::ptr_eq(&before.rows, &after.rows));
+}
