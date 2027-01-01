@@ -129,4 +129,4 @@ Stable releases default to `~/.kerminal`, while source builds default to `~/.ker
 
 ## License
 
-Kerminal is licensed under **GPL-3.0-or-later**. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Kerminal is licensed under **GPL-3.0-or-later**. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Privacy policy](PRIVACY.md)

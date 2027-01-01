@@ -129,4 +129,4 @@ cargo xtask run
 
 ## 开源协议
 
-Kerminal 使用 **GPL-3.0-or-later** 协议开源。[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+Kerminal 使用 **GPL-3.0-or-later** 协议开源。[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [隐私政策](PRIVACY.md)
