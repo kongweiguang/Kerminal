@@ -113,7 +113,7 @@ fn cleanup_refuses_non_empty_directory_and_preserves_unrelated_file() {
     fs::write(root.join("trigger.stage"), b"stage").expect("seed stage");
     fs::write(root.join("unrelated.txt"), b"keep").expect("seed unrelated file");
 
-    let error = cleanup_continuity_stage_files(&root).expect_err("non-empty directory must fail");
+    let _error = cleanup_continuity_stage_files(&root).expect_err("non-empty directory must fail");
 
     assert!(root.exists());
     assert_eq!(

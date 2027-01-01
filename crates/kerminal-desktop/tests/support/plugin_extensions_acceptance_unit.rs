@@ -21,7 +21,7 @@ fn state_with_pending(ids: &[&str]) -> ExtensionsOverview {
     };
     for id in ids {
         overview.pending.insert(
-            PluginId::parse(id).expect("合成插件身份必须有效"),
+            PluginId::parse(*id).expect("合成插件身份必须有效"),
             PendingPluginOperation::Install {
                 version: Some(PluginVersion::parse("1.0.0").expect("合成版本")),
             },
