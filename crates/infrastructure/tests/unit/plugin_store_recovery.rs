@@ -81,7 +81,10 @@ fn applied_unknown_survives_restart_and_blocks_writes_and_cleanup() {
     ));
     let called = std::cell::Cell::new(false);
     assert!(matches!(
-        reopened.with_locked_state(|_| called.set(true)),
+        reopened.with_write_lock(|_, _| {
+            called.set(true);
+            Ok(())
+        }),
         Err(PluginStoreError::RecoveryRequired { .. })
     ));
     assert!(!called.get());

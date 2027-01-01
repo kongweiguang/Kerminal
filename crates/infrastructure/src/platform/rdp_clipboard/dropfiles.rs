@@ -141,6 +141,7 @@ fn path_from_units(units: &[u16]) -> AppResult<PathBuf> {
 fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     #[link(name = "kernel32")]
+    // SAFETY: 函数签名与 Windows SDK kernel32!MultiByteToWideChar 的 system ABI 严格一致。
     unsafe extern "system" {
         fn MultiByteToWideChar(
             code_page: u32,
@@ -152,11 +153,13 @@ fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
         ) -> i32;
     }
     let len = i32::try_from(bytes.len()).map_err(|_| invalid())?;
+    // SAFETY: bytes.as_ptr() 在 len 字节内有效；输出指针为空且长度为 0 仅计算所需 UTF-16 单元数。
     let needed = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
     if needed <= 0 {
         return Err(invalid());
     }
     let mut units = vec![0; needed as usize];
+    // SAFETY: units 具有 needed 个可写 UTF-16 单元，与传入 output_len 严格匹配。
     if unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), len, units.as_mut_ptr(), needed) }
         != needed
     {

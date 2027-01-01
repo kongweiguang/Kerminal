@@ -399,6 +399,9 @@ fn resolve_plugin_directory(
 }
 
 /// 测试注入点：安装流测试借它在受控交错点模拟替换或同步失败。
+///
+/// 因 `xtask architecture` 禁止在 `src/` 使用内联 `#[cfg(test)]` 项，此处保留
+/// `cfg_attr(not(test), allow(dead_code))`；运行期在非测试构建下立即短路返回。
 #[cfg_attr(not(test), allow(dead_code))]
 mod test_hooks {
     use std::path::{Path, PathBuf};
@@ -703,13 +706,14 @@ fn inspect_drop_in_directory(
     id: &PluginId,
     enabled: bool,
 ) -> Option<DropInInspection> {
+    let fallback_version = PluginVersion::parse("0.0.0").ok()?;
     let metadata = match fs::symlink_metadata(directory) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => {
             return Some(DropInInspection {
                 id: id.clone(),
-                version: PluginVersion::parse("0.0.0").expect("valid zero semver"),
+                version: fallback_version,
                 name: BTreeMap::new(),
                 permissions: Vec::new(),
                 fingerprint: None,
@@ -721,7 +725,7 @@ fn inspect_drop_in_directory(
     if !metadata.is_dir() || !safe_metadata(&metadata) {
         return Some(DropInInspection {
             id: id.clone(),
-            version: PluginVersion::parse("0.0.0").expect("valid zero semver"),
+            version: fallback_version,
             name: BTreeMap::new(),
             permissions: Vec::new(),
             fingerprint: None,
@@ -734,7 +738,7 @@ fn inspect_drop_in_directory(
     let version = probe
         .as_ref()
         .and_then(|probe| PluginVersion::parse(&probe.version).ok())
-        .unwrap_or_else(|| PluginVersion::parse("0.0.0").expect("valid zero semver"));
+        .unwrap_or(fallback_version);
     let status = match (&fingerprint, &probe) {
         (Some(_), Some(probe)) if probe.id == id.as_str() => {
             if probe.runtime_kind == "script" {

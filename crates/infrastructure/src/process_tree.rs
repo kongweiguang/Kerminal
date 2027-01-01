@@ -35,42 +35,36 @@ impl PreparedWindowsJob {
     ///
     /// @author kongweiguang
     pub(crate) fn new() -> io::Result<Self> {
-        use std::os::windows::io::{FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         };
 
-        // SAFETY: null security/name requests an anonymous Job Object owned by this value.
+        // SAFETY: 空安全属性与空名称请求创建一个匿名 Job Object，所有权立即由 OwnedHandle 接管。
         let raw_job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if raw_job.is_null() {
-            return Err(io::Error::from_raw_os_error(
-                unsafe { GetLastError() } as i32
-            ));
+            return Err(io::Error::last_os_error());
         }
+        // SAFETY: CreateJobObjectW 成功返回唯一有效且尚未被其他对象接管的内核句柄。
+        let job = unsafe { OwnedHandle::from_raw_handle(raw_job) };
 
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: limits is initialized and its exact size is passed to the Win32 API.
+        // SAFETY: job 句柄有效，limits 已初始化且传入其精确字节大小；失败时 job 随作用域自动关闭。
         let configured = unsafe {
             SetInformationJobObject(
-                raw_job,
+                job.as_raw_handle(),
                 JobObjectExtendedLimitInformation,
                 (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
         };
         if configured == 0 {
-            let error = unsafe { GetLastError() } as i32;
-            // SAFETY: raw_job was returned by CreateJobObjectW and is not yet owned elsewhere.
-            unsafe { CloseHandle(raw_job) };
-            return Err(io::Error::from_raw_os_error(error));
+            return Err(io::Error::last_os_error());
         }
 
-        // SAFETY: successful CreateJobObjectW returned one owned handle, adopted exactly once.
-        let job = unsafe { OwnedHandle::from_raw_handle(raw_job) };
         Ok(Self { job })
     }
 
@@ -186,9 +180,8 @@ impl ProcessTreeGuard {
             }
             #[cfg(windows)]
             {
-                use windows_sys::Win32::Foundation::GetLastError;
                 use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-                // SAFETY: the Job handle is owned by this guard and remains valid for the call.
+                // SAFETY: self.job 由本 guard 独占持有，在调用期间始终有效。
                 let result = unsafe {
                     TerminateJobObject(
                         std::os::windows::io::AsRawHandle::as_raw_handle(&self.job) as _,
@@ -196,9 +189,7 @@ impl ProcessTreeGuard {
                     )
                 };
                 if result == 0 {
-                    Err(io::Error::from_raw_os_error(
-                        unsafe { GetLastError() } as i32
-                    ))
+                    Err(io::Error::last_os_error())
                 } else {
                     Ok(())
                 }
@@ -218,12 +209,24 @@ impl ProcessTreeGuard {
     }
 }
 
+#[cfg(unix)]
+const PROCESS_GROUP_POLL_STEP: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// 关闭指定进程组并忽略已自然退出的 ESRCH，避免把正常退出误报为清理失败。
+///
+/// 仅允许在专用阻塞 OS 线程调用（见 `local_pty.rs`）；发送 `SIGHUP` 后以短步长探测组存活，
+/// 进程组提前退出时立即返回，避免无意义等待完整宽限期。
 ///
 /// @author kongweiguang
 #[cfg(unix)]
 fn terminate_unix_process_group(process_group: libc::pid_t) -> io::Result<()> {
-    // SAFETY: negative pgid targets only the isolated process group created for this child.
+    if process_group <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "process group id must be positive",
+        ));
+    }
+    // SAFETY: process_group 已校验为正整数，取负值仅指向为该子进程创建的独立进程组。
     if unsafe { libc::kill(-process_group, libc::SIGHUP) } != 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() == Some(libc::ESRCH) {
@@ -231,8 +234,23 @@ fn terminate_unix_process_group(process_group: libc::pid_t) -> io::Result<()> {
         }
         return Err(error);
     }
-    std::thread::sleep(PROCESS_GROUP_GRACE);
-    // SAFETY: the same isolated process group is the sole signal target; ESRCH means it exited.
+    let deadline = std::time::Instant::now() + PROCESS_GROUP_GRACE;
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        // 专用同步终止线程上的短轮询宽限，配合 signal 0 探测实现提前返回。
+        std::thread::sleep(PROCESS_GROUP_POLL_STEP.min(remaining));
+        // SAFETY: 信号 0 仅探测进程组是否存在而不投递信号；目标仍为同一独立正 PGID。
+        if unsafe { libc::kill(-process_group, 0) } != 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(());
+            }
+        }
+    }
+    // SAFETY: 同一独立进程组是唯一信号目标；ESRCH 表示已在宽限期内退出。
     if unsafe { libc::kill(-process_group, libc::SIGKILL) } != 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() == Some(libc::ESRCH) {

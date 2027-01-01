@@ -87,19 +87,19 @@ fn cleanup_rejects_targets_outside_the_download_directory() {
 
 #[cfg(windows)]
 mod windows_tests {
-    use std::{mem::size_of, path::PathBuf};
+    use std::path::PathBuf;
 
-    use super::super::{DropFiles, dropfiles_payload};
+    use crate::platform::rdp_clipboard::dropfiles::encode_dropfiles;
 
-    /// Shell 文件列表使用 UTF-16 并由双 NUL 结束，保证路径保持完整且没有拼接歧义。
+    /// Shell 文件列表使用对齐无关编码器生成 UTF-16 与双 NUL 结束符，避免路径拼接歧义。
     #[test]
     fn dropfiles_payload_contains_unicode_paths_and_double_terminator() {
         let paths = [
             PathBuf::from(r"C:\Downloads\one.txt"),
             PathBuf::from(r"C:\下载\two.txt"),
         ];
-        let payload = dropfiles_payload(&paths).expect("valid CF_HDROP payload");
-        let body_offset = size_of::<DropFiles>();
+        let payload = encode_dropfiles(&paths).expect("valid CF_HDROP payload");
+        let body_offset = 20;
         assert_eq!(
             u32::from_le_bytes(payload[..4].try_into().expect("DROPFILES offset")) as usize,
             body_offset

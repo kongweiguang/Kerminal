@@ -2,10 +2,11 @@
 //!
 //! @author kongweiguang
 
-use std::{io, sync::Arc, time::UNIX_EPOCH};
-
-#[cfg(not(windows))]
-use std::time::Duration;
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use kerminal_application::{
     AppError, AppResult,
@@ -27,11 +28,13 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::super::sftp::{RemoteCommitError, RemoteCommitMode, SftpFileProvider};
-use super::{
-    BoxReader, BoxWriter, STAGING_MARKER_MAX_BYTES, StagingArtifact, StagingDisposition,
-    StagingKind, absolute_path, local_kind, local_permissions, map_atomic_commit,
-    map_directory_rename_error, map_io_error, map_remote_stream_error, remote_kind,
+use super::errors::{
+    local_kind, local_permissions, map_atomic_commit, map_directory_rename_error, map_io_error,
+    map_remote_stream_error, remote_kind,
 };
+use super::paths::absolute_path;
+use super::staging::{STAGING_MARKER_MAX_BYTES, StagingArtifact, StagingDisposition, StagingKind};
+use super::{BoxReader, BoxWriter};
 use crate::storage::{CommitMode, commit_staged_file};
 /// 单端点文件访问通道；Local 不占网络资源，Remote 只持有本次 SFTP subsystem。
 #[derive(Clone)]
@@ -627,48 +630,28 @@ impl EndpointSession {
     fn set_local_modified_time(path: &std::path::Path, seconds: u64) -> io::Result<()> {
         #[cfg(windows)]
         {
-            use std::ptr::null;
-            use windows_sys::Win32::{
-                Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE},
-                Storage::FileSystem::{
-                    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
-                    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, SetFileTime,
-                },
+            use std::ffi::OsString;
+            use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt};
+            use std::path::PathBuf;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+                FILE_WRITE_ATTRIBUTES,
             };
 
-            const WINDOWS_EPOCH_OFFSET_100NS: u64 = 116_444_736_000_000_000;
-            const TICKS_PER_SECOND: u64 = 10_000_000;
-            let ticks = seconds
-                .checked_mul(TICKS_PER_SECOND)
-                .and_then(|value| value.checked_add(WINDOWS_EPOCH_OFFSET_100NS))
+            let modified = UNIX_EPOCH
+                .checked_add(Duration::from_secs(seconds))
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "修改时间越界"))?;
-            let timestamp = FILETIME {
-                dwLowDateTime: ticks as u32,
-                dwHighDateTime: (ticks >> 32) as u32,
-            };
+            // 复用 `windows_api_path` 以保留长路径 `\\?\` 规范化与内嵌 NUL 拒绝，
+            // 再用标准库 `OpenOptionsExt` + `File::set_modified` 替代手工 CreateFileW/SetFileTime/CloseHandle。
             let path_wide = crate::storage::windows_api_path(path)?;
-            let handle = unsafe {
-                CreateFileW(
-                    path_wide.as_ptr(),
-                    FILE_WRITE_ATTRIBUTES,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    null(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE {
-                return Err(io::Error::last_os_error());
-            }
-            let updated = unsafe { SetFileTime(handle, null(), null(), &timestamp) } != 0;
-            let update_error = (!updated).then(io::Error::last_os_error);
-            let closed = unsafe { CloseHandle(handle) } != 0;
-            match (update_error, closed) {
-                (Some(error), _) => Err(error),
-                (None, false) => Err(io::Error::last_os_error()),
-                (None, true) => Ok(()),
-            }
+            let wide_no_nul = path_wide.strip_suffix(&[0u16][..]).unwrap_or(&path_wide);
+            let extended_path = PathBuf::from(OsString::from_wide(wide_no_nul));
+            std::fs::OpenOptions::new()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(extended_path)?
+                .set_modified(modified)
         }
         #[cfg(not(windows))]
         {

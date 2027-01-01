@@ -565,9 +565,16 @@ fn secure_existing_tree(directory: &Path) -> Result<(), VaultError> {
 /// 在 Windows 上把 DACL 限定为当前用户 SID；规范化路径以支持相对路径及长路径。
 #[cfg(windows)]
 fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultError> {
-    use std::{mem::size_of, os::windows::ffi::OsStrExt, ptr};
+    use std::{
+        mem::{align_of, size_of},
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        },
+        ptr,
+    };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree},
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LocalFree},
         Security::Authorization::{
             EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW,
             SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
@@ -580,38 +587,66 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
 
-    struct TokenHandle(HANDLE);
-    impl Drop for TokenHandle {
-        /// 关闭当前进程 token 句柄，防止频繁访问 vault 时泄漏内核对象。
-        fn drop(&mut self) {
-            unsafe { CloseHandle(self.0) };
-        }
+    const MAX_TOKEN_USER_BYTES: u32 = 4096;
+    // 编译期保证 Vec<u64> 缓冲区满足 TOKEN_USER 的对齐要求。
+    const {
+        assert!(align_of::<TOKEN_USER>() <= align_of::<u64>());
     }
 
     struct AclHandle(*mut windows_sys::Win32::Security::ACL);
     impl Drop for AclHandle {
-        /// 释放 SetEntriesInAclW 分配的 ACL 缓冲区。
+        /// 释放 SetEntriesInAclW 通过 LocalAlloc 分配的 ACL 缓冲区。
         fn drop(&mut self) {
-            unsafe { LocalFree(self.0.cast()) };
+            if !self.0.is_null() {
+                // SAFETY: self.0 由 SetEntriesInAclW 成功返回并由本守卫独占持有。
+                unsafe { LocalFree(self.0.cast()) };
+            }
         }
     }
 
-    let mut token = ptr::null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    let mut raw_token = ptr::null_mut();
+    // SAFETY: GetCurrentProcess 返回当前进程伪句柄，raw_token 指向有效可写输出槽位。
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) } == 0 {
         return Err(VaultError::from(std::io::Error::last_os_error()));
     }
-    let _token = TokenHandle(token);
-    let mut required = 0_u32;
-    unsafe {
-        GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required);
+    if raw_token.is_null() {
+        return Err(VaultError::from(std::io::Error::other(
+            "OpenProcessToken returned null handle",
+        )));
     }
+    // SAFETY: raw_token 由 OpenProcessToken 成功返回且非空，由 OwnedHandle 独占接管释放。
+    let token = unsafe { OwnedHandle::from_raw_handle(raw_token) };
+    let mut required = 0_u32;
+    // SAFETY: 空缓冲区与 0 长度用于探测 TokenUser 所需字节数。
+    let probe_ok = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            ptr::null_mut(),
+            0,
+            &mut required,
+        )
+    };
     if required == 0 {
         return Err(VaultError::from(std::io::Error::last_os_error()));
     }
+    if probe_ok == 0 {
+        let probe_error = std::io::Error::last_os_error();
+        if probe_error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+            return Err(VaultError::from(probe_error));
+        }
+    }
+    if required < size_of::<TOKEN_USER>() as u32 || required > MAX_TOKEN_USER_BYTES {
+        return Err(VaultError::from(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unexpected TokenUser buffer length",
+        )));
+    }
     let mut token_user_storage = vec![0_u64; (required as usize).div_ceil(size_of::<u64>())];
+    // SAFETY: token_user_storage 的可写字节容量至少为 required，且满足 TOKEN_USER 对齐。
     if unsafe {
         GetTokenInformation(
-            token,
+            token.as_raw_handle(),
             TokenUser,
             token_user_storage.as_mut_ptr().cast(),
             required,
@@ -621,6 +656,13 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
     {
         return Err(VaultError::from(std::io::Error::last_os_error()));
     }
+    if required < size_of::<TOKEN_USER>() as u32 {
+        return Err(VaultError::from(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "truncated TokenUser response",
+        )));
+    }
+    // SAFETY: 上方已通过编译期对齐断言及运行时字节下界校验，且 Win32 已初始化 TOKEN_USER。
     let token_user = unsafe { &*token_user_storage.as_ptr().cast::<TOKEN_USER>() };
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: 0x001F_01FF,
@@ -639,10 +681,16 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         },
     };
     let mut acl = ptr::null_mut();
+    // SAFETY: entry 指向有效的当前用户 SID（存活于 token_user_storage），acl 为可写输出槽。
     let status = unsafe { SetEntriesInAclW(1, &entry, ptr::null(), &mut acl) };
     if status != ERROR_SUCCESS {
         return Err(VaultError::from(std::io::Error::from_raw_os_error(
             status as i32,
+        )));
+    }
+    if acl.is_null() {
+        return Err(VaultError::from(std::io::Error::other(
+            "SetEntriesInAclW returned null ACL",
         )));
     }
     let _acl = AclHandle(acl);
@@ -654,6 +702,7 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         .encode_wide()
         .chain(Some(0))
         .collect::<Vec<_>>();
+    // SAFETY: path 为以 NUL 结尾的规范化 UTF-16 路径，acl 在 _acl 存活期间有效。
     let status = unsafe {
         SetNamedSecurityInfoW(
             path.as_ptr(),

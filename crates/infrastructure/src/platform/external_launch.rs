@@ -129,8 +129,9 @@ mod windows_registry {
     impl Drop for RegistryKey {
         /// Windows 注册表键为系统句柄，集中在析构时关闭而不依赖每个调用分支。
         fn drop(&mut self) {
+            // SAFETY: self.0 由 open_key/write_string 成功返回且非空，仅在此处关闭一次。
             unsafe {
-                RegCloseKey(self.0);
+                let _ = RegCloseKey(self.0);
             }
         }
     }
@@ -181,6 +182,7 @@ mod windows_registry {
         }
 
         let command_key = wide_null(COMMAND_KEY);
+        // SAFETY: command_key 为以 NUL 结尾的有效 UTF-16 字符串，仅操作当前用户 hive 下固定子键。
         let result = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, command_key.as_ptr()) };
         if result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND {
             return Err(registry_error(result));
@@ -201,10 +203,12 @@ mod windows_registry {
     fn open_key(path: &str, access: u32) -> AppResult<Option<RegistryKey>> {
         let path = wide_null(path);
         let mut key = ptr::null_mut();
+        // SAFETY: path 为以 NUL 结尾的 UTF-16 字符串，key 为有效栈上可写输出指针。
         let result =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut key) };
         match result {
-            ERROR_SUCCESS => Ok(Some(RegistryKey(key))),
+            ERROR_SUCCESS if !key.is_null() => Ok(Some(RegistryKey(key))),
+            ERROR_SUCCESS => Err(AppError::infrastructure("Windows 协议设置访问失败")),
             ERROR_FILE_NOT_FOUND => Ok(None),
             other => Err(registry_error(other)),
         }
@@ -220,6 +224,7 @@ mod windows_registry {
         let name = wide_null(name);
         let mut value_type = 0;
         let mut byte_count = 0;
+        // SAFETY: key.0 有效，name 为 NUL 结尾 UTF-16，数据指针为空仅查询值类型与所需字节数。
         let result = unsafe {
             RegQueryValueExW(
                 key.0,
@@ -236,11 +241,12 @@ mod windows_registry {
         if result != ERROR_SUCCESS && result != ERROR_MORE_DATA {
             return Err(registry_error(result));
         }
-        if byte_count > MAX_REGISTRY_STRING_BYTES || byte_count % 2 != 0 {
+        if byte_count > MAX_REGISTRY_STRING_BYTES || !byte_count.is_multiple_of(2) {
             return Err(AppError::configuration_corrupt("Windows 协议注册信息"));
         }
 
         let mut bytes = vec![0_u8; byte_count as usize];
+        // SAFETY: bytes 缓冲区可写长度与传入的 byte_count 一致，且受 MAX_REGISTRY_STRING_BYTES 限制。
         let result = unsafe {
             RegQueryValueExW(
                 key.0,
@@ -257,7 +263,10 @@ mod windows_registry {
         if result != ERROR_SUCCESS {
             return Err(registry_error(result));
         }
-        if (value_type != REG_SZ && value_type != REG_EXPAND_SZ) || byte_count > bytes.len() as u32
+        // 二次校验避免两次查询间被并发修改为奇数长度或非字符串类型。
+        if (value_type != REG_SZ && value_type != REG_EXPAND_SZ)
+            || byte_count > bytes.len() as u32
+            || !byte_count.is_multiple_of(2)
         {
             return Err(AppError::configuration_corrupt("Windows 协议注册信息"));
         }
@@ -284,6 +293,7 @@ mod windows_registry {
         let path = wide_null(path);
         let mut key = ptr::null_mut();
         let mut _disposition = 0;
+        // SAFETY: path 为 NUL 结尾 UTF-16，输出参数指向有效栈上变量，仅创建当前用户 hive 键。
         let result = unsafe {
             RegCreateKeyExW(
                 HKEY_CURRENT_USER,
@@ -300,6 +310,9 @@ mod windows_registry {
         if result != ERROR_SUCCESS {
             return Err(registry_error(result));
         }
+        if key.is_null() {
+            return Err(AppError::infrastructure("Windows 协议设置访问失败"));
+        }
         let key = RegistryKey(key);
         let value_name = name.map(wide_null);
         let value_name_ptr = value_name
@@ -309,8 +322,12 @@ mod windows_registry {
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect::<Vec<_>>();
-        let byte_count = u32::try_from(wide_value.len() * 2)
-            .map_err(|_| AppError::invalid("Windows 协议注册值过长"))?;
+        let byte_count = wide_value
+            .len()
+            .checked_mul(2)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .ok_or_else(|| AppError::invalid("Windows 协议注册值过长"))?;
+        // SAFETY: key.0 有效，value_name_ptr 为空或 NUL 结尾 UTF-16，wide_value 长度与 byte_count 精确一致。
         let result = unsafe {
             RegSetValueExW(
                 key.0,
@@ -333,6 +350,7 @@ mod windows_registry {
             return Ok(());
         };
         let name = wide_null(name);
+        // SAFETY: key.0 为有效已打开注册表键，name 为以 NUL 结尾的 UTF-16 字符串。
         let result = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
         if result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND {
             return Err(registry_error(result));

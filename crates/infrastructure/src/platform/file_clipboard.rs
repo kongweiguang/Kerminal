@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use kerminal_application::{AppError, AppResult, files::clipboard_download::FileClipboardPort};
@@ -252,24 +252,47 @@ fn unsupported_clipboard(action: &str) -> AppError {
 
 #[cfg(windows)]
 const CF_HDROP: u32 = 15;
+#[cfg(windows)]
+const CLIPBOARD_OPEN_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(windows)]
+const CLIPBOARD_INITIAL_BACKOFF: Duration = Duration::from_millis(5);
+#[cfg(windows)]
+const CLIPBOARD_MAX_BACKOFF: Duration = Duration::from_millis(25);
+
+/// RAII 管理短命剪贴板 owner 窗口，确保打开剪贴板失败或作用域退出时均释放 HWND。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+struct OwnedClipboardOwner(windows_sys::Win32::Foundation::HWND);
 
 #[cfg(windows)]
-#[repr(C)]
-struct DropFiles {
-    p_files: u32,
-    point: windows_sys::Win32::Foundation::POINT,
-    f_nc: i32,
-    f_wide: i32,
+impl Drop for OwnedClipboardOwner {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: self.0 由 CreateWindowExW 成功创建且由本守卫独占持有。
+            unsafe {
+                let _ = windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0);
+            }
+        }
+    }
 }
 
+/// 持有 `OpenClipboard` 成功打开的剪贴板会话与 owner 窗口；析构时先关闭剪贴板再销毁窗口。
+///
+/// @author kongweiguang
 #[cfg(windows)]
 pub(super) struct OpenClipboardGuard {
-    owner: windows_sys::Win32::Foundation::HWND,
+    owner: OwnedClipboardOwner,
 }
 
 #[cfg(windows)]
 impl OpenClipboardGuard {
     /// 使用隐藏的 STATIC 窗口作为 clipboard owner，避免 NULL owner 使 EmptyClipboard 后写入失败。
+    ///
+    /// Win32 未提供剪贴板解锁的内核等待事件，因此仅允许在阻塞线程池调用，并以总截止时间与
+    /// 指数退避有界重试；失败时先捕获 `OpenClipboard` 的错误码，避免被 `DestroyWindow` 覆盖。
+    ///
+    /// @author kongweiguang
     pub(super) fn open() -> AppResult<Self> {
         use windows_sys::Win32::{
             Foundation::HWND,
@@ -277,8 +300,10 @@ impl OpenClipboardGuard {
             UI::WindowsAndMessaging::{CreateWindowExW, WS_POPUP},
         };
 
+        // UTF-16 "STATIC\0"
         const STATIC_CLASS: [u16; 7] = [83, 84, 65, 84, 73, 67, 0];
         const EMPTY_TITLE: [u16; 1] = [0];
+        // SAFETY: 静态常量均以 NUL 结尾，不传额外窗口创建参数。
         let owner: HWND = unsafe {
             CreateWindowExW(
                 0,
@@ -301,123 +326,173 @@ impl OpenClipboardGuard {
                 io::Error::last_os_error(),
             ));
         }
+        let owner = OwnedClipboardOwner(owner);
 
-        for _ in 0..40 {
-            if unsafe { OpenClipboard(owner) } != 0 {
+        let deadline = Instant::now() + CLIPBOARD_OPEN_TIMEOUT;
+        let mut backoff = CLIPBOARD_INITIAL_BACKOFF;
+        loop {
+            // SAFETY: owner.0 在本守卫存活期间为有效隐藏窗口句柄。
+            if unsafe { OpenClipboard(owner.0) } != 0 {
                 return Ok(Self { owner });
             }
-            std::thread::sleep(Duration::from_millis(25));
+            // 必须在 owner 析构调用 DestroyWindow 前保存错误码，避免被后者覆写。
+            let source = io::Error::last_os_error();
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(AppError::infrastructure_with_source(
+                    "系统剪贴板正被其他程序占用",
+                    source,
+                ));
+            }
+            // 调用方均为 spawn_blocking 阻塞工作线程；Win32 无剪贴板释放等待句柄。
+            std::thread::sleep(backoff.min(remaining));
+            backoff = (backoff * 2).min(CLIPBOARD_MAX_BACKOFF);
         }
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(owner);
-        }
-        Err(AppError::infrastructure_with_source(
-            "系统剪贴板正被其他程序占用",
-            io::Error::last_os_error(),
-        ))
     }
 }
 
 #[cfg(windows)]
 impl Drop for OpenClipboardGuard {
-    /// 先关闭剪贴板，再销毁短命 owner；已交给系统的 CF_HDROP 内存由系统持有。
+    /// 先关闭剪贴板，再由 `owner` 析构销毁短命窗口；已交给系统的内存由系统持有。
+    ///
+    /// @author kongweiguang
     fn drop(&mut self) {
+        // SAFETY: 仅在 OpenClipboard 成功返回后构造 OpenClipboardGuard，此处成对关闭。
         unsafe {
-            windows_sys::Win32::System::DataExchange::CloseClipboard();
-            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.owner);
+            let _ = windows_sys::Win32::System::DataExchange::CloseClipboard();
         }
+        // `self.owner` 在本函数返回后自动 DestroyWindow。
+        let _ = self.owner.0;
+    }
+}
+
+/// RAII 持有已锁定的 `HGLOBAL` 内存，确保即使拷贝期间发生异常也能配对调用 `GlobalUnlock`。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+pub(super) struct GlobalLockGuard {
+    memory: windows_sys::Win32::Foundation::HGLOBAL,
+    ptr: *mut core::ffi::c_void,
+}
+
+#[cfg(windows)]
+impl GlobalLockGuard {
+    /// 锁定有效全局内存句柄；返回空指针时保留系统错误码供调用方诊断。
+    ///
+    /// @author kongweiguang
+    pub(super) fn lock(memory: windows_sys::Win32::Foundation::HGLOBAL) -> io::Result<Self> {
+        // SAFETY: 调用方保证 memory 为有效的 GMEM_MOVEABLE/剪贴板全局内存句柄。
+        let ptr = unsafe { windows_sys::Win32::System::Memory::GlobalLock(memory) };
+        if ptr.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { memory, ptr })
+    }
+
+    /// 返回当前已锁定缓冲区的起始地址，生命周期绑定到本守卫。
+    pub(super) fn as_ptr(&self) -> *mut core::ffi::c_void {
+        self.ptr
     }
 }
 
 #[cfg(windows)]
-/// 构造 Unicode DROPFILES 负载；双 NUL 终止路径表以满足 Shell 文件列表格式。
-fn dropfiles_payload(paths: &[PathBuf]) -> AppResult<Vec<u8>> {
-    use std::{mem::size_of, os::windows::ffi::OsStrExt};
-    use windows_sys::Win32::Foundation::POINT;
-
-    let header = DropFiles {
-        p_files: size_of::<DropFiles>() as u32,
-        point: POINT { x: 0, y: 0 },
-        f_nc: 0,
-        f_wide: 1,
-    };
-    let mut payload = Vec::new();
-    let header_bytes = unsafe {
-        std::slice::from_raw_parts(
-            (&header as *const DropFiles).cast::<u8>(),
-            size_of::<DropFiles>(),
-        )
-    };
-    payload.extend_from_slice(header_bytes);
-    for path in paths {
-        let encoded = path.as_os_str().encode_wide().collect::<Vec<_>>();
-        if encoded.is_empty() || encoded.contains(&0) {
-            return Err(AppError::invalid("系统剪贴板路径无效"));
-        }
-        for unit in encoded.into_iter().chain(std::iter::once(0)) {
-            payload.extend_from_slice(&unit.to_le_bytes());
+impl Drop for GlobalLockGuard {
+    fn drop(&mut self) {
+        // SAFETY: GlobalLockGuard 仅在 GlobalLock 成功返回非空指针后构造。
+        unsafe {
+            let _ = windows_sys::Win32::System::Memory::GlobalUnlock(self.memory);
         }
     }
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    Ok(payload)
+}
+
+/// 统一管理未移交系统的可移动全局剪贴板内存，避免在多条失败分支手写 `GlobalFree`。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+pub(super) struct OwnedGlobal(windows_sys::Win32::Foundation::HGLOBAL);
+
+#[cfg(windows)]
+impl OwnedGlobal {
+    /// 分配可移动全局内存并复制非空载荷；空字节拒绝分配，避免 Win32 零字节句柄锁失败。
+    ///
+    /// @author kongweiguang
+    pub(super) fn from_bytes(bytes: &[u8]) -> AppResult<Self> {
+        use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc};
+
+        if bytes.is_empty() {
+            return Err(AppError::invalid("系统剪贴板数据不能为空"));
+        }
+        // SAFETY: GMEM_MOVEABLE 与非零长度满足 SetClipboardData 的全局内存契约。
+        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
+        if memory.is_null() {
+            return Err(AppError::infrastructure_with_source(
+                "分配系统剪贴板内存失败",
+                io::Error::last_os_error(),
+            ));
+        }
+        let owned = Self(memory);
+        let guard = GlobalLockGuard::lock(owned.0).map_err(|source| {
+            AppError::infrastructure_with_source("锁定系统剪贴板内存失败", source)
+        })?;
+        // SAFETY: guard.as_ptr() 可写且容量恰好为 bytes.len()，与 bytes 源切片无重叠。
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), guard.as_ptr().cast::<u8>(), bytes.len());
+        }
+        Ok(owned)
+    }
+
+    /// 借出底层 `HGLOBAL` 供 `SetClipboardData` 使用。
+    pub(super) fn as_raw(&self) -> windows_sys::Win32::Foundation::HGLOBAL {
+        self.0
+    }
+
+    /// 在 `SetClipboardData` 成功后放弃本地所有权，由 Windows 接管内存释放。
+    pub(super) fn release_ownership(&mut self) {
+        self.0 = std::ptr::null_mut();
+    }
 }
 
 #[cfg(windows)]
-/// 用 GlobalAlloc 分配可转移所有权的 CF_HDROP 内存块，并在 API 失败时释放本地所有权。
+impl Drop for OwnedGlobal {
+    /// 只有未移交系统的全局内存由本地释放。
+    ///
+    /// @author kongweiguang
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: self.0 由 GlobalAlloc 成功返回且尚未移交系统。
+            unsafe {
+                let _ = windows_sys::Win32::Foundation::GlobalFree(self.0);
+            }
+        }
+    }
+}
+
+/// 复用对齐无关的安全 `encode_dropfiles` 编码器生成 Unicode `CF_HDROP` 载荷。
+///
+/// @author kongweiguang
+#[cfg(windows)]
 pub(super) fn write_windows_file_clipboard(paths: &[PathBuf]) -> AppResult<()> {
-    use windows_sys::Win32::{
-        Foundation::GlobalFree,
-        System::{
-            DataExchange::{EmptyClipboard, SetClipboardData},
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-        },
-    };
+    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, SetClipboardData};
 
-    let payload = dropfiles_payload(paths)?;
-    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, payload.len()) };
-    if memory.is_null() {
+    let payload = super::rdp_clipboard::dropfiles::encode_dropfiles(paths)?;
+    let mut memory = OwnedGlobal::from_bytes(&payload)?;
+
+    let _clipboard = OpenClipboardGuard::open()?;
+    // SAFETY: _clipboard 已持有当前线程打开的剪贴板。
+    if unsafe { EmptyClipboard() } == 0 {
         return Err(AppError::infrastructure_with_source(
-            "分配系统剪贴板内存失败",
+            "清空旧系统剪贴板失败",
             io::Error::last_os_error(),
         ));
     }
-    let locked = unsafe { GlobalLock(memory) };
-    if locked.is_null() {
-        let source = io::Error::last_os_error();
-        unsafe { GlobalFree(memory) };
-        return Err(AppError::infrastructure_with_source(
-            "锁定系统剪贴板内存失败",
-            source,
-        ));
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(payload.as_ptr(), locked.cast::<u8>(), payload.len());
-        GlobalUnlock(memory);
-    }
-
-    let _clipboard = match OpenClipboardGuard::open() {
-        Ok(clipboard) => clipboard,
-        Err(error) => {
-            unsafe { GlobalFree(memory) };
-            return Err(error);
-        }
-    };
-    if unsafe { EmptyClipboard() } == 0 {
-        let source = io::Error::last_os_error();
-        unsafe { GlobalFree(memory) };
-        return Err(AppError::infrastructure_with_source(
-            "清空旧系统剪贴板失败",
-            source,
-        ));
-    }
-    if unsafe { SetClipboardData(CF_HDROP, memory) }.is_null() {
-        let source = io::Error::last_os_error();
-        unsafe { GlobalFree(memory) };
+    // SAFETY: memory 为有效的 GMEM_MOVEABLE 句柄；仅在 SetClipboardData 返回非空时转移所有权。
+    if unsafe { SetClipboardData(CF_HDROP, memory.as_raw()) }.is_null() {
         return Err(AppError::infrastructure_with_source(
             "写入系统文件剪贴板失败",
-            source,
+            io::Error::last_os_error(),
         ));
     }
+    memory.release_ownership();
     Ok(())
 }
 

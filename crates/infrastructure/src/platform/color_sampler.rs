@@ -134,8 +134,6 @@ fn sample_screen_color_blocking(
     timeout: Duration,
     cancellation: CancellationToken,
 ) -> io::Result<ColorSampleOutcome> {
-    use std::thread;
-
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON,
     };
@@ -163,6 +161,7 @@ fn sample_screen_color_blocking(
     let _hook = LowLevelMouseHook::install(class.module)?;
     let left_button = i32::from(VK_LBUTTON);
     let escape_key = i32::from(VK_ESCAPE);
+    // SAFETY: GetAsyncKeyState 无前置条件，只读取当前左键实时状态高位。
     if !key_is_down(unsafe { GetAsyncKeyState(left_button) }) {
         let _ = MOUSE_CAPTURE_PHASE.compare_exchange(
             MouseCapturePhase::AwaitingTriggerRelease as u8,
@@ -182,7 +181,7 @@ fn sample_screen_color_blocking(
                 x: CAPTURED_CURSOR_X.load(Ordering::SeqCst),
                 y: CAPTURED_CURSOR_Y.load(Ordering::SeqCst),
             };
-            return ScreenDc::acquire()?
+            return OwnedDc::screen()?
                 .pixel(point)
                 .map(ColorSampleOutcome::Selected);
         }
@@ -191,6 +190,7 @@ fn sample_screen_color_blocking(
                 ColorSampleCancellation::RequestCancelled,
             ));
         }
+        // SAFETY: GetAsyncKeyState 无前置条件，只读取 Esc 实时状态高位。
         if key_is_down(unsafe { GetAsyncKeyState(escape_key) }) {
             return Ok(ColorSampleOutcome::Cancelled(
                 ColorSampleCancellation::Escape,
@@ -202,7 +202,8 @@ fn sample_screen_color_blocking(
         if remaining.is_zero() {
             break;
         }
-        thread::sleep(POLL_INTERVAL.min(remaining));
+        // 借助 MsgWaitForMultipleObjects 在新输入/窗口消息到达时立即唤醒，无消息时按帧间隔休眠。
+        wait_for_thread_messages(POLL_INTERVAL.min(remaining));
     }
 
     Ok(ColorSampleOutcome::Cancelled(
@@ -320,6 +321,7 @@ impl LowLevelMouseHook {
     fn install(module: windows_sys::Win32::Foundation::HINSTANCE) -> io::Result<Self> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_MOUSE_LL};
 
+        // SAFETY: low_level_mouse_proc 满足 HOOKPROC 的 system ABI，module 来自当前进程 GetModuleHandleW。
         let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), module, 0) };
         if hook.is_null() {
             return Err(last_windows_error("SetWindowsHookExW failed"));
@@ -332,25 +334,30 @@ impl LowLevelMouseHook {
 impl Drop for LowLevelMouseHook {
     /// Keeps the hook alive briefly for a matching release, then always unhooks it.
     fn drop(&mut self) {
-        use std::thread;
-
         use windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
         let deadline = Instant::now() + HOOK_RELEASE_DRAIN_TIMEOUT;
-        while current_mouse_capture_phase() == MouseCapturePhase::AwaitingSelectionRelease
-            && Instant::now() < deadline
-        {
+        while current_mouse_capture_phase() == MouseCapturePhase::AwaitingSelectionRelease {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
             let _ = pump_thread_messages();
-            thread::sleep(POLL_INTERVAL);
+            wait_for_thread_messages(POLL_INTERVAL.min(remaining));
         }
+        // SAFETY: self.0 由 SetWindowsHookExW 成功返回且仅在此处卸载一次。
         unsafe {
-            UnhookWindowsHookEx(self.0);
+            let _ = UnhookWindowsHookEx(self.0);
         }
     }
 }
 
 #[cfg(windows)]
 /// Consumes only the selected left-click pair; every other input event continues through the hook chain.
+///
+/// # Safety
+/// 由 Win32 `WH_MOUSE_LL` 回调机制以 `system` ABI 调用；当 `code >= 0` 且 `data != 0` 时，
+/// `data` 必须指向调用期间有效的 `MSLLHOOKSTRUCT`。
 unsafe extern "system" fn low_level_mouse_proc(
     code: i32,
     message: windows_sys::Win32::Foundation::WPARAM,
@@ -360,13 +367,31 @@ unsafe extern "system" fn low_level_mouse_proc(
         CallNextHookEx, MSLLHOOKSTRUCT, WM_LBUTTONDOWN, WM_LBUTTONUP,
     };
 
-    if code >= 0 && (message as u32 == WM_LBUTTONDOWN || message as u32 == WM_LBUTTONUP) {
+    // 使用完整 WPARAM 比较并校验 data 非空，防止截断或异常空指针解引用。
+    if code >= 0
+        && data != 0
+        && (message == WM_LBUTTONDOWN as usize || message == WM_LBUTTONUP as usize)
+    {
+        // SAFETY: Win32 保证 WH_MOUSE_LL 在 code >= 0 时 data 指向有效且已对齐的 MSLLHOOKSTRUCT。
         let event = unsafe { &*(data as *const MSLLHOOKSTRUCT) };
         if handle_hook_mouse_message(message as u32, event.pt) {
             return 1;
         }
     }
+    // SAFETY: 按 Win32 低级钩子契约原样透传参数给后续钩子链。
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, message, data) }
+}
+
+/// 通过 `MsgWaitForMultipleObjects` 等待当前线程消息队列，有钩子或窗口消息时即时唤醒。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+fn wait_for_thread_messages(timeout: Duration) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MsgWaitForMultipleObjects, QS_ALLINPUT};
+
+    let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    // SAFETY: 句柄数 0 且句柄指针为空，仅等待当前线程消息队列或超时到期。
+    let _ = unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, timeout_ms, QS_ALLINPUT) };
 }
 
 #[cfg(windows)]
@@ -377,15 +402,17 @@ fn pump_thread_messages() -> io::Result<()> {
     };
 
     let mut message = MSG::default();
+    // SAFETY: message 为有效栈上 MSG，空 HWND 取出当前线程所有窗口与钩子消息。
     while unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
         if message.message == WM_QUIT {
             return Err(io::Error::other(
                 "color sampler message loop received WM_QUIT",
             ));
         }
+        // SAFETY: message 刚由 PeekMessageW 成功填充。
         unsafe {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+            let _ = TranslateMessage(&message);
+            let _ = DispatchMessageW(&message);
         }
     }
     Ok(())
@@ -409,6 +436,7 @@ impl MagnifierClass {
             CS_HREDRAW, CS_VREDRAW, RegisterClassExW, WNDCLASSEXW,
         };
 
+        // SAFETY: 传入空指针获取当前可执行模块句柄，无需释放。
         let module = unsafe { GetModuleHandleW(std::ptr::null()) };
         if module.is_null() {
             return Err(last_windows_error("GetModuleHandleW failed"));
@@ -428,6 +456,7 @@ impl MagnifierClass {
             lpszClassName: name.as_ptr(),
             hIconSm: std::ptr::null_mut(),
         };
+        // SAFETY: class.cbSize 已精确初始化，name 以 NUL 结尾且 magnifier_window_proc 满足 WNDPROC ABI。
         if unsafe { RegisterClassExW(&class) } == 0 {
             return Err(last_windows_error("RegisterClassExW failed"));
         }
@@ -439,8 +468,9 @@ impl MagnifierClass {
 impl Drop for MagnifierClass {
     /// Unregisters the temporary class after the associated window is destroyed.
     fn drop(&mut self) {
+        // SAFETY: self.name 与 self.module 匹配本结构成功注册的临时窗口类。
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::UnregisterClassW(
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::UnregisterClassW(
                 self.name.as_ptr(),
                 self.module,
             );
@@ -464,6 +494,7 @@ impl MagnifierWindow {
             WS_EX_TRANSPARENT, WS_POPUP,
         };
 
+        // SAFETY: class 已注册并在本窗口存活期间保持有效，无额外创建参数。
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED
@@ -499,6 +530,7 @@ impl MagnifierWindow {
     fn set_layered_opaque(&self) -> io::Result<()> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{LWA_ALPHA, SetLayeredWindowAttributes};
 
+        // SAFETY: self.hwnd 为本结构持有的 WS_EX_LAYERED 窗口。
         if unsafe { SetLayeredWindowAttributes(self.hwnd, 0, u8::MAX, LWA_ALPHA) } == 0 {
             return Err(last_windows_error("SetLayeredWindowAttributes failed"));
         }
@@ -523,6 +555,7 @@ impl MagnifierWindow {
         };
         MAGNIFIER_CURRENT_SIZE.store(size, Ordering::SeqCst);
         if self.position != Some((x, y, size)) {
+            // SAFETY: self.hwnd 有效且仅在当前创建线程上调整位置与显示状态。
             if unsafe {
                 SetWindowPos(
                     self.hwnd,
@@ -539,14 +572,7 @@ impl MagnifierWindow {
             }
             self.position = Some((x, y, size));
         }
-        let dc = unsafe { windows_sys::Win32::Graphics::Gdi::GetDC(self.hwnd) };
-        if dc.is_null() {
-            return Err(last_windows_error("GetDC for magnifier failed"));
-        }
-        let target = WindowDc {
-            hwnd: self.hwnd,
-            dc,
-        };
+        let target = OwnedDc::for_window(self.hwnd)?;
         draw_magnifier_contents(target.dc, cursor, size)
     }
 
@@ -557,6 +583,7 @@ impl MagnifierWindow {
             SWP_NOZORDER, SetWindowPos,
         };
 
+        // SAFETY: self.hwnd 为当前线程创建的有效放大镜窗口。
         if unsafe {
             SetWindowPos(
                 self.hwnd,
@@ -584,8 +611,9 @@ impl MagnifierWindow {
 impl Drop for MagnifierWindow {
     /// Destroys the per-request overlay on its creating worker thread.
     fn drop(&mut self) {
+        // SAFETY: self.hwnd 由本结构独占持有且仅在此创建线程销毁一次。
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
         }
     }
 }
@@ -598,9 +626,13 @@ fn magnifier_placement(cursor: windows_sys::Win32::Foundation::POINT) -> Option<
         SM_YVIRTUALSCREEN,
     };
 
+    // SAFETY: GetSystemMetrics 仅查询只读虚拟屏幕尺寸指标，无指针参数。
     let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    // SAFETY: 同上，读取虚拟屏幕顶部坐标。
     let top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    // SAFETY: 同上，读取虚拟屏幕宽度。
     let right = left.saturating_add(unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) });
+    // SAFETY: 同上，读取虚拟屏幕高度。
     let bottom = top.saturating_add(unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) });
     let safe_gap = MAGNIFIER_GAP + MAGNIFIER_SAMPLE_RADIUS + 1;
     let right_space = right
@@ -655,11 +687,12 @@ fn draw_magnifier_contents(
     window_size: i32,
 ) -> io::Result<()> {
     use windows_sys::Win32::Graphics::Gdi::{
-        COLORONCOLOR, CreatePen, LineTo, MoveToEx, PS_SOLID, SRCCOPY, SetStretchBltMode, StretchBlt,
+        COLORONCOLOR, LineTo, MoveToEx, PS_SOLID, SRCCOPY, SetStretchBltMode, StretchBlt,
     };
 
-    let source = ScreenDc::acquire()?;
+    let source = OwnedDc::screen()?;
     let image_size = window_size - MAGNIFIER_IMAGE_ORIGIN * 2;
+    // SAFETY: target 与 source.dc 均为当前线程有效 HDC，缩放尺寸与源区域均合法。
     if unsafe { SetStretchBltMode(target, COLORONCOLOR) } == 0
         || unsafe {
             StretchBlt(
@@ -668,7 +701,7 @@ fn draw_magnifier_contents(
                 MAGNIFIER_IMAGE_ORIGIN,
                 image_size,
                 image_size,
-                source.0,
+                source.dc,
                 cursor.x - MAGNIFIER_SAMPLE_RADIUS,
                 cursor.y - MAGNIFIER_SAMPLE_RADIUS,
                 MAGNIFIER_SAMPLE_RADIUS * 2 + 1,
@@ -680,19 +713,17 @@ fn draw_magnifier_contents(
         return Err(last_windows_error("StretchBlt magnifier capture failed"));
     }
 
-    let grid_pen = unsafe { CreatePen(PS_SOLID, 1, 0x00606060) };
-    if grid_pen.is_null() {
-        return Err(last_windows_error("CreatePen for magnifier grid failed"));
-    }
+    let grid_pen = OwnedPen::create(PS_SOLID, 1, 0x00606060)?;
     let grid = SelectedPen::select(target, grid_pen)?;
     for index in 1..(MAGNIFIER_SAMPLE_RADIUS * 2 + 1) {
         let offset =
             MAGNIFIER_IMAGE_ORIGIN + index * image_size / (MAGNIFIER_SAMPLE_RADIUS * 2 + 1);
+        // SAFETY: target 有效且已选入 grid_pen；瞬态预览网格不因单条线失败中止。
         unsafe {
-            MoveToEx(target, offset, MAGNIFIER_IMAGE_ORIGIN, std::ptr::null_mut());
-            LineTo(target, offset, MAGNIFIER_IMAGE_ORIGIN + image_size);
-            MoveToEx(target, MAGNIFIER_IMAGE_ORIGIN, offset, std::ptr::null_mut());
-            LineTo(target, MAGNIFIER_IMAGE_ORIGIN + image_size, offset);
+            let _ = MoveToEx(target, offset, MAGNIFIER_IMAGE_ORIGIN, std::ptr::null_mut());
+            let _ = LineTo(target, offset, MAGNIFIER_IMAGE_ORIGIN + image_size);
+            let _ = MoveToEx(target, MAGNIFIER_IMAGE_ORIGIN, offset, std::ptr::null_mut());
+            let _ = LineTo(target, MAGNIFIER_IMAGE_ORIGIN + image_size, offset);
         }
     }
     drop(grid);
@@ -701,80 +732,92 @@ fn draw_magnifier_contents(
         + MAGNIFIER_SAMPLE_RADIUS * image_size / (MAGNIFIER_SAMPLE_RADIUS * 2 + 1);
     let center_end = MAGNIFIER_IMAGE_ORIGIN
         + (MAGNIFIER_SAMPLE_RADIUS + 1) * image_size / (MAGNIFIER_SAMPLE_RADIUS * 2 + 1);
-    let marker_pen = unsafe { CreatePen(PS_SOLID, 2, 0x00FFFFFF) };
-    if marker_pen.is_null() {
-        return Err(last_windows_error("CreatePen for magnifier marker failed"));
-    }
+    let marker_pen = OwnedPen::create(PS_SOLID, 2, 0x00FFFFFF)?;
     let marker = SelectedPen::select(target, marker_pen)?;
+    // SAFETY: target 有效且已选入 marker_pen，绘制中心像素框后由 marker 析构恢复。
     unsafe {
-        MoveToEx(target, center_start, center_start, std::ptr::null_mut());
-        LineTo(target, center_end, center_start);
-        LineTo(target, center_end, center_end);
-        LineTo(target, center_start, center_end);
-        LineTo(target, center_start, center_start);
+        let _ = MoveToEx(target, center_start, center_start, std::ptr::null_mut());
+        let _ = LineTo(target, center_end, center_start);
+        let _ = LineTo(target, center_end, center_end);
+        let _ = LineTo(target, center_start, center_end);
+        let _ = LineTo(target, center_start, center_start);
     }
     drop(marker);
     Ok(())
 }
 
+/// RAII 托管临时 GDI 画笔，避免 `SelectObject` 前或失败分支遗漏 `DeleteObject`。
+///
+/// @author kongweiguang
 #[cfg(windows)]
-/// Restores the previous GDI selection and deletes the request-local drawing pen.
+struct OwnedPen(windows_sys::Win32::Graphics::Gdi::HPEN);
+
+#[cfg(windows)]
+impl OwnedPen {
+    /// 创建纯色实线画笔并交由 RAII 释放。
+    fn create(style: i32, width: i32, color: u32) -> io::Result<Self> {
+        // SAFETY: CreatePen 参数为纯标量，返回句柄交由 OwnedPen 独占释放。
+        let pen = unsafe { windows_sys::Win32::Graphics::Gdi::CreatePen(style, width, color) };
+        if pen.is_null() {
+            return Err(last_windows_error("CreatePen for magnifier failed"));
+        }
+        Ok(Self(pen))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OwnedPen {
+    fn drop(&mut self) {
+        // SAFETY: self.0 由 CreatePen 成功返回且在从 DC 还原后释放一次。
+        unsafe {
+            let _ = windows_sys::Win32::Graphics::Gdi::DeleteObject(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+/// Restores the previous GDI selection before deleting the request-local drawing pen.
 struct SelectedPen {
     dc: windows_sys::Win32::Graphics::Gdi::HDC,
-    pen: windows_sys::Win32::Graphics::Gdi::HPEN,
+    _pen: OwnedPen,
     previous: windows_sys::Win32::Graphics::Gdi::HGDIOBJ,
 }
 
 #[cfg(windows)]
 impl SelectedPen {
     /// Selects a new pen and rejects GDI's invalid-object sentinel before drawing.
-    fn select(
-        dc: windows_sys::Win32::Graphics::Gdi::HDC,
-        pen: windows_sys::Win32::Graphics::Gdi::HPEN,
-    ) -> io::Result<Self> {
+    fn select(dc: windows_sys::Win32::Graphics::Gdi::HDC, pen: OwnedPen) -> io::Result<Self> {
         use windows_sys::Win32::Graphics::Gdi::SelectObject;
 
-        let previous = unsafe { SelectObject(dc, pen) };
+        // SAFETY: dc 与 pen.0 均为当前线程有效 GDI 对象；失败时 pen 在作用域退出自动 DeleteObject。
+        let previous = unsafe { SelectObject(dc, pen.0) };
         if previous.is_null() || previous == -1isize as _ {
-            unsafe {
-                windows_sys::Win32::Graphics::Gdi::DeleteObject(pen);
-            }
             return Err(last_windows_error("SelectObject for magnifier pen failed"));
         }
-        Ok(Self { dc, pen, previous })
+        Ok(Self {
+            dc,
+            _pen: pen,
+            previous,
+        })
     }
 }
 
 #[cfg(windows)]
 impl Drop for SelectedPen {
-    /// Restores GDI state before releasing the temporary pen.
+    /// 先恢复旧 GDI 对象，再交由 `_pen` 析构释放临时画笔。
     fn drop(&mut self) {
+        // SAFETY: self.previous 为先前 SelectObject 返回的有效对象，需在删除 _pen 前选回 DC。
         unsafe {
-            windows_sys::Win32::Graphics::Gdi::SelectObject(self.dc, self.previous);
-            windows_sys::Win32::Graphics::Gdi::DeleteObject(self.pen);
-        }
-    }
-}
-
-#[cfg(windows)]
-/// Owns a window DC acquired from the magnifier.
-struct WindowDc {
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    dc: windows_sys::Win32::Graphics::Gdi::HDC,
-}
-
-#[cfg(windows)]
-impl Drop for WindowDc {
-    /// Releases the window DC on the same worker thread that acquired it.
-    fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Graphics::Gdi::ReleaseDC(self.hwnd, self.dc);
+            let _ = windows_sys::Win32::Graphics::Gdi::SelectObject(self.dc, self.previous);
         }
     }
 }
 
 #[cfg(windows)]
 /// Handles paint and hit-test messages without activating the magnifier or taking pointer input.
+///
+/// # Safety
+/// 由 Win32 窗口消息分发机制以 `system` ABI 调用；`hwnd` 必须为当前线程创建的有效放大镜窗口句柄。
 unsafe extern "system" fn magnifier_window_proc(
     hwnd: windows_sys::Win32::Foundation::HWND,
     message: u32,
@@ -793,6 +836,7 @@ unsafe extern "system" fn magnifier_window_proc(
         WM_NCHITTEST => HTTRANSPARENT as isize,
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
+            // SAFETY: hwnd 与栈上 paint 在 WM_PAINT 分支内有效，并与 EndPaint 严格配对。
             let dc = unsafe { BeginPaint(hwnd, &mut paint) };
             if !dc.is_null() {
                 let point = windows_sys::Win32::Foundation::POINT {
@@ -804,11 +848,13 @@ unsafe extern "system" fn magnifier_window_proc(
                     let _ = draw_magnifier_contents(dc, point, size);
                 }
             }
+            // SAFETY: BeginPaint 与 EndPaint 在同一 WM_PAINT 回调内成对调用。
             unsafe {
-                EndPaint(hwnd, &paint);
+                let _ = EndPaint(hwnd, &paint);
             }
             0
         }
+        // SAFETY: 未拦截消息按 Win32 默认窗口过程转发。
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
@@ -834,11 +880,13 @@ fn key_is_down(state: i16) -> bool {
 fn ensure_input_desktop_matches_thread() -> io::Result<()> {
     use windows_sys::Win32::System::{StationsAndDesktops::*, Threading::GetCurrentThreadId};
 
+    // SAFETY: GetCurrentThreadId 与 GetThreadDesktop 仅查询当前线程关联桌面，返回句柄无需关闭。
     let thread_desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
     if thread_desktop.is_null() {
         return Err(last_windows_error("GetThreadDesktop failed"));
     }
 
+    // SAFETY: 请求只读对象权限打开当前输入桌面，返回句柄交由 InputDesktopGuard 释放。
     let input_desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
     if input_desktop.is_null() {
         return Err(last_windows_error("OpenInputDesktop failed"));
@@ -866,8 +914,10 @@ fn user_object_name(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Resul
 
     const MAX_NAME_BYTES: u32 = 4096;
     let mut required_bytes = 0u32;
+    // SAFETY: 空缓冲区仅探测桌面对象名称所需的字节数。
     unsafe {
-        GetUserObjectInformationW(handle, UOI_NAME, ptr::null_mut(), 0, &mut required_bytes);
+        let _ =
+            GetUserObjectInformationW(handle, UOI_NAME, ptr::null_mut(), 0, &mut required_bytes);
     }
     if required_bytes == 0 || required_bytes > MAX_NAME_BYTES {
         return Err(last_windows_error(
@@ -884,6 +934,7 @@ fn user_object_name(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Resul
     }
 
     let mut buffer = vec![0u16; unit_count];
+    // SAFETY: buffer 容量精确匹配 required_bytes 且已通过 MAX_NAME_BYTES 与偶数边界校验。
     if unsafe {
         GetUserObjectInformationW(
             handle,
@@ -896,11 +947,14 @@ fn user_object_name(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Resul
     {
         return Err(last_windows_error("GetUserObjectInformationW failed"));
     }
-    let end = buffer
+    // 仅扫描二次调用实际写入的范围，避免两次查询间长度变化时读入未用尾单元。
+    let written_units = ((required_bytes as usize) / size_of::<u16>()).min(buffer.len());
+    let written = &buffer[..written_units];
+    let end = written
         .iter()
         .position(|unit| *unit == 0)
-        .unwrap_or(buffer.len());
-    String::from_utf16(&buffer[..end]).map_err(|_| {
+        .unwrap_or(written.len());
+    String::from_utf16(&written[..end]).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "desktop name is not valid UTF-16",
@@ -916,6 +970,7 @@ fn cursor_position() -> io::Result<windows_sys::Win32::Foundation::POINT> {
     use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
     let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: point 指向有效栈上可写 POINT。
     if unsafe { GetCursorPos(&mut point) } == 0 {
         return Err(last_windows_error("GetCursorPos failed"));
     }
@@ -932,29 +987,41 @@ impl Drop for InputDesktopGuard {
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
+        // SAFETY: self.0 由 OpenInputDesktop 成功返回且仅关闭一次。
         unsafe {
-            windows_sys::Win32::System::StationsAndDesktops::CloseDesktop(self.0);
+            let _ = windows_sys::Win32::System::StationsAndDesktops::CloseDesktop(self.0);
         }
     }
 }
 
+/// 统一托管窗口 DC 与屏幕 DC，合并原先重复的 `WindowDc`/`ScreenDc` RAII 封装。
+///
+/// @author kongweiguang
 #[cfg(windows)]
-/// Owns the screen DC only while one selected pixel is read.
-struct ScreenDc(windows_sys::Win32::Graphics::Gdi::HDC);
+struct OwnedDc {
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    dc: windows_sys::Win32::Graphics::Gdi::HDC,
+}
 
 #[cfg(windows)]
-impl ScreenDc {
-    /// Acquires the current desktop's DC without creating or activating a window.
-    ///
-    /// @author kongweiguang
-    fn acquire() -> io::Result<Self> {
+impl OwnedDc {
+    /// 获取指定窗口（或 `null` 表示当前屏幕）的 GDI DC。
+    fn for_window(hwnd: windows_sys::Win32::Foundation::HWND) -> io::Result<Self> {
         use windows_sys::Win32::Graphics::Gdi::GetDC;
 
-        let dc = unsafe { GetDC(std::ptr::null_mut()) };
+        // SAFETY: hwnd 为空（屏幕 DC）或调用方持有的有效窗口句柄。
+        let dc = unsafe { GetDC(hwnd) };
         if dc.is_null() {
             return Err(last_windows_error("GetDC failed"));
         }
-        Ok(Self(dc))
+        Ok(Self { hwnd, dc })
+    }
+
+    /// Acquires the current desktop's DC without creating or activating a window.
+    ///
+    /// @author kongweiguang
+    fn screen() -> io::Result<Self> {
+        Self::for_window(std::ptr::null_mut())
     }
 
     /// Reads one `COLORREF` and converts Win32's 0x00BBGGRR layout into RGB channels.
@@ -963,7 +1030,8 @@ impl ScreenDc {
     fn pixel(&self, point: windows_sys::Win32::Foundation::POINT) -> io::Result<SampledColor> {
         use windows_sys::Win32::Graphics::Gdi::{CLR_INVALID, GetPixel};
 
-        let color = unsafe { GetPixel(self.0, point.x, point.y) };
+        // SAFETY: self.dc 在本守卫存活期间为当前线程有效 HDC。
+        let color = unsafe { GetPixel(self.dc, point.x, point.y) };
         if color == CLR_INVALID {
             return Err(last_windows_error("GetPixel returned CLR_INVALID"));
         }
@@ -976,13 +1044,14 @@ impl ScreenDc {
 }
 
 #[cfg(windows)]
-impl Drop for ScreenDc {
-    /// Releases the GDI screen DC on the same worker thread that acquired it.
+impl Drop for OwnedDc {
+    /// Releases the GDI DC on the same worker thread that acquired it.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
+        // SAFETY: self.hwnd 与 self.dc 来自同一次 GetDC 调用且仅释放一次。
         unsafe {
-            windows_sys::Win32::Graphics::Gdi::ReleaseDC(std::ptr::null_mut(), self.0);
+            let _ = windows_sys::Win32::Graphics::Gdi::ReleaseDC(self.hwnd, self.dc);
         }
     }
 }

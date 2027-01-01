@@ -22,12 +22,6 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 /// 以私有子模块嵌入现有网络边界，避免复制出第二套 URL/DNS/重定向策略。
-///
-/// 相对路径以本文件所在目录为基准，指向同目录的 `network.rs`；该文件由安装器
-/// 统一维护，这里只做包含，不修改其内容。`allow(dead_code)` 只吸收该模块中仅供
-/// 自身测试使用的条目在非测试构建里的未使用告警；本任务不允许改动 `network.rs`，
-/// 只能在包含处抑制这条非行为性告警。
-#[allow(dead_code)]
 #[path = "network.rs"]
 mod network;
 
@@ -274,29 +268,29 @@ pub(super) async fn download_until(
         // 入口原本存在则必须原样打开：检查后被删除或替换都明确失败，不重建，
         // 重建会把下载成果重新绑定到可疑路径。创建本身是有副作用操作，打开
         // 前后都复核取消/截止：等待期间到达的取消或超时不再继续后续截断。
-        if staging.is_none() {
-            let create = if entry_staging_exists {
-                StagingCreate::Existing
-            } else {
-                StagingCreate::Fresh
-            };
-            // 入口确认过的长度在会话内唯一可信；Fresh 新建文件必为 0。200
-            // 回退会把 offset 归零，因此不能用当时的 offset 复核既有文件。
-            let expected = if matches!(create, StagingCreate::Fresh) {
-                0
-            } else {
-                entry_offset
-            };
-            staging = Some(
+        let mut file = match staging.take() {
+            Some(file) => file,
+            None => {
+                let create = if entry_staging_exists {
+                    StagingCreate::Existing
+                } else {
+                    StagingCreate::Fresh
+                };
+                // 入口确认过的长度在会话内唯一可信；Fresh 新建文件必为 0。200
+                // 回退会把 offset 归零，因此不能用当时的 offset 复核既有文件。
+                let expected = if matches!(create, StagingCreate::Fresh) {
+                    0
+                } else {
+                    entry_offset
+                };
                 guard_staging_side_effect(
                     cancellation,
                     deadline,
                     open_verified_staging(path, expected, create),
                 )
-                .await?,
-            );
-        }
-        let mut file = staging.take().expect("暂存在上一行已准备为 Some");
+                .await?
+            }
+        };
         // 只写已验证句柄，绝不重新按名打开：截断动作发生在句柄复核之后
         // （200 回退）或打开时已被长度复核约束（206 续传），检查与写入之间
         // 不存在可替换窗口。从零重写先截断到 0 再 seek 到写入起点，保持长度
@@ -643,18 +637,10 @@ async fn ensure_single_link(file: &tokio::fs::File, metadata: &std::fs::Metadata
     }
     #[cfg(windows)]
     {
-        let checked = {
-            use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Storage::FileSystem::{
-                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-            };
-            let mut information = BY_HANDLE_FILE_INFORMATION::default();
-            // 阻塞系统调用在异步上下文执行是可接受的：单次调用无等待、纳秒级。
-            let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) };
-            ok != 0 && information.nNumberOfLinks == 1
-        };
         let _ = metadata;
-        checked
+        // 复用 `layout::is_single_link_handle` 的统一句柄级硬链接检查，避免重复 unsafe。
+        // 单次 Win32 同步查询无阻塞等待、纳秒级返回。
+        crate::plugins::layout::is_single_link_handle(file).unwrap_or(false)
     }
     #[cfg(not(any(unix, windows)))]
     {

@@ -3,10 +3,7 @@
 //! @author kongweiguang
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -26,11 +23,62 @@ const SHOW_ID: &str = "kerminal.tray.show";
 const HIDE_ID: &str = "kerminal.tray.hide";
 const QUIT_ID: &str = "kerminal.tray.quit";
 const MAX_EVENTS_PER_SOURCE_PER_TURN: usize = 32;
+const TRAY_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const TRAY_BACKPRESSURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// 使用 `Mutex + Condvar` 承载停止信号，消除关闭时依赖 `thread::sleep` 带来的轮询尾延迟。
+///
+/// @author kongweiguang
+#[derive(Default)]
+struct TrayStopSignal {
+    stopped: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl TrayStopSignal {
+    /// 置位停止标志并立即唤醒正在空闲等待或背压等待的事件桥线程。
+    ///
+    /// @author kongweiguang
+    fn request_stop(&self) {
+        let mut stopped = self
+            .stopped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *stopped = true;
+        self.wake.notify_all();
+    }
+
+    /// 检查是否已收到停止请求。
+    fn is_stopped(&self) -> bool {
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 在专用同步事件桥线程上按超时等待停止通知；返回 `true` 表示应立即退出。
+    ///
+    /// @author kongweiguang
+    fn wait_timeout(&self, duration: Duration) -> bool {
+        let stopped = self
+            .stopped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *stopped {
+            return true;
+        }
+        let (stopped, _) = self
+            .wake
+            .wait_timeout_while(stopped, duration, |flag| !*flag)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *stopped
+    }
+}
 
 /// 只在 GPUI 对应的平台 UI 线程上持有原生对象，Drop 时停止事件桥并释放托盘句柄。
 pub struct NativeTrayAdapter {
     icon: Option<TrayIcon>,
-    stop_bridge: Option<Arc<AtomicBool>>,
+    stop_bridge: Option<Arc<TrayStopSignal>>,
     bridge_thread: Option<JoinHandle<()>>,
     hide_window_supported: bool,
 }
@@ -82,7 +130,7 @@ impl TrayPort for NativeTrayAdapter {
             .map_err(|error| AppError::infrastructure_with_source("系统托盘安装失败", error))?;
 
         let tray_id = tray.id().clone();
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(TrayStopSignal::default());
         let thread_stop = Arc::clone(&stop);
         let tray_events = TrayIconEvent::receiver().clone();
         let menu_events = MenuEvent::receiver().clone();
@@ -151,7 +199,7 @@ impl Drop for NativeTrayAdapter {
     fn drop(&mut self) {
         if let Some(stop) = self.stop_bridge.take() {
             tracing::debug!(target: "desktop.tray", event = "TRAY_BRIDGE_STOP_REQUESTED");
-            stop.store(true, Ordering::Release);
+            stop.request_stop();
         }
         if let Some(thread) = self.bridge_thread.take() {
             tracing::debug!(target: "desktop.tray", event = "TRAY_BRIDGE_JOIN_BEGIN");
@@ -174,41 +222,41 @@ impl Drop for NativeTrayAdapter {
 
 /// 按来源轮流处理有限批次，避免一个持续产出的全局队列屏蔽另一类事件或停止请求。
 fn run_event_bridge<T, M>(
-    stop: &AtomicBool,
+    stop: &TrayStopSignal,
     mut try_tray_event: impl FnMut() -> Option<T>,
     mut handle_tray_event: impl FnMut(T),
     mut try_menu_event: impl FnMut() -> Option<M>,
     mut handle_menu_event: impl FnMut(M),
 ) {
     loop {
-        if stop.load(Ordering::Acquire) {
+        if stop.is_stopped() {
             break;
         }
 
         let tray_count = drain_event_batch(stop, &mut try_tray_event, &mut handle_tray_event);
-        if stop.load(Ordering::Acquire) {
+        if stop.is_stopped() {
             break;
         }
 
         let menu_count = drain_event_batch(stop, &mut try_menu_event, &mut handle_menu_event);
-        if stop.load(Ordering::Acquire) {
+        if stop.is_stopped() {
             break;
         }
 
-        if tray_count == 0 && menu_count == 0 {
-            thread::sleep(Duration::from_millis(20));
+        if tray_count == 0 && menu_count == 0 && stop.wait_timeout(TRAY_IDLE_POLL_INTERVAL) {
+            break;
         }
     }
 }
 
 /// 每批同时受事件数和共享 stop 标记约束，使任意来源持续非空时仍能有界返回外层。
 fn drain_event_batch<E>(
-    stop: &AtomicBool,
+    stop: &TrayStopSignal,
     try_event: &mut impl FnMut() -> Option<E>,
     handle_event: &mut impl FnMut(E),
 ) -> usize {
     let mut handled = 0;
-    while handled < MAX_EVENTS_PER_SOURCE_PER_TURN && !stop.load(Ordering::Acquire) {
+    while handled < MAX_EVENTS_PER_SOURCE_PER_TURN && !stop.is_stopped() {
         let Some(event) = try_event() else {
             break;
         };
@@ -246,7 +294,7 @@ fn tray_event_requests_show(event: &TrayIconEvent) -> bool {
 /// 在独立事件桥中对满队列做可中断背压，避免丢失动作，也避免关闭时 join 永久等待。
 fn dispatch_tray_action(
     actions: &mpsc::Sender<TrayAction>,
-    stop: &AtomicBool,
+    stop: &TrayStopSignal,
     mut action: TrayAction,
 ) {
     loop {
@@ -258,11 +306,10 @@ fn dispatch_tray_action(
             }
             Err(mpsc::error::TrySendError::Full(returned)) => {
                 action = returned;
-                if stop.load(Ordering::Acquire) {
+                if stop.wait_timeout(TRAY_BACKPRESSURE_POLL_INTERVAL) {
                     tracing::debug!(target: "desktop.tray", "tray action abandoned during shutdown");
                     return;
                 }
-                thread::sleep(Duration::from_millis(10));
             }
         }
     }

@@ -294,18 +294,11 @@ fn ensure_single_open_link(_file: &File, metadata: &fs::Metadata) -> Result<(), 
     Ok(())
 }
 
-/// Windows 标准库不暴露链接数，复用协议校验器相同的句柄信息检查。
+/// Windows 标准库不暴露链接数，复用 `layout::is_single_link_handle` 的统一句柄检查。
 #[cfg(windows)]
 fn ensure_single_open_link(file: &File, _metadata: &fs::Metadata) -> Result<(), BootPackageError> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
-        return Err(BootPackageError::Unavailable);
-    }
-    if information.nNumberOfLinks != 1 {
+    let single = layout::is_single_link_handle(file).map_err(|_| BootPackageError::Unavailable)?;
+    if !single {
         return Err(BootPackageError::Corrupt);
     }
     Ok(())
@@ -787,7 +780,9 @@ fn align_and_build_plugins<V: BootPackageValidator>(
             rejected.insert(id, BootPackageError::Unsupported);
             continue;
         }
-        let path = state.dev_links.get(&id).expect("own key").clone();
+        let Some(path) = state.dev_links.get(&id).cloned() else {
+            continue;
+        };
         if path.is_absolute() && layout::verify_directory(&path).is_ok() {
             valid_dev_links.insert(id, path);
         } else {

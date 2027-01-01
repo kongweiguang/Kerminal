@@ -328,11 +328,28 @@ pub(super) fn is_windows_name_surrogate_tag(tag: u32) -> bool {
 fn windows_reparse_tag(path: &Path) -> Option<u32> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
-        Foundation::INVALID_HANDLE_VALUE,
+        Foundation::{HANDLE, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW},
     };
+
+    /// RAII 封装 `FindFirstFileW` 返回的搜索句柄，确保提前返回时也会调用 `FindClose`。
+    struct FindHandle(HANDLE);
+
+    impl Drop for FindHandle {
+        /// 与 `FindFirstFileW` 配对释放有效搜索句柄，避免路径检查早退造成句柄泄漏。
+        fn drop(&mut self) {
+            if self.0 != INVALID_HANDLE_VALUE && !self.0.is_null() {
+                // SAFETY: `FindHandle` 仅由成功的 `FindFirstFileW` 构造，句柄有效且只释放一次。
+                unsafe {
+                    FindClose(self.0);
+                }
+            }
+        }
+    }
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if wide.is_empty() {
+    if wide.is_empty() || wide.contains(&0) {
         return None;
     }
     const BACKSLASH: u16 = b'\\' as u16;
@@ -348,13 +365,17 @@ fn windows_reparse_tag(path: &Path) -> Option<u32> {
         return Some(0);
     }
     wide.push(0);
+    // SAFETY: `WIN32_FIND_DATAW` 为纯 C POD 结构体，全零位模式合法，随后由 `FindFirstFileW` 完整写入。
     let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    // SAFETY: `wide` 为以 NUL 结尾的 UTF-16 缓冲并在调用期间存活，`data` 指向有效的可写结构体。
     let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
-    if handle == INVALID_HANDLE_VALUE {
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
         return None;
     }
-    unsafe {
-        FindClose(handle);
+    let _guard = FindHandle(handle);
+    // 若两次元数据读取之间对象已不再是重解析点，按 fail-closed 视为不可信，避免读取无意义的 `dwReserved0`。
+    if data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return None;
     }
     Some(data.dwReserved0)
 }

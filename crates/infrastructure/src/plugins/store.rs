@@ -518,24 +518,18 @@ struct LegacyV2TomlState {
     dev_links: BTreeMap<PluginId, PathBuf>,
     #[serde(default)]
     plugins: BTreeMap<PluginId, toml::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    revision: Option<u64>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    builtins: Option<toml::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pending: Option<toml::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    failures: Option<toml::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pending_failures: Option<toml::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    boot: Option<toml::Value>,
+    #[serde(default, rename = "revision")]
+    _revision: Option<u64>,
+    #[serde(default, rename = "builtins")]
+    _builtins: Option<toml::Value>,
+    #[serde(default, rename = "pending")]
+    _pending: Option<toml::Value>,
+    #[serde(default, rename = "failures")]
+    _failures: Option<toml::Value>,
+    #[serde(default, rename = "pending_failures")]
+    _pending_failures: Option<toml::Value>,
+    #[serde(default, rename = "boot")]
+    _boot: Option<toml::Value>,
 }
 
 /// 兼容解析旧版 `schema = 2` 的 `state.json`：提取启用状态并升级到 v3 `state.toml`。
@@ -553,24 +547,18 @@ struct LegacyV2JsonState {
     dev_links: BTreeMap<PluginId, PathBuf>,
     #[serde(default)]
     plugins: BTreeMap<PluginId, serde_json::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    revision: Option<u64>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    builtins: Option<serde_json::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pending: Option<serde_json::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    failures: Option<serde_json::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pending_failures: Option<serde_json::Value>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    boot: Option<serde_json::Value>,
+    #[serde(default, rename = "revision")]
+    _revision: Option<u64>,
+    #[serde(default, rename = "builtins")]
+    _builtins: Option<serde_json::Value>,
+    #[serde(default, rename = "pending")]
+    _pending: Option<serde_json::Value>,
+    #[serde(default, rename = "failures")]
+    _failures: Option<serde_json::Value>,
+    #[serde(default, rename = "pending_failures")]
+    _pending_failures: Option<serde_json::Value>,
+    #[serde(default, rename = "boot")]
+    _boot: Option<serde_json::Value>,
 }
 
 /// 文件 owner 与其他配置仓储共享同一个 StorageCoordinator 锁。
@@ -657,18 +645,6 @@ impl PluginStore {
                 })
             }
         }
-    }
-
-    /// 清理期间持有共享锁并重新读状态，避免删除刚被其他存储操作引用的版本。
-    #[allow(dead_code)] // 恢复单元测试与后续维护入口共用锁内读状态。
-    pub(super) fn with_locked_state<T>(
-        &self,
-        operation: impl FnOnce(&PluginStoreState) -> T,
-    ) -> Result<T, PluginStoreError> {
-        let _guard = self.storage.lock().map_err(|_| PluginStoreError::Lock)?;
-        self.require_no_recovery_unlocked()?;
-        let current = self.read_unlocked()?;
-        Ok(operation(&current.state))
     }
 
     /// 仅在内容指纹与状态均匹配时提交；未知结果向上保留读回义务。

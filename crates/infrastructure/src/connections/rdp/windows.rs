@@ -44,7 +44,7 @@ pub(super) fn protect_rdp_password(password: &str) -> AppResult<String> {
         pbData: plaintext.as_mut_ptr(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: input points to a live UTF-16LE buffer; optional entropy, prompt and reserved pointers are null by contract.
+    // SAFETY: `input` 指向存活的 UTF-16LE 缓冲且长度与其 `cbData` 一致；可选 entropy/prompt/reserved 按 Win32 契约传空。
     let succeeded = unsafe {
         CryptProtectData(
             &input,
@@ -66,7 +66,7 @@ pub(super) fn protect_rdp_password(password: &str) -> AppResult<String> {
     if output.pbData.is_null() || output.cbData == 0 {
         return Err(AppError::infrastructure("Windows DPAPI 返回空 RDP 密文"));
     }
-    // SAFETY: CryptProtectData allocated cbData bytes at pbData; LocalAllocation frees them after hex encoding.
+    // SAFETY: `CryptProtectData` 已在 `output.pbData` 处分配至少 `output.cbData` 字节且非空，`LocalAllocation` 仅在编码完成后释放。
     let encrypted = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
     Ok(hex_lower(encrypted))
 }
@@ -80,7 +80,7 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
         .chain(Some(0))
         .collect::<Vec<_>>();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: sddl is NUL-terminated and descriptor is a valid output pointer for the allocated security descriptor.
+    // SAFETY: `sddl` 为以 NUL 结尾的 UTF-16 缓冲，`descriptor` 为接收安全描述符指针的有效输出位置。
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -101,12 +101,13 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
         lpSecurityDescriptor: descriptor_guard.0,
         bInheritHandle: 0,
     };
-    let wide_path = path
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    // SAFETY: path and SECURITY_ATTRIBUTES remain alive for CreateFileW; CREATE_NEW prevents overwriting another file.
+    let wide_path = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    if wide_path.contains(&0) {
+        return Err(AppError::invalid("RDP 临时文件路径包含非法空字符"));
+    }
+    let mut wide_path = wide_path;
+    wide_path.push(0);
+    // SAFETY: `wide_path` 以 NUL 结尾且无内嵌 NUL，`attributes` 与 `descriptor_guard` 在调用期间存活；`CREATE_NEW` 避免覆盖既有文件。
     let handle = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
@@ -118,13 +119,13 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
             null_mut(),
         )
     };
-    if handle == INVALID_HANDLE_VALUE {
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
         return Err(AppError::infrastructure_with_source(
             "无法创建受限 RDP 临时文件",
             std::io::Error::last_os_error(),
         ));
     }
-    // SAFETY: CreateFileW returned an owned valid handle, transferred exactly once into File.
+    // SAFETY: `CreateFileW` 返回唯一拥有的有效文件句柄，一次性移交给 `File` 托管关闭。
     let mut file = unsafe { File::from_raw_handle(handle as RawHandle) };
     let result = file.write_all(contents).and_then(|()| file.flush());
     drop(file);
@@ -146,10 +147,10 @@ fn hex_lower(bytes: &[u8]) -> String {
 struct LocalAllocation(*mut std::ffi::c_void);
 
 impl Drop for LocalAllocation {
-    /// 与 CryptProtectData/ConvertStringSecurityDescriptor 的分配器配对释放原生内存。
+    /// 与 `CryptProtectData`/`ConvertStringSecurityDescriptorToSecurityDescriptorW` 的分配器配对释放原生内存。
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: this wrapper is constructed only from LocalAlloc-compatible Win32 API outputs and frees once.
+            // SAFETY: 本包装仅由 `LocalAlloc` 兼容的 Win32 API 输出构造，非空指针在析构时仅释放一次。
             unsafe {
                 LocalFree(self.0 as HLOCAL);
             }

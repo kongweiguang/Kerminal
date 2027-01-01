@@ -410,19 +410,30 @@ fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), Layou
     Ok(())
 }
 
-/// Windows 摘要期间重新打开文件并检查句柄链接数。
+/// Windows 标准库不暴露句柄级硬链接数，统一由此单一审计点调用 Win32 文件信息 API。
+///
+/// 由 `layout`、`boot` 和 `installer::download` 复用，避免在多处散落重复的 `unsafe` 块。
 #[cfg(windows)]
-fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), LayoutError> {
-    use std::os::windows::io::AsRawHandle;
+pub(super) fn is_single_link_handle(
+    file: &impl std::os::windows::io::AsRawHandle,
+) -> io::Result<bool> {
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
-    let file = open_read_no_follow(path)?;
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` 为调用方借用的存活句柄且未关闭；`information` 为栈上已零初始化的
+    // 有效可写结构体，按 Win32 API 约定只在本次同步调用期间被写入。
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
-        return Err(LayoutError::Io(io::Error::last_os_error()));
+        return Err(io::Error::last_os_error());
     }
-    if information.nNumberOfLinks != 1 {
+    Ok(information.nNumberOfLinks == 1)
+}
+
+/// Windows 摘要期间重新打开文件并检查句柄链接数。
+#[cfg(windows)]
+fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), LayoutError> {
+    let file = open_read_no_follow(path)?;
+    if !is_single_link_handle(&file).map_err(LayoutError::Io)? {
         return Err(LayoutError::Unsafe("插件包含硬链接"));
     }
     Ok(())

@@ -815,17 +815,22 @@ async fn probe_rdp_connectivity(
     let local_availability = match client_mode {
         RdpClientMode::Embedded => RdpLocalAvailability::EmbeddedEngineReady,
         RdpClientMode::External => match rdp::probe_client_availability() {
+            #[cfg(target_os = "windows")]
             Ok(RdpProbeAvailability::WindowsMstsc) => {
                 RdpLocalAvailability::ClientAvailable(RdpClientKind::WindowsMstsc)
             }
+            #[cfg(target_os = "linux")]
             Ok(RdpProbeAvailability::LinuxFreeRdp) => {
                 RdpLocalAvailability::ClientAvailable(RdpClientKind::LinuxFreeRdp)
             }
+            #[cfg(target_os = "macos")]
             Ok(RdpProbeAvailability::MacSystemLauncher) => {
                 RdpLocalAvailability::SystemLauncherAvailable {
                     association_verified: false,
                 }
             }
+            #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+            Ok(never) => match never {},
             Err(_) => RdpLocalAvailability::Unavailable,
         },
     };

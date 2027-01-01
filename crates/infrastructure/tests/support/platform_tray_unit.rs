@@ -3,14 +3,14 @@
 //! @author kongweiguang
 
 use super::{
-    HIDE_ID, MAX_EVENTS_PER_SOURCE_PER_TURN, QUIT_ID, SHOW_ID, kerminal_tray_icon,
+    HIDE_ID, MAX_EVENTS_PER_SOURCE_PER_TURN, QUIT_ID, SHOW_ID, TrayStopSignal, kerminal_tray_icon,
     run_event_bridge, tray_action_for_menu_id,
 };
 use kerminal_application::platform::TrayAction;
 use std::{
     sync::{
         Arc, Barrier,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc as std_mpsc,
     },
     thread,
@@ -54,7 +54,7 @@ fn full_queue_backpressures_tray_action_until_capacity_is_available() {
         .expect("fill bounded tray queue");
     let start = std::sync::Arc::new(Barrier::new(2));
     let worker_start = std::sync::Arc::clone(&start);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(TrayStopSignal::default());
     let worker_stop = Arc::clone(&stop);
     let sender_finished = sender.clone();
     let (finished, completion) = std_mpsc::channel();
@@ -80,7 +80,7 @@ fn full_queue_backpressures_tray_action_until_capacity_is_available() {
 /// 连续非空的伪托盘队列在收到 stop 后必须打断当前 drain 并完成桥线程退出。
 #[test]
 fn continuous_event_source_observes_stop_and_exits() {
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(TrayStopSignal::default());
     let worker_stop = Arc::clone(&stop);
     let (finished, completion) = std_mpsc::channel();
     let worker = thread::spawn(move || {
@@ -90,7 +90,7 @@ fn continuous_event_source_observes_stop_and_exits() {
             fake_continuous_events(4_096),
             |_| {
                 if handled.fetch_add(1, Ordering::Relaxed) + 1 == 5 {
-                    worker_stop.store(true, Ordering::Release);
+                    worker_stop.request_stop();
                 }
             },
             fake_continuous_events(4_096),
@@ -111,7 +111,7 @@ fn continuous_event_source_observes_stop_and_exits() {
 /// 托盘事件持续到达时仍须在一个有界批次后处理菜单事件，并响应菜单侧触发的停止。
 #[test]
 fn continuous_tray_events_do_not_starve_menu_events() {
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(TrayStopSignal::default());
     let worker_stop = Arc::clone(&stop);
     let (finished, completion) = std_mpsc::channel();
     let worker = thread::spawn(move || {
@@ -127,7 +127,7 @@ fn continuous_tray_events_do_not_starve_menu_events() {
             |_| {
                 let handled = menu_handled.fetch_add(1, Ordering::Relaxed) + 1;
                 if handled == MAX_EVENTS_PER_SOURCE_PER_TURN {
-                    worker_stop.store(true, Ordering::Release);
+                    worker_stop.request_stop();
                 }
             },
         );

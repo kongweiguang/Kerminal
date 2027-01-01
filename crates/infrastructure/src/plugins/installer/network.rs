@@ -131,7 +131,11 @@ pub(super) enum PolicyRejection {
     HttpsDowngrade,
 }
 
-/// 资产网络错误的稳定分类，供上层决定取消、超时、策略终止或连接重试。
+/// 资产网络错误的稳定分类，供上层与 `tests/unit/plugin_install_network.rs` 决定取消、超时、策略终止或连接重试。
+///
+/// 因 `xtask architecture` 禁止在 `src/` 使用内联 `#[cfg(test)]` 项，此处收窄为
+/// 单项 `cfg_attr(not(test), allow(dead_code))` 取代原 `download.rs` 上的整模块放行。
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AssetNetworkErrorKind {
     InvalidUrl,
@@ -164,6 +168,9 @@ pub(super) enum AssetNetworkError {
 
 impl AssetNetworkError {
     /// 上层按稳定 kind 分支，不需要解析错误文案；策略拒绝永远不会报告为可重试。
+    ///
+    /// 仅供 `tests/unit/plugin_install_network.rs` 断言分类，与 `AssetNetworkErrorKind` 同步收窄。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn kind(&self) -> AssetNetworkErrorKind {
         match self {
             Self::InvalidUrl(_) => AssetNetworkErrorKind::InvalidUrl,

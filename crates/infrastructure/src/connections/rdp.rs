@@ -45,14 +45,14 @@ use platform::build_launch_plan;
 /// 本机 RDP 测试能证实的启动层级；系统打开器不等同于已核验的 RDP 客户端。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RdpProbeAvailability {
-    /// Windows 专属值由 Windows 探测器构造；共享结果映射在其它平台仍需保留该变体。
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    /// Windows 平台本机 MSTSC 客户端可用。
+    #[cfg(target_os = "windows")]
     WindowsMstsc,
-    /// Linux 专属值由 Linux 探测器构造；共享结果映射在其它平台仍需保留该变体。
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Linux 平台本机 FreeRDP 客户端可用。
+    #[cfg(target_os = "linux")]
     LinuxFreeRdp,
-    /// macOS 专属值由 macOS 探测器构造；共享结果映射在其它平台仍需保留该变体。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// macOS 平台系统打开器可用（不证明已关联 RDP 客户端）。
+    #[cfg(target_os = "macos")]
     MacSystemLauncher,
 }
 

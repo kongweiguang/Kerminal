@@ -58,10 +58,15 @@ fn install_directory() -> Option<PathBuf> {
             &mut byte_length,
         )
     };
-    if status != 0 || byte_length == 0 || byte_length as usize > data.len() * 2 {
+    if status != 0
+        || byte_length == 0
+        || byte_length as usize > data.len() * 2
+        || !byte_length.is_multiple_of(2)
+    {
         return None;
     }
-    decode_install_directory(&data)
+    // 仅解码二次调用实际写入的字节范围，防止两次查询间并发收缩读入残留单元。
+    decode_install_directory(&data[..(byte_length as usize / 2)])
 }
 
 /// NSIS 将安装目录写成带引号的 REG_SZ；拒绝损坏的单侧引号和空值。

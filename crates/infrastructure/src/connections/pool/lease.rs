@@ -38,7 +38,8 @@ use super::{
 ///
 /// @author kongweiguang
 pub(super) struct LeaseSlotGuard {
-    entry: Option<Arc<PooledHostEntry>>,
+    entry: Arc<PooledHostEntry>,
+    active: bool,
 }
 
 impl LeaseSlotGuard {
@@ -48,24 +49,26 @@ impl LeaseSlotGuard {
     pub(super) fn acquire(entry: Arc<PooledHostEntry>) -> Self {
         entry.active_leases.fetch_add(1, Ordering::AcqRel);
         entry.touch();
-        Self { entry: Some(entry) }
+        Self {
+            entry,
+            active: true,
+        }
     }
 
-    /// 交接给 `PooledLeaseHandle` 管理，避免守卫 Drop 重复递减。
+    /// 交接给 `PooledLeaseHandle` 管理，避免守卫 Drop 重复递减；通过布尔所有权标记消除 `Option::expect`。
     ///
     /// @author kongweiguang
     pub(super) fn into_entry(mut self) -> Arc<PooledHostEntry> {
-        self.entry
-            .take()
-            .expect("LeaseSlotGuard entry must be present before into_entry")
+        self.active = false;
+        Arc::clone(&self.entry)
     }
 }
 
 impl Drop for LeaseSlotGuard {
     fn drop(&mut self) {
-        if let Some(entry) = self.entry.take() {
-            entry.active_leases.fetch_sub(1, Ordering::AcqRel);
-            entry.touch();
+        if self.active {
+            self.entry.active_leases.fetch_sub(1, Ordering::AcqRel);
+            self.entry.touch();
         }
     }
 }

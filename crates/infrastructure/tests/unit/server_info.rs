@@ -2,6 +2,9 @@
 //!
 //! @author kongweiguang
 
+use std::collections::HashMap;
+
+use super::local::LOCAL_CPU_INIT_INTERVAL;
 use super::probes::{
     DeviceProbePlan, LinuxProbeScriptOptions, SEC_CPUINFO, SEC_GPU_NVIDIA_RC, SEC_NPU_RC, SEC_OS,
     build_linux_probe_script, failure_status, parse_lspci_gpus, parse_npu_smi_info,
@@ -9,13 +12,34 @@ use super::probes::{
     section_exit_code,
 };
 use super::*;
-use kerminal_domain::operations::ServerInfoProbeFailure;
+use kerminal_application::diagnostics::{DiagnosticUnavailableReason, RuntimeGpuHealth};
+use kerminal_domain::operations::{NetworkCounterSnapshot, ServerInfoProbeFailure};
 
-/// 本机一次性采集薄封装（测试专用，生产路径走持久 `LocalSystemSampler`）。
+/// 本机一次性采集薄封装（测试专用，驱动两阶段 `LocalSystemSampler`）。
+///
+/// @author kongweiguang
+fn collect_local_snapshot_with(
+    sampler: &mut LocalSystemSampler,
+    tier: ServerInfoTier,
+) -> AppResult<ServerInfoSnapshot> {
+    match sampler.begin_collect(tier)? {
+        local::LocalCollectStep::Ready(snapshot) => Ok(*snapshot),
+        local::LocalCollectStep::WaitCpuWindow { ready_at } => {
+            let now = tokio::time::Instant::now();
+            if ready_at > now {
+                std::thread::sleep(ready_at.duration_since(now));
+            }
+            sampler.finish_collect(tier)
+        }
+    }
+}
+
+/// 便捷单次采样封装，复用持久采样器的两阶段测试驱动。
 ///
 /// @author kongweiguang
 fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot> {
-    LocalSystemSampler::default().collect(tier)
+    let mut sampler = LocalSystemSampler::default();
+    collect_local_snapshot_with(&mut sampler, tier)
 }
 
 /// 本机 uptime 只属于 Fast/Full 采样，避免 Slow/Static 单独请求伪装成新鲜 Fast 值。
@@ -438,12 +462,12 @@ fn device_probe_cache_skips_not_found_and_does_not_cache_permission_or_timeout()
 #[test]
 fn local_sampler_reuses_cpu_baseline_without_sleeping_on_second_fast_sample() {
     let mut sampler = LocalSystemSampler::default();
-    let first = sampler.collect(ServerInfoTier::Fast).unwrap();
+    let first = collect_local_snapshot_with(&mut sampler, ServerInfoTier::Fast).unwrap();
     assert!(first.uptime_seconds.is_some());
     assert!(first.cpu.usage_percent.is_some());
 
     let started = Instant::now();
-    let second = sampler.collect(ServerInfoTier::Fast).unwrap();
+    let second = collect_local_snapshot_with(&mut sampler, ServerInfoTier::Fast).unwrap();
     let elapsed = started.elapsed();
     assert!(second.uptime_seconds.is_some());
     assert!(second.cpu.usage_percent.is_some());

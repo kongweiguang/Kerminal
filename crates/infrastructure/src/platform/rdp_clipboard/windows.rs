@@ -5,22 +5,21 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpClipboardContent};
-use windows_sys::Win32::{
-    Foundation::{GlobalFree, HGLOBAL},
-    System::{
-        DataExchange::{
-            EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
-            SetClipboardData,
-        },
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+use windows_sys::Win32::System::{
+    DataExchange::{
+        EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        SetClipboardData,
     },
+    Memory::GlobalSize,
 };
 
 use super::{
     dropfiles::decode_dropfiles,
     image::{MAX_IMAGE_BYTES, decode_png, dib_to_png, png_to_dib},
 };
-use crate::platform::file_clipboard::{OpenClipboardGuard, write_windows_file_clipboard};
+use crate::platform::file_clipboard::{
+    GlobalLockGuard, OpenClipboardGuard, OwnedGlobal, write_windows_file_clipboard,
+};
 
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
@@ -131,7 +130,9 @@ pub(super) fn write_files(paths: Vec<PathBuf>) -> AppResult<()> {
 
 /// 已注册格式是系统级名称，必须检查注册是否失败。
 fn png_format() -> AppResult<u32> {
+    // UTF-16 "PNG\0"
     const NAME: [u16; 4] = [80, 78, 71, 0];
+    // SAFETY: NAME 为以 NUL 结尾的静态 UTF-16 字符串。
     let format = unsafe { RegisterClipboardFormatW(NAME.as_ptr()) };
     if format == 0 {
         Err(last_error("注册 PNG 剪贴板格式失败"))
@@ -142,27 +143,26 @@ fn png_format() -> AppResult<u32> {
 
 /// 先检查格式是否存在，以区分未提供和读取失败。
 fn available(format: u32) -> bool {
+    // SAFETY: IsClipboardFormatAvailable 为无前置条件的 Win32 格式探测 API。
     unsafe { IsClipboardFormatAvailable(format) != 0 }
 }
 
-/// 使用 GlobalSize 限定 GlobalLock 返回区域，复制后立即解锁。
+/// 使用 GlobalSize 限定 GlobalLock 返回区域，并通过 `GlobalLockGuard` 保证异常路径也解锁。
 fn read_data(format: u32, maximum: usize) -> AppResult<Vec<u8>> {
+    // SAFETY: 调用方已持有 OpenClipboardGuard，返回句柄仅在本次剪贴板会话内借用。
     let memory = unsafe { GetClipboardData(format) };
     if memory.is_null() {
         return Err(last_error("读取系统剪贴板失败"));
     }
+    // SAFETY: memory 为当前打开剪贴板返回的有效非空句柄。
     let size = unsafe { GlobalSize(memory) };
     if size == 0 || size > maximum {
         return Err(AppError::invalid("系统剪贴板数据无效或过大"));
     }
-    let ptr = unsafe { GlobalLock(memory) };
-    if ptr.is_null() {
-        return Err(last_error("锁定系统剪贴板内存失败"));
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), size).to_vec() };
-    unsafe {
-        GlobalUnlock(memory);
-    }
+    let guard = GlobalLockGuard::lock(memory)
+        .map_err(|source| AppError::infrastructure_with_source("锁定系统剪贴板内存失败", source))?;
+    // SAFETY: guard 已锁定 memory，且 GlobalSize 已校验非零且不超过 maximum；u8 对齐要求为 1。
+    let bytes = unsafe { std::slice::from_raw_parts(guard.as_ptr().cast::<u8>(), size).to_vec() };
     Ok(bytes)
 }
 
@@ -170,52 +170,21 @@ fn read_data(format: u32, maximum: usize) -> AppResult<Vec<u8>> {
 fn write_formats(formats: Vec<(u32, Vec<u8>)>) -> AppResult<()> {
     let mut prepared = Vec::with_capacity(formats.len());
     for (format, bytes) in formats {
-        prepared.push((format, OwnedGlobal::new(&bytes)?));
+        prepared.push((format, OwnedGlobal::from_bytes(&bytes)?));
     }
     let _clipboard = OpenClipboardGuard::open()?;
+    // SAFETY: _clipboard 已持有当前线程打开的剪贴板。
     if unsafe { EmptyClipboard() } == 0 {
         return Err(last_error("清空系统剪贴板失败"));
     }
     for (format, mut memory) in prepared {
-        if unsafe { SetClipboardData(format, memory.0) }.is_null() {
+        // SAFETY: memory 为已分配填充的 GMEM_MOVEABLE 句柄；仅在成功后转移所有权给系统。
+        if unsafe { SetClipboardData(format, memory.as_raw()) }.is_null() {
             return Err(last_error("写入系统剪贴板失败"));
         }
-        memory.0 = std::ptr::null_mut();
+        memory.release_ownership();
     }
     Ok(())
-}
-
-struct OwnedGlobal(HGLOBAL);
-
-impl OwnedGlobal {
-    /// 使用可移动全局内存，使 Windows 可在粘贴时取得所有权。
-    fn new(bytes: &[u8]) -> AppResult<Self> {
-        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
-        if memory.is_null() {
-            return Err(last_error("分配系统剪贴板内存失败"));
-        }
-        let owned = Self(memory);
-        let ptr = unsafe { GlobalLock(memory) };
-        if ptr.is_null() {
-            return Err(last_error("锁定系统剪贴板内存失败"));
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
-            GlobalUnlock(memory);
-        }
-        Ok(owned)
-    }
-}
-
-impl Drop for OwnedGlobal {
-    /// 只有未移交系统的全局内存由本地释放。
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                GlobalFree(self.0);
-            }
-        }
-    }
 }
 
 /// 固定错误上下文避免输出剪贴板内容，系统错误保留在错误链。

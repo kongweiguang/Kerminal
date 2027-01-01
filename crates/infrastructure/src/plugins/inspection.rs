@@ -251,13 +251,11 @@ impl PluginLayoutInspection {
                 .source
                 .file_name()
                 .ok_or_else(|| AppError::invalid("待隔离插件材料路径无效"))?;
-            let active_batch = match batch.as_mut() {
-                Some(batch) => batch,
-                None => {
-                    let created = RecoveryBatch::create(&self.root)?;
-                    batch = Some(created);
-                    batch.as_mut().expect("刚刚创建的恢复批次")
-                }
+            if batch.is_none() {
+                batch = Some(RecoveryBatch::create(&self.root)?);
+            }
+            let Some(active_batch) = batch.as_mut() else {
+                return Err(AppError::infrastructure("初始化插件恢复批次失败"));
             };
             let destination = active_batch.originals_directory.join(file_name);
             if fs::symlink_metadata(&destination).is_ok() {

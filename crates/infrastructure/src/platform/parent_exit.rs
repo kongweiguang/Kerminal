@@ -56,7 +56,9 @@ impl Drop for ParentExitWatcher {
 #[cfg(windows)]
 mod windows_impl {
     use std::{
+        io,
         mem::size_of,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         ptr,
         sync::Arc,
         thread::{self, JoinHandle},
@@ -65,8 +67,8 @@ mod windows_impl {
     use tokio_util::sync::CancellationToken;
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, GetLastError, HANDLE,
-            INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+            ERROR_INVALID_PARAMETER, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED,
+            WAIT_OBJECT_0,
         },
         System::{
             Diagnostics::ToolHelp::{
@@ -81,36 +83,16 @@ mod windows_impl {
         },
     };
 
-    /// 以 RAII 持有单一有效 Win32 内核句柄，保证所有返回路径零泄漏。
-    #[derive(Debug)]
-    struct OwnedHandle(HANDLE);
-
-    // SAFETY: Win32 进程与事件内核句柄可安全在线程间传递并由单点 CloseHandle 释放。
-    unsafe impl Send for OwnedHandle {}
-    // SAFETY: WaitForMultipleObjects 与 SetEvent 支持跨线程并发访问同一内核事件句柄。
-    unsafe impl Sync for OwnedHandle {}
-
-    impl OwnedHandle {
-        /// 仅接受非空且非 `INVALID_HANDLE_VALUE` 的有效句柄。
-        fn new(raw: HANDLE) -> Option<Self> {
-            if raw.is_null() || raw == INVALID_HANDLE_VALUE {
-                None
-            } else {
-                Some(Self(raw))
-            }
-        }
-
-        fn raw(&self) -> HANDLE {
-            self.0
-        }
-    }
-
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            // SAFETY: self.0 由 OwnedHandle::new 保证为有效内核句柄且仅释放一次。
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
+    /// 校验 Win32 内核句柄非空且非 `INVALID_HANDLE_VALUE` 后交由标准库 `OwnedHandle` 托管，
+    /// 消除手写 `Send`/`Sync` 与 `CloseHandle` 的多余 `unsafe` 块。
+    ///
+    /// @author kongweiguang
+    fn wrap_handle(raw: HANDLE) -> Option<OwnedHandle> {
+        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            // SAFETY: raw 已排除 null 与 INVALID_HANDLE_VALUE，且由调用点独占获得、仅移交一次。
+            Some(unsafe { OwnedHandle::from_raw_handle(raw) })
         }
     }
 
@@ -124,9 +106,13 @@ mod windows_impl {
         ///
         /// @author kongweiguang
         fn drop(&mut self) {
-            // SAFETY: cancel_event 在 Drop 期间仍有效，SetEvent 立即唤醒等待线程。
-            unsafe {
-                let _ = SetEvent(self.cancel_event.raw());
+            // SAFETY: cancel_event 在 Drop 期间仍由 Arc 持有有效，SetEvent 唤醒等待线程。
+            if unsafe { SetEvent(self.cancel_event.as_raw_handle()) } == 0 {
+                tracing::warn!(
+                    event = "PARENT_WATCHER_CANCEL_EVENT_FAILED",
+                    error = %io::Error::last_os_error(),
+                    "唤醒父进程退出监控线程的取消事件失败",
+                );
             }
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
@@ -162,13 +148,12 @@ mod windows_impl {
 
         // SAFETY: 创建匿名手工重置事件，初始无信号，仅用于 Drop 时取消阻塞等待。
         let cancel_event =
-            OwnedHandle::new(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) })
-                .map(Arc::new)?;
+            wrap_handle(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) }).map(Arc::new)?;
         let thread_cancel = Arc::clone(&cancel_event);
         let thread = thread::Builder::new()
             .name("kerminal-parent-watch".to_owned())
             .spawn(move || {
-                let handles = [parent_handle.raw(), thread_cancel.raw()];
+                let handles = [parent_handle.as_raw_handle(), thread_cancel.as_raw_handle()];
                 // SAFETY: handles 中两个内核句柄在整个等待期间均由当前线程或 Arc 持有有效。
                 let wait_result =
                     unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
@@ -179,6 +164,13 @@ mod windows_impl {
                         "检测到直接父进程已退出，触发无窗口服务优雅收尾",
                     );
                     shutdown.cancel();
+                } else if wait_result == WAIT_FAILED {
+                    tracing::warn!(
+                        event = "PARENT_PROCESS_WAIT_FAILED",
+                        parent_pid,
+                        error = %io::Error::last_os_error(),
+                        "等待父进程退出事件失败",
+                    );
                 }
             })
             .ok()?;
@@ -192,15 +184,14 @@ mod windows_impl {
     /// 通过进程快照读取当前进程启动时登记的 `th32ParentProcessID`。
     fn query_parent_pid() -> Option<u32> {
         let current_pid = std::process::id();
-        // SAFETY: TH32CS_SNAPPROCESS 不依赖外部缓冲区，返回快照句柄由 OwnedHandle 释放。
-        let snapshot =
-            OwnedHandle::new(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
+        // SAFETY: TH32CS_SNAPPROCESS 不依赖外部缓冲区，返回快照句柄交由 OwnedHandle 释放。
+        let snapshot = wrap_handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         // SAFETY: entry.dwSize 已精确初始化为 PROCESSENTRY32W 结构体字节大小。
-        if unsafe { Process32FirstW(snapshot.raw(), &mut entry) } == 0 {
+        if unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } == 0 {
             return None;
         }
         loop {
@@ -208,7 +199,7 @@ mod windows_impl {
                 return (entry.th32ParentProcessID != 0).then_some(entry.th32ParentProcessID);
             }
             // SAFETY: snapshot 有效且 entry.dwSize 已初始化。
-            if unsafe { Process32NextW(snapshot.raw(), &mut entry) } == 0 {
+            if unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } == 0 {
                 return None;
             }
         }
@@ -217,7 +208,7 @@ mod windows_impl {
     /// 打开父进程句柄并校验创建时间，避免极短窗口内父进程退出且 PID 被新进程复用造成误等。
     fn open_verified_parent(parent_pid: u32) -> ParentLookup {
         // SAFETY: 只申请等待同步与受限查询权限，不请求写入或终止权限。
-        let handle = OwnedHandle::new(unsafe {
+        let handle = wrap_handle(unsafe {
             OpenProcess(
                 PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
                 0,
@@ -225,13 +216,11 @@ mod windows_impl {
             )
         });
         let Some(handle) = handle else {
-            // SAFETY: 紧随失败的 OpenProcess 调用读取当前线程错误码。
-            if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+            if io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
                 return ParentLookup::AlreadyExited;
             }
-            // 权限受限时退回只申请 SYNCHRONIZE，仍无法打开则保守降级不误杀。
-            let fallback =
-                OwnedHandle::new(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent_pid) });
+            // SAFETY: 权限受限时退回只申请 SYNCHRONIZE，仍无法打开则保守降级不误杀。
+            let fallback = wrap_handle(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent_pid) });
             return match fallback {
                 Some(handle) => ParentLookup::Alive(handle),
                 None => ParentLookup::Unavailable,
@@ -239,7 +228,7 @@ mod windows_impl {
         };
 
         if let (Some(parent_created), Some(self_created)) = (
-            process_creation_time(handle.raw()),
+            process_creation_time(handle.as_raw_handle()),
             // SAFETY: GetCurrentProcess 返回当前进程伪句柄，无需 CloseHandle。
             process_creation_time(unsafe { GetCurrentProcess() }),
         ) && super::parent_pid_was_reused(parent_created, self_created)

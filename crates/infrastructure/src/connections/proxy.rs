@@ -83,11 +83,11 @@ async fn http_connect(
 ) -> AppResult<()> {
     let authority = format_authority(&target.host, target.port);
     let mut request = Zeroizing::new(String::new());
-    write!(
+    // 向 `String` 写入 `fmt::Write` 仅受 OOM 约束，语法上不会返回 `fmt::Error`。
+    let _ = write!(
         request,
         "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
-    )
-    .expect("writing to String cannot fail");
+    );
     if let Some(password) = password {
         if proxy
             .endpoint
@@ -102,12 +102,11 @@ async fn http_connect(
         }
         let basic = Zeroizing::new(format!("{}:{}", proxy.endpoint.username, password));
         let encoded = Zeroizing::new(STANDARD.encode(basic.as_bytes()));
-        write!(
+        let _ = write!(
             request,
             "Proxy-Authorization: Basic {}\r\n",
             encoded.as_str()
-        )
-        .expect("writing to String cannot fail");
+        );
     }
     request.push_str("Connection: keep-alive\r\n\r\n");
     tokio::select! {
