@@ -18,7 +18,7 @@ use kerminal_application::{
     transfers::SftpTransferPolicyStore,
 };
 use kerminal_domain::preferences::ConfigurationMode;
-use kerminal_infrastructure::commands::RemoteSuggestionPolicy;
+use kerminal_ops::commands::RemoteSuggestionPolicy;
 use tokio_util::sync::CancellationToken;
 
 /// One-shot startup settings slice reused by `install_external_plugins`, avoiding a second disk read/parse of `settings.toml` on cold start.

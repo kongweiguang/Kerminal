@@ -45,10 +45,13 @@ accepted = ["GPL-3.0-or-later"]
 [kerminal-terminal]
 accepted = ["GPL-3.0-or-later"]
 
-[kerminal-infrastructure]
+[kerminal-agent]
 accepted = ["GPL-3.0-or-later"]
 
-[kerminal-agent]
+[kerminal-files]
+accepted = ["GPL-3.0-or-later"]
+
+[kerminal-ops]
 accepted = ["GPL-3.0-or-later"]
 
 [kerminal-platform]
@@ -58,6 +61,9 @@ accepted = ["GPL-3.0-or-later"]
 accepted = ["GPL-3.0-or-later"]
 
 [kerminal-rdp]
+accepted = ["GPL-3.0-or-later"]
+
+[kerminal-session]
 accepted = ["GPL-3.0-or-later"]
 
 [kerminal-storage]

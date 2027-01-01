@@ -511,12 +511,29 @@ fn role_based_subsystem_boundaries_isolate_ui_mcp_and_kernel() {
     let mut storage_violations = Vec::new();
     validate_internal_edges(
         "kerminal-storage",
-        &BTreeSet::from(["kerminal-infrastructure".into()]),
+        &BTreeSet::from(["kerminal-session".into(), "kerminal-plugin-host".into()]),
         &mut storage_violations,
     );
     assert_eq!(
         storage_violations,
-        vec!["kerminal-storage has forbidden dependency kerminal-infrastructure".to_owned()]
+        vec![
+            "kerminal-storage has forbidden dependency kerminal-plugin-host".to_owned(),
+            "kerminal-storage has forbidden dependency kerminal-session".to_owned(),
+        ]
+    );
+
+    let mut session_violations = Vec::new();
+    validate_internal_edges(
+        "kerminal-session",
+        &BTreeSet::from(["kerminal-platform".into(), "kerminal-rdp".into()]),
+        &mut session_violations,
+    );
+    assert_eq!(
+        session_violations,
+        vec![
+            "kerminal-session has forbidden dependency kerminal-platform".to_owned(),
+            "kerminal-session has forbidden dependency kerminal-rdp".to_owned(),
+        ]
     );
 }
 

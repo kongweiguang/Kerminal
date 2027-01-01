@@ -270,7 +270,7 @@ fn dimension(value: Option<OsString>, default: u32, min: u32, max: u32) -> Resul
 
 /// The digest binds real bytes so proof that two processes use the same candidate does not rely on file names or version text.
 fn digest(bytes: &[u8]) -> String {
-    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
+    kerminal_storage::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// Frozen resources are bound together with the actual executable entry so source changes cannot let restart acceptance cross different plugin candidates.
@@ -296,9 +296,7 @@ fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
         // Processless plugins have no executable entry; the digest binds only frozen manifests and resources and cannot fake process bytes.
         PluginRuntime::None { .. } => {}
     }
-    Ok(kerminal_infrastructure::encode_lower_hex(
-        &digest.finalize(),
-    ))
+    Ok(kerminal_storage::encode_lower_hex(&digest.finalize()))
 }
 
 /// Read the real application port and share the validated schema with the production settings page; the schema is not part of the web resource table.

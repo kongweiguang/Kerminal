@@ -161,7 +161,7 @@ pub fn run_session_acceptance(root: &Path, arguments: &[String]) -> Result<(), B
             "run",
             "--release",
             "-p",
-            "kerminal-infrastructure",
+            "kerminal-session",
             "--example",
             "session-acceptance",
             "--",

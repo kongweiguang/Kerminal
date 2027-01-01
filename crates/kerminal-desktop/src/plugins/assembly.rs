@@ -20,15 +20,12 @@ use kerminal_application::{
     plugin_runtime::{PluginRuntimeDescriptor, PluginRuntimeService},
     plugin_settings::PluginSettingsService,
 };
-use kerminal_infrastructure::{
-    configuration::ConfigurationStore,
-    plugins::{
-        process::{OneshotProcessSpec, PluginProcessSpec},
-        supervisor::ProcessSupervisor,
-    },
-    vault::VaultStore,
+use kerminal_plugin_host::{
+    process::{OneshotProcessSpec, PluginProcessSpec},
+    supervisor::ProcessSupervisor,
 };
 use kerminal_plugin_protocol::{Activation, PluginRuntime as RuntimeKind};
+use kerminal_storage::{configuration::ConfigurationStore, vault::VaultStore};
 use kerminal_ui::PluginUiBridge;
 use serde_json::json;
 use tokio::task::JoinHandle;

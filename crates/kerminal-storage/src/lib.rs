@@ -8,6 +8,7 @@ pub mod configuration;
 pub mod configuration_changes;
 pub mod configuration_sync;
 pub mod data_migration;
+pub mod os_env;
 pub mod plugin_store;
 pub mod process_tree;
 pub mod storage;

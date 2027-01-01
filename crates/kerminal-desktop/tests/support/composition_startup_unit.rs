@@ -9,7 +9,7 @@ use std::{
 };
 
 use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_infrastructure::storage::StorageCoordinator;
+use kerminal_storage::storage::StorageCoordinator;
 use tokio::{runtime::Handle, time::Instant};
 use tokio_util::sync::CancellationToken;
 

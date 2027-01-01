@@ -17,9 +17,9 @@ use kerminal_application::{
     updates::UpdateService,
     workspace::WorkspaceSessionService,
 };
-use kerminal_infrastructure::connections::serial::TokioSerialPortRepository;
 use kerminal_platform::{file_clipboard::SystemFileClipboard, updater::CargoPackagerUpdater};
 use kerminal_rdp::SystemRdpPlatformLauncher;
+use kerminal_session::connections::serial::TokioSerialPortRepository;
 use kerminal_ui::McpStdioLaunchInfo;
 use tokio_util::sync::CancellationToken;
 

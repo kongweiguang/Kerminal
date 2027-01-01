@@ -192,13 +192,11 @@ fn plugin_digest(
         .get(&platform)
         .ok_or_else(|| io::Error::other("主机表单验收插件未声明当前平台可执行入口"))?;
     digest.update(fs::read(prepared.directory.join(main))?);
-    Ok(kerminal_infrastructure::encode_lower_hex(
-        &digest.finalize(),
-    ))
+    Ok(kerminal_storage::encode_lower_hex(&digest.finalize()))
 }
 
 fn digest(bytes: &[u8]) -> String {
-    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
+    kerminal_storage::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// The hidden native window runs only on a proven isolated desktop; exit waits and screenshots reuse the same window handle.

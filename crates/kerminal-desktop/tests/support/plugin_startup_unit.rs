@@ -166,7 +166,7 @@ fn builtin_only_startup_performs_zero_plugin_writes() {
     // The normal entry also automatically enters the same zero-write built-in path on future schemas.
     let before = snapshot(root);
     let detected = StartupPlugins::load_with_storage(
-        kerminal_infrastructure::storage::StorageCoordinator::new(root),
+        kerminal_storage::storage::StorageCoordinator::new(root),
         PluginStartupOptions::default(),
     )
     .expect("受保护布局自动内置模式");

@@ -304,7 +304,5 @@ fn sha256_file(path: &Path) -> Option<String> {
         hasher.update(&buffer[..read]);
     }
 
-    Some(kerminal_infrastructure::encode_lower_hex(
-        &hasher.finalize(),
-    ))
+    Some(kerminal_storage::encode_lower_hex(&hasher.finalize()))
 }

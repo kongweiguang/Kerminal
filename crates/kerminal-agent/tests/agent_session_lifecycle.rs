@@ -44,11 +44,11 @@ use kerminal_domain::{
     identity::SessionId,
     sessions::{SessionInfo, SessionLifecycle},
 };
-use kerminal_infrastructure::{
+use kerminal_session::{
     local_pty::LocalPtySessionTransportFactory,
-    platform::default_shell::SystemDefaultLocalShellProvider,
     sessions::{SessionManager, SessionRuntimeConfig},
 };
+use kerminal_storage::os_env::default_shell::SystemDefaultLocalShellProvider;
 use tokio::{
     runtime::Handle,
     sync::RwLock,

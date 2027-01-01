@@ -255,7 +255,7 @@ fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io:
 
 /// Digests pin real file bytes; file names or versions cannot substitute for candidate identity.
 fn digest(bytes: &[u8]) -> String {
-    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
+    kerminal_storage::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// All regular files in the package participate in the digest in path byte order; paths and contents are each length-prefixed,
@@ -268,7 +268,7 @@ fn plugin_content_digest(files: &std::collections::BTreeMap<String, Vec<u8>>) ->
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }
-    kerminal_infrastructure::encode_lower_hex(&hash.finalize())
+    kerminal_storage::encode_lower_hex(&hash.finalize())
 }
 
 /// Recursively read all regular files from the acceptance copy and digest by shared rules; PS uses the same path byte order and

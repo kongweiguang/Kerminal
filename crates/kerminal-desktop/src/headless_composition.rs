@@ -46,31 +46,17 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::{plugins::PluginId, preferences::ConfigurationMode};
-use kerminal_infrastructure::{
+use kerminal_files::{
+    JsonFileBookmarkRepository, LocalFileProvider, SftpFileProvider, SftpTransferBackend,
+};
+use kerminal_mcp::{McpServices, McpTransportMode};
+use kerminal_ops::{
     command_history::SqliteCommandHistoryRepository,
     commands::{FileCommandCatalogRepository, StaticSpecSuggestionProvider},
-    configuration::ConfigurationStore,
-    connections::{
-        KnownHostsStore, PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
-        RusshRemoteConnectionService, SshSessionTransportFactory,
-        management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
-        serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
-        telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
-    },
-    files::{JsonFileBookmarkRepository, LocalFileProvider, SftpFileProvider, SftpTransferBackend},
-    local_pty::LocalPtySessionTransportFactory,
     operations::{
         ContainerSessionTransportFactory, ContainerTransferBackend, PortForwardDefinitionStore,
         SshPortForwardRuntime, StructuredOperationsCommandExecutor, SystemServerInfoCollector,
     },
-    sessions::{
-        CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
-    },
-    vault::VaultStore,
-};
-use kerminal_mcp::{McpServices, McpTransportMode};
-use kerminal_platform::{
-    default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
 };
 use kerminal_plugin_host::{
     browser::SystemExternalBrowserAdapter,
@@ -80,7 +66,28 @@ use kerminal_plugin_host::{
 use kerminal_plugin_protocol::{
     DEFAULT_ONESHOT_TIMEOUT_MS, Platform, PluginRuntime as RuntimeKind, error_code,
 };
-use kerminal_storage::{ensure_rustls_ring_provider, storage::StorageCoordinator};
+use kerminal_session::{
+    connections::{
+        KnownHostsStore, PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
+        RusshRemoteConnectionService, SshSessionTransportFactory,
+        management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
+        serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
+        telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
+    },
+    local_pty::LocalPtySessionTransportFactory,
+    sessions::{
+        CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
+    },
+};
+use kerminal_storage::{
+    configuration::ConfigurationStore,
+    ensure_rustls_ring_provider,
+    os_env::{
+        default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
+    },
+    storage::StorageCoordinator,
+    vault::VaultStore,
+};
 use serde_json::Value;
 use tokio::{runtime::Handle, time::Instant};
 use tokio_util::sync::CancellationToken;

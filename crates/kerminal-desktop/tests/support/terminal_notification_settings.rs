@@ -43,7 +43,7 @@ async fn initial_runtime_settings(
     kerminal_application::preferences::settings::ExternalLaunchSettings,
     kerminal_application::preferences::settings::DesktopNotificationSettings,
     Option<kerminal_application::preferences::settings::TerminalSettings>,
-    kerminal_infrastructure::commands::RemoteSuggestionPolicy,
+    kerminal_ops::commands::RemoteSuggestionPolicy,
     kerminal_application::preferences::settings::SftpPerformanceSettings,
     bool,
 )> {

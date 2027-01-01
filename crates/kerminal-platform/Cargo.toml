@@ -20,7 +20,6 @@ kerminal-domain.workspace = true
 kerminal-storage.workspace = true
 minisign_verify.workspace = true
 notify_rust.workspace = true
-portable-pty.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

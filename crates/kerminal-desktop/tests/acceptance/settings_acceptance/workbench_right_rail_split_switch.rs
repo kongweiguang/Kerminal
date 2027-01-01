@@ -1547,8 +1547,7 @@ fn render_logs_snapshot(
                 io::Error::new(io::ErrorKind::InvalidInput, "invalid screenshot filename")
             })?
             .to_owned();
-        let pixel_sha256 =
-            kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
+        let pixel_sha256 = kerminal_storage::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Some(CaptureRecord {
             file,
@@ -2187,9 +2186,7 @@ fn region_pixel_sha256(
         let end = row as usize * stride + rect.right as usize * 4;
         hasher.update(&raw[start..end]);
     }
-    Ok(kerminal_infrastructure::encode_lower_hex(
-        &hasher.finalize(),
-    ))
+    Ok(kerminal_storage::encode_lower_hex(&hasher.finalize()))
 }
 
 /// Fixed areas first check key and selector in order, then require all logical bounds finite and non-empty;

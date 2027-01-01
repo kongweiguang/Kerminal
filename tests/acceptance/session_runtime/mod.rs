@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kerminal_application::sessions::SessionService;
-use kerminal_infrastructure::local_pty::LocalPtySessionTransportFactory;
-use kerminal_infrastructure::sessions::{SessionManager, SessionRuntimeConfig};
+use kerminal_session::local_pty::LocalPtySessionTransportFactory;
+use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 

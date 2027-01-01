@@ -9,12 +9,12 @@ use kerminal_application::{
     plugin_ports::PluginViewIdentity, plugins::HOST_API_VERSION,
 };
 use kerminal_domain::plugins::{PluginId, PluginVersion};
-use kerminal_infrastructure::storage::StorageCoordinator;
 use kerminal_mcp::{McpServer, McpServerConfig};
 use kerminal_plugin_protocol::{
     DEFAULT_ONESHOT_TIMEOUT_MS, ManifestPolicy, Platform, ValidatedPackage, error_code,
     parse_manifest,
 };
+use kerminal_storage::storage::StorageCoordinator;
 use rmcp::{
     ServiceExt,
     model::ClientConfig,

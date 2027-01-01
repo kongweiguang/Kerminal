@@ -14,7 +14,8 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::identity::SessionId;
-use kerminal_infrastructure::{session_logs::SessionLogStore, storage::StorageCoordinator};
+use kerminal_session::session_logs::SessionLogStore;
+use kerminal_storage::storage::StorageCoordinator;
 use tokio_util::sync::CancellationToken;
 
 /// Hold both the recording read/write port and the raw output port so both always point to the same backend.

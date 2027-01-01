@@ -2527,7 +2527,7 @@ fn save_frame(
                 "native renderer returned a fully transparent image",
             ));
         }
-        let hash = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
+        let hash = kerminal_storage::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Ok::<_, io::Error>((width, height, hash))
     })??;

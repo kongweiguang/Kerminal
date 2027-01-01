@@ -7,14 +7,14 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_domain::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
-use kerminal_infrastructure::{
-    plugins::{
+use kerminal_plugin_protocol::Platform;
+use kerminal_storage::{
+    plugin_store::{
         boot::{BootPackageValidator, BootSnapshot, ProtocolBootValidator},
         store::PluginStore,
     },
     storage::StorageCoordinator,
 };
-use kerminal_plugin_protocol::Platform;
 
 use super::arguments::PluginStartupOptions;
 

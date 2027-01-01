@@ -22,11 +22,13 @@ const KERNEL_PACKAGES: &[&str] = &[
 ];
 
 const SUBSYSTEM_PACKAGES: &[&str] = &[
-    "kerminal-infrastructure",
     "kerminal-agent",
+    "kerminal-files",
+    "kerminal-ops",
     "kerminal-platform",
     "kerminal-plugin-host",
     "kerminal-rdp",
+    "kerminal-session",
     "kerminal-storage",
 ];
 
@@ -36,15 +38,17 @@ const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop"];
 
 const XTASK_PACKAGE: &str = "xtask";
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 13] = [
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 15] = [
     "kerminal-domain",
     "kerminal-application",
     "kerminal-terminal",
-    "kerminal-infrastructure",
     "kerminal-agent",
+    "kerminal-files",
+    "kerminal-ops",
     "kerminal-platform",
     "kerminal-plugin-host",
     "kerminal-rdp",
+    "kerminal-session",
     "kerminal-storage",
     "kerminal-ui",
     "kerminal-mcp",
@@ -759,9 +763,24 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "rmcp",
             "axum",
         ];
-        // The storage foundation sits at the bottom of Layer 1 and must not pull in higher subsystems or GUI/protocol stacks.
+        // The storage foundation sits at the bottom of Layer 1 and must not pull in higher vertical subsystems.
         if name == "kerminal-storage" {
-            forbidden.push("kerminal-infrastructure");
+            forbidden.extend_from_slice(&[
+                "kerminal-agent",
+                "kerminal-files",
+                "kerminal-ops",
+                "kerminal-platform",
+                "kerminal-plugin-host",
+                "kerminal-rdp",
+                "kerminal-session",
+            ]);
+        }
+        // Session, files, ops, and plugin-host are shared with headless MCP and must never pull in desktop-only platform/rdp/agent crates.
+        if matches!(
+            name,
+            "kerminal-session" | "kerminal-files" | "kerminal-ops" | "kerminal-plugin-host"
+        ) {
+            forbidden.extend_from_slice(&["kerminal-platform", "kerminal-rdp", "kerminal-agent"]);
         }
         for dependency in forbidden {
             if contains_forbidden_dependency(deps, dependency)

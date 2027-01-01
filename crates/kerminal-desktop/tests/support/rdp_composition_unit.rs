@@ -18,7 +18,7 @@ use kerminal_domain::{
     connections::{HostEndpoint, RemoteProtocol},
     identity::HostId,
 };
-use kerminal_infrastructure::storage::StorageCoordinator;
+use kerminal_storage::storage::StorageCoordinator;
 use kerminal_ui::plugins::content::{
     ContentFactory, ContentInstance, ContentKind, ContentSavedState, ContentScope,
 };

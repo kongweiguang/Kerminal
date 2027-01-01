@@ -39,12 +39,12 @@ use std::{
 use kerminal_application::{
     AppError, AppResult, external_contributions::PreparedPlugin, plugins::HOST_API_VERSION,
 };
-use kerminal_infrastructure::{
-    platform::parent_exit::ParentExitWatcher,
-    plugins::{boot::ProtocolBootValidator, store::PluginStore},
+use kerminal_platform::parent_exit::ParentExitWatcher;
+use kerminal_plugin_protocol::Platform;
+use kerminal_storage::{
+    plugin_store::{boot::ProtocolBootValidator, store::PluginStore},
     storage::StorageCoordinator,
 };
-use kerminal_plugin_protocol::Platform;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

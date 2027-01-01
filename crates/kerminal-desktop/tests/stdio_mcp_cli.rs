@@ -11,7 +11,7 @@ use std::{
 };
 
 use kerminal_domain::plugins::PluginId;
-use kerminal_infrastructure::{plugins::store::PluginStore, storage::StorageCoordinator};
+use kerminal_storage::{plugin_store::store::PluginStore, storage::StorageCoordinator};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

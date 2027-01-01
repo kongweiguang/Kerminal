@@ -58,16 +58,33 @@ use kerminal_application::{
     workspace::{WorkspaceService, WorkspaceSessionRepository, WorkspaceSessionService},
 };
 use kerminal_domain::{files::FileEndpoint, preferences::ConfigurationMode};
-use kerminal_infrastructure::{
+use kerminal_files::{
+    JsonFileBookmarkRepository, JsonTransferRecoveryRepository, LocalFileProvider,
+    SftpFileProvider, SftpTransferBackend,
+};
+use kerminal_mcp::{McpRuntimeController, McpServices};
+use kerminal_ops::{
     command_history::SqliteCommandHistoryRepository,
     commands::{
         FileCommandCatalogRepository, LocalCommandSuggestionProvider,
         RemoteCommandSuggestionProvider, RemoteSuggestionPolicy, StaticSpecSuggestionProvider,
         SystemSnippetTransferFileAdapter,
     },
-    configuration::ConfigurationStore,
-    configuration_changes::ConfigurationChangeWatcher,
-    configuration_sync::EntitySyncRepository,
+    operations::{
+        ContainerFileProvider, ContainerSessionTransportFactory, ContainerTransferBackend,
+        PortForwardDefinitionStore, SshPortForwardRuntime, StructuredOperationsCommandExecutor,
+        SystemServerInfoCollector,
+    },
+};
+use kerminal_platform::{
+    color_sampler::PlatformScreenColorSampler,
+    configuration_directory::SystemConfigurationDirectoryOpener,
+    default_shell::SystemDefaultLocalShellProvider, external_launch::SystemExternalProtocolAdapter,
+    file_clipboard::SystemFileClipboard, local_shells::SystemLocalShellDiscovery,
+    notification::NotifyRustAdapter,
+};
+use kerminal_rdp::{IronRdpSessionFactory, SystemRdpClipboard, SystemRdpPlatformLauncher};
+use kerminal_session::{
     connections::{
         ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
         PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
@@ -77,32 +94,16 @@ use kerminal_infrastructure::{
         serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
-    files::{
-        JsonFileBookmarkRepository, JsonTransferRecoveryRepository, LocalFileProvider,
-        SftpFileProvider, SftpTransferBackend,
-    },
     local_pty::LocalPtySessionTransportFactory,
-    operations::{
-        ContainerFileProvider, ContainerSessionTransportFactory, ContainerTransferBackend,
-        PortForwardDefinitionStore, SshPortForwardRuntime, StructuredOperationsCommandExecutor,
-        SystemServerInfoCollector,
-    },
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
-    vault::VaultStore,
-    workspace::WorkspaceSessionStore,
 };
-use kerminal_mcp::{McpRuntimeController, McpServices};
-use kerminal_platform::{
-    color_sampler::PlatformScreenColorSampler,
-    configuration_directory::SystemConfigurationDirectoryOpener,
-    default_shell::SystemDefaultLocalShellProvider, external_launch::SystemExternalProtocolAdapter,
-    file_clipboard::SystemFileClipboard, local_shells::SystemLocalShellDiscovery,
-    notification::NotifyRustAdapter,
+use kerminal_storage::{
+    configuration::ConfigurationStore, configuration_changes::ConfigurationChangeWatcher,
+    configuration_sync::EntitySyncRepository, ensure_rustls_ring_provider,
+    storage::StorageCoordinator, vault::VaultStore, workspace::WorkspaceSessionStore,
 };
-use kerminal_rdp::{IronRdpSessionFactory, SystemRdpClipboard, SystemRdpPlatformLauncher};
-use kerminal_storage::{ensure_rustls_ring_provider, storage::StorageCoordinator};
 use kerminal_ui::{
     AppServices,
     plugins::{

@@ -2169,7 +2169,7 @@ fn require_actual_destination(
 ///
 /// @author kongweiguang
 fn sha256(bytes: &[u8]) -> String {
-    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
+    kerminal_storage::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// Generate small binary payloads with run-specific content so each conflict assertion has distinct bytes.

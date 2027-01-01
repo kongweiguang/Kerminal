@@ -10,10 +10,10 @@ use kerminal_application::{
     external_contributions::{ExternalDeclarations, PreparedPlugin, register_external_plugins},
     plugins::{HOST_API_VERSION, PluginRegistry, PluginRegistryBuilder},
 };
-use kerminal_infrastructure::{
+use kerminal_storage::{
     configuration::host_configuration_catalog,
     data_migration::plugins as plugin_layout,
-    plugins::{boot::ProtocolBootValidator, store::PluginStore},
+    plugin_store::{boot::ProtocolBootValidator, store::PluginStore},
     storage::StorageCoordinator,
 };
 

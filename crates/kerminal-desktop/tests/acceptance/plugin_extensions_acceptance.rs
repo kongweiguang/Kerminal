@@ -66,11 +66,9 @@ migration_contract = 5
     unsafe {
         std::env::set_var("KERMINAL_CONFIG_ROOT", &config);
     }
-    let candidate = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(fs::read(
-        std::env::current_exe()?,
-    )?));
-    let package =
-        kerminal_infrastructure::encode_lower_hex(&Sha256::digest(fs::read(&options.package)?));
+    let candidate =
+        kerminal_storage::encode_lower_hex(&Sha256::digest(fs::read(std::env::current_exe()?)?));
+    let package = kerminal_storage::encode_lower_hex(&Sha256::digest(fs::read(&options.package)?));
     let runtime = ApplicationRuntime::new()?;
     let primary =
         match crate::acquire_single_instance(&runtime, &crate::single_instance_id(&config)?)? {

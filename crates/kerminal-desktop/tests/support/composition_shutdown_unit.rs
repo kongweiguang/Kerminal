@@ -22,7 +22,7 @@ use kerminal_application::{
 use kerminal_domain::sessions::{
     LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
 };
-use kerminal_infrastructure::sessions::{SessionManager, SessionRuntimeConfig};
+use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::{
     runtime::Handle,
     sync::{Notify, oneshot},

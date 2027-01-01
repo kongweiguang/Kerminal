@@ -1,0 +1,48 @@
+# @author kongweiguang
+[package]
+name = "kerminal-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+fast-socks5.workspace = true
+kerminal-application.workspace = true
+kerminal-domain.workspace = true
+kerminal-session.workspace = true
+kerminal-storage.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+russh_sftp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sysinfo.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+kerminal-files.workspace = true
+russh.workspace = true
+tempfile.workspace = true
+tokio-socks.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
