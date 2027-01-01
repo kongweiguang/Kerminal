@@ -15,27 +15,26 @@ __pycache__/
 
 dist
 *.local
+/.local/
+# 内部中文设计规范与外层工作区配置，仅保留在本地，不随公开仓库分发。
+/design.md
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
 .idea
-/.agents/
-/.codex/
 .DS_Store
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-.codegraph
-/.claude/skills/
-/.claude/settings.local.json
+/.codegraph/
+/.claude/
 
 # BEGIN UPDENG
 # @author kongweiguang
 /.agents/
-/.claude/agents/
 /.codex/
 /.updeng/
 /AGENTS.md
