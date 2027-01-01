@@ -34,11 +34,11 @@ const SUBSYSTEM_PACKAGES: &[&str] = &[
 
 const SHELL_PACKAGES: &[&str] = &["kerminal-ui", "kerminal-mcp"];
 
-const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop"];
+const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop", "kerminal-mcp-bin"];
 
 const XTASK_PACKAGE: &str = "xtask";
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 15] = [
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 16] = [
     "kerminal-domain",
     "kerminal-application",
     "kerminal-terminal",
@@ -52,6 +52,7 @@ const EXPECTED_WORKSPACE_PACKAGES: [&str; 15] = [
     "kerminal-storage",
     "kerminal-ui",
     "kerminal-mcp",
+    "kerminal-mcp-bin",
     "kerminal-desktop",
     "xtask",
 ];
@@ -917,6 +918,29 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             ]);
             dynamic_forbidden.as_slice()
         }
+        "kerminal-mcp-bin" => &[
+            "kerminal-ui",
+            "kerminal-desktop",
+            "kerminal-rdp",
+            "kerminal-agent",
+            "kerminal-platform",
+            "gpui",
+            "gpui_platform",
+            "gpui-kit",
+            "gpui-pre",
+            "gpui-pre-platform",
+            "portable-pty",
+            "russh",
+            "russh_sftp",
+            "rusqlite",
+            "keyring",
+            "serialport",
+            "telnet",
+            "axum",
+            "rmcp",
+            "rfd",
+            "single-application",
+        ][..],
         "kerminal-desktop" => &[
             "portable-pty",
             "russh",

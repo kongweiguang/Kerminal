@@ -14,9 +14,7 @@ extern crate gpui_kit as gpui;
 #[cfg(feature = "acceptance-metrics")]
 #[path = "../tests/acceptance/acceptance_metrics.rs"]
 mod acceptance_metrics;
-mod bootstrap;
 mod composition;
-mod config_root;
 mod configuration_validation;
 mod desktop_acceptance;
 mod desktop_cleanup;
@@ -41,7 +39,6 @@ mod host_coordinator;
 #[cfg(feature = "right-rail-acceptance")]
 #[path = "../tests/acceptance/host_editor_acceptance.rs"]
 mod host_editor_acceptance;
-mod logging;
 #[cfg(feature = "acceptance-metrics")]
 #[path = "../tests/acceptance/native_list_probe.rs"]
 mod native_list_probe;
@@ -72,13 +69,14 @@ mod recovery_text;
 #[cfg(feature = "right-rail-acceptance")]
 #[path = "../tests/acceptance/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
-mod runtime;
-mod session_log_runtime;
 #[cfg(feature = "right-rail-acceptance")]
 #[path = "../tests/acceptance/settings_acceptance.rs"]
 mod settings_acceptance;
 mod startup_coordinator;
 mod update_configuration;
+
+pub(crate) use kerminal_session::session_logs::runtime as session_log_runtime;
+pub(crate) use kerminal_storage::{bootstrap, config_root, logging, runtime};
 
 use std::{
     cell::RefCell,

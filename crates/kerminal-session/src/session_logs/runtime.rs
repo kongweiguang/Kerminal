@@ -14,12 +14,15 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::identity::SessionId;
-use kerminal_session::session_logs::SessionLogStore;
 use kerminal_storage::storage::StorageCoordinator;
 use tokio_util::sync::CancellationToken;
 
+use super::SessionLogStore;
+
 /// Hold both the recording read/write port and the raw output port so both always point to the same backend.
-pub(crate) struct SessionLogRuntime {
+///
+/// @author kongweiguang
+pub struct SessionLogRuntime {
     recorder: Arc<dyn SessionOutputRecorder>,
     repository: Arc<dyn SessionLogRepository>,
 }
@@ -28,7 +31,7 @@ impl SessionLogRuntime {
     /// Prefer opening the real directory; on failure only degrade recording capability and keep sanitized diagnostics via fixed event codes.
     ///
     /// @author kongweiguang
-    pub(crate) fn open(storage: StorageCoordinator) -> Self {
+    pub fn open(storage: StorageCoordinator) -> Self {
         match SessionLogStore::open(storage) {
             Ok(store) => {
                 let store = Arc::new(store);
@@ -54,28 +57,30 @@ impl SessionLogRuntime {
     /// Raw output port returned to SessionManager; cloning creates no new writer or directory.
     ///
     /// @author kongweiguang
-    pub(crate) fn recorder(&self) -> Arc<dyn SessionOutputRecorder> {
+    pub fn recorder(&self) -> Arc<dyn SessionOutputRecorder> {
         self.recorder.clone()
     }
 
     /// Read/write port returned to desktop recording use cases; headless entries do not need it.
     ///
     /// @author kongweiguang
-    pub(crate) fn repository(&self) -> Arc<dyn SessionLogRepository> {
+    pub fn repository(&self) -> Arc<dyn SessionLogRepository> {
         self.repository.clone()
     }
 
     /// Reclaim the writer through the original port; an unavailable backend has no resources and safely no-ops without faking write success.
     ///
     /// @author kongweiguang
-    pub(crate) async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
+    pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         self.recorder.shutdown_until(deadline).await
     }
 }
 
 /// Lightweight port implementation when the recording directory is unavailable; business read/write explicitly fails, and raw output lifecycle degrades per the no-resource contract.
+///
+/// @author kongweiguang
 #[derive(Debug, Default)]
-pub(crate) struct UnavailableSessionLogRepository;
+pub struct UnavailableSessionLogRepository;
 
 /// Build stable unavailable errors containing no paths, system error text, or user data.
 ///

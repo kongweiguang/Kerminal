@@ -8,8 +8,10 @@ use std::{
     path::Path,
 };
 
-use kerminal_application::{AppError, AppResult, agents::AgentLauncherInstallationProbe};
+use kerminal_application::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
+
+use crate::launch::AgentLauncherInstallationProbe;
 
 /// Look up builtin Agent CLIs using the current process environment, without caching PATH results.
 #[derive(Clone, Copy, Debug, Default)]

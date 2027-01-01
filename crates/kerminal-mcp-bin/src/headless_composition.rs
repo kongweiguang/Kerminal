@@ -7,7 +7,6 @@
 
 use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
-use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_application::{
     AppError, AppResult, SessionService,
     commands::{
@@ -75,6 +74,7 @@ use kerminal_session::{
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
     local_pty::LocalPtySessionTransportFactory,
+    session_logs::SessionLogRuntime,
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
@@ -85,6 +85,7 @@ use kerminal_storage::{
     os_env::{
         default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
     },
+    plugin_catalogs,
     storage::StorageCoordinator,
     vault::VaultStore,
 };
@@ -148,7 +149,7 @@ impl HeadlessCoreComposition {
         let fallback_runtime = runtime.clone();
         let fallback_locale = locale.clone();
         let fallback_storage = storage.clone();
-        if let Err(error) = crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types) {
+        if let Err(error) = plugin_catalogs::validate_host_catalog(&plugins, &host_types) {
             if enabled_plugins.is_empty() {
                 return Err(error);
             }
@@ -194,8 +195,8 @@ impl HeadlessCoreComposition {
         locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
-        let (plugins, host_types) = crate::plugin_catalogs::builtin_catalogs()?;
-        crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
+        let (plugins, host_types) = plugin_catalogs::builtin_catalogs()?;
+        plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
         match Self::build_with_plugins_inner(
             runtime,
             plugins,
@@ -574,7 +575,7 @@ impl HeadlessCoreComposition {
     /// Return whether the external Runtime was fully committed; the built-in fallback instance is always false.
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // For composition tests of the shared headless module and other bin calls.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn has_external_plugins(&self) -> bool {
         self.external_plugins.is_some()
     }

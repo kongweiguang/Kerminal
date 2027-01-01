@@ -4,6 +4,14 @@
 
 use std::path::Path;
 
+use kerminal_application::{
+    AppError, AppResult,
+    agents::{
+        AgentHistoryMode, AgentHistoryProjection, AgentHistoryRequest, AgentSessionView,
+        CreateAgentSessionFromHistoryRequest, RenameAgentSessionTitleRequest,
+    },
+    sessions::SessionFilter,
+};
 use kerminal_domain::{
     agents::{
         AgentLauncherKey, AgentProvider, AgentSession, AgentSessionScope, AgentSessionStatus,
@@ -12,12 +20,8 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{AppError, AppResult, sessions::SessionFilter};
-
-use super::{
-    AgentHistoryMode, AgentHistoryProjection, AgentHistoryRequest, AgentSessionService,
-    AgentSessionView, CreateAgentSessionFromHistoryRequest, RenameAgentSessionTitleRequest,
-    session_service::{current_timestamp, domain_error, find_agent_terminal},
+use crate::session_service::{
+    AgentSessionService, current_timestamp, domain_error, find_agent_terminal,
 };
 
 impl AgentSessionService {

@@ -103,7 +103,7 @@ fn mcp_helper_build_uses_selected_locked_release_binary() {
             "build",
             "--release",
             "--package",
-            "kerminal-desktop",
+            "kerminal-mcp-bin",
             "--bin",
             "kerminal-mcp",
             "--target",

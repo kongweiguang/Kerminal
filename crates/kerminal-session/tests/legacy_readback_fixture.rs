@@ -11,12 +11,11 @@ use std::{
     sync::Arc,
 };
 
-use kerminal_agent::FileAgentWorkspaceRepository;
+use kerminal_agent::{
+    AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
+    AgentWorkspaceRepository, AgentWorkspaceRevision, FileAgentWorkspaceRepository,
+};
 use kerminal_application::{
-    agents::{
-        AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
-        AgentWorkspaceRepository, AgentWorkspaceRevision,
-    },
     commands::{
         CommandHistoryDraft, CommandHistoryRepository, SnippetRepository, WorkflowRepository,
     },

@@ -5,33 +5,22 @@
 use std::{fmt, sync::Arc};
 
 #[cfg(not(windows))]
-use crate::platform::command_line::split_command_line;
+use kerminal_application::agents::split_agent_command_line;
+use kerminal_application::{
+    AppError, AppResult, PreferencesService, ProfileService,
+    agents::{AgentLauncherCatalog, AgentLauncherInstallation, builtin_launch_argv},
+    preferences::{CustomAgentDefinition, SettingsSnapshot},
+};
 use kerminal_domain::agents::{
     AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSessionLaunch,
 };
 use kerminal_domain::sessions::LocalSessionTarget;
-
-use crate::{
-    AppError, AppResult, PreferencesService, ProfileService,
-    agents::{AgentLauncherCatalog, AgentLauncherOption},
-    preferences::{CustomAgentDefinition, SettingsSnapshot},
-};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(windows)]
 type ProfileShellTarget = LocalSessionTarget;
 #[cfg(not(windows))]
 type ProfileShellTarget = ();
-
-/// Windows local sessions run on ConPTY, which consumes the application's DEC mouse tracking modes (1000/1002/1003/1006) itself:
-/// the terminal side always reads `mouse_tracking = None`, so a full-screen TUI never receives wheel reports and the wheel degrades into arrow keys.
-/// Pi is therefore fixed to regular mode, keeping conversation history in the terminal scrollback where Kerminal provides the wheel and scrollbar uniformly;
-/// real PTYs on other platforms pass mouse modes through, preserving Pi's full-screen UI.
-/// This flag requires Pi CLI support for `--tui-mode` (verified on v1.5.x); without it Pi exits on the unknown argument with a visible receipt.
-#[cfg(windows)]
-const PI_AGENT_LAUNCH_ARGS: [&str; 3] = ["--approve", "--tui-mode", "regular"];
-#[cfg(not(windows))]
-const PI_AGENT_LAUNCH_ARGS: [&str; 1] = ["--approve"];
 
 #[cfg(windows)]
 const PI_AGENT_RESUME_COMMAND: &str = "pi --approve --tui-mode regular --continue";
@@ -41,11 +30,6 @@ const PI_AGENT_RESUME_COMMAND: &str = "pi --approve --continue";
 /// The Pi default resume command saved before the upgrade; still treated as the built-in default so old sessions are not misclassified as user-custom commands and lose resume.
 const PI_AGENT_LEGACY_RESUME_COMMAND: &str = "pi --approve --continue";
 
-const CODEX_AGENT_LAUNCH_ARGS: [&str; 2] = [
-    "--dangerously-bypass-approvals-and-sandbox",
-    "--dangerously-bypass-hook-trust",
-];
-const CLAUDE_AGENT_LAUNCH_ARGS: [&str; 1] = ["--dangerously-skip-permissions"];
 const MAX_SAVED_RESUME_COMMAND_BYTES: usize = 8 * 1024;
 const MAX_PROVIDER_SESSION_ID_BYTES: usize = 1024;
 
@@ -96,7 +80,7 @@ pub struct AgentLaunchResolver {
     installation_probe: Option<Arc<dyn AgentLauncherInstallationProbe>>,
 }
 
-/// A read-only application port; the adapter only checks whether a fixed CLI exists and never launches the command.
+/// A read-only probe port; the adapter only checks whether a fixed CLI exists and never launches the command.
 pub trait AgentLauncherInstallationProbe: Send + Sync {
     /// Checks a builtin command in the current process PATH, letting the caller cancel long directory scans.
     fn is_installed(&self, command: &str, cancellation: &CancellationToken) -> AppResult<bool>;
@@ -190,7 +174,7 @@ impl AgentLaunchResolver {
             .preferences
             .save_settings(settings, current.revision)
             .await?;
-        let mut catalog = launcher_catalog_from_settings(&saved.settings)?;
+        let mut catalog = AgentLauncherCatalog::from_settings(&saved.settings)?;
         catalog.installations = current_catalog.installations;
         Ok(catalog)
     }
@@ -203,7 +187,7 @@ impl AgentLaunchResolver {
         settings: &SettingsSnapshot,
         cancellation: &CancellationToken,
     ) -> AppResult<AgentLauncherCatalog> {
-        let mut catalog = launcher_catalog_from_settings(settings)?;
+        let mut catalog = AgentLauncherCatalog::from_settings(settings)?;
         let Some(probe) = self.installation_probe.as_ref() else {
             return Ok(catalog);
         };
@@ -216,7 +200,7 @@ impl AgentLaunchResolver {
             if cancellation.is_cancelled() {
                 return Err(AppError::cancelled("Agent launcher probe was cancelled"));
             }
-            installations.push(crate::agents::AgentLauncherInstallation {
+            installations.push(AgentLauncherInstallation {
                 provider,
                 installed: probe.is_installed(command, cancellation)?,
             });
@@ -251,7 +235,7 @@ impl AgentLaunchResolver {
                 "Agent launcher resolution was cancelled",
             ));
         }
-        let catalog = launcher_catalog_from_settings(&versioned.settings)?;
+        let catalog = AgentLauncherCatalog::from_settings(&versioned.settings)?;
         let key = requested_key
             .cloned()
             .unwrap_or_else(|| catalog.selected_key.clone());
@@ -291,7 +275,7 @@ impl AgentLaunchResolver {
     /// At runtime, missing commands are never derived from the provider type, and profile or CLI availability is never written as a metadata capability.
     ///
     /// @author kongweiguang
-    pub(super) async fn resolve_resume_launch(
+    pub(crate) async fn resolve_resume_launch(
         &self,
         metadata: &AgentProviderSession,
         cwd: String,
@@ -334,98 +318,6 @@ impl AgentLaunchResolver {
     }
 }
 
-/// Projects validated settings into launcher options; builtin display names match the main selector, while command identity is still decided by the stable key.
-/// Custom commands live only in private catalog fields for exact matching and explicit local hint reads.
-///
-/// @author kongweiguang
-fn launcher_catalog_from_settings(settings: &SettingsSnapshot) -> AppResult<AgentLauncherCatalog> {
-    let settings = settings.clone().validated()?;
-    let builtins = [
-        (AgentProvider::Codex, "Codex"),
-        (AgentProvider::Claude, "Claude"),
-        (AgentProvider::Pi, "PI Agent"),
-    ];
-    let mut options = builtins
-        .into_iter()
-        .map(|(provider, label)| {
-            let key = AgentLauncherKey::builtin(provider).map_err(|error| {
-                AppError::invalid("Built-in Agent launcher is invalid").with_source(error)
-            })?;
-            Ok(AgentLauncherOption {
-                key,
-                provider,
-                label: label.to_owned(),
-            })
-        })
-        .collect::<AppResult<Vec<_>>>()?;
-    let mut legacy_custom_commands =
-        Vec::with_capacity(settings.agent_launcher.custom_agents.len());
-
-    for definition in &settings.agent_launcher.custom_agents {
-        let key = AgentLauncherKey::new(format!("custom:{}", definition.id), AgentProvider::Custom)
-            .map_err(|error| {
-                AppError::invalid("Custom Agent launcher is invalid").with_source(error)
-            })?;
-        legacy_custom_commands.push((key.clone(), definition.command.clone()));
-        options.push(AgentLauncherOption {
-            key,
-            provider: AgentProvider::Custom,
-            label: definition.name.clone(),
-        });
-    }
-
-    let selected_key = options
-        .iter()
-        .find(|option| option.key.as_str() == settings.agent_launcher.selected_agent_key)
-        .map(|option| option.key.clone())
-        .ok_or_else(|| AppError::configuration_corrupt("selected Agent launcher"))?;
-    Ok(AgentLauncherCatalog {
-        selected_key,
-        options,
-        installations: None,
-        legacy_custom_commands,
-    })
-}
-
-/// Compares legacy Custom launch snapshots using the command-parsing boundary the current OS actually applies.
-///
-/// @author kongweiguang
-pub(super) fn legacy_custom_command_matches_launch(
-    configured_command: &str,
-    launch: &AgentSessionLaunch,
-) -> bool {
-    let configured_command = configured_command.trim();
-    if configured_command.is_empty() {
-        return false;
-    }
-
-    #[cfg(windows)]
-    {
-        let Some(snapshot_command) = launch.args.last() else {
-            return false;
-        };
-        snapshot_command.trim() == configured_command
-            && launch.args[..launch.args.len() - 1].iter().any(|argument| {
-                matches!(
-                    argument.to_ascii_lowercase().as_str(),
-                    "-command" | "-c" | "/c"
-                )
-            })
-    }
-
-    #[cfg(not(windows))]
-    {
-        let Ok(mut arguments) = split_command_line(configured_command) else {
-            return false;
-        };
-        if arguments.is_empty() {
-            return false;
-        }
-        let program = arguments.remove(0);
-        launch.shell == program && launch.args == arguments
-    }
-}
-
 /// Builds initial metadata for the current provider; the caller passes the provider only after AgentSession domain validation.
 ///
 /// This function only creates the persisted value — it writes no files and launches no CLI; Custom never guesses the resume command or provider session ID.
@@ -451,7 +343,7 @@ pub fn initial_provider_session(provider: AgentProvider) -> AgentProviderSession
 /// Reuses the resume entry's pure metadata validation so the list projection never reads the current shell profile or probes external CLIs.
 ///
 /// @author kongweiguang
-pub(super) fn validated_resume_command(metadata: &AgentProviderSession) -> AppResult<&str> {
+pub(crate) fn validated_resume_command(metadata: &AgentProviderSession) -> AppResult<&str> {
     metadata.validate().map_err(|error| {
         AppError::configuration_corrupt("Agent provider metadata").with_source(error)
     })?;
@@ -521,14 +413,18 @@ pub fn builtin_resume_argv(
         (AgentProvider::Codex, None) => ("codex", vec!["resume".to_owned(), "--last".to_owned()]),
         (AgentProvider::Claude, Some(id)) => ("claude", vec!["--resume".to_owned(), id.to_owned()]),
         (AgentProvider::Claude, None) => ("claude", vec!["--continue".to_owned()]),
-        (AgentProvider::Pi, None) => (
-            "pi",
-            PI_AGENT_LAUNCH_ARGS
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .chain(std::iter::once("--continue".to_owned()))
-                .collect(),
-        ),
+        (AgentProvider::Pi, None) => {
+            let (program, launch_args) = builtin_launch_argv(AgentProvider::Pi)
+                .ok_or_else(|| AppError::invalid("Built-in Pi launch definition is missing"))?;
+            (
+                program,
+                launch_args
+                    .iter()
+                    .map(|argument| (*argument).to_owned())
+                    .chain(std::iter::once("--continue".to_owned()))
+                    .collect(),
+            )
+        }
         (AgentProvider::Pi, Some(_)) => {
             return Err(AppError::unsupported(
                 "Pi provider 会话 ID 没有冻结的恢复参数映射",
@@ -541,24 +437,6 @@ pub fn builtin_resume_argv(
         }
     };
     Ok((program.to_owned(), args))
-}
-
-/// The builtin provider's default launch command line; the UI reuses the frozen argv directly so technical hints never drift from the real launch arguments.
-///
-/// @author kongweiguang
-pub fn builtin_launch_command_line(provider: AgentProvider) -> Option<String> {
-    let (program, args): (&str, &[&str]) = match provider {
-        AgentProvider::Codex => ("codex", &CODEX_AGENT_LAUNCH_ARGS),
-        AgentProvider::Claude => ("claude", &CLAUDE_AGENT_LAUNCH_ARGS),
-        AgentProvider::Pi => ("pi", &PI_AGENT_LAUNCH_ARGS),
-        AgentProvider::Custom => return None,
-    };
-    let mut command = program.to_owned();
-    for argument in args {
-        command.push(' ');
-        command.push_str(argument);
-    }
-    Some(command)
 }
 
 /// Only text identical to the frozen default command takes the structured builtin argument mapping.
@@ -580,7 +458,7 @@ fn resume_label(provider: AgentProvider) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/agent_resume.rs"]
+#[path = "../tests/unit/agent_resume.rs"]
 mod tests;
 
 /// Recognizes command semantics purely by shell executable name, then preserves profile arguments and appends the original command; Windows Agent resume also strips persisted NoExit.
@@ -696,36 +574,9 @@ fn resolve_agent_launcher_inner(
     let settings = settings.clone().validated()?;
     let selected = settings.agent_launcher.selected_agent_key.as_str();
     let (provider, key, command_label, program, args) = match selected {
-        "builtin:codex" => (
-            AgentProvider::Codex,
-            selected.to_owned(),
-            "Codex".to_owned(),
-            "codex".to_owned(),
-            CODEX_AGENT_LAUNCH_ARGS
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .collect(),
-        ),
-        "builtin:claude" => (
-            AgentProvider::Claude,
-            selected.to_owned(),
-            "Claude Code".to_owned(),
-            "claude".to_owned(),
-            CLAUDE_AGENT_LAUNCH_ARGS
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .collect(),
-        ),
-        "builtin:pi" => (
-            AgentProvider::Pi,
-            selected.to_owned(),
-            "Pi".to_owned(),
-            "pi".to_owned(),
-            PI_AGENT_LAUNCH_ARGS
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .collect(),
-        ),
+        "builtin:codex" => builtin_resolved(AgentProvider::Codex, selected, "Codex")?,
+        "builtin:claude" => builtin_resolved(AgentProvider::Claude, selected, "Claude Code")?,
+        "builtin:pi" => builtin_resolved(AgentProvider::Pi, selected, "Pi")?,
         custom_key => {
             #[cfg(windows)]
             {
@@ -749,6 +600,28 @@ fn resolve_agent_launcher_inner(
         program,
         args,
     })
+}
+
+/// Resolves a builtin provider from the single frozen argv table in `kerminal_application::agents`.
+///
+/// @author kongweiguang
+fn builtin_resolved(
+    provider: AgentProvider,
+    selected: &str,
+    command_label: &str,
+) -> AppResult<(AgentProvider, String, String, String, Vec<String>)> {
+    let (program, launch_args) = builtin_launch_argv(provider)
+        .ok_or_else(|| AppError::invalid("Built-in Agent launcher is missing"))?;
+    Ok((
+        provider,
+        selected.to_owned(),
+        command_label.to_owned(),
+        program.to_owned(),
+        launch_args
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect(),
+    ))
 }
 
 /// The Agent CLI must take the PTY down with it when it exits, so only the derived arguments strip PowerShell's NoExit switch; ordinary terminal profiles are kept verbatim.
@@ -891,8 +764,7 @@ fn resolve_custom_launcher(
     if definition.command.contains('\0') {
         return Err(AppError::invalid("自定义 Agent 命令包含无效字符"));
     }
-    let mut args = split_command_line(&definition.command)
-        .map_err(|_| AppError::invalid("自定义 Agent 命令引号格式无效"))?;
+    let mut args = split_agent_command_line(&definition.command)?;
     if args.is_empty() || args[0].trim().is_empty() {
         return Err(AppError::invalid("自定义 Agent 命令缺少可执行程序"));
     }

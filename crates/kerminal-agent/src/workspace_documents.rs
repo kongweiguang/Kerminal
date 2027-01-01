@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use kerminal_application::{AppError, AppResult, plugins::PluginRegistry};
 use kerminal_domain::agents::{
     AgentProvider, AgentProviderSession, AgentSession, AgentTargetLiveStatus, agent_mcp_endpoint,
 };
@@ -13,9 +14,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::{AppError, AppResult, plugins::PluginRegistry};
-
-use super::{
+use crate::repository::{
     AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
     AgentWorkspaceRepository, AgentWorkspaceRevision,
 };
@@ -29,28 +28,28 @@ const LEGACY_CODEX_MCP_SERVER_KEY: &str = "kerminal";
 /// Bind the aggregation to the original CAS baseline; borrow the text, and do not reread the version or copy the entire aggregation when combining documents.
 ///
 /// @author kongweiguang
-pub(super) struct SessionDocumentWrite<'a> {
-    pub(super) session: &'a AgentSession,
-    pub(super) expected_revision: AgentWorkspaceRevision,
+pub(crate) struct SessionDocumentWrite<'a> {
+    pub(crate) session: &'a AgentSession,
+    pub(crate) expected_revision: AgentWorkspaceRevision,
 }
 
 /// The provider updates the independent version of the data to be read, and ensures that these versions are submitted within the same journal batch as the session data.
 ///
 /// @author kongweiguang
-pub(super) struct ProviderDocumentWrite<'a> {
-    pub(super) provider: &'a AgentProviderSession,
-    pub(super) expected_revision: AgentWorkspaceRevision,
+pub(crate) struct ProviderDocumentWrite<'a> {
+    pub(crate) provider: &'a AgentProviderSession,
+    pub(crate) expected_revision: AgentWorkspaceRevision,
 }
 
 /// The snapshot source, body, and budget belong to the same capture; None retains the preferred binding rules, and explicit sources do not trigger re-binding.
 ///
 /// @author kongweiguang
-pub(super) struct WorkspaceSnapshotInput<'a> {
-    pub(super) target_session_id: Option<&'a SessionId>,
-    pub(super) output: &'a str,
-    pub(super) max_bytes: usize,
-    pub(super) truncated: bool,
-    pub(super) redacted: bool,
+pub(crate) struct WorkspaceSnapshotInput<'a> {
+    pub(crate) target_session_id: Option<&'a SessionId>,
+    pub(crate) output: &'a str,
+    pub(crate) max_bytes: usize,
+    pub(crate) truncated: bool,
+    pub(crate) redacted: bool,
 }
 
 /// Creates a complete set of managed files that can be committed within a single transaction. These files are used for creating agents, restoring data, and updating targets.
@@ -66,7 +65,7 @@ pub(super) struct WorkspaceSnapshotInput<'a> {
 // The flat parameters explicitly retain the call order. Additionally, a layer of grouping type will
 // mask the journal submission order. Therefore, the existing signature is retained.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn compose_workspace_documents(
+pub(crate) async fn compose_workspace_documents(
     repository: &dyn AgentWorkspaceRepository,
     session_write: SessionDocumentWrite<'_>,
     provider_update: Option<ProviderDocumentWrite<'_>>,
@@ -163,7 +162,7 @@ pub(super) async fn compose_workspace_documents(
 /// managed by their respective patch logic.
 ///
 /// @author kongweiguang
-pub(super) async fn compose_agent_runtime_documents(
+pub(crate) async fn compose_agent_runtime_documents(
     repository: &dyn AgentWorkspaceRepository,
     session: &AgentSession,
     endpoint: &str,
@@ -239,7 +238,7 @@ pub(super) async fn compose_agent_runtime_documents(
 }
 
 /// The endpoint context is generated based on the revision at the time of reading. “None” indicates that the listener has stopped functioning.
-pub(super) fn serialize_mcp_endpoint_document(
+pub(crate) fn serialize_mcp_endpoint_document(
     session: &AgentSession,
     endpoint: Option<&str>,
     expected_revision: AgentWorkspaceRevision,
@@ -276,7 +275,7 @@ fn serialize_provider_document(
 /// The Session document exclusively uses aggregated copies; the heap layout does not alter the old TOML contract that is uniquely adapted to the infrastructure.
 ///
 /// @author kongweiguang
-pub(super) fn serialize_session_document(
+pub(crate) fn serialize_session_document(
     session: &AgentSession,
     expected_revision: AgentWorkspaceRevision,
 ) -> AgentWorkspaceDocument {
@@ -782,9 +781,9 @@ fn lifecycle_status(status: SessionLifecycle) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/agent_workspace_documents.rs"]
+#[path = "../tests/unit/agent_workspace_documents.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/agent_template_plugin_gating.rs"]
+#[path = "../tests/unit/agent_template_plugin_gating.rs"]
 mod plugin_gating_tests;

@@ -8,11 +8,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::agents::{
-    AgentProviderSessionStatus, AgentResumeCheckpointPhase, AgentWorkspaceDocument,
-    AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot,
-    AgentWorkspaceRepository, AgentWorkspaceRevision, CommitAgentResumeCheckpointRequest,
-    PrepareAgentResumeCheckpointRequest,
+use crate::repository::{
+    AgentProviderSessionStatus, AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot,
+    AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
+    AgentWorkspaceDocumentSnapshot, AgentWorkspaceRepository, AgentWorkspaceRevision,
+    CommitAgentResumeCheckpointRequest, PrepareAgentResumeCheckpointRequest,
 };
 use kerminal_domain::{
     agents::{
@@ -164,7 +164,7 @@ async fn prepare_resume_checkpoint(
     provider: AgentProviderSession,
     base_session_revision: AgentWorkspaceRevision,
     base_provider_revision: AgentWorkspaceRevision,
-) -> kerminal_application::agents::AgentResumeCheckpointSnapshot {
+) -> AgentResumeCheckpointSnapshot {
     repository
         .prepare_resume_checkpoint(
             PrepareAgentResumeCheckpointRequest {
@@ -188,10 +188,10 @@ async fn prepare_resume_checkpoint(
 async fn commit_resume_checkpoint(
     repository: &FileAgentWorkspaceRepository,
     agent_session_id: &AgentSessionId,
-    prepared: kerminal_application::agents::AgentResumeCheckpointSnapshot,
+    prepared: AgentResumeCheckpointSnapshot,
     session: AgentSession,
     provider: AgentProviderSession,
-) -> kerminal_application::agents::AgentResumeCheckpointSnapshot {
+) -> AgentResumeCheckpointSnapshot {
     repository
         .commit_resume_checkpoint(
             CommitAgentResumeCheckpointRequest {

@@ -535,6 +535,37 @@ fn role_based_subsystem_boundaries_isolate_ui_mcp_and_kernel() {
             "kerminal-session has forbidden dependency kerminal-rdp".to_owned(),
         ]
     );
+
+    let mut mcp_bin_allowed = Vec::new();
+    validate_internal_edges(
+        "kerminal-mcp-bin",
+        &BTreeSet::from([
+            "kerminal-storage".into(),
+            "kerminal-session".into(),
+            "kerminal-files".into(),
+            "kerminal-ops".into(),
+            "kerminal-plugin-host".into(),
+            "kerminal-mcp".into(),
+        ]),
+        &mut mcp_bin_allowed,
+    );
+    assert!(mcp_bin_allowed.is_empty());
+
+    let mut mcp_bin_forbidden = Vec::new();
+    validate_internal_edges(
+        "kerminal-mcp-bin",
+        &BTreeSet::from([
+            "gpui".into(),
+            "kerminal-ui".into(),
+            "kerminal-desktop".into(),
+            "kerminal-rdp".into(),
+            "kerminal-agent".into(),
+            "kerminal-platform".into(),
+            "rfd".into(),
+        ]),
+        &mut mcp_bin_forbidden,
+    );
+    assert_eq!(mcp_bin_forbidden.len(), 7);
 }
 
 /// Ensures role arrays stay aligned with EXPECTED_WORKSPACE_PACKAGES without omitting any product package.

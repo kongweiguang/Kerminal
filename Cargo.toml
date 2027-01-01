@@ -15,6 +15,7 @@ members = [
     "crates/kerminal-storage",
     "crates/kerminal-ui",
     "crates/kerminal-mcp",
+    "crates/kerminal-mcp-bin",
     "crates/kerminal-desktop",
     "xtask",
     "sdk/protocol",

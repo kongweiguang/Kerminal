@@ -5,19 +5,19 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    agents::{
-        AgentProviderSessionSnapshot, AgentResumeCheckpointSnapshot, AgentWorkspaceDocument,
-        AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot,
-        AgentWorkspaceRepository, AgentWorkspaceSessionSnapshot, AgentWorkspaceWriteReceipt,
-        CommitAgentResumeCheckpointRequest, PrepareAgentResumeCheckpointRequest,
-    },
-};
+use kerminal_application::{AppError, AppResult};
 use kerminal_domain::{agents::AgentProviderSession, identity::AgentSessionId};
 use tokio_util::sync::CancellationToken;
 
 use kerminal_storage::storage::StorageCoordinator;
+
+use crate::repository::{
+    AgentProviderSessionSnapshot, AgentResumeCheckpointSnapshot, AgentWorkspaceDocument,
+    AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot,
+    AgentWorkspaceRepository, AgentWorkspaceRevision, AgentWorkspaceSessionSnapshot,
+    AgentWorkspaceWriteReceipt, CommitAgentResumeCheckpointRequest,
+    PrepareAgentResumeCheckpointRequest,
+};
 
 use super::store::{
     AgentSessionStore, AgentWorkspaceFile, AgentWorkspaceFileKind, relative_document_path,
@@ -150,7 +150,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         &self,
         agent_session_id: AgentSessionId,
         provider_session: AgentProviderSession,
-        expected_revision: kerminal_application::agents::AgentWorkspaceRevision,
+        expected_revision: AgentWorkspaceRevision,
         cancellation: CancellationToken,
     ) -> AppResult<AgentWorkspaceWriteReceipt> {
         ensure_not_cancelled(&cancellation)?;

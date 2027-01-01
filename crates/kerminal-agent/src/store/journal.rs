@@ -8,15 +8,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    agents::{AgentResumeCheckpointPhase, AgentWorkspaceRevision},
-};
+use kerminal_application::{AppError, AppResult, PublicErrorCode};
 use kerminal_domain::identity::AgentSessionId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+
+use crate::repository::{AgentResumeCheckpointPhase, AgentWorkspaceRevision};
 
 use super::{
     AgentWorkspaceFileKind, JOURNAL_FILE, JOURNAL_SCHEMA_VERSION, RESUME_CHECKPOINT_FILE,

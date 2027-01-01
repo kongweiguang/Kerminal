@@ -8,12 +8,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 // The explicit shell contract for the Windows branch is only constructed in the Windows use case; importing by platform prevents alerts on other platforms.
+use kerminal_agent::{AgentLaunchResolver, AgentLauncherInstallationProbe, resolve_agent_launcher};
 use kerminal_application::{
     AppError, AppResult, PreferencesService,
-    agents::{
-        AgentLaunchResolver, AgentLauncherInstallationProbe, builtin_launch_command_line,
-        resolve_agent_launcher,
-    },
+    agents::builtin_launch_command_line,
     preferences::{
         AgentLauncherSettings, ConfigurationGuideStatus, ConfigurationRepository,
         CustomAgentDefinition, ProfileDraft, ProfileRepository, ProfileRevision,

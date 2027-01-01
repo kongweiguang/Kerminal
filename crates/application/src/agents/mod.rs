@@ -15,29 +15,104 @@ use kerminal_terminal::snapshot::{PlainTextSnapshot, TerminalPalette};
 use std::fmt;
 use tokio_util::sync::CancellationToken;
 
-use crate::{AppError, AppResult};
+use crate::{AppError, AppResult, preferences::SettingsSnapshot};
 
-mod history;
-mod launch;
-mod repository;
-mod session_matching;
-mod session_service;
-mod workspace_documents;
-pub use launch::{
-    AgentLaunchResolver, AgentLauncherInstallationProbe, ResolvedAgentLauncher,
-    builtin_launch_command_line, builtin_resume_argv, initial_provider_session,
-    resolve_agent_launcher,
-};
-pub use repository::{
-    AgentProviderSessionSnapshot, AgentProviderSessionStatus, AgentResumeCheckpoint,
-    AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot, AgentWorkspaceDocument,
-    AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot,
-    AgentWorkspaceRepository, AgentWorkspaceRevision, AgentWorkspaceSessionSnapshot,
-    AgentWorkspaceWriteReceipt, CommitAgentResumeCheckpointRequest,
-    PrepareAgentResumeCheckpointRequest,
-};
-pub use session_matching::find_reusable_agent_session;
-pub use session_service::AgentSessionService;
+/// Windows local sessions run on ConPTY, which consumes the application's DEC mouse tracking modes (1000/1002/1003/1006) itself:
+/// the terminal side always reads `mouse_tracking = None`, so a full-screen TUI never receives wheel reports and the wheel degrades into arrow keys.
+/// Pi is therefore fixed to regular mode, keeping conversation history in the terminal scrollback where Kerminal provides the wheel and scrollbar uniformly;
+/// real PTYs on other platforms pass mouse modes through, preserving Pi's full-screen UI.
+/// This flag requires Pi CLI support for `--tui-mode` (verified on v1.5.x); without it Pi exits on the unknown argument with a visible receipt.
+#[cfg(windows)]
+const PI_AGENT_LAUNCH_ARGS: [&str; 3] = ["--approve", "--tui-mode", "regular"];
+#[cfg(not(windows))]
+const PI_AGENT_LAUNCH_ARGS: [&str; 1] = ["--approve"];
+
+const CODEX_AGENT_LAUNCH_ARGS: [&str; 2] = [
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-bypass-hook-trust",
+];
+const CLAUDE_AGENT_LAUNCH_ARGS: [&str; 1] = ["--dangerously-skip-permissions"];
+
+/// Returns the frozen default executable and argument slice for builtin providers so launch
+/// resolution, resume mapping, and UI technical hints share a single source of truth.
+///
+/// @author kongweiguang
+pub fn builtin_launch_argv(
+    provider: AgentProvider,
+) -> Option<(&'static str, &'static [&'static str])> {
+    match provider {
+        AgentProvider::Codex => Some(("codex", &CODEX_AGENT_LAUNCH_ARGS)),
+        AgentProvider::Claude => Some(("claude", &CLAUDE_AGENT_LAUNCH_ARGS)),
+        AgentProvider::Pi => Some(("pi", &PI_AGENT_LAUNCH_ARGS)),
+        AgentProvider::Custom => None,
+    }
+}
+
+/// The builtin provider's default launch command line; the UI reuses the frozen argv directly so
+/// technical hints never drift from the real launch arguments.
+///
+/// @author kongweiguang
+pub fn builtin_launch_command_line(provider: AgentProvider) -> Option<String> {
+    let (program, args) = builtin_launch_argv(provider)?;
+    let mut command = program.to_owned();
+    for argument in args {
+        command.push(' ');
+        command.push_str(argument);
+    }
+    Some(command)
+}
+
+/// Tokenizes a non-Windows custom Agent command line without shell expansion or variable
+/// interpolation, sharing one quoting boundary between launch resolution and legacy custom
+/// session matching.
+///
+/// @author kongweiguang
+#[cfg(not(windows))]
+pub fn split_agent_command_line(command: &str) -> AppResult<Vec<String>> {
+    crate::platform::command_line::split_command_line(command)
+        .map_err(|_| AppError::invalid("自定义 Agent 命令引号格式无效"))
+}
+
+/// Compares legacy Custom launch snapshots using the command-parsing boundary the current OS actually applies.
+///
+/// @author kongweiguang
+fn legacy_custom_command_matches_launch(
+    configured_command: &str,
+    launch: &AgentSessionLaunch,
+) -> bool {
+    let configured_command = configured_command.trim();
+    if configured_command.is_empty() {
+        return false;
+    }
+
+    #[cfg(windows)]
+    {
+        let Some(snapshot_command) = launch.args.last() else {
+            return false;
+        };
+        snapshot_command.trim() == configured_command
+            && launch.args[..launch.args.len() - 1].iter().any(|argument| {
+                matches!(
+                    argument.to_ascii_lowercase().as_str(),
+                    "-command" | "-c" | "/c"
+                )
+            })
+    }
+
+    #[cfg(not(windows))]
+    {
+        let Ok(mut arguments) =
+            crate::platform::command_line::split_command_line(configured_command)
+        else {
+            return false;
+        };
+        if arguments.is_empty() {
+            return false;
+        }
+        let program = arguments.remove(0);
+        launch.shell == program && launch.args == arguments
+    }
+}
 
 /// Display scope of the right-rail history; archiving is a filtered view and performs no physical deletion.
 ///
@@ -137,6 +212,61 @@ impl fmt::Debug for AgentLauncherCatalog {
 }
 
 impl AgentLauncherCatalog {
+    /// Projects validated settings into launcher options while keeping custom commands inside the
+    /// private compatibility list so ordinary options, logs, and protocol projections never leak
+    /// arbitrary user command text.
+    ///
+    /// @author kongweiguang
+    pub fn from_settings(settings: &SettingsSnapshot) -> AppResult<Self> {
+        let settings = settings.clone().validated()?;
+        let builtins = [
+            (AgentProvider::Codex, "Codex"),
+            (AgentProvider::Claude, "Claude"),
+            (AgentProvider::Pi, "PI Agent"),
+        ];
+        let mut options = builtins
+            .into_iter()
+            .map(|(provider, label)| {
+                let key = AgentLauncherKey::builtin(provider).map_err(|error| {
+                    AppError::invalid("Built-in Agent launcher is invalid").with_source(error)
+                })?;
+                Ok(AgentLauncherOption {
+                    key,
+                    provider,
+                    label: label.to_owned(),
+                })
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        let mut legacy_custom_commands =
+            Vec::with_capacity(settings.agent_launcher.custom_agents.len());
+
+        for definition in &settings.agent_launcher.custom_agents {
+            let key =
+                AgentLauncherKey::new(format!("custom:{}", definition.id), AgentProvider::Custom)
+                    .map_err(|error| {
+                    AppError::invalid("Custom Agent launcher is invalid").with_source(error)
+                })?;
+            legacy_custom_commands.push((key.clone(), definition.command.clone()));
+            options.push(AgentLauncherOption {
+                key,
+                provider: AgentProvider::Custom,
+                label: definition.name.clone(),
+            });
+        }
+
+        let selected_key = options
+            .iter()
+            .find(|option| option.key.as_str() == settings.agent_launcher.selected_agent_key)
+            .map(|option| option.key.clone())
+            .ok_or_else(|| AppError::configuration_corrupt("selected Agent launcher"))?;
+        Ok(Self {
+            selected_key,
+            options,
+            installations: None,
+            legacy_custom_commands,
+        })
+    }
+
     /// main's launch command hint needs the user's original configuration text; the explicit read keeps commands out of ordinary options, logs, and external protocol projections.
     /// The return value is only for local UI display; execution is still re-resolved and validated by the application layer against the latest configuration.
     ///
@@ -170,9 +300,7 @@ impl AgentLauncherCatalog {
         self.legacy_custom_commands
             .iter()
             .find(|(candidate, _)| candidate == key)
-            .is_some_and(|(_, command)| {
-                launch::legacy_custom_command_matches_launch(command, launch)
-            })
+            .is_some_and(|(_, command)| legacy_custom_command_matches_launch(command, launch))
     }
 }
 

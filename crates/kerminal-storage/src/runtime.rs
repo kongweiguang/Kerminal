@@ -1,4 +1,4 @@
-//! The sole async executor of the desktop process, shared by PTY, MCP, and transfer tasks.
+//! Shared async executor of the desktop and headless processes, reused by PTY, MCP, and transfer tasks.
 //!
 //! @author kongweiguang
 

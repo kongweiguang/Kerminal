@@ -32,13 +32,19 @@ use tokio_util::sync::CancellationToken;
 use toml_edit::DocumentMut;
 
 use crate::{
+    AgentSessionService,
+    repository::{
+        AgentProviderSessionSnapshot, AgentProviderSessionStatus, AgentResumeCheckpointPhase,
+        AgentResumeCheckpointSnapshot, AgentWorkspaceDocument, AgentWorkspaceDocumentContent,
+        AgentWorkspaceDocumentKind, AgentWorkspaceRepository, AgentWorkspaceRevision,
+        AgentWorkspaceSessionSnapshot, AgentWorkspaceWriteReceipt,
+    },
+};
+use kerminal_application::{
     AppError, AppResult, PreferencesService, PublicErrorCode,
     agents::{
-        AgentHistoryMode, AgentHistoryRequest, AgentProviderSessionSnapshot,
-        AgentProviderSessionStatus, AgentSessionService, AgentTerminalSnapshotRequest,
-        AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
-        AgentWorkspaceRepository, AgentWorkspaceRevision, AgentWorkspaceSessionSnapshot,
-        AgentWorkspaceWriteReceipt, CreateAgentSessionFromHistoryRequest,
+        AgentHistoryMode, AgentHistoryRequest, AgentResumeRecoveryStatus,
+        AgentTerminalSnapshotRequest, CreateAgentSessionFromHistoryRequest,
         RenameAgentSessionTitleRequest, SendAgentCommandRequest,
     },
     preferences::{
@@ -83,10 +89,10 @@ enum ClearBehavior {
 struct WorkspaceState {
     sessions: BTreeMap<String, AgentWorkspaceSessionSnapshot>,
     providers: BTreeMap<String, AgentProviderSessionSnapshot>,
-    mcp_endpoint_documents: BTreeMap<String, crate::agents::AgentWorkspaceDocumentSnapshot>,
+    mcp_endpoint_documents: BTreeMap<String, crate::repository::AgentWorkspaceDocumentSnapshot>,
     context_documents: HashMap<
         (String, AgentWorkspaceDocumentKind),
-        crate::agents::AgentWorkspaceDocumentSnapshot,
+        crate::repository::AgentWorkspaceDocumentSnapshot,
     >,
     first_session_binding_ids: BTreeMap<String, Option<String>>,
     resume_checkpoints: BTreeMap<String, AgentResumeCheckpointSnapshot>,
@@ -164,7 +170,7 @@ impl MemoryAgentWorkspace {
             .mcp_endpoint_documents
             .insert(
                 id.as_str().to_owned(),
-                crate::agents::AgentWorkspaceDocumentSnapshot {
+                crate::repository::AgentWorkspaceDocumentSnapshot {
                     contents: Some(contents),
                     revision: AgentWorkspaceRevision::Sha256("legacy-endpoint".to_owned()),
                 },
@@ -186,7 +192,7 @@ impl MemoryAgentWorkspace {
             .context_documents
             .insert(
                 (id.as_str().to_owned(), kind),
-                crate::agents::AgentWorkspaceDocumentSnapshot {
+                crate::repository::AgentWorkspaceDocumentSnapshot {
                     contents: Some(contents),
                     revision: AgentWorkspaceRevision::Sha256("seeded-text".to_owned()),
                 },
@@ -494,7 +500,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         agent_session_id: AgentSessionId,
         kind: AgentWorkspaceDocumentKind,
         _cancellation: CancellationToken,
-    ) -> AppResult<crate::agents::AgentWorkspaceDocumentSnapshot> {
+    ) -> AppResult<crate::repository::AgentWorkspaceDocumentSnapshot> {
         if kind == AgentWorkspaceDocumentKind::McpEndpointContext {
             let state = self
                 .state
@@ -514,7 +520,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         {
             return Ok(snapshot);
         }
-        Ok(crate::agents::AgentWorkspaceDocumentSnapshot {
+        Ok(crate::repository::AgentWorkspaceDocumentSnapshot {
             contents: None,
             revision: AgentWorkspaceRevision::Missing,
         })
@@ -542,9 +548,9 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
     /// @author kongweiguang
     async fn prepare_resume_checkpoint(
         &self,
-        request: crate::agents::PrepareAgentResumeCheckpointRequest,
+        request: crate::repository::PrepareAgentResumeCheckpointRequest,
         _cancellation: CancellationToken,
-    ) -> AppResult<crate::agents::AgentResumeCheckpointSnapshot> {
+    ) -> AppResult<crate::repository::AgentResumeCheckpointSnapshot> {
         let mut state = self
             .state
             .lock()
@@ -579,8 +585,8 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         }
 
         let attempt_id = request.attempt_id;
-        let prepared = crate::agents::AgentResumeCheckpointSnapshot {
-            checkpoint: crate::agents::AgentResumeCheckpoint {
+        let prepared = crate::repository::AgentResumeCheckpointSnapshot {
+            checkpoint: crate::repository::AgentResumeCheckpoint {
                 attempt_id,
                 terminal_session_id: request.terminal_session_id,
                 base_session_revision: request.base_session_revision,
@@ -591,7 +597,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
                 intended_provider_revision: AgentWorkspaceRevision::Sha256(
                     "after-AgentWorkspaceDocumentKind::Provider".to_owned(),
                 ),
-                phase: crate::agents::AgentResumeCheckpointPhase::Prepared,
+                phase: crate::repository::AgentResumeCheckpointPhase::Prepared,
             },
             revision: AgentWorkspaceRevision::Sha256(format!("prepared-{attempt_id}")),
         };
@@ -616,9 +622,9 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
     /// @author kongweiguang
     async fn commit_resume_checkpoint(
         &self,
-        request: crate::agents::CommitAgentResumeCheckpointRequest,
+        request: crate::repository::CommitAgentResumeCheckpointRequest,
         _cancellation: CancellationToken,
-    ) -> AppResult<crate::agents::AgentResumeCheckpointSnapshot> {
+    ) -> AppResult<crate::repository::AgentResumeCheckpointSnapshot> {
         let mut state = self
             .state
             .lock()
@@ -683,7 +689,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         provider_snapshot.status = AgentProviderSessionStatus::Available(request.intended_provider);
         provider_snapshot.revision = intended_provider_revision;
         let mut committed = request.prepared;
-        committed.checkpoint.phase = crate::agents::AgentResumeCheckpointPhase::Committed;
+        committed.checkpoint.phase = crate::repository::AgentResumeCheckpointPhase::Committed;
         committed.revision = AgentWorkspaceRevision::Sha256(format!(
             "committed-{}",
             committed.checkpoint.attempt_id
@@ -702,7 +708,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         &self,
         agent_session_id: AgentSessionId,
         _cancellation: CancellationToken,
-    ) -> AppResult<Option<crate::agents::AgentResumeCheckpointSnapshot>> {
+    ) -> AppResult<Option<crate::repository::AgentResumeCheckpointSnapshot>> {
         let mut state = self
             .state
             .lock()
@@ -724,7 +730,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
     async fn clear_resume_checkpoint(
         &self,
         agent_session_id: AgentSessionId,
-        expected: crate::agents::AgentResumeCheckpointSnapshot,
+        expected: crate::repository::AgentResumeCheckpointSnapshot,
         _cancellation: CancellationToken,
     ) -> AppResult<()> {
         let mut state = self
@@ -746,11 +752,11 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .ok_or_else(|| AppError::not_found("Agent fixture provider not found"))?;
         let checkpoint = &expected.checkpoint;
         let (expected_session_revision, expected_provider_revision) = match checkpoint.phase {
-            crate::agents::AgentResumeCheckpointPhase::Prepared => (
+            crate::repository::AgentResumeCheckpointPhase::Prepared => (
                 &checkpoint.base_session_revision,
                 &checkpoint.base_provider_revision,
             ),
-            crate::agents::AgentResumeCheckpointPhase::Committed => (
+            crate::repository::AgentResumeCheckpointPhase::Committed => (
                 &checkpoint.intended_session_revision,
                 &checkpoint.intended_provider_revision,
             ),
@@ -898,7 +904,7 @@ fn apply_documents(
             ) if include_provider => {
                 state.mcp_endpoint_documents.insert(
                     agent_session_id.to_owned(),
-                    crate::agents::AgentWorkspaceDocumentSnapshot {
+                    crate::repository::AgentWorkspaceDocumentSnapshot {
                         contents: Some(contents.clone()),
                         revision: revision.clone(),
                     },
@@ -913,7 +919,7 @@ fn apply_documents(
                 // so recovery regression can directly verify whether the provider-native configuration was updated.
                 state.context_documents.insert(
                     (agent_session_id.to_owned(), *kind),
-                    crate::agents::AgentWorkspaceDocumentSnapshot {
+                    crate::repository::AgentWorkspaceDocumentSnapshot {
                         contents: Some(contents.clone()),
                         revision: revision.clone(),
                     },
@@ -1724,7 +1730,7 @@ impl SessionService for MemorySessions {
     /// @author kongweiguang
     async fn scroll_ui(
         &self,
-        _binding: crate::sessions::UiSessionBinding,
+        _binding: kerminal_application::sessions::UiSessionBinding,
         _request: ScrollRequest,
     ) -> AppResult<()> {
         unused_port()
@@ -1812,7 +1818,7 @@ impl SessionService for MemorySessions {
     /// Count submissions only after application completes state verification; unknown ACK returns a typed error and is never replayed inside the service.
     async fn write_agent_submission(
         &self,
-        request: crate::sessions::AgentTerminalSubmissionRequest,
+        request: kerminal_application::sessions::AgentTerminalSubmissionRequest,
         _cancellation: CancellationToken,
     ) -> AppResult<TerminalWriteReceipt> {
         self.writes.fetch_add(1, Ordering::SeqCst);

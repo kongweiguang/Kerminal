@@ -3,23 +3,21 @@
 //! @author kongweiguang
 
 use std::sync::{
-    Arc, Mutex,
+    Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult, PreferencesService,
+    AppError, AppResult,
     agents::{
-        AgentHistoryProjection, AgentHistoryRequest, AgentLaunchResolver, AgentLauncherCatalog,
-        AgentResumeCapability, AgentService, AgentSessionView, AgentTargetContext,
-        AgentTargetResolution, AgentTerminalSnapshotRequest, AgentTextPreview,
-        AgentTextSubmissionReceipt, CreateAgentSessionFromHistoryRequest,
-        CreateAgentSessionRequest, RenameAgentSessionTitleRequest, SendAgentCommandRequest,
+        AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentResumeCapability,
+        AgentService, AgentSessionView, AgentTargetContext, AgentTargetResolution,
+        AgentTerminalSnapshotRequest, AgentTextPreview, AgentTextSubmissionReceipt,
+        CreateAgentSessionFromHistoryRequest, CreateAgentSessionRequest,
+        RenameAgentSessionTitleRequest, SendAgentCommandRequest,
     },
-    preferences::{
-        ConfigurationRepository, SettingsRepository, SettingsSnapshot, VersionedSettings,
-    },
+    preferences::SettingsSnapshot,
 };
 use kerminal_domain::{
     agents::{
@@ -27,10 +25,6 @@ use kerminal_domain::{
         AgentTargetBinding,
     },
     identity::{AgentSessionId, SessionId},
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState,
-    },
     sessions::{
         LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
         TerminalSize,
@@ -38,61 +32,6 @@ use kerminal_domain::{
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
-
-/// The default settings are handled by the real parser, thereby avoiding any need for manual manipulation of incomplete launcher directories.
-struct ReadOnlySettings;
-
-#[async_trait]
-impl SettingsRepository for ReadOnlySettings {
-    /// The default configuration isolates the memory snapshot and does not read from the user's workspace.
-    async fn load_settings(&self) -> AppResult<VersionedSettings> {
-        Ok(VersionedSettings {
-            settings: SettingsSnapshot::default(),
-            revision: None,
-        })
-    }
-
-    /// Interface testing only reads the directory contents; it does not allow saving the configurations as if they were successfully processed.
-    async fn save_settings(
-        &self,
-        _: SettingsSnapshot,
-        _: Option<ConfigRevision>,
-    ) -> AppResult<VersionedSettings> {
-        Err(AppError::unsupported(
-            "Agent visual fixture cannot save settings",
-        ))
-    }
-}
-
-#[async_trait]
-impl ConfigurationRepository for ReadOnlySettings {
-    /// The test configuration remains in a readable/writable state in memory. However, any actual writes are rejected.
-    fn recovery_state(&self) -> ConfigurationRecoveryState {
-        ConfigurationRecoveryState {
-            mode: ConfigurationMode::ReadWrite,
-            issues: Vec::new(),
-        }
-    }
-
-    /// The launcher directory does not rely on configuration files for its operation.
-    async fn read(&self, _: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
-        Err(AppError::unsupported(
-            "Agent visual fixture does not read documents",
-        ))
-    }
-
-    /// Without modifying the actual configuration, accidental writes must fail explicitly.
-    async fn write(
-        &self,
-        _: ConfigDocumentPath,
-        _: String,
-        _: Option<ConfigRevision>,
-    ) -> AppResult<ConfigRevision> {
-        Err(AppError::unsupported(
-            "Agent visual fixture cannot write documents",
-        ))
-    }
-}
 
 /// Historical requests can be temporarily blocked, allowing tests to observe the actual state of updates without relying on timing competitions.
 pub(crate) struct FixtureAgentService {
@@ -109,11 +48,7 @@ pub(crate) struct FixtureAgentService {
 impl FixtureAgentService {
     /// Use the default settings to parse the actual Launcher directory; the test session is independent of any local paths.
     pub(crate) async fn new(view: AgentSessionView) -> Self {
-        let preferences = Arc::new(PreferencesService::new(Arc::new(ReadOnlySettings)));
-        let resolver = AgentLaunchResolver::new(preferences);
-        let catalog = resolver
-            .launcher_catalog(&CancellationToken::new())
-            .await
+        let catalog = AgentLauncherCatalog::from_settings(&SettingsSnapshot::default())
             .expect("default launcher catalog");
         Self {
             view,

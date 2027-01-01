@@ -75,6 +75,9 @@ accepted = ["GPL-3.0-or-later"]
 [kerminal-mcp]
 accepted = ["GPL-3.0-or-later"]
 
+[kerminal-mcp-bin]
+accepted = ["GPL-3.0-or-later"]
+
 [kerminal-desktop]
 accepted = ["GPL-3.0-or-later"]
 

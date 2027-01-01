@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::agents::{AgentWorkspaceDocumentKind, AgentWorkspaceRevision};
+use crate::repository::{AgentWorkspaceDocumentKind, AgentWorkspaceRevision};
 use kerminal_domain::{
     agents::{AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope},
     identity::AgentSessionId,

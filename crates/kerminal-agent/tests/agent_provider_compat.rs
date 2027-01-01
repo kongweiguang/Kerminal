@@ -4,10 +4,10 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_agent::FileAgentWorkspaceRepository;
-use kerminal_application::agents::{
+use kerminal_agent::{
     AgentProviderSessionStatus, AgentWorkspaceDocument, AgentWorkspaceDocumentContent,
     AgentWorkspaceDocumentKind, AgentWorkspaceRepository, AgentWorkspaceRevision,
+    FileAgentWorkspaceRepository,
 };
 use kerminal_domain::{
     agents::{

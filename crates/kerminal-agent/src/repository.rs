@@ -1,19 +1,18 @@
-//! Narrow ports for the Agent persistence workspace; the application passes read revisions while adapters own recovery write transactions.
+//! Narrow ports for the Agent persistence workspace; the orchestration layer passes read revisions while adapters own recovery write transactions.
 //!
 //! @author kongweiguang
 
 use std::fmt;
 
 use async_trait::async_trait;
+use kerminal_application::{AppError, AppResult};
 use kerminal_domain::{
     agents::{AgentProviderSession, AgentSession},
     identity::{AgentSessionId, SessionId},
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{AppError, AppResult};
-
-/// Fixed file set that application use cases may read or commit; arbitrary relative paths are never handed to the adapter.
+/// Fixed file set that Agent use cases may read or commit; arbitrary relative paths are never handed to the adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentWorkspaceDocumentKind {
     Session,
@@ -174,7 +173,7 @@ impl fmt::Debug for AgentWorkspaceDocument {
     }
 }
 
-/// The actual file boundary of the Agent workspace; the application layer owns call ordering and document policy while the adapter owns safe I/O.
+/// The actual file boundary of the Agent workspace; the orchestration layer owns call ordering and document policy while the adapter owns safe I/O.
 #[async_trait]
 pub trait AgentWorkspaceRepository: Send + Sync {
     /// Returns the current application configuration root as the workspace identity snapshot of a persisted AgentSession.

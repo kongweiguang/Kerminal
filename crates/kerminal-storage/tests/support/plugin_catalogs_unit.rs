@@ -68,8 +68,7 @@ fn migration_catalogs_never_write_to_the_root() {
                         .all(|provider| provider.source.is_builtin()),
                     "{case} 退回内置目录时不应包含外部插件"
                 );
-                let inspection =
-                    kerminal_storage::data_migration::plugins::inspect(&root).expect("只读预检");
+                let inspection = crate::data_migration::plugins::inspect(&root).expect("只读预检");
                 assert!(inspection.blockers.is_empty(), "{case}");
                 assert!(!inspection.issues().is_empty(), "{case}");
                 assert_eq!(
@@ -136,8 +135,7 @@ fn broken_state_is_reported_instead_of_bricking_startup() {
         );
         assert_eq!(snapshot(root), before, "{case} 不得写盘");
         assert!(!root.join(".storage.lock").exists(), "{case}");
-        let inspection =
-            kerminal_storage::data_migration::plugins::inspect(root).expect("只读预检");
+        let inspection = crate::data_migration::plugins::inspect(root).expect("只读预检");
         assert!(inspection.blockers.is_empty(), "{case}");
         assert!(!inspection.issues().is_empty(), "{case}");
         assert_eq!(
@@ -181,9 +179,8 @@ fn broken_external_plugin_falls_back_to_builtins_without_writes() {
 }
 
 /// New-capability plugins (api `>=1.1.0 <2.0.0`) must be accepted by catalog assembly per the authoritative host contract.
-/// This file is shared by the desktop main and headless MCP compile entries via `#[path]`,
-/// so tests compile under both entries: any entry falling back to the 1.0 literal fails here,
-/// verifying both compile entries reference the same authoritative version rather than only replacing test data.
+/// Both the desktop and headless entries consume this single shared `kerminal-storage::plugin_catalogs` implementation,
+/// ensuring compatibility checks never drift across binaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,7 +219,7 @@ fn external_catalogs_use_authoritative_host_api_version() {
         resources: BTreeMap::new(),
     };
     let (registry, _) =
-        crate::plugin_catalogs::catalogs_for_plugins_inner(&[Arc::new(prepared)], &[], "en", false)
+        crate::plugin_catalogs::catalogs_for_plugins(&[Arc::new(prepared)], &[], "en")
             .expect("1.1 范围插件在权威宿主契约下必须可装配");
     assert!(
         registry.plugin("acme.qrcode").is_some(),

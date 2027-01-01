@@ -4,28 +4,7 @@
 //!
 //! @author kongweiguang
 
-#[allow(dead_code)] // Headless MCP only uses the migration-gate subset; the desktop entry reuses the same source file.
-#[path = "../bootstrap.rs"]
-mod bootstrap;
-#[allow(dead_code)]
-// Headless MCP only uses the default root and path normalization; single-instance and backup policies are desktop-only.
-#[path = "../config_root.rs"]
-mod config_root;
-#[allow(dead_code)] // The shared headless composition module serves both composition tests and the MCP entry.
-#[path = "../headless_composition.rs"]
 mod headless_composition;
-#[allow(dead_code)] // Headless MCP only uses sanitized stderr logging; file log guards are desktop-only.
-#[path = "../logging.rs"]
-mod logging;
-#[allow(dead_code)]
-// Headless MCP uses a read-only snapshot directory; the offline directory is only used by desktop and migration entry points.
-#[path = "../plugin_catalogs.rs"]
-mod plugin_catalogs;
-#[path = "../runtime.rs"]
-mod runtime;
-#[allow(dead_code)] // Headless MCP only consumes the recorder; the repository is consumed by the desktop binary.
-#[path = "../session_log_runtime.rs"]
-mod session_log_runtime;
 
 use std::{
     ffi::OsString,
@@ -39,19 +18,21 @@ use std::{
 use kerminal_application::{
     AppError, AppResult, external_contributions::PreparedPlugin, plugins::HOST_API_VERSION,
 };
-use kerminal_platform::parent_exit::ParentExitWatcher;
 use kerminal_plugin_protocol::Platform;
 use kerminal_storage::{
+    bootstrap,
+    config_root::{self, ConfigRoot},
+    logging,
+    os_env::parent_exit::ParentExitWatcher,
+    plugin_catalogs,
     plugin_store::{boot::ProtocolBootValidator, store::PluginStore},
+    runtime::ApplicationRuntime,
     storage::StorageCoordinator,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    config_root::ConfigRoot, headless_composition::HeadlessCoreComposition,
-    runtime::ApplicationRuntime,
-};
+use crate::headless_composition::HeadlessCoreComposition;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -244,10 +225,7 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
 fn load_headless_plugins(
     storage: StorageCoordinator,
     locale: &str,
-) -> AppResult<(
-    crate::plugin_catalogs::PluginCatalogs,
-    Vec<Arc<PreparedPlugin>>,
-)> {
+) -> AppResult<(plugin_catalogs::PluginCatalogs, Vec<Arc<PreparedPlugin>>)> {
     let inspection = match kerminal_plugin_host::inspection::inspect(storage.root()) {
         Ok(inspection) => inspection,
         Err(error) => {
@@ -333,10 +311,8 @@ fn load_headless_plugins(
 /// Build a headless catalog with zero external plugins; this path creates no plugin directory, lock, boot marker, or recovery file.
 ///
 /// @author kongweiguang
-fn builtin_headless_plugins() -> AppResult<(
-    crate::plugin_catalogs::PluginCatalogs,
-    Vec<Arc<PreparedPlugin>>,
-)> {
+fn builtin_headless_plugins()
+-> AppResult<(plugin_catalogs::PluginCatalogs, Vec<Arc<PreparedPlugin>>)> {
     Ok((plugin_catalogs::builtin_catalogs()?, Vec::new()))
 }
 

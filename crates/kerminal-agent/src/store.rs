@@ -10,21 +10,20 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    agents::{
-        AgentProviderSessionSnapshot, AgentProviderSessionStatus, AgentResumeCheckpoint,
-        AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot, AgentWorkspaceDocumentKind,
-        AgentWorkspaceRevision, AgentWorkspaceWriteReceipt, CommitAgentResumeCheckpointRequest,
-        PrepareAgentResumeCheckpointRequest,
-    },
-};
+use kerminal_application::{AppError, AppResult, PublicErrorCode};
 use kerminal_domain::{agents::AgentSession, identity::AgentSessionId};
 use tokio::fs;
 use uuid::Uuid;
 
 use kerminal_storage::storage::{
     AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file,
+};
+
+use crate::repository::{
+    AgentProviderSessionSnapshot, AgentProviderSessionStatus, AgentResumeCheckpoint,
+    AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot, AgentWorkspaceDocumentKind,
+    AgentWorkspaceRevision, AgentWorkspaceWriteReceipt, CommitAgentResumeCheckpointRequest,
+    PrepareAgentResumeCheckpointRequest,
 };
 
 mod checkpoint;

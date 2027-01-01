@@ -1,4 +1,4 @@
-//! Desktop process log initialization and non-blocking writer ownership.
+//! Process log initialization and non-blocking writer ownership shared by desktop and headless entries.
 //!
 //! @author kongweiguang
 

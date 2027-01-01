@@ -11,10 +11,12 @@ use std::{
 #[cfg(not(windows))]
 use std::fs::File;
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode, agents::AgentWorkspaceRevision};
+use kerminal_application::{AppError, AppResult, PublicErrorCode};
 use kerminal_domain::identity::AgentSessionId;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+use crate::repository::AgentWorkspaceRevision;
 
 use super::{JOURNAL_FILE, RESUME_CHECKPOINT_FILE, SessionEntryLoad};
 

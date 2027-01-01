@@ -105,7 +105,7 @@ jobs:
                   "kerminal-agent", "kerminal-files", "kerminal-ops",
                   "kerminal-platform", "kerminal-plugin-host",
                   "kerminal-rdp", "kerminal-session", "kerminal-storage",
-                  "kerminal-ui", "kerminal-mcp",
+                  "kerminal-ui", "kerminal-mcp", "kerminal-mcp-bin",
                   "kerminal-desktop",
               }
           }
@@ -229,7 +229,7 @@ jobs:
           PACKAGE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cargo --locked build --release --package kerminal-desktop --package kerminal-plugin-cli --target "$PACKAGE_TARGET"
+          cargo --locked build --release --package kerminal-desktop --package kerminal-mcp-bin --package kerminal-plugin-cli --target "$PACKAGE_TARGET"
           if [[ "$PACKAGE_TARGET" == "x86_64-unknown-linux-gnu" ]]; then
             # cargo-packager 0.11.8 downloads AppRun with mode 0764 (which becomes 0744 through
             # umask 0022), while newer appimagetool requires AppRun to have 0755 executable

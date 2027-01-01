@@ -13,10 +13,6 @@ repository.workspace = true
 name = "kerminal"
 path = "src/main.rs"
 
-[[bin]]
-name = "kerminal-mcp"
-path = "src/bin/kerminal-mcp.rs"
-
 [features]
 acceptance = ["kerminal-plugin-host/acceptance"]
 acceptance-metrics = ["kerminal-ui/acceptance-metrics"]
@@ -57,7 +53,6 @@ single_application.workspace = true
 sha2.workspace = true
 sys_locale.workspace = true
 tracing.workspace = true
-tracing_appender.workspace = true
 tracing_subscriber.workspace = true
 serde.workspace = true
 serde_json.workspace = true

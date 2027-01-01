@@ -1,0 +1,33 @@
+# @author kongweiguang
+[package]
+name = "kerminal-mcp-bin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kerminal-mcp"
+path = "src/main.rs"
+
+[dependencies]
+kerminal-application.workspace = true
+kerminal-domain.workspace = true
+kerminal-files.workspace = true
+kerminal-mcp.workspace = true
+kerminal-ops.workspace = true
+kerminal-plugin-host.workspace = true
+kerminal-plugin-protocol.workspace = true
+kerminal-session.workspace = true
+kerminal-storage.workspace = true
+serde_json.workspace = true
+sys_locale.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+tempfile.workspace = true

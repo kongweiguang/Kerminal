@@ -4,16 +4,15 @@
 
 use std::path::Path;
 
-use kerminal_application::{
-    AppError, AppResult,
-    agents::{
-        AgentResumeCheckpoint, AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot,
-        AgentWorkspaceRevision,
-    },
-};
+use kerminal_application::{AppError, AppResult};
 use kerminal_domain::identity::{AgentSessionId, SessionId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::repository::{
+    AgentResumeCheckpoint, AgentResumeCheckpointPhase, AgentResumeCheckpointSnapshot,
+    AgentWorkspaceRevision,
+};
 
 use super::{
     RESUME_CHECKPOINT_FILE, RESUME_CHECKPOINT_SCHEMA_VERSION,

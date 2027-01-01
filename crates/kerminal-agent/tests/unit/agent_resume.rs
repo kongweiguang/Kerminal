@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
 use kerminal_domain::{agents::AgentProvider, sessions::LocalSessionTarget};
 
-use crate::PublicErrorCode;
+use kerminal_application::PublicErrorCode;
 
 use super::{
     PI_AGENT_RESUME_COMMAND, builtin_resume_argv, initial_provider_session,

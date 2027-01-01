@@ -1,4 +1,4 @@
-//! Migration gate shared by the desktop and headless maintenance entries; assembles no runtime business resources.
+//! Migration gate shared by the desktop and headless entries; assembles no runtime business resources.
 //!
 //! @author kongweiguang
 
@@ -12,14 +12,13 @@ use kerminal_application::{
         DataMigrationReadiness, DataMigrationReport, DataMigrationService, StartupDisposition,
     },
 };
-use kerminal_storage::data_migration::FileDataMigrationRepository;
 
-use crate::config_root::ConfigRoot;
+use crate::{config_root::ConfigRoot, data_migration::FileDataMigrationRepository};
 
 /// Injects the frozen host codec catalog; only performs initialization, read-only precheck, and isolated recovery for roots in the current format.
 ///
 /// @author kongweiguang
-pub(crate) fn migration_service(
+pub fn migration_service(
     root: &Path,
     host_types: Arc<HostConfigurationCatalog>,
 ) -> DataMigrationService {
@@ -28,9 +27,10 @@ pub(crate) fn migration_service(
 }
 
 /// Migration service and its final host codec; external plugin directories are only read after the root and marker pass the gate.
-pub(crate) struct PreparedMigrationService {
+///
+/// @author kongweiguang
+pub struct PreparedMigrationService {
     pub service: DataMigrationService,
-    // The main binary reads these fields; MCP/migrate share the module via `#[path]` and mark dead_code in their own mod declarations.
     pub host_types: Arc<HostConfigurationCatalog>,
     pub inspection: Option<DataMigrationInspection>,
     pub inspection_error: Option<AppError>,
@@ -41,7 +41,7 @@ pub(crate) struct PreparedMigrationService {
 /// so the subsequent formal migration barrier returns the original, richer error instead of masking the root cause with a plugin enumeration error.
 ///
 /// @author kongweiguang
-pub(crate) fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrationService> {
+pub fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrationService> {
     let (_, builtin_host_types) = crate::plugin_catalogs::builtin_catalogs()?;
     let probe = migration_service(root, builtin_host_types.clone());
     let (inspection, inspection_error) = match probe.inspect() {
@@ -81,7 +81,7 @@ pub(crate) fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrat
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
-pub(crate) struct StartupMigrationError {
+pub struct StartupMigrationError {
     pub inspection: Option<DataMigrationInspection>,
     pub error: AppError,
 }
@@ -109,7 +109,7 @@ impl Error for StartupMigrationError {}
 /// Execute the single automatic migration barrier; any failure carries a best-effort rich precheck, and transient lock or IO errors are never waived as success.
 ///
 /// @author kongweiguang
-pub(crate) fn run_startup_migration(
+pub fn run_startup_migration(
     service: &DataMigrationService,
 ) -> Result<DataMigrationReport, Box<StartupMigrationError>> {
     service.migrate().map_err(|error| {
@@ -124,8 +124,7 @@ pub(crate) fn run_startup_migration(
 /// New desktop and maintenance code should use `run_startup_migration` to preserve the full failure precheck.
 ///
 /// @author kongweiguang
-#[cfg(feature = "right-rail-acceptance")]
-pub(crate) fn run_after_migration<T>(
+pub fn run_after_migration<T>(
     service: &DataMigrationService,
     _legacy_compatibility_argument: bool,
     start: impl FnOnce(DataMigrationReport) -> T,
@@ -140,8 +139,7 @@ pub(crate) fn run_after_migration<T>(
 /// the repository first archives or rolls forward under the lock and rechecks; Fresh re-reads state before writing so concurrent stale data is not treated as a fresh init.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // The desktop main binary does not use the headless gate; it is called by the kerminal-mcp binary and unit tests.
-pub(crate) fn ensure_headless_ready(service: &DataMigrationService) -> AppResult<()> {
+pub fn ensure_headless_ready(service: &DataMigrationService) -> AppResult<()> {
     let inspection = service.inspect()?;
     ensure_headless_inspection(service, inspection)
 }
@@ -149,7 +147,6 @@ pub(crate) fn ensure_headless_ready(service: &DataMigrationService) -> AppResult
 /// Apply the headless gate to a single precheck result; the recheck branch only accepts states still provably safe.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // Used only by the kerminal-mcp headless gate.
 fn ensure_headless_inspection(
     service: &DataMigrationService,
     inspection: DataMigrationInspection,
@@ -242,7 +239,6 @@ fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
 /// Headless errors for protected roots or unconfirmable transactions uniformly point to the explicit maintenance command, leaving stdout for JSON-RPC.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // Used only by the kerminal-mcp headless gate.
 fn headless_recovery_conflict() -> AppError {
     AppError::conflict(
         "数据目录存在受保护、未来格式或无法确认的活动事务，请启动 Kerminal 桌面并通过恢复窗口处理（备份到 .kerminal-recovery/ 后初始化或使用隔离工作区）",
@@ -253,7 +249,7 @@ fn headless_recovery_conflict() -> AppError {
 /// Either the default root or existing format/Kerminal file evidence is required; symlinks, filesystem roots, and non-directories are rejected.
 ///
 /// @author kongweiguang
-pub(crate) fn allow_backup_and_initialize(
+pub fn allow_backup_and_initialize(
     root: &Path,
     inspection: Option<&DataMigrationInspection>,
 ) -> bool {

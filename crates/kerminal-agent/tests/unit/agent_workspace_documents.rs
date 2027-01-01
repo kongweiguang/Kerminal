@@ -11,13 +11,12 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use toml_edit::DocumentMut;
 
-use crate::{
-    AppError, AppResult,
-    agents::{
-        AgentProviderSessionSnapshot, AgentWorkspaceDocument, AgentWorkspaceDocumentContent,
-        AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot, AgentWorkspaceRepository,
-        AgentWorkspaceRevision, AgentWorkspaceSessionSnapshot, AgentWorkspaceWriteReceipt,
-    },
+use kerminal_application::{AppError, AppResult};
+
+use crate::repository::{
+    AgentProviderSessionSnapshot, AgentWorkspaceDocument, AgentWorkspaceDocumentContent,
+    AgentWorkspaceDocumentKind, AgentWorkspaceDocumentSnapshot, AgentWorkspaceRepository,
+    AgentWorkspaceRevision, AgentWorkspaceSessionSnapshot, AgentWorkspaceWriteReceipt,
 };
 
 use super::{

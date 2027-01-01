@@ -4,9 +4,9 @@
 
 use std::{collections::BTreeMap, ffi::OsString};
 
+use kerminal_agent::find_reusable_agent_session;
 use kerminal_application::agents::{
     AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus, AgentSessionView,
-    find_reusable_agent_session,
 };
 use kerminal_domain::{
     agents::{

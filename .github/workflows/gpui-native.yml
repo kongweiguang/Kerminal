@@ -109,7 +109,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Linux' && '0' || 'line-tables-only' }}
         run: |
           set -euo pipefail
-          cargo build --locked -p kerminal-desktop -p kerminal-plugin-cli --features kerminal-desktop/acceptance,kerminal-desktop/acceptance-metrics,kerminal-desktop/right-rail-acceptance
+          cargo build --locked -p kerminal-desktop -p kerminal-mcp-bin -p kerminal-plugin-cli --features kerminal-desktop/acceptance,kerminal-desktop/acceptance-metrics,kerminal-desktop/right-rail-acceptance
 
       - name: Build and validate plugin examples
         shell: bash

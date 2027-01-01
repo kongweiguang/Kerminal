@@ -4,10 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kerminal_application::{
-    AppError, AppResult,
-    agents::{AgentProviderSessionStatus, AgentWorkspaceDocumentKind},
-};
+use kerminal_application::{AppError, AppResult};
 use kerminal_domain::{
     agents::{
         AgentLaunchPermissionMode, AgentLauncherKey, AgentProvider, AgentProviderSession,
@@ -17,6 +14,8 @@ use kerminal_domain::{
     identity::{AgentSessionId, PaneId, SessionId, TabId},
 };
 use serde::{Deserialize, Serialize};
+
+use crate::repository::{AgentProviderSessionStatus, AgentWorkspaceDocumentKind};
 
 use super::{
     AgentWorkspaceFile, AgentWorkspaceFileKind, RESUME_CHECKPOINT_FILE,

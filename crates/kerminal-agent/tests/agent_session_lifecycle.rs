@@ -13,14 +13,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_agent::FileAgentWorkspaceRepository;
+use kerminal_agent::{
+    AgentProviderSessionStatus, AgentSessionService, AgentWorkspaceDocument,
+    AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceRepository,
+    AgentWorkspaceRevision, FileAgentWorkspaceRepository,
+};
 use kerminal_application::{
     AppError, AppResult, PreferencesService, ProfileService,
-    agents::{
-        AgentProviderSessionStatus, AgentService, AgentSessionService, AgentWorkspaceDocument,
-        AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceRepository,
-        AgentWorkspaceRevision, CreateAgentSessionRequest,
-    },
+    agents::{AgentService, CreateAgentSessionRequest},
     preferences::{
         AgentLauncherSettings, ConfigurationGuideStatus, ConfigurationRepository,
         CustomAgentDefinition, ProfileDraft, ProfileRepository, ProfileRevision,

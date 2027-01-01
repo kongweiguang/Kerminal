@@ -289,7 +289,7 @@ fn resume_capability_projection_failure_is_soft_but_cancellation_is_not() {
         )
         .expect_err("request cancellation must remain visible")
         .public_code(),
-        crate::PublicErrorCode::Cancelled
+        kerminal_application::PublicErrorCode::Cancelled
     );
 }
 

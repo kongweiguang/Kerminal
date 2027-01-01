@@ -5538,9 +5538,12 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -5562,7 +5565,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.2.3+spec-1.1.0",
- "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
  "url",
  "uuid",
@@ -5607,7 +5609,6 @@ dependencies = [
  "tokio-util",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -5671,6 +5672,28 @@ dependencies = [
  "tokio-util",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "kerminal-mcp-bin"
+version = "0.5.0"
+dependencies = [
+ "kerminal-application",
+ "kerminal-domain",
+ "kerminal-files",
+ "kerminal-mcp",
+ "kerminal-ops",
+ "kerminal-plugin-host",
+ "kerminal-plugin-protocol",
+ "kerminal-session",
+ "kerminal-storage",
+ "rmcp",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -5953,6 +5976,8 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
  "url",
  "uuid",
  "windows 0.62.2",

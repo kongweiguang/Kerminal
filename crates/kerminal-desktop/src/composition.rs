@@ -7,10 +7,10 @@ use std::path::Path;
 use std::{sync::Arc, time::Duration};
 
 use crate::session_log_runtime::SessionLogRuntime;
-use kerminal_agent::{FileAgentWorkspaceRepository, PathAgentLauncherInstallationProbe};
+use kerminal_agent::AgentSessionService;
 use kerminal_application::{
     AppError, AppResult, SessionService,
-    agents::{AgentService, AgentSessionService, AgentWorkspaceRepository},
+    agents::AgentService,
     commands::{
         CommandHistoryRepository, CommandSuggestionFeedbackRepository, CommandSuggestionProvider,
         CommandsService, CompositeCommandSuggestionProvider, HistoryCommandSuggestionProvider,
@@ -675,22 +675,17 @@ impl DesktopComposition {
 
         let session_log_repository = session_logs.repository();
         let session_log_service = SessionLogService::new(session_log_repository);
-        let agent_workspace_repository: Arc<dyn AgentWorkspaceRepository> =
-            Arc::new(FileAgentWorkspaceRepository::with_storage_coordinator(
+        let agent_manager = Arc::new(
+            AgentSessionService::with_storage(
                 config_root.clone(),
                 storage.clone(),
-            ));
-        let agent_manager = Arc::new(
-            AgentSessionService::new(
                 session_service.clone(),
-                agent_workspace_repository,
                 Arc::new(preferences.clone()),
             )
             // Agent templates and host gates use the same frozen view; re-freezing inside session services is forbidden because it creates
             // another start/stop answer; injection order does not affect existing profile/launcher config.
             .with_plugins(plugins.clone())
-            .with_profile_service(Arc::new(profiles.clone()))
-            .with_launcher_installation_probe(Arc::new(PathAgentLauncherInstallationProbe)),
+            .with_profile_service(Arc::new(profiles.clone())),
         );
         let agent_service: Arc<dyn AgentService> = agent_manager.clone();
 

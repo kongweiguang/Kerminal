@@ -13,7 +13,7 @@ use std::{
 #[cfg(windows)]
 use std::ffi::OsStr;
 
-pub(crate) const CONFIG_ROOT_ENV: &str = "KERMINAL_CONFIG_ROOT";
+pub const CONFIG_ROOT_ENV: &str = "KERMINAL_CONFIG_ROOT";
 
 /// A resolved data root; keep the type boundary so callers cannot mistake the working directory for a persistent directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,7 +40,7 @@ impl ConfigRoot {
     /// Return the default root for this build when unaffected by env vars, for exported config to compare the actual effective root.
     ///
     /// @author kongweiguang
-    pub(crate) fn default_root() -> Result<PathBuf, ConfigRootError> {
+    pub fn default_root() -> Result<PathBuf, ConfigRootError> {
         let formal_build = Self::uses_formal_default();
         let home = if formal_build {
             dirs::home_dir()
@@ -51,7 +51,7 @@ impl ConfigRoot {
     }
 
     /// Ordinary dev builds and any prerelease package never touch the legacy formal root; installation status is not guessed from the executable path.
-    pub(crate) const fn uses_formal_default() -> bool {
+    pub const fn uses_formal_default() -> bool {
         !cfg!(debug_assertions) && env!("CARGO_PKG_VERSION_PRE").is_empty()
     }
 
@@ -63,7 +63,7 @@ impl ConfigRoot {
     /// Keep the same type boundary when switching to an isolated root after recovery succeeds; never implicitly treat an arbitrary path as a validated config.
     ///
     /// @author kongweiguang
-    pub(crate) fn from_path(path: PathBuf) -> Self {
+    pub fn from_path(path: PathBuf) -> Self {
         Self(path)
     }
 
@@ -71,7 +71,7 @@ impl ConfigRoot {
     /// Both formal and dev default roots are recognized, and the whole process only reads existing path metadata.
     ///
     /// @author kongweiguang
-    pub(crate) fn points_to_default(path: &Path) -> bool {
+    pub fn points_to_default(path: &Path) -> bool {
         let current_dir = env::current_dir().ok();
         points_to_named_default(path, dirs::home_dir(), current_dir.as_deref(), ".kerminal")
             || points_to_named_default(
@@ -178,7 +178,7 @@ fn points_to_named_default(
 /// Component's Prefix variant exists on all platforms; matching stays exhaustive and platform-specific prefix checks are limited to Windows separately.
 ///
 /// @author kongweiguang
-pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
+pub fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
     #[cfg(windows)]
     if let Some(Component::Prefix(prefix)) = path.components().next()
         && !matches!(
@@ -249,10 +249,7 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
 /// Existing components keep canonicalizing; missing suffixes normalize using the nearest existing parent's case flag to avoid identity changes before and after first creation.
 ///
 /// @author kongweiguang
-pub(crate) fn resolved_instance_identity(
-    path: &Path,
-    current_dir: Option<&Path>,
-) -> Option<PathBuf> {
+pub fn resolved_instance_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
     let resolved = resolved_path_identity(path, current_dir)?;
     #[cfg(windows)]
     let resolved = match normalize_windows_instance_identity(&resolved) {
@@ -265,7 +262,7 @@ pub(crate) fn resolved_instance_identity(
 /// Unify the prefix before final hashing; on resolution failure only conservative lexical normalization is done, never guessing directory case.
 ///
 /// @author kongweiguang
-pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
+pub fn normalize_instance_identity(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         normalize_instance_prefix(path)
@@ -441,7 +438,7 @@ fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
 /// Return true only when both path identities are provably identical; unknown identities are treated as different paths, and exports conservatively carry the actual root.
 ///
 /// @author kongweiguang
-pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
+pub fn paths_match(left: &Path, right: &Path) -> bool {
     let current_dir = env::current_dir().ok();
     let Some(left) = resolved_path_identity(left, current_dir.as_deref()) else {
         return false;
@@ -455,7 +452,7 @@ pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
 /// Single-instance identity and migration source checks share existing lexical rules; Windows only unifies disk/UNC prefixes without accessing or reopening paths.
 ///
 /// @author kongweiguang
-pub(crate) fn normalize_path(path: &Path) -> PathBuf {
+pub fn normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

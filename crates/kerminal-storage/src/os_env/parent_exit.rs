@@ -329,5 +329,5 @@ pub(crate) const fn parent_pid_was_reused(parent_created: u64, self_created: u64
 }
 
 #[cfg(test)]
-#[path = "../tests/support/parent_exit_unit.rs"]
+#[path = "../../tests/support/parent_exit_unit.rs"]
 mod tests;

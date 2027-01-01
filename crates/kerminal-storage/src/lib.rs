@@ -4,13 +4,18 @@
 //! @author kongweiguang
 
 pub mod auth_validation;
+pub mod bootstrap;
+pub mod config_root;
 pub mod configuration;
 pub mod configuration_changes;
 pub mod configuration_sync;
 pub mod data_migration;
+pub mod logging;
 pub mod os_env;
+pub mod plugin_catalogs;
 pub mod plugin_store;
 pub mod process_tree;
+pub mod runtime;
 pub mod storage;
 pub mod vault;
 pub mod workspace;

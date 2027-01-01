@@ -2,18 +2,17 @@
 //!
 //! @author kongweiguang
 
+use kerminal_application::agents::{AgentResumeCapability, AgentSessionView};
 use kerminal_domain::agents::{
     AgentLaunchPermissionMode, AgentLauncherKey, AgentProvider, AgentSessionLaunch,
     AgentSessionScope, AgentSessionStatus,
 };
 use kerminal_domain::sessions::SessionLifecycle;
 
-use super::{AgentResumeCapability, AgentSessionView};
-
 /// Selects in order: main's exact running session, resumable history, then falls back toward older permission history in the safe direction.
 ///
 /// Unverified resume transactions take precedence over resumable history, so callers never continue a pending-verification record as ordinary history.
-/// This function remains the application's session-matching contract and takes no part in the right rail's "enter" creation semantics.
+/// This function remains the Agent session-matching contract and takes no part in the right rail's "enter" creation semantics.
 ///
 /// @author kongweiguang
 pub fn find_reusable_agent_session<'a>(

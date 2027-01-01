@@ -223,7 +223,8 @@ fn root_guard_blocks_unmarked_host_directory_without_modifying_files() {
     use kerminal_application::{
         connections::host_types::HostConfigurationType, data_migration::DataMigrationBlocker,
     };
-    use kerminal_storage::configuration::host_configuration_catalog;
+
+    use crate::configuration::host_configuration_catalog;
 
     let fixture = tempfile::tempdir().expect("隔离配置根");
     let hosts = fixture.path().join("hosts");

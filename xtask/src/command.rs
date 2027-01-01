@@ -208,7 +208,7 @@ pub(super) fn mcp_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<
         "build",
         "--release",
         "--package",
-        "kerminal-desktop",
+        "kerminal-mcp-bin",
         "--bin",
         "kerminal-mcp",
         "--target",

@@ -2,6 +2,10 @@
 //!
 //! @author kongweiguang
 
+pub mod runtime;
+
+pub use runtime::{SessionLogRuntime, UnavailableSessionLogRepository};
+
 use std::{
     collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},

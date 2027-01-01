@@ -14,7 +14,7 @@ use kerminal_plugin_protocol::{
     DEFAULT_ONESHOT_TIMEOUT_MS, ManifestPolicy, Platform, ValidatedPackage, error_code,
     parse_manifest,
 };
-use kerminal_storage::storage::StorageCoordinator;
+use kerminal_storage::{plugin_catalogs, storage::StorageCoordinator};
 use rmcp::{
     ServiceExt,
     model::ClientConfig,
@@ -212,7 +212,7 @@ async fn headless_core_composition_builds_with_plugins_and_shuts_down() {
     );
     let enabled = vec![Arc::clone(&plugin)];
     let (plugins_registry, host_types) =
-        crate::plugin_catalogs::catalogs_for_plugins(&enabled, &enabled, "en")
+        plugin_catalogs::catalogs_for_plugins(&enabled, &enabled, "en")
             .expect("plugin catalogs build");
     let storage = StorageCoordinator::new(temp.path());
 
@@ -285,7 +285,7 @@ async fn headless_external_candidate_failure_recovers_with_builtin_mcp() {
     );
     let all_plugins = vec![plugin.clone()];
     let (plugins, host_types) =
-        crate::plugin_catalogs::catalogs_for_plugins(&all_plugins, &all_plugins, "en")
+        plugin_catalogs::catalogs_for_plugins(&all_plugins, &all_plugins, "en")
             .expect("external catalog fixture");
     let mut composition = HeadlessCoreComposition::build_with_plugins(
         Handle::current(),
@@ -358,7 +358,7 @@ async fn headless_composition_survives_session_log_path_obstructions() {
                 .expect("obstruct logs directory");
         }
         let (plugins, host_types) =
-            crate::plugin_catalogs::builtin_catalogs().expect("builtin headless catalogs");
+            plugin_catalogs::builtin_catalogs().expect("builtin headless catalogs");
 
         let mut composition = HeadlessCoreComposition::build_with_plugins(
             Handle::current(),
