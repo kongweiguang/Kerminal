@@ -5523,7 +5523,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-agent"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "kerminal-core",
@@ -5547,7 +5547,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "kerminal-plugin-protocol",
@@ -5571,7 +5571,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "dirs 7.0.0",
@@ -5614,7 +5614,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-files"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5640,7 +5640,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-mcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -5661,7 +5661,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-mcp-bin"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "kerminal-core",
  "kerminal-files",
@@ -5682,7 +5682,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-ops"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "bssh-russh-sftp",
@@ -5714,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-platform"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -5761,7 +5761,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-plugin-host"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -5818,7 +5818,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-rdp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "image",
@@ -5861,7 +5861,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-session"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5914,7 +5914,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-storage"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5965,7 +5965,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-terminal"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "alacritty_terminal",
  "regex",
@@ -5976,7 +5976,7 @@ dependencies = [
 
 [[package]]
 name = "kerminal-ui"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -13012,7 +13012,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "regex",
  "serde_json",
