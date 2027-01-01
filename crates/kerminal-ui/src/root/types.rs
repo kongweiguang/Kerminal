@@ -366,6 +366,7 @@ pub(super) struct PaneInputRegistration {
     pub(super) _viewport_subscription: gpui_kit::Subscription,
     pub(super) _focus_out_subscription: gpui_kit::Subscription,
     pub(super) _focus_in_subscription: gpui_kit::Subscription,
+    pub(super) _observer_subscription: gpui_kit::Subscription,
 }
 
 /// 只在同一 pane 仍活动且原焦点未被用户改变时恢复异步安装的终端焦点。

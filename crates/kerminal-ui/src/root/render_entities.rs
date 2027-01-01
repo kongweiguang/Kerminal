@@ -83,6 +83,32 @@ impl RootView {
         }
         self.terminal_pane_views
             .retain(|session_id, _| live_sessions.contains(session_id));
+        // 仅在会话首次进入 ready 且尚无工具或独立窗格实体时执行一次性装配；
+        // 稳态重绘不再触发 configure_terminal_tools / tools.update / input.update。
+        let pending_workspace_sessions = self
+            .workspace_runtime
+            .panes()
+            .filter_map(|(_, pane)| {
+                let session_id = pane.session_id.as_ref()?;
+                let snapshot = pane.snapshot.as_ref()?;
+                if snapshot.session_id != *session_id {
+                    return None;
+                }
+                let missing_tools = !self.workspace_tools.contains_key(session_id);
+                let missing_pane_view = !self.terminal_pane_views.contains_key(session_id);
+                (missing_tools || missing_pane_view).then(|| session_id.clone())
+            })
+            .collect::<Vec<_>>();
+        for session_id in pending_workspace_sessions {
+            let _ = self.ensure_workspace_tools_entity(&session_id, window, cx);
+            self.sync_workspace_pane_view_by_session(&session_id, cx);
+        }
+        if let Some(session_id) = self.agent_terminal_session_id.clone()
+            && self.agent_terminal_snapshot.is_some()
+            && !self.terminal_pane_views.contains_key(&session_id)
+        {
+            self.sync_agent_pane_view(cx);
+        }
         let Some(controller) = self.workspace_controller.as_ref() else {
             self.workspace_renders.clear();
             self.workspace_render_subscriptions.clear();
@@ -440,4 +466,362 @@ impl RootView {
             }
         });
     }
+
+    /// 按会话惰性创建工作区工具实体，仅在新建时执行一次配置与命令块刷新，
+    /// 避免在稳态 `render()` 中反复写入 `TerminalToolsView`。
+    ///
+    /// @author kongweiguang
+    pub(super) fn ensure_workspace_tools_entity(
+        &mut self,
+        session_id: &SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::features::terminal_tools::TerminalToolsView> {
+        if let Some(tools) = self.workspace_tools.get(session_id) {
+            return tools.clone();
+        }
+        let tools = cx.new(|cx| {
+            crate::features::terminal_tools::TerminalToolsView::new(
+                Some(session_id.clone()),
+                window,
+                cx,
+            )
+        });
+        let subscription = cx.subscribe_in(&tools, window, |root, tools, event, window, cx| {
+            if !command_blocks::handle_event_from(root, tools.clone(), event, window, cx) {
+                root.handle_terminal_tools_event_from(tools.clone(), event, window, cx);
+            }
+        });
+        self.workspace_tool_subscriptions
+            .insert(session_id.clone(), subscription);
+        self.workspace_tools
+            .insert(session_id.clone(), tools.clone());
+        self.configure_terminal_tools(&tools, Some(session_id.clone()), window, cx);
+        command_blocks::refresh_from_event(self, tools.clone(), session_id.clone(), cx);
+        tools
+    }
+
+    /// 在非渲染快照到达路径统一推进链接发现缓存、IME 投影与独立 `TerminalPaneView`。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_workspace_pane_snapshot_effects(
+        &mut self,
+        tab_id: &TabId,
+        pane_id: &PaneId,
+        session_id: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self
+            .workspace_runtime
+            .pane(pane_id)
+            .filter(|pane| pane.session_id.as_ref() == Some(session_id))
+            .and_then(|pane| pane.snapshot.clone())
+        else {
+            return;
+        };
+        if snapshot.session_id != *session_id {
+            return;
+        }
+        let owner = SessionOwner::Ui {
+            tab_id: tab_id.clone(),
+            pane_id: pane_id.clone(),
+        };
+        if let Some(input) = self
+            .pane_input_handlers
+            .get(session_id)
+            .filter(|registration| registration.binding.owner == owner)
+            .map(|registration| registration.entity.clone())
+        {
+            let binding = input.read(cx).binding().clone();
+            self.update_terminal_link_discovery_cache(tab_id, pane_id, &binding, &snapshot, cx);
+            let metrics = self.terminal_metrics.clone();
+            let _ = input.update(cx, |handler, _| {
+                handler.update_projection(
+                    &binding,
+                    &snapshot.session_id,
+                    Some(snapshot.cursor),
+                    snapshot.scrollback_offset,
+                    metrics,
+                )
+            });
+        }
+        self.sync_workspace_pane_view_by_session(session_id, cx);
+    }
+
+    /// 在 Agent 快照到达的非渲染路径更新 IME 投影并推送独立 `TerminalPaneView`。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_agent_pane_snapshot_effects(
+        &mut self,
+        session_id: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(agent_session_id) = self.selected_agent_session_id.clone() else {
+            return;
+        };
+        let Some(snapshot) = self.agent_terminal_snapshot.clone() else {
+            return;
+        };
+        if self.agent_terminal_session_id.as_ref() != Some(session_id)
+            || snapshot.session_id != *session_id
+        {
+            return;
+        }
+        let owner = SessionOwner::Agent { agent_session_id };
+        if let Some(input) = self
+            .pane_input_handlers
+            .get(session_id)
+            .filter(|registration| registration.binding.owner == owner)
+            .map(|registration| registration.entity.clone())
+        {
+            let binding = input.read(cx).binding().clone();
+            let metrics = self.terminal_metrics.clone();
+            let _ = input.update(cx, |handler, _| {
+                handler.update_projection(
+                    &binding,
+                    &snapshot.session_id,
+                    Some(snapshot.cursor),
+                    snapshot.scrollback_offset,
+                    metrics,
+                )
+            });
+        }
+        self.sync_agent_pane_view(cx);
+    }
+
+    /// 按工作区会话当前状态同步对应 `TerminalPaneView`，工具或快照尚未就绪时安全跳过。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_workspace_pane_view_by_session(
+        &mut self,
+        session_id: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tools) = self.workspace_tools.get(session_id).cloned() else {
+            return;
+        };
+        let Some(pane_id) = self.workspace_runtime.pane_for_session(session_id).cloned() else {
+            return;
+        };
+        let Some(runtime_pane) = self.workspace_runtime.pane(&pane_id) else {
+            return;
+        };
+        let Some(snapshot) = runtime_pane.snapshot.clone() else {
+            return;
+        };
+        if snapshot.session_id != *session_id {
+            return;
+        }
+        let tab_id = runtime_pane.tab_id.clone();
+        let target = runtime_pane.target.clone();
+        let action_busy = self
+            .session_action_projection(&pane_id)
+            .is_some_and(|action| action.busy);
+        self.sync_terminal_pane_view(
+            &pane_id,
+            session_id,
+            SessionOwner::Ui {
+                tab_id,
+                pane_id: pane_id.clone(),
+            },
+            &snapshot,
+            &tools,
+            target.as_ref(),
+            action_busy,
+            cx,
+        );
+    }
+
+    /// 同步 Agent 右栏内嵌终端的独立 `TerminalPaneView`；无选中会话或快照时安全跳过。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_agent_pane_view(&mut self, cx: &mut Context<Self>) {
+        let (((session_id, snapshot), tools), agent_session_id) = match self
+            .agent_terminal_session_id
+            .clone()
+            .zip(self.agent_terminal_snapshot.clone())
+            .zip(self.agent_terminal_tools.clone())
+            .zip(self.selected_agent_session_id.clone())
+        {
+            Some(parts) => parts,
+            None => return,
+        };
+        if snapshot.session_id != session_id {
+            return;
+        }
+        let pane_id = PaneId::new();
+        self.sync_terminal_pane_view(
+            &pane_id,
+            &session_id,
+            SessionOwner::Agent { agent_session_id },
+            &snapshot,
+            &tools,
+            None,
+            false,
+            cx,
+        );
+    }
+
+    /// 根据会话 ID 路由至工作区或 Agent 窗格同步，供输入实体观察器与绑定完成路径复用。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_terminal_pane_view_for_session(
+        &mut self,
+        session_id: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.agent_terminal_session_id.as_ref() == Some(session_id) {
+            self.sync_agent_pane_view(cx);
+        } else {
+            self.sync_workspace_pane_view_by_session(session_id, cx);
+        }
+    }
+
+    /// 设置、缩放、关键词规则或临时复制/快速选择变化后统一刷新所有已挂载窗格实体。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_all_terminal_pane_views(&mut self, cx: &mut Context<Self>) {
+        let session_ids = self
+            .workspace_runtime
+            .panes()
+            .filter_map(|(_, pane)| pane.session_id.clone())
+            .collect::<Vec<_>>();
+        for session_id in session_ids {
+            self.sync_workspace_pane_view_by_session(&session_id, cx);
+        }
+        self.sync_agent_pane_view(cx);
+    }
+
+    /// 将当前会话的快照与只读上下文同步至独立 `TerminalPaneView`；
+    /// 仅在快照元数据或上下文实际变化时触发单次 `cx.notify()`，避免非快照更新无谓克隆整帧网格。
+    ///
+    /// @author kongweiguang
+    #[allow(clippy::too_many_arguments)]
+    fn sync_terminal_pane_view(
+        &mut self,
+        pane_id: &PaneId,
+        session_id: &SessionId,
+        owner: SessionOwner,
+        snapshot: &RenderSnapshot,
+        tools: &Entity<crate::features::terminal_tools::TerminalToolsView>,
+        target: Option<&SessionTarget>,
+        action_busy: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let overlays = tools.read(cx).render_overlays(snapshot);
+        let input_handler = if action_busy {
+            None
+        } else {
+            self.pane_input_handlers
+                .get(session_id)
+                .filter(|registration| registration.binding.owner == owner)
+                .map(|registration| registration.entity.clone())
+        };
+        let (focus_handle, ime_preview) = if let Some(input) = input_handler.as_ref() {
+            let input = input.read(cx);
+            let preview = input
+                .ime_preview()
+                .map(|preview| (preview.text, preview.selection_bytes));
+            (input.focus_handle(), preview)
+        } else {
+            (self.focus_handle.clone(), None)
+        };
+        let right_click_behavior = self
+            .settings_snapshot
+            .as_ref()
+            .map(|settings| settings.terminal.right_click_behavior)
+            .unwrap_or_default();
+        #[cfg(target_os = "macos")]
+        let mac_option_is_meta = preferences::interaction_policy(self)
+            .map(|policy| policy.mac_option_is_meta())
+            .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
+        #[cfg(not(target_os = "macos"))]
+        let mac_option_is_meta = false;
+        let view_binding = self.terminal_view_bindings.get(session_id).cloned();
+        let (quick_select_matches, quick_select_prefix) =
+            self.quick_select_frame(view_binding.as_ref(), snapshot);
+        let copy_mode_cursor = self.keyboard_copy_cursor(view_binding.as_ref());
+        let on_external_files_dropped = if matches!(owner, SessionOwner::Ui { .. }) {
+            match target {
+                Some(SessionTarget::Local(_)) => self
+                    .terminal_command_contexts
+                    .get(session_id)
+                    .filter(|cached| view_binding.as_ref() == Some(&cached.binding))
+                    .map(|cached| ExternalFileDropHandler::Local(cached.context.shell_dialect)),
+                Some(SessionTarget::Ssh(_)) => input_handler.as_ref().map(|input| {
+                    ssh_file_drop::handler(cx.entity().downgrade(), input.clone(), tools.clone())
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let update = crate::terminal_canvas::TerminalPaneContextUpdate {
+            view_binding: view_binding.clone(),
+            input_handler,
+            tools: tools.clone(),
+            focus_handle: focus_handle.clone(),
+            right_click_behavior,
+            ime_preview,
+            mac_option_is_meta,
+            metrics: self.terminal_metrics.clone(),
+            overlays,
+            quick_select_matches,
+            quick_select_prefix,
+            copy_mode_cursor,
+            on_external_files_dropped,
+        };
+        let effective_snapshot =
+            self.keyboard_copy_snapshot(view_binding.as_ref(), snapshot.clone());
+        if let Some(pane_view) = self.terminal_pane_views.get(session_id).cloned() {
+            let needs_snapshot = pane_view
+                .read(cx)
+                .snapshot()
+                .is_none_or(|current| terminal_pane_snapshot_changed(current, &effective_snapshot));
+            pane_view.update(cx, |pane, cx| {
+                if needs_snapshot {
+                    pane.set_snapshot_and_context(Some(Arc::new(effective_snapshot)), update, cx);
+                } else {
+                    pane.sync_context(update, cx);
+                }
+            });
+            return;
+        }
+        let root = cx.weak_entity();
+        let pane_id = pane_id.clone();
+        let new_session_id = session_id.clone();
+        let metrics = self.terminal_metrics.clone();
+        let blink_visible = !self.cursor_blink_enabled || self.cursor_blink_phase_visible;
+        let visual_bell_active = self.visual_bells.contains_key(session_id);
+        let pane_view = cx.new(|cx| {
+            let mut pane = crate::terminal_canvas::TerminalPaneView::new(
+                pane_id,
+                new_session_id,
+                root,
+                tools.clone(),
+                focus_handle,
+                metrics,
+            );
+            pane.set_cursor_blink_visible(blink_visible, cx);
+            pane.set_visual_bell_active(visual_bell_active, cx);
+            pane.set_snapshot_and_context(Some(Arc::new(effective_snapshot)), update, cx);
+            pane
+        });
+        self.terminal_pane_views
+            .insert(session_id.clone(), pane_view);
+    }
+}
+
+/// 比较决定终端网格渲染结果的快照元数据，避免非快照上下文同步重复克隆整帧网格。
+///
+/// @author kongweiguang
+fn terminal_pane_snapshot_changed(current: &RenderSnapshot, next: &RenderSnapshot) -> bool {
+    current.session_id != next.session_id
+        || current.revision != next.revision
+        || current.scrollback_offset != next.scrollback_offset
+        || current.size != next.size
+        || current.grid_epoch != next.grid_epoch
+        || current.cursor != next.cursor
+        || current.selection != next.selection
+        || current.palette != next.palette
 }

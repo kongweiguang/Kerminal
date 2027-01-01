@@ -36,35 +36,17 @@ impl RootView {
                 .into_any_element();
         }
 
-        let (tools, new_tools_view) = if let Some(tools) = self.workspace_tools.get(&session_id) {
-            (tools.clone(), false)
-        } else {
-            let tools = cx.new(|cx| {
-                crate::features::terminal_tools::TerminalToolsView::new(
-                    Some(session_id.clone()),
-                    window,
-                    cx,
-                )
-            });
-            let subscription = cx.subscribe_in(&tools, window, |root, tools, event, window, cx| {
-                if !command_blocks::handle_event_from(root, tools.clone(), event, window, cx) {
-                    root.handle_terminal_tools_event_from(tools.clone(), event, window, cx);
-                }
-            });
-            self.workspace_tool_subscriptions
-                .insert(session_id.clone(), subscription);
-            self.workspace_tools
-                .insert(session_id.clone(), tools.clone());
-            (tools, true)
-        };
-        self.configure_terminal_tools(&tools, Some(session_id.clone()), window, cx);
-        if new_tools_view {
-            command_blocks::refresh_from_event(self, tools.clone(), session_id.clone(), cx);
-        }
-        let (overlays, search_overlay) = tools.update(cx, |tools, _| {
-            (tools.render_overlays(&snapshot), tools.search_overlay())
-        });
         let pane_id = projection.pane_id;
+        // 工具配置、输入绑定、链接发现与独立窗格快照同步均在非渲染事件路径完成；
+        // 这里仅做纯读取，挂载已保活的 `Entity<TerminalPaneView>`。
+        let tools = self.workspace_tools.get(&session_id).cloned();
+        let search_overlay = tools
+            .as_ref()
+            .and_then(|tools| tools.read(cx).search_overlay());
+        let owner = SessionOwner::Ui {
+            tab_id: tab_id.clone(),
+            pane_id: pane_id.clone(),
+        };
         // 重新连接持有旧 binding 的整个期间保持只读，避免重绘把 Starting 阶段的旧代次重新装回。
         let input_handler = if projection
             .session_action
@@ -73,109 +55,44 @@ impl RootView {
         {
             None
         } else {
-            self.ensure_pane_input_handler(
-                session_id.clone(),
-                SessionOwner::Ui {
-                    tab_id: tab_id.clone(),
-                    pane_id: pane_id.clone(),
-                },
-                cx,
-            )
+            self.pane_input_handlers
+                .get(&session_id)
+                .filter(|registration| registration.binding.owner == owner)
+                .map(|registration| registration.entity.clone())
         };
-        let (focus, ime_preview) = if let Some(input) = input_handler.as_ref() {
-            let binding = input.read(cx).binding().clone();
-            self.update_terminal_link_discovery_cache(&tab_id, &pane_id, &binding, &snapshot, cx);
-            let _ = input.update(cx, |handler, _| {
-                handler.update_projection(
-                    &binding,
-                    &snapshot.session_id,
-                    Some(snapshot.cursor),
-                    snapshot.scrollback_offset,
-                    self.terminal_metrics.clone(),
-                )
-            });
-            let input = input.read(cx);
-            let preview = input
-                .ime_preview()
-                .map(|preview| (preview.text, preview.selection_bytes));
-            (input.focus_handle(), preview)
-        } else {
-            (self.focus_handle.clone(), None)
-        };
+        let focus = input_handler
+            .as_ref()
+            .map(|input| input.read(cx).focus_handle())
+            .unwrap_or_else(|| self.focus_handle.clone());
         let ime_composing = input_handler
             .as_ref()
             .is_some_and(|input| input.read(cx).is_composing());
-        let selection_gesture_active = input_handler.as_ref().is_some_and(|input| {
+        let selection_gesture_active =
             tools
-                .read(cx)
-                .has_active_selection_gesture(input.read(cx).binding())
+                .as_ref()
+                .zip(input_handler.as_ref())
+                .is_some_and(|(tools, input)| {
+                    tools
+                        .read(cx)
+                        .has_active_selection_gesture(input.read(cx).binding())
+                });
+        let selection_update_pending = tools.as_ref().is_some_and(|tools| {
+            terminal_tools_runtime::resolve_owner(self, tools, &session_id, cx)
+                .is_some_and(|owner| self.terminal_tools_runtime.selection_may_be_present(&owner))
         });
-        let selection_update_pending =
-            terminal_tools_runtime::resolve_owner(self, &tools, &session_id, cx)
-                .is_some_and(|owner| self.terminal_tools_runtime.selection_may_be_present(&owner));
         let suggestion_anchor_available = suggestion_overlay::anchor_available(
             &snapshot,
             selection_gesture_active || selection_update_pending,
         );
-        let blink_visible = !self.cursor_blink_enabled || self.cursor_blink_phase_visible;
-        let right_click_behavior = self
-            .settings_snapshot
-            .as_ref()
-            .map(|settings| settings.terminal.right_click_behavior)
-            .unwrap_or_default();
         let terminal_body_opacity = ThemeTokens::current(window, cx)
             .materials
             .terminal_body_opacity;
-        #[cfg(target_os = "macos")]
-        let mac_option_is_meta = preferences::interaction_policy(self)
-            .map(|policy| policy.mac_option_is_meta())
-            .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
-        #[cfg(not(target_os = "macos"))]
-        let mac_option_is_meta = false;
-        let (quick_select_matches, quick_select_prefix) =
-            self.quick_select_frame(self.terminal_view_bindings.get(&session_id), &snapshot);
-        let canvas = terminal_canvas(
-            TerminalCanvasFrame {
-                theme: ThemeTokens::current(window, cx),
-                view_binding: self.terminal_view_bindings.get(&session_id).cloned(),
-                snapshot: Some(self.keyboard_copy_snapshot(
-                    self.terminal_view_bindings.get(&session_id),
-                    snapshot.clone(),
-                )),
-                ime_preview,
-                mac_option_is_meta,
-                metrics: self.terminal_metrics.clone(),
-                overlays,
-                cursor_blink_phase_visible: blink_visible,
-                visual_bell_active: self.visual_bells.contains_key(&session_id),
-                quick_select_matches,
-                quick_select_prefix,
-                copy_mode_cursor: self
-                    .keyboard_copy_cursor(self.terminal_view_bindings.get(&session_id)),
-                on_external_files_dropped: match projection.target.as_ref() {
-                    Some(SessionTarget::Local(_)) => self
-                        .terminal_command_contexts
-                        .get(&session_id)
-                        .filter(|cached| {
-                            self.terminal_view_bindings.get(&session_id) == Some(&cached.binding)
-                        })
-                        .map(|cached| ExternalFileDropHandler::Local(cached.context.shell_dialect)),
-                    Some(SessionTarget::Ssh(_)) => input_handler.as_ref().map(|input| {
-                        ssh_file_drop::handler(
-                            cx.entity().downgrade(),
-                            input.clone(),
-                            tools.clone(),
-                        )
-                    }),
-                    _ => None,
-                },
-            },
-            cx.entity(),
-            input_handler.clone(),
-            tools,
-            focus.clone(),
-            right_click_behavior,
-        );
+        let canvas = self
+            .terminal_pane_views
+            .get(&session_id)
+            .cloned()
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().size_full().into_any_element());
         // 画布叶子独立承载焦点与 TERMINAL_INPUT_CONTEXT，搜索/建议/ZMODEM 等浮层作为兄弟节点挂载在
         // 外层 host 上：画布获焦首帧即受 Tab/Ctrl+C 保护，无需等二次重绘，同时不遮蔽浮层控件的 Tab 导航。
         let mut canvas_region = div()

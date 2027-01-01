@@ -287,6 +287,10 @@ impl RootView {
         let focus_in_subscription = cx.on_focus(&focus_handle, window, |_, _, cx| {
             cx.notify();
         });
+        let observer_session_id = binding.session_id.clone();
+        let observer_subscription = cx.observe(&input, move |root, _, cx| {
+            root.sync_terminal_pane_view_for_session(&observer_session_id, cx);
+        });
         self.pane_input_handlers.insert(
             binding.session_id.clone(),
             PaneInputRegistration {
@@ -296,6 +300,7 @@ impl RootView {
                 _viewport_subscription: viewport_subscription,
                 _focus_out_subscription: focus_out_subscription,
                 _focus_in_subscription: focus_in_subscription,
+                _observer_subscription: observer_subscription,
             },
         );
         self.command_line_projection
@@ -327,6 +332,7 @@ impl RootView {
                 cx,
             );
         }
+        self.sync_terminal_pane_view_for_session(&binding.session_id, cx);
         cx.notify();
     }
 

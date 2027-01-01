@@ -40,7 +40,7 @@ use self::overlay::spans_for_row;
 pub(crate) use self::overlay::{
     TerminalCellOverlay, TerminalOverlayKind, TerminalOverlayStyle, search_result_revision_matches,
 };
-pub(crate) use self::pane_view::TerminalPaneView;
+pub(crate) use self::pane_view::{TerminalPaneContextUpdate, TerminalPaneView};
 pub(crate) use self::split_probe::{
     clear_split_probe_failure, should_log_split_root_rejection, should_request_split_probe_retry,
     workspace_restore_size_probe, workspace_split_candidate_size_probe,
@@ -102,26 +102,7 @@ use crate::terminal_input_handler::TerminalImePreferenceHandler;
 use crate::terminal_metrics::TerminalMetrics;
 use crate::theme::ThemeTokens;
 
-/// 同一帧的终端内容与显示参数一起转移；不复制快照或为分组额外分配绘制数据。
-///
-/// @author kongweiguang
-pub(crate) struct TerminalCanvasFrame {
-    pub(crate) view_binding: Option<UiSessionBinding>,
-    pub(crate) snapshot: Option<RenderSnapshot>,
-    pub(crate) ime_preview: Option<(String, Range<usize>)>,
-    pub(crate) mac_option_is_meta: bool,
-    pub(crate) metrics: TerminalMetrics,
-    pub(crate) overlays: Arc<[TerminalCellOverlay]>,
-    pub(crate) cursor_blink_phase_visible: bool,
-    pub(crate) visual_bell_active: bool,
-    pub(crate) quick_select_matches: Arc<[kerminal_terminal::QuickSelectMatch]>,
-    pub(crate) quick_select_prefix: SharedString,
-    pub(crate) copy_mode_cursor: Option<TerminalPoint>,
-    pub(crate) on_external_files_dropped: Option<ExternalFileDropHandler>,
-    pub(crate) theme: ThemeTokens,
-}
-
-/// 与 `TerminalCanvasFrame` 等价的零拷贝 `Arc` 快照帧，供 `TerminalPaneView` 高频重绘复用。
+/// 零拷贝 `Arc<RenderSnapshot>` 帧参数，供 `TerminalPaneView` 高频重绘与覆盖层更新复用。
 ///
 /// @author kongweiguang
 pub(crate) struct TerminalSharedCanvasFrame {
@@ -413,59 +394,6 @@ fn canvas_element_id(
     } else {
         ElementId::Name(SharedString::from("terminal-canvas-empty"))
     }
-}
-
-/// 按快照中的 cell 绘制终端，并用固定输入绑定处理鼠标策略以避免跨会话重定向。
-///
-/// 保持与 `RootView` 现有调用点 100% 签名兼容；内部通过自定义 `TerminalCanvasElement`
-/// 持久化 `RowLayoutCache` 与 scratch 缓冲，实现稳态零塑形、零行级堆分配与闪烁帧跳过行循环。
-///
-/// @author kongweiguang
-pub(crate) fn terminal_canvas(
-    frame: TerminalCanvasFrame,
-    view: Entity<RootView>,
-    input_handler: Option<Entity<PaneTerminalInputHandler>>,
-    tools: Entity<TerminalToolsView>,
-    focus_handle: FocusHandle,
-    right_click_behavior: TerminalRightClickBehavior,
-) -> impl IntoElement {
-    let TerminalCanvasFrame {
-        view_binding,
-        snapshot,
-        ime_preview,
-        mac_option_is_meta,
-        metrics,
-        overlays,
-        cursor_blink_phase_visible,
-        visual_bell_active,
-        quick_select_matches,
-        quick_select_prefix,
-        copy_mode_cursor,
-        on_external_files_dropped,
-        theme,
-    } = frame;
-    terminal_canvas_shared(
-        TerminalSharedCanvasFrame {
-            view_binding,
-            snapshot: snapshot.map(Arc::new),
-            ime_preview,
-            mac_option_is_meta,
-            metrics,
-            overlays,
-            cursor_blink_phase_visible,
-            visual_bell_active,
-            quick_select_matches,
-            quick_select_prefix,
-            copy_mode_cursor,
-            on_external_files_dropped,
-            theme,
-        },
-        view,
-        input_handler,
-        tools,
-        focus_handle,
-        right_click_behavior,
-    )
 }
 
 /// 零拷贝 `Arc<RenderSnapshot>` 入口，供 `TerminalPaneView` 在单窗格更新与闪烁周期零克隆重绘。

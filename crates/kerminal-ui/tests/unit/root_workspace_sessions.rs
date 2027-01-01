@@ -2198,8 +2198,9 @@ impl kerminal_application::connections::management::HostManagementRepository
     }
     async fn list_hosts(
         &self,
-    ) -> AppResult<Vec<kerminal_application::connections::management::ManagedHost>> {
-        Ok(Vec::new())
+    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::management::ManagedHost]>>
+    {
+        Ok(std::sync::Arc::from([]))
     }
     async fn load_host(
         &self,
@@ -2209,8 +2210,9 @@ impl kerminal_application::connections::management::HostManagementRepository
     }
     async fn list_plugin_hosts(
         &self,
-    ) -> AppResult<Vec<kerminal_application::connections::host_types::PluginHost>> {
-        Ok(vec![self.plugin_host.clone()])
+    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::host_types::PluginHost]>>
+    {
+        Ok(std::sync::Arc::from([self.plugin_host.clone()]))
     }
     async fn load_plugin_host(
         &self,

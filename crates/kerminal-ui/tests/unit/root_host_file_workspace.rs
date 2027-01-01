@@ -295,8 +295,8 @@ impl HostManagementRepository for FixtureHosts {
     }
 
     /// 导航目录保持为空，确保测试只观察 `load_host` 的权威协议确认。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(Vec::new())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(Arc::from([]))
     }
 
     /// 按测试结局返回持久协议、缺失身份或读取失败；失败不能被当成缺失放行。

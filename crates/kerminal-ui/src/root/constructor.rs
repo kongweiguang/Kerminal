@@ -597,9 +597,13 @@ impl RootView {
                 }
             })
         });
-        let agent_terminal_tools_observer_subscription = agent_terminal_tools
-            .as_ref()
-            .map(|tools| cx.observe(tools, |_, _, cx| cx.notify()));
+        let agent_terminal_tools_observer_subscription =
+            agent_terminal_tools.as_ref().map(|tools| {
+                cx.observe(tools, |root, _, cx| {
+                    root.sync_agent_pane_view(cx);
+                    cx.notify();
+                })
+            });
         let workspace_tabs_view = cx.new(|_| WorkspaceTabs::new(Vec::new()));
         let workspace_tabs_root = cx.weak_entity();
         workspace_tabs_view.update(cx, |tabs, cx| {

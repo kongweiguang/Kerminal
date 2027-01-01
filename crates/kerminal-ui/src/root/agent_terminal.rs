@@ -866,6 +866,7 @@ impl RootView {
                                                 root.resume_keyboard_copy_after_snapshot(&binding, cx);
                                             }
                                             root.agent_needs_snapshot = false;
+                                            root.sync_agent_pane_snapshot_effects(&session_id, cx);
                                             super::terminal_tools_runtime::reconcile_confirmed_selection_after_snapshot(
                                                 root,
                                                 selection_target.as_ref(),
@@ -1227,6 +1228,7 @@ impl RootView {
                             if let Some(binding) = root.terminal_view_bindings.get(&session_id).cloned() {
                                 root.resume_keyboard_copy_after_snapshot(&binding, cx);
                             }
+                            root.sync_agent_pane_snapshot_effects(&session_id, cx);
                             super::terminal_tools_runtime::reconcile_confirmed_selection_after_snapshot(
                                 root,
                                 selection_target.as_ref(),

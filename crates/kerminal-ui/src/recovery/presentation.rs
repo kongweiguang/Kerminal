@@ -263,26 +263,22 @@ pub(crate) fn headline(presentation: &StartupRecoveryPresentation) -> RecoveryHe
         };
     };
 
-    let future_version = inspection.blockers.iter().any(|blocker| {
-        matches!(
-            blocker,
-            DataMigrationBlocker::FutureDataFormat { .. }
-                | DataMigrationBlocker::FutureMigrationContract { .. }
-        )
-    }) || inspection.issues.iter().any(|issue| {
-        let code = issue.code.to_ascii_lowercase();
-        code.contains("future")
-    });
-    let unsupported_format = inspection.blockers.iter().any(|blocker| {
-        matches!(
-            blocker,
-            DataMigrationBlocker::UnsupportedDataFormat { .. }
-                | DataMigrationBlocker::UnsupportedMigrationContract { .. }
-        )
-    }) || inspection.issues.iter().any(|issue| {
-        let code = issue.code.to_ascii_lowercase();
-        issue.subsystem == DataMigrationSubsystem::FormatMarker && code.contains("unsupported")
-    });
+    let future_version = inspection
+        .blockers
+        .iter()
+        .any(|blocker| matches!(blocker, DataMigrationBlocker::FutureDataFormat { .. }))
+        || inspection.issues.iter().any(|issue| {
+            let code = issue.code.to_ascii_lowercase();
+            code.contains("future")
+        });
+    let unsupported_format = inspection
+        .blockers
+        .iter()
+        .any(|blocker| matches!(blocker, DataMigrationBlocker::UnsupportedDataFormat { .. }))
+        || inspection.issues.iter().any(|issue| {
+            let code = issue.code.to_ascii_lowercase();
+            issue.subsystem == DataMigrationSubsystem::FormatMarker && code.contains("unsupported")
+        });
     let unknown_root = inspection
         .blockers
         .iter()
@@ -564,8 +560,6 @@ fn subsystem_label_pair(subsystem: DataMigrationSubsystem) -> (&'static str, &'s
     match subsystem {
         DataMigrationSubsystem::Root => ("数据目录", "Data folder"),
         DataMigrationSubsystem::FormatMarker => ("数据格式标记", "Format marker"),
-        DataMigrationSubsystem::MigrationJournal => ("迁移记录", "Migration journal"),
-        DataMigrationSubsystem::LegacyTransaction => ("旧版数据迁移", "Legacy migration"),
         DataMigrationSubsystem::Plugins => ("插件", "Plugins"),
         DataMigrationSubsystem::Configuration => ("设置", "Settings"),
         DataMigrationSubsystem::Vault => ("凭据库", "Credential vault"),
@@ -688,7 +682,7 @@ fn fallback_issue_description(issue: &DataMigrationIssue) -> SharedString {
     }
 }
 
-/// 旧阻断字段全部映射为安抚性说明；每个分支都保留原文件未被删除或覆盖的事实。
+/// 当前格式守卫的阻断项全部映射为安抚性说明；每个分支都保留原文件未被删除或覆盖的事实。
 ///
 /// @author kongweiguang
 pub(crate) fn blocker_description(blocker: &DataMigrationBlocker) -> SharedString {
@@ -709,85 +703,17 @@ pub(crate) fn blocker_description(blocker: &DataMigrationBlocker) -> SharedStrin
                 "Data format {data_format} isn't supported by this version; original files are untouched."
             ),
         ),
-        DataMigrationBlocker::FutureMigrationContract { migration_contract } => text(
-            format!(
-                "数据来自更新版本的 Kerminal（迁移契约 {migration_contract}），原文件未被修改。"
-            ),
-            format!(
-                "The data is from a newer version of Kerminal (migration contract {migration_contract}); original files are untouched."
-            ),
-        ),
-        DataMigrationBlocker::UnsupportedMigrationContract { migration_contract } => text(
-            format!("迁移契约 {migration_contract} 不受当前版本支持，原文件未被修改。"),
-            format!(
-                "Migration contract {migration_contract} isn't supported by this version; original files are untouched."
-            ),
-        ),
         DataMigrationBlocker::UnknownNonEmptyRoot => text(
             "目录不是空的，且不是可识别的 Kerminal 数据目录，原文件未被修改。",
             "The folder is non-empty and isn't a recognized Kerminal data folder; original files are untouched.",
-        ),
-        DataMigrationBlocker::PendingLegacyTransaction { .. } => text(
-            "上次旧版数据迁移尚未完成，可以继续恢复，原文件未被修改。",
-            "The last legacy data migration was interrupted and can be resumed; original files are untouched.",
-        ),
-        DataMigrationBlocker::CorruptLegacyTransaction { .. } => text(
-            "旧版迁移材料损坏，原文件已保留。",
-            "Legacy migration material is damaged; the original is preserved.",
-        ),
-        DataMigrationBlocker::CorruptMigrationJournal => text(
-            "迁移记录损坏，原文件已保留。",
-            "The migration journal is damaged; original files are preserved.",
-        ),
-        DataMigrationBlocker::InputConflict { .. } => text(
-            "已有文件与迁移目标冲突，原文件未被修改。",
-            "An existing file conflicts with the migration target; originals are untouched.",
         ),
         DataMigrationBlocker::ManagedDataInvalid { .. } => text(
             "已有数据文件无法读取或校验，原文件未被修改。",
             "Existing data couldn't be read or verified; originals are untouched.",
         ),
-        DataMigrationBlocker::ConfigurationNotMigratable => text(
-            "设置文件无法自动迁移，原文件已保留。",
-            "Settings couldn't be migrated automatically; originals are preserved.",
-        ),
-        DataMigrationBlocker::AgentWorkspaceNotMigratable => text(
-            "Agent 工作区无法自动迁移，原文件已保留。",
-            "The Agent workspace couldn't be migrated automatically; originals are preserved.",
-        ),
-        DataMigrationBlocker::WindowStateNotMigratable => text(
-            "窗口状态无法自动迁移，原文件已保留。",
-            "The window state couldn't be migrated automatically; the original is preserved.",
-        ),
-        DataMigrationBlocker::UnsupportedWorkspaceSessionSchema { version } => match version {
-            Some(version) => text(
-                format!("工作区文件版本 v{version} 不受支持，原文件已保留。"),
-                format!(
-                    "Workspace file version v{version} is unsupported; the original is preserved."
-                ),
-            ),
-            None => text(
-                "工作区文件结构无效，原文件已保留。",
-                "The workspace file structure is invalid; the original is preserved.",
-            ),
-        },
-        DataMigrationBlocker::UnsupportedCommandHistorySchema { schema_version } => text(
-            format!("命令历史版本 {schema_version} 不受支持，原文件已保留。"),
-            format!(
-                "Command history schema {schema_version} is unsupported; the original is preserved."
-            ),
-        ),
-        DataMigrationBlocker::CorruptCommandHistoryDatabase => text(
-            "命令历史数据库损坏，原文件已保留。",
-            "The command history database is damaged; the original is preserved.",
-        ),
-        DataMigrationBlocker::OrphanedMigrationData => text(
-            "发现未完成的迁移残留，原文件已保留。",
-            "Incomplete migration leftovers were found; original files are preserved.",
-        ),
         DataMigrationBlocker::PluginLayoutUnsupportedMaterial => text(
-            "发现无法安全迁移的插件文件，原文件已保留。",
-            "Plugin files that can't be migrated safely were found; originals are preserved.",
+            "发现无法安全识别的插件文件，原文件已保留。",
+            "Plugin files that can't be handled safely were found; originals are preserved.",
         ),
         DataMigrationBlocker::PluginLayoutStateInvalid { schema } => match schema {
             Some(schema) => text(
@@ -813,31 +739,12 @@ fn blocker_subsystem(blocker: &DataMigrationBlocker) -> DataMigrationSubsystem {
     match blocker {
         DataMigrationBlocker::MarkerCorrupt
         | DataMigrationBlocker::FutureDataFormat { .. }
-        | DataMigrationBlocker::UnsupportedDataFormat { .. }
-        | DataMigrationBlocker::FutureMigrationContract { .. }
-        | DataMigrationBlocker::UnsupportedMigrationContract { .. } => {
+        | DataMigrationBlocker::UnsupportedDataFormat { .. } => {
             DataMigrationSubsystem::FormatMarker
         }
         DataMigrationBlocker::UnknownNonEmptyRoot => DataMigrationSubsystem::Root,
-        DataMigrationBlocker::PendingLegacyTransaction { .. }
-        | DataMigrationBlocker::CorruptLegacyTransaction { .. } => {
-            DataMigrationSubsystem::LegacyTransaction
-        }
-        DataMigrationBlocker::CorruptMigrationJournal
-        | DataMigrationBlocker::OrphanedMigrationData => DataMigrationSubsystem::MigrationJournal,
-        DataMigrationBlocker::InputConflict { relative_path }
-        | DataMigrationBlocker::ManagedDataInvalid { relative_path } => {
+        DataMigrationBlocker::ManagedDataInvalid { relative_path } => {
             subsystem_for_path(relative_path).unwrap_or(DataMigrationSubsystem::Root)
-        }
-        DataMigrationBlocker::ConfigurationNotMigratable => DataMigrationSubsystem::Configuration,
-        DataMigrationBlocker::AgentWorkspaceNotMigratable => DataMigrationSubsystem::Agents,
-        DataMigrationBlocker::WindowStateNotMigratable => DataMigrationSubsystem::WindowState,
-        DataMigrationBlocker::UnsupportedWorkspaceSessionSchema { .. } => {
-            DataMigrationSubsystem::Workspace
-        }
-        DataMigrationBlocker::UnsupportedCommandHistorySchema { .. }
-        | DataMigrationBlocker::CorruptCommandHistoryDatabase => {
-            DataMigrationSubsystem::CommandHistory
         }
         DataMigrationBlocker::PluginLayoutUnsupportedMaterial
         | DataMigrationBlocker::PluginLayoutStateInvalid { .. }
@@ -875,24 +782,17 @@ fn subsystem_for_path(relative_path: &str) -> Option<DataMigrationSubsystem> {
         Some(DataMigrationSubsystem::Sync)
     } else if normalized.contains("operation") || normalized.contains("forward") {
         Some(DataMigrationSubsystem::OperationalState)
-    } else if normalized.contains("legacy") || normalized.contains("transaction") {
-        Some(DataMigrationSubsystem::LegacyTransaction)
-    } else if normalized.contains("journal") || normalized.contains("migration") {
-        Some(DataMigrationSubsystem::MigrationJournal)
     } else {
         None
     }
 }
 
-/// 仅少数旧阻断携带相对路径，其余返回 None 不伪造位置。
+/// 仅少数阻断项携带相对路径，其余返回 None 不伪造位置。
 ///
 /// @author kongweiguang
 fn blocker_relative_path(blocker: &DataMigrationBlocker) -> Option<&str> {
     match blocker {
-        DataMigrationBlocker::PendingLegacyTransaction { relative_path }
-        | DataMigrationBlocker::CorruptLegacyTransaction { relative_path }
-        | DataMigrationBlocker::InputConflict { relative_path }
-        | DataMigrationBlocker::ManagedDataInvalid { relative_path } => Some(relative_path),
+        DataMigrationBlocker::ManagedDataInvalid { relative_path } => Some(relative_path),
         _ => None,
     }
 }

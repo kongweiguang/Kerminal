@@ -384,8 +384,8 @@ impl HostManagementRepository for GatedHostDirectory {
         Err(AppError::unsupported("门禁回归不应访问主机目录"))
     }
 
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(Vec::new())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(Arc::from([]))
     }
 
     async fn load_host(&self, _: &HostId) -> AppResult<Option<ManagedHost>> {
@@ -530,8 +530,8 @@ impl HostManagementRepository for PickerDirectory {
         Err(AppError::unsupported("候选过滤不应访问主机目录写门禁"))
     }
 
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(self.rows.clone())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(Arc::from(self.rows.clone()))
     }
 
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {

@@ -217,8 +217,8 @@ impl HostManagementRepository for EmptyHosts {
         unavailable()
     }
     /// 构造器只读取测试提供的主机快照，不访问用户配置目录。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(self.saved.clone())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(Arc::from(self.saved.clone()))
     }
     /// 名称投影与列表使用同一测试快照，临时目标不会被推断为保存主机。
     async fn load_host(&self, id: &HostId) -> AppResult<Option<ManagedHost>> {
@@ -2651,8 +2651,8 @@ fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut Test
         async fn ensure_host_writable(&self) -> AppResult<()> {
             Ok(())
         }
-        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-            Ok(self.saved.clone())
+        async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+            Ok(Arc::from(self.saved.clone()))
         }
         async fn load_host(&self, id: &HostId) -> AppResult<Option<ManagedHost>> {
             Ok(self.saved.iter().find(|host| &host.id == id).cloned())

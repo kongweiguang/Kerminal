@@ -47,10 +47,6 @@ pub(crate) struct TerminalPaneContextUpdate {
 }
 
 /// 单窗格独立渲染视图；与 `TerminalCanvasPersistentState` 的 `RowLayoutCache` 精准一对一绑定。
-#[allow(
-    dead_code,
-    reason = "供 Wave 3 Step B2 RootView 逐窗格实体接线直接消费"
-)]
 pub(crate) struct TerminalPaneView {
     pane_id: PaneId,
     session_id: SessionId,
@@ -73,10 +69,6 @@ pub(crate) struct TerminalPaneView {
     visual_bell_active: bool,
 }
 
-#[allow(
-    dead_code,
-    reason = "供 Wave 3 Step B2 RootView 逐窗格实体接线直接消费"
-)]
 impl TerminalPaneView {
     /// 创建绑定到精确窗格与会话的独立视图；未收到首帧快照时保持空白安全主题底色。
     ///
@@ -112,36 +104,6 @@ impl TerminalPaneView {
         }
     }
 
-    /// 原子替换最新不可变快照并仅通知本窗格；会话不匹配或 `Arc::ptr_eq` 直接短路。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn set_snapshot(
-        &mut self,
-        snapshot: Arc<RenderSnapshot>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if snapshot.session_id != self.session_id {
-            return false;
-        }
-        if let Some(current) = self.snapshot.as_ref()
-            && Arc::ptr_eq(current, &snapshot)
-        {
-            return false;
-        }
-        self.snapshot = Some(snapshot);
-        cx.notify();
-        true
-    }
-
-    /// 清空当前快照并通知本窗格；会话销毁或重连等待态不保留陈旧画面。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn clear_snapshot(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot.take().is_some() {
-            cx.notify();
-        }
-    }
-
     /// 同步窗格非快照上下文；仅在可观测渲染字段实际变化时触发本窗格重绘。
     ///
     /// @author kongweiguang
@@ -150,12 +112,63 @@ impl TerminalPaneView {
         update: TerminalPaneContextUpdate,
         cx: &mut Context<Self>,
     ) -> bool {
+        let changed = self.apply_context_update(update);
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    /// 原子更新快照与非快照上下文；两者同时变化时仅触发一次 `cx.notify()`，避免双帧重绘。
+    ///
+    /// 会话 ID 不匹配的快照会被忽略而不覆盖当前画面。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn set_snapshot_and_context(
+        &mut self,
+        snapshot: Option<Arc<RenderSnapshot>>,
+        update: TerminalPaneContextUpdate,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let snapshot_changed = match snapshot {
+            Some(next) if next.session_id == self.session_id => {
+                let same_ptr = self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &next));
+                if same_ptr {
+                    false
+                } else {
+                    self.snapshot = Some(next);
+                    true
+                }
+            }
+            Some(_) => false,
+            None => self.snapshot.take().is_some(),
+        };
+        let context_changed = self.apply_context_update(update);
+        let changed = snapshot_changed || context_changed;
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    /// 原地比较并写入非快照上下文，供 `sync_context` 与 `set_snapshot_and_context` 共用。
+    ///
+    /// @author kongweiguang
+    fn apply_context_update(&mut self, update: TerminalPaneContextUpdate) -> bool {
         let input_changed = self.input_handler.as_ref().map(Entity::entity_id)
             != update.input_handler.as_ref().map(Entity::entity_id);
         let tools_changed = self.tools.entity_id() != update.tools.entity_id();
         let metrics_changed = !metrics_visually_equal(&self.metrics, &update.metrics);
         let drop_changed = drop_handler_tag(self.on_external_files_dropped.as_ref())
             != drop_handler_tag(update.on_external_files_dropped.as_ref());
+        let overlays_changed = !Arc::ptr_eq(&self.overlays, &update.overlays)
+            && self.overlays.as_ref() != update.overlays.as_ref();
+        let quick_select_changed =
+            !Arc::ptr_eq(&self.quick_select_matches, &update.quick_select_matches)
+                && self.quick_select_matches.as_ref() != update.quick_select_matches.as_ref();
         let changed = self.view_binding != update.view_binding
             || input_changed
             || tools_changed
@@ -164,10 +177,8 @@ impl TerminalPaneView {
             || self.ime_preview != update.ime_preview
             || self.mac_option_is_meta != update.mac_option_is_meta
             || metrics_changed
-            || !Arc::ptr_eq(&self.overlays, &update.overlays)
-                && self.overlays.as_ref() != update.overlays.as_ref()
-            || !Arc::ptr_eq(&self.quick_select_matches, &update.quick_select_matches)
-                && self.quick_select_matches.as_ref() != update.quick_select_matches.as_ref()
+            || overlays_changed
+            || quick_select_changed
             || self.quick_select_prefix != update.quick_select_prefix
             || self.copy_mode_cursor != update.copy_mode_cursor
             || drop_changed;
@@ -185,10 +196,6 @@ impl TerminalPaneView {
         self.quick_select_prefix = update.quick_select_prefix;
         self.copy_mode_cursor = update.copy_mode_cursor;
         self.on_external_files_dropped = update.on_external_files_dropped;
-
-        if changed {
-            cx.notify();
-        }
         changed
     }
 
@@ -236,13 +243,6 @@ impl TerminalPaneView {
     /// @author kongweiguang
     pub(crate) fn snapshot(&self) -> Option<&Arc<RenderSnapshot>> {
         self.snapshot.as_ref()
-    }
-
-    /// 返回本窗格绑定的稳定会话 ID，供 `RootView` 精确分发快照与响铃事件。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn session_id(&self) -> &SessionId {
-        &self.session_id
     }
 }
 

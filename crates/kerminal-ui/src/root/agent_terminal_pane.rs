@@ -1,8 +1,8 @@
 //! Agent 右栏内嵌终端窗格与工作台顶部横幅渲染模块，从 `RootView::render` 剥离长组合逻辑。
 //!
 //! 设计约束：
-//! - 工具配置（会话绑定、日志可用性、命令块轨道、关键词高亮）在状态变更入口完成，
-//!   不再于每帧 `render()` 中重复调用 `configure_terminal_tools`；
+//! - 工具配置、输入绑定与独立 `TerminalPaneView` 快照同步在非渲染事件入口完成，
+//!   本模块保持纯读取，不再于 `render()` 中调用 `.update()` 或克隆整帧快照；
 //! - 画布与搜索浮层作为兄弟节点挂载，保障 `TERMINAL_INPUT_CONTEXT` 稳定且不阻断浮层 Tab 焦点。
 //!
 //! @author kongweiguang
@@ -12,14 +12,8 @@ use gpui_kit::{
 };
 use kerminal_domain::sessions::SessionOwner;
 
-#[cfg(target_os = "macos")]
-use kerminal_application::preferences::TerminalSettings;
-
 use super::{RootView, terminal_search_overlay::terminal_search_overlay_element};
-use crate::{
-    terminal_canvas::{TerminalCanvasFrame, terminal_canvas},
-    theme::{ThemeTokens, terminal_background_color},
-};
+use crate::theme::{ThemeTokens, terminal_background_color};
 
 impl RootView {
     /// 构建 Agent 右栏内嵌终端画布与兄弟搜索浮层。
@@ -28,7 +22,7 @@ impl RootView {
     pub(super) fn render_agent_terminal_pane(
         &mut self,
         theme: ThemeTokens,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (((session_id, snapshot), tools), agent_session_id) = self
@@ -38,74 +32,24 @@ impl RootView {
             .zip(self.agent_terminal_tools.clone())
             .zip(self.selected_agent_session_id.clone())?;
 
-        // 关键词规则、命令块轨道与会话绑定已在变更事件处同步；这里仅读取当前帧叠层投影。
-        let (overlays, search_overlay) = tools.update(cx, |tools, _| {
-            (tools.render_overlays(&snapshot), tools.search_overlay())
-        });
-        let input_handler = self.ensure_pane_input_handler(
-            session_id.clone(),
-            SessionOwner::Agent { agent_session_id },
-            cx,
-        );
-        let (focus, ime_preview) = if let Some(input) = input_handler.as_ref() {
-            let binding = input.read(cx).binding().clone();
-            let _ = input.update(cx, |handler, _| {
-                handler.update_projection(
-                    &binding,
-                    &snapshot.session_id,
-                    Some(snapshot.cursor),
-                    snapshot.scrollback_offset,
-                    self.terminal_metrics.clone(),
-                )
-            });
-            let input = input.read(cx);
-            let preview = input
-                .ime_preview()
-                .map(|preview| (preview.text, preview.selection_bytes));
-            (input.focus_handle(), preview)
-        } else {
-            (self.focus_handle.clone(), None)
-        };
-        let blink_visible = !self.cursor_blink_enabled || self.cursor_blink_phase_visible;
-        let right_click_behavior = self
-            .settings_snapshot
+        // 关键词规则、命令块轨道、叠加层与独立窗格快照均在变更事件处同步；这里保持纯读取。
+        let search_overlay = tools.read(cx).search_overlay();
+        let owner = SessionOwner::Agent { agent_session_id };
+        let input_handler = self
+            .pane_input_handlers
+            .get(&session_id)
+            .filter(|registration| registration.binding.owner == owner)
+            .map(|registration| registration.entity.clone());
+        let focus = input_handler
             .as_ref()
-            .map(|settings| settings.terminal.right_click_behavior)
-            .unwrap_or_default();
-        #[cfg(target_os = "macos")]
-        let mac_option_is_meta = super::preferences::interaction_policy(self)
-            .map(|policy| policy.mac_option_is_meta())
-            .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
-        #[cfg(not(target_os = "macos"))]
-        let mac_option_is_meta = false;
-        let (quick_select_matches, quick_select_prefix) =
-            self.quick_select_frame(self.terminal_view_bindings.get(&session_id), &snapshot);
-        let canvas = terminal_canvas(
-            TerminalCanvasFrame {
-                theme: ThemeTokens::current(window, cx),
-                view_binding: self.terminal_view_bindings.get(&session_id).cloned(),
-                snapshot: Some(self.keyboard_copy_snapshot(
-                    self.terminal_view_bindings.get(&session_id),
-                    snapshot.clone(),
-                )),
-                ime_preview,
-                mac_option_is_meta,
-                metrics: self.terminal_metrics.clone(),
-                overlays,
-                cursor_blink_phase_visible: blink_visible,
-                visual_bell_active: self.visual_bells.contains_key(&session_id),
-                quick_select_matches,
-                quick_select_prefix,
-                copy_mode_cursor: self
-                    .keyboard_copy_cursor(self.terminal_view_bindings.get(&session_id)),
-                on_external_files_dropped: None,
-            },
-            cx.entity(),
-            input_handler.clone(),
-            tools,
-            focus.clone(),
-            right_click_behavior,
-        );
+            .map(|input| input.read(cx).focus_handle())
+            .unwrap_or_else(|| self.focus_handle.clone());
+        let canvas = self
+            .terminal_pane_views
+            .get(&session_id)
+            .cloned()
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().size_full().into_any_element());
         let mut canvas_leaf = div()
             .id("agent-terminal-canvas-leaf")
             .absolute()

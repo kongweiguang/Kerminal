@@ -252,12 +252,12 @@ fn isolated_workspace_is_offered_when_allowed_even_if_inspection_omits_it() {
     assert!(!secondary.contains(&RecoveryAction::OpenIsolatedWorkspace));
 }
 
-/// 旧阻断与未知问题码都转成安抚性人话，技术详情只展示净化后的相对路径。
+/// 阻断项与未知问题码都转成安抚性人话，技术详情只展示净化后的相对路径。
 #[test]
 fn technical_details_translate_blockers_and_sanitize_paths() {
     let blocked = inspection(
         vec![
-            DataMigrationBlocker::PendingLegacyTransaction {
+            DataMigrationBlocker::ManagedDataInvalid {
                 relative_path: "../../escape".into(),
             },
             DataMigrationBlocker::ManagedDataInvalid {
@@ -273,7 +273,6 @@ fn technical_details_translate_blockers_and_sanitize_paths() {
     assert_eq!(rows[1].relative_path.as_deref(), Some("plugins/state.json"));
     for row in &rows {
         assert!(!row.description.is_empty());
-        assert!(!row.description.contains("PendingLegacyTransaction"));
         assert!(!row.description.contains("ManagedDataInvalid"));
     }
 
@@ -537,7 +536,7 @@ fn busy_state_blocks_reentrant_actions_and_feedback_is_stable(app: &mut TestAppC
     app.update(crate::init);
     let presentation = presentation(
         Some(inspection(
-            vec![DataMigrationBlocker::CorruptMigrationJournal],
+            vec![DataMigrationBlocker::MarkerCorrupt],
             Vec::new(),
             Vec::new(),
         )),

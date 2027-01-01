@@ -897,6 +897,12 @@ impl RootView {
                             );
                             return true;
                         }
+                        root.sync_workspace_pane_snapshot_effects(
+                            &tab_id,
+                            &pane_id,
+                            &session_id,
+                            cx,
+                        );
                         let Some(_layout) = root.workspace_runtime.tab_layout(&tab_id).cloned() else {
                             let message = crate::locale::text(
                                 "工作区缺少此 tab 的布局，终端保留为可关闭资源。",

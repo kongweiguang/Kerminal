@@ -507,6 +507,7 @@ impl RootView {
                 tools.set_command_block_rail_visible(command_block_rail_visible, cx);
             });
         }
+        self.sync_all_terminal_pane_views(cx);
     }
 
     /// 按已加载的关键词规则刷新工具投影；规则编译失败时保留上一份有效匹配器。

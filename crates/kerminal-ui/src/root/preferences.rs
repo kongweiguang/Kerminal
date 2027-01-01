@@ -469,6 +469,7 @@ pub(super) fn refresh_keyword_rules(
             let _ = tools.update_keyword_rules(rules.clone(), theme_mode, appearance, cx);
         });
     }
+    root.sync_all_terminal_pane_views(cx);
 }
 
 /// 纯设置投影便于测试加载前的空态与图片参数一致性。

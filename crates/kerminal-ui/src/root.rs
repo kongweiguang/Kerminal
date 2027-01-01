@@ -241,9 +241,8 @@ use crate::{
     },
     features::workspace_tabs::{WorkspaceTabEvent, WorkspaceTabs, WorkspaceTabsCreateEvent},
     terminal_canvas::{
-        ExternalFileDropHandler, TerminalCanvasFrame, TerminalLinkCandidateId,
-        TerminalLinkDiscoveryCache, TerminalLinkSnapshot, TerminalLinkSnapshotIdentity,
-        terminal_canvas,
+        ExternalFileDropHandler, TerminalLinkCandidateId, TerminalLinkDiscoveryCache,
+        TerminalLinkSnapshot, TerminalLinkSnapshotIdentity,
     },
     terminal_metrics::TerminalMetrics,
     theme::{
@@ -1163,3 +1162,7 @@ mod workspace_persistence_recovery_extra_tests;
 #[cfg(test)]
 #[path = "../tests/unit/root_commands_session_binding.rs"]
 mod commands_session_binding_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/terminal_pane_view_isolation.rs"]
+mod pane_view_isolation_tests;

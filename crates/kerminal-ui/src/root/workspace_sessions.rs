@@ -694,6 +694,12 @@ impl RootView {
                             snapshot_has_selection,
                             cx,
                         );
+                        root.sync_workspace_pane_snapshot_effects(
+                            &tab_id,
+                            &pane_id,
+                            &session_id,
+                            cx,
+                        );
                         root.refresh_workspace_views(cx);
                         if changes_grid_topology {
                             root.refresh_open_terminal_search_for_view_revision(&session_id, cx);

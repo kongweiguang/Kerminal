@@ -30,10 +30,11 @@ use super::{
 };
 
 impl RootView {
-    /// 临时绘制状态改变时刷新真实 pane 实体；隐藏会话保活，Agent 画布由 Root 同步重绘。
+    /// 临时绘制状态改变时同步独立窗格实体并刷新活动容器；隐藏会话保活。
     ///
     /// @author kongweiguang
     pub(super) fn refresh_transient_terminal(&mut self, cx: &mut Context<Self>) {
+        self.sync_all_terminal_pane_views(cx);
         if let Some((tab_id, _)) = self.active_terminal_pane()
             && let Some(render) = self.workspace_renders.get(&tab_id).cloned()
         {
