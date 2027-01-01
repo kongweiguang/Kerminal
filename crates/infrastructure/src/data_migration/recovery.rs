@@ -17,9 +17,8 @@ use chrono::{NaiveDateTime, Utc};
 use kerminal_application::{
     AppError, AppResult,
     data_migration::{
-        BackupAndInitializeReport, DataMigrationReadiness, DataMigrationRepository,
-        DataMigrationSubsystem, IsolatedWorkspaceReport, RecoveredItem, RecoveryImpact,
-        StartupRecoverySummary,
+        BackupAndInitializeReport, DataMigrationRepository, DataMigrationSubsystem,
+        IsolatedWorkspaceReport, RecoveredItem, RecoveryImpact, StartupRecoverySummary,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -31,7 +30,7 @@ use crate::storage::{
     commit_staged_file, remove_file_with_parent_sync,
 };
 
-use super::{FileDataMigrationRepository, journal};
+use super::{FileDataMigrationRepository, fs_guard, journal};
 
 pub(super) const RECOVERY_DIRECTORY: &str = ".kerminal-recovery";
 const RECOVERY_SCHEMA: u32 = 1;
@@ -1323,112 +1322,28 @@ fn unique_sibling_name(parent: &Path, basename: &str, kind: &str) -> AppResult<S
 
 /// 校验并归一化计划中的相对路径，拒绝绝对路径、父目录段、盘符与反斜杠。
 fn normalize_plan_relative(relative: &Path) -> AppResult<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) => {
-                let text = part
-                    .to_str()
-                    .ok_or_else(|| AppError::conflict("隔离路径不是有效 UTF-8"))?;
-                if text.is_empty()
-                    || text == "."
-                    || text == ".."
-                    || text.contains('/')
-                    || text.contains('\\')
-                    || text.contains(':')
-                {
-                    return Err(AppError::conflict("隔离路径包含不安全字符"));
-                }
-                normalized.push(part);
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(AppError::conflict("隔离路径越过数据根"));
-            }
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        return Err(AppError::conflict("隔离路径不能为空"));
-    }
-    Ok(normalized)
+    fs_guard::normalize_plan_relative(relative)
 }
 
 /// 逐段检查待隔离原始路径：任何已存在组件为链接即拒绝；缺失或中间非目录则安全跳过。
 fn checked_plan_source(root: &Path, relative: &Path) -> AppResult<Option<PathBuf>> {
-    let mut current = root.to_path_buf();
-    let components = relative.components().collect::<Vec<_>>();
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("隔离原始路径无效"));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
-                    return Err(AppError::conflict("待隔离路径包含符号链接"));
-                }
-                let is_last = index + 1 == components.len();
-                if !is_last {
-                    if !metadata.is_dir() {
-                        return Ok(None);
-                    }
-                } else if !metadata.is_dir() && !metadata.is_file() {
-                    return Err(AppError::conflict("待隔离条目不是普通文件或目录"));
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
-                    "检查待隔离路径失败",
-                    source,
-                ));
-            }
-        }
-    }
-    Ok(Some(current))
+    fs_guard::checked_relative_no_follow(root, relative, true, "隔离原始路径无效")
 }
 
 /// 只允许在真实目录根下创建私有恢复目录链，任何根内链接都会中止。
 fn ensure_private_directory_chain(root: &Path, directory: &Path) -> AppResult<()> {
-    let relative = directory
-        .strip_prefix(root)
-        .map_err(|_| AppError::conflict("恢复目录越过数据根"))?;
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("恢复目录路径无效"));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
-            Ok(_) => return Err(AppError::conflict("恢复目录包含链接或非目录项")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|source| {
-                    AppError::infrastructure_with_source("创建恢复目录失败", source)
-                })?;
-                crate::vault::profile_migration::secure_directory(&current).map_err(|source| {
-                    AppError::infrastructure_with_source("保护恢复目录失败", source)
-                })?;
-            }
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
-                    "检查恢复目录失败",
-                    source,
-                ));
-            }
-        }
-    }
-    Ok(())
+    fs_guard::ensure_dir_chain(
+        root,
+        directory,
+        true,
+        "恢复目录越过数据根",
+        "创建恢复目录失败",
+    )
 }
 
 /// 校验根路径本身是、且仍是普通目录，避免隔离写入被链接重定向。
 fn ensure_real_directory(path: &Path, context: &'static str) -> AppResult<()> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|source| AppError::infrastructure_with_source(context, source))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(AppError::conflict(context));
-    }
-    Ok(())
+    fs_guard::ensure_real_dir(path, context)
 }
 
 /// 复制计划目标并保留完整 inventory；文件摘要直接采用内容 SHA-256，目录采用排序文件树摘要。
@@ -1727,40 +1642,17 @@ fn copy_file_verified(source: &Path, dest: &Path) -> AppResult<(String, u64)> {
 
 /// 流式计算文件 SHA-256 与字节数，用于副本回读校验，避免大备份整文件进内存。
 fn hash_file_streaming(path: &Path) -> AppResult<(String, u64)> {
-    let mut file = fs::File::open(path)
-        .map_err(|source| AppError::infrastructure_with_source("读取隔离备份失败", source))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; COPY_BUFFER_BYTES];
-    let mut size = 0u64;
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|source| AppError::infrastructure_with_source("读取隔离备份失败", source))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        size = size
-            .checked_add(read as u64)
-            .ok_or_else(|| AppError::conflict("隔离备份大小溢出"))?;
-    }
-    Ok((hex_digest(hasher.finalize()), size))
+    fs_guard::hash_file_streaming(path, COPY_BUFFER_BYTES, "读取隔离备份失败")
 }
 
 /// 只读取有界、普通恢复 JSON，链接、目录和超大元数据一律拒绝。
 fn read_recovery_json<T: DeserializeOwned>(path: &Path) -> AppResult<T> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|source| AppError::infrastructure_with_source("读取恢复元数据失败", source))?;
-    if metadata.file_type().is_symlink()
-        || !metadata.is_file()
-        || metadata.len() > MAX_RECOVERY_METADATA_BYTES
-    {
-        return Err(AppError::conflict("恢复元数据不是有界普通文件"));
-    }
-    let bytes = fs::read(path)
-        .map_err(|source| AppError::infrastructure_with_source("读取恢复元数据失败", source))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|source| AppError::infrastructure_with_source("解析恢复元数据失败", source))
+    fs_guard::read_bounded_json(
+        path,
+        MAX_RECOVERY_METADATA_BYTES,
+        "读取恢复元数据失败",
+        "解析恢复元数据失败",
+    )
 }
 
 /// 原子写入恢复目录内的 JSON，使用同目录 staging + CreateNew 提交并处理未知提交回读。
@@ -1770,36 +1662,13 @@ fn write_recovery_json<T: Serialize>(
     file_name: &str,
     value: &T,
 ) -> AppResult<()> {
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|_| AppError::infrastructure("编码恢复清单失败"))?;
-    let stage = operation_dir.join(format!(".{file_name}-{}.tmp", Uuid::new_v4().simple()));
-    journal::write_new_file(root, &stage, &bytes)?;
-    let target = operation_dir.join(file_name);
-    match commit_staged_file(&stage, &target, CommitMode::CreateNew) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            if fs::read(&target).ok().as_deref() == Some(bytes.as_slice()) {
-                Ok(())
-            } else {
-                Err(AppError::outcome_unknown_with_source(
-                    "恢复清单提交结果未知",
-                    source,
-                ))
-            }
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            if let Ok(metadata) = fs::symlink_metadata(&stage)
-                && !metadata.file_type().is_symlink()
-                && metadata.is_file()
-            {
-                let _ = fs::remove_file(&stage);
-            }
-            Err(AppError::infrastructure_with_source(
-                "发布恢复清单失败",
-                source,
-            ))
-        }
-    }
+    fs_guard::write_json_create_new(
+        root,
+        operation_dir,
+        file_name,
+        value,
+        journal::write_new_file,
+    )
 }
 
 /// EXDEV 退化删除：调用方必须传入 detached staging，先完整复核它与已备份 inventory 一致，
@@ -1986,19 +1855,12 @@ fn stage_source_at_path(source: &Path, staging: &Path) -> AppResult<()> {
 
 /// 将已归一化路径转换为稳定的斜杠字符串，供 manifest 和摘要比较。
 fn normalized_portable(path: &Path) -> String {
-    path.iter()
-        .map(|part| part.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    fs_guard::portable_relative(path)
 }
 
 /// 将根内路径转换为受控斜杠相对路径，供 intent 跨平台持久化和回读。
 fn portable_relative_path(root: &Path, path: &Path) -> AppResult<String> {
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|_| AppError::conflict("暂存路径越过数据根"))?;
-    let normalized = normalize_plan_relative(relative)?;
-    Ok(normalized_portable(&normalized))
+    fs_guard::portable_relative_under(root, path)
 }
 
 /// 删除恢复元数据并同步父目录；未知结果保留给下次 reconciler 重读，不伪装成功。
@@ -2145,17 +2007,7 @@ fn normalized_reason_code(value: &str) -> String {
 
 /// SHA-256 摘要统一为小写十六进制字符串。
 fn hex_digest(digest: impl AsRef<[u8]>) -> String {
-    digest
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-/// 供上层在隔离前确认根尚可就绪；仅用于测试和迁移入口的状态判断。
-#[allow(dead_code)]
-pub(super) fn root_requires_recovery(result: &DataMigrationReadiness) -> bool {
-    matches!(result, DataMigrationReadiness::Blocked)
+    fs_guard::hex_digest(digest)
 }
 
 #[cfg(test)]

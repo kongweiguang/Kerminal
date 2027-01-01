@@ -513,6 +513,40 @@ pub(super) fn profiles_require_credentials(root: &Path) -> bool {
     }
 }
 
+/// 解析单份 Profile 字节并校验文件名/ID 一致性与当前模板结构，供严格导入与自愈迁移共用。
+fn parse_legacy_profile_bytes(
+    id: &str,
+    relative: &Path,
+    source: &mut zeroize::Zeroizing<Vec<u8>>,
+) -> AppResult<LegacyProfile> {
+    let path = ConfigDocumentPath::Profile(id.to_owned());
+    if path
+        .relative_path()
+        .map_err(|_| AppError::invalid("Profile ID 无效"))?
+        != relative
+    {
+        return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
+    }
+    if source.len() > 16 * 1024 * 1024 {
+        return Err(AppError::invalid("Profile 文件超出迁移限制"));
+    }
+    let text = std::str::from_utf8(source.as_slice())
+        .map_err(|_| AppError::invalid("Profile 不是有效 UTF-8"))?;
+    let mut profile: LegacyProfile =
+        toml::from_str(text).map_err(|_| AppError::invalid("Profile 结构无效"))?;
+    if profile.id != id {
+        return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
+    }
+    let mut template = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| AppError::invalid("Profile 结构无效"))?;
+    profile.had_group_field = template.remove("sidebar_group_id").is_some();
+    configuration::validate_current_configuration_document(&path, &template.to_string())?;
+    profile.source = source.to_vec();
+    source.zeroize();
+    Ok(profile)
+}
+
 /// 只接受根内普通 Profile 文件和稳定文件名，不能通过链接迁入外部文件。
 fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
     let directory = root.join("profiles");
@@ -548,36 +582,15 @@ fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
             .file_stem()
             .and_then(OsStr::to_str)
             .ok_or_else(|| AppError::invalid("Profile 文件名无效"))?;
-        let path = ConfigDocumentPath::Profile(id.to_owned());
-        if path
-            .relative_path()
-            .map_err(|_| AppError::invalid("Profile ID 无效"))?
-            != PathBuf::from("profiles").join(&file_name)
-        {
-            return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
-        }
         let mut source =
             zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
                 AppError::infrastructure_with_source("读取 Profile 失败", source)
             })?);
-        if source.len() > 16 * 1024 * 1024 {
-            return Err(AppError::invalid("Profile 文件超出迁移限制"));
-        }
-        let text = std::str::from_utf8(source.as_slice())
-            .map_err(|_| AppError::invalid("Profile 不是有效 UTF-8"))?;
-        let mut profile: LegacyProfile =
-            toml::from_str(text).map_err(|_| AppError::invalid("Profile 结构无效"))?;
-        if profile.id != id {
-            return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
-        }
-        let mut template = text
-            .parse::<toml_edit::DocumentMut>()
-            .map_err(|_| AppError::invalid("Profile 结构无效"))?;
-        profile.had_group_field = template.remove("sidebar_group_id").is_some();
-        configuration::validate_current_configuration_document(&path, &template.to_string())?;
-        profile.source = source.to_vec();
-        profiles.push(profile);
-        source.zeroize();
+        profiles.push(parse_legacy_profile_bytes(
+            id,
+            &PathBuf::from("profiles").join(&file_name),
+            &mut source,
+        )?);
     }
     Ok(profiles)
 }
@@ -653,35 +666,14 @@ fn read_legacy_profiles_salvage(root: &Path, outcome: &mut PlannerOutcome) -> Ve
             if metadata.len() > 16 * 1024 * 1024 {
                 return Ok(None);
             }
-            let source = zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
+            let mut source = zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
                 AppError::infrastructure_with_source("读取 Profile 失败", source)
             })?);
             let id = Path::new(&file_name)
                 .file_stem()
                 .and_then(OsStr::to_str)
                 .ok_or_else(|| AppError::invalid("Profile 文件名无效"))?;
-            let path = ConfigDocumentPath::Profile(id.to_owned());
-            if path
-                .relative_path()
-                .map_err(|_| AppError::invalid("Profile ID 无效"))?
-                != relative
-            {
-                return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
-            }
-            let text = std::str::from_utf8(source.as_slice())
-                .map_err(|_| AppError::invalid("Profile 不是有效 UTF-8"))?;
-            let mut profile: LegacyProfile =
-                toml::from_str(text).map_err(|_| AppError::invalid("Profile 结构无效"))?;
-            if profile.id != id {
-                return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
-            }
-            let mut template = text
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|_| AppError::invalid("Profile 结构无效"))?;
-            profile.had_group_field = template.remove("sidebar_group_id").is_some();
-            configuration::validate_current_configuration_document(&path, &template.to_string())?;
-            profile.source = source.to_vec();
-            Ok(Some(profile))
+            parse_legacy_profile_bytes(id, &relative, &mut source).map(Some)
         })();
         let profile = match profile {
             Ok(Some(profile)) => Some(profile),
@@ -779,6 +771,11 @@ fn group_ids_salvage(root: &Path, outcome: &mut PlannerOutcome) -> BTreeSet<Stri
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return BTreeSet::new();
     };
+    parse_group_ids(text)
+}
+
+/// 从已读取且通过当前格式校验的 `groups.toml` 正文提取分组 ID 集合。
+fn parse_group_ids(text: &str) -> BTreeSet<String> {
     let Ok(value) = toml::from_str::<toml::Value>(text) else {
         return BTreeSet::new();
     };
@@ -909,19 +906,8 @@ fn group_ids(root: &Path) -> AppResult<BTreeSet<String>> {
     };
     let text = std::str::from_utf8(&bytes).map_err(|_| AppError::invalid("主机分组无效"))?;
     configuration::validate_current_configuration_document(&ConfigDocumentPath::HostGroups, text)?;
-    let value: toml::Value = toml::from_str(text).map_err(|_| AppError::invalid("主机分组无效"))?;
-    Ok(value
-        .get("groups")
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|group| {
-            group
-                .get("id")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned)
-        })
-        .collect())
+    toml::from_str::<toml::Value>(text).map_err(|_| AppError::invalid("主机分组无效"))?;
+    Ok(parse_group_ids(text))
 }
 
 /// Windows 文件名大小写不敏感，因此即使在其他平台测试也采用相同的冲突规则。

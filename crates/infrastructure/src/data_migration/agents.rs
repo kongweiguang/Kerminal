@@ -177,85 +177,131 @@ impl From<AgentSessionTargetDocument> for AgentTargetBinding {
 /// 已知 Profile 映射贯穿每个会话；损坏会话/上下文/临时文件逐项验证备份隔离，其他会话正常迁移。
 ///
 /// @author kongweiguang
-pub(super) fn plan_agent_migration_with_profiles_outcome(
+struct AgentSessionsDir {
+    canonical_root: PathBuf,
+    sessions_root: PathBuf,
+    entries: Vec<fs::DirEntry>,
+}
+
+/// 统一打开并安全枚举 `agents/sessions` 目录；迁移与当前根健康检查共用同一份链接和上限门禁。
+fn open_agent_sessions_dir(
     root: &Path,
-    profile_mapping: &BTreeMap<String, String>,
-) -> AppResult<PlannerOutcome> {
-    let mut outcome = PlannerOutcome::new();
+    outcome: &mut PlannerOutcome,
+    impact: RecoveryImpact,
+    defer_on_error: bool,
+    enforce_limit: bool,
+) -> AppResult<Option<AgentSessionsDir>> {
     let Some(canonical_root) = canonical_root_if_present(root)? else {
-        return Ok(outcome);
+        return Ok(None);
     };
-    // 已提交批次中的会话不再重复读取；未提交 active 永远不会进入这个集合。
-    let completed_sessions = super::journal::completed_agent_session_ids(&canonical_root)?;
     let agents_root = match existing_directory(&canonical_root.join("agents"), &canonical_root) {
         Ok(Some(dir)) => dir,
-        Ok(None) => return Ok(outcome),
+        Ok(None) => return Ok(None),
         Err(_) => {
             outcome.push_issue(
                 "unsafe_agent_root",
                 DataMigrationSubsystem::Agents,
-                RecoveryImpact::Notice,
+                impact,
                 Some("agents".to_owned()),
-                Some("Agent 数据目录不是安全目录".to_owned()),
+                Some("Agent 数据目录不是安全目录，原路径已保留".to_owned()),
             );
-            outcome.require_completion(PlannerCompletion::Deferred);
-            return Ok(outcome);
+            if defer_on_error {
+                outcome.require_completion(PlannerCompletion::Deferred);
+            }
+            return Ok(None);
         }
     };
     let sessions_root = match existing_directory(&agents_root.join("sessions"), &canonical_root) {
         Ok(Some(dir)) => dir,
-        Ok(None) => return Ok(outcome),
+        Ok(None) => return Ok(None),
         Err(_) => {
             outcome.push_issue(
                 "unsafe_agent_root",
                 DataMigrationSubsystem::Agents,
-                RecoveryImpact::Notice,
+                impact,
                 Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录不是安全目录".to_owned()),
+                Some("Agent 会话目录不是安全目录，原路径已保留".to_owned()),
             );
-            outcome.require_completion(PlannerCompletion::Deferred);
-            return Ok(outcome);
+            if defer_on_error {
+                outcome.require_completion(PlannerCompletion::Deferred);
+            }
+            return Ok(None);
         }
     };
-
     let mut entries = Vec::new();
     match fs::read_dir(&sessions_root) {
         Ok(reader) => {
             for entry in reader {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(_) => {
-                        outcome.require_completion(PlannerCompletion::Deferred);
-                        continue;
+                match entry {
+                    Ok(entry) => {
+                        if enforce_limit && entries.len() >= MAX_SESSION_COUNT {
+                            outcome.push_issue(
+                                "agent_session_limit_exceeded",
+                                DataMigrationSubsystem::Agents,
+                                RecoveryImpact::Notice,
+                                Some(SESSIONS_RELATIVE.to_owned()),
+                                Some("Agent 会话数量超出迁移上限，其余会话已跳过".to_owned()),
+                            );
+                            outcome.require_completion(PlannerCompletion::Deferred);
+                            break;
+                        }
+                        entries.push(entry);
                     }
-                };
-                if entries.len() >= MAX_SESSION_COUNT {
-                    outcome.push_issue(
-                        "agent_session_limit_exceeded",
-                        DataMigrationSubsystem::Agents,
-                        RecoveryImpact::Notice,
-                        Some(SESSIONS_RELATIVE.to_owned()),
-                        Some("Agent 会话数量超出迁移上限，其余会话已跳过".to_owned()),
-                    );
-                    outcome.require_completion(PlannerCompletion::Deferred);
-                    break;
+                    Err(_) => {
+                        if defer_on_error {
+                            outcome.require_completion(PlannerCompletion::Deferred);
+                        } else {
+                            outcome.push_issue(
+                                "unsafe_agent_session_entry",
+                                DataMigrationSubsystem::Agents,
+                                impact,
+                                Some(SESSIONS_RELATIVE.to_owned()),
+                                Some("Agent 会话目录条目暂时不可读".to_owned()),
+                            );
+                        }
+                    }
                 }
-                entries.push(entry);
             }
         }
         Err(_) => {
             outcome.push_issue(
                 "unsafe_agent_root",
                 DataMigrationSubsystem::Agents,
-                RecoveryImpact::Notice,
+                impact,
                 Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录不可读取".to_owned()),
+                Some("Agent 会话目录暂时不可读".to_owned()),
             );
-            outcome.require_completion(PlannerCompletion::Deferred);
-            return Ok(outcome);
+            if defer_on_error {
+                outcome.require_completion(PlannerCompletion::Deferred);
+            }
+            return Ok(None);
         }
     }
     entries.sort_by_key(|entry| entry.file_name());
+    Ok(Some(AgentSessionsDir {
+        canonical_root,
+        sessions_root,
+        entries,
+    }))
+}
+
+pub(super) fn plan_agent_migration_with_profiles_outcome(
+    root: &Path,
+    profile_mapping: &BTreeMap<String, String>,
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let Some(dir) =
+        open_agent_sessions_dir(root, &mut outcome, RecoveryImpact::Notice, true, true)?
+    else {
+        return Ok(outcome);
+    };
+    let AgentSessionsDir {
+        canonical_root,
+        sessions_root,
+        entries,
+    } = dir;
+    // 已提交批次中的会话不再重复读取；未提交 active 永远不会进入这个集合。
+    let completed_sessions = super::journal::completed_agent_session_ids(&canonical_root)?;
 
     let mut read_bytes = 0usize;
     for entry in entries {
@@ -399,65 +445,21 @@ pub(super) fn plan_agent_migration_with_profiles_outcome(
 /// Current 根 Agent 健康检查只归档明确损坏的会话/上下文，绝不把运行态 Ready/active 重写成迁移状态。
 pub(super) fn inspect_current_agents_outcome(root: &Path) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
-    let Some(canonical_root) = canonical_root_if_present(root)? else {
+    let Some(dir) = open_agent_sessions_dir(
+        root,
+        &mut outcome,
+        RecoveryImpact::FeatureUnavailable,
+        false,
+        false,
+    )?
+    else {
         return Ok(outcome);
     };
-    let agents_root = match existing_directory(&canonical_root.join("agents"), &canonical_root) {
-        Ok(Some(directory)) => directory,
-        Ok(None) => return Ok(outcome),
-        Err(_) => {
-            outcome.push_issue(
-                "unsafe_agent_root",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::FeatureUnavailable,
-                Some("agents".to_owned()),
-                Some("Agent 数据目录不可用，原路径已保留".to_owned()),
-            );
-            return Ok(outcome);
-        }
-    };
-    let sessions_root = match existing_directory(&agents_root.join("sessions"), &canonical_root) {
-        Ok(Some(directory)) => directory,
-        Ok(None) => return Ok(outcome),
-        Err(_) => {
-            outcome.push_issue(
-                "unsafe_agent_root",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::FeatureUnavailable,
-                Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录不可用，原路径已保留".to_owned()),
-            );
-            return Ok(outcome);
-        }
-    };
-    let mut entries = Vec::new();
-    match fs::read_dir(&sessions_root) {
-        Ok(reader) => {
-            for entry in reader {
-                match entry {
-                    Ok(entry) => entries.push(entry),
-                    Err(_) => outcome.push_issue(
-                        "unsafe_agent_session_entry",
-                        DataMigrationSubsystem::Agents,
-                        RecoveryImpact::FeatureUnavailable,
-                        Some(SESSIONS_RELATIVE.to_owned()),
-                        Some("Agent 会话目录条目暂时不可读".to_owned()),
-                    ),
-                }
-            }
-        }
-        Err(_) => {
-            outcome.push_issue(
-                "unsafe_agent_root",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::FeatureUnavailable,
-                Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录暂时不可读".to_owned()),
-            );
-            return Ok(outcome);
-        }
-    }
-    entries.sort_by_key(|entry| entry.file_name());
+    let AgentSessionsDir {
+        canonical_root,
+        sessions_root,
+        entries,
+    } = dir;
     let mut read_bytes = 0usize;
     for entry in entries {
         let Some(raw_id) = entry.file_name().into_string().ok() else {

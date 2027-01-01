@@ -15,7 +15,7 @@ use kerminal_application::{
 };
 use kerminal_domain::preferences::ConfigDocumentPath;
 use serde::Deserialize;
-use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, TableLike, Value};
 
 use super::workspace::outcome::PlannerOutcome;
 use crate::configuration;
@@ -24,61 +24,110 @@ const HOST_SCHEMA_V1: i64 = 1;
 const HOST_SCHEMA_V2: i64 = 2;
 const HOST_SCHEMA_V3: i64 = 3;
 const DOCUMENT_SCHEMA_V1: i64 = 1;
-const CONFIG_GUIDE_REVISION_1_SHA256: &str =
-    "75b27c557eca803376f4b710a56e44a4d8ae88880973fded921a5f9ff22edbb9";
-const CONFIG_GUIDE_REVISION_2_SHA256: &str =
-    "48c8c6de62ac3f91b6e1ca47b92e3aa35c8d19582ebd5d5c9487a0b2edf783f4";
-const CONFIG_GUIDE_REVISION_3_SHA256: &str =
-    "0953e4af8bea80af32b30651b276a438d4c304ee0ad56f8b1bc9654fea57a60b";
-const CONFIG_GUIDE_REVISION_5_SHA256: &str =
-    "1d9905e04ff62547b84449a7682d921b450f19ab09193d28488de3171a734841";
-const CONFIG_GUIDE_REVISION_6_SHA256: &str =
-    "b48806571ccf54414d256ecba3d4eed6e652052366ef0ba9ffa1f67611227baf";
-const CONFIG_GUIDE_REVISION_7_SHA256: &str =
-    "13f5d92dbd66032b2f3fcbe18230f1169717d6a80e7b5acbbda38419fa9fd541";
-const CONFIG_GUIDE_REVISION_8_SHA256: &str =
-    "9daf04d7412a04285e8be3d708cb6b0b7e5e0842321dabfc5c6567a96f1535c7";
-const CONFIG_GUIDE_REVISION_9_SHA256: &str =
-    "41a2d9a34f503a5182027880595f2d42ebb7181b6120e1744fbfa3e93ff1382c";
-const CONFIG_GUIDE_REVISION_10_SHA256: &str =
-    "721c2d1853c54b2c1beed73e513989545de4f2afb28bf00a7c239e68958d17f7";
-const CONFIG_GUIDE_REVISION_11_SHA256: &str =
-    "8e0bbf0bfd3ab7323e3a55a97c0000b06c1dfd74307ed8aa538c543a80d0b676";
-const CONFIG_GUIDE_REVISION_12_SHA256: &str =
-    "4acb8caac57c0696275684ac0eb6a9190192472af4c3fb3c576f9495c1b70864";
-const CONFIG_GUIDE_REVISION_13_SHA256: &str =
-    "cc45a78fadb32f0f7d6fb8e482177f22df55b78f9baa2c54a2265583cfab4444";
-const CONFIG_GUIDE_REVISION_14_SHA256: &str =
-    "6b3128c7addb0b5a98b2789f705f382b6376f70055cc5b16251290bd2f168b44";
-// Beta 2–5 与 Beta 6–7 使用同一个修订号，但发布了两份不同的受管正文。
-const CONFIG_GUIDE_REVISION_15_SHA256: [&str; 2] = [
-    "f357e3d52c87494e0bde5b81dc80c0c69d0be639c952bfafa58946d06504c2cc",
-    "f397ed6f6c036e19ce076453dafb65281ac8aaa5212f04e291cc06c254f71ae2",
+/// 历史已发布的受管配置指南 `(revision, sha256)` 单一事实表（按新到旧排列）。
+/// Beta 2–7 的 revision 15 与 0.4.15–0.4.17 的 revision 20 分别存在多个已发布正文摘要。
+const KNOWN_PREVIOUS_GUIDE_DIGESTS: &[(u32, &str)] = &[
+    (
+        22,
+        "ad5cf5fba5eb249238c5063263b67f0d9409c57a1c5b0d56a7c948667ee082b3",
+    ),
+    (
+        21,
+        "67bd9c747c647147b12c336c68f858304322348821dad906b39e11db7d77cf2c",
+    ),
+    (
+        20,
+        "a17abe363f1614695d619bcfeb75ab6f128970ec8223c6e90f47580bde2fe497",
+    ),
+    (
+        20,
+        "146f1fdc4d0852b48cf77c1d26d25d9ce340550b33da31855072962bae9b5f7c",
+    ),
+    (
+        20,
+        "47301085c34e099ea14aa032c72687595aff36c6094fe6a692fdf830ef0b90a7",
+    ),
+    (
+        19,
+        "ee2988061924a0d957ce50ffe28db2466cdebf67c7b26f5e231c963f1c31e923",
+    ),
+    (
+        18,
+        "b2a28a2b9481aa791ea784c136dd2a91acb301ddc46c15c0b7403c67458373fb",
+    ),
+    (
+        17,
+        "434a32909913a85e9c0414dd3e85dc4b5caa5abe8ec48bb13e1dc2f5f2f75078",
+    ),
+    (
+        16,
+        "a755873e67effd28d81ad1ba8a17b70cd83f271c4df97e8dcf6510f28964b84e",
+    ),
+    (
+        15,
+        "f357e3d52c87494e0bde5b81dc80c0c69d0be639c952bfafa58946d06504c2cc",
+    ),
+    (
+        15,
+        "f397ed6f6c036e19ce076453dafb65281ac8aaa5212f04e291cc06c254f71ae2",
+    ),
+    (
+        14,
+        "6b3128c7addb0b5a98b2789f705f382b6376f70055cc5b16251290bd2f168b44",
+    ),
+    (
+        13,
+        "cc45a78fadb32f0f7d6fb8e482177f22df55b78f9baa2c54a2265583cfab4444",
+    ),
+    (
+        12,
+        "4acb8caac57c0696275684ac0eb6a9190192472af4c3fb3c576f9495c1b70864",
+    ),
+    (
+        11,
+        "8e0bbf0bfd3ab7323e3a55a97c0000b06c1dfd74307ed8aa538c543a80d0b676",
+    ),
+    (
+        10,
+        "721c2d1853c54b2c1beed73e513989545de4f2afb28bf00a7c239e68958d17f7",
+    ),
+    (
+        9,
+        "41a2d9a34f503a5182027880595f2d42ebb7181b6120e1744fbfa3e93ff1382c",
+    ),
+    (
+        8,
+        "9daf04d7412a04285e8be3d708cb6b0b7e5e0842321dabfc5c6567a96f1535c7",
+    ),
+    (
+        7,
+        "13f5d92dbd66032b2f3fcbe18230f1169717d6a80e7b5acbbda38419fa9fd541",
+    ),
+    (
+        6,
+        "b48806571ccf54414d256ecba3d4eed6e652052366ef0ba9ffa1f67611227baf",
+    ),
+    (
+        5,
+        "1d9905e04ff62547b84449a7682d921b450f19ab09193d28488de3171a734841",
+    ),
+    (
+        3,
+        "0953e4af8bea80af32b30651b276a438d4c304ee0ad56f8b1bc9654fea57a60b",
+    ),
+    (
+        2,
+        "48c8c6de62ac3f91b6e1ca47b92e3aa35c8d19582ebd5d5c9487a0b2edf783f4",
+    ),
+    (
+        1,
+        "75b27c557eca803376f4b710a56e44a4d8ae88880973fded921a5f9ff22edbb9",
+    ),
+    (
+        0,
+        "e70de091c515a0a143cd04f379a4274fbe18f810a411a6ca273277bc743220ad",
+    ),
 ];
-const CONFIG_GUIDE_REVISION_16_SHA256: &str =
-    "a755873e67effd28d81ad1ba8a17b70cd83f271c4df97e8dcf6510f28964b84e";
-const CONFIG_GUIDE_REVISION_17_SHA256: &str =
-    "434a32909913a85e9c0414dd3e85dc4b5caa5abe8ec48bb13e1dc2f5f2f75078";
-// revision 18 的 HEAD 正文按 config_guide_digest 的 LF 规范化规则冻结。
-const CONFIG_GUIDE_REVISION_18_SHA256: &str =
-    "b2a28a2b9481aa791ea784c136dd2a91acb301ddc46c15c0b7403c67458373fb";
-// revision 19 的受管正文在切换为端到端加密同步（revision 20）前按 LF 规范化冻结。
-const CONFIG_GUIDE_REVISION_19_SHA256: &str =
-    "ee2988061924a0d957ce50ffe28db2466cdebf67c7b26f5e231c963f1c31e923";
-// revision 20 在 0.4.15–0.4.17 期间发布的三个受管正文摘要，按 LF 规范化冻结以无缝升级到 revision 21。
-const CONFIG_GUIDE_REVISION_20_SHA256: [&str; 3] = [
-    "a17abe363f1614695d619bcfeb75ab6f128970ec8223c6e90f47580bde2fe497",
-    "146f1fdc4d0852b48cf77c1d26d25d9ce340550b33da31855072962bae9b5f7c",
-    "47301085c34e099ea14aa032c72687595aff36c6094fe6a692fdf830ef0b90a7",
-];
-// revision 21 在新增 windowBackdrop（revision 22）前的受管正文摘要，按 LF 规范化冻结。
-const CONFIG_GUIDE_REVISION_21_SHA256: &str =
-    "67bd9c747c647147b12c336c68f858304322348821dad906b39e11db7d77cf2c";
-// revision 22 在补充无认证 SSH 登录（revision 23）前的受管正文摘要，按 LF 规范化冻结。
-const CONFIG_GUIDE_REVISION_22_SHA256: &str =
-    "ad5cf5fba5eb249238c5063263b67f0d9409c57a1c5b0d56a7c948667ee082b3";
-const LEGACY_TAURI_CONFIG_GUIDE_SHA256: &str =
-    "e70de091c515a0a143cd04f379a4274fbe18f810a411a6ca273277bc743220ad";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,70 +428,34 @@ fn collect_configuration_sources_salvage(
                 );
                 continue;
             }
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(_) => continue,
-            };
-            if metadata.len() > 16 * 1024 * 1024 {
-                if quarantine_oversized {
-                    outcome.push_quarantine(
-                        DataMigrationSubsystem::Configuration,
-                        relative_path,
-                        "corrupt_configuration_document",
-                        RecoveryImpact::Notice,
-                        Some("配置文件超出迁移大小限制".to_owned()),
-                        true,
-                    );
-                } else {
-                    outcome.push_issue(
-                        "unsupported_configuration_document",
-                        DataMigrationSubsystem::Configuration,
-                        RecoveryImpact::FeatureUnavailable,
-                        Some(relative_text),
-                        Some("配置文件超出当前健康检查上限，原文件已保留".to_owned()),
-                    );
-                }
-                continue;
-            }
-            let bytes = match fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(_) => {
-                    outcome.push_issue(
-                        "unsafe_configuration_path",
-                        DataMigrationSubsystem::Configuration,
-                        RecoveryImpact::Notice,
-                        Some(relative_text),
-                        Some("配置文件不可读取，已跳过".to_owned()),
-                    );
-                    continue;
-                }
-            };
-            sources.push(DocumentSource {
+            read_source_file_salvage(
+                &path,
                 relative_path,
                 document_path,
                 kind,
-                bytes,
-            });
+                &mut sources,
+                outcome,
+                quarantine_oversized,
+            );
         }
     }
     Ok(sources)
 }
 
-/// 固定路径配置文件缺失表示未创建；链接/非普通文件只提示跳过，普通损坏内容稍后规划隔离。
-fn push_fixed_source_salvage(
-    root: &Path,
+/// 统一校验单份配置文档的文件类型、大小上限与字节读取，固定文件与目录枚举共用同一隔离规则。
+fn read_source_file_salvage(
+    absolute_path: &Path,
     relative_path: PathBuf,
     document_path: ConfigDocumentPath,
     kind: DocumentKind,
     sources: &mut Vec<DocumentSource>,
     outcome: &mut PlannerOutcome,
     quarantine_oversized: bool,
-) -> AppResult<()> {
-    let absolute_path = root.join(&relative_path);
+) {
     let relative_text = relative_path.to_string_lossy().replace('\\', "/");
-    let metadata = match fs::symlink_metadata(&absolute_path) {
+    let metadata = match fs::symlink_metadata(absolute_path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
         Err(_) => {
             outcome.push_issue(
                 "unsafe_configuration_path",
@@ -451,12 +464,12 @@ fn push_fixed_source_salvage(
                 Some(relative_text),
                 Some("配置文件状态不可读取，已跳过".to_owned()),
             );
-            return Ok(());
+            return;
         }
     };
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         push_configuration_directory_plan(outcome, relative_path);
-        return Ok(());
+        return;
     }
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         outcome.push_issue(
@@ -466,7 +479,7 @@ fn push_fixed_source_salvage(
             Some(relative_text),
             Some("配置路径包含链接或非普通文件，已跳过".to_owned()),
         );
-        return Ok(());
+        return;
     }
     if metadata.len() > 16 * 1024 * 1024 {
         if quarantine_oversized {
@@ -487,9 +500,9 @@ fn push_fixed_source_salvage(
                 Some("配置文件超出当前健康检查上限，原文件已保留".to_owned()),
             );
         }
-        return Ok(());
+        return;
     }
-    let bytes = match fs::read(&absolute_path) {
+    let bytes = match fs::read(absolute_path) {
         Ok(bytes) => bytes,
         Err(_) => {
             outcome.push_issue(
@@ -499,7 +512,7 @@ fn push_fixed_source_salvage(
                 Some(relative_text),
                 Some("配置文件不可读取，已跳过".to_owned()),
             );
-            return Ok(());
+            return;
         }
     };
     sources.push(DocumentSource {
@@ -508,6 +521,28 @@ fn push_fixed_source_salvage(
         kind,
         bytes,
     });
+}
+
+/// 固定路径配置文件缺失表示未创建；复用统一读取/隔离门禁。
+fn push_fixed_source_salvage(
+    root: &Path,
+    relative_path: PathBuf,
+    document_path: ConfigDocumentPath,
+    kind: DocumentKind,
+    sources: &mut Vec<DocumentSource>,
+    outcome: &mut PlannerOutcome,
+    quarantine_oversized: bool,
+) -> AppResult<()> {
+    let absolute_path = root.join(&relative_path);
+    read_source_file_salvage(
+        &absolute_path,
+        relative_path,
+        document_path,
+        kind,
+        sources,
+        outcome,
+        quarantine_oversized,
+    );
     Ok(())
 }
 
@@ -870,50 +905,28 @@ fn append_keybinding_default(
 fn migrate_missing_snippet_variable_fields(variables: &mut Item) -> bool {
     const DEFAULTS: [(&str, &str); 2] = [("kind", "text"), ("render_strategy", "shellArg")];
     match variables {
-        Item::Table(table) => add_missing_table_defaults(table, &DEFAULTS),
-        Item::ArrayOfTables(tables) => {
-            let mut changed = false;
-            for table in tables.iter_mut() {
-                changed |= add_missing_table_defaults(table, &DEFAULTS);
-            }
-            changed
-        }
-        Item::Value(Value::InlineTable(table)) => add_missing_inline_defaults(table, &DEFAULTS),
-        Item::Value(Value::Array(values)) => {
-            let mut changed = false;
-            for value in values.iter_mut() {
-                if let Some(table) = value.as_inline_table_mut() {
-                    changed |= add_missing_inline_defaults(table, &DEFAULTS);
-                }
-            }
-            changed
-        }
+        Item::Table(table) => add_missing_defaults(table, &DEFAULTS),
+        Item::ArrayOfTables(tables) => tables.iter_mut().fold(false, |acc, table| {
+            acc | add_missing_defaults(table, &DEFAULTS)
+        }),
+        Item::Value(Value::InlineTable(table)) => add_missing_defaults(table, &DEFAULTS),
+        Item::Value(Value::Array(values)) => values.iter_mut().fold(false, |acc, value| {
+            acc | value
+                .as_inline_table_mut()
+                .is_some_and(|table| add_missing_defaults(table, &DEFAULTS))
+        }),
         _ => false,
     }
 }
 
-/// 仅给普通变量表中缺少的字段设旧语义值，任何已存在的用户值都保持原样。
+/// 统一给普通表和内联表补充缺失字段的旧语义缺省，已存在的用户值保持原样。
 ///
 /// @author kongweiguang
-fn add_missing_table_defaults(table: &mut Table, defaults: &[(&str, &str)]) -> bool {
+fn add_missing_defaults(table: &mut impl TableLike, defaults: &[(&str, &str)]) -> bool {
     let mut changed = false;
     for (key, value) in defaults {
         if !table.contains_key(key) {
             table.insert(key, toml_edit::value(*value));
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// 与普通表使用相同的缺项规则，适配当前预置和用户可编辑的内联变量数组。
-///
-/// @author kongweiguang
-fn add_missing_inline_defaults(table: &mut InlineTable, defaults: &[(&str, &str)]) -> bool {
-    let mut changed = false;
-    for (key, value) in defaults {
-        if !table.contains_key(key) {
-            table.insert(*key, Value::from(*value));
             changed = true;
         }
     }
@@ -1499,80 +1512,30 @@ pub(super) fn plan_current_config_guide_edit(root: &Path) -> AppResult<Option<su
 ///
 /// @author kongweiguang
 fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
+    let current_digest =
+        configuration::config_guide_digest(kerminal_application::preferences::CONFIG_GUIDE);
     if let Some((revision, digest)) = configuration::config_guide_marker(contents) {
-        if revision > kerminal_application::preferences::CONFIG_GUIDE_REVISION {
-            return None;
-        }
-        if revision == kerminal_application::preferences::CONFIG_GUIDE_REVISION
-            && digest
-                == configuration::config_guide_digest(
-                    kerminal_application::preferences::CONFIG_GUIDE,
-                )
+        if revision > kerminal_application::preferences::CONFIG_GUIDE_REVISION
+            || (revision == kerminal_application::preferences::CONFIG_GUIDE_REVISION
+                && digest == current_digest)
         {
             return None;
         }
-        return (if revision == 15 {
-            CONFIG_GUIDE_REVISION_15_SHA256.contains(&digest.as_str())
-        } else if revision == 20 {
-            CONFIG_GUIDE_REVISION_20_SHA256.contains(&digest.as_str())
-        } else {
-            known_previous_guide_digest(revision) == Some(digest.as_str())
-        })
-        .then_some(revision);
+        return KNOWN_PREVIOUS_GUIDE_DIGESTS
+            .iter()
+            .any(|&(known_rev, known_digest)| known_rev == revision && known_digest == digest)
+            .then_some(revision);
     }
 
     let source = std::str::from_utf8(contents).ok()?;
     let digest = configuration::config_guide_digest(source);
-    if digest == configuration::config_guide_digest(kerminal_application::preferences::CONFIG_GUIDE)
-    {
-        None
-    } else if digest == CONFIG_GUIDE_REVISION_22_SHA256 {
-        Some(22)
-    } else if digest == CONFIG_GUIDE_REVISION_21_SHA256 {
-        Some(21)
-    } else if CONFIG_GUIDE_REVISION_20_SHA256.contains(&digest.as_str()) {
-        Some(20)
-    } else if digest == CONFIG_GUIDE_REVISION_19_SHA256 {
-        Some(19)
-    } else if digest == CONFIG_GUIDE_REVISION_18_SHA256 {
-        Some(18)
-    } else if digest == CONFIG_GUIDE_REVISION_17_SHA256 {
-        Some(17)
-    } else if digest == CONFIG_GUIDE_REVISION_16_SHA256 {
-        Some(16)
-    } else if CONFIG_GUIDE_REVISION_15_SHA256.contains(&digest.as_str()) {
-        Some(15)
-    } else if digest == CONFIG_GUIDE_REVISION_14_SHA256 {
-        Some(14)
-    } else if digest == CONFIG_GUIDE_REVISION_13_SHA256 {
-        Some(13)
-    } else if digest == CONFIG_GUIDE_REVISION_12_SHA256 {
-        Some(12)
-    } else if digest == CONFIG_GUIDE_REVISION_11_SHA256 {
-        Some(11)
-    } else if digest == CONFIG_GUIDE_REVISION_10_SHA256 {
-        Some(10)
-    } else if digest == CONFIG_GUIDE_REVISION_9_SHA256 {
-        Some(9)
-    } else if digest == CONFIG_GUIDE_REVISION_8_SHA256 {
-        Some(8)
-    } else if digest == CONFIG_GUIDE_REVISION_7_SHA256 {
-        Some(7)
-    } else if digest == CONFIG_GUIDE_REVISION_6_SHA256 {
-        Some(6)
-    } else if digest == CONFIG_GUIDE_REVISION_5_SHA256 {
-        Some(5)
-    } else if digest == CONFIG_GUIDE_REVISION_3_SHA256 {
-        Some(3)
-    } else if digest == CONFIG_GUIDE_REVISION_2_SHA256 {
-        Some(2)
-    } else if digest == CONFIG_GUIDE_REVISION_1_SHA256 {
-        Some(1)
-    } else if digest == LEGACY_TAURI_CONFIG_GUIDE_SHA256 {
-        Some(0)
-    } else {
-        None
+    if digest == current_digest {
+        return None;
     }
+    KNOWN_PREVIOUS_GUIDE_DIGESTS
+        .iter()
+        .find(|&&(_, known_digest)| known_digest == digest)
+        .map(|&(revision, _)| revision)
 }
 
 /// Recovery accepts only exact frozen historical guide bodies, never arbitrary caller content.
@@ -1580,35 +1543,6 @@ fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
 /// @author kongweiguang
 pub(super) fn is_frozen_config_guide_bytes(contents: &[u8]) -> bool {
     outdated_guide_revision(contents).is_some()
-}
-
-/// 为显式支持的历史 revision 返回固定摘要，未冻结的旧版和用户自行重签的正文均不升级。
-///
-/// @author kongweiguang
-fn known_previous_guide_digest(revision: u32) -> Option<&'static str> {
-    match revision {
-        0 => Some(LEGACY_TAURI_CONFIG_GUIDE_SHA256),
-        1 => Some(CONFIG_GUIDE_REVISION_1_SHA256),
-        2 => Some(CONFIG_GUIDE_REVISION_2_SHA256),
-        3 => Some(CONFIG_GUIDE_REVISION_3_SHA256),
-        5 => Some(CONFIG_GUIDE_REVISION_5_SHA256),
-        6 => Some(CONFIG_GUIDE_REVISION_6_SHA256),
-        7 => Some(CONFIG_GUIDE_REVISION_7_SHA256),
-        8 => Some(CONFIG_GUIDE_REVISION_8_SHA256),
-        9 => Some(CONFIG_GUIDE_REVISION_9_SHA256),
-        10 => Some(CONFIG_GUIDE_REVISION_10_SHA256),
-        11 => Some(CONFIG_GUIDE_REVISION_11_SHA256),
-        12 => Some(CONFIG_GUIDE_REVISION_12_SHA256),
-        13 => Some(CONFIG_GUIDE_REVISION_13_SHA256),
-        14 => Some(CONFIG_GUIDE_REVISION_14_SHA256),
-        16 => Some(CONFIG_GUIDE_REVISION_16_SHA256),
-        17 => Some(CONFIG_GUIDE_REVISION_17_SHA256),
-        18 => Some(CONFIG_GUIDE_REVISION_18_SHA256),
-        19 => Some(CONFIG_GUIDE_REVISION_19_SHA256),
-        21 => Some(CONFIG_GUIDE_REVISION_21_SHA256),
-        22 => Some(CONFIG_GUIDE_REVISION_22_SHA256),
-        _ => None,
-    }
 }
 
 /// 保留底层文件系统原因供迁移入口记录，同时不给错误文案拼入文件内容。

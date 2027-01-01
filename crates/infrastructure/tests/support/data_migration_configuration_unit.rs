@@ -52,17 +52,26 @@ const HOST_V2_SERIAL: &str =
 const HOST_V3_SERIAL: &str =
     include_str!("../../../../tests/fixtures/configuration/host-schema-v3-serial.toml");
 
+/// 从单一冻结摘要表按修订号取出唯一历史摘要，避免测试与生产维护两份常量。
+fn guide_digest(revision: u32) -> &'static str {
+    super::KNOWN_PREVIOUS_GUIDE_DIGESTS
+        .iter()
+        .find(|&&(rev, _)| rev == revision)
+        .map(|&(_, digest)| digest)
+        .expect("历史配置指南修订号必须存在于 KNOWN_PREVIOUS_GUIDE_DIGESTS")
+}
+
 /// 使用实际旧正文验证升级，并用重新签署的自定义正文确保修订号不能授权覆盖。
 #[test]
 fn frozen_recent_guides_upgrade_without_overwriting_user_edits() {
     const { assert!(CONFIG_GUIDE_REVISION > 18) };
     assert_eq!(
         configuration::config_guide_digest(REVISION_18_GUIDE),
-        super::CONFIG_GUIDE_REVISION_18_SHA256
+        guide_digest(18)
     );
     assert_eq!(
         configuration::config_guide_digest(REVISION_22_GUIDE),
-        super::CONFIG_GUIDE_REVISION_22_SHA256
+        guide_digest(22)
     );
     let root = tempdir().expect("创建隔离配置根");
     let prefix = configuration::CONFIG_GUIDE_MARKER_PREFIX;
@@ -1078,7 +1087,7 @@ fn only_known_old_generated_guides_are_planned_for_update() {
 fn frozen_revision_five_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 5) };
     let digest = configuration::config_guide_digest(REVISION_5_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_5_SHA256);
+    assert_eq!(digest, guide_digest(5));
 
     for body in guide_newline_variants(REVISION_5_GUIDE) {
         for marked in [false, true] {
@@ -1112,7 +1121,7 @@ fn frozen_revision_five_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_six_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 6) };
     let digest = configuration::config_guide_digest(REVISION_6_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_6_SHA256);
+    assert_eq!(digest, guide_digest(6));
 
     for body in guide_newline_variants(REVISION_6_GUIDE) {
         for marked in [false, true] {
@@ -1146,7 +1155,7 @@ fn frozen_revision_six_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_seven_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 7) };
     let digest = configuration::config_guide_digest(REVISION_7_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_7_SHA256);
+    assert_eq!(digest, guide_digest(7));
 
     for body in guide_newline_variants(REVISION_7_GUIDE) {
         for marked in [false, true] {
@@ -1180,7 +1189,7 @@ fn frozen_revision_seven_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_eight_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 8) };
     let digest = configuration::config_guide_digest(REVISION_8_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_8_SHA256);
+    assert_eq!(digest, guide_digest(8));
 
     for body in guide_newline_variants(REVISION_8_GUIDE) {
         for marked in [false, true] {
@@ -1214,7 +1223,7 @@ fn frozen_revision_eight_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_nine_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 9) };
     let digest = configuration::config_guide_digest(REVISION_9_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_9_SHA256);
+    assert_eq!(digest, guide_digest(9));
 
     for body in guide_newline_variants(REVISION_9_GUIDE) {
         for marked in [false, true] {
@@ -1248,7 +1257,7 @@ fn frozen_revision_nine_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_ten_guides_are_planned_for_current_upgrade() {
     const { assert!(CONFIG_GUIDE_REVISION > 10) };
     let digest = configuration::config_guide_digest(REVISION_10_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_10_SHA256);
+    assert_eq!(digest, guide_digest(10));
 
     for body in guide_newline_variants(REVISION_10_GUIDE) {
         for marked in [false, true] {
@@ -1282,7 +1291,7 @@ fn frozen_revision_ten_guides_are_planned_for_current_upgrade() {
 fn frozen_revision_eleven_guide_upgrades_without_overwriting_user_edits() {
     const { assert!(CONFIG_GUIDE_REVISION > 11) };
     let digest = configuration::config_guide_digest(REVISION_11_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_11_SHA256);
+    assert_eq!(digest, guide_digest(11));
     let normalized = REVISION_11_GUIDE.replace("\r\n", "\n").replace('\r', "\n");
 
     for body in [normalized.clone(), normalized.replace('\n', "\r\n")] {
@@ -1554,7 +1563,7 @@ fn conflicting_or_invalid_saved_host_options_are_not_silently_normalized() {
 fn frozen_revision_twelve_guide_upgrades_without_overwriting_user_edits() {
     const { assert!(CONFIG_GUIDE_REVISION > 12) };
     let digest = configuration::config_guide_digest(REVISION_12_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_12_SHA256);
+    assert_eq!(digest, guide_digest(12));
     let normalized = REVISION_12_GUIDE.replace("\r\n", "\n").replace('\r', "\n");
 
     for body in [normalized.clone(), normalized.replace('\n', "\r\n")] {
@@ -1605,7 +1614,7 @@ fn frozen_revision_twelve_guide_upgrades_without_overwriting_user_edits() {
 fn frozen_revision_thirteen_guide_upgrades_without_overwriting_user_edits() {
     const { assert!(CONFIG_GUIDE_REVISION > 13) };
     let digest = configuration::config_guide_digest(REVISION_13_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_13_SHA256);
+    assert_eq!(digest, guide_digest(13));
     let normalized = REVISION_13_GUIDE.replace("\r\n", "\n").replace('\r', "\n");
     for body in [normalized.clone(), normalized.replace('\n', "\r\n")] {
         for marked in [false, true] {
@@ -1637,7 +1646,7 @@ fn frozen_revision_thirteen_guide_upgrades_without_overwriting_user_edits() {
 fn frozen_revision_fourteen_guide_upgrades_without_overwriting_user_edits() {
     const { assert!(CONFIG_GUIDE_REVISION > 14) };
     let digest = configuration::config_guide_digest(REVISION_14_GUIDE);
-    assert_eq!(digest, super::CONFIG_GUIDE_REVISION_14_SHA256);
+    assert_eq!(digest, guide_digest(14));
     let normalized = REVISION_14_GUIDE.replace("\r\n", "\n").replace('\r', "\n");
     for body in [normalized.clone(), normalized.replace('\n', "\r\n")] {
         for marked in [false, true] {

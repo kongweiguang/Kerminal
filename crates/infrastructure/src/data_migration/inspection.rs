@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    FileEdit, agents, configuration, marker, operational_state, plugins, profile_hosts,
+    FileEdit, agents, configuration, fs_guard, marker, operational_state, plugins, profile_hosts,
     recovery::QuarantineItemPlan,
     sqlite, transaction, vault, window_state,
     workspace::{
@@ -33,6 +33,67 @@ mod legacy_transactions;
 
 const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STORAGE_LOCK_BYTES: u64 = 4 * 1024;
+
+type CurrentInspectionFn =
+    fn(&Path, Option<&HostConfigurationCatalog>) -> AppResult<PlannerOutcome>;
+
+/// 当前契约根只读健康检查的声明式步骤表；顺序决定诊断优先级，任何单项失败仅告警跳过。
+const CURRENT_INSPECTION_STEPS: &[(&str, CurrentInspectionFn)] = &[
+    (
+        "configuration",
+        configuration::inspect_current_configuration_outcome,
+    ),
+    ("agents", |root, _| {
+        agents::inspect_current_agents_outcome(root)
+    }),
+    ("window_state", |root, _| {
+        window_state::inspect_current_window_state_outcome(root)
+    }),
+    ("workspace", |root, _| {
+        workspace::validate_current_workspace_outcome(root)
+    }),
+    ("operational_state", |root, _| {
+        operational_state::plan_current_operational_state_outcome(root)
+    }),
+    ("vault", |root, _| {
+        vault::inspect_current_vault_outcome(root)
+    }),
+    ("command_history", |root, _| {
+        sqlite::inspect_legacy_command_history_outcome(root)
+    }),
+];
+
+struct MigrationPlanContext<'a> {
+    root: &'a Path,
+    legacy_window_state: Option<&'a Path>,
+    host_types: Option<&'a HostConfigurationCatalog>,
+    profile_mapping: &'a std::collections::BTreeMap<String, String>,
+}
+
+type MigrationPlannerFn = fn(&MigrationPlanContext<'_>) -> AppResult<PlannerOutcome>;
+
+/// 依赖 Vault 隔离与 Profile->Host 映射完成后并行独立的声明式迁移步骤表。
+const MIGRATION_PLANNER_STEPS: &[(&str, DataMigrationSubsystem, MigrationPlannerFn)] = &[
+    (
+        "configuration",
+        DataMigrationSubsystem::Configuration,
+        |ctx| configuration::plan_configuration_migration_outcome(ctx.root, ctx.host_types),
+    ),
+    ("agent_workspace", DataMigrationSubsystem::Agents, |ctx| {
+        agents::plan_agent_migration_with_profiles_outcome(ctx.root, ctx.profile_mapping)
+    }),
+    ("workspace", DataMigrationSubsystem::Workspace, |ctx| {
+        workspace::plan_workspace_migration_outcome(ctx.root, ctx.profile_mapping)
+    }),
+    ("window_state", DataMigrationSubsystem::WindowState, |ctx| {
+        window_state::plan_window_state_migration_outcome(ctx.root, ctx.legacy_window_state)
+    }),
+    (
+        "operational_state",
+        DataMigrationSubsystem::OperationalState,
+        |ctx| operational_state::plan_operational_state_migration_outcome(ctx.root),
+    ),
+];
 
 /// 预检同时携带隔离计划，供锁内迁移在写入前执行安全复制与清理。
 pub(super) struct RootInspection {
@@ -61,8 +122,8 @@ pub(super) fn inspect_root_detailed(
     legacy_window_state: Option<&Path>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<RootInspection> {
-    inspect_root_inner(root, legacy_window_state, host_types, false)
-        .map(|inspection| inspection.expect("非快速路径预检必须返回完整状态"))
+    inspect_root_inner(root, legacy_window_state, host_types, false)?
+        .ok_or_else(|| AppError::infrastructure("非快速路径预检未返回完整状态"))
 }
 
 /// 当前 marker 快速路径与完整预检使用同一分类逻辑；非 current / 缺失根返回 None 继续完整迁移。
@@ -162,55 +223,15 @@ fn inspect_root_inner(
                 // 有效 active journal 待前滚时，所有独立 planner 扫描都让位于 resume_journal()，
                 // 避免把事务正在使用的 SQLite/工作区/Vault 文件误判为损坏并提前隔离。
                 // Current 根同时覆盖配置、Agent 和窗口状态，避免运行时才发现只读恢复横幅。
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "configuration",
-                    configuration::inspect_current_configuration_outcome(root, host_types),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "agents",
-                    agents::inspect_current_agents_outcome(root),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "window_state",
-                    window_state::inspect_current_window_state_outcome(root),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "workspace",
-                    workspace::validate_current_workspace_outcome(root),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "operational_state",
-                    operational_state::plan_current_operational_state_outcome(root),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "vault",
-                    vault::inspect_current_vault_outcome(root),
-                );
-                extend_planner_result(
-                    &mut plans,
-                    &mut extra_issues,
-                    &mut notices,
-                    "command_history",
-                    sqlite::inspect_legacy_command_history_outcome(root),
-                );
+                for &(stage, step) in CURRENT_INSPECTION_STEPS {
+                    extend_planner_result(
+                        &mut plans,
+                        &mut extra_issues,
+                        &mut notices,
+                        stage,
+                        step(root, host_types),
+                    );
+                }
             }
             Ok(Some(assemble_inspection(InspectionParts {
                 readiness: DataMigrationReadiness::Current,
@@ -367,34 +388,6 @@ fn inspect_root_inner(
     }
 }
 
-/// 合并各业务 planner 的变更；按已完成契约区分首次拆分与后续升级。
-/// 日志只含公开错误码和受控文案，阻断项 DTO 保持原有兼容格式。
-/// @author kongweiguang
-#[allow(dead_code)]
-pub(super) fn collect_plan(
-    root: &Path,
-    legacy_window_state: Option<&Path>,
-    host_types: Option<&HostConfigurationCatalog>,
-    source_contract: Option<u32>,
-) -> Result<Vec<FileEdit>, DataMigrationBlocker> {
-    let outcome = collect_plan_outcome(root, legacy_window_state, host_types, source_contract)?;
-    if outcome.completion != PlannerCompletion::Complete {
-        // 兼容入口没有批次元数据，不能把 Deferred/BatchRequired 的部分编辑交给旧调用方提交。
-        return Err(DataMigrationBlocker::ConfigurationNotMigratable);
-    }
-    Ok(outcome.edits)
-}
-
-/// 事务提交需要完整的完成度与 Agent 批次元数据，不能只提取 edits 后丢失未收敛信号。
-pub(super) fn collect_plan_detailed(
-    root: &Path,
-    legacy_window_state: Option<&Path>,
-    host_types: Option<&HostConfigurationCatalog>,
-    source_contract: Option<u32>,
-) -> Result<PlannerOutcome, DataMigrationBlocker> {
-    collect_plan_outcome(root, legacy_window_state, host_types, source_contract)
-}
-
 /// 与正式规划共用同一汇聚逻辑，允许事务测试在指定 planner 边界注入可恢复故障。
 pub(super) fn collect_plan_detailed_with<F>(
     root: &Path,
@@ -489,56 +482,19 @@ where
             }
         };
 
-    let configuration_result = match fault("configuration") {
-        Some(error) => Err(error),
-        None => configuration::plan_configuration_migration_outcome(root, host_types),
+    let ctx = MigrationPlanContext {
+        root,
+        legacy_window_state,
+        host_types,
+        profile_mapping: &mapping,
     };
-    extend_critical_planner_result(
-        &mut combined,
-        "configuration",
-        DataMigrationSubsystem::Configuration,
-        configuration_result,
-    );
-    let agent_result = match fault("agent_workspace") {
-        Some(error) => Err(error),
-        None => agents::plan_agent_migration_with_profiles_outcome(root, &mapping),
-    };
-    extend_critical_planner_result(
-        &mut combined,
-        "agent_workspace",
-        DataMigrationSubsystem::Agents,
-        agent_result,
-    );
-    let workspace_result = match fault("workspace") {
-        Some(error) => Err(error),
-        None => workspace::plan_workspace_migration_outcome(root, &mapping),
-    };
-    extend_critical_planner_result(
-        &mut combined,
-        "workspace",
-        DataMigrationSubsystem::Workspace,
-        workspace_result,
-    );
-    let window_state_result = match fault("window_state") {
-        Some(error) => Err(error),
-        None => window_state::plan_window_state_migration_outcome(root, legacy_window_state),
-    };
-    extend_critical_planner_result(
-        &mut combined,
-        "window_state",
-        DataMigrationSubsystem::WindowState,
-        window_state_result,
-    );
-    let operational_state_result = match fault("operational_state") {
-        Some(error) => Err(error),
-        None => operational_state::plan_operational_state_migration_outcome(root),
-    };
-    extend_critical_planner_result(
-        &mut combined,
-        "operational_state",
-        DataMigrationSubsystem::OperationalState,
-        operational_state_result,
-    );
+    for &(stage, subsystem, step) in MIGRATION_PLANNER_STEPS {
+        let result = match fault(stage) {
+            Some(error) => Err(error),
+            None => step(&ctx),
+        };
+        extend_critical_planner_result(&mut combined, stage, subsystem, result);
+    }
     combined.edits.extend(vault_edits);
     // 契约 5 彻底移除旧版 Git CLI 同步；若根目录仍存在历史 `.git/`，保留其原样不删除，
     // 仅生成确定性一次性过渡提示文件供新版同步界面引导用户重新配置。
@@ -636,7 +592,7 @@ pub(super) fn validate_edits(root: &Path, edits: &[FileEdit]) -> Result<(), Data
     Ok(())
 }
 
-/// 单个编辑的路径白名单、去重与 before 状态核验。
+/// 单个编辑的路径白名单、去重与 before 状态核验；复用 `journal::is_managed_path` 单一受管白名单。
 fn validate_edit(
     root: &Path,
     edit: &FileEdit,
@@ -647,66 +603,11 @@ fn validate_edit(
     let safe_components = path
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
-    let agent_path = Path::new(&normalized);
-    let agent_parts = agent_path.components().collect::<Vec<_>>();
-    let agent_shape = match agent_parts.as_slice() {
-        [
-            Component::Normal(agents),
-            Component::Normal(sessions),
-            Component::Normal(id),
-            Component::Normal(file),
-        ] if agents.to_str() == Some("agents")
-            && sessions.to_str() == Some("sessions")
-            && !id.is_empty() =>
-        {
-            matches!(file.to_str(), Some("session.toml" | "provider.toml"))
-        }
-        [
-            Component::Normal(agents),
-            Component::Normal(sessions),
-            Component::Normal(id),
-            Component::Normal(context),
-            Component::Normal(file),
-        ] if agents.to_str() == Some("agents")
-            && sessions.to_str() == Some("sessions")
-            && context.to_str() == Some("context")
-            && !id.is_empty() =>
-        {
-            matches!(
-                file.to_str(),
-                Some("mcp-endpoint.json" | "target-binding.json" | "terminal-snapshot.json")
-            )
-        }
-        _ => false,
-    };
-    let config_path = match agent_parts.as_slice() {
-        [Component::Normal(directory), Component::Normal(file)]
-            if matches!(
-                directory.to_str(),
-                Some("profiles" | "hosts" | "snippets" | "workflows")
-            ) =>
-        {
-            file.to_str().is_some_and(|name| {
-                name.ends_with(".toml") && name != ".toml" && name != "groups.toml"
-            })
-        }
-        _ => false,
-    };
-    let allowed = config_path
-        || normalized == "settings.toml"
-        || normalized == "hosts/groups.toml"
-        || normalized == "secrets/vault.toml"
-        || normalized == "secrets/vault-key.toml" && edit.before.is_none()
-        || normalized == "kerminal-config.md"
-        || normalized == marker::MARKER_FILE_NAME
-        || agent_shape
-        || normalized == "workspace/session.json"
-        || normalized == "window-state.json";
-    let allowed = allowed
-        || normalized == "data/port-forwards/definitions.json"
-        || normalized == "sync/legacy-git-notice.json"
-        || (normalized == operational_state::LEGACY_FORWARDS
-            && edit.before.as_deref() == Some(edit.after.as_slice()));
+    let managed = super::journal::is_managed_path(&normalized);
+    let allowed = managed
+        && (normalized != "secrets/vault-key.toml" || edit.before.is_none())
+        && (normalized != operational_state::LEGACY_FORWARDS
+            || edit.before.as_deref() == Some(edit.after.as_slice()));
     if !safe_components
         || !allowed
         || !edit_path_is_safe(root, path, edit.before.as_deref())
@@ -930,10 +831,7 @@ fn is_safe_group_id(value: &str) -> bool {
 
 /// 当前 journal 的 revision 必须是小写 64 位 SHA-256 十六进制。
 fn is_sha256_hex_lower(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    fs_guard::is_sha256_hex_lower(value)
 }
 
 /// 旧 manifest 与 `.storage-transactions/*` 损坏/未完成时转为隔离计划，绝不阻断启动。
@@ -1240,14 +1138,7 @@ pub(super) fn read_optional_regular_file(
 
 /// 对末端作不跟随链接的存在性检查，供只读状态判定调用。
 fn path_exists_without_following(path: &Path) -> AppResult<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(source) => Err(AppError::infrastructure_with_source(
-            "检查迁移路径失败",
-            source,
-        )),
-    }
+    fs_guard::path_exists_no_follow(path)
 }
 
 /// 结构化旧 manifest 与两个旧 journal DTO；缺失 Option 字段按 serde 默认语义接受。
@@ -1398,62 +1289,21 @@ fn blocker_is_root_protected(blocker: &DataMigrationBlocker) -> bool {
     )
 }
 
-/// 非空且无法确认归属 Kerminal 的陌生目录保留现场并进入恢复窗口。
-fn unknown_non_empty_root_inspection() -> RootInspection {
-    root_protected_inspection("数据根目录非空且无法确认归属 Kerminal，原文件已保留")
-}
-
-/// 物理根保护统一进入恢复窗口，同时保留兼容的 UnknownNonEmptyRoot 阻断字段。
-fn root_protected_inspection(detail: &str) -> RootInspection {
-    let actions = recovery_root_actions();
-    let issue = DataMigrationIssue {
-        code: "unknown_non_empty_root".to_owned(),
-        subsystem: DataMigrationSubsystem::Root,
-        impact: RecoveryImpact::RootProtected,
-        relative_path: None,
-        auto_recoverable: false,
-        detail: Some(detail.to_owned()),
-        suggested_actions: actions.clone(),
-    };
-    RootInspection {
-        inspection: DataMigrationInspection {
-            readiness: DataMigrationReadiness::Blocked,
-            data_format: None,
-            migration_contract: None,
-            blockers: vec![DataMigrationBlocker::UnknownNonEmptyRoot],
-            notices: Vec::new(),
-            recovery_pending: false,
-            plugin_layout: PluginLayoutReadiness::Fresh,
-            disposition: StartupDisposition::RecoveryRequired,
-            issues: vec![issue],
-            available_actions: actions,
-        },
-        quarantine: Vec::new(),
-    }
-}
-
-/// 未来数据代或未来契约进入恢复窗口，并保留探测到的版本供降级决策展示。
-fn future_marker_inspection(
+/// 物理根保护、未来格式和超大 marker 共用同一恢复窗口装配器。
+fn build_protected_root_inspection(
+    code: &str,
+    subsystem: DataMigrationSubsystem,
+    relative_path: Option<String>,
+    detail: String,
     blocker: DataMigrationBlocker,
     fields: marker::MarkerFields,
 ) -> RootInspection {
     let actions = recovery_root_actions();
-    let (code, detail) = match &blocker {
-        DataMigrationBlocker::FutureDataFormat { data_format } => (
-            "future_data_format",
-            format!("detected data format {data_format}"),
-        ),
-        DataMigrationBlocker::FutureMigrationContract { migration_contract } => (
-            "future_migration_contract",
-            format!("detected migration contract {migration_contract}"),
-        ),
-        _ => ("future_data_format", "detected future format".to_owned()),
-    };
     let issue = DataMigrationIssue {
         code: code.to_owned(),
-        subsystem: DataMigrationSubsystem::FormatMarker,
+        subsystem,
         impact: RecoveryImpact::RootProtected,
-        relative_path: None,
+        relative_path,
         auto_recoverable: false,
         detail: Some(detail),
         suggested_actions: actions.clone(),
@@ -1475,33 +1325,59 @@ fn future_marker_inspection(
     }
 }
 
+/// 非空且无法确认归属 Kerminal 的陌生目录保留现场并进入恢复窗口。
+fn unknown_non_empty_root_inspection() -> RootInspection {
+    root_protected_inspection("数据根目录非空且无法确认归属 Kerminal，原文件已保留")
+}
+
+/// 物理根保护统一进入恢复窗口，同时保留兼容的 UnknownNonEmptyRoot 阻断字段。
+fn root_protected_inspection(detail: &str) -> RootInspection {
+    build_protected_root_inspection(
+        "unknown_non_empty_root",
+        DataMigrationSubsystem::Root,
+        None,
+        detail.to_owned(),
+        DataMigrationBlocker::UnknownNonEmptyRoot,
+        marker::MarkerFields::default(),
+    )
+}
+
+/// 未来数据代或未来契约进入恢复窗口，并保留探测到的版本供降级决策展示。
+fn future_marker_inspection(
+    blocker: DataMigrationBlocker,
+    fields: marker::MarkerFields,
+) -> RootInspection {
+    let (code, detail) = match &blocker {
+        DataMigrationBlocker::FutureDataFormat { data_format } => (
+            "future_data_format",
+            format!("detected data format {data_format}"),
+        ),
+        DataMigrationBlocker::FutureMigrationContract { migration_contract } => (
+            "future_migration_contract",
+            format!("detected migration contract {migration_contract}"),
+        ),
+        _ => ("future_data_format", "detected future format".to_owned()),
+    };
+    build_protected_root_inspection(
+        code,
+        DataMigrationSubsystem::FormatMarker,
+        None,
+        detail,
+        blocker,
+        fields,
+    )
+}
+
 /// 超大/无法安全分类的 marker 必须进入 RootProtected 恢复窗口，绝不能自动隔离或改写原根。
 fn protected_marker_inspection(fields: marker::MarkerFields) -> RootInspection {
-    let actions = recovery_root_actions();
-    let issue = DataMigrationIssue {
-        code: "protected_marker".to_owned(),
-        subsystem: DataMigrationSubsystem::FormatMarker,
-        impact: RecoveryImpact::RootProtected,
-        relative_path: safe_relative_path(marker::MARKER_FILE_NAME),
-        auto_recoverable: false,
-        detail: Some("格式标记超过安全读取上限，原文件已保留".to_owned()),
-        suggested_actions: actions.clone(),
-    };
-    RootInspection {
-        inspection: DataMigrationInspection {
-            readiness: DataMigrationReadiness::Blocked,
-            data_format: fields.data_format,
-            migration_contract: fields.migration_contract,
-            blockers: vec![DataMigrationBlocker::MarkerCorrupt],
-            notices: Vec::new(),
-            recovery_pending: false,
-            plugin_layout: PluginLayoutReadiness::Fresh,
-            disposition: StartupDisposition::RecoveryRequired,
-            issues: vec![issue],
-            available_actions: actions,
-        },
-        quarantine: Vec::new(),
-    }
+    build_protected_root_inspection(
+        "protected_marker",
+        DataMigrationSubsystem::FormatMarker,
+        safe_relative_path(marker::MARKER_FILE_NAME),
+        "格式标记超过安全读取上限，原文件已保留".to_owned(),
+        DataMigrationBlocker::MarkerCorrupt,
+        fields,
+    )
 }
 
 /// 恢复窗口动作顺序即主次按钮顺序：优先隔离工作区，其次备份并全新初始化。
@@ -1524,196 +1400,251 @@ fn maintenance_actions() -> Vec<RecoveryAction> {
     ]
 }
 
-/// 将旧阻断枚举映射为稳定 camelCase 展示码与恢复影响级别。
-#[allow(clippy::too_many_lines)]
-fn issue_for_blocker(blocker: &DataMigrationBlocker) -> DataMigrationIssue {
-    let (code, subsystem, impact, relative_path, auto_recoverable, detail) = match blocker {
-        DataMigrationBlocker::MarkerCorrupt => (
-            "marker_corrupt",
-            DataMigrationSubsystem::FormatMarker,
-            RecoveryImpact::Notice,
-            safe_relative_path(marker::MARKER_FILE_NAME),
-            true,
-            Some("格式标记文件损坏".to_owned()),
-        ),
-        DataMigrationBlocker::FutureDataFormat { data_format } => (
+/// 单个阻断枚举的规范描述，统一驱动问题展示与可恢复隔离计划生成。
+struct BlockerSpec<'a> {
+    code: &'static str,
+    subsystem: DataMigrationSubsystem,
+    impact: RecoveryImpact,
+    relative_path: Option<&'a str>,
+    quarantine_paths: &'a [&'a str],
+    auto_recoverable: bool,
+    detail: Option<String>,
+}
+
+const SQLITE_UNIT_PATHS: &[&str] = &[
+    "data/command.sqlite",
+    "data/command.sqlite-wal",
+    "data/command.sqlite-shm",
+];
+const MARKER_UNIT_PATHS: &[&str] = &[marker::MARKER_FILE_NAME];
+const ACTIVE_JOURNAL_PATHS: &[&str] = &[".kerminal-migration/active.json"];
+const MIGRATION_DIR_PATHS: &[&str] = &[".kerminal-migration"];
+const WINDOW_STATE_PATHS: &[&str] = &["window-state.json"];
+const WORKSPACE_SESSION_PATHS: &[&str] = &["workspace/session.json"];
+
+/// 阻断枚举到展示字段与待隔离路径的单一映射源，避免 issue 与 plan 分类漂移。
+fn describe_blocker(blocker: &DataMigrationBlocker) -> BlockerSpec<'_> {
+    fn single<'a>(
+        code: &'static str,
+        subsystem: DataMigrationSubsystem,
+        impact: RecoveryImpact,
+        relative_path: Option<&'a str>,
+        detail: Option<String>,
+    ) -> BlockerSpec<'a> {
+        BlockerSpec {
+            code,
+            subsystem,
+            impact,
+            relative_path,
+            quarantine_paths: &[],
+            auto_recoverable: impact != RecoveryImpact::RootProtected,
+            detail,
+        }
+    }
+    match blocker {
+        DataMigrationBlocker::MarkerCorrupt => BlockerSpec {
+            quarantine_paths: MARKER_UNIT_PATHS,
+            ..single(
+                "marker_corrupt",
+                DataMigrationSubsystem::FormatMarker,
+                RecoveryImpact::Notice,
+                Some(marker::MARKER_FILE_NAME),
+                Some("格式标记文件损坏".to_owned()),
+            )
+        },
+        DataMigrationBlocker::FutureDataFormat { data_format } => single(
             "future_data_format",
             DataMigrationSubsystem::FormatMarker,
             RecoveryImpact::RootProtected,
             None,
-            false,
             Some(format!("detected data format {data_format}")),
         ),
-        DataMigrationBlocker::UnsupportedDataFormat { data_format } => (
-            "unsupported_data_format",
-            DataMigrationSubsystem::FormatMarker,
-            RecoveryImpact::Notice,
-            safe_relative_path(marker::MARKER_FILE_NAME),
-            true,
-            Some(format!("detected data format {data_format}")),
-        ),
-        DataMigrationBlocker::FutureMigrationContract { migration_contract } => (
+        DataMigrationBlocker::UnsupportedDataFormat { data_format } => BlockerSpec {
+            quarantine_paths: MARKER_UNIT_PATHS,
+            ..single(
+                "unsupported_data_format",
+                DataMigrationSubsystem::FormatMarker,
+                RecoveryImpact::Notice,
+                Some(marker::MARKER_FILE_NAME),
+                Some(format!("detected data format {data_format}")),
+            )
+        },
+        DataMigrationBlocker::FutureMigrationContract { migration_contract } => single(
             "future_migration_contract",
             DataMigrationSubsystem::FormatMarker,
             RecoveryImpact::RootProtected,
             None,
-            false,
             Some(format!("detected migration contract {migration_contract}")),
         ),
-        DataMigrationBlocker::UnsupportedMigrationContract { migration_contract } => (
-            "unsupported_migration_contract",
-            DataMigrationSubsystem::FormatMarker,
-            RecoveryImpact::Notice,
-            safe_relative_path(marker::MARKER_FILE_NAME),
-            true,
-            Some(format!("detected migration contract {migration_contract}")),
-        ),
-        DataMigrationBlocker::UnknownNonEmptyRoot => (
+        DataMigrationBlocker::UnsupportedMigrationContract { migration_contract } => BlockerSpec {
+            quarantine_paths: MARKER_UNIT_PATHS,
+            ..single(
+                "unsupported_migration_contract",
+                DataMigrationSubsystem::FormatMarker,
+                RecoveryImpact::Notice,
+                Some(marker::MARKER_FILE_NAME),
+                Some(format!("detected migration contract {migration_contract}")),
+            )
+        },
+        DataMigrationBlocker::UnknownNonEmptyRoot => single(
             "unknown_non_empty_root",
             DataMigrationSubsystem::Root,
             RecoveryImpact::RootProtected,
             None,
-            false,
             Some("数据根路径受保护".to_owned()),
         ),
-        DataMigrationBlocker::PendingLegacyTransaction { relative_path } => (
+        DataMigrationBlocker::PendingLegacyTransaction { relative_path } => single(
             "pending_legacy_transaction",
             DataMigrationSubsystem::LegacyTransaction,
             RecoveryImpact::Notice,
-            safe_relative_path(relative_path),
-            true,
+            Some(relative_path.as_str()),
             None,
         ),
-        DataMigrationBlocker::CorruptLegacyTransaction { relative_path } => (
+        DataMigrationBlocker::CorruptLegacyTransaction { relative_path } => single(
             "corrupt_legacy_transaction",
             DataMigrationSubsystem::LegacyTransaction,
             RecoveryImpact::Notice,
-            safe_relative_path(relative_path),
-            true,
+            Some(relative_path.as_str()),
             None,
         ),
-        DataMigrationBlocker::CorruptMigrationJournal => (
-            "corrupt_migration_journal",
-            DataMigrationSubsystem::MigrationJournal,
-            RecoveryImpact::Notice,
-            safe_relative_path(".kerminal-migration/active.json"),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::InputConflict { relative_path } => (
-            "input_conflict",
-            subsystem_for_path(relative_path),
-            impact_for_subsystem(subsystem_for_path(relative_path)),
-            safe_relative_path(relative_path),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::ManagedDataInvalid { relative_path } => (
-            "managed_data_invalid",
-            subsystem_for_path(relative_path),
-            impact_for_subsystem(subsystem_for_path(relative_path)),
-            safe_relative_path(relative_path),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::ConfigurationNotMigratable => (
+        DataMigrationBlocker::CorruptMigrationJournal => BlockerSpec {
+            quarantine_paths: ACTIVE_JOURNAL_PATHS,
+            ..single(
+                "corrupt_migration_journal",
+                DataMigrationSubsystem::MigrationJournal,
+                RecoveryImpact::Notice,
+                Some(".kerminal-migration/active.json"),
+                None,
+            )
+        },
+        DataMigrationBlocker::InputConflict { relative_path } => {
+            let subsystem = subsystem_for_path(relative_path);
+            single(
+                "input_conflict",
+                subsystem,
+                impact_for_subsystem(subsystem),
+                Some(relative_path.as_str()),
+                None,
+            )
+        }
+        DataMigrationBlocker::ManagedDataInvalid { relative_path } => {
+            let subsystem = subsystem_for_path(relative_path);
+            single(
+                "managed_data_invalid",
+                subsystem,
+                impact_for_subsystem(subsystem),
+                Some(relative_path.as_str()),
+                None,
+            )
+        }
+        DataMigrationBlocker::ConfigurationNotMigratable => single(
             "configuration_not_migratable",
             DataMigrationSubsystem::Configuration,
             RecoveryImpact::ConfigurationReadOnly,
             None,
-            true,
             None,
         ),
-        DataMigrationBlocker::AgentWorkspaceNotMigratable => (
+        DataMigrationBlocker::AgentWorkspaceNotMigratable => single(
             "agent_workspace_not_migratable",
             DataMigrationSubsystem::Agents,
             RecoveryImpact::FeatureUnavailable,
             None,
-            true,
             None,
         ),
-        DataMigrationBlocker::WindowStateNotMigratable => (
-            "window_state_not_migratable",
-            DataMigrationSubsystem::WindowState,
-            RecoveryImpact::FeatureUnavailable,
-            safe_relative_path("window-state.json"),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::UnsupportedWorkspaceSessionSchema { version } => (
-            "unsupported_workspace_session_schema",
-            DataMigrationSubsystem::Workspace,
-            RecoveryImpact::FeatureUnavailable,
-            safe_relative_path("workspace/session.json"),
-            true,
-            Some(format!(
-                "detected workspace schema {}",
-                version
-                    .map(|value| value.to_string())
-                    .unwrap_or_else(|| "unknown".to_owned())
-            )),
-        ),
-        DataMigrationBlocker::UnsupportedCommandHistorySchema { schema_version } => (
-            "unsupported_command_history_schema",
-            DataMigrationSubsystem::CommandHistory,
-            RecoveryImpact::FeatureUnavailable,
-            safe_relative_path("data/command.sqlite"),
-            true,
-            Some(format!("detected schema version {schema_version}")),
-        ),
-        DataMigrationBlocker::CorruptCommandHistoryDatabase => (
-            "corrupt_command_history_database",
-            DataMigrationSubsystem::CommandHistory,
-            RecoveryImpact::FeatureUnavailable,
-            safe_relative_path("data/command.sqlite"),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::OrphanedMigrationData => (
-            "orphaned_migration_data",
-            DataMigrationSubsystem::MigrationJournal,
-            RecoveryImpact::Notice,
-            safe_relative_path(".kerminal-migration"),
-            true,
-            None,
-        ),
-        DataMigrationBlocker::PluginLayoutUnsupportedMaterial => (
+        DataMigrationBlocker::WindowStateNotMigratable => BlockerSpec {
+            quarantine_paths: WINDOW_STATE_PATHS,
+            ..single(
+                "window_state_not_migratable",
+                DataMigrationSubsystem::WindowState,
+                RecoveryImpact::FeatureUnavailable,
+                Some("window-state.json"),
+                None,
+            )
+        },
+        DataMigrationBlocker::UnsupportedWorkspaceSessionSchema { version } => BlockerSpec {
+            quarantine_paths: WORKSPACE_SESSION_PATHS,
+            ..single(
+                "unsupported_workspace_session_schema",
+                DataMigrationSubsystem::Workspace,
+                RecoveryImpact::FeatureUnavailable,
+                Some("workspace/session.json"),
+                Some(format!(
+                    "detected workspace schema {}",
+                    version
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "unknown".to_owned())
+                )),
+            )
+        },
+        DataMigrationBlocker::UnsupportedCommandHistorySchema { schema_version } => BlockerSpec {
+            quarantine_paths: SQLITE_UNIT_PATHS,
+            ..single(
+                "unsupported_command_history_schema",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::FeatureUnavailable,
+                Some("data/command.sqlite"),
+                Some(format!("detected schema version {schema_version}")),
+            )
+        },
+        DataMigrationBlocker::CorruptCommandHistoryDatabase => BlockerSpec {
+            quarantine_paths: SQLITE_UNIT_PATHS,
+            ..single(
+                "corrupt_command_history_database",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::FeatureUnavailable,
+                Some("data/command.sqlite"),
+                None,
+            )
+        },
+        DataMigrationBlocker::OrphanedMigrationData => BlockerSpec {
+            quarantine_paths: MIGRATION_DIR_PATHS,
+            ..single(
+                "orphaned_migration_data",
+                DataMigrationSubsystem::MigrationJournal,
+                RecoveryImpact::Notice,
+                Some(".kerminal-migration"),
+                None,
+            )
+        },
+        DataMigrationBlocker::PluginLayoutUnsupportedMaterial => single(
             "plugin_layout_unsupported_material",
             DataMigrationSubsystem::Plugins,
             RecoveryImpact::FeatureUnavailable,
             None,
-            true,
             None,
         ),
-        DataMigrationBlocker::PluginLayoutStateInvalid { schema } => (
+        DataMigrationBlocker::PluginLayoutStateInvalid { schema } => single(
             "plugin_layout_state_invalid",
             DataMigrationSubsystem::Plugins,
             RecoveryImpact::FeatureUnavailable,
             None,
-            true,
             schema.map(|value| format!("plugin schema {value}")),
         ),
-        DataMigrationBlocker::PluginLayoutResidualMaterial => (
+        DataMigrationBlocker::PluginLayoutResidualMaterial => single(
             "plugin_layout_residual_material",
             DataMigrationSubsystem::Plugins,
             RecoveryImpact::FeatureUnavailable,
             None,
-            true,
             None,
         ),
-    };
-    let suggested_actions = if impact == RecoveryImpact::RootProtected {
+    }
+}
+
+/// 将旧阻断枚举映射为稳定 camelCase 展示码与恢复影响级别。
+fn issue_for_blocker(blocker: &DataMigrationBlocker) -> DataMigrationIssue {
+    let spec = describe_blocker(blocker);
+    let suggested_actions = if spec.impact == RecoveryImpact::RootProtected {
         recovery_root_actions()
     } else {
         maintenance_actions()
     };
     DataMigrationIssue {
-        code: code.to_owned(),
-        subsystem,
-        impact,
-        relative_path,
-        auto_recoverable,
-        detail,
+        code: spec.code.to_owned(),
+        subsystem: spec.subsystem,
+        impact: spec.impact,
+        relative_path: spec.relative_path.and_then(safe_relative_path),
+        auto_recoverable: spec.auto_recoverable,
+        detail: spec.detail,
         suggested_actions,
     }
 }
@@ -1753,140 +1684,25 @@ fn append_recoverable_blocker(
     plans: &mut Vec<QuarantineItemPlan>,
     extra_issues: &mut Vec<DataMigrationIssue>,
 ) {
-    if let Some(generated) = plans_for_blocker(root, blocker) {
-        if generated.is_empty() {
-            extra_issues.push(issue_for_blocker(blocker));
-        } else {
-            plans.extend(generated);
-        }
-    } else {
-        extra_issues.push(issue_for_blocker(blocker));
+    match plans_for_blocker(root, blocker) {
+        Some(generated) if !generated.is_empty() => plans.extend(generated),
+        _ => extra_issues.push(issue_for_blocker(blocker)),
     }
 }
 
-/// 将带路径的旧阻断转为隔离计划；未知/pathless 阻断返回 None 由调用方保留 issue。
+/// 将带路径的旧阻断转为隔离计划；未知/pathless/RootProtected 阻断返回 None。
 fn plans_for_blocker(
     root: &Path,
     blocker: &DataMigrationBlocker,
 ) -> Option<Vec<QuarantineItemPlan>> {
-    let (subsystem, paths, reason_code, impact, detail): (
-        DataMigrationSubsystem,
-        Vec<&str>,
-        &str,
-        RecoveryImpact,
-        Option<String>,
-    ) = match blocker {
-        DataMigrationBlocker::MarkerCorrupt => (
-            DataMigrationSubsystem::FormatMarker,
-            vec![marker::MARKER_FILE_NAME],
-            "marker_corrupt",
-            RecoveryImpact::Notice,
-            Some("格式标记文件损坏".to_owned()),
-        ),
-        DataMigrationBlocker::UnsupportedDataFormat { data_format } => (
-            DataMigrationSubsystem::FormatMarker,
-            vec![marker::MARKER_FILE_NAME],
-            "unsupported_data_format",
-            RecoveryImpact::Notice,
-            Some(format!("detected data format {data_format}")),
-        ),
-        DataMigrationBlocker::UnsupportedMigrationContract { migration_contract } => (
-            DataMigrationSubsystem::FormatMarker,
-            vec![marker::MARKER_FILE_NAME],
-            "unsupported_migration_contract",
-            RecoveryImpact::Notice,
-            Some(format!("detected migration contract {migration_contract}")),
-        ),
-        DataMigrationBlocker::PendingLegacyTransaction { relative_path } => (
-            DataMigrationSubsystem::LegacyTransaction,
-            vec![relative_path.as_str()],
-            "pending_legacy_transaction",
-            RecoveryImpact::Notice,
-            None,
-        ),
-        DataMigrationBlocker::CorruptLegacyTransaction { relative_path } => (
-            DataMigrationSubsystem::LegacyTransaction,
-            vec![relative_path.as_str()],
-            "corrupt_legacy_transaction",
-            RecoveryImpact::Notice,
-            None,
-        ),
-        DataMigrationBlocker::CorruptMigrationJournal => (
-            DataMigrationSubsystem::MigrationJournal,
-            vec![".kerminal-migration/active.json"],
-            "corrupt_migration_journal",
-            RecoveryImpact::Notice,
-            None,
-        ),
-        DataMigrationBlocker::OrphanedMigrationData => (
-            DataMigrationSubsystem::MigrationJournal,
-            vec![".kerminal-migration"],
-            "orphaned_migration_data",
-            RecoveryImpact::Notice,
-            None,
-        ),
-        DataMigrationBlocker::InputConflict { relative_path } => {
-            let subsystem = subsystem_for_path(relative_path);
-            (
-                subsystem,
-                vec![relative_path.as_str()],
-                "input_conflict",
-                impact_for_subsystem(subsystem),
-                None,
-            )
-        }
-        DataMigrationBlocker::ManagedDataInvalid { relative_path } => {
-            let subsystem = subsystem_for_path(relative_path);
-            (
-                subsystem,
-                vec![relative_path.as_str()],
-                "managed_data_invalid",
-                impact_for_subsystem(subsystem),
-                None,
-            )
-        }
-        DataMigrationBlocker::WindowStateNotMigratable => (
-            DataMigrationSubsystem::WindowState,
-            vec!["window-state.json"],
-            "window_state_not_migratable",
-            RecoveryImpact::FeatureUnavailable,
-            None,
-        ),
-        DataMigrationBlocker::UnsupportedWorkspaceSessionSchema { version } => (
-            DataMigrationSubsystem::Workspace,
-            vec!["workspace/session.json"],
-            "unsupported_workspace_session_schema",
-            RecoveryImpact::FeatureUnavailable,
-            Some(format!(
-                "detected workspace schema {}",
-                version
-                    .map(|value| value.to_string())
-                    .unwrap_or_else(|| "unknown".to_owned())
-            )),
-        ),
-        DataMigrationBlocker::UnsupportedCommandHistorySchema { schema_version } => (
-            DataMigrationSubsystem::CommandHistory,
-            vec![
-                "data/command.sqlite",
-                "data/command.sqlite-wal",
-                "data/command.sqlite-shm",
-            ],
-            "unsupported_command_history_schema",
-            RecoveryImpact::FeatureUnavailable,
-            Some(format!("detected schema version {schema_version}")),
-        ),
-        DataMigrationBlocker::CorruptCommandHistoryDatabase => (
-            DataMigrationSubsystem::CommandHistory,
-            vec![
-                "data/command.sqlite",
-                "data/command.sqlite-wal",
-                "data/command.sqlite-shm",
-            ],
-            "corrupt_command_history_database",
-            RecoveryImpact::FeatureUnavailable,
-            None,
-        ),
-        _ => return None,
+    let spec = describe_blocker(blocker);
+    if !spec.auto_recoverable {
+        return None;
+    }
+    let paths: Vec<&str> = if !spec.quarantine_paths.is_empty() {
+        spec.quarantine_paths.to_vec()
+    } else {
+        vec![spec.relative_path?]
     };
     let mut plans = Vec::new();
     for path in paths {
@@ -1897,11 +1713,11 @@ fn plans_for_blocker(
             continue;
         }
         plans.push(QuarantineItemPlan {
-            subsystem,
+            subsystem: spec.subsystem,
             relative_path: PathBuf::from(safe),
-            reason_code: reason_code.to_owned(),
-            impact,
-            detail: detail.clone(),
+            reason_code: spec.code.to_owned(),
+            impact: spec.impact,
+            detail: spec.detail.clone(),
             remove_after_backup: true,
         });
     }
@@ -1957,57 +1773,7 @@ fn impact_for_subsystem(subsystem: DataMigrationSubsystem) -> RecoveryImpact {
 
 /// 只接受受控相对路径（拒绝绝对路径、父目录段、盘符与空段），返回统一正斜杠形式。
 fn safe_relative_path(path: &str) -> Option<String> {
-    let normalized = path.replace('\\', "/");
-    if normalized.is_empty()
-        || normalized.starts_with('/')
-        || normalized.contains(':')
-        || normalized.contains('\0')
-    {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for part in normalized.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return None;
-        }
-        parts.push(part);
-    }
-    let candidate = Path::new(&normalized);
-    if !candidate
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return None;
-    }
-    let candidate_path = parts.iter().collect::<PathBuf>();
-    if candidate_path.is_absolute() {
-        return None;
-    }
-    Some(parts.join("/"))
-}
-
-/// 统一构造没有敏感绝对路径的 inspection DTO（旧调用兼容保留给内部辅助测试）。
-#[allow(dead_code)]
-fn inspection(
-    readiness: DataMigrationReadiness,
-    data_format: Option<u32>,
-    migration_contract: Option<u32>,
-    blockers: Vec<DataMigrationBlocker>,
-    notices: Vec<DataMigrationNotice>,
-    recovery_pending: bool,
-    plugin_layout: PluginLayoutReadiness,
-) -> DataMigrationInspection {
-    assemble_inspection(InspectionParts {
-        readiness,
-        data_format,
-        migration_contract,
-        blockers,
-        notices,
-        recovery_pending,
-        plugin_layout,
-        ..InspectionParts::default()
-    })
-    .inspection
+    fs_guard::safe_relative_path(path)
 }
 
 /// 将系统 I/O 原因保留为内部 source，同时保证公开迁移错误不回显绝对路径。

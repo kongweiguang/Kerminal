@@ -11,16 +11,14 @@ use std::{
 use kerminal_application::{
     AppError, AppResult,
     connections::host_types::HostConfigurationCatalog,
-    data_migration::{
-        DataMigrationInspection, DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport,
-    },
+    data_migration::{DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport},
 };
 use uuid::Uuid;
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 use super::{
-    FileEdit, inspection,
+    FileEdit, fs_guard, inspection,
     journal::{self, FileJournalEntry, JournalState, MigrationJournal},
     marker, operational_state, recovery, sqlite,
     workspace::outcome::{PlannerCompletion, PlannerOutcome},
@@ -357,34 +355,10 @@ fn with_retained_backups(
     Ok(report)
 }
 
-/// 新契约使用独立事务和独立 before 备份，不修改旧 journal 已发布的恢复计划。
-///
-/// @author kongweiguang
-#[allow(dead_code)]
-fn apply_new_transaction(
-    root: &Path,
-    legacy_window_state: &Option<PathBuf>,
-    inspection_result: DataMigrationInspection,
-    previous_committed: Option<&MigrationJournal>,
-    host_types: Option<&HostConfigurationCatalog>,
-) -> AppResult<DataMigrationReport> {
-    let plan = inspection::collect_plan_detailed(
-        root,
-        legacy_window_state.as_deref(),
-        host_types,
-        inspection_result.migration_contract,
-    )
-    .map_err(|blocker| {
-        tracing::warn!(?blocker, "迁移关键计划无法安全执行，已保留原文件");
-        AppError::conflict("用户数据不满足当前迁移规则")
-    })?;
-    apply_new_transaction_with_plan(root, inspection_result, plan, previous_committed)
-}
-
 /// 最终事务只接受 Complete 计划；BatchRequired/Deferred 必须先由外层完成或显式停止。
 fn apply_new_transaction_with_plan(
     root: &Path,
-    inspection_result: DataMigrationInspection,
+    inspection_result: kerminal_application::data_migration::DataMigrationInspection,
     plan: PlannerOutcome,
     previous_committed: Option<&MigrationJournal>,
 ) -> AppResult<DataMigrationReport> {
@@ -1223,22 +1197,7 @@ fn checked_target_path(root: &Path, relative: &str) -> AppResult<PathBuf> {
 
 /// 哈希普通文件并拒绝链接；缺失末端返回 None，用于判断新建文件的 CAS 状态。
 fn file_hash_or_missing(path: &Path) -> AppResult<Option<String>> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-            Err(AppError::conflict("迁移文件路径不是普通文件"))
-        }
-        Ok(_) => {
-            let bytes = fs::read(path).map_err(|source| {
-                AppError::infrastructure_with_source("读取迁移文件失败", source)
-            })?;
-            Ok(Some(journal::sha256(&bytes)))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(AppError::infrastructure_with_source(
-            "读取迁移文件状态失败",
-            source,
-        )),
-    }
+    fs_guard::file_hash_or_missing(path)
 }
 
 /// 验证目标父目录仍是根内普通目录后再读取同目录 pending，拒绝经链接读取外部文件。

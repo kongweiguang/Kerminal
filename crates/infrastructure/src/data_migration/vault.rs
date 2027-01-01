@@ -14,7 +14,7 @@ use kerminal_domain::connections::{
     credentials::{CredentialKind, CredentialReference},
 };
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use super::workspace::outcome::{PlannerCompletion, PlannerOutcome};
 use super::{FileEdit, profile_hosts};
@@ -55,18 +55,14 @@ struct AadUpdate {
     encoded: String,
 }
 
-/// 一次迁移中的 vault 规划：损坏库与配套 key 作为同一原子恢复对备份，
-/// 只移除损坏的 vault.toml，让启动以空库继续且保留全部原密文供人工恢复。
-///
-/// @author kongweiguang
-pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+/// 一次性 vault 校验/迁移的核心分支；两个入口仅在是否发出 AAD 写回编辑上有差异。
+fn inspect_or_plan_vault(root: &Path, emit_aad_edit: bool) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
     match inspect_vault_source(root)? {
         VaultSourceState::Missing => {
             if let Some(failure) = vault_key_pair_failure(root, false) {
                 return Ok(failure);
             }
-            return Ok(outcome);
         }
         VaultSourceState::Unsafe(detail) => {
             outcome.push_issue(
@@ -77,7 +73,6 @@ pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutc
                 Some(detail.to_owned()),
             );
             outcome.require_completion(PlannerCompletion::Deferred);
-            return Ok(outcome);
         }
         VaultSourceState::Regular(before) => match plan_vault_bytes(before) {
             Ok(edit) => {
@@ -85,7 +80,7 @@ pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutc
                 if let Some(failure) = vault_key_pair_failure(root, true) {
                     return Ok(failure);
                 }
-                if let Some(edit) = edit {
+                if emit_aad_edit && let Some(edit) = edit {
                     outcome.push_edit(edit);
                 }
             }
@@ -114,56 +109,19 @@ pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutc
     Ok(outcome)
 }
 
+/// 一次迁移中的 vault 规划：损坏库与配套 key 作为同一原子恢复对备份，
+/// 只移除损坏的 vault.toml，让启动以空库继续且保留全部原密文供人工恢复。
+///
+/// @author kongweiguang
+pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    inspect_or_plan_vault(root, true)
+}
+
 /// 当前 marker 路径只验证 vault 是否可识别；有效库不产生格式迁移编辑，损坏时仍安全隔离。
 ///
 /// @author kongweiguang
 pub(super) fn inspect_current_vault_outcome(root: &Path) -> AppResult<PlannerOutcome> {
-    let mut outcome = PlannerOutcome::new();
-    match inspect_vault_source(root)? {
-        VaultSourceState::Missing => {
-            if let Some(failure) = vault_key_pair_failure(root, false) {
-                return Ok(failure);
-            }
-        }
-        VaultSourceState::Unsafe(detail) => {
-            outcome.push_issue(
-                "unsafe_vault_path",
-                DataMigrationSubsystem::Vault,
-                RecoveryImpact::FeatureUnavailable,
-                Some(VAULT_RELATIVE_PATH.to_owned()),
-                Some(detail.to_owned()),
-            );
-            outcome.require_completion(PlannerCompletion::Deferred);
-        }
-        VaultSourceState::Regular(before) => {
-            if let Ok(before) = plan_vault_bytes(before) {
-                let _ = before;
-                if let Some(failure) = vault_key_pair_failure(root, true) {
-                    return Ok(failure);
-                }
-            } else {
-                outcome.push_quarantine(
-                    DataMigrationSubsystem::Vault,
-                    VAULT_RELATIVE_PATH,
-                    "corrupt_vault",
-                    RecoveryImpact::FeatureUnavailable,
-                    Some("凭据库无法解析或不符合当前格式，已保留原密文".to_owned()),
-                    true,
-                );
-                if has_regular_key_file(root) {
-                    outcome.push_quarantine(
-                        DataMigrationSubsystem::Vault,
-                        VAULT_KEY_RELATIVE_PATH,
-                        "vault_key_preserved",
-                        RecoveryImpact::FeatureUnavailable,
-                        Some("凭据库密钥已随损坏库一起归档".to_owned()),
-                        false,
-                    );
-                }
-            }
-        }
-    }
-    Ok(outcome)
+    inspect_or_plan_vault(root, false)
 }
 
 ///损坏 key 会使已有 vault 无法安全续写；将有效 vault 一并隔离，避免下一轮误判为可新建密钥。
@@ -424,7 +382,7 @@ fn apply_aad_updates(
                     return Err(invalid_vault());
                 }
                 if let Some(encoded) = update_by_id.get(id) {
-                    set_inline_string(table, "associated_data", encoded);
+                    set_table_string(table, "associated_data", encoded)?;
                 }
             }
         }
@@ -433,10 +391,10 @@ fn apply_aad_updates(
     Ok(())
 }
 
-/// 更新标准 TOML 表字段时保留原字符串的空白与行尾注释，缺失字段只插入一项。
+/// 统一更新标准表与 inline table 的 AAD 字段，同时保留原字符串的空白与行尾注释。
 ///
 /// @author kongweiguang
-fn set_table_string(table: &mut toml_edit::Table, key: &str, replacement: &str) -> AppResult<()> {
+fn set_table_string(table: &mut impl TableLike, key: &str, replacement: &str) -> AppResult<()> {
     if let Some(item) = table.get_mut(key) {
         let value = item.as_value_mut().ok_or_else(invalid_vault)?;
         let decor = value.decor().clone();
@@ -446,19 +404,6 @@ fn set_table_string(table: &mut toml_edit::Table, key: &str, replacement: &str) 
         table.insert(key, toml_edit::value(replacement));
     }
     Ok(())
-}
-
-/// 更新 inline table 中的 AAD，同时沿用现有值的行内装饰。
-///
-/// @author kongweiguang
-fn set_inline_string(table: &mut toml_edit::InlineTable, key: &str, replacement: &str) {
-    if let Some(value) = table.get_mut(key) {
-        let decor = value.decor().clone();
-        *value = Value::from(replacement);
-        value.decor_mut().clone_from(&decor);
-    } else {
-        table.insert(key, Value::from(replacement));
-    }
 }
 
 /// 迁移错误只输出静态分类，不把 credential ref、密文或本机路径写入日志。

@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use kerminal_application::{AppError, AppResult, data_migration::ProfileImportPreview};
@@ -14,7 +14,7 @@ use kerminal_domain::preferences::ConfigDocumentPath;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
 use zeroize::Zeroizing;
 
-use super::{FileEdit, profile_hosts};
+use super::{FileEdit, fs_guard, profile_hosts};
 use crate::configuration;
 
 const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
@@ -404,32 +404,19 @@ fn group_tables(document: &DocumentMut) -> AppResult<Vec<Table>> {
 
 /// 逐段拒绝符号链接并限制读取大小；不存在的父目录只表示目标尚未创建。
 fn read_optional(root: &Path, relative: &Path) -> AppResult<Option<Vec<u8>>> {
-    let mut current = root.to_path_buf();
-    let parts = relative.components().collect::<Vec<_>>();
-    for (index, part) in parts.iter().enumerate() {
-        let Component::Normal(name) = part else {
-            return Err(AppError::invalid("导入路径无效"));
-        };
-        current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(AppError::conflict("导入路径不能包含链接"));
-            }
-            Ok(metadata)
-                if index + 1 == parts.len()
-                    && (!metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES) =>
-            {
-                return Err(AppError::conflict("导入文件无效或过大"));
-            }
-            Ok(metadata) if index + 1 < parts.len() && !metadata.is_dir() => {
-                return Err(AppError::conflict("导入目录无效"));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(AppError::conflict("导入文件不可读取")),
-        }
+    let Some(path) = fs_guard::checked_relative_no_follow(root, relative, false, "导入路径无效")?
+    else {
+        return Ok(None);
+    };
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(AppError::conflict("导入文件不可读取")),
+    };
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
+        return Err(AppError::conflict("导入文件无效或过大"));
     }
-    fs::read(current)
+    fs::read(path)
         .map(Some)
         .map_err(|source| AppError::infrastructure_with_source("读取导入文件失败", source))
 }

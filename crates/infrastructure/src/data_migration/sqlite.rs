@@ -15,9 +15,8 @@ use kerminal_application::{
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, backup::Backup};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use super::{recovery, workspace::outcome::PlannerOutcome};
+use super::{fs_guard, recovery, workspace::outcome::PlannerOutcome};
 use crate::{
     command_history::{CommandHistoryMigrationResult, migrate_legacy_command_history},
     storage::{AtomicCommitError, CommitMode, commit_staged_file},
@@ -137,39 +136,14 @@ pub(super) fn inspect_legacy_command_history_outcome(root: &Path) -> AppResult<P
             return Ok(outcome);
         }
     };
-    if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
+    if let Some((reason_code, detail)) = classify_sqlite_header(&prefix, has_shm, has_wal) {
         push_complete_unit_plan(
             &mut outcome,
             has_wal,
             has_shm,
-            "corrupt_command_history_database",
+            reason_code,
             RecoveryImpact::FeatureUnavailable,
-            Some("命令历史数据库头部损坏".to_owned()),
-        );
-        return Ok(outcome);
-    }
-    let header_schema_version =
-        u32::from_be_bytes([prefix[60], prefix[61], prefix[62], prefix[63]]);
-    if has_shm && !has_wal {
-        push_complete_unit_plan(
-            &mut outcome,
-            has_wal,
-            has_shm,
-            "corrupt_command_history_database",
-            RecoveryImpact::FeatureUnavailable,
-            Some("命令历史 SHM 缺少对应 WAL".to_owned()),
-        );
-        return Ok(outcome);
-    }
-    // 头部能确认的未来 schema 仍在只读阶段隔离；B-tree 与 WAL 深检延后到 apply。
-    if header_schema_version > CURRENT_SQLITE_SCHEMA {
-        push_complete_unit_plan(
-            &mut outcome,
-            has_wal,
-            has_shm,
-            "unsupported_command_history_schema",
-            RecoveryImpact::FeatureUnavailable,
-            Some(format!("detected schema version {header_schema_version}")),
+            Some(detail),
         );
         return Ok(outcome);
     }
@@ -281,27 +255,14 @@ pub(super) fn heal_current_command_history_locked(
             return Ok(None);
         }
     };
-    if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
+    if let Some((reason_code, detail)) = classify_sqlite_header(&prefix, has_shm, has_wal) {
         return quarantine_current_command_history_unit(
             root,
             has_database,
             has_wal,
             has_shm,
-            "corrupt_command_history_database",
-            "命令历史数据库头部损坏".to_owned(),
-        )
-        .map(Some);
-    }
-    let header_schema_version =
-        u32::from_be_bytes([prefix[60], prefix[61], prefix[62], prefix[63]]);
-    if header_schema_version > CURRENT_SQLITE_SCHEMA {
-        return quarantine_current_command_history_unit(
-            root,
-            has_database,
-            has_wal,
-            has_shm,
-            "unsupported_command_history_schema",
-            format!("detected schema version {header_schema_version}"),
+            reason_code,
+            detail,
         )
         .map(Some);
     }
@@ -346,6 +307,35 @@ pub(super) fn heal_current_command_history_locked(
             .map(Some)
         }
     }
+}
+
+/// 统一校验 SQLite 固定 100 字节头部与 WAL/SHM 组合，避免预检与当前根自愈规则漂移。
+fn classify_sqlite_header(
+    prefix: &[u8],
+    has_shm: bool,
+    has_wal: bool,
+) -> Option<(&'static str, String)> {
+    if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
+        return Some((
+            "corrupt_command_history_database",
+            "命令历史数据库头部损坏".to_owned(),
+        ));
+    }
+    let header_schema_version =
+        u32::from_be_bytes([prefix[60], prefix[61], prefix[62], prefix[63]]);
+    if has_shm && !has_wal {
+        return Some((
+            "corrupt_command_history_database",
+            "命令历史 SHM 缺少对应 WAL".to_owned(),
+        ));
+    }
+    if header_schema_version > CURRENT_SQLITE_SCHEMA {
+        return Some((
+            "unsupported_command_history_schema",
+            format!("detected schema version {header_schema_version}"),
+        ));
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1439,29 +1429,14 @@ fn hash_required_regular_file(path: &Path) -> AppResult<String> {
 ///
 /// @author kongweiguang
 fn hash_file(path: &Path) -> AppResult<String> {
-    let mut file = File::open(path).map_err(io_error("读取 SQLite 迁移文件失败"))?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(io_error("读取 SQLite 迁移文件失败"))?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
-    }
-    Ok(crate::encode_lower_hex(&digest.finalize()))
+    fs_guard::hash_file_streaming(path, 64 * 1024, "读取 SQLite 迁移文件失败").map(|(hash, _)| hash)
 }
 
 /// 拒绝大写、非十六进制或非 64 字符的日志 hash，保持序列化值规范唯一。
 ///
 /// @author kongweiguang
 fn is_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    fs_guard::is_sha256_hex_lower(value)
 }
 
 /// 构造统一的脱敏基础设施错误，同时保留内部 I/O 原因。

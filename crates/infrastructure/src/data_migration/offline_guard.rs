@@ -11,6 +11,10 @@ use kerminal_application::{AppError, AppResult};
 const WINDOWS_MUTEX_NAME: &str = "io.github.kongweiguang.kerminal-sim";
 #[cfg(target_os = "linux")]
 const LINUX_DBUS_NAME: &str = "io.github.kongweiguang.kerminal.SingleInstance";
+#[cfg(target_os = "linux")]
+const LINUX_DBUS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(target_os = "linux")]
+const LINUX_DBUS_THREAD_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 #[cfg(target_os = "macos")]
 const MACOS_SOCKET_PATH: &str = "/tmp/io_github_kongweiguang_kerminal_si.sock";
 
@@ -23,7 +27,7 @@ const LEGACY_INSTANCE_STATUS_UNKNOWN: &str = "无法确认旧版 Kerminal 是否
 enum ProbeStatus {
     Stopped,
     Running,
-    /// 总线、权限或平台探测失败时的不可判定状态，必须 fail closed。
+    /// 总线、权限、超时或平台探测失败时的不可判定状态，必须 fail closed。
     Unknown,
 }
 
@@ -56,8 +60,8 @@ pub(super) fn ensure_legacy_instance_stopped() -> AppResult<()> {
 
 /// 将探测结果收敛为可供迁移用例处理的稳定错误类别。
 ///
-/// 冲突要求退出或人工检查，未知状态则直接拒绝迁移；不能把权限错误、总线不可用或平台
-/// 未支持解释成“旧版已退出”，否则会把探测失败变成可能覆盖用户数据的伪成功。
+/// 冲突要求退出或人工检查，未知状态则直接拒绝迁移；不能把权限错误、总线不可用、超时
+/// 或平台未支持解释成“旧版已退出”，否则会把探测失败变成可能覆盖用户数据的伪成功。
 ///
 /// @author kongweiguang
 fn enforce_probe_status(status: ProbeStatus, conflict_context: &'static str) -> AppResult<()> {
@@ -95,35 +99,48 @@ fn probe_windows_instance() -> AppResult<ProbeStatus> {
 
 /// 通过指定的命名 mutex 执行只读探测，独立参数也让测试只创建随机合成对象。
 ///
+/// 失败时使用安全的 `io::Error::last_os_error()` 取代 `unsafe { GetLastError() }`，
+/// 并在编码前拒绝内嵌 NUL，避免 Win32 API 静默截断对象名导致误判。
+///
 /// @author kongweiguang
 #[cfg(windows)]
 fn probe_windows_mutex(mutex_name: &str) -> AppResult<ProbeStatus> {
     use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, GetLastError},
+        Foundation::CloseHandle,
         System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
     };
 
+    if mutex_name.is_empty() || mutex_name.contains('\0') {
+        return Err(AppError::invalid("旧版单实例标记名称无效"));
+    }
     let name = OsStr::new(mutex_name)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    // SAFETY: 名称是固定的 NUL 结尾 UTF-16 常量；仅请求同步权限，不会获取或修改 mutex。
+    // SAFETY:
+    // - `name` 是本函数持有的非空、无内嵌 NUL 且以 NUL 结尾的 UTF-16 缓冲，调用期间保持有效且不可变。
+    // - 仅请求 `SYNCHRONIZATION_SYNCHRONIZE` 只读查询权限，且 `bInheritHandle = 0`，不会等待、获取、继承或修改 mutex 状态。
     let handle = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
     if handle.is_null() {
-        // SAFETY: 立即读取刚才失败的 OpenMutexW 对应错误码。
-        let error_code = unsafe { GetLastError() };
+        let last_error = io::Error::last_os_error();
+        let error_code = last_error
+            .raw_os_error()
+            .and_then(|code| u32::try_from(code).ok())
+            .unwrap_or(u32::MAX);
         return match classify_windows_open_error(error_code) {
             ProbeStatus::Stopped => Ok(ProbeStatus::Stopped),
             ProbeStatus::Running => Ok(ProbeStatus::Running),
             ProbeStatus::Unknown => Err(AppError::infrastructure_with_source(
                 LEGACY_INSTANCE_STATUS_UNKNOWN,
-                io::Error::from_raw_os_error(error_code as i32),
+                last_error,
             )),
         };
     }
 
-    // SAFETY: 句柄由本函数 OpenMutexW 成功返回且仅在此处关闭；检测到对象本身即要求迁移停止。
+    // SAFETY:
+    // - `handle` 由上方 `OpenMutexW` 在本函数内成功返回且非空。
+    // - 句柄未传递给任何其它代码，仅在此处关闭一次，无双重释放或悬垂句柄风险。
     if unsafe { CloseHandle(handle) } == 0 {
         return Err(AppError::infrastructure_with_source(
             LEGACY_INSTANCE_STATUS_UNKNOWN,
@@ -182,10 +199,11 @@ fn classify_macos_socket_error(error_kind: std::io::ErrorKind) -> ProbeStatus {
 
 /// 通过当前登录 session bus 的 NameHasOwner 查询旧版 well-known name。
 ///
-/// 查询失败不能解释为旧版退出；D-Bus 身份与旧插件使用的 application identifier 完全一致。
-/// 该检查只覆盖当前 session bus，并不封锁其它 session 中启动的旧版。
+/// 查询失败或超时都不能解释为旧版退出，必须 fail closed 为 `ProbeStatus::Unknown`；
+/// D-Bus 身份与旧插件使用的 application identifier 完全一致。该检查只覆盖当前 session bus。
 /// `zbus 6` 移除了 `blocking` 模块，这里通过短生命周期的独立 Tokio `current_thread` 运行时
-/// 执行一次性查询，并在已处于 Tokio 上下文时切到专用短线程，避免嵌套 `block_on` panic。
+/// 执行带严格截止时间的一次性查询；若调用方已在 Tokio 上下文中，则切到专用线程并通过有界
+/// channel 等待结果，彻底避免嵌套 `block_on` panic 与卡死总线拖死启动流程。
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -198,34 +216,53 @@ fn probe_linux_instance() -> AppResult<ProbeStatus> {
                 AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
             })?;
         runtime.block_on(async {
-            use zbus::{Connection, fdo::DBusProxy, names::BusName};
+            let probe = tokio::time::timeout(LINUX_DBUS_PROBE_TIMEOUT, async {
+                use zbus::{Connection, fdo::DBusProxy, names::BusName};
 
-            // 无 session bus（headless / SSH / 环境缺少地址）不能证明旧版已退出；
-            // 旧版 Tauri 根迁移必须 fail closed，隔离工作区仍可由调用方显式选择。
-            let connection = match Connection::session().await {
-                Ok(connection) => connection,
-                Err(_) => return Ok(ProbeStatus::Unknown),
-            };
-            let proxy = match DBusProxy::new(&connection).await {
-                Ok(proxy) => proxy,
-                Err(_) => return Ok(ProbeStatus::Unknown),
-            };
-            let name = BusName::try_from(LINUX_DBUS_NAME).map_err(|error| {
-                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-            })?;
-            let has_owner = match proxy.name_has_owner(name).await {
-                Ok(has_owner) => has_owner,
-                Err(_) => return Ok(ProbeStatus::Unknown),
-            };
+                // 无 session bus（headless / SSH / 环境缺少地址）不能证明旧版已退出；
+                // 旧版 Tauri 根迁移必须 fail closed，隔离工作区仍可由调用方显式选择。
+                let connection = match Connection::session().await {
+                    Ok(connection) => connection,
+                    Err(_) => return Ok(ProbeStatus::Unknown),
+                };
+                let proxy = match DBusProxy::new(&connection).await {
+                    Ok(proxy) => proxy,
+                    Err(_) => return Ok(ProbeStatus::Unknown),
+                };
+                let name = BusName::try_from(LINUX_DBUS_NAME).map_err(|error| {
+                    AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+                })?;
+                let has_owner = match proxy.name_has_owner(name).await {
+                    Ok(has_owner) => has_owner,
+                    Err(_) => return Ok(ProbeStatus::Unknown),
+                };
 
-            Ok(classify_linux_name_owner(has_owner))
+                Ok(classify_linux_name_owner(has_owner))
+            })
+            .await;
+
+            match probe {
+                Ok(result) => result,
+                // D-Bus 会话总线卡死时严格超时并 fail closed，避免阻塞应用启动。
+                Err(_elapsed) => Ok(ProbeStatus::Unknown),
+            }
         })
     };
 
     if tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::spawn(run_probe)
-            .join()
-            .map_err(|_| AppError::infrastructure(LEGACY_INSTANCE_STATUS_UNKNOWN))?
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("kerminal-legacy-dbus-probe".to_owned())
+            .spawn(move || {
+                let _ = sender.send(run_probe());
+            })
+            .map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
+        match receiver.recv_timeout(LINUX_DBUS_THREAD_WAIT_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => Ok(ProbeStatus::Unknown),
+        }
     } else {
         run_probe()
     }

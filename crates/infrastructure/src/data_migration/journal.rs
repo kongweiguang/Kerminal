@@ -6,7 +6,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{self, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use kerminal_application::{
@@ -17,12 +17,11 @@ use kerminal_application::{
     },
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-use super::{FileEdit, marker, recovery::QuarantineItemPlan, sqlite};
+use super::{FileEdit, fs_guard, marker, recovery::QuarantineItemPlan, sqlite};
 
 pub(super) const MIGRATION_DIRECTORY: &str = ".kerminal-migration";
 const ACTIVE_JOURNAL: &str = "active.json";
@@ -263,34 +262,48 @@ fn protect_active_transaction(scan: &mut JournalScan, detail: &'static str) {
     });
 }
 
+type MarkerContractEntry = (fn() -> Vec<u8>, u32);
+
 /// 从 journal 最后的 marker after 摘要还原目标契约，供旧事务前滚后继续升级。
 /// 同值哨兵没有 canonical 摘要可依赖，必须用当前根的实际 marker 字节确认，不能默认成 Current。
 fn target_migration_contract(root: &Path, journal: &MigrationJournal) -> Option<u32> {
     let entry = journal.files.last()?;
-    if entry.after_sha256 == sha256(&marker::current_marker_bytes()) {
-        return Some(marker::CURRENT_MIGRATION_CONTRACT);
-    }
-    if entry.after_sha256 == sha256(&marker::earliest_marker_bytes()) {
-        return Some(marker::EARLIEST_MIGRATION_CONTRACT);
-    }
-    if entry.after_sha256 == sha256(&marker::previous_marker_bytes()) {
-        return Some(marker::PREVIOUS_MIGRATION_CONTRACT);
-    }
-    if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
-        return Some(marker::FILE_TABS_MIGRATION_CONTRACT);
-    }
-    if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes()) {
-        return Some(marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT);
+    let known: &[MarkerContractEntry] = &[
+        (
+            marker::current_marker_bytes,
+            marker::CURRENT_MIGRATION_CONTRACT,
+        ),
+        (
+            marker::earliest_marker_bytes,
+            marker::EARLIEST_MIGRATION_CONTRACT,
+        ),
+        (
+            marker::previous_marker_bytes,
+            marker::PREVIOUS_MIGRATION_CONTRACT,
+        ),
+        (
+            marker::file_tabs_marker_bytes,
+            marker::FILE_TABS_MIGRATION_CONTRACT,
+        ),
+        (
+            marker::legacy_git_sync_marker_bytes,
+            marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT,
+        ),
+    ];
+    for (bytes_fn, contract) in known {
+        if entry.after_sha256 == sha256(&bytes_fn()) {
+            return Some(*contract);
+        }
     }
     if entry.before_sha256.as_deref() != Some(entry.after_sha256.as_str()) {
         return None;
     }
     let path = root.join(marker::MARKER_FILE_NAME);
-    let metadata = fs::symlink_metadata(path).ok()?;
+    let metadata = fs::symlink_metadata(&path).ok()?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return None;
     }
-    let bytes = fs::read(root.join(marker::MARKER_FILE_NAME)).ok()?;
+    let bytes = fs::read(path).ok()?;
     if sha256(&bytes) != entry.after_sha256 {
         return None;
     }
@@ -648,8 +661,7 @@ pub(super) fn file_entry(edit: &FileEdit) -> FileJournalEntry {
 
 /// 对完整文件字节生成稳定的小写 SHA-256，用于提交和恢复时比较实际状态。
 pub(super) fn sha256(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    fs_guard::sha256_hex(bytes)
 }
 
 /// 以独占方式创建 journal、staging 或备份文件，并同步其内容后才返回。
@@ -657,7 +669,16 @@ pub(super) fn sha256(bytes: &[u8]) -> String {
 /// 受信根必须由调用方传入：链接检查只覆盖根以下分量，根之上的系统路径
 /// （如 macOS 的 `/var` 指向 `/private/var`）不归应用控制，逐级检查会误伤所有迁移写入。
 pub(super) fn write_new_file(root: &Path, path: &Path, bytes: &[u8]) -> AppResult<()> {
-    ensure_parent_directories(root, path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::invalid("迁移文件没有父目录"))?;
+    fs_guard::ensure_dir_chain(
+        root,
+        parent,
+        false,
+        "迁移文件越过数据根",
+        "创建迁移目录失败",
+    )?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     crate::vault::profile_migration::private_creation_mode(&mut options);
@@ -674,65 +695,18 @@ pub(super) fn write_new_file(root: &Path, path: &Path, bytes: &[u8]) -> AppResul
 
 /// 逐层拒绝链接和非目录项，避免 staging/backup 路径穿过用户控制的重解析点。
 pub(super) fn ensure_directory(root: &Path, directory: &Path) -> AppResult<()> {
-    let relative = directory
-        .strip_prefix(root)
-        .map_err(|_| AppError::conflict("迁移目录越过数据根"))?;
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("迁移目录路径无效"));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
-            Ok(_) => return Err(AppError::conflict("迁移目录包含链接或非目录项")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|source| io_error("创建迁移目录失败", source))?;
-            }
-            Err(source) => return Err(io_error("检查迁移目录失败", source)),
-        }
-    }
-    Ok(())
-}
-
-/// 从受信根开始创建父目录链，只拒绝根以下的链接，避免 staging 被重定向到数据根之外。
-///
-/// 根之上的系统路径可能天然包含链接（macOS 的 `/var` 即指向 `/private/var`），
-/// 这些分量在应用权限之外且不会把写入引出数据根，因此不再逐级检查；
-/// 根以下的分量仍必须是真实目录，否则链接目标可能落在数据根之外，必须拒绝。
-fn ensure_parent_directories(root: &Path, file: &Path) -> AppResult<()> {
-    let parent = file
-        .parent()
-        .ok_or_else(|| AppError::invalid("迁移文件没有父目录"))?;
-    let relative = parent
-        .strip_prefix(root)
-        .map_err(|_| AppError::conflict("迁移文件越过数据根"))?;
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("迁移文件父目录路径无效"));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
-            Ok(_) => return Err(AppError::conflict("迁移文件父目录包含链接或非目录项")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|source| io_error("创建迁移目录失败", source))?;
-            }
-            Err(source) => return Err(io_error("检查迁移目录失败", source)),
-        }
-    }
-    Ok(())
+    fs_guard::ensure_dir_chain(
+        root,
+        directory,
+        false,
+        "迁移目录越过数据根",
+        "创建迁移目录失败",
+    )
 }
 
 /// 仅删除本次 CreateNew 产生且原子提交明确未发生的 journal staging 文件。
 fn remove_owned_stage(stage: &Path) {
-    match fs::symlink_metadata(stage) {
-        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
-            let _ = fs::remove_file(stage);
-        }
-        _ => {}
-    }
+    fs_guard::remove_owned_stage(stage);
 }
 
 /// 比较完整的规范 journal 值，便于处理原子提交后目录同步失败的未知结果。
@@ -742,10 +716,7 @@ fn same_journal(left: &MigrationJournal, right: &MigrationJournal) -> bool {
 
 /// 摘要必须是 64 位小写十六进制；拒绝短摘要和路径注入载荷。
 fn valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    fs_guard::is_sha256_hex_lower(hash)
 }
 
 /// 返回已确认提交的 Agent 会话 IDs，供预算分批续扫时跳过已经完成的会话。

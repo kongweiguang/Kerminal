@@ -4,6 +4,7 @@
 
 mod agents;
 mod configuration;
+mod fs_guard;
 mod inspection;
 mod journal;
 mod marker;
@@ -279,21 +280,14 @@ impl FileDataMigrationRepository {
         }
         let mut previous_plan_keys: Option<Vec<String>> = None;
         for _ in 0..MAX_QUARANTINE_ROUNDS {
-            let detailed = inspection::inspect_root_detailed(
-                &self.root,
-                self.legacy_window_state.as_deref(),
-                self.host_types.as_deref(),
-            )?;
-            if detailed.inspection.requires_recovery() {
-                return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-            }
+            let detailed = self.inspect_detailed_unblocked()?;
             if detailed.quarantine.is_empty() {
                 break;
             }
             let mut plan_keys = detailed
                 .quarantine
                 .iter()
-                .map(|plan| plan.relative_path.to_string_lossy().replace('\\', "/"))
+                .map(|plan| fs_guard::portable_relative(&plan.relative_path))
                 .collect::<Vec<_>>();
             plan_keys.sort();
             plan_keys.dedup();
@@ -369,6 +363,19 @@ impl FileDataMigrationRepository {
             None => self.storage.lock(),
         }
         .map_err(|_| AppError::infrastructure("用户数据迁移存储锁不可用"))
+    }
+
+    /// 执行一次完整预检并在存在可见恢复阻断项时统一返回冲突，避免多轮循环重复判断。
+    fn inspect_detailed_unblocked(&self) -> AppResult<inspection::RootInspection> {
+        let detailed = inspection::inspect_root_detailed(
+            &self.root,
+            self.legacy_window_state.as_deref(),
+            self.host_types.as_deref(),
+        )?;
+        if detailed.inspection.requires_recovery() {
+            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+        }
+        Ok(detailed)
     }
 
     /// 在任何迁移扫描或写入前验证内置 codec 身份，与配置仓储使用相同门禁。
