@@ -96,6 +96,8 @@ struct SplitProbeFailureCache {
 static SPLIT_PROBE_FAILURE_CACHE: OnceLock<Mutex<SplitProbeFailureCache>> = OnceLock::new();
 
 /// 用无输入行为的 Canvas 测量真实首帧网格；弱 Root 与恢复代次阻止迟到 prepaint 复活旧 pane。
+/// 不以 `is_window_active()` 硬丢弃，避免窗口短暂失焦或自动化场景下永久卡在待恢复；
+/// 最小化/零尺寸仍由 `terminal_size_for_canvas` 拒绝。
 ///
 /// @author kongweiguang
 pub(crate) fn workspace_restore_size_probe(
@@ -107,9 +109,6 @@ pub(crate) fn workspace_restore_size_probe(
 ) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
-            if !window.is_window_active() {
-                return;
-            }
             let Some(size) = terminal_size_for_canvas(
                 bounds,
                 &metrics,
@@ -139,6 +138,9 @@ pub(crate) fn workspace_restore_size_probe(
 }
 
 /// 只为 view-only CreatePane candidate 发出同帧几何回执；延迟到本帧 effect 尾读取祖先几何。
+/// 不以 `is_window_active()` 硬丢弃测量：窗口短暂失焦或自动化点击期间仍可能具备合法几何，
+/// 若提前 return 会静默遗漏回执且不触发重试，导致分屏永久停留在“正在校验分屏布局”。
+/// 零尺寸、最小化或裁切异常统一由 `terminal_size_for_canvas` 与 `split_candidate_geometry_failure` 拦截。
 ///
 /// @author kongweiguang
 pub(crate) fn workspace_split_candidate_size_probe(
@@ -148,8 +150,15 @@ pub(crate) fn workspace_split_candidate_size_probe(
 ) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
-            if !window.is_window_active() {
-                return;
+            let window_active = window.is_window_active();
+            if !window_active {
+                tracing::debug!(
+                    target: "kerminal::split_measurement",
+                    operation_id = %probe.preview.operation_id,
+                    layout_generation = probe.layout_generation,
+                    window_active,
+                    "split candidate probe continuing measurement while window is inactive"
+                );
             }
             let canvas_bounds = split_probe_rect_from_bounds(bounds);
             let clip_bounds = split_probe_rect_from_bounds(window.content_mask().bounds);

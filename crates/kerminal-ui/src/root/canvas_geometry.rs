@@ -78,6 +78,16 @@ impl RootView {
             .next()
             .is_some();
         if !preview_is_current || !owner_is_unstarted || !pane_is_pending || pane_has_orphan {
+            tracing::warn!(
+                target: "kerminal::split_measurement",
+                operation_id = %probe.preview.operation_id,
+                layout_generation = probe.layout_generation,
+                preview_is_current,
+                owner_is_unstarted,
+                pane_is_pending,
+                pane_has_orphan,
+                "split candidate probe element suppressed before canvas mount"
+            );
             return div().size_0().into_any_element();
         }
         workspace_split_candidate_size_probe(cx.weak_entity(), probe, self.terminal_metrics.clone())
@@ -104,6 +114,16 @@ impl RootView {
             || self.connection_prompt_modal_open
             || self.split_target_picker.read(cx).is_open()
         {
+            tracing::warn!(
+                target: "kerminal::split_measurement",
+                operation_id = %preview.operation_id,
+                layout_generation = measurement.layout_generation,
+                host_shutdown_requested = self.host_shutdown_requested,
+                center_is_terminal = self.center_panel == CenterPanel::Terminal,
+                connection_prompt_modal_open = self.connection_prompt_modal_open,
+                split_target_picker_open = self.split_target_picker.read(cx).is_open(),
+                "split candidate measurement ignored due to modal or panel guard"
+            );
             return;
         }
         let operation_matches = self
@@ -169,6 +189,12 @@ impl RootView {
             .next()
             .is_some();
         if !operation_matches {
+            tracing::warn!(
+                target: "kerminal::split_measurement",
+                operation_id = %preview.operation_id,
+                layout_generation = measurement.layout_generation,
+                "split candidate measurement ignored because pending CreatePane operation did not match"
+            );
             return;
         }
         if !candidate_layout_matches
@@ -218,6 +244,14 @@ impl RootView {
             || !owner
                 .try_admit_split_measurement(&preview.operation_id, measurement.layout_generation)
         {
+            tracing::warn!(
+                target: "kerminal::split_measurement",
+                operation_id = %preview.operation_id,
+                layout_generation = measurement.layout_generation,
+                cancel_requested = owner.cancel_requested(),
+                already_started = owner.split_measurement_started(),
+                "split candidate measurement ignored by operation owner gate"
+            );
             return;
         }
         // 准入和尺寸写入共用刚核对的运行阶段；此同步段不能插入异步操作，以免目标核对后发生换代。
