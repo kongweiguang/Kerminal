@@ -1,4 +1,4 @@
-//! 桌面进程日志初始化与非阻塞 writer 所有权。
+//! Desktop process log initialization and non-blocking writer ownership.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ const LOG_FILE_SUFFIX: &str = "log";
 const RETAINED_LOG_FILES: usize = 8;
 const LOG_QUEUE_CAPACITY: usize = 4096;
 const SAFE_EVENTS: &[&str] = &[
-    // 重启边界只保留固定阶段名，便于核对关闭与继任进程，不放行路径或命令参数。
+    // Restart boundaries keep only fixed phase names so shutdown and successor processes can be checked, without paths or command arguments.
     "HOST_RESTART_SUBMITTED",
     "HOST_RESTART_BEGIN",
     "HOST_RESTART_COMPLETE",
@@ -119,12 +119,12 @@ const SAFE_EVENTS: &[&str] = &[
     "TERMINAL_CPR_DIAGNOSTIC",
     // Opt-in IME callback/route/writer stages; no input text, key values or resource identities.
     "TERMINAL_IME_DIAGNOSTIC",
-    // 无窗口 stdio MCP 生命周期固定阶段码，不含路径、参数或凭据。
+    // Fixed phase codes for the windowless stdio MCP lifecycle, containing no paths, arguments, or credentials.
     "HEADLESS_MCP_START",
     "HEADLESS_MCP_SHUTDOWN_BEGIN",
     "HEADLESS_MCP_SHUTDOWN_COMPLETE",
     "HEADLESS_MCP_SHUTDOWN_FAILED",
-    // 迁移结果只记录计数、受控 subsystem 与 reason_code，绝不记录路径或文件正文。
+    // Migration results record only counts, controlled subsystem, and reason_code; never paths or file contents.
     "DATA_MIGRATION_SUMMARY",
     "DATA_MIGRATION_RECOVERY_SUMMARY",
     "DATA_MIGRATION_RECOVERY_ITEM",
@@ -219,20 +219,20 @@ const SAFE_NUMERIC_FIELDS: &[&str] = &[
     "ime_session_generation",
 ];
 
-/// 持有后台日志 worker，直到 desktop 完成宿主清理后显式 flush。
+/// Hold the background log worker until desktop finishes host cleanup and explicitly flushes.
 #[must_use = "日志 worker guard 必须保留到宿主退出并显式 flush"]
 pub struct DesktopLogGuard {
     worker: WorkerGuard,
 }
 
 impl DesktopLogGuard {
-    /// 在应用 runtime 和会话资源停止后消费 guard，让 appender 排空有界日志队列。
+    /// Consume the guard after app runtime and session resources stop so the appender drains the bounded log queue.
     pub fn flush(self) {
         drop(self.worker);
     }
 }
 
-/// 初始化进程唯一的文件日志 subscriber；失败由桌面入口降级到 stderr，不阻断工作台。
+/// Initialize the process-unique file log subscriber; on failure the desktop entry degrades to stderr without blocking the workbench.
 pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error + Send + Sync>> {
     let log_directory = config_root.join(LOG_DIRECTORY);
     fs::create_dir_all(&log_directory)?;
@@ -267,7 +267,7 @@ pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error +
     Ok(DesktopLogGuard { worker })
 }
 
-/// 为无窗口 stdio MCP 或桌面文件日志失败回退初始化脱敏 stderr 日志，绝不写入 stdout。
+/// Initialize sanitized stderr logging for windowless stdio MCP or desktop file-log failure fallback; never write to stdout.
 ///
 /// @author kongweiguang
 pub fn initialize_stderr() -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -304,11 +304,11 @@ const SAFE_SHUTDOWN_RESOURCES: &[&str] = &[
     "temporary_targets",
 ];
 
-/// 将有限事件码、稳定错误码和数值诊断写入日志，其它值统一脱敏。
+/// Write limited event codes, stable error codes, and numeric diagnostics to logs; sanitize all other values.
 struct RedactedFields;
 
 impl<'writer> FormatFields<'writer> for RedactedFields {
-    /// 统一审查 span/event 字段，防止新增日志点把凭据、路径或终端输出写入文件。
+    /// Uniformly inspect span/event fields so new log sites cannot write credentials, paths, or terminal output to files.
     fn format_fields<R: RecordFields>(&self, writer: Writer<'writer>, fields: R) -> fmt::Result {
         let mut visitor = RedactedFieldVisitor {
             writer,
@@ -327,12 +327,12 @@ struct RedactedFieldVisitor<'writer> {
 }
 
 impl Visit for RedactedFieldVisitor<'_> {
-    /// 对动态字符串、错误和协议内容全部脱敏，避免信任任意调用点的格式化文本。
+    /// Sanitize all dynamic strings, errors, and protocol content rather than trusting formatted text from arbitrary call sites.
     fn record_debug(&mut self, field: &Field, _value: &dyn fmt::Debug) {
         self.record_field(field, "<redacted>");
     }
 
-    /// 仅保留固定事件、错误码与受限 Rust 源码 basename；任务来源由编译器 Location 提取，不放行路径。
+    /// Keep only fixed events, error codes, and restricted Rust source basenames; task origin is extracted from compiler Location, never paths.
     fn record_str(&mut self, field: &Field, value: &str) {
         let safe_value = match field.name() {
             "event" if SAFE_EVENTS.contains(&value) => value,
@@ -344,28 +344,28 @@ impl Visit for RedactedFieldVisitor<'_> {
         self.record_field(field, safe_value);
     }
 
-    /// 仅记录约定的整数诊断字段，避免错误地把数值型秘密或标识符写入日志。
+    /// Record only agreed integer diagnostic fields to avoid mistakenly logging numeric secrets or identifiers.
     fn record_i64(&mut self, field: &Field, value: i64) {
         self.record_numeric(field, value);
     }
 
-    /// 仅记录约定的无符号计数和字节数，确保所有可见数值字段都有固定语义。
+    /// Record only agreed unsigned counts and byte sizes so every visible numeric field has fixed semantics.
     fn record_u64(&mut self, field: &Field, value: u64) {
         self.record_numeric(field, value);
     }
 
-    /// 128 位整数同样受字段名白名单约束，避免由默认 Debug 路径暴露值。
+    /// 128-bit integers are also constrained by the field-name whitelist so the default Debug path cannot expose values.
     fn record_i128(&mut self, field: &Field, value: i128) {
         self.record_numeric(field, value);
     }
 
-    /// 128 位无符号整数同样受字段名白名单约束，避免由默认 Debug 路径暴露值。
+    /// 128-bit unsigned integers are also constrained by the field-name whitelist so the default Debug path cannot expose values.
     fn record_u128(&mut self, field: &Field, value: u128) {
         self.record_numeric(field, value);
     }
 }
 
-/// 源码诊断只允许短 ASCII Rust 文件名，拒绝路径、空白与控制符，防止此例外扩大日志内容边界。
+/// Source diagnostics allow only short ASCII Rust file names, rejecting paths, whitespace, and control characters to limit this logging exception.
 ///
 /// @author kongweiguang
 fn is_rust_source_basename(value: &str) -> bool {
@@ -378,7 +378,7 @@ fn is_rust_source_basename(value: &str) -> bool {
 }
 
 impl RedactedFieldVisitor<'_> {
-    /// 统一处理字段分隔符与格式化错误，避免各安全分支产生不一致的日志结构。
+    /// Handle field separators and formatting errors uniformly so safe branches do not produce inconsistent log structure.
     fn record_field(&mut self, field: &Field, value: &str) {
         if self.error.is_some() {
             return;
@@ -388,7 +388,7 @@ impl RedactedFieldVisitor<'_> {
         self.error = write!(self.writer, "{separator}{}={value}", field.name()).err();
     }
 
-    /// 数值仅在字段名表达明确的计数或 OS 错误号时保留，其他情况按秘密处理。
+    /// Keep numbers only when the field name denotes a clear count or OS error number; otherwise treat them as secrets.
     fn record_numeric(&mut self, field: &Field, value: impl fmt::Display) {
         if SAFE_NUMERIC_FIELDS.contains(&field.name()) {
             if self.error.is_some() {

@@ -1,11 +1,11 @@
-//! 分数 DPI 菜单边界的实际回执回归。
+//! Regressions for actual receipts at fractional DPI menu bounds.
 //!
 //! @author kongweiguang
 
 use super::*;
 use gpui::{point, px, size};
 
-/// 真实 150% DPI 回执包含三分之一逻辑像素，不能因 intersect 舍入失败而永远等待。
+/// Real 150% DPI receipts include one-third logical pixel and must not wait forever because intersect rounding fails.
 #[test]
 fn fractional_popup_inside_viewport_is_accepted_without_allowing_visible_overflow() {
     let viewport = Bounds {

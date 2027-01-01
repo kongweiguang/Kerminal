@@ -1,4 +1,4 @@
-//! 验收构建的有界退出采样；只读取编译期任务位置与持续时间，不读取业务状态或终端正文。
+//! Bounded exit sampling for acceptance builds; reads only compile-time task locations and durations, not business state or terminal text.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 static MAIN_THREAD_TIMINGS: OnceLock<Arc<GuardedTaskTimings>> = OnceLock::new();
 static SAMPLING_STARTED: AtomicBool = AtomicBool::new(false);
 
-/// 从真实 GPUI 入口捕获其线程局部 profiler，避免后台枚举误认线程或持有全局 registry 锁。
+/// Capture the thread-local profiler from the real GPUI entry so background enumeration does not misidentify threads or hold the global registry lock.
 ///
 /// @author kongweiguang
 pub(crate) fn register_main_thread() {
@@ -24,8 +24,8 @@ pub(crate) fn register_main_thread() {
     let _ = MAIN_THREAD_TIMINGS.set(timings);
 }
 
-/// 仅在首次成功 Quit 回执后分离一个有限后台任务；正常退出不 join，runtime 停止即可丢弃它。
-/// 两次各相隔一秒，既能看到不让出的一轮 poll，也不会创建长期监控或自唤醒日志循环。
+/// Detach a limited background task only after the first successful Quit receipt; normal exit does not join it, and stopping the runtime discards it.
+/// Two samples one second apart can see a poll round that never yields, without creating a long-running monitor or self-waking log loop.
 ///
 /// @author kongweiguang
 pub(crate) fn sample_after_successful_quit() {
@@ -41,8 +41,8 @@ pub(crate) fn sample_after_successful_quit() {
     }));
 }
 
-/// 只尝试一次非阻塞锁并立即复制 running 元数据；空闲与锁忙均单独编码，不冒充正在卡住的任务。
-/// phase 为 0=没有活动 poll、1=活动 poll、2=profiler 锁忙；只输出编译期 basename，不输出完整路径。
+/// Try a non-blocking lock once and immediately copy running metadata; idle and lock-busy are encoded separately and never passed off as a stuck task.
+/// phase is 0=no active poll, 1=active poll, 2=profiler lock busy; output only the compile-time basename, never the full path.
 ///
 /// @author kongweiguang
 fn sample_main_thread(sequence: u64, previous: Option<ActiveTiming>) -> Option<ActiveTiming> {
@@ -69,7 +69,7 @@ fn sample_main_thread(sequence: u64, previous: Option<ActiveTiming>) -> Option<A
     Some(running)
 }
 
-/// 精确比较 poll 起点和静态位置，避免把同一 spawn 行的后续短 poll 误判为一直不返回。
+/// Compare poll start and static location exactly to avoid misjudging later short polls on the same spawn line as never returning.
 ///
 /// @author kongweiguang
 fn is_same_poll(previous: Option<ActiveTiming>, current: &ActiveTiming) -> bool {
@@ -78,7 +78,7 @@ fn is_same_poll(previous: Option<ActiveTiming>, current: &ActiveTiming) -> bool 
     })
 }
 
-/// 编译器 Location 的路径可能来自任意构建平台；同时剥离两种分隔符，绝不向日志暴露构建根路径。
+/// Compiler Location paths may come from any build platform; strip both separators and never expose the build root path in logs.
 ///
 /// @author kongweiguang
 fn source_basename(source: &'static str) -> &'static str {

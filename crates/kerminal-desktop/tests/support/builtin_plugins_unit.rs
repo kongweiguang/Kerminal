@@ -1,4 +1,4 @@
-//! 桌面静态清单与实际 codec 的启动前一致性测试。
+//! Pre-startup consistency tests between desktop static manifests and actual codecs.
 //!
 //! @author kongweiguang
 
@@ -20,21 +20,21 @@ use crate::plugin_catalogs::{builtin_catalogs, validate_host_catalog};
 struct FixtureFactory(&'static str);
 
 impl ContentFactory for FixtureFactory {
-    /// 返回固定测试身份，避免此检查依赖真实窗口或网络资源。
+    /// Return fixed test identity so this check does not depend on real windows or network resources.
     ///
     /// @author kongweiguang
     fn content_id(&self) -> &str {
         self.0
     }
 
-    /// 校验测试不创建实例，作用域能力与身份校验无关。
+    /// Validation tests create no instances; scoped capability is unrelated to identity checks.
     ///
     /// @author kongweiguang
     fn supports(&self, _kind: ContentKind) -> bool {
         true
     }
 
-    /// 此夹具只验证装配门禁，意外调用时明确报错而不伪造实例。
+    /// This fixture only verifies assembly gates; unexpected calls error explicitly instead of faking an instance.
     ///
     /// @author kongweiguang
     fn create(
@@ -51,28 +51,28 @@ impl ContentFactory for FixtureFactory {
 struct FixtureToolFactory(&'static str);
 
 impl ToolFactory for FixtureToolFactory {
-    /// 装配测试只需要稳定身份，不创建窗口或资源。
+    /// Assembly tests only need stable identity and create no windows or resources.
     ///
     /// @author kongweiguang
     fn tool_id(&self) -> &str {
         self.0
     }
 
-    /// 显示元数据与身份校验正交，此值仅满足真实工厂契约。
+    /// Display metadata and identity checks are orthogonal; this value only satisfies the real factory contract.
     ///
     /// @author kongweiguang
     fn presentation(&self) -> ToolPresentation {
         ToolPresentation::new("Fixture", "Fixture", gpui_kit::assets::IconName::Puzzle)
     }
 
-    /// 用窗口作用域避免测试依赖活动标签。
+    /// Use window scope to avoid tests depending on active tabs.
     ///
     /// @author kongweiguang
     fn scope(&self) -> ToolScope {
         ToolScope::Window
     }
 
-    /// 若测试意外创建视图则明确失败，避免将空视图视为成功。
+    /// Fail explicitly if a test accidentally creates a view, avoiding treating an empty view as success.
     ///
     /// @author kongweiguang
     fn create(
@@ -85,7 +85,7 @@ impl ToolFactory for FixtureToolFactory {
     }
 }
 
-/// 已声明扩展只接受一次工厂，未知身份及内置工具不能被扩展覆盖。
+/// Declared extensions accept a factory only once; unknown identities and built-in tools cannot be overridden by extensions.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn tool_factories_must_match_unique_extension_declarations() {
     assert!(validate_tool_factories(&plugins, &[Arc::new(FixtureToolFactory("sftp"))]).is_err());
 }
 
-/// 生产内置描述必须全部指向实际内置 codec。
+/// All production built-in descriptors must point to actual built-in codecs.
 ///
 /// @author kongweiguang
 #[test]
@@ -122,7 +122,7 @@ fn builtin_catalogs_match_both_directions() {
     assert_eq!(plugins.host_types().len(), hosts.iter().count());
 }
 
-/// 缺少任何已声明 codec 时拒绝进入扫描，而非运行中才发现不可用。
+/// Refuse to enter scanning when any declared codec is missing, rather than discovering unavailability at runtime.
 ///
 /// @author kongweiguang
 #[test]
@@ -131,7 +131,7 @@ fn rejects_declared_host_without_codec() {
     assert!(validate_host_catalog(&plugins, &HostConfigurationCatalog::default()).is_err());
 }
 
-/// 未声明的扩展 codec 不能绕过插件身份校验进入配置扫描。
+/// Undeclared extension codecs cannot bypass plugin identity checks to enter config scanning.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn rejects_codec_without_declared_host() {
     assert!(validate_host_catalog(&plugins, &hosts).is_err());
 }
 
-/// 已声明身份可装配一次；缺失声明或重复工厂都在启动阶段拒绝。
+/// Declared identities may assemble once; missing declarations or duplicate factories are rejected at startup.
 ///
 /// @author kongweiguang
 #[test]

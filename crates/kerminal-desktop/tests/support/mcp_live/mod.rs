@@ -1,4 +1,4 @@
-//! 使用生产组合根和一次性 WSL fixture 验收所有公开 MCP 工具，禁止读取用户数据根。
+//! Verify all public MCP tools using the production composition root and one-off WSL fixtures, never reading user data roots.
 //!
 //! @author kongweiguang
 
@@ -32,9 +32,9 @@ pub(super) struct Harness {
     verified: Mutex<BTreeSet<String>>,
 }
 
-/// 必须显式 opt-in 并校验隔离 fixture，避免普通 cargo test 连接真实主机或启动业务 CLI。
-/// 只在全部固定目录工具均有真实效果且组合根关停成功后写入回执。
-/// 使用临时回环端口，让验收与正在使用默认端口的桌面实例并行运行。
+/// Must explicitly opt in and verify isolated fixtures, avoiding ordinary cargo test connecting to real hosts or launching business CLIs.
+/// Write receipts only after all fixed-catalog tools have real effects and the composition root shuts down successfully.
+/// Use temporary loopback ports so acceptance can run in parallel with desktop instances using default ports.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires KERMINAL_MCP_ACCEPTANCE_MANIFEST and an isolated fixture"]
 async fn all_retained_tools_work_over_live_mcp() {
@@ -61,7 +61,7 @@ async fn all_retained_tools_work_over_live_mcp() {
 
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().to_path_buf();
-    // 隔离根同样遵守 vault 主密钥忽略规则。
+    // The isolated root also honors the vault master key ignore rule.
     std::fs::write(root.join(".gitignore"), "secrets/vault-key.toml\n").unwrap();
     std::fs::create_dir(root.join("hosts")).unwrap();
     let source = PathBuf::from(text(&fixture, "gpuiConfigRoot"));
@@ -105,7 +105,7 @@ async fn all_retained_tools_work_over_live_mcp() {
     });
     let shared = composition.clone();
     let scenario = harness.clone();
-    // 独立任务捕获断言 panic，父任务仍持有生产资源 owner 并执行统一 deadline 清理。
+    // Independent tasks capture assertion panics; the parent still holds production resource owners and runs unified deadline cleanup.
     let outcome = tokio::spawn(async move {
         let harness = scenario;
         let tools = harness.client.peer().list_all_tools().await.unwrap();
@@ -156,7 +156,7 @@ async fn all_retained_tools_work_over_live_mcp() {
     );
     drop(composition);
     temporary.close().unwrap();
-    // create_new 避免并发执行或重试覆盖上一轮成功回执。
+    // create_new avoids concurrent execution or retries overwriting the previous round's success receipt.
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -167,7 +167,7 @@ async fn all_retained_tools_work_over_live_mcp() {
 }
 
 impl Harness {
-    /// 仅记录真实 HTTP 成功回执；场景还必须断言业务效果，参数和凭据不写日志或证据。
+    /// Record only real HTTP success receipts; scenarios must also assert business effects, with args and credentials kept out of logs and evidence.
     async fn envelope(&self, name: &'static str, args: Value) -> Value {
         let result = timeout(
             Duration::from_secs(65),
@@ -188,12 +188,12 @@ impl Harness {
         value
     }
 
-    /// 统一剥离成功 envelope，让场景只断言与该工具有关的业务数据。
+    /// Uniformly strip the success envelope so scenarios assert only business data for that tool.
     async fn call(&self, name: &'static str, args: Value) -> Value {
         self.envelope(name, args).await["data"].clone()
     }
 
-    /// 错误场景必须收到明确失败并验证错误族，不能把错误返回计入成功覆盖集合。
+    /// Error scenarios must receive explicit failures and verify the error family; error returns cannot count in the success coverage set.
     async fn error(&self, name: &'static str, args: Value) -> Value {
         let result = self
             .client
@@ -211,7 +211,7 @@ impl Harness {
         result.structured_content.unwrap()
     }
 
-    /// 经同一个 MCP endpoint 执行夹具命令并检查远端退出码，禁止以受理成功代替命令成功。
+    /// Execute fixture commands via the same MCP endpoint and check remote exit codes; acceptance success cannot replace command success.
     async fn ssh(&self, command: &str) -> String {
         let result = self
             .call(
@@ -227,7 +227,7 @@ impl Harness {
         text(output, "stdout")
     }
 
-    /// 只信任队列权威终态，并保留失败/取消任务供相应恢复场景检查。
+    /// Trust only authoritative queue terminal states and keep failed/cancelled tasks for their recovery scenarios.
     async fn wait_transfer(&self, id: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(50);
         loop {
@@ -257,7 +257,7 @@ impl Harness {
     }
 }
 
-/// 强制必有字段具有契约类型，避免 Null 自动转空文本掩盖响应适配缺陷。
+/// Force required fields to have contract types, avoiding Null auto-converting to empty text masking response adapter defects.
 fn text(value: &Value, key: &str) -> String {
     value[key]
         .as_str()

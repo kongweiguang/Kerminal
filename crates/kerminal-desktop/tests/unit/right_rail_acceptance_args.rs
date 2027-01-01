@@ -1,4 +1,4 @@
-//! 验收子模式必须互斥，避免专项结果被误标为完整验收。
+//! Acceptance submodes must be mutually exclusive, avoiding specialty results mislabeled as full acceptance.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
 use std::ffi::OsString;
 use std::{fs, path::Path};
 
-/// 原生 activity 激活只允许私有桌面内 SetActiveWindow/SetFocus；禁止 foreground/input 注入路径。
+/// Native activity activation allows only SetActiveWindow/SetFocus on a private desktop; foreground/input injection paths are forbidden.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn acceptance_activation_avoids_foreground_and_input_injection() {
     assert!(source.contains("focus: false"));
 }
 
-/// 每个单独子模式仍可组合窗口参数，防止新增专项入口影响已有命令行。
+/// Each individual submode can still combine window parameters, preventing new specialty entries from affecting existing command lines.
 ///
 /// @author kongweiguang
 #[test]
@@ -62,7 +62,7 @@ fn each_submode_accepts_window_options() {
     }
 }
 
-/// 任意顺序的重复或混用均拒绝，防止专项结果被误标为完整验收。
+/// Reject duplicates or mixes in any order, preventing specialty results mislabeled as full acceptance.
 ///
 /// @author kongweiguang
 #[test]
@@ -80,7 +80,7 @@ fn submodes_reject_duplicates_and_mixed_pairs() {
     }
 }
 
-/// 冷重启的两个阶段各占一个模式，不能与任何既有专项或彼此重复组合。
+/// The two cold-restart phases each occupy one mode and cannot combine with any existing specialty or with each other.
 ///
 /// @author kongweiguang
 #[test]
@@ -133,7 +133,7 @@ fn restart_submodes_are_exclusive() {
     );
 }
 
-/// 仅 Agent 连续性入口必须使用全新本地配置，不能与 fixture 清单、配置目录或长主机名混用。
+/// The Agent-only continuity entry must use a fresh local config and cannot mix with fixture manifest, config directory, or long host names.
 ///
 /// @author kongweiguang
 #[test]
@@ -170,8 +170,8 @@ fn agent_continuity_mode_rejects_fixture_inputs_in_any_order() {
     );
 }
 
-/// 本地 Agent 验收配置必须默认选择 pwsh 7、显式不加载用户 profile，并把 PTY 起点限制在
-/// 本轮隔离输出目录；KnownFolder 不服从环境重定向，profile cwd 是能收紧的启动边界。
+/// Local Agent acceptance config must default to pwsh 7, explicitly load no user profile, and constrain the PTY start to
+/// this round's isolated output directory; KnownFolder does not honor env redirection, and profile cwd is the tighten-able start boundary.
 ///
 /// @author kongweiguang
 #[test]
@@ -196,8 +196,8 @@ fn local_agent_profile_selects_pwsh7_without_profile_and_isolated_cwd() {
     );
 }
 
-/// 显式绝对 pwsh 路径必须按 TOML basic string 转义写入，避免子进程按 PATH 搜索到
-/// Store alias 或其它同名 shim；默认未提供时仍保持 pwsh.exe，不改变普通本地启动。
+/// Explicit absolute pwsh paths must be written escaped as TOML basic strings, avoiding child PATH searches hitting
+/// a Store alias or other same-name shim; the default when omitted still stays pwsh.exe, preserving normal local launch.
 ///
 /// @author kongweiguang
 #[test]
@@ -217,7 +217,7 @@ fn local_agent_profile_uses_explicit_pwsh_path() {
     assert!(document.contains("is_default = true"));
 }
 
-/// 显式 shell 必须是绝对路径；未提供/空白保持 pwsh.exe，相对路径 fail-closed。
+/// Explicit shell must be an absolute path; omitted/blank keeps pwsh.exe, relative paths fail closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -255,8 +255,8 @@ fn local_agent_profile_shell_resolution_is_fail_closed() {
     );
 }
 
-/// Agent-only 默认与显式相对输出都必须在创建前锚定为同一绝对身份；否则子进程会按自己的
-/// cwd 解析 config/stage，导致触发文件写入另一位置。测试不依赖 Windows 盘符字面量。
+/// Agent-only default and explicit relative outputs must both anchor to the same absolute identity before creation; otherwise the child resolves config/stage
+/// against its own cwd, writing trigger files elsewhere. Tests do not depend on Windows drive-letter literals.
 ///
 /// @author kongweiguang
 #[test]
@@ -281,7 +281,7 @@ fn agent_continuity_output_base_is_absolute_for_default_and_relative_request() {
     assert_eq!(resolved, current.join(relative));
 }
 
-/// 长名称只允许作用于隔离 SFTP 专项，避免改变其他验收输入或用户配置。
+/// Long names may apply only to the isolated SFTP specialty, avoiding changing other acceptance input or user config.
 ///
 /// @author kongweiguang
 #[test]
@@ -304,7 +304,7 @@ fn long_fixture_names_require_sftp_submode() {
     );
 }
 
-/// 清单参数不能重复或退回相对路径，避免验收意外读取另一个工作目录中的夹具。
+/// Manifest arguments cannot repeat or fall back to relative paths, avoiding acceptance accidentally reading fixtures in another working directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -328,7 +328,7 @@ fn fixture_manifest_requires_explicit_absolute_identity() {
     assert!(read_fixture_manifest_from(Some(Path::new("relative-manifest.json"))).is_err());
 }
 
-/// 本地文件根必须属于清单所在夹具，而不是另一个验收运行或用户目录。
+/// The local file root must belong to the fixture containing the manifest, not another acceptance run or user directory.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 验证 Agent 右栏的隔离 Custom CLI 新建、继续、改名、输出与归档闭环。
+//! Verify the isolated Custom CLI create, continue, rename, output, and archive loop in the Agent right rail.
 //!
 //! @author kongweiguang
 
@@ -39,8 +39,8 @@ use super::{
     functional::{FunctionalRecord, checkpoint, checkpoint_visible, poll_root},
 };
 
-/// 连续性验收目标：SSH fixture 或本轮全新本地模板终端。两者都走同一生产 Root、AgentsPanel
-/// 和会话生命周期，仅目标绑定校验不同；本地模式不读取 manifest、vault、key 或任何远程服务。
+/// Continuity acceptance targets: SSH fixture or this round's fresh local template terminal. Both use the same production Root, AgentsPanel,
+/// and session lifecycle, differing only in target binding validation; local mode reads no manifest, vault, key, or remote services.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -50,7 +50,7 @@ enum ContinuityTarget<'a> {
 }
 
 impl<'a> ContinuityTarget<'a> {
-    /// 仅供错误信息区分目标来源，不影响生产动作选择。
+    /// Only for error messages to distinguish target source; does not affect production action selection.
     ///
     /// @author kongweiguang
     fn label(self) -> &'static str {
@@ -61,8 +61,8 @@ impl<'a> ContinuityTarget<'a> {
     }
 }
 
-/// 本轮流程创建的真实本地会话身份。session ID 证明注册表身份，process_id 证明同一 PTY
-/// 进程没有被关闭后重建的同名 session 冒充；两者都缺失时不能声称身份连续。
+/// Real local session identity created by this round's flow. session ID proves registry identity, and process_id proves the same PTY
+/// process was not impersonated by a same-named session rebuilt after closing; when both are missing, identity continuity cannot be claimed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -72,9 +72,9 @@ struct ContinuitySessionIdentity {
     lifecycle: SessionLifecycle,
 }
 
-/// 本轮连续性流程实际创建或发现的会话身份。异常与成功收尾都只按这些 ID 回收，
-/// 不再按 Tab owner 批量关闭，避免误伤 fixture 或用户已有会话；A2 成功回收后清空待回收 ID，
-/// 但保留关闭前的身份证据，供后续 B 复核“不是 A2 被复用”。
+/// Session identities actually created or discovered by this round's continuity flow. Both abnormal and successful cleanup reclaim only by these IDs,
+/// not batch-closing by Tab owner, avoiding harming fixtures or existing user sessions; after A2 succeeds, clear pending reclaim IDs
+/// while keeping pre-close identity evidence for later B to verify "not reusing A2".
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -87,25 +87,25 @@ struct ContinuityResources {
     a2_session_id: Option<SessionId>,
     a2_closed_identity: Option<ContinuitySessionIdentity>,
     b_session_id: Option<SessionId>,
-    /// 入口选择面显式新建或“无 Running”直接新建产生的额外 Agent 会话；与主 Agent 一样
-    /// 按精确身份归档和关闭，避免验收流程留下第二个运行中 CLI。
+    /// Additional Agent sessions created by the entry's explicit new or "no Running" direct-new; archived and closed by exact identity
+    /// like the main Agent, avoiding leaving a second running CLI after acceptance.
     extra_agent_sessions: Vec<(AgentSessionId, SessionId)>,
-    /// 生产创建请求已发出、但尚未读回唯一会话身份的阶段。此时不能按 Tab/owner 扫描回收，
-    /// 失败报告必须明确该窗口只依赖组合根 shutdown 与私有 Job 兜底。
+    /// Stage where the production create request was sent but the unique session identity is not yet read back. Reclaim cannot scan by Tab/owner here,
+    /// and failure reports must state that this window relies only on composition root shutdown and private Job fallback.
     pending_creation: Option<&'static str>,
 }
 
 impl ContinuityResources {
-    /// 普通本地 PTY 的清理集合不包含 Agent PTY，后者由 Agent 回收流程按 launcher/terminal
-    /// 身份单独处理，避免同一 PTY 被两条路径重复关闭。
+    /// The cleanup set for ordinary local PTYs excludes Agent PTYs, which the Agent reclaim flow handles separately by launcher/terminal
+    /// identity, avoiding the same PTY being closed twice by two paths.
     ///
     /// @author kongweiguang
     fn local_terminal_session_ids(&self) -> Vec<SessionId> {
         self.collect_session_ids([&self.a1_session_id, &self.a2_session_id, &self.b_session_id])
     }
 
-    /// 成功路径需要同时证明 Agent PTY 与流程创建的本地 PTY 都已收敛；缺失的 ID 不猜测，
-    /// 已回收的 A2 只保留身份证据、不再进入回收集合，因此这里只返回仍有待关闭身份的资源。
+    /// The success path must prove both the Agent PTY and the flow-created local PTY converged; missing IDs are not guessed,
+    /// and already-reclaimed A2 keeps only identity evidence and no longer enters the reclaim set, so this returns only resources with pending identities.
     ///
     /// @author kongweiguang
     fn all_terminal_session_ids(&self) -> Vec<SessionId> {
@@ -126,7 +126,7 @@ impl ContinuityResources {
         ids.into_iter().collect()
     }
 
-    /// 会话 ID 可能因异常阶段重复记录，去重后再交给 close_until，保持清理顺序稳定。
+    /// Session IDs may be recorded repeatedly in abnormal phases; deduplicate before passing to close_until to keep cleanup order stable.
     ///
     /// @author kongweiguang
     fn collect_session_ids<const N: usize>(&self, ids: [&Option<SessionId>; N]) -> Vec<SessionId> {
@@ -139,7 +139,7 @@ impl ContinuityResources {
     }
 }
 
-/// 在隔离 output/config 中配置无网络 PowerShell marker CLI，并通过生产 AgentPanel 完成生命周期读回。
+/// Configure a networkless PowerShell marker CLI in the isolated output/config and complete lifecycle read-back through production AgentPanel.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -461,13 +461,13 @@ async fn run_agent_acceptance_flow(
     )
     .await?;
 
-    // 标准 fixture 流程保持原有边界；本地连续性只走独立的 agent-only 入口，
-    // 不能在这里追加 pwsh7、分屏或额外会话前置条件。
+    // Standard fixture flows keep their original boundaries; local continuity uses only the separate agent-only entry,
+    // so no pwsh7, split-pane, or extra session preconditions may be appended here.
     Ok(())
 }
 
-/// 在同一生产确认框切换应用主题，覆盖保留弹框的主题继承，最后恢复功能轮的深色基线。
-/// 不修改用户的系统主题，跟随系统仅按隔离窗口实际 appearance 解析。
+/// Switch the app theme within the same production confirmation dialog, covering popup theme inheritance, then restore the functional round's dark baseline.
+/// Does not modify the user's system theme; follow-system resolves only the isolated window's actual appearance.
 ///
 /// @author kongweiguang
 async fn capture_agent_delete_themes(
@@ -501,8 +501,8 @@ async fn capture_agent_delete_themes(
     Ok(())
 }
 
-/// 在入口落地页切换浅/跟随系统/深色，回读真实居中列 bounds；最后恢复功能轮深色基线。
-/// 不改变选择、绑定或历史，只验证主题继承、垂直居中和窄栏边界。
+/// Switch light/follow-system/dark on the entry landing page and read back real centered column bounds; finally restore the functional round's dark baseline.
+/// Does not change selection, binding, or history; only verifies theme inheritance, vertical centering, and narrow-column boundaries.
 ///
 /// @author kongweiguang
 async fn capture_agent_landing_themes(
@@ -541,7 +541,7 @@ async fn capture_agent_landing_themes(
     Ok(())
 }
 
-/// 回读真实入口列与滚动内容 bounds，确认列在可用高度内居中且没有超出当前窄栏视口。
+/// Read back real entry column and scroll content bounds, confirming the column centers within available height and stays inside the narrow-column viewport.
 ///
 /// @author kongweiguang
 fn assert_landing_geometry(
@@ -577,7 +577,7 @@ fn assert_landing_geometry(
     result.map_err(|detail| io::Error::other(detail).into())
 }
 
-/// 读取入口、历史标题、固定视口、列表和当前窗口高度；四条真实记录共用同一组锚点。
+/// Read entry, history title, fixed viewport, list, and current window height; the four real records share the same anchor set.
 ///
 /// @author kongweiguang
 fn history_viewport_bounds(
@@ -608,7 +608,7 @@ fn history_viewport_bounds(
     Ok((picker, heading, body, list, viewport.height.as_f32()))
 }
 
-/// 读取指定真实历史行的窗口 bounds，并按 top 排序；动态 selector 只能走 Window 查询。
+/// Read window bounds of the specified real history row and sort by top; dynamic selectors can only query via Window.
 ///
 /// @author kongweiguang
 fn history_rows_bounds(
@@ -627,9 +627,9 @@ fn history_rows_bounds(
     Ok(rows)
 }
 
-/// 内部滚动事件必须落在列表与窗口视口的交集内；短窗下列表底部可能在窗口外，
-/// 直接用 list.center() 会落到不可输入区域，滚轮无法到达列表。交集为空时返回 None，
-/// 由调用方先做安全外层滚动，禁止把窗外坐标注入内部滚动。
+/// Internal scroll events must fall inside the intersection of list and window viewport; in short windows the list bottom may be outside,
+/// and using list.center() directly lands in an uninputtable area where the wheel cannot reach the list. Return None on empty intersection,
+/// and let the caller safely outer-scroll first, never injecting out-of-window coordinates into internal scroll.
 ///
 /// @author kongweiguang
 fn history_scroll_position(window: &mut gpui_kit::Window) -> Result<Option<(f32, f32)>, String> {
@@ -648,8 +648,8 @@ fn history_scroll_position(window: &mut gpui_kit::Window) -> Result<Option<(f32,
     )))
 }
 
-/// 外层滚动事件必须同时落在窗口、外层滚动容器内并避开历史列表；落在列表上会被内层消费，
-/// 不能证明外层滚动兜底有效。没有合法坐标时明确失败，不能假装命中外层。
+/// Outer scroll events must fall inside window and outer scroll container and avoid the history list; landing on the list is consumed by the inner layer,
+/// so outer-scroll fallback cannot be proven. Fail explicitly when no valid coordinate exists instead of pretending to hit the outer layer.
 ///
 /// @author kongweiguang
 fn outer_scroll_position(window: &mut gpui_kit::Window) -> Result<(f32, f32), String> {
@@ -689,7 +689,7 @@ fn outer_scroll_position(window: &mut gpui_kit::Window) -> Result<(f32, f32), St
     Err("外层滚动没有既在窗口内又避开历史列表的可输入坐标".to_owned())
 }
 
-/// 统一构造真实滚轮事件；touch_phase 用 Moved，让 GPUI 走与用户滚轮一致的命中路径。
+/// Uniformly construct real wheel events; touch_phase uses Moved so GPUI follows the same hit path as user wheel input.
 ///
 /// @author kongweiguang
 fn dispatch_scroll(
@@ -711,8 +711,8 @@ fn dispatch_scroll(
     );
 }
 
-/// 短窗下若列表整体落在窗口外，内部滚轮没有可输入坐标；先在外层滚动容器内安全下滚，
-/// 直到列表与窗口出现交集，再由调用方重取锚点和行，避免把窗外点当成内部滚动。
+/// In short windows, if the whole list is outside the window, internal wheel has no inputtable coordinate; safely scroll down inside the outer scroll container first
+/// until list and window intersect, then let the caller re-fetch anchors and rows, avoiding treating out-of-window points as internal scroll.
 ///
 /// @author kongweiguang
 async fn outer_scroll_until_list_reachable(
@@ -736,8 +736,8 @@ async fn outer_scroll_until_list_reachable(
     Err(io::Error::other("外层滚动后历史列表仍不在窗口可触达区域").into())
 }
 
-/// 四条真实记录时固定视口只完整展示前三条，第四条必须落在列表可视区外；
-/// 抽出供外层滚动前后重复校验，避免重取锚点后漏掉布局断言。
+/// With four real records the fixed viewport fully shows only the first three, and the fourth must fall outside the list viewport;
+/// extract this for repeated checks before/after outer scroll, avoiding missed layout assertions after re-fetching anchors.
 ///
 /// @author kongweiguang
 fn assert_history_rows_layout(
@@ -762,8 +762,8 @@ fn assert_history_rows_layout(
         }
     }
     let fourth = rows[3];
-    // 视口高度按三条行高再加 2px 边框补偿，rem1 子像素取整后第四条顶部最多露出约 2px；
-    // 因此允许这段边框级露出，同时要求第四条底部仍在列表外，确保它没有被完整展示。
+    // Viewport height is three row heights plus a 2px border compensation; after rem1 subpixel rounding the fourth top shows at most about 2px;
+    // so allow this border-level exposure while requiring the fourth bottom to remain outside the list, proving it is not fully shown.
     if fourth.top().as_f32() < list.bottom().as_f32() - 2.5
         || fourth.bottom().as_f32() <= list.bottom().as_f32() + 0.5
     {
@@ -775,9 +775,9 @@ fn assert_history_rows_layout(
     Ok(())
 }
 
-/// 真实窗口下校验固定三行视口：四条记录时前三条完整、第四条在视口外；内部滚轮滚到底后
-/// 末条在列表内可达，入口/标题/视口不移动。窗口高度不足以完整容纳固定三槽时，先做外层
-/// 滚动兜底，并在同一帧复核末条同时落在列表和窗口内，不能把滚到窗口外的行当成成功。
+/// In a real window verify the fixed three-row viewport: with four records the first three are complete and the fourth is outside; after internal wheel reaches bottom
+/// the last row is reachable inside the list while entry/title/viewport do not move. When window height cannot fully fit the fixed three slots, outer
+/// scroll fallback runs first, and the same frame rechecks that the last row lies in both list and window; a row scrolled outside the window is not success.
 ///
 /// @author kongweiguang
 async fn assert_history_fixed_viewport(
@@ -793,8 +793,8 @@ async fn assert_history_fixed_viewport(
     let initially_fits_window = list_before.top().as_f32() >= -0.5
         && list_before.bottom().as_f32() <= viewport_height + 0.5;
 
-    // 短窗下列表可能整体落在窗口外，此时任何内部滚轮坐标都不可输入；
-    // 先安全外滚让列表进入窗口，再以新锚点继续，避免注入窗外坐标制造伪成功。
+    // In short windows the whole list may lie outside the window, making any internal wheel coordinate uninputtable;
+    // safely outer-scroll first to bring the list into the window, then continue with new anchors, avoiding injecting out-of-window coordinates for fake success.
     let mut anchors = (picker_before, heading_before, body_before);
     if window
         .update(cx, |_, window, _| history_scroll_position(window))??
@@ -809,7 +809,7 @@ async fn assert_history_fixed_viewport(
     }
     let (anchor_picker, anchor_heading, anchor_body) = anchors;
 
-    // 内部列表滚动只改变列表内容位置；入口、标题和固定视口必须原地不动。
+    // Internal list scroll only changes list content position; entry, title, and fixed viewport must stay put.
     let (scroll_x, scroll_y) = window
         .update(cx, |_, window, _| history_scroll_position(window))??
         .ok_or_else(|| io::Error::other("历史列表没有窗口内可输入的滚动坐标"))?;
@@ -842,8 +842,8 @@ async fn assert_history_fixed_viewport(
             && last.bottom().as_f32() <= list.bottom().as_f32() + 1.5;
         let within_window =
             last.top().as_f32() >= -0.5 && last.bottom().as_f32() <= viewport_height + 1.5;
-        // 正常 fit 时末条必须同时进窗口；超窗时内部滚动只证明末条在列表内可达，
-        // 窗口可见性留给下面的外层滚动兜底同一帧复核。
+        // In normal fit the last row must enter the window too; when over height, internal scroll only proves the last row is reachable in the list,
+        // and window visibility is left to the outer-scroll fallback below rechecked in the same frame.
         last_reached = within_list && (within_window || !initially_fits_window);
         if last_reached {
             break;
@@ -855,8 +855,8 @@ async fn assert_history_fixed_viewport(
     }
 
     if !initially_fits_window {
-        // 固定三槽高于窗口时设计允许外层滚动兜底；滚到底后必须在同一帧证明末条
-        // 同时落在列表和窗口内，不能只凭列表内部 bounds 把窗口外的行算作可达。
+        // When the fixed three slots exceed window height the design allows outer-scroll fallback; after scrolling to bottom the same frame must prove the last row
+        // lies in both list and window, never counting an off-window row reachable by internal list bounds alone.
         let (outer_x, outer_y) =
             window.update(cx, |_, window, _| outer_scroll_position(window))??;
         window.update(cx, |_, window, app| {
@@ -889,7 +889,7 @@ async fn assert_history_fixed_viewport(
             )
             .into());
         }
-        // 滚回顶部，checkpoint 截图保留默认状态；入口回到原 Y 也证明外层滚动可逆。
+        // Scroll back to top so the checkpoint screenshot keeps the default state; the entry returning to its original Y also proves outer scroll is reversible.
         let (restore_x, restore_y) =
             window.update(cx, |_, window, _| outer_scroll_position(window))??;
         window.update(cx, |_, window, app| {
@@ -911,9 +911,9 @@ async fn assert_history_fixed_viewport(
         }
     }
 
-    // 内部列表滚回顶部，最终截图仍是默认三条完整、第四条在视口外的状态。
-    // 外层回顶后列表可能再次整体落在窗口外，先安全外滚到可触达再回顶，滚轮坐标同样
-    // 必须位于列表与窗口交集内，不能注入窗外点。
+    // Scroll the internal list back to top; the final screenshot still shows the default three complete rows and the fourth outside the viewport.
+    // After outer scroll returns to top the whole list may again lie outside the window; safely outer-scroll to reachable first then return to top, and wheel coordinates must likewise
+    // lie in the list/window intersection, never injecting out-of-window points.
     let mut outer_scrolled_for_top = false;
     if window
         .update(cx, |_, window, _| history_scroll_position(window))??
@@ -939,7 +939,7 @@ async fn assert_history_fixed_viewport(
             .copied()
             .ok_or_else(|| io::Error::other("滚回顶部后历史行为空"))?;
         let within_list = first.top().as_f32() >= list.top().as_f32() - 0.5;
-        // 超窗时列表顶部可能仍被裁剪，此时只要求首条回到列表内，不冒充整行在窗口内。
+        // When over height the list top may still be clipped; only require the first row back inside the list, not claiming the whole row is inside the window.
         let within_window = list.top().as_f32() < -0.5
             || (first.top().as_f32() >= -0.5 && first.bottom().as_f32() <= viewport_height + 1.5);
         top_reached = within_list && within_window;
@@ -952,7 +952,7 @@ async fn assert_history_fixed_viewport(
         return Err(io::Error::other("历史列表滚回顶部后首条仍不可见").into());
     }
     if outer_scrolled_for_top {
-        // 为回顶临时外滚过，恢复外层顶部，避免最终截图停留在非默认位置。
+        // Outer scroll was temporarily used for returning to top; restore outer top so the final screenshot does not stay at a non-default position.
         let (restore_x, restore_y) =
             window.update(cx, |_, window, _| outer_scroll_position(window))??;
         window.update(cx, |_, window, app| {
@@ -981,8 +981,8 @@ async fn assert_history_fixed_viewport(
     })
 }
 
-/// 在连续性流程末尾补一条真实本地历史，使固定视口同时覆盖默认三条和第四条内部滚动；
-/// 新会话沿用 extra_agent_sessions 的精确身份归档/关闭，不按 Tab 扫描。
+/// Append a real local history row at the end of the continuity flow so the fixed viewport covers both default three rows and the fourth internal scroll;
+/// the new session follows extra_agent_sessions' exact-identity archive/close, not scanning by Tab.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -1077,7 +1077,7 @@ async fn verify_history_fixed_viewport(
     Ok(())
 }
 
-/// 读取稳定帧的实际表面，证明自然内容按 main 居中且封顶，入场期间的变换不作为最终布局。
+/// Read the actual surface of a stable frame, proving natural content centers and caps per main; transitions during entry are not final layout.
 ///
 /// @author kongweiguang
 fn assert_agent_delete_geometry(
@@ -1104,7 +1104,7 @@ fn assert_agent_delete_geometry(
     Ok(())
 }
 
-/// 激活 Agent 工具并先走正式新建会话入口，消除 fixture 可能携带的其它目标历史选择。
+/// Activate the Agent tool and go through the formal new-session entry first, eliminating other target history choices a fixture may carry.
 ///
 /// @author kongweiguang
 async fn activate_agent_panel(
@@ -1113,8 +1113,8 @@ async fn activate_agent_panel(
     window: AnyWindowHandle,
     host_id: &HostId,
 ) -> Result<(), Box<dyn Error>> {
-    // compact 抽屉的活动工具取自上一帧渲染投影，激活后同一更新内立刻 prepare 会读到旧工具，
-    // 在窄屏误报“不是当前验收面板”；先强制绘制一帧，与其它工具验收的激活路径保持一致。
+    // The active tool in the compact drawer comes from the previous frame's render projection; preparing immediately in the same update after activation reads the old tool,
+    // falsely reporting "not the current acceptance panel" on narrow screens; force one draw frame first, matching the activation path of other tool acceptance.
     window.update(cx, |_, window, app| {
         root.update(app, |root, root_cx| {
             root.activate_right_rail_tool_for_acceptance(
@@ -1152,7 +1152,7 @@ async fn activate_agent_panel(
     .await
 }
 
-/// 按稳定 Agent ID 读取 production history，并在加载結束后将真实状态错误带回验收报告。
+/// Read production history by stable Agent ID and return real state errors to the acceptance report after loading ends.
 ///
 /// @author kongweiguang
 async fn wait_for_agent_view(
@@ -1215,8 +1215,8 @@ async fn wait_for_agent_view(
     }
 }
 
-/// 等待生产面板完成一次历史核验，避免“返回列表”触发的 reload 尚未结束就打开入口选择。
-/// 只读取现有 operation state，不触发 reload 或选择。
+/// Wait for the production panel to complete a history verification, avoiding opening the entry selector before the reload triggered by "back to list" ends.
+/// Read only the existing operation state; do not trigger reload or selection.
 ///
 /// @author kongweiguang
 async fn wait_for_agent_panel_idle(
@@ -1252,7 +1252,7 @@ struct AgentOutputExpectation<'a> {
     marker: &'a str,
     lifecycle: SessionLifecycle,
 }
-/// 仅接受当前选中 Agent 和相同 PTY renderer snapshot 中可见的唯一输出 marker 与终态。
+/// Accept only the unique visible output marker and terminal state for the currently selected Agent and the same PTY renderer snapshot.
 ///
 /// @author kongweiguang
 async fn wait_for_agent_output(
@@ -1300,8 +1300,8 @@ async fn wait_for_agent_output(
     }
 }
 
-/// 文件操作统一交给共享 ApplicationTaskExecutor 的阻塞 worker，避免同步创建/写入/删除触发文件时
-/// 阻塞 GPUI 前台；内层 `Result<T, String>` 保留路径和底层原因，避免 AppError 的脱敏文案丢失清理证据。
+/// File operations all go to the shared ApplicationTaskExecutor's blocking workers, avoiding synchronous create/write/delete of trigger files
+/// blocking the GPUI foreground; the inner `Result<T, String>` keeps paths and underlying causes so AppError's sanitized copy does not lose cleanup evidence.
 ///
 /// @author kongweiguang
 async fn run_continuity_file_task<T, F>(
@@ -1326,8 +1326,8 @@ where
     outcome.map_err(|detail| io::Error::other(detail).into())
 }
 
-/// 每轮在隔离输出目录下创建独占运行目录；`create_dir` 而非 `create_dir_all` 让碰撞显式失败，
-/// 有限次改名重试后仍失败就按错误返回，避免复用或覆盖其它轮次的触发文件。
+/// Each round creates an exclusive run directory under the isolated output directory; `create_dir` rather than `create_dir_all` makes collisions fail explicitly,
+/// and after bounded rename retries still failing returns an error, avoiding reuse or overwriting trigger files from other rounds.
 ///
 /// @author kongweiguang
 async fn create_continuity_run_directory(
@@ -1369,8 +1369,8 @@ async fn create_continuity_run_directory(
     .await
 }
 
-/// 空文件只承担存在性信号：先在本轮独占目录内 create_new 一个 `.pending`，关闭句柄后原子改名
-/// 为 `trigger.stage`，使 pwsh 永远看不到半成品。失败只清理本轮确实创建成功的 pending 文件。
+/// The empty file only serves as an existence signal: create_new a `.pending` in this round's exclusive directory first, then after closing the handle atomically rename
+/// to `trigger.stage` so pwsh never sees a half-written file. On failure clean only pending files actually created this round.
 ///
 /// @author kongweiguang
 fn publish_continuity_stage_file(path: &Path) -> io::Result<()> {
@@ -1389,7 +1389,7 @@ fn publish_continuity_stage_file(path: &Path) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&pending)?;
-    // 先关闭独占句柄，再发布路径；脚本不会在文件仍被占用时尝试删除。
+    // Close the exclusive handle first, then publish the path; the script never tries to delete while the file is still held.
     drop(file);
     match fs::rename(&pending, path) {
         Ok(()) => Ok(()),
@@ -1409,8 +1409,8 @@ fn publish_continuity_stage_file(path: &Path) -> io::Result<()> {
     }
 }
 
-/// 清理只以本轮独占运行目录为边界：删除可能存在的 stage/pending 后移除空目录。
-/// 目录内出现非本轮文件时 remove_dir 会失败并按错误报告，不使用 remove_dir_all。
+/// Cleanup is bounded by this round's exclusive run directory: delete any stage/pending then remove the empty directory.
+/// If files not from this round appear inside, remove_dir fails and reports an error; never use remove_dir_all.
 ///
 /// @author kongweiguang
 fn cleanup_continuity_stage_files(directory: &Path) -> io::Result<()> {
@@ -1435,7 +1435,7 @@ fn cleanup_continuity_stage_files(directory: &Path) -> io::Result<()> {
     })
 }
 
-/// 发布无内容触发信号；调用方不根据返回值推断文件归属，清理统一以本轮 run dir 为边界。
+/// Publish the contentless trigger signal; callers do not infer file ownership from the return value, and cleanup uniformly uses this round's run dir as boundary.
 ///
 /// @author kongweiguang
 async fn publish_continuity_stage(
@@ -1446,7 +1446,7 @@ async fn publish_continuity_stage(
     run_continuity_file_task(services, move || publish_continuity_stage_file(&path)).await
 }
 
-/// 在应用执行器的阻塞 worker 中清理本轮 stage 文件与空 run dir，保留真实清理错误。
+/// Clean up this round's stage files and empty run dir on the application executor's blocking worker, preserving real cleanup errors.
 ///
 /// @author kongweiguang
 async fn cleanup_continuity_run_directory(
@@ -1457,8 +1457,8 @@ async fn cleanup_continuity_run_directory(
     run_continuity_file_task(services, move || cleanup_continuity_stage_files(&directory)).await
 }
 
-/// 在写入任何夹具文件前确认输出目录内的 `config` 就是本进程实际使用的配置根，
-/// 防止命令行指定另一份配置时把触发文件和报告写到不同隔离域。
+/// Before writing any fixture file, confirm that `config` under the output directory is the actual config root used by this process,
+/// preventing a command-line config from writing trigger files and reports into different isolation domains.
 ///
 /// @author kongweiguang
 async fn ensure_continuity_isolation(
@@ -1487,9 +1487,9 @@ async fn ensure_continuity_isolation(
     .await
 }
 
-/// 失败时显式关闭同一 Agent PTY 并回读注册表；`close_until` 的超时/取消/清理错误通过 `?`
-/// 原样计入回收失败，后续注册表显示 `None`/`Closed`/`Exited` 也不能把它改写为成功。
-/// close 只有在 transport、reader 与 child exit observer 均收敛后才返回 Ok，不依赖脚本自退出。
+/// On failure explicitly close the same Agent PTY and read back the registry; `close_until` timeout/cancel/cleanup errors propagate via `?`
+/// into reclaim failure as-is, and later registry showing `None`/`Closed`/`Exited` cannot rewrite it as success.
+/// close returns Ok only after transport, reader, and child exit observer all converge, without relying on the script self-exiting.
 ///
 /// @author kongweiguang
 async fn reclaim_continuity_agent(
@@ -1509,8 +1509,8 @@ async fn reclaim_continuity_agent(
     services
         .executor
         .run(move |cancellation| async move {
-            // 启动请求可能在投影完成前失败；按本轮 launcher key 有界轮询注册表，
-            // 找到后立即关闭，找不到才报告“没有注册 PTY”，避免把仍在登记的进程静默遗留。
+            // Startup requests may fail before projection completes; poll the registry with a bound by this round's launcher key,
+            // close immediately when found, and report "no registered PTY" only when not found, avoiding silently leaving a still-registering process.
             let discovery_deadline = SessionDeadline::now() + Duration::from_secs(3);
             let mut agent_id = known_agent;
             if agent_id.is_none()
@@ -1541,8 +1541,8 @@ async fn reclaim_continuity_agent(
             {
                 let terminal_deadline = SessionDeadline::now() + Duration::from_secs(3);
                 loop {
-                    // 探测期间允许重试，但放弃时必须带回最后一次读取错误；否则会把服务故障
-                    // 报成“未暴露 PTY”，让真正的登记/读取失败从回收证据里消失。
+                    // Retries are allowed during probing, but giving up must carry the last read error; otherwise a service failure would be
+                    // reported as "no exposed PTY", letting real registration/read failures vanish from cleanup evidence.
                     match agents.get(agent_id.clone(), cancellation.clone()).await {
                         Ok(view) => {
                             terminal_id = view
@@ -1561,8 +1561,8 @@ async fn reclaim_continuity_agent(
             }
             let Some(terminal_id) = terminal_id else {
                 return if agent_id.is_some() {
-                    // 读取失败优先原样返回（保留类型与 source）；只有读取成功但确实没有
-                    // terminal 时才用固定冲突文案，避免把服务故障报成“未暴露 PTY”。
+                    // Read failures return as-is first (preserving type and source); only when the read succeeds and there is truly no
+                    // terminal use the fixed conflict copy, avoiding reporting a service failure as "no exposed PTY".
                     match terminal_discovery_error {
                         Some(error)
                             if error.public_code()
@@ -1582,8 +1582,8 @@ async fn reclaim_continuity_agent(
                     SessionDeadline::now() + Duration::from_secs(10),
                 )
                 .await;
-            // close 失败时不再读注册表，避免“后来看到 Exited/Closed”改写真实回收错误；
-            // close 成功后仍读回生命周期，作为同一 session ID 的补充证据。
+            // On close failure do not read the registry again, avoiding later Exited/Closed rewriting the real cleanup error;
+            // after close success still read back lifecycle as supplementary evidence for the same session ID.
             let remaining = if close.is_ok() {
                 sessions
                     .list(SessionFilter::default())
@@ -1603,10 +1603,10 @@ async fn reclaim_continuity_agent(
         .map_err(|error| error.to_string())
 }
 
-/// `close_until` 只有在 transport/channel 关闭、reader 与 child exit observer 都收敛后才返回 Ok；
-/// 其错误必须原样优先返回，注册表后来显示 `None`/`Closed`/`Exited` 不能覆盖超时或取消失败。
-/// close 成功后只有注册表条目已被移除或进入 `Closed` 才算回收：`Exited` 只是子进程结束，
-/// ManagedSession 仍留在注册表并继续持有 writer、引擎与待清理所有权，不能据此丢弃回收 ID。
+/// `close_until` returns Ok only after transport/channel close, reader, and child exit observer all converge;
+/// its errors must be returned as-is first, and later registry `None`/`Closed`/`Exited` cannot override timeout or cancel failures.
+/// After close success, reclaimed only when the registry entry was removed or reached `Closed`: `Exited` only means the child ended,
+/// while ManagedSession remains in the registry holding writer, engine, and pending cleanup ownership, so reclaim IDs cannot be dropped on that basis.
 ///
 /// @author kongweiguang
 fn continuity_reclaim_result(
@@ -1621,22 +1621,22 @@ fn continuity_reclaim_result(
     }
 }
 
-/// 单项矩阵创建与关闭的独立期限；一个挂起的 shell 不能吃掉整轮验收预算。
-/// 超时只取消该子项，manager-owned 创建任务仍保留未发布 transport 的清理所有权。
+/// Independent deadlines for creation and close of each matrix item; one hung shell cannot consume the whole acceptance budget.
+/// Timeout cancels only that sub-item; the manager-owned creation task retains cleanup ownership of unpublished transport.
 ///
 /// @author kongweiguang
 const LOCAL_PTY_MATRIX_CREATE_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCAL_PTY_MATRIX_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 矩阵中的固定 shell 标签与启动参数；program 缺失时输出 skipped，绝不把缺失当成成功。
+/// Fixed shell labels and launch arguments in the matrix; output skipped when program is missing, never treating missing as success.
 struct LocalPtyMatrixTarget {
     label: &'static str,
     program: Option<OsString>,
     args: Vec<OsString>,
 }
 
-/// 用系统固定目录和验收脚本显式传入的绝对路径构造矩阵，不按 PATH 搜索，
-/// 避免 shim/alias 混入真实安装路径的比较；cmd 与 Windows PowerShell 只作诊断对照。
+/// Build the matrix from fixed system directories and absolute paths explicitly passed by the acceptance script, never searching PATH,
+/// avoiding shim/alias mixing into real install path comparison; cmd and Windows PowerShell are diagnostic controls only.
 ///
 /// @author kongweiguang
 fn local_pty_shell_matrix_targets() -> Vec<LocalPtyMatrixTarget> {
@@ -1702,11 +1702,11 @@ fn local_pty_shell_matrix_targets() -> Vec<LocalPtyMatrixTarget> {
     targets
 }
 
-/// 在真实 acceptance boot 的同一 owned Job、private desktop 与 ConPTY 下，用固定短命命令
-/// 分别创建 cmd、Windows PowerShell、真实 pwsh 和可选 App Execution Alias pwsh 的本地 PTY。
-/// 只用于区分 run7 的 0xC0070005 发生在哪类可执行文件/启动分支；成功项按同一 SessionId
-/// 显式关闭并回读，失败项只输出固定 shell 标签与现有探针行，不输出命令、路径或环境。
-/// 创建/关闭各有独立期限，超时或取消只影响当前子项，不阻塞 UI 线程。
+/// Under the real acceptance boot's same owned Job, private desktop, and ConPTY, use fixed short-lived commands
+/// to create local PTYs for cmd, Windows PowerShell, real pwsh, and optional App Execution Alias pwsh.
+/// Only to distinguish which executable/launch branch hits run7's 0xC0070005; successful items are explicitly closed by the same SessionId
+/// and read back, while failures output only fixed shell labels and existing probe lines, never commands, paths, or environment.
+/// Creation and close each have independent deadlines; timeout or cancellation affects only the current sub-item without blocking the UI thread.
 ///
 /// @author kongweiguang
 async fn run_local_pty_shell_matrix(
@@ -1715,7 +1715,7 @@ async fn run_local_pty_shell_matrix(
     window: AnyWindowHandle,
     capture: &super::RightRailCaptureContext,
 ) -> Result<(), Box<dyn Error>> {
-    // 与 local_pty 探针共用同一显式开关；普通启动和未批准验收不产生矩阵会话。
+    // Shares the same explicit switch as the local_pty probe; regular startup and unapproved acceptance create no matrix sessions.
     if std::env::var("KERMINAL_ACCEPTANCE_PTY_PROBE")
         .ok()
         .as_deref()
@@ -1731,7 +1731,7 @@ async fn run_local_pty_shell_matrix(
     services
         .executor
         .run(move |cancellation| async move {
-            // 目录创建也放在共享 executor 的异步路径，避免同步 IO 占用 GPUI 前台。
+            // Directory creation also runs on the shared executor's async path, avoiding synchronous IO occupying the GPUI foreground.
             tokio::fs::create_dir_all(&working_directory)
                 .await
                 .map_err(|error| {
@@ -1755,7 +1755,7 @@ async fn run_local_pty_shell_matrix(
                         working_directory: Some(working_directory.clone()),
                         environment: Default::default(),
                     }),
-                    // 矩阵会话只借用 UI owner 的元数据，不创建 Tab；随机身份避免与真实 pane 冲突。
+                    // Matrix sessions only borrow the UI owner's metadata and create no Tab; random identity avoids conflict with real panes.
                     owner: SessionOwner::Ui {
                         tab_id: TabId::new(),
                         pane_id: PaneId::new(),
@@ -1766,8 +1766,8 @@ async fn run_local_pty_shell_matrix(
                 let create_cancellation = cancellation.child_token();
                 let create = sessions.create_cancellable(request, create_cancellation.clone());
                 tokio::pin!(create);
-                // 超时/取消只取消子 token 并丢弃等待方；manager-owned 创建任务继续清理未发布
-                // transport，因此不能在 UI 线程同步等待或把超时当成已回收。
+                // Timeout/cancel only cancels the child token and drops the waiter; the manager-owned creation task keeps cleaning up unpublished
+                // transport, so the UI thread must not wait synchronously or treat timeout as reclaimed.
                 let outcome = tokio::select! {
                     biased;
                     result = &mut create => Some(result),
@@ -1822,8 +1822,8 @@ async fn run_local_pty_shell_matrix(
                         }
                     }
                     Some(Err(_)) => {
-                        // local_pty 失败路径已输出固定 stage/code 探针行；这里只补 shell 标签，
-                        // 不拼接错误正文，避免命令、路径或环境进入验收日志。
+                        // The local_pty failure path already outputs fixed stage/code probe lines; here only append the shell label,
+                        // never concatenating error text, avoiding commands, paths, or environment entering acceptance logs.
                         eprintln!("KERMINAL_ACCEPTANCE_PTY_MATRIX shell={label} result=failed");
                     }
                     None => {}
@@ -1838,7 +1838,7 @@ async fn run_local_pty_shell_matrix(
     Ok(())
 }
 
-/// 同一 Agent/PTY 的服务侧身份快照；切换前后逐项比较，避免把“仍能看到旧画面”当成进程未变。
+/// Service-side identity snapshot of the same Agent/PTY; compare item by item before and after switching, avoiding treating "old screen still visible" as unchanged process.
 struct AgentContinuityIdentity {
     terminal_session_id: SessionId,
     lifecycle: SessionLifecycle,
@@ -1849,8 +1849,8 @@ struct AgentContinuityIdentity {
     agent_session_ids: BTreeSet<String>,
 }
 
-/// 仅本地模板终端的连续性入口：先通过生产本地 Tab 创建真实会话，再进入同一主体。
-/// 不读取 fixture manifest、known_hosts、vault/key，也不创建任何远程目标。
+/// Local template terminal continuity entry only: first create a real session through production local Tab creation, then enter the same subject.
+/// Reads no fixture manifest, known_hosts, vault/key, and creates no remote target.
 ///
 /// @author kongweiguang
 pub(super) async fn run_local_agent_continuity_flow(
@@ -1860,14 +1860,14 @@ pub(super) async fn run_local_agent_continuity_flow(
     capture: &super::RightRailCaptureContext,
     records: &mut Vec<FunctionalRecord>,
 ) -> Result<(), Box<dyn Error>> {
-    // 矩阵只读取显式验收开关，并在真实本地 Tab 创建前完成；它只证明 spawn/回收分支，
-    // 不能替代后续生产 Agent 流程的通过判定。
+    // The matrix reads only explicit acceptance switches and runs before real local Tab creation; it only proves spawn/reclaim branches,
+    // and cannot replace the pass decision of the subsequent production Agent flow.
     run_local_pty_shell_matrix(cx, root, window, capture).await?;
     let (fixture_tab_id, a1_pane_id, a1_session_id) = ensure_local_continuity_tab(cx, root, window)
         .await
         .map_err(|error| {
-            // A1 创建请求与注册读回之间失败时没有任何可证明的 SessionId；不能按 Tab 扫描回收，
-            // 只能依赖组合根 shutdown 与私有 Job 兜底，因此错误文本必须明确这一点。
+            // If failure occurs between A1 create request and registry read-back there is no provable SessionId; cannot scan by Tab to reclaim,
+            // relying only on composition root shutdown and private Job fallback, so error text must state this explicitly.
             io::Error::other(format!(
                 "本地 Agent 验收 Tab 创建失败；A1 未登记唯一身份，未按会话回收，仅依赖组合根 shutdown 与 Job 兜底：{error}"
             ))
@@ -1891,8 +1891,8 @@ pub(super) async fn run_local_agent_continuity_flow(
     .await
 }
 
-/// 先用生产“新建本地终端”入口得到一个真实 Session，再确认它已成为可见且唯一的本地验收 Tab。
-/// 未就绪只继续轮询，避免把生产创建中的短暂空窗当成失败或伪造 pane。
+/// First obtain a real Session via production "New Local Terminal", then confirm it is the visible and sole local acceptance Tab.
+/// Not ready only keeps polling, avoiding treating a brief gap during production creation as failure or fabricating a pane.
 ///
 /// @author kongweiguang
 async fn ensure_local_continuity_tab(
@@ -1900,7 +1900,7 @@ async fn ensure_local_continuity_tab(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
 ) -> Result<(TabId, PaneId, SessionId), Box<dyn Error>> {
-    // 新建入口受正常设置加载和工作区恢复门禁约束；先等同一生产状态，避免一次性请求被启动阶段拒绝。
+    // The new entry is gated by normal settings load and workspace recovery; wait for the same production state first so a one-shot request is not rejected during startup.
     poll_root(
         cx,
         root,
@@ -1925,7 +1925,7 @@ async fn ensure_local_continuity_tab(
             root.request_right_rail_acceptance_local_tab(window, cx)
         })
     })?;
-    // request 返回后立即保存一次初态；status 可能在 4 秒 toast 后被清空，轮询期间保留最后一次非空值。
+    // Save an initial state immediately after request returns; status may be cleared after the 4-second toast, so keep the last non-empty value while polling.
     let initial_state = window.update(cx, |_, _, app| {
         root.read(app)
             .right_rail_acceptance_local_tab_creation_state()
@@ -1950,8 +1950,8 @@ async fn ensure_local_continuity_tab(
                 .first()
                 .map(|tab_id| root.right_rail_acceptance_terminal_panes(tab_id))
                 .unwrap_or_default();
-            // 超时回执保留最后投影，区分 added/active/ready/panes 哪一项未满足；
-            // 不延长 30s 期限，也不放宽后续挂载断言。
+            // The timeout receipt keeps the last projection, distinguishing which of added/active/ready/panes was unsatisfied;
+            // do not extend the 30s deadline or relax later mount assertions.
             let (creation_state, status) =
                 root.right_rail_acceptance_local_tab_creation_state();
             if let Some(status) = status.filter(|status| !status.trim().is_empty()) {
@@ -1975,8 +1975,8 @@ async fn ensure_local_continuity_tab(
             if !tab_ready {
                 return Ok(None);
             }
-            // 记录本轮真实创建的 A1 pane/session 身份；后续收尾只按这个 ID 关闭，不按 Tab
-            // 全量回收，切 Tab 后也能核对原 pane 没有被替换。
+            // Record the A1 pane/session identity really created this round; cleanup closes only by this ID, not batch-reclaiming by Tab,
+            // so even after switching tabs the original pane can be verified as unreplaced.
             let mut panes = root.right_rail_acceptance_terminal_panes(&added);
             if panes.len() != 1 {
                 return Ok(None);
@@ -1994,8 +1994,8 @@ async fn ensure_local_continuity_tab(
     Ok(created)
 }
 
-/// 激活 Agent 工具后等待生产面板挂载并暴露同一 Tab 的本地目标；真正的 launcher 选择与
-/// 会话错误仍由后续 catalog/readback 步骤严格返回，这里只等待界面就绪。
+/// After activating the Agent tool, wait for the production panel to mount and expose the same Tab's local target; real launcher selection and
+/// session errors are still strictly returned by later catalog/readback steps; here only wait for UI readiness.
 ///
 /// @author kongweiguang
 async fn activate_local_agent_panel(
@@ -2003,8 +2003,8 @@ async fn activate_local_agent_panel(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
 ) -> Result<(), Box<dyn Error>> {
-    // 本地入口与 SSH 入口共用 compact 投影规则：先让抽屉渲染出 Agent，再执行生产“新建对话”，
-    // 否则窄屏会沿用上一帧的活动工具并拒绝准备面板。
+    // Local and SSH entries share the compact projection rule: let the drawer render the Agent first, then run production "New Chat",
+    // otherwise narrow screens reuse the previous frame's active tool and refuse panel preparation.
     window.update(cx, |_, window, app| {
         root.update(app, |root, root_cx| {
             root.activate_right_rail_tool_for_acceptance(
@@ -2051,8 +2051,8 @@ async fn activate_local_agent_panel(
     }
 }
 
-/// 归档/关闭/目录清理的主错误必须保留类型和 source，同时把清理失败附在同一条链上。
-/// 单边失败直接返回原错误，避免为了统一格式丢掉 AppError 类别或底层 cause。
+/// The primary error of archive/close/catalog cleanup must keep type and source while attaching cleanup failures to the same chain.
+/// Return the original error directly on single-side failure, avoiding losing AppError category or underlying cause for uniform formatting.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -2062,7 +2062,7 @@ struct ContinuityCombinedError {
 }
 
 impl Display for ContinuityCombinedError {
-    /// 输出主错误原文与全部清理原因；清理详情不替代主失败，便于定位先发生的错误。
+    /// Output the primary error text and all cleanup reasons; cleanup details do not replace the primary failure, helping locate the earlier error.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
@@ -2075,7 +2075,7 @@ impl Display for ContinuityCombinedError {
 }
 
 impl Error for ContinuityCombinedError {
-    /// 主错误始终作为 source，调用方仍可沿原始错误链读取类型和超时原因。
+    /// The primary error always stays as source so callers can still read type and timeout cause along the original chain.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn Error + 'static)> {
@@ -2083,7 +2083,7 @@ impl Error for ContinuityCombinedError {
     }
 }
 
-/// 失败路径的清理错误不覆盖原始流程错误；两者都存在时合并展示并保留主错误链。
+/// Cleanup errors on failure paths do not override the original flow error; when both exist, merge display while keeping the primary chain.
 ///
 /// @author kongweiguang
 fn combine_continuity_failure(failure: Box<dyn Error>, cleanup: Vec<String>) -> Box<dyn Error> {
@@ -2097,8 +2097,8 @@ fn combine_continuity_failure(failure: Box<dyn Error>, cleanup: Vec<String>) -> 
     }
 }
 
-/// 归档、会话回收和目录清理按顺序合并：任一侧成功都不吞掉另一侧失败，
-/// 单边失败保持原错误类型/source，双边失败把清理原因附到主错误链。
+/// Merge archive, session reclaim, and catalog cleanup in order: success on either side never swallows the other's failure,
+/// single-side failure keeps original type/source, and double-side failure attaches cleanup reasons to the primary chain.
 ///
 /// @author kongweiguang
 fn merge_continuity_outcomes(
@@ -2116,9 +2116,9 @@ fn merge_continuity_outcomes(
     }
 }
 
-/// 连续性的公共主体只负责生产动作、身份读回、回收与目录清理；目标差异由 scope 决定。
-/// 失败时只回收本轮已记录身份的 Agent/A1/A2/B 会话，任一清理错误都与原始失败合并保留；
-/// 成功时同样显式 close_until 并回读，无法证明收敛时返回错误，由组合根 shutdown 继续兜底。
+/// The shared continuity subject only handles production actions, identity read-back, reclamation, and catalog cleanup; target differences are decided by scope.
+/// On failure reclaim only this round's Agent/A1/A2/B sessions with recorded identity, merging any cleanup error with the original failure;
+/// on success likewise explicitly close_until and read back, returning an error when convergence cannot be proven and leaving composition root shutdown as fallback.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -2132,12 +2132,12 @@ async fn run_agent_continuity_body(
     fixture_tab_id: TabId,
     resources: &mut ContinuityResources,
 ) -> Result<(), Box<dyn Error>> {
-    // 直接复用 Root 组合根注入的同一服务实例，隐藏期间按 session ID 读写仍走生产会话注册表；
-    // 隔离核对与夹具文件操作也走它的阻塞 worker，避免同步 IO 占用 GPUI 前台。
+    // Reuse the same service instance injected by the Root composition root; hidden read/write by session ID still goes through the production session registry;
+    // isolation checks and fixture file operations also use its blocking workers, avoiding synchronous IO occupying the GPUI foreground.
     let services = window.update(cx, |_, _, app| {
         root.read(app).right_rail_acceptance_agent_services()
     })?;
-    // 清单只读、配置在启动时复制到本轮输出目录；这里再次核对实际配置根，避免写入另一隔离域。
+    // The manifest is read-only and config is copied to this round's output directory at startup; recheck the actual config root here to avoid writing to another isolation domain.
     ensure_continuity_isolation(&services, capture).await?;
     let run_directory = create_continuity_run_directory(&services, capture).await?;
     let stage_path = run_directory.join("trigger.stage");
@@ -2168,8 +2168,8 @@ async fn run_agent_continuity_body(
         {
             cleanup_failures.push(format!("Agent 回收失败：{detail}"));
         }
-        // 入口选择面新建的额外 Agent 只按已读回身份回收；未读回身份的创建窗口由
-        // pending_creation 明确报告，仍不按 Tab/owner 扫描。
+        // Extra Agents newly created from the entry selector reclaim only by read-back identity; the creation window without read-back identity is explicitly reported
+        // by pending_creation, still never scanning by Tab/owner.
         for (agent_session_id, terminal_session_id) in &resources.extra_agent_sessions {
             if let Err(detail) = reclaim_continuity_agent(
                 &services,
@@ -2188,8 +2188,8 @@ async fn run_agent_continuity_body(
         {
             cleanup_failures.push(format!("本轮本地会话回收失败：{detail}"));
         }
-        // 创建请求已发出但尚未读回唯一身份时，任何按 Tab/owner 扫描都可能误伤用户会话；
-        // 这里不伪装逐会话回收，明确只依赖组合根 shutdown 与私有 Job 兜底。
+        // When the create request was sent but the unique identity is not read back, any Tab/owner scan could harm user sessions;
+        // do not pretend per-session reclaim here, explicitly relying only on composition root shutdown and private Job fallback.
         if let Some(phase) = resources.pending_creation {
             cleanup_failures.push(format!(
                 "{phase} 创建窗口未登记唯一会话身份，未逐会话回收；仅依赖组合根 shutdown 与 Job 兜底"
@@ -2207,8 +2207,8 @@ async fn run_agent_continuity_body(
         }
         None => Err(io::Error::other("Agent 连续性流程成功但缺少可归档的 Agent 会话身份").into()),
     };
-    // 入口选择面显式新建/无 Running 直接新建的 Agent 也必须归档，避免验收成功后留下
-    // 仍在运行的额外 CLI；任一侧失败都保留原错误并继续尝试其余清理。
+    // Agents explicitly created from the entry selector or via no-Running direct new must also be archived, avoiding leaving an extra running
+    // CLI after acceptance succeeds; failures on either side keep the original error and continue trying the remaining cleanup.
     for (agent_session_id, _) in &resources.extra_agent_sessions {
         archived = merge_continuity_outcomes(
             archived,
@@ -2216,8 +2216,8 @@ async fn run_agent_continuity_body(
             "入口新建 Agent 归档",
         );
     }
-    // 归档可能已移除 Agent 会话；按注册表存在性跳过已消失的 ID，再对本轮仍有身份的
-    // 本地 PTY 执行 close_until，避免把“已不在注册表”误报成关闭失败。
+    // Archiving may have removed the Agent session; skip IDs gone from the registry, then run close_until on local PTYs
+    // still identified this round, avoiding misreporting "no longer in registry" as close failure.
     let session_cleanup =
         reclaim_tracked_sessions_if_present(&services, resources.all_terminal_session_ids())
             .await
@@ -2227,10 +2227,10 @@ async fn run_agent_continuity_body(
     merge_continuity_outcomes(outcome, directory_cleanup, "运行目录清理")
 }
 
-/// 根据注册表实际存在的本轮 ID 逐个 close_until；不按 Tab 或 owner 扫描，因此不会关闭
-/// 不属于本轮的 fixture/用户会话。已不在注册表的 ID 视为无需再关闭，而不是伪造一次成功关闭。
-/// 失败时保留首个类型化 `AppError` 作为主错误，全部会话的失败原因经 `ContinuityCombinedError`
-/// 的 detail 链保留：`AppError` 的公开文案按安全约定只能是源码常量，动态明细不能进入公开消息。
+/// close_until each this-round ID actually present in the registry; no Tab or owner scanning, so fixture/user sessions
+/// outside this round are never closed. IDs no longer in the registry are treated as needing no close, not as a faked successful close.
+/// On failure keep the first typed `AppError` as primary error, with all session failure reasons retained via `ContinuityCombinedError`
+/// detail chain: AppError public copy is by safety convention only a source constant, so dynamic details cannot enter public messages.
 ///
 /// @author kongweiguang
 async fn reclaim_tracked_sessions_if_present(
@@ -2267,8 +2267,8 @@ async fn reclaim_tracked_sessions_if_present(
                     }
                 }
             }
-            // 失败原因作为数据带回外层折叠：executor 的结果错误类型只接受 `AppError`，
-            // 而其公开文案必须是固定常量，两者都无法在闭包内携带逐会话的动态明细。
+            // Failure reasons return as data folded by the outer layer: the executor result error type only accepts `AppError`,
+            // whose public copy must be fixed constants, so neither can carry per-session dynamic details inside the closure.
             let outcome = match first_failure {
                 None => Ok(details.join("；")),
                 Some(primary) => Err((primary, failure_reasons.join("；"))),
@@ -2285,7 +2285,7 @@ async fn reclaim_tracked_sessions_if_present(
     }
 }
 
-/// 关闭与收敛判定本身不启动新 task，便于额外会话清理循环复用同一语义。
+/// Closing and convergence checks start no new task, letting extra session cleanup loops reuse the same semantics.
 ///
 /// @author kongweiguang
 async fn reclaim_continuity_session_direct(
@@ -2311,8 +2311,8 @@ async fn reclaim_continuity_session_direct(
     continuity_reclaim_result(session_id, close, remaining)
 }
 
-/// 连续性主体只负责生产动作和身份读回；资源回收、目录清理和归档由外层统一处理，
-/// 保证任一阶段失败都不会跳过本轮 PTY 或触发文件的清理。
+/// The continuity subject only handles production actions and identity read-back; resource reclaim, catalog cleanup, and archiving are handled uniformly outside,
+/// ensuring no phase failure skips cleaning up this round's PTYs or trigger files.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -2462,7 +2462,7 @@ async fn run_continuity_agent_session(
         read_agent_continuity_identity(services, &agent_session_id, &terminal_session_id).await?;
     assert_continuity_identity(&identity_before, &identity_before, "before tab switch")?;
 
-    // 在历史继续涉及的持久化前覆盖真实失焦输出，避免无关绑定写入失败掩盖该回归。
+    // Overwrite real unfocused output before the persistence involved in history continuation, avoiding unrelated binding write failures masking this regression.
     run_native_window_activity(
         cx,
         root,
@@ -2478,8 +2478,8 @@ async fn run_continuity_agent_session(
         "native_second_top_level_window_kept_agent_output_current",
     )
     .await?;
-    // 新建成功后生产面板停留在会话视图；主题与居中取证必须先经生产“新建对话”动作
-    // 回到入口落地页，否则入口列未挂载，不能把会话视图误当成 landing。
+    // After successful creation the production panel stays in the session view; theme and centering evidence must first return to the entry landing page via production "New Chat"
+    // or the entry column is unmounted and the session view is mistaken for landing.
     if !window.update(cx, |_, _, app| {
         root.update(app, |root, cx| match target {
             ContinuityTarget::Fixture(host_id) => {
@@ -2508,7 +2508,7 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 旧会话只从历史行进入：继续原运行会话，保持同一 Agent/终端身份，不新建或重绑。
+    // Old sessions are entered only from history rows: continue the original running session, keeping the same Agent/terminal identity without creating or rebinding.
     if !window.update(cx, |_, _, app| {
         root.update(app, |root, cx| match target {
             ContinuityTarget::Fixture(host_id) => {
@@ -2537,8 +2537,8 @@ async fn run_continuity_agent_session(
                     root.right_rail_acceptance_agent_operation_state_local(cx)?
                 }
             };
-            // 超时回执保留最后投影，区分选择未更新或生命周期不是 Running；
-            // 不延长期限，也不放宽后续身份断言。
+            // The timeout receipt keeps the last projection, distinguishing selection not updated or lifecycle not Running;
+            // do not extend the deadline or relax later identity assertions.
             continue_state = format!(
                 "busy={busy} loading={loading} verified={verified} status={status:?} selected_agent={:?} selected_terminal={:?} lifecycle={:?} target_terminal={:?} target_generation={:?} session_count={}",
                 state.selected_agent_session_id(),
@@ -2570,8 +2570,8 @@ async fn run_continuity_agent_session(
     )
     .await?;
     wait_for_agent_panel_idle(cx, root, window, target, "历史行继续后刷新完成").await?;
-    // 历史继续可能按现有规则持久化首选终端并推进绑定代次；以该动作后的状态作为
-    // 后续 Tab 切换连续性基线，避免把显式动作误判为切换期间的重绑。
+    // History continuation may persist the preferred terminal and advance the binding generation per existing rules; use the post-action state as the
+    // baseline for later Tab-switch continuity, avoiding mistaking an explicit action for a rebind during switching.
     let panel_before = window.update(cx, |_, _, app| {
         root.read(app).right_rail_acceptance_agent_panel_state(app)
     })?;
@@ -2602,7 +2602,7 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 第二段原生 activity 在草稿已回显、选择已收起后执行，证明草稿/过滤/身份不因窗口切换丢失。
+    // The second native activity segment runs after the draft echoed and selection collapsed, proving draft/filter/identity are not lost across window switches.
     run_native_window_activity(
         cx,
         root,
@@ -2619,8 +2619,8 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 本地隔离入口额外覆盖同一 Tab 的真实分屏：用生产 Split/Focus 事件创建并切换到 A2，
-    // 再由服务身份、面板选择和草稿回读证明 Agent 仍绑定 A1，最后显式回收 A2。
+    // The local isolation entry additionally covers real split of the same Tab: create and switch to A2 via production Split/Focus events,
+    // then prove via service identity, panel selection, and draft read-back that the Agent is still bound to A1, finally reclaim A2 explicitly.
     if matches!(target, ContinuityTarget::Local) {
         verify_same_tab_second_pane(
             cx,
@@ -2638,8 +2638,8 @@ async fn run_continuity_agent_session(
         .await?;
     }
 
-    // 切 Tab 前固定 A1 的进程身份；恢复原 Tab 后必须仍是同一 SessionId/PID，且该 Tab 只能
-    // 回到原 A1 pane，不能由新建 pane 或另一个本地会话冒充。
+    // Pin A1's process identity before switching tabs; after restoring the original Tab it must still be the same SessionId/PID, and that Tab can only
+    // return to the original A1 pane, never impersonated by a new pane or another local session.
     let a1_identity_before = match resources.a1_session_id.as_ref() {
         Some(a1_session_id) => {
             let identity = read_continuity_session_identity(services, a1_session_id).await?;
@@ -2680,7 +2680,7 @@ async fn run_continuity_agent_session(
                 .filter(|tab_id| !tabs_before.contains(tab_id))
                 .cloned()
                 .collect::<Vec<TabId>>();
-            // 只接受恰好新增一个 Tab 且它已成为活动 Tab，避免把重复创建或激活失败当成成功。
+            // Accept only exactly one new Tab which has become active, avoiding treating duplicate creation or activation failure as success.
             if added.len() != 1 {
                 return Ok(None);
             }
@@ -2712,8 +2712,8 @@ async fn run_continuity_agent_session(
     }
     resources.b_session_id = Some(b_session.clone());
     resources.pending_creation = None;
-    // B 必须是带真实进程号的 Running 会话；A2 的关闭前身份保留在 resources 中，
-    // 这里同时排除 session ID 和 PID 复用，避免把 A2 的残留或重建误认为新 Tab 的 B。
+    // B must be a Running session with a real process ID; A2's pre-close identity stays in resources,
+    // excluding both session ID and PID reuse here so A2 residue or rebuild is not mistaken for the new Tab's B.
     let b_identity = read_continuity_session_identity(services, &b_session).await?;
     if b_identity.lifecycle != SessionLifecycle::Running || b_identity.process_id.is_none() {
         return Err(io::Error::other(format!(
@@ -2771,7 +2771,7 @@ async fn run_continuity_agent_session(
         &hidden_marker,
     )
     .await?;
-    // 窄栏/200% 下 marker 可能跨行；与等待函数一致按去空白文本复核。
+    // Under narrow columns/200% the marker may wrap; recheck on whitespace-stripped text like the wait function.
     let normalized_hidden: String = hidden_text
         .chars()
         .filter(|character| !character.is_whitespace())
@@ -2782,11 +2782,11 @@ async fn run_continuity_agent_session(
         )
         .into());
     }
-    // 第二个受控阶段只证明后台 PTY 能再次响应同一触发文件；这是有界的两阶段验证，
-    // 不把两次成功夸大为“无限持续输出”。模板每次消费触发文件后都会再输出一个 stage 标记。
+    // The second controlled stage only proves the background PTY can respond to the same trigger file again; this is bounded two-stage verification,
+    // not exaggerating two successes into "unlimited continuous output". The template outputs another stage marker after each trigger file consumption.
     publish_continuity_stage(services, stage_path).await?;
-    // 第二次调用只验证后台 PTY 能再次响应同一触发文件，输出内容已由上一阶段断言覆盖；
-    // 超时或读取失败仍由函数内部返回错误，因此这里丢弃返回值是安全的。
+    // The second call only verifies the background PTY responds to the same trigger file again, with output content already covered by the previous stage assertion;
+    // timeout or read failure still returns errors inside the function, so discarding the return value here is safe.
     let _hidden_text = wait_for_hidden_stage_count(
         cx,
         services,
@@ -2859,8 +2859,8 @@ async fn run_continuity_agent_session(
         "complete Agent output after switching back",
     )
     .await?;
-    // 右栏终端较窄，marker 可能跨行；与 wait_for_agent_root_text 一样按去空白文本复核，
-    // 避免把渲染折行误判成切 Tab 后输出或草稿丢失。
+    // The right-rail terminal is narrow and the marker may wrap; recheck on whitespace-stripped text like wait_for_agent_root_text,
+    // avoiding mistaking wrapped rendering for lost output or draft after switching tabs.
     let normalized_returned: String = returned_text
         .chars()
         .filter(|character| !character.is_whitespace())
@@ -2891,8 +2891,8 @@ async fn run_continuity_agent_session(
     let identity_after =
         read_agent_continuity_identity(services, &agent_session_id, &terminal_session_id).await?;
     assert_continuity_identity(&identity_before, &identity_after, "after switching back")?;
-    // 切回原 Tab 后复核 A1 的 pane/session 与 PID 连续性；仅看到旧输出或面板仍选中同一
-    // SessionId 不足以证明原 pane 进程没有被替换。
+    // After switching back to the original Tab, recheck A1's pane/session and PID continuity; seeing old output or the panel still selecting the same
+    // SessionId is insufficient to prove the original pane process was not replaced.
     if let (Some(a1_pane_id), Some(a1_session_id), Some(a1_before)) = (
         resources.a1_pane_id.as_ref(),
         resources.a1_session_id.as_ref(),
@@ -2971,8 +2971,8 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 返回入口后“进入”始终新建：获得新的 Agent/终端身份，不恢复原会话；随后退出额外会话，
-    // 保证后续“无 Running”步骤不会被它干扰。
+    // After returning to the entry, "Enter" always creates new: obtains a new Agent/terminal identity without restoring the old session; then exit the extra session,
+    // ensuring the later no-Running step is not disturbed by it.
     if !window.update(cx, |_, _, app| {
         root.update(app, |root, cx| match target {
             ContinuityTarget::Fixture(host_id) => {
@@ -3037,7 +3037,7 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 先等额外 CLI 的 ready marker，再发送 exit，避免把启动中的输入缓冲误判为退出失败。
+    // Wait for the extra CLI's ready marker first, then send exit, avoiding misjudging startup input buffering as exit failure.
     wait_for_agent_root_text(
         cx,
         root,
@@ -3063,8 +3063,8 @@ async fn run_continuity_agent_session(
         },
     )
     .await?;
-    // 显式新建的 CLI 退出后，面板可能仍在刷新历史；先等 busy/loading 收敛并重新核验，
-    // 再切回原运行会话，避免把刷新窗口误判成“无法切回”。
+    // After the explicitly created CLI exits the panel may still be refreshing history; wait for busy/loading convergence and reverify,
+    // then switch back to the original running session, avoiding mistaking the refresh window for "cannot switch back".
     wait_for_agent_panel_idle(cx, root, window, target, "入口显式新建退出后刷新完成").await?;
     if !window.update(cx, |_, _, app| {
         root.update(app, |root, cx| match target {
@@ -3122,7 +3122,7 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 停止后无 Running（历史仍在）：“进入”仍只新建，不恢复已结束记录。
+    // After stopping with no Running (history still present): "Enter" still only creates new and does not restore ended records.
     if !window.update(cx, |_, _, app| {
         root.update(app, |root, cx| match target {
             ContinuityTarget::Fixture(host_id) => {
@@ -3225,7 +3225,7 @@ async fn run_continuity_agent_session(
     )
     .await?;
 
-    // 四条真实历史下补测固定视口：默认三条完整、第四条在内部滚动范围外，滚轮可达末行。
+    // With four real history rows, additionally test the fixed viewport: default three complete, fourth outside internal scroll range, wheel reaches the last row.
     let mut known_agent_ids = vec![agent_session_id.clone()];
     known_agent_ids.extend(
         resources
@@ -3249,9 +3249,9 @@ async fn run_continuity_agent_session(
     Ok(())
 }
 
-/// 同一 Tab 内用生产 Split/Focus 事件创建第二个真实本地 pane，验证 Agent 仍绑定 A1 且草稿、
-/// 面板实体和首选绑定不变，最后经生产 pane 关闭路径回收 A2 并回读注册表与 pane 收敛。
-/// A2 的创建、焦点和回收都不经过验收 setter 伪造，也不依赖服务级 close 绕过 UI 资源状态。
+/// Use production Split/Focus events in the same Tab to create a second real local pane, verifying the Agent stays bound to A1 and draft,
+/// panel entity, and preferred binding stay unchanged, finally reclaiming A2 via production pane close and reading back registry and pane convergence.
+/// A2 creation, focus, and reclaim never use acceptance setters to fake or service-level close bypassing UI resource state.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -3298,8 +3298,8 @@ async fn verify_same_tab_second_pane(
     resources
         .a1_session_id
         .get_or_insert_with(|| a1_session.clone());
-    // 记录 A1 的实际 PaneId，切回原 Tab 后必须仍由同一 pane/session 对承载，不能只看
-    // 面板里还选中了同一个 SessionId 就宣称原 pane 未变。
+    // Record A1's actual PaneId; after switching back to the original Tab it must still be carried by the same pane/session pair, not merely
+    // the same SessionId selected in the panel, to claim the original pane is unchanged.
     resources.a1_pane_id = Some(a1_pane.clone());
     let panel_before = window.update(cx, |_, _, app| {
         root.read(app).right_rail_acceptance_agent_panel_state(app)
@@ -3338,7 +3338,7 @@ async fn verify_same_tab_second_pane(
                         && session != agent_terminal_session_id
                 })
                 .collect::<Vec<_>>();
-            // 只接受恰好新增一个 pane/session，避免把原 pane 重挂或 Agent PTY 误当成 A2。
+            // Accept only exactly one new pane/session, avoiding mistaking a remounted original pane or the Agent PTY for A2.
             if added.len() != 1 {
                 return Ok(None);
             }
@@ -3352,12 +3352,12 @@ async fn verify_same_tab_second_pane(
     if a2_session == a1_session || a2_session == *agent_terminal_session_id {
         return Err(io::Error::other("A2 必须是独立于 A1 与 Agent PTY 的真实会话").into());
     }
-    // 分屏一旦暴露新的真实 session 就立即登记；后续 Running 或焦点校验失败时，
-    // 异常收尾仍能按这个身份关闭 A2，而不是依赖整个 Tab 扫描。
+    // Register immediately once the split exposes a new real session; if later Running or focus checks fail,
+    // abnormal cleanup can still close A2 by this identity instead of scanning the whole Tab.
     resources.a2_session_id = Some(a2_session.clone());
     resources.pending_creation = None;
-    // 先冻结 A2 的会话与进程身份，再显式关闭；后续 B 复核必须同时排除这个已关闭身份，
-    // 不能因为 A2 已从清理集合移除就失去“B 不是 A2 复用”的证据。
+    // Freeze A2's session and process identity first, then close explicitly; later B verification must exclude this closed identity,
+    // so removing A2 from the cleanup set does not lose evidence that B is not a reuse of A2.
     let a2_identity = read_continuity_session_identity(services, &a2_session).await?;
     if a2_identity.lifecycle != SessionLifecycle::Running || a2_identity.process_id.is_none() {
         return Err(io::Error::other(format!(
@@ -3480,9 +3480,9 @@ async fn verify_same_tab_second_pane(
         },
     )
     .await?;
-    // 通过生产 UI 关闭路径（Close 事件 → controller → Root 资源 close → remove_closed_session）
-    // 回收 A2：只有这条路径会把 pane 从 workspace_runtime 和布局中移除。直接调用服务级
-    // close_until 只能关闭 PTY，pane 会带着已死会话留在 Ready 状态，后续单 pane 断言必然失败。
+    // Reclaim A2 via the production UI close path (Close event -> controller -> Root resource close -> remove_closed_session):
+    // only this path removes the pane from workspace_runtime and layout. Calling service-level
+    // close_until only closes the PTY, leaving a dead-session pane in Ready state, so the later single-pane assertion necessarily fails.
     let (a2_pane_for_close, a2_session_for_close) = (a2_pane.clone(), a2_session.clone());
     window.update(cx, |_, window, app| {
         root.update(app, |root, cx| {
@@ -3495,18 +3495,18 @@ async fn verify_same_tab_second_pane(
             )
         })
     })?;
-    // 等待真实回收收敛，三个条件必须同时成立：
-    // 1) 注册表读回权威生命周期为 Closed（`Exited` 只是子进程结束，ManagedSession 仍持有
-    //    writer、引擎与待清理所有权，不能据此认定已回收）；条目被移除时读回同样折叠为 Closed；
-    // 2) 运行态 pane 与 session 映射都已消失——`right_rail_acceptance_terminal_panes` 会过滤
-    //    布局外与非 Ready pane，不能证明 workspace_runtime 中的 Closing pane 已移除；
-    // 3) 已提交布局不再引用 A2。候选布局在 controller `begin_close_pane` 时同步移除 A2，
-    //    只看布局或只看 Ready pane 都会在 close 完成前提前通过。
-    // list 找到条目后 runtime_metadata 可能恰逢关闭移除而返回 NotFound；这只在绝对期限内允许
-    // 重试，期限已到或其它错误必须失败，不能把“读不到”推断成已关闭。
+    // Wait for real reclaim convergence; three conditions must all hold:
+    // 1) Registry read-back authoritative lifecycle is Closed (`Exited` only means the child ended, while ManagedSession still holds
+    //    writer, engine, and pending cleanup ownership, so it cannot be considered reclaimed); when the entry is removed read-back also folds to Closed;
+    // 2) Runtime pane and session mappings have both disappeared — `right_rail_acceptance_terminal_panes` filters non-layout and non-Ready panes,
+    //    so it cannot prove a Closing pane in workspace_runtime was removed;
+    // 3) The committed layout no longer references A2. The candidate layout synchronously removes A2 at controller `begin_close_pane`,
+    //    so checking only layout or only Ready panes passes early before close completes.
+    // After list finds the entry, runtime_metadata may return NotFound if close removes it at that moment; retry only within the absolute deadline,
+    // and fail on deadline or other errors, never inferring closed from "cannot read".
     let convergence_deadline = Instant::now() + super::PANEL_FRAME_TIMEOUT;
     let mut last_registry: Option<ContinuitySessionIdentity> = None;
-    // 不预置成功值：只有轮询真正执行过才有“最近一次”结果，避免把未观测当成已收敛。
+    // Do not pre-seed a success value: only a poll that truly ran has a "latest" result, avoiding treating unobserved as converged.
     let mut last_removal: Option<Result<(), String>>;
     let a2_closed_lifecycle = loop {
         let registry = read_continuity_session_identity(services, &a2_session).await;
@@ -3558,12 +3558,12 @@ async fn verify_same_tab_second_pane(
     Ok(())
 }
 
-/// 读取任意真实本地会话的注册表生命周期与 PTY 进程号；只按精确 SessionId 查询，
-/// 不扫描 Tab 或猜测目标，避免把同 Tab 的其他 pane 当作本轮资源。
-/// 只有注册表已无该条目时才跳过 `runtime_metadata`（关闭成功即移除，缺失代表已收敛）；
-/// 条目仍在时元数据读取失败必须原样上抛，不能吞成 `process_id=None` 让 Running/PID 断言
-/// 以含混的身份差异失败，掩盖真正的注册表或取消原因。返回类型保留 `AppError` 而不是立即
-/// 装箱，使回收轮询能按公开错误码窄化 `NotFound` 竞态，同时其它错误仍原样失败。
+/// Read registry lifecycle and PTY process ID of any real local session; query only by exact SessionId,
+/// never scanning Tabs or guessing targets, avoiding treating other panes in the same Tab as this round's resources.
+/// Skip `runtime_metadata` only when the registry no longer has the entry (removed on close success, missing means converged);
+/// while the entry exists, metadata read failures must propagate as-is, never swallowed into `process_id=None` making Running/PID assertions
+/// fail with ambiguous identity differences and mask real registry or cancel causes. The return type keeps `AppError` without boxing immediately,
+/// so the reclaim poll can narrow the `NotFound` race by public error code while other errors still fail as-is.
 ///
 /// @author kongweiguang
 async fn read_continuity_session_identity(
@@ -3583,8 +3583,8 @@ async fn read_continuity_session_identity(
                 .into_iter()
                 .find(|item| item.session_id == lookup_id)
                 .map(|item| item.lifecycle);
-            // 条目仍存在才读元数据；把结果保留为 AppResult 而不是当场 ?，让“读取失败”与
-            // “条目已消失”两种形态在纯函数里分别处理，避免失败被折叠成 process_id=None。
+            // Read metadata only when the entry still exists; keep the result as AppResult instead of `?` immediately, so "read failure" and
+            // "entry disappeared" are handled separately in pure functions, avoiding folding failures into process_id=None.
             let metadata = match lifecycle {
                 Some(_) => Some(
                     sessions
@@ -3600,9 +3600,9 @@ async fn read_continuity_session_identity(
     continuity_session_observation(session_id, lifecycle, metadata)
 }
 
-/// 回收轮询对一次注册表读取的分类。`list` 找到条目后 `runtime_metadata` 恰逢关闭移除会返回
-/// `NotFound`，这是可重试的竞态而不是回收证据；仅在绝对期限内重试，期限到达或其它错误原样失败，
-/// 绝不在没有权威读回的情况下推断已关闭。
+/// Classification of one registry read by the reclaim poll. After `list` finds the entry, `runtime_metadata` returns
+/// `NotFound` if close removes it at that moment; this is a retryable race, not reclaim evidence; retry only within the absolute deadline, fail as-is on deadline or other errors,
+/// and never infer closed without authoritative read-back.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -3611,8 +3611,8 @@ enum ContinuityConvergenceStep {
     Retry,
 }
 
-/// 只把 `NotFound` 视为可能由并发移除造成的可重试竞态，并要求仍未到达绝对期限；
-/// 其余错误（包括取消、超时、基础设施失败）保持类型与 source 立即返回。
+/// Treat only `NotFound` as a possibly concurrent-removal retryable race, and require the absolute deadline not yet reached;
+/// all other errors (including cancel, timeout, infrastructure failure) keep type and source and return immediately.
 ///
 /// @author kongweiguang
 fn continuity_convergence_step(
@@ -3628,10 +3628,10 @@ fn continuity_convergence_step(
     }
 }
 
-/// 把“注册表生命周期 + 可选的元数据结果”折叠成身份证据。抽成纯函数是为了让
-/// “条目缺失 = Closed”和“条目存在但读取失败 = 原样失败”两条边界可被单测固定，
-/// 不依赖真实会话服务或窗口。元数据结果对应 `SessionRuntimeMetadata.process_id`，
-/// 进程号本身可缺失，因此内层仍是 `Option<u32>`，不能把“无元数据结果”与“无进程号”混同。
+/// Fold "registry lifecycle + optional metadata result" into identity evidence. Pure function so
+/// "entry missing = Closed" and "entry exists but read failed = fail as-is" boundaries are pinned by unit tests,
+/// without real session services or windows. The metadata result corresponds to `SessionRuntimeMetadata.process_id`,
+/// and the process ID itself may be missing, so the inner type stays `Option<u32>`, never conflating "no metadata result" with "no process ID".
 ///
 /// @author kongweiguang
 fn continuity_session_observation(
@@ -3640,9 +3640,9 @@ fn continuity_session_observation(
     metadata: Option<AppResult<Option<u32>>>,
 ) -> AppResult<ContinuitySessionIdentity> {
     let process_id = match (lifecycle, metadata) {
-        // 注册表已移除：关闭成功的收敛形态，没有可读的运行时元数据。
+        // Registry removed: the converged form of close success, with no runtime metadata to read.
         (None, None) => None,
-        // 条目仍在但缺少元数据结果属于内部不一致，明确失败而不是猜成已关闭。
+        // Entry still present but missing metadata result is an internal inconsistency; fail explicitly instead of guessing closed.
         (Some(_), None) => {
             return Err(AppError::conflict(
                 "Agent 连续性会话仍在注册表中，但缺少运行时元数据读取结果",
@@ -3658,14 +3658,14 @@ fn continuity_session_observation(
     Ok(ContinuitySessionIdentity {
         session_id,
         process_id,
-        // 注册表已移除时按 Closed 处理；这里只用于已关闭资源的证据，Running 断言由调用方明确要求
-        // Some(Running)，不会把缺失条目当成仍存活。
+        // Treat registry removal as Closed; only for evidence of closed resources, while Running assertions are explicitly required
+        // by callers as Some(Running), never treating a missing entry as still alive.
         lifecycle: lifecycle.unwrap_or(SessionLifecycle::Closed),
     })
 }
 
-/// `RuntimeMetadata` 的 process_id 可缺失，身份连续性必须要求关闭前已有进程号；只有
-/// SessionId 相同不足以证明 PTY 没有被关闭后重建，因此这里把生命周期、Running 和 PID 一起比较。
+/// `RuntimeMetadata` process_id may be missing, and identity continuity must require a process ID before close; only
+/// the same SessionId is insufficient to prove the PTY was not rebuilt after close, so compare lifecycle, Running, and PID together.
 ///
 /// @author kongweiguang
 fn continuity_running_identity_continues(
@@ -3678,8 +3678,8 @@ fn continuity_running_identity_continues(
         && current.session_id == before.session_id
 }
 
-/// B 必须同时排除已关闭 A2 的 SessionId 和进程号；只比较其中一个会把 PID 复用或残留
-/// 会话误判为新 Tab 的独立资源。
+/// B must exclude both the closed A2's SessionId and process ID; comparing only one mistakes PID reuse or residual
+/// sessions for the new Tab's independent resource.
 ///
 /// @author kongweiguang
 fn b_reuses_closed_a2(
@@ -3691,7 +3691,7 @@ fn b_reuses_closed_a2(
     })
 }
 
-/// 直接读取共享服务的 Agent/PTY 身份；切换期间不依赖 Root 当前选择，也不启动第二个 watcher。
+/// Read the Agent/PTY identity directly from shared services; do not rely on Root's current selection during switching or start a second watcher.
 ///
 /// @author kongweiguang
 async fn read_agent_continuity_identity(
@@ -3715,9 +3715,9 @@ async fn read_agent_continuity_identity(
             Ok::<_, kerminal_application::AppError>((view, listed, metadata))
         })
         .await?;
-    // 流程已经拿到并持续使用同一个 terminal session，投影忽然没有 terminal 说明 Agent
-    // 视图与预期不符。这里不能生成一个随机 SessionId 顶替：那只会让后续身份比较报
-    // “identity changed”，掩盖真正原因，也无法对应任何真实进程。
+    // The flow already obtained and keeps using the same terminal session; a projection suddenly lacking terminal means the Agent
+    // view disagrees with expectations. Never generate a random SessionId as substitute: that only makes later identity comparison report
+    // "identity changed", hiding the real cause and corresponding to no real process.
     let terminal = view.terminal.as_ref().ok_or_else(|| {
         io::Error::other(format!(
             "Agent continuity view lost its terminal while expecting {terminal_session_id}"
@@ -3737,7 +3737,7 @@ async fn read_agent_continuity_identity(
     })
 }
 
-/// 切换前后只允许身份、生命周期、绑定和会话集合保持不变；任一差异都说明发生了创建、恢复、停止或重绑。
+/// Before and after switching, only identity, lifecycle, binding, and session set may stay unchanged; any difference means creation, recovery, stop, or rebind occurred.
 ///
 /// @author kongweiguang
 fn assert_continuity_identity(
@@ -3787,7 +3787,7 @@ fn assert_continuity_identity(
     Ok(())
 }
 
-/// 通过共享服务写入同一 Agent PTY；隐藏期间不借用 Root 输入绑定，也不改变 owner/generation。
+/// Write to the same Agent PTY through shared services; while hidden do not borrow Root input binding and do not change owner/generation.
 ///
 /// @author kongweiguang
 async fn write_agent_terminal_input(
@@ -3808,7 +3808,7 @@ async fn write_agent_terminal_input(
     Ok(())
 }
 
-/// 读取显式 Agent/PTY 的渲染文本与生命周期；B 活跃时用它证明 A 仍在产生新输出。
+/// Read render text and lifecycle of the explicit Agent/PTY; while B is active use it to prove A still produces new output.
 ///
 /// @author kongweiguang
 async fn read_hidden_agent_terminal(
@@ -3842,7 +3842,7 @@ async fn read_hidden_agent_terminal(
     Ok((lifecycle, text))
 }
 
-/// 在 B 活跃期间轮询 A 的 PTY 快照，直到同步 marker 真正出现；超时按未观测到新输出失败。
+/// Poll A's PTY snapshot while B is active until the sync marker truly appears; timeout fails as new output unobserved.
 ///
 /// @author kongweiguang
 async fn wait_for_hidden_agent_text(
@@ -3856,8 +3856,8 @@ async fn wait_for_hidden_agent_text(
     loop {
         let (lifecycle, text) =
             read_hidden_agent_terminal(services, agent_session_id, terminal_session_id).await?;
-        // 200% UI rem/窄栏下终端列数更少，长 stage marker 可能跨行；marker 不含空白，
-        // 按去空白文本检查内容，避免把折行当成后台 PTY 没有输出。
+        // At 200% UI rem/narrow columns the terminal has fewer columns and long stage markers may wrap; markers contain no whitespace,
+        // so check content on whitespace-stripped text, avoiding mistaking wrapping for no background PTY output.
         let normalized: String = text
             .chars()
             .filter(|character| !character.is_whitespace())
@@ -3875,8 +3875,8 @@ async fn wait_for_hidden_agent_text(
     }
 }
 
-/// 有界地等待后台 Agent PTY 对同一触发文件产生指定次数的 stage 输出。只要求达到计数，
-/// 不轮询无限流，也不把两个阶段解释为持续输出能力；超时仍返回当前文本便于定位。
+/// Bound-wait for the background Agent PTY to emit the specified number of stage outputs for the same trigger file. Only require reaching the count,
+/// never polling an infinite stream or interpreting two stages as continuous output capability; timeout still returns current text for locating issues.
 ///
 /// @author kongweiguang
 async fn wait_for_hidden_stage_count(
@@ -3891,7 +3891,7 @@ async fn wait_for_hidden_stage_count(
     loop {
         let (lifecycle, text) =
             read_hidden_agent_terminal(services, agent_session_id, terminal_session_id).await?;
-        // 与首段一样按去空白文本计数，兼容窄栏/200% 下的行折返。
+        // Count on whitespace-stripped text like the first segment, compatible with line wrapping under narrow columns/200%.
         let normalized: String = text
             .chars()
             .filter(|character| !character.is_whitespace())
@@ -3910,8 +3910,8 @@ async fn wait_for_hidden_stage_count(
     }
 }
 
-/// 只把 UI 明确报告的“尚未建立 pane/candidate/panel”视为暂态；目标不匹配、工具错误或
-/// renderer 身份不一致仍立即失败，避免把生产绑定错误掩盖成超时。
+/// Treat as transient only UI-explicit "pane/candidate/panel not yet established"; target mismatch, tool errors, or
+/// renderer identity mismatch still fail immediately, avoiding masking production binding errors as timeout.
 ///
 /// @author kongweiguang
 fn continuity_agent_not_ready(message: &str) -> bool {
@@ -3924,10 +3924,10 @@ fn continuity_agent_not_ready(message: &str) -> bool {
     )
 }
 
-/// 等待 Root 当前 Agent 画布同时包含全部阶段 marker；只接受生产 watcher 投影。
-/// 焦点切换或面板换挂期间，候选尚未建立会短暂报错；仅对上述明确暂态在统一期限内重试，
-/// 其它错误立即带回，避免掩盖真实目标变化。参数都是必传的独立身份，压缩成结构体
-/// 只会把同文件既有 helper 的直接调用惯例改成本任务独有的包装层。
+/// Wait for the Root current Agent canvas to contain all stage markers; accept only the production watcher projection.
+/// During focus switch or panel remount, the candidate may briefly error before being established; retry only those explicit transients within the unified deadline,
+/// returning other errors immediately, avoiding masking real target changes. Parameters are required independent identities; compressing into a struct
+/// would only turn existing helper direct-call conventions in this file into task-specific wrappers.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -3943,8 +3943,8 @@ async fn wait_for_agent_root_text(
 ) -> Result<String, Box<dyn Error>> {
     let deadline = Instant::now() + super::PANEL_FRAME_TIMEOUT;
     let mut last_not_ready = None;
-    // 超时回执只保留最后投影的有界尾部，区分“输入未到达/未回显”和“渲染快照未刷新”；
-    // 不输出完整终端内容，也不放宽 Running 与 marker 断言。
+    // Timeout receipts keep only a bounded tail of the last projection, distinguishing "input not arrived/echoed" from "render snapshot not refreshed";
+    // output no full terminal content and do not relax Running or marker assertions.
     let mut last_output: Option<(SessionLifecycle, usize, String)> = None;
     loop {
         let output = window.update(cx, |_, _, app| {
@@ -3988,8 +3988,8 @@ async fn wait_for_agent_root_text(
                 text.len(),
                 format!("head={head:?} tail={tail:?}"),
             ));
-            // 右栏终端较窄，长 marker 可能跨行折行；marker 本身不含空白，按去空白后的文本
-            // 检查内容，避免把渲染宽度当成内容缺失。
+            // The right-rail terminal is narrow and long markers may wrap; markers themselves contain no whitespace, so check content on
+            // whitespace-stripped text, avoiding mistaking render width for missing content.
             let normalized: String = text
                 .chars()
                 .filter(|character| !character.is_whitespace())
@@ -4020,7 +4020,7 @@ async fn wait_for_agent_root_text(
     }
 }
 
-/// 只在已证明隔离的私有桌面显示本进程窗口，让 Windows 发出原生显示事件同步 GPUI 可见性。
+/// Show this process's window only on a proven isolated private desktop, letting Windows emit native show events to sync GPUI visibility.
 ///
 /// @author kongweiguang
 fn set_activity_main_window_visible(
@@ -4068,8 +4068,8 @@ fn set_activity_main_window_visible(
     }
 }
 
-/// 等待指定原生窗口到达期望的 visible 状态；open_window/set_visibility 后事件循环可能
-/// 尚未提交可见性，先确认再激活，避免把“刚创建但未显示”误判成激活失败。
+/// Wait for the specified native window to reach the expected visible state; after open_window/set_visibility the event loop may
+/// not yet have committed visibility, so confirm before activating, avoiding misjudging "just created but not shown" as activation failure.
 ///
 /// @author kongweiguang
 async fn wait_for_window_visible(
@@ -4091,7 +4091,7 @@ async fn wait_for_window_visible(
     }
 }
 
-/// 等待指定原生窗口到达期望的 active 状态；只轮询本轮显式句柄，不枚举其它窗口。
+/// Wait for the specified native window to reach the expected active state; poll only this round's explicit handle, never enumerating other windows.
 ///
 /// @author kongweiguang
 async fn wait_for_window_active(
@@ -4113,7 +4113,7 @@ async fn wait_for_window_active(
     }
 }
 
-/// 在主窗口持续失活时读取生产 Agent 画布，避免切回窗口或直接读取引擎掩盖快照停更。
+/// Read the production Agent canvas while the main window stays deactivated, avoiding switching back to the window or reading the engine directly to hide stalled snapshots.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -4170,8 +4170,8 @@ async fn wait_for_inactive_agent_output(
     }
 }
 
-/// 同一 private desktop 的第二个原生顶层窗口让主窗口真实失活再激活；只证明原生窗口切换，
-/// 不冒充其它应用鼠标。步骤内先关闭辅助窗口再激活主窗口，任何失败都由外层补关。
+/// A second native top-level window on the same private desktop lets the main window truly deactivate then reactivate; proves only native window switching,
+/// not impersonating mouse input to other apps. Inside the step close the helper window first then activate the main window; failures are closed by the outer layer.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -4211,8 +4211,8 @@ async fn run_native_window_activity_steps(
         })
     })?;
     let helper_handle = helper.ok_or_else(|| io::Error::other("辅助窗口句柄缺失"))?;
-    // open_window 的 focus 选项在私有桌面上不保证立即成为 active；显式显示并激活同一句柄，
-    // 再等待它真正 active，才能证明主窗口收到失活事件。
+    // The open_window focus option does not guarantee becoming active immediately on a private desktop; explicitly show and activate the same handle,
+    // then wait until truly active to prove the main window received the deactivation event.
     super::set_acceptance_window_visibility(cx, helper_handle, true)?;
     wait_for_window_visible(cx, helper_handle, true, "辅助窗口显示").await?;
     super::activate_acceptance_window(cx, helper_handle)?;
@@ -4260,7 +4260,7 @@ async fn run_native_window_activity_steps(
     *helper = None;
     super::activate_acceptance_window(cx, window)?;
     wait_for_window_active(cx, window, true, "主窗口重新激活").await?;
-    // 激活 observer 在事件阶段同步首帧投影；这里立刻取一帧并读计数，避免只看稳定后的最终图。
+    // The activation observer synchronously projects the first frame in the event phase; take one frame and read counts immediately, avoiding only the stabilized final image.
     let _ = frame_signature_visible(cx, window)?;
     let (activations, deactivations) = window.update(cx, |_, _, app| {
         root.read(app)
@@ -4311,12 +4311,12 @@ async fn run_native_window_activity_steps(
         )
         .await?;
     }
-    // 首帧证据在恢复激活后立即截取，再隐藏主窗口，避免只留稳定后的最终图。
+    // First-frame evidence is captured immediately after restoring activation, then hide the main window, avoiding leaving only the stabilized final image.
     checkpoint_visible(cx, window, capture, records, operation, outcome).await?;
     Ok(())
 }
 
-/// 打开辅助窗口并保证所有路径关闭；主窗口无论成功失败都恢复隐藏，避免占用用户桌面。
+/// Open the helper window and guarantee closing on all paths; the main window returns to hidden on success or failure, avoiding occupying the user desktop.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -4390,7 +4390,7 @@ async fn run_native_window_activity(
     }
 }
 
-/// 连续性 Agent 退出后仍走生产归档确认与 CAS，避免隔离验收遗留运行记录。
+/// After the continuity Agent exits it still goes through production archive confirmation and CAS, avoiding leftover running records from isolated acceptance.
 ///
 /// @author kongweiguang
 async fn archive_continuity_agent(
@@ -4486,8 +4486,8 @@ async fn archive_continuity_agent(
     Ok(())
 }
 
-/// 把 renderer 的可見 run 按 viewport 行順序拼成純文字，供隱藏階段 marker 做精確回讀。
-/// 驗收側複製同一拼法而不改動 UI 私有實現，避免為了斷言暴露更多生產接口。
+/// Join the renderer's visible runs in viewport line order into plain text for exact read-back of hidden-stage markers.
+/// The acceptance side copies the same joining method without changing UI private implementation, avoiding exposing more production interfaces just for assertions.
 ///
 /// @author kongweiguang
 fn continuity_render_text(snapshot: &RenderSnapshot) -> String {

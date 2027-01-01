@@ -1,4 +1,4 @@
-//! 隔离 SSH 会话中的 SFTP 终端目录跟随原生验收。
+//! Native acceptance for SFTP terminal directory follow in an isolated SSH session.
 //!
 //! @author kongweiguang
 
@@ -32,7 +32,7 @@ struct ExpectedState<'a> {
     marker: &'a str,
 }
 
-/// 验收只向本轮隔离 SSH 写入 cd 和 OSC7，由真实鼠标、键盘、开关语义及 SFTP listing 回读结果。
+/// Acceptance writes only cd and OSC7 to this round's isolated SSH, reading results via real mouse, keyboard, switch semantics, and SFTP listing.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -219,7 +219,7 @@ pub(super) async fn run(
     )
     .await?;
 
-    // 从真实地址输入框开始遍历，避免把终端内用于补全的 Tab 误当作工具栏焦点导航。
+    // Traverse from the real address input to avoid mistaking terminal completion Tab for toolbar focus navigation.
     click_path_field(cx, window)?;
     let mut focused = false;
     for _ in 0..16 {
@@ -296,7 +296,7 @@ pub(super) async fn run(
     Ok(records)
 }
 
-/// 按真实无障碍节点点击地址框，避免依赖 Release 不保留的调试标签或直接设置焦点。
+/// Click the address box via the real accessibility node, avoiding relying on debug labels not kept in release or setting focus directly.
 ///
 /// @author kongweiguang
 fn click_path_field(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
@@ -338,7 +338,7 @@ fn click_path_field(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Bo
     Ok(())
 }
 
-/// 从实际绘制节点读取开关状态，确保辅助技术获得的信息与目录跟随行为一致。
+/// Read switch state from actually drawn nodes, ensuring assistive technology info matches directory-follow behavior.
 ///
 /// @author kongweiguang
 fn assert_toggle_state(
@@ -358,7 +358,7 @@ fn assert_toggle_state(
     Ok(())
 }
 
-/// 键盘输入只分发到私有窗口，完整按下与释放让生产焦点和按键绑定决定动作。
+/// Keyboard input dispatches only to the private window; complete press and release let production focus and key bindings decide actions.
 ///
 /// @author kongweiguang
 fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
@@ -383,7 +383,7 @@ fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<()
     Ok(())
 }
 
-/// 会话身份必须仍与起始 pane 一致；输入经现有 SessionService 顺序写入真实 SSH shell。
+/// Session identity must still match the starting pane; input writes sequentially to the real SSH shell via the existing SessionService.
 ///
 /// @author kongweiguang
 async fn send_cd(
@@ -425,7 +425,7 @@ async fn send_cd(
     Ok(())
 }
 
-/// 按 UTF-8 字节编码 URI 路径，保留斜杠并覆盖空格与非 ASCII 目录名。
+/// Encode URI paths as UTF-8 bytes, preserving slashes and covering spaces and non-ASCII directory names.
 ///
 /// @author kongweiguang
 fn encode_osc7_path(path: &str) -> String {
@@ -440,7 +440,7 @@ fn encode_osc7_path(path: &str) -> String {
     encoded
 }
 
-/// 将 OSC7 元数据和已提交 listing 独立核对，不能以地址栏或异步请求受理替代结果。
+/// Verify OSC7 metadata and the committed listing independently; address bar or async request acceptance cannot substitute for results.
 ///
 /// @author kongweiguang
 async fn wait_state(
@@ -459,7 +459,7 @@ async fn wait_state(
     .await
 }
 
-/// 对目标主机、会话代次、开关和独有目录项逐项核对，避免两个不同目录的空清单误判。
+/// Check target host, session generation, switch, and unique directory entry item by item, avoiding misjudging empty listings of two different directories.
 ///
 /// @author kongweiguang
 fn state_matches(
@@ -495,7 +495,7 @@ fn state_matches(
     )
 }
 
-/// 收敛后继续抽样，捕捉迟到的旧目录读取覆盖最终状态。
+/// Keep sampling after convergence to catch late old-directory reads overwriting the final state.
 ///
 /// @author kongweiguang
 async fn assert_stable(

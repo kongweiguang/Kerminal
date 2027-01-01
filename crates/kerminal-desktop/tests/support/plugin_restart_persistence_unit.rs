@@ -1,4 +1,4 @@
-//! 标签恢复收据的纯合成测试；不创建 GPUI 窗口，也不冒充真实跨进程证据。
+//! Pure synthetic tests for tab recovery receipts; create no GPUI windows and do not impersonate real cross-process evidence.
 //! @author kongweiguang
 
 use super::{bootstrap_evidence, valid_tab_control, validate_persistence_receipt};
@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 const NOTES: &str = "acme.notes/notes-editor";
 
-/// 标签事实同时包含持久身份、进程内 viewId、renderer 实例和非空草稿。
+/// Tab facts include persistent identity, in-process viewId, renderer instance, and non-empty draft.
 fn tab(id: &str, draft: &str, view: &str, instance: &str) -> Value {
     json!({
         "tabId": id, "contentId": NOTES, "draft": draft, "viewId": view,
@@ -17,7 +17,7 @@ fn tab(id: &str, draft: &str, view: &str, instance: &str) -> Value {
     })
 }
 
-/// 标签控件必须声明真实 Role::Tab 且具备当前绘制中的可点击正布局。
+/// Tab controls must declare real Role::Tab and have clickable positive layout in the current drawing.
 fn tab_control(id: &str) -> Value {
     json!({
         "selector": format!("workspace-tab-label-{id}"),
@@ -27,7 +27,7 @@ fn tab_control(id: &str) -> Value {
     })
 }
 
-/// 点击记录绑定真实标签路径、点击后活动身份和同一 viewId。
+/// Click records bind the real tab path, post-click active identity, and the same viewId.
 fn activation(id: &str, draft: &str, view: &str) -> Value {
     json!({
         "tabId": id, "selector": format!("workspace-tab-label-{id}"),
@@ -36,7 +36,7 @@ fn activation(id: &str, draft: &str, view: &str) -> Value {
     })
 }
 
-/// Save 动作包含具体输入、旧状态、独立回读以及动作前后控件事实。
+/// Save actions include concrete input, old state, independent read-back, and control facts before/after.
 fn save(id: &str, input: &str, before: Value) -> Value {
     json!({
         "status": "confirmed", "version": "1.0.0", "tabId": id, "input": input,
@@ -47,7 +47,7 @@ fn save(id: &str, input: &str, before: Value) -> Value {
     })
 }
 
-/// 保存控件复用普通按钮完整语义，防止验证器只看名字。
+/// The save control reuses full ordinary button semantics, preventing validators from checking only the name.
 fn save_button() -> Value {
     json!({
         "selector": "external-button-root.2.0", "isButton": true, "accessibleName": "Save",
@@ -56,7 +56,7 @@ fn save_button() -> Value {
     })
 }
 
-/// 三代阶段使用各自真实会出现的动作集合；phase 1 保存两个标签，phase 2 只改变一个标签。
+/// Three-generation phases use the action sets that actually occur in each: phase 1 saves two tabs, phase 2 changes only one tab.
 fn receipt(phase: u8) -> Value {
     let (before, after, activations, saves, target) = match phase {
         1 => (
@@ -117,7 +117,7 @@ fn receipt(phase: u8) -> Value {
     })
 }
 
-/// 每个阶段的正例必须通过，否则后续负例无法区分具体字段回归。
+/// Positive cases in each phase must pass, or later negatives cannot distinguish specific field regressions.
 #[test]
 fn persistence_phases_accept_consistent_receipts() {
     assert!(validate_persistence_receipt(&bootstrap_evidence(), 0).is_ok());
@@ -129,7 +129,7 @@ fn persistence_phases_accept_consistent_receipts() {
     }
 }
 
-/// 旧四代形状的第三阶段必须在状态机处拒绝，不能静默接受已移除的回退代。
+/// Third-stage old four-generation shapes must be rejected at the state machine, not silently accepting the removed rollback generation.
 #[test]
 fn persistence_rejects_removed_rollback_phase() {
     let mut rollback = receipt(2);
@@ -137,7 +137,7 @@ fn persistence_rejects_removed_rollback_phase() {
     assert!(validate_persistence_receipt(&rollback, 3).is_err());
 }
 
-/// 新 Tab ID、丢失标签、重复身份或重复 viewId 都不能被内容数量掩盖。
+/// New Tab IDs, lost tabs, duplicate identities, or duplicate viewIds cannot be masked by content counts.
 #[test]
 fn persistence_rejects_new_missing_or_duplicate_tab_identities() {
     let mut changed = receipt(2);
@@ -166,7 +166,7 @@ fn persistence_rejects_new_missing_or_duplicate_tab_identities() {
     assert!(validate_persistence_receipt(&empty, 2).is_err());
 }
 
-/// 恢复代只能改变 Count 目标草稿，非目标漂移或目标未变化都拒绝。
+/// Recovery generation may change only the Count target draft; non-target drift or unchanged target are rejected.
 #[test]
 fn persistence_requires_single_target_change_and_preserves_other_draft() {
     let mut non_target = receipt(2);
@@ -186,8 +186,8 @@ fn persistence_requires_single_target_change_and_preserves_other_draft() {
     assert!(validate_persistence_receipt(&save_in_restore, 2).is_err());
 }
 
-/// Save 必须使用具体标签草稿、动作前不同状态和独立回读，空输入或旧值不算动作；
-/// 三代契约里只有 1.0 种子代会保存，1.1 恢复代不得写回。
+/// Save must use the concrete tab draft, a different pre-action state, and independent read-back; empty input or old values are not actions;
+/// in the three-generation contract only the 1.0 seed generation saves, and the 1.1 recovery generation must not write back.
 #[test]
 fn persistence_requires_confirmed_local_save_actions() {
     let mut wrong_observed = receipt(1);
@@ -224,7 +224,7 @@ fn persistence_requires_confirmed_local_save_actions() {
     assert!(validate_persistence_receipt(&no_click, 1).is_err());
 }
 
-/// 标签必须经具体 selector 的真实点击记录覆盖，Role 或 viewId 不符不能由汇总布尔补偿。
+/// Tabs must be covered by real click records on concrete selectors; Role or viewId mismatches cannot be compensated by summary booleans.
 #[test]
 fn persistence_requires_real_tab_click_evidence() {
     let mut selector = receipt(2);
@@ -251,7 +251,7 @@ fn persistence_requires_real_tab_click_evidence() {
     ));
 }
 
-/// 模式、来源和 bootstrap 空集合也必须一致，防止恢复代被标成新开或反过来。
+/// Mode, source, and bootstrap empty sets must also agree, preventing recovery generations being labeled new or vice versa.
 #[test]
 fn persistence_rejects_mode_source_and_bootstrap_mismatches() {
     let mut source = receipt(2);

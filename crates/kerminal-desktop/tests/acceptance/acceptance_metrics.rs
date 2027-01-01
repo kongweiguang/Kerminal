@@ -1,5 +1,5 @@
 #![cfg(feature = "acceptance-metrics")]
-//! 显式启用的原生 GPUI 帧采样器；默认桌面启动不会建立计时任务。
+//! Explicitly enabled native GPUI frame sampler; default desktop startup creates no timing task.
 //!
 //! @author kongweiguang
 
@@ -43,9 +43,9 @@ const MAX_FRAME_PHASE_SAMPLES_PER_PHASE: usize = 50_000;
 
 static TEMPORARY_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// 只在显式验收采样开启时读取隔离窗口标题，避免普通桌面启动受环境变量影响。
+/// Read the isolated window title only when explicit acceptance sampling is enabled, so regular desktop startup is unaffected by env vars.
 ///
-/// 非 UTF-8、空白、过长或含控制字符的标题均回退为 `None`，由窗口使用产品默认标题。
+/// Non-UTF-8, blank, overlong, or control-character titles all fall back to `None`, letting the window use the product default title.
 ///
 /// @author kongweiguang
 pub(crate) fn diagnostic_window_title() -> Option<String> {
@@ -57,7 +57,7 @@ pub(crate) fn diagnostic_window_title() -> Option<String> {
     is_valid_diagnostic_window_title(&title).then_some(title)
 }
 
-/// 限制诊断标题的显示长度与内容，避免换行、终端控制字符或空白值污染原生窗口标题。
+/// Limit diagnostic title length and content so newlines, terminal control characters, or blank values do not pollute the native window title.
 ///
 /// @author kongweiguang
 fn is_valid_diagnostic_window_title(title: &str) -> bool {
@@ -66,14 +66,14 @@ fn is_valid_diagnostic_window_title(title: &str) -> bool {
         && !title.chars().any(char::is_control)
 }
 
-/// 表示显式验收变量是否创建了采样任务。
+/// Whether the explicit acceptance variable created a sampling task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InstallDisposition {
     Disabled,
     Scheduled,
 }
 
-/// 采样启用配置不完整或值无效时返回的可检索错误。
+/// Retrievable error returned when sampling enablement config is incomplete or has invalid values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AcceptanceMetricsConfigError {
     InvalidEnableValue,
@@ -90,7 +90,7 @@ pub(crate) enum AcceptanceMetricsConfigError {
 }
 
 impl fmt::Display for AcceptanceMetricsConfigError {
-    /// 配置错误只报告稳定原因码，不把环境变量内容或输出路径写进日志。
+    /// Config errors report only stable reason codes, never env var content or output paths in logs.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -115,12 +115,12 @@ impl fmt::Display for AcceptanceMetricsConfigError {
 
 impl std::error::Error for AcceptanceMetricsConfigError {}
 
-/// 仅在真实桌面窗口安装一次定时采样；配置缺失时不启动任务或修改应用行为。
+/// Install periodic sampling once on a real desktop window; with missing config, start no task and change no app behavior.
 ///
-/// 窗口快照在 GPUI 回调内读取，有界预热后以固定时长差分；仅序列化和文件操作进入
-/// 应用共享执行器，防止测量写盘阻塞窗口线程。起止窗口元数据只描述两个采样边界，
-/// 不据此推断整个测量期间稳定或物理显示器刷新率。独立 journal collector 在预热边界取游标，
-/// 只把其有界测量区间分段摘要写入报告；窗口输入与终端 PTY 回显仍保留各自的测量口径。
+/// Window snapshots are read inside GPUI callbacks, warmed up with bounds then differenced over a fixed duration; only serialization and file operations go to
+/// the shared application executor so measurement disk writes do not block the window thread. Start/end window metadata describes only the two sampling boundaries,
+/// not stability across the whole measurement or physical display refresh rate. An independent journal collector takes a cursor at the warmup boundary
+/// and writes only bounded segmented summaries of its measurement interval; window input and terminal PTY echo keep their own measurement semantics.
 ///
 /// @author kongweiguang
 pub(crate) fn install(
@@ -139,7 +139,7 @@ pub(crate) fn install(
                 .timer(config.warmup_duration)
                 .await;
             let baseline = match window_cx.update(|window, cx| {
-                // 游标与起始时间在同一窗口回调内确定，避免将后台调度延迟冒充采样覆盖。
+                // Cursor and start time are determined in the same window callback, avoiding mistaking background scheduling delay for sampling coverage.
                 let collector = cx.foreground_journal().collector();
                 let measurement_started_at = Instant::now();
                 let raw_frames = (env::var(RAW_FRAME_SAMPLES_ENV).ok().as_deref() == Some("1"))
@@ -164,7 +164,7 @@ pub(crate) fn install(
                 }
             };
 
-            // 丢弃启动预热期结果；测量区间和 Canvas probe 样本从同一个窗口边界开始。
+            // Discard startup warmup results; the measurement interval and Canvas probe samples start at the same window boundary.
             terminal_echo_probe_registry().reset();
 
             let window_id = baseline.3;
@@ -183,7 +183,7 @@ pub(crate) fn install(
                 let drain_after = remaining.min(FRAME_PHASE_JOURNAL_DRAIN_INTERVAL);
                 window_cx.background_executor().timer(drain_after).await;
                 if let Err(error) = window_cx.update(|_, _| {
-                    // 每秒在窗口边界取一段并立即合并，避免末尾一次性 drain 超过环容量。
+                    // Each second takes a segment at the window boundary and merges immediately, avoiding a final drain exceeding ring capacity.
                     frame_phase_accumulator
                         .merge_drained(journal_collector.collect_unseen(), window_id);
                 }) {
@@ -196,14 +196,14 @@ pub(crate) fn install(
             }
 
             let current = match window_cx.update(|window, cx| {
-                // 最后一段与最终窗口快照在同一回调中收取，报告计数覆盖完整测量窗。
+                // The last segment and final window snapshot are collected in the same callback so report counts cover the full measurement window.
                 frame_phase_accumulator
                     .merge_drained(journal_collector.collect_unseen(), window_id);
                 let frame = window.frame_duration_snapshot();
                 let input = window.input_latency_snapshot();
                 let metadata = WindowMetricsSnapshot::capture(window, cx);
                 let echo = terminal_echo_probe_registry().take_measurement();
-                // 结束边界来自最后一次排空，而不是后续序列化或后台调度时间。
+                // The end boundary comes from the final drain, not later serialization or background scheduling time.
                 let measurement_ended_at = Instant::now();
                 if let Some(raw) = &mut frame_phase_accumulator.raw_frames {
                     raw.mark_end(measurement_ended_at);
@@ -220,7 +220,7 @@ pub(crate) fn install(
                 }
             };
 
-            // journal 只暴露已发布序列；后续真实帧可作为有序发布 fence，证明尾部不是未发布数据。
+            // The journal exposes only published sequences; later real frames serve as an ordered publish fence, proving the tail is not unpublished data.
             if frame_phase_accumulator.raw_frames.is_some() {
                 let fence_deadline = Instant::now() + FRAME_JOURNAL_FENCE_TIMEOUT;
                 while !frame_phase_accumulator.journal_fence_observed
@@ -320,7 +320,7 @@ pub(crate) fn install(
     Ok(InstallDisposition::Scheduled)
 }
 
-/// 只在启用标记准确时读取验收配置；其他环境变量不会意外启动采样，warmup 缺省为五秒。
+/// Read acceptance config only when the enablement marker is exact; other env vars never start sampling, and warmup defaults to five seconds.
 ///
 /// @author kongweiguang
 fn parse_config(
@@ -360,7 +360,7 @@ fn parse_config(
     }))
 }
 
-/// 解析可选 warmup 毫秒值；缺省保留五秒，越界或非整数值会拒绝采样启动。
+/// Parse the optional warmup milliseconds; keep five seconds by default, and reject sampling start on out-of-range or non-integer values.
 ///
 /// @author kongweiguang
 fn parse_warmup_duration(value: Option<&str>) -> Result<Duration, AcceptanceMetricsConfigError> {
@@ -376,7 +376,7 @@ fn parse_warmup_duration(value: Option<&str>) -> Result<Duration, AcceptanceMetr
     Ok(Duration::from_millis(duration_ms))
 }
 
-/// 从环境变量构造配置并拒绝无法解码的标签，避免报告被静默改写。
+/// Build config from env vars and reject undecodable labels so reports are not silently rewritten.
 ///
 /// @author kongweiguang
 fn parse_label(value: Option<&str>, default: &str) -> Result<String, AcceptanceMetricsConfigError> {
@@ -388,7 +388,7 @@ fn parse_label(value: Option<&str>, default: &str) -> Result<String, AcceptanceM
     Ok(value.to_owned())
 }
 
-/// 读取可选 UTF-8 环境值；原始值不会写到错误日志。
+/// Read an optional UTF-8 env value; raw values are never written to error logs.
 ///
 /// @author kongweiguang
 fn read_text_environment(name: &str) -> Result<Option<String>, AcceptanceMetricsConfigError> {
@@ -400,14 +400,14 @@ fn read_text_environment(name: &str) -> Result<Option<String>, AcceptanceMetrics
     })
 }
 
-/// 仅将环境中配置的绝对路径用于报告输出，不推断或写入用户配置目录。
+/// Use only the absolute path configured in the env for report output; never infer or write into the user config directory.
 ///
 /// @author kongweiguang
 fn output_path_from_environment() -> Option<PathBuf> {
     env::var_os(OUTPUT_ENV).map(PathBuf::from)
 }
 
-/// 只有准确的 `1` 才允许探针运行；默认关闭并拒绝模糊布尔值。
+/// Allow the probe to run only for exact `1`; default off and reject ambiguous booleans.
 ///
 /// @author kongweiguang
 fn parse_terminal_echo_opt_in(value: Option<&str>) -> Result<bool, AcceptanceMetricsConfigError> {
@@ -418,7 +418,7 @@ fn parse_terminal_echo_opt_in(value: Option<&str>) -> Result<bool, AcceptanceMet
     }
 }
 
-/// 汇总同一窗口的基线和终值；本地 UI 输入是 GPUI 输入到帧指标，不代表 PTY echo。
+/// Summarize baseline and final values for the same window; local UI input is GPUI input-to-frame metrics, not PTY echo.
 ///
 /// @author kongweiguang
 fn summarize_window_input(
@@ -428,7 +428,7 @@ fn summarize_window_input(
     summarize_input_metrics(current, Some(baseline))
 }
 
-/// 从同一个 GPUI Window 的 profiler 快照差分帧数据，保留快照来源和口径。
+/// Difference frame data from profiler snapshots of the same GPUI Window, preserving snapshot source and semantics.
 ///
 /// @author kongweiguang
 fn capture_window_frame_metrics_from_snapshots(
@@ -439,7 +439,7 @@ fn capture_window_frame_metrics_from_snapshots(
     summarize_frame_metrics(current, Some(baseline), environment)
 }
 
-/// 本次原生窗口性能采样的状态，不表示通过性能阈值。
+/// State of this native window performance sample; does not indicate passing a performance threshold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum CaptureStatus {
@@ -448,7 +448,7 @@ enum CaptureStatus {
 }
 
 impl CaptureStatus {
-    /// 仅按真实差分样本数标记数据可用性，不把“已采集”混同为通过性能阈值。
+    /// Mark data availability only by real differenced sample count; do not confuse "collected" with passing a performance threshold.
     ///
     /// @author kongweiguang
     fn from_frame_samples(sample_count: u64) -> Self {
@@ -460,7 +460,7 @@ impl CaptureStatus {
     }
 }
 
-/// 可持久化的原生窗口报告，明确保留通用 GPUI input 与帧数据的独立字段。
+/// Persistable native window report, explicitly keeping separate fields for generic GPUI input and frame data.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeWindowMetricsReport {
@@ -477,7 +477,7 @@ struct NativeWindowMetricsReport {
     terminal_echo: TerminalEchoMetricsReport,
 }
 
-/// 汇总同一窗口的有界 GPUI journal 分段；它不把 callback 时间或刷新元数据当作真实 VSync。
+/// Summarize bounded GPUI journal segments for the same window; does not treat callback time or refresh metadata as real VSync.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FramePhaseDiagnostics {
@@ -505,7 +505,7 @@ struct FramePhaseDiagnostics {
     first_invalidation_to_platform_present_end: TimingDistribution,
 }
 
-/// 样本总数、保留数和丢弃数分开报告，分位数只基于保留样本。
+/// Report total, retained, and dropped sample counts separately; quantiles use only retained samples.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TimingDistribution {
@@ -517,7 +517,7 @@ struct TimingDistribution {
     max_ns: Option<u64>,
 }
 
-/// 跨多个 journal drain 有界合并同一窗口的相位样本和生命周期计数。
+/// Bounded-merge phase samples and lifecycle counts for the same window across multiple journal drains.
 #[derive(Default)]
 struct FramePhaseAccumulator {
     journal_entries_seen: u64,
@@ -537,7 +537,7 @@ struct FramePhaseAccumulator {
 }
 
 impl FramePhaseAccumulator {
-    /// 遍历本次 drain 后立即丢弃原始 entries；相位数据仅保留每类前一万个样本。
+    /// Discard raw entries immediately after each drain; phase data keeps only the first 10,000 samples per category.
     ///
     /// @author kongweiguang
     fn merge_drained(
@@ -627,8 +627,8 @@ impl FramePhaseAccumulator {
         }
     }
 
-    /// 保留跨截止帧的原始证据；后续同窗帧只能证明更早的 journal 序列已发布。
-    /// fence drain 中的电源事件也须计入，因为察觉时刻不能排除采样期间已中断。
+    /// Keep raw evidence for frames crossing the deadline; later frames in the same window only prove earlier journal sequences were published.
+    /// Power events in fence drains must also be counted, because the detection time cannot rule out interruption during sampling.
     ///
     /// @author kongweiguang
     fn merge_fence_drained(
@@ -680,7 +680,7 @@ impl FramePhaseAccumulator {
                     }
                     presented.presentation.present_end <= measurement_end || crosses_boundary
                 }
-                // 察觉时间不一定是实际中断时间；fence drain 内的电源事件都保守计入。
+                // Detection time is not necessarily the actual interruption time; all power events in the fence drain are conservatively counted.
                 ForegroundJournalEntry::Boundary(IntervalBoundary::PowerTransition { .. }) => true,
                 ForegroundJournalEntry::PlatformSignal(signal) => {
                     signal.handled_at <= measurement_end
@@ -695,14 +695,14 @@ impl FramePhaseAccumulator {
         self.merge_drained(
             gpui_kit::profiler::journal::DrainedEntries {
                 entries,
-                // 即使无法判断丢失位置，也不能把 fence 期间的缺口说成采样完整。
+                // Even when the loss location is unknown, never call a gap during the fence a complete sample.
                 lost: drained.lost,
             },
             window_id,
         );
     }
 
-    /// 结束累计并对每相位保留的确定性前缀计算分位数，不把分段 p95 相互平均。
+    /// Finish accumulation and compute quantiles over the deterministic prefix retained per phase; never average segment p95 values together.
     ///
     /// @author kongweiguang
     fn finish(self) -> FramePhaseDiagnostics {
@@ -744,7 +744,7 @@ impl FramePhaseAccumulator {
     }
 }
 
-/// 各时间来自同一个 journal PresentedFrame；平台调用返回不保证合成或物理显示。
+/// Each time comes from the same journal PresentedFrame; a platform call return does not guarantee composition or physical display.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RawFrameSample {
@@ -756,7 +756,7 @@ struct RawFrameSample {
     window_ids_match: bool,
 }
 
-/// 原始边界与各时钟读取耗时用于保守对齐跨进程负载；丢失和异常分开报告。
+/// Raw boundaries and clock read durations conservatively align cross-process load; losses and anomalies are reported separately.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RawFrameReport {
@@ -783,7 +783,7 @@ struct RawFrameSamples {
 }
 
 impl RawFrameSamples {
-    /// 将读取墙钟前的单调基线及读取耗时一并保留，避免假设两次系统调用完全同时发生。
+    /// Keep the monotonic baseline and read duration around the wall-clock read, avoiding assuming two syscalls happen simultaneously.
     ///
     /// @author kongweiguang
     fn new(origin: Instant) -> Self {
@@ -801,7 +801,7 @@ impl RawFrameSamples {
         }
     }
 
-    /// 同一 PresentedFrame 内的字段不可跨帧拼接；异常顺序保留原样供诊断并标记无效。
+    /// Fields within one PresentedFrame cannot be combined across frames; anomalous order is kept as-is for diagnostics and marked invalid.
     ///
     /// @author kongweiguang
     fn push(&mut self, presented: gpui_kit::profiler::journal::PresentedFrame) {
@@ -849,7 +849,7 @@ impl RawFrameSamples {
         });
     }
 
-    /// 结束墙钟与单调基线一起记录，调用方才能发现时钟跳变和不完整覆盖。
+    /// Record the end wall clock with the monotonic baseline so callers can detect clock jumps and incomplete coverage.
     ///
     /// @author kongweiguang
     fn mark_end(&mut self, end: Instant) {
@@ -859,7 +859,7 @@ impl RawFrameSamples {
         (self.measurement_end_unix_ms, self.end_clock_read_delay_ns) = raw_frame_clock_anchor(end);
     }
 
-    /// 不排序原始帧，保留实际提交次序及失败计数供负载窗口对齐。
+    /// Do not sort raw frames; keep actual submission order and failure counts for load-window alignment.
     ///
     /// @author kongweiguang
     fn finish(self) -> RawFrameReport {
@@ -876,7 +876,7 @@ impl RawFrameSamples {
     }
 }
 
-/// 墙钟只提供毫秒对齐，读取耗时也必须可见；失败时保留未知而不是虚构零值。
+/// Wall clock only provides millisecond alignment and read duration must be visible; on failure keep unknown instead of inventing zero.
 ///
 /// @author kongweiguang
 fn raw_frame_clock_anchor(at: Instant) -> (Option<u64>, Option<u64>) {
@@ -890,7 +890,7 @@ fn raw_frame_clock_anchor(at: Instant) -> (Option<u64>, Option<u64>) {
     (unix_ms, delay_ns)
 }
 
-/// 起始前的真实 invalidation 保留负偏移，不能把跨基线帧截断成零延迟。
+/// Real invalidations before the start keep negative offsets; frames crossing the baseline must not be clamped to zero delay.
 ///
 /// @author kongweiguang
 fn raw_frame_offset_ns(origin: Instant, at: Instant) -> Option<i64> {
@@ -903,7 +903,7 @@ fn raw_frame_offset_ns(origin: Instant, at: Instant) -> Option<i64> {
     }
 }
 
-/// `handled_at` 是 GPUI callback 时刻；现有 journal 未记录真实 DWM VSync 到达采样。
+/// `handled_at` is the GPUI callback time; the existing journal does not record real DWM VSync arrival samples.
 #[derive(Default)]
 struct FramePhaseDurationSamples {
     first_invalidation_to_frame_signal: BoundedTimingSamples,
@@ -923,7 +923,7 @@ struct BoundedTimingSamples {
 }
 
 impl BoundedTimingSamples {
-    /// 计入所有有效观测，但只保留最先出现的固定数量以维持确定、可解释的分位数输入。
+    /// Count all valid observations but keep only the first fixed number to maintain deterministic, explainable quantile input.
     ///
     /// @author kongweiguang
     fn push(&mut self, nanos: u64) {
@@ -936,7 +936,7 @@ impl BoundedTimingSamples {
     }
 }
 
-/// 忽略倒序或无法放入报告整数范围的时间戳，并将有效值交给有界样本容器。
+/// Ignore out-of-order timestamps or ones outside the report integer range, and pass valid values to the bounded sample container.
 ///
 /// @author kongweiguang
 fn push_duration_sample(samples: &mut BoundedTimingSamples, start: Instant, end: Instant) {
@@ -948,7 +948,7 @@ fn push_duration_sample(samples: &mut BoundedTimingSamples, start: Instant, end:
     }
 }
 
-/// 用 nearest-rank 汇总固定前缀；sampleDropped 非零时分位数只代表保留子集。
+/// Use nearest-rank over the fixed prefix; when sampleDropped is nonzero, quantiles represent only the retained subset.
 ///
 /// @author kongweiguang
 fn summarize_timing_distribution(mut samples: BoundedTimingSamples) -> TimingDistribution {
@@ -972,7 +972,7 @@ fn summarize_timing_distribution(mut samples: BoundedTimingSamples) -> TimingDis
         max_ns: samples.retained_ns.last().copied(),
     }
 }
-/// 区分 opt-in 未启用、没有对应绘制和已采到真实 Canvas 提交样本。
+/// Distinguish opt-in not enabled, no matching draw, and real Canvas submit samples collected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum TerminalEchoCaptureStatus {
@@ -981,45 +981,45 @@ enum TerminalEchoCaptureStatus {
     SamplesCollected,
 }
 
-/// 显式标注 v2 探针由单个 ASCII `x` 触发，防止旧 shell-output marker 被解释为字符输入样本。
+/// Explicitly document that the v2 probe is triggered by a single ASCII `x`, preventing old shell-output markers from being interpreted as character input samples.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum TerminalEchoSampleKind {
     SingleAsciiCharacterUiFifoToCanvasTextPaint,
 }
 
-/// 回显延迟终点是 GPUI Canvas 的文字绘制提交，不代表 OS present 或屏幕扫描输出。
+/// The echo latency endpoint is GPUI Canvas text paint submission, not OS present or screen scan-out.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TerminalEchoMetricsReport {
     enabled: bool,
-    /// 从配置复制的 workload gate，使报告能自描述 probe 的会话数量准入条件。
+    /// Copy the workload gate from config so reports self-describe the probe's session-count admission criteria.
     expected_total: Option<usize>,
     status: TerminalEchoCaptureStatus,
     sample_count: usize,
-    /// 单独版本化探针语义，避免桌面报告 schema 变更与采样行为混为一谈。
+    /// Version probe semantics separately so desktop report schema changes are not conflated with sampling behavior.
     probe_semantics_version: u32,
-    /// 固定样本种类；v2 只代表单字符 UI 输入，不接受旧 shell-output marker。
+    /// Fixed sample kind; v2 only represents single-character UI input and does not accept old shell-output markers.
     sample_kind: TerminalEchoSampleKind,
-    /// 固定说明耗时从 Root 跟踪的字符 FIFO 入队开始到 Canvas 文字 paint 提交结束。
+    /// Fixed description: duration from Root-tracked character FIFO enqueue to Canvas text paint submission.
     measurement_boundary: TerminalEchoMeasurementBoundary,
-    /// 当前采集点不观测 OS compositor present 或屏幕扫描输出。
+    /// The current collection point does not observe OS compositor present or screen scan-out.
     os_screen_present_measured: bool,
-    /// 95 分位仅来自探针 marker 与同 session/revision 的真实 Canvas paint 关联样本。
+    /// The 95th percentile comes only from samples associating probe markers with real Canvas paint in the same session/revision.
     p95_latency_ns: Option<u64>,
-    /// poll/admission 与输入/Canvas 生命周期计数，不含输入正文或 marker 文本。
+    /// poll/admission and input/Canvas lifecycle counts, containing no input text or marker text.
     probe_diagnostics: TerminalEchoProbeDiagnostics,
     samples: Vec<TerminalEchoSample>,
 }
 
-/// 终端 echo 的计时边界属于 GPUI Canvas 绘制提交，不代表操作系统呈现或扫描输出。
+/// The terminal echo timing boundary is GPUI Canvas paint submission, not OS present or scan-out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum TerminalEchoMeasurementBoundary {
     RootTrackedCharacterFifoEnqueueStartToGpuiCanvasTextPaintSubmission,
 }
 
-/// 汇总 v2 单字符 Canvas 匹配、admission 计数与配置中的 expectedTotal，保留不足样本和拒绝原因。
+/// Summarize v2 single-character Canvas matches, admission counts, and expectedTotal from config, keeping insufficient samples and rejection reasons.
 ///
 /// @author kongweiguang
 fn summarize_terminal_echo_measurement(
@@ -1065,7 +1065,7 @@ fn summarize_terminal_echo_measurement(
     }
 }
 
-/// 仅保留测量起止两次 GPUI 窗口观测，不把边界值扩展为整个运行期间的稳定性结论。
+/// Keep only the two GPUI window observations at measurement start and end; do not extend boundary values into whole-run stability claims.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WindowMetricsBoundary {
@@ -1073,25 +1073,25 @@ struct WindowMetricsBoundary {
     end: WindowMetricsSnapshot,
 }
 
-/// GPUI 当前窗口的逻辑尺寸、关联显示器缩放和可选刷新间隔报告。
+/// GPUI reports the current window's logical size, associated display scale, and optional refresh interval.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WindowMetricsSnapshot {
-    /// 来自 `Window::bounds()`，单位为 GPUI 逻辑像素。
+    /// From `Window::bounds()`, in GPUI logical pixels.
     logical_width: f32,
-    /// 来自 `Window::bounds()`，单位为 GPUI 逻辑像素。
+    /// From `Window::bounds()`, in GPUI logical pixels.
     logical_height: f32,
-    /// GPUI 为当前窗口关联显示器报告的缩放因子。
+    /// Scale factor GPUI reports for the current window's associated display.
     scale_factor: f32,
-    /// 采样时窗口是否处于活动状态，仅描述该起止边界瞬间。
+    /// Whether the window was active at sampling time; describes only that boundary instant.
     window_active: bool,
-    /// GPUI 可选报告的刷新间隔，单位为纳秒；不表示扫描输出或光子级刷新。
+    /// Optional refresh interval reported by GPUI in nanoseconds; does not represent scan-out or photon-level refresh.
     reported_refresh_interval_ns: Option<u64>,
 }
 
 impl WindowMetricsSnapshot {
-    /// 在既有窗口快照回调中同步读取尺寸、焦点状态与显示参数，不增加探测任务或隐私标识。
-    /// 活动状态只供分析测量边界，不参与采样口径或窗口行为。
+    /// Read size, focus state, and display parameters synchronously in the existing window snapshot callback; adds no probe task or privacy identifier.
+    /// Active state is only for analyzing measurement boundaries and does not affect sampling semantics or window behavior.
     ///
     /// @author kongweiguang
     fn capture(window: &Window, cx: &App) -> Self {
@@ -1108,7 +1108,7 @@ impl WindowMetricsSnapshot {
     }
 }
 
-/// 单次有限时长采样的环境配置；采样始终由显式环境变量控制。
+/// Environment config for a single bounded-duration sample; sampling is always controlled by explicit env vars.
 struct AcceptanceMetricsConfig {
     duration: Duration,
     warmup_duration: Duration,
@@ -1120,7 +1120,7 @@ struct AcceptanceMetricsConfig {
 }
 
 impl AcceptanceMetricsConfig {
-    /// 将启用、时长和输出参数集中校验；warmup 覆盖仅由显式 opt-in 环境变量应用。
+    /// Validate enablement, duration, and output parameters together; warmup override applies only via an explicit opt-in env var.
     ///
     /// @author kongweiguang
     fn from_environment() -> Result<Option<Self>, AcceptanceMetricsConfigError> {
@@ -1163,7 +1163,7 @@ impl AcceptanceMetricsConfig {
     }
 }
 
-/// 在应用 runtime 中原子写入 JSON 报告；同目录硬链接确保完整提交且不覆盖既有文件。
+/// Atomically write the JSON report in the application runtime; a same-directory hard link ensures full commit without overwriting existing files.
 ///
 /// @author kongweiguang
 async fn persist_report(
@@ -1244,7 +1244,7 @@ async fn persist_report(
     }
 }
 
-/// 为同目录提交生成互不冲突的临时文件名，不覆盖残留的诊断材料。
+/// Generate non-conflicting temp file names for same-directory commit, never overwriting leftover diagnostic material.
 ///
 /// @author kongweiguang
 fn next_temporary_path(output_path: &Path) -> Option<PathBuf> {
@@ -1254,7 +1254,7 @@ fn next_temporary_path(output_path: &Path) -> Option<PathBuf> {
     Some(output_path.with_file_name(temporary_name))
 }
 
-/// 清理未提交的临时报告；清理失败时保留稳定日志事件以便诊断。
+/// Clean up uncommitted temporary reports; on cleanup failure keep a stable log event for diagnostics.
 ///
 /// @author kongweiguang
 async fn cleanup_temporary_file(path: &Path) {

@@ -1,4 +1,4 @@
-//! 无窗口 `kerminal-mcp` 二进制端到端集成测试，全部使用隔离临时目录，不触碰用户真实配置根。
+//! End-to-end integration tests for the windowless `kerminal-mcp` binary, all using isolated temp directories without touching the user's real config root.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ struct StdioMcpProcess {
 }
 
 impl StdioMcpProcess {
-    /// 启动真实 `kerminal-mcp` 子进程并强制绑定隔离配置根，确保测试零污染。
+    /// Launch a real `kerminal-mcp` child process and force-bind the isolated config root so tests cause zero pollution.
     fn spawn(config_root: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
             .arg("--config-root")
@@ -115,7 +115,7 @@ impl StdioMcpProcess {
         response["result"].clone()
     }
 
-    /// 关闭 stdin 触发 EOF，确认子进程在有界时间内正常收尾并返回退出码 0。
+    /// Closing stdin triggers EOF; confirm the child cleans up within a bounded time and returns exit code 0.
     fn close_and_wait(mut self) -> std::process::ExitStatus {
         self.stdin.take();
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
@@ -139,7 +139,7 @@ impl Drop for StdioMcpProcess {
     }
 }
 
-/// 验证 `--help`、`--version` 与非法参数的退出码和 stdout 纯净边界。
+/// Verify exit codes and pure stdout boundaries for `--help`, `--version`, and invalid arguments.
 ///
 /// @author kongweiguang
 #[test]
@@ -174,7 +174,7 @@ fn cli_flags_and_invalid_arguments_keep_stdout_clean() {
     assert!(!invalid.stderr.is_empty());
 }
 
-/// 在全新隔离根启动真实 `kerminal-mcp`，完成初始化、目录、快照、配置校验、后台 PTY 生命周期与 EOF 退出。
+/// Launch real `kerminal-mcp` on a fresh isolated root, completing init, catalog, snapshot, config validation, background PTY lifecycle, and EOF exit.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let validation = client.call_tool("kerminal_config_validate", json!({}));
     assert_eq!(validation["isError"], Value::Bool(false));
 
-    // 覆盖帮助（含跨主题混传参数精确报错）、主机发现、私钥保存与免密更新、本机文件传输与终端 waitMs 闭环。
+    // Cover help (including exact errors for mixed cross-topic arguments), host discovery, private key save and passphrase-free update, local file transfer, and terminal waitMs loop.
     let help = client.call_tool("kerminal_help", json!({ "topic": "overview" }));
     assert_eq!(help["isError"], Value::Bool(false));
     assert_eq!(help["structuredContent"]["data"]["transport"], "stdio");
@@ -255,7 +255,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .expect("upserted host id")
         .to_owned();
 
-    // 不重传密码更新备注与名称，应沿用原 encrypted vault 引用。
+    // Do not re-upload password, note, or name on update; the original encrypted vault reference should be reused.
     let updated = client.call_tool(
         "kerminal_host_upsert_with_credential",
         json!({
@@ -279,7 +279,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             .is_some_and(|value| !value.is_empty())
     );
 
-    // 新建私钥认证主机，验证 privateKey 入 vault 且 host_list 可发现但不泄露任何秘密字段。
+    // Create a private-key auth host, verifying privateKey enters vault and host_list discovers it without leaking any secret field.
     let key_host = client.call_tool(
         "kerminal_host_upsert_with_credential",
         json!({
@@ -301,7 +301,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "privateKey"
     );
 
-    // 同一既有主机从 password 切换为 privateKey 再切换为 agent，不得报认证模式不匹配。
+    // Switching the same existing host from password to privateKey then to agent must not report auth mode mismatch.
     let switched_to_key = client.call_tool(
         "kerminal_host_upsert_with_credential",
         json!({
@@ -373,7 +373,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             .is_some_and(|value| !value.is_empty())
     );
 
-    // 省略 kind 与 conflictPolicy，验证默认值 file + overwrite 以及 localCopy 精确元数据。
+    // Omit kind and conflictPolicy, verifying defaults file + overwrite and exact localCopy metadata.
     let source_file = root.path().join("stdio-transfer-src.txt");
     let destination_file = root.path().join("stdio-transfer-dst.txt");
     fs::write(&source_file, "kerminal-stdio-transfer-payload").expect("write transfer source");
@@ -425,7 +425,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .expect("created session id")
         .to_owned();
 
-    // 验证 terminal_write 的 waitMs 写后顺带回读快照能力。
+    // Verify terminal_write waitMs returns a snapshot read-back after writing.
     let written = client.call_tool(
         "terminal_write",
         json!({
@@ -448,7 +448,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let closed = client.call_tool("terminal_close", json!({ "sessionId": session_id }));
     assert_eq!(closed["isError"], Value::Bool(false));
 
-    // history_search 应返回结构化 entries 数组与 count 字段。
+    // history_search should return a structured entries array and count field.
     let history = client.call_tool("history_search", json!({ "limit": 10 }));
     assert_eq!(history["isError"], Value::Bool(false));
     assert!(
@@ -471,13 +471,13 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     );
 }
 
-/// 初始化 `plugins/state.toml` 后，再次以无头 `kerminal-mcp` 启动应只读加载状态且绝不改写磁盘字节。
+/// After initializing `plugins/state.toml`, launching headless `kerminal-mcp` again should read state read-only and never rewrite disk bytes.
 ///
 /// @author kongweiguang
 #[test]
 fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     let root = TempDir::new().expect("create isolated root");
-    // 先启动一次初始化全新目录格式，再写入显式 v3 state.toml。
+    // First launch once to initialize a fresh directory format, then write an explicit v3 state.toml.
     {
         let mut bootstrap = StdioMcpProcess::spawn(root.path());
         bootstrap.initialize();
@@ -513,7 +513,7 @@ fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     );
 }
 
-/// 外部插件未来 schema 只触发内置模式，不拒绝无头启动，也不改写插件状态。
+/// Future external plugin schemas only trigger built-in mode, neither refusing headless startup nor rewriting plugin state.
 ///
 /// @author kongweiguang
 #[test]
@@ -548,7 +548,7 @@ fn stdio_binary_uses_builtins_for_future_plugin_schema_without_writes() {
     assert_eq!(fs::read(&state_path).expect("re-read plugin state"), before);
 }
 
-/// 未来格式等真正受保护的配置根必须只读拒绝，绝不污染 stdout 或覆盖原有文件。
+/// Truly protected config roots like future formats must be rejected read-only, never polluting stdout or overwriting original files.
 ///
 /// @author kongweiguang
 #[test]
@@ -588,7 +588,7 @@ fn stdio_binary_rejects_corrupt_or_unmigrated_root_without_modifying_files() {
     assert_eq!(fs::read(&marker).expect("marker preserved"), marker_before);
 }
 
-/// 契约 3 仍由桌面或显式迁移命令处理，无头 MCP 不能重新引入旧 beta 豁免。
+/// Contract 3 is still handled by desktop or explicit migration commands; headless MCP cannot reintroduce old beta exemptions.
 ///
 /// @author kongweiguang
 #[test]
@@ -610,7 +610,7 @@ fn stdio_binary_rejects_legacy_contract_without_migrating() {
     assert_eq!(fs::read(&marker).expect("legacy marker preserved"), before);
 }
 
-/// 非空未知根仍拒绝无头写入，外国 sentinel 和目录状态必须原样保留。
+/// Non-empty unknown roots still reject headless writes, and foreign sentinels and directory state must be preserved as-is.
 ///
 /// @author kongweiguang
 #[test]
@@ -633,7 +633,7 @@ fn stdio_binary_rejects_foreign_non_empty_root_without_touching_sentinel() {
     assert!(!root.path().join(".kerminal-format.toml").exists());
 }
 
-/// 同一个隔离配置根并发运行两个 `kerminal-mcp` 子进程时，各自会话严格隔离不串台。
+/// Two concurrent `kerminal-mcp` child processes on the same isolated config root keep sessions strictly isolated.
 ///
 /// @author kongweiguang
 #[test]
@@ -651,7 +651,7 @@ fn concurrent_stdio_processes_isolate_runtime_sessions() {
         .expect("first session id")
         .to_owned();
 
-    // 第二个进程不得看到或接管第一个进程创建的活动会话。
+    // The second process must not see or take over active sessions created by the first.
     let cross_snapshot = second.call_tool(
         "terminal_snapshot",
         json!({ "sessionId": first_session_id }),
@@ -665,7 +665,7 @@ fn concurrent_stdio_processes_isolate_runtime_sessions() {
     assert!(second.close_and_wait().success());
 }
 
-/// `--config-root` 传入相对路径时必须在入口归一化为绝对路径，不因插件存储拒绝相对根而启动失败。
+/// When `--config-root` is relative it must normalize to absolute at the entry, not failing startup because plugin storage rejects relative roots.
 ///
 /// @author kongweiguang
 #[test]
@@ -695,8 +695,8 @@ fn stdio_binary_accepts_relative_config_root_argument() {
     assert!(parent.path().join("relative-kerminal-root").is_dir());
 }
 
-/// 当直接父进程被强杀且外层仍持有 stdin 写端（未触发 EOF）时，`kerminal-mcp` 必须主动检测父进程退出并收尾，
-/// 不沦为后台孤儿进程锁死安装目录。
+/// When the direct parent is force-killed while the outer layer still holds the stdin write end (no EOF), `kerminal-mcp` must detect parent exit and clean up,
+/// not becoming a background orphan locking the install directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -750,15 +750,15 @@ fn stdio_binary_exits_when_parent_process_is_terminated_without_stdin_eof() {
         next_id: 1,
     };
 
-    // 先完成一次完整 MCP 握手，确认 kerminal-mcp 已启动并处于 stdio 阻塞等待循环中。
+    // First complete a full MCP handshake, confirming kerminal-mcp started and is in the stdio blocking wait loop.
     process.initialize();
 
-    // 刻意保留 stdin 打开，避免关闭管道触发 EOF，只强杀直接父进程 wrapper。
+    // Deliberately keep stdin open to avoid closing the pipe and triggering EOF; force-kill only the direct parent wrapper.
     let _keep_stdin_open = process.stdin.take().expect("stdin still open");
     process.child.kill().expect("kill wrapper parent process");
     let _ = process.child.wait();
 
-    // kerminal-mcp 退出后会关闭继承的 stdout 写端，外层在有界时间内收到 EOF 即证明未沦为孤儿。
+    // After kerminal-mcp exits it closes the inherited stdout write end; the outer layer receiving EOF within a bounded time proves it is not orphaned.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut line = String::new();

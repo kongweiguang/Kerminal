@@ -1,10 +1,10 @@
-//! 隔离原生窗口中验证左栏菜单归属、菜单动作及关闭；不使用 OS 输入，不访问真实主机。
+//! Verify left-sidebar menu ownership, menu actions, and close in isolated native windows; no OS input and no real hosts.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 每个主题使用生产菜单和真正的编辑器入口；窄窗经分类下拉验证协议，避免把折叠布局误判成缺失草稿。
+/// Each theme uses production menus and the real editor entry; narrow windows verify protocol via the category dropdown, avoiding mistaking collapsed layout for missing draft.
 ///
 /// @author kongweiguang
 pub(super) async fn capture(
@@ -95,7 +95,7 @@ pub(super) async fn capture(
             .into());
         }
 
-        // 第二次打开并点击实际菜单项；无草稿修改，所以 Escape 应直接关闭统一编辑器。
+        // Open a second time and click the actual menu item; no draft edits, so Escape should close the unified editor directly.
         right_click(cx, window, &selector)?;
         wait_for_menu(cx, window, true).await?;
         click_menu_label(cx, window, &wanted)?;
@@ -106,7 +106,7 @@ pub(super) async fn capture(
             directory.join(format!("sidebar-action-{theme}-{target}.png")),
         )?;
         if target == "sftp-copy-ssh" {
-            // Button.selected 不发布可访问性 selected；终端分类只会由 SSH 草稿提供。
+            // Button.selected does not publish accessibility selected; terminal category is only provided by the SSH draft.
             let terminal_label = kerminal_ui::locale::text("终端", "Terminal").to_string();
             let ssh_selected =
                 if workbench_selector_visible(cx, window, "connections-editor-section-picker")? {
@@ -164,8 +164,8 @@ pub(super) async fn capture(
     Ok(())
 }
 
-/// 未分组主机必须直接挂在目录根层：旧“未分组”虚拟目录行选择器一旦重现即失败，
-/// 且根层行必须比同一帧内分组成员更靠左，避免缩进或分组容器把根层悄悄吞回组内。
+/// Ungrouped hosts must hang directly at the catalog root level: fail if the old "Ungrouped" virtual directory row selector reappears,
+/// and root-level rows must be further left than group members in the same frame, avoiding indentation or group containers quietly swallowing roots back into groups.
 /// @author kongweiguang
 fn ensure_ungrouped_hosts_render_at_tree_root(
     cx: &mut AsyncApp,
@@ -200,7 +200,7 @@ fn ensure_ungrouped_hosts_render_at_tree_root(
     Ok(())
 }
 
-/// 根据当前帧取得行边界；空白点取侧栏底部，不能按上一次菜单的位置重新解释目标。
+/// Get row bounds from the current frame; for blank points use the sidebar bottom and never reinterpret the target by the previous menu position.
 fn right_click(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
@@ -248,7 +248,7 @@ fn right_click(
         .enumerate()
         {
             window.dispatch_event(event, app);
-            // Button 会在按下时聚焦右击目标；Kit 在同一次分发后、deferred 菜单打开前保存这个焦点。
+            // Button focuses the right-click target on press; Kit saves this focus after the same dispatch and before the deferred menu opens.
             if index == 1 {
                 trigger_focus = window.focused(app);
             }
@@ -257,7 +257,7 @@ fn right_click(
     })??)
 }
 
-/// 计数实际绘制的 Menu 节点，重复菜单即失败；键盘关闭与 deferred 打开都等待真实下一帧。
+/// Count actually drawn Menu nodes; duplicate menus fail; keyboard close and deferred open both wait for the real next frame.
 async fn wait_for_menu(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
@@ -286,7 +286,7 @@ async fn wait_for_menu(
     }
 }
 
-/// 标签来自当前生产菜单项的可访问性信息，不使用序号猜测经过能力裁剪后的条目位置。
+/// Labels come from the current production menu item's accessibility info, not guessing positions after capability trimming by index.
 fn menu_labels(cx: &mut AsyncApp, handle: AnyWindowHandle) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(handle.update(cx, |_, window, _| {
         gpui_kit::base::test_support::snapshots(window)
@@ -297,7 +297,7 @@ fn menu_labels(cx: &mut AsyncApp, handle: AnyWindowHandle) -> Result<Vec<String>
     })?)
 }
 
-/// 仅在唯一当前菜单项中定位动作，真实分发鼠标按下/抬起以覆盖 Kit 菜单执行与关闭路径。
+/// Locate the action only in the unique current menu item and really dispatch mouse down/up to cover Kit menu execute and close paths.
 fn click_menu_label(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
@@ -342,7 +342,7 @@ fn click_menu_label(
     Ok(())
 }
 
-/// 编辑器成功挂载与取消均读实际保存按钮；菜单消失本身不能证明新建动作已接线。
+/// Both editor mount success and cancel read the actual save button; menu disappearance alone cannot prove the new action is wired.
 async fn wait_for_editor(
     cx: &mut AsyncApp,
     handle: AnyWindowHandle,
@@ -369,7 +369,7 @@ struct DragReadback {
     revision: ConfigRevision,
 }
 
-/// 从真实服务读取远端或本地归属和 revision，截图不参与持久化判定。
+/// Read remote or local ownership and revision from real services; screenshots do not participate in persistence judgment.
 ///
 /// @author kongweiguang
 async fn read_drag_host(
@@ -407,7 +407,7 @@ async fn read_drag_host(
         .map_err(Into::into)
 }
 
-/// 有界等待目标归属和新 revision，确保生产 drop 已完成保存与读回。
+/// Bound-wait for target ownership and new revision, ensuring production drop finished saving and read-back.
 ///
 /// @author kongweiguang
 async fn wait_drag_host(
@@ -435,7 +435,7 @@ async fn wait_drag_host(
     }
 }
 
-/// 恢复夹具时使用最新 revision 调用同一仅移动分组用例，不构造完整草稿。
+/// When restoring fixtures call the same move-only group use case with the latest revision, without building a full draft.
 ///
 /// @author kongweiguang
 async fn restore_drag_host(
@@ -465,7 +465,7 @@ async fn restore_drag_host(
     wait_drag_host(cx, services, host_id, local, destination, &current.revision).await
 }
 
-/// 读取共享会话注册表数量，证明主机移动不创建连接或终端。
+/// Read the shared session registry count, proving host moves create no connection or terminal.
 ///
 /// @author kongweiguang
 async fn drag_terminal_count(
@@ -485,7 +485,7 @@ async fn drag_terminal_count(
         .len())
 }
 
-/// 等待目录读回后源行重新启用拖动；加载中的缓存行不能用于启动新手势。
+/// After catalog read-back wait for source rows to re-enable dragging; loading cached rows cannot start new gestures.
 ///
 /// @author kongweiguang
 async fn wait_drag_source_ready(
@@ -525,7 +525,7 @@ async fn wait_drag_source_ready(
     }
 }
 
-/// 在当前 selector bounds 上开始真实拖动，先越过 GPUI 阈值再移到目标点。
+/// Start a real drag on the current selector bounds, crossing the GPUI threshold first then moving to the target point.
 ///
 /// @author kongweiguang
 fn start_drag_point(
@@ -582,7 +582,7 @@ fn start_drag_point(
     Ok(())
 }
 
-/// 解析生产目标 selector 后开始拖动，不调用内部 request 或直接修改状态。
+/// Resolve the production target selector before dragging, without calling internal requests or modifying state directly.
 ///
 /// @author kongweiguang
 async fn start_drag_selector(
@@ -601,7 +601,7 @@ async fn start_drag_selector(
     Ok(destination)
 }
 
-/// 在指定坐标发送真实 MouseUp；取消后的释放也复用此入口以证明不会迟到提交。
+/// Send a real MouseUp at the specified coordinates; releases after cancel also reuse this entry to prove no late commit.
 ///
 /// @author kongweiguang
 fn release_drag_point(
@@ -628,7 +628,7 @@ fn release_drag_point(
     Ok(())
 }
 
-/// 完成一次生产拖放，可在 MouseUp 前保存目标高亮证据。
+/// Complete one production drag-and-drop, optionally saving target highlight evidence before MouseUp.
 ///
 /// @author kongweiguang
 async fn drag_selector(
@@ -645,7 +645,7 @@ async fn drag_selector(
     release_drag_point(cx, handle, destination)
 }
 
-/// 读取组头折叠状态，只在状态需要变化时点击，避免每轮无条件 toggle。
+/// Read group header collapse state and click only when the state needs to change, avoiding unconditional toggling each round.
 ///
 /// @author kongweiguang
 fn set_drop_group_collapsed(
@@ -656,7 +656,7 @@ fn set_drop_group_collapsed(
     set_group_collapsed(cx, handle, WORKBENCH_DROP_GROUP_ID, collapsed)
 }
 
-/// 验收显式打开待操作的分组，避免依赖首次启动的展开默认值。
+/// Acceptance explicitly opens the group to operate, avoiding relying on first-launch default expansion.
 /// @author kongweiguang
 pub(super) fn set_group_collapsed(
     cx: &mut AsyncApp,
@@ -681,7 +681,7 @@ pub(super) fn set_group_collapsed(
     Ok(())
 }
 
-/// 三种主题都通过生产鼠标/键盘事件验证真实保存、空根层返回和 Escape 零提交。
+/// All three themes verify real save, empty root-level return, and Escape zero-commit via production mouse/keyboard events.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_drag(
@@ -875,7 +875,7 @@ pub(super) async fn capture_drag(
     Ok(())
 }
 
-/// 通过真实滚轮把主机树恢复到顶部，避免后续既有验收看到溢出后的滚动偏移。
+/// Restore the host tree to top via the real wheel, avoiding later existing acceptance seeing scroll offset after overflow.
 ///
 /// @author kongweiguang
 async fn scroll_host_tree_to_top(
@@ -915,7 +915,7 @@ async fn scroll_host_tree_to_top(
     }
 }
 
-/// 在同一隔离窗口顺序创建 24 个空组，真实等待边缘滚动后投到末组并恢复主机。
+/// Create 24 empty groups sequentially in the same isolated window, really wait for edge scrolling then drop to the last group and restore the host.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_drag_overflow(

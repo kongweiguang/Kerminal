@@ -1,4 +1,4 @@
-//! 验收构建下通过正式插件服务和工作区视图驱动性能负载。
+//! Under the acceptance build, drive performance load through formal plugin services and the workspace view.
 //! @author kongweiguang
 
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Window, component::ActiveTheme as _};
@@ -14,27 +14,27 @@ use std::{
 
 type FixtureTelemetry = Arc<Mutex<Value>>;
 
-/// 共同列表固定为 515 个采样槽；计划间隔由实际采样预算推导，并由脚本核对两组一致。
+/// The shared list is fixed at 515 sampling slots; the planned interval is derived from the actual sampling budget and checked by the script for both groups.
 const HOST_LIST_SCHEDULE_SLOTS: u64 = 515;
-/// 低于此间隔时，单次真实滚动等待就会挤占下一槽，无法形成可执行的固定节奏。
+/// Below this interval, one real scroll wait eats the next slot, making a fixed executable cadence impossible.
 const HOST_LIST_MIN_INTERVAL_MS: u64 = 55;
-/// 允许事件循环和可视范围读取的少量抖动；超过即视为迟到并失败关闭，不做补跑。
+/// Allow small jitter in event loop and visible-range reads; exceeding it is late and fails closed without catch-up runs.
 const HOST_LIST_LATE_TOLERANCE_MS: u64 = 20;
-/// 3 个外部插件必须在共同列表采样前完成真实进程启动与就绪；该预留覆盖握手抖动。
+/// Three external plugins must complete real process startup and readiness before shared-list sampling; this reserve covers handshake jitter.
 const HOST_LIST_ACTIVATION_RESERVE_MS: u64 = 6_000;
-/// 列表结束后洪泛的固定尾巴：脚本启动延迟外的 12 秒发送、最多 3 秒 ACK 结算和 1 秒余量。
+/// Fixed tail for flooding after the list ends: 12 seconds of sending beyond script startup delay, up to 3 seconds ACK settlement, and 1 second margin.
 const HOST_LIST_FLOOD_SETTLE_MS: u64 = 16_000;
-/// 事件循环抖动、滚动等待和帧报告回读的余量。
+/// Margin for event loop jitter, scroll waits, and frame report read-back.
 const HOST_LIST_SCHEDULE_MARGIN_MS: u64 = 2_000;
-/// 测量下限必须同时容纳两段 warmup、激活预留、515 槽最小间隔和洪泛结算，否则拒绝运行。
+/// The measurement floor must fit two warmups, activation reserve, 515-slot minimum interval, and flood settlement, otherwise refuse to run.
 const HOST_LIST_MIN_MEASUREMENT_MS: u64 = 65_000;
-/// 验收帧报告只保留 10,000 个 raw 样本；按 16ms 刷新节拍最长约 160 秒。
-/// 上限取 120 秒，使约 7500 个刷新帧加上 515 个采样槽仍低于 raw 容量；
-/// 超过后必然先丢 raw 帧，因此必须在预算检查中显式拒绝，而不是让容量
-/// 问题伪装成“帧丢失”完整性失败。
+/// Acceptance frame reports keep only 10,000 raw samples; at a 16ms refresh cadence that is at most about 160 seconds.
+/// Cap at 120 seconds so about 7500 refresh frames plus 515 sampling slots stay under raw capacity;
+/// beyond that raw frames necessarily drop first, so the budget check must reject explicitly instead of letting capacity
+/// issues masquerade as "frame loss" integrity failures.
 const HOST_LIST_MAX_MEASUREMENT_MS: u64 = 120_000;
 
-/// 必须显式指定隔离目录，且配置和报告都归属于同一个验收案例，不能落入默认用户数据根。
+/// An isolated directory must be specified explicitly, and config and report both belong to the same acceptance case, never falling into the default user data root.
 pub(crate) fn enabled_in_isolated_root(config_root: &Path) -> AppResult<bool> {
     let Some(report) = std::env::var_os("KERMINAL_PLUGIN_PERFORMANCE_REPORT") else {
         return Ok(false);
@@ -96,11 +96,11 @@ pub(crate) fn enabled_in_isolated_root(config_root: &Path) -> AppResult<bool> {
     Ok(true)
 }
 
-/// 先显式提交生产启动唯一的 RegistryFrozen 阶段，再用同一启动快照追加宿主列表声明。
-/// 首帧标记只接受 RegistryFrozen 作为前驱；验收分支若只构建目录而绕过这次提交，
-/// 窗口首帧会因仍处于 Starting 而永远冲突。这里不调用 catalogs()，避免对同一阶段
-/// 重复提交，也不跳过状态机；`catalogs_for_plugins_inner` 只负责附加验收声明。
-/// 编译器拒绝将只能用于本验收功能的 `pub(crate)` 引用暴露到公共类型签名。
+/// First explicitly commit production startup's sole RegistryFrozen phase, then append host list declarations using the same startup snapshot.
+/// The first-frame marker accepts only RegistryFrozen as predecessor; if the acceptance branch only builds catalogs and bypasses this commit,
+/// the window's first frame conflicts forever while still Starting. This does not call catalogs(), avoiding duplicate commits to the same phase
+/// and not skipping the state machine; `catalogs_for_plugins_inner` only attaches acceptance declarations.
+/// The compiler rejects exposing a `pub(crate)` reference usable only in this acceptance feature in public type signatures.
 pub(crate) fn acceptance_catalogs(
     startup: &crate::plugins::startup::StartupPlugins,
     locale: &str,
@@ -129,7 +129,7 @@ pub(crate) fn acceptance_catalogs(
     )
 }
 
-/// 在 Root 创建前完成与冻结目录相同的工厂校验，并复用组合根唯一执行器。
+/// Complete the same factory validation as the frozen catalog before Root creation and reuse the composition root's sole executor.
 pub(crate) fn prepare_services(
     mut services: AppServices,
     enabled: bool,
@@ -146,7 +146,7 @@ pub(crate) fn prepare_services(
     Ok((services, Some(telemetry)))
 }
 
-/// 返回单调时间配对的墙钟锚点；时钟不可用时不猜测采样窗。
+/// Return a wall clock anchor paired with monotonic time; when the clock is unavailable, do not guess the sampling window.
 fn unix_ms() -> AppResult<u64> {
     u64::try_from(
         SystemTime::now()
@@ -157,8 +157,8 @@ fn unix_ms() -> AppResult<u64> {
     .map_err(|_| AppError::invalid("系统时间超限"))
 }
 
-/// 激活成功不能证明整个列表窗内进程仍存活；采样前后都重新核对同一进程代次，
-/// 否则中途退出或重启会被之后的洪泛检查掩盖，列表帧也就不是在 3 插件负载下测得。
+/// Successful activation cannot prove the process stayed alive for the whole list window; recheck the same process generation before and after sampling,
+/// otherwise mid-run exit or restart is masked by later flood checks and list frames were not measured under three-plugin load.
 fn verify_plugin_generations(
     runtime: &Option<Arc<PluginRuntimeService>>,
     ready: &[(PluginId, u64)],
@@ -174,7 +174,7 @@ fn verify_plugin_generations(
     Ok(())
 }
 
-/// 可视范围来自本帧实际绘制回调；空范围或旧帧覆盖都不能当作新的可见证据。
+/// The visible range comes from this frame's actual draw callback; empty ranges or stale-frame overrides cannot count as new visibility evidence.
 fn visible_range(snapshot: &Value) -> Option<(u64, u64)> {
     let collection = &snapshot["list"]["collection"];
     let start = collection["visible_start"].as_u64()?;
@@ -182,7 +182,7 @@ fn visible_range(snapshot: &Value) -> Option<(u64, u64)> {
     (end > start).then_some((start, end))
 }
 
-/// 轮询真实 renderer 构造的业务键；滚动等待还要求可视范围在请求后实际变化。
+/// Poll the real business keys constructed by the renderer; scroll waits also require the visible range to actually change after the request.
 async fn wait_list(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -231,7 +231,7 @@ async fn wait_list(
     }
 }
 
-/// 在发起滚动前固定当前实际可视范围，之后必须观察到不同范围才能算新一次滚动。
+/// Pin the current actual visible range before initiating a scroll; only observing a different range afterwards counts as a new scroll.
 fn current_visible_range(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -247,9 +247,9 @@ fn current_visible_range(
         })
 }
 
-/// 显隐通知由内容宿主在打开回执后异步发送；私有桌面可能报告窗口非活动，
-/// 因此只要求本轮实例真实可见。焦点/活动状态记录但不当门禁，内容证据仍由
-/// 列表 visible 与实际渲染目标行单独成立。
+/// The content host sends show/hide notifications asynchronously after the open receipt; the private desktop may report the window inactive,
+/// so only require this round's instance to be truly visible. Focus/active state is recorded but not gated; content evidence still stands on
+/// list visible and actually rendered target rows separately.
 async fn wait_host_visibility(
     cx: &mut AsyncApp,
     telemetry: &FixtureTelemetry,
@@ -272,7 +272,7 @@ async fn wait_host_visibility(
     }
 }
 
-/// 两组运行同一目标序列；完成时保留每次实际构造行和单调时间，禁止补造缺失行。
+/// Both groups run the same target sequence; on completion keep each actually constructed row and monotonic time, never fabricating missing rows.
 async fn exercise_host_list(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -298,10 +298,10 @@ async fn exercise_host_list(
             root.update(app, |root, cx| root.host_list_performance_open(window, cx))
         })
         .map_err(|_| AppError::conflict("性能验收窗口已关闭"))??;
-    // 先取得内容宿主对本轮实例的真实显隐通知，再采信分页和滚动证据。
+    // First obtain the content host's real show/hide notification for this round's instance, then trust pagination and scroll evidence.
     wait_host_visibility(cx, telemetry, deadline).await?;
     let first = wait_list(cx, root, window, Some(0), None, deadline).await?;
-    // 预暖结束在 20_000，确保采样首个目标 0 是真实位移，而不是原地空滚动。
+    // Warmup ends at 20_000, ensuring the first sampling target 0 is a real move rather than an in-place empty scroll.
     for index in [50_000, 20_000] {
         let baseline = current_visible_range(cx, root, window)?;
         window
@@ -336,19 +336,19 @@ async fn exercise_host_list(
         .as_array()
         .ok_or_else(|| AppError::conflict("宿主列表分页遥测无效"))?
         .len();
-    // 槽 0 的基线读取本身要占用一次事件循环往返；先读完基线再锚定计划起点，
-    // 让首个槽拥有完整调度余量。否则首次快照稍慢就会越过迟到容差而被误判，
-    // 与后续槽“先读基线、再等计划时刻”的节奏也不一致。墙钟锚点必须紧邻
-    // 单调起点，否则基线读取会进入两者的对齐误差。
+    // The slot 0 baseline read itself costs one event loop round trip; read the baseline first, then anchor the planned start,
+    // so the first slot has full scheduling margin. Otherwise a slightly slow first snapshot exceeds the late tolerance and is misjudged,
+    // inconsistent with later slots' "read baseline, then wait for planned time" rhythm. The wall clock anchor must be adjacent to
+    // the monotonic start, otherwise the baseline read enters their alignment error.
     let mut pending_baseline = Some(current_visible_range(cx, root, window)?);
     let origin_unix_ms = unix_ms()?;
     let origin = Instant::now();
     let mut observations = Vec::new();
-    // 500 次大跨度扫掠：步长远大于任何窗口可视行数，目标不在当前视口内，
-    // 因而每次都必须产生真实滚动范围变化，避免大 viewport 下“目标已可见”的空滚动。
+    // 500 large-span sweeps: the step is far larger than any window's visible rows and the target is outside the current viewport,
+    // so each must produce a real scroll range change, avoiding an empty scroll where the target is already visible in a large viewport.
     let sweep = (0..500).map(|step| ("sweep", (step * 4096) % 100_000));
-    // 每步目标都与上一目标不同，避免把原地滚动伪装成一次真实位移；
-    // 三个五步往返覆盖 0、中段和末段，并在轮次边界保持相邻目标不同。
+    // Each step's target differs from the previous one, avoiding disguising an in-place scroll as real movement;
+    // three five-step round trips cover 0, the middle, and the end, keeping adjacent targets distinct across round boundaries.
     let roundtrips = [
         0, 49_999, 99_999, 49_999, 0, 49_999, 0, 99_999, 0, 49_999, 0, 99_999, 49_999, 0, 49_999,
     ]
@@ -358,9 +358,9 @@ async fn exercise_host_list(
         if Instant::now() >= deadline {
             return Err(AppError::timeout("宿主列表滚动采样"));
         }
-        // 计划以采样起点为绝对锚点。先读取滚动前范围，再等到计划时刻发请求；
-        // 这样基线读取耗时不会侵占下一个槽，也不会因为忙等后集中发请求形成追赶突发。
-        // 槽 0 的基线已在锚点之前读取，后续槽在等待计划时刻前读取。
+        // The plan is absolutely anchored at the sampling start. Read the pre-scroll range first, then wait for the planned time to send the request;
+        // this keeps baseline read cost out of the next slot and avoids a catch-up burst after busy-waiting.
+        // Slot 0's baseline was read before the anchor; later slots read before waiting for the planned time.
         let baseline = match pending_baseline.take() {
             Some(baseline) => baseline,
             None => current_visible_range(cx, root, window)?,
@@ -375,7 +375,7 @@ async fn exercise_host_list(
         let requested = Instant::now();
         let late_ms = u64::try_from(requested.saturating_duration_since(planned).as_millis())
             .unwrap_or(u64::MAX);
-        // 迟到时保留原始时间并由采样失败关闭，不能在等待后补发若干请求伪装固定速率。
+        // On late frames keep the original time and fail closed at sampling, never sending catch-up requests after waiting to fake a fixed rate.
         if late_ms > schedule_late_tolerance_ms {
             return Err(AppError::conflict("宿主列表固定节奏采样迟到超过容差"));
         }
@@ -428,7 +428,7 @@ async fn exercise_host_list(
     )
 }
 
-/// 只在显式隔离验收时运行；报告落盘与插件存活核对完成后，交给正式退出事务回收资源。
+/// Runs only in explicit isolated acceptance; after report persistence and plugin liveness checks complete, hand resources to the formal exit transaction.
 pub(crate) fn install(
     services: AppServices,
     root: Entity<RootView>,
@@ -469,9 +469,9 @@ pub(crate) fn install(
         .filter(|duration| *duration <= 7_500_000)
         .ok_or_else(|| AppError::invalid("插件性能采样时长无效"))?;
     let timeout = Duration::from_millis(minimum_ms + 30_000);
-    // 3 插件先于列表激活；预算必须同时容纳列表前的激活预留、列表内部及帧窗前置的
-    // 两段 warmup、515 个槽和列表后的 13 秒洪泛加 ACK 结算。两组使用同一公式，
-    // 脚本还会用同一常量核对，间隔不足时直接拒绝运行而不是靠迟到补跑。
+    // Three plugins activate before the list; the budget must fit pre-list activation reserve, the two warmups inside the list and before the frame window,
+    // 515 slots, and the post-list 13 seconds of flood plus ACK settlement. Both groups use the same formula,
+    // and the script checks the same constants; insufficient interval refuses to run rather than catching up late.
     let schedule_available_ms = measurement_ms
         .saturating_sub(warmup_ms.saturating_mul(2))
         .saturating_sub(1_000)
@@ -485,7 +485,7 @@ pub(crate) fn install(
         ));
     }
     let refresh_window = window.window_handle();
-    // 两组使用相同重绘节奏；持续到真实报告落盘的等待预算，不提前停止造成尾段空闲。
+    // Both groups use the same redraw cadence; keep a wait budget until the real report is persisted, without stopping early and leaving the tail idle.
     cx.spawn(async move |cx| {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
@@ -507,7 +507,7 @@ pub(crate) fn install(
         .map(|plugin| plugin.id.clone())
         .collect::<Vec<_>>();
     let runtime = services.external_plugin_runtime.clone();
-    // 由脚本逐案例声明期望数量；0 与 3 不能用“实际为零”互相顶替。
+    // The script declares expected counts per case; 0 and 3 cannot stand in for each other by "actually zero".
     let expected = std::env::var("KERMINAL_PLUGIN_PERFORMANCE_EXPECTED_PLUGINS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -528,18 +528,18 @@ pub(crate) fn install(
         let outcome: AppResult<Value> = async {
             let started = Instant::now();
             let deadline = started + timeout;
-            // 列表结束仍要留下插件洪泛尾巴；超时按同一预算失败关闭，不把迟到采样算作完整覆盖。
+            // The plugin flood tail remains after the list ends; timeout fails closed under the same budget and late samples are not complete coverage.
             let list_tail_ms = warmup_ms
                 .saturating_add(HOST_LIST_FLOOD_SETTLE_MS)
                 .saturating_add(HOST_LIST_SCHEDULE_MARGIN_MS);
             let list_deadline =
                 started + Duration::from_millis(minimum_ms.saturating_sub(list_tail_ms));
-            // 3 插件必须先真正启动并就绪，共同列表帧才是在三插件进程负载下采集的；
-            // 激活失败直接失败关闭，0 组没有进程负载但仍走同一列表和同一时间预算。
+            // Three plugins must truly start and be ready first so shared-list frames are collected under three-plugin process load;
+            // activation failure fails closed, while group 0 has no process load but still uses the same list and time budget.
             let activation_runtime = runtime.clone();
             let activation_plugins = plugins.clone();
-            // 激活耗时是列表窗相对帧起点的不可避免偏移来源；先记录实际值，再与
-            // 固定预留比较。超预算时明确失败关闭，不能把偏移误报成“采样窗不可比”。
+            // Activation duration is an unavoidable offset of the list window relative to the frame start; record the actual value first, then compare
+            // with the fixed reserve. Over budget fails closed explicitly and never misreports the offset as "incomparable sampling windows".
             let activation_started = Instant::now();
             let ready = task_executor.run(move |_| async move {
                 let mut ready = Vec::new();
@@ -565,7 +565,7 @@ pub(crate) fn install(
                     )),
                 ));
             }
-            // 采样前核对同代次，随后由脚本核对进程树采样与列表窗相交，二者缺一不可。
+            // Check the same generation before sampling, then let the script verify the process tree sample intersects the list window; both are required.
             verify_plugin_generations(&runtime, &ready)?;
             let liveness_before_unix_ms = unix_ms()?;
             let list = exercise_host_list(
@@ -591,7 +591,7 @@ pub(crate) fn install(
             let mut metrics_observed = false;
             loop {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
-                // done 后仍持续验证，覆盖采样窗后半段；失败不能由启动状态文件掩盖。
+                // Keep verifying after done to cover the second half of the sampling window; failure cannot be masked by the startup state file.
                 if let Some(runtime) = &runtime {
                     for (plugin, generation) in &ready {
                         if runtime.process_generation(plugin)? != Some(*generation) {
@@ -653,7 +653,7 @@ pub(crate) fn install(
         }).await {
             tracing::error!(event = "PLUGIN_PERFORMANCE_REPORT_FAILED", error = %error);
         }
-        // 不先发异步关标签，避免与正式退出的工作区 Busy 门禁竞争；脚本等待退出码和 Job 归零。
+        // Do not send an async tab close first, avoiding competing with the formal exit workspace Busy gate; the script waits for exit code and Job zero.
         if let Err(error) = window.update(cx, |_, _, app| root.update(app, |root, cx| root.request_quit(QuitIntent::Exit, cx))) {
             tracing::error!(event = "PLUGIN_PERFORMANCE_QUIT_FAILED", error = %error);
         }

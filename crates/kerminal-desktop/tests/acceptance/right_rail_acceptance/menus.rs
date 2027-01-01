@@ -1,4 +1,4 @@
-//! 通过 GPUI 当前帧 selector 边界和窗口内输入事件捕获真实生产菜单。
+//! Capture real production menus via GPUI current-frame selector bounds and in-window input events.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::{CaptureRecord, frame_signature, wait_for_stable_frame};
 
 const POPUP_MENU_SELECTOR: &str = "rr-popup-menu";
 
-/// 一次菜单打开、关闭及焦点读回的截图证据。
+/// Screenshot evidence for one menu open, close, and focus read-back.
 ///
 /// @author kongweiguang
 #[derive(Serialize)]
@@ -35,16 +35,16 @@ pub(super) struct MenuCaptureRecord {
     dismissal: &'static str,
 }
 
-/// 单帧中弹层边界、可视范围与焦点身份的只读快照。
+/// Read-only snapshot of popup bounds, visible range, and focus identity in a single frame.
 struct MenuFrameState {
     popup_bounds: Option<Bounds<Pixels>>,
     viewport: Bounds<Pixels>,
     focus: Option<String>,
 }
 
-/// 通过生产触发器打开菜单，显式检查弹层 selector 与实际视口，再用 Escape 关闭并独立保存关闭帧。
+/// Open the menu via the production trigger, explicitly check popup selector and actual viewport, then close with Escape and save the close frame separately.
 ///
-/// 点击前由调用方完成面板就绪；打开和关闭均以弹层 selector 为判据，不受焦点环或终端光标像素变化影响。
+/// The caller completes panel readiness before clicking; open and close are judged by popup selector, unaffected by focus ring or terminal cursor pixel changes.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_menu(
@@ -133,7 +133,7 @@ pub(super) async fn capture_menu(
     })
 }
 
-/// 只对当前帧中存在且位于可视视口内的真实触发器发送窗口输入，避免硬编码坐标误点。
+/// Send window input only to a real trigger present in the current frame and inside the visible viewport, avoiding hardcoded coordinates.
 ///
 /// @author kongweiguang
 pub(super) fn click_selector(
@@ -181,7 +181,7 @@ pub(super) fn click_selector(
     Ok(())
 }
 
-/// 在已绘制的 fixture 行触发右键并读取原生菜单标签，确保精简命令未仅仅被视觉遮挡。
+/// Trigger right-click on a drawn fixture row and read native menu labels, ensuring compact commands are not merely visually occluded.
 ///
 /// @author kongweiguang
 pub(super) async fn assert_file_context_menu(
@@ -261,7 +261,7 @@ pub(super) async fn assert_file_context_menu(
     Ok(())
 }
 
-/// 读取当前绘制帧的菜单边界、可视视口和焦点身份，供状态断言与验收报告共用。
+/// Read menu bounds, visible viewport, and focus identity of the current drawn frame, shared by state assertions and acceptance reports.
 ///
 /// @author kongweiguang
 fn read_menu_frame_state(
@@ -276,8 +276,8 @@ fn read_menu_frame_state(
     Ok(state)
 }
 
-/// 直接比较边缘，避免分数 DPI 下 intersect 的浮点相减把内部边界误判为越界。
-/// 0.01 逻辑像素只容纳计算舍入，仍拒绝可见的半像素溢出，不放宽菜单布局要求。
+/// Compare edges directly, avoiding floating-point subtraction in intersect at fractional DPI misjudging inner bounds as overflow.
+/// 0.01 logical pixel only accommodates calculation rounding, still rejecting visible half-pixel overflow and not relaxing menu layout requirements.
 ///
 /// @author kongweiguang
 fn bounds_inside_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
@@ -290,7 +290,7 @@ fn bounds_inside_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> b
             <= viewport.origin.y + viewport.size.height + rounding
 }
 
-/// 根据真实 popup selector 等待菜单出现或消失；打开状态还要求菜单整体位于可视视口内。
+/// Wait for menu appear/disappear per real popup selector; open state also requires the whole menu inside the visible viewport.
 ///
 /// @author kongweiguang
 async fn wait_for_popup_presence(
@@ -325,7 +325,7 @@ async fn wait_for_popup_presence(
     }
 }
 
-/// 通过 GPUI 窗口分发 Escape，并以 popup selector 消失确认关闭，不使用 OS 级输入。
+/// Dispatch Escape via the GPUI window and confirm closure by popup selector disappearance, never OS-level input.
 ///
 /// @author kongweiguang
 async fn dismiss_and_wait_for_popup_absent(
@@ -384,7 +384,7 @@ async fn dismiss_and_wait_for_popup_absent(
     result
 }
 
-/// 只读当前焦点、键盘上下文及菜单和抽屉边界，不改变 Escape 的分发路径或焦点。
+/// Read-only current focus, keyboard context, and menu/drawer bounds without changing Escape dispatch or focus.
 ///
 /// @author kongweiguang
 fn menu_focus_diagnostic(window: &gpui::Window, app: &gpui::App) -> serde_json::Value {

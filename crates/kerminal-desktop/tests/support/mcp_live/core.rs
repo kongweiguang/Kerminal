@@ -1,4 +1,4 @@
-//! 核心 MCP 工具的真实组合根与一次性 SSH 夹具验收。
+//! Real composition root and one-off SSH fixture acceptance for core MCP tools.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::{DesktopComposition, Harness, text};
 
 const HOST_ID: &str = "right-rail-fixture";
 
-/// 真实远端操作必须依次等待完成并回读，隔离 fixture 由父测试统一回收。
+/// Real remote operations must wait sequentially and read back; isolated fixtures are reclaimed uniformly by parent tests.
 ///
 /// @author kongweiguang
 pub(super) async fn run(h: &Harness, composition: &DesktopComposition) {
@@ -35,7 +35,7 @@ pub(super) async fn run(h: &Harness, composition: &DesktopComposition) {
     history(h, composition).await;
 }
 
-/// 帮助各主题和每个配置域都通过同一运行中 endpoint 检查，报告必须是有效业务结果。
+/// Help for each topic and every config domain is checked via the same running endpoint; reports must be valid business results.
 ///
 /// @author kongweiguang
 async fn discovery_and_configuration(h: &Harness) {
@@ -104,7 +104,7 @@ async fn discovery_and_configuration(h: &Harness) {
     }
 }
 
-/// 测试值仅进入隔离 vault；解密回读证明加密内容可用，同时核对主机文件没有明文。
+/// Test values enter only the isolated vault; decrypted read-back proves encrypted content works, while host files are checked for no plaintext.
 ///
 /// @author kongweiguang
 async fn credentials(h: &Harness, composition: &DesktopComposition) {
@@ -158,7 +158,7 @@ async fn credentials(h: &Harness, composition: &DesktopComposition) {
     assert!(!saved.contains(HOST_PASSWORD) && !saved.contains(EXTRA_SECRET));
 }
 
-/// 通过生产 vault resolver 验证可恢复原值，断言消息不输出一次性凭据或引用。
+/// Verify recoverable original values via the production vault resolver, asserting messages do not output one-off credentials or references.
 ///
 /// @author kongweiguang
 async fn assert_password(
@@ -182,7 +182,7 @@ async fn assert_password(
     }
 }
 
-/// 使用已保存主机和名称选择器执行真实命令，并验证非零退出、截断和失效目标的错误契约。
+/// Execute real commands using saved hosts and name selectors, verifying nonzero exit, truncation, and stale-target error contracts.
 ///
 /// @author kongweiguang
 async fn ssh(h: &Harness) {
@@ -224,7 +224,7 @@ async fn ssh(h: &Harness) {
     assert_eq!(missing["errorKind"], "targetNotFound");
 }
 
-/// 预期失败也必须经过真实 HTTP，并检查工具层错误而不是忽略 transport 故障。
+/// Expected failures must also go through real HTTP and check tool-layer errors instead of ignoring transport faults.
 ///
 /// @author kongweiguang
 async fn expect_error(h: &Harness, name: &'static str, args: Value) -> Value {
@@ -245,7 +245,7 @@ async fn expect_error(h: &Harness, name: &'static str, args: Value) -> Value {
     response.structured_content.expect("structured tool error")
 }
 
-/// 传输只触碰经 fixture 根校验的专属远端目录，并使用 SSH 回读实际文件内容。
+/// Transfers touch only the dedicated remote directory validated by the fixture root, reading actual file contents via SSH.
 ///
 /// @author kongweiguang
 async fn files_and_transfers(h: &Harness) {
@@ -289,7 +289,7 @@ async fn files_and_transfers(h: &Harness) {
     cancel_and_retry(h, &remote).await;
 }
 
-/// 大文件先取消并等待可重试终态，后继传输必须完成且远端 SHA-256 与本机一致。
+/// For large files cancel first and wait for a retryable terminal state; the successor transfer must complete with remote SHA-256 matching local.
 ///
 /// @author kongweiguang
 async fn cancel_and_retry(h: &Harness, remote: &str) {
@@ -360,7 +360,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
     );
 }
 
-/// 只删除已知的本次 fixture 文件；目录中出现未知条目时保留并报告，避免递归删除。
+/// Delete only known fixture files from this round; keep and report unknown entries in the directory, avoiding recursive deletion.
 ///
 /// @author kongweiguang
 pub(super) async fn cleanup(h: &Harness) {
@@ -371,7 +371,7 @@ pub(super) async fn cleanup(h: &Harness) {
     assert_eq!(h.ssh(&command).await, "cleaned");
 }
 
-/// 真实 SSH 隧道需完成 HTTP 数据往返，关闭后再次连接应失败且列表不再保留实例。
+/// Real SSH tunnels complete HTTP round trips; after closing, reconnecting must fail and the list must no longer retain the instance.
 ///
 /// @author kongweiguang
 async fn port_forward(h: &Harness) {
@@ -427,7 +427,7 @@ async fn port_forward(h: &Harness) {
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
 }
 
-/// 历史写入经生产应用服务并读取 MCP 摘要，避免把空数据库查询当作历史工具通过。
+/// History writes go through production application services and read MCP summaries, avoiding treating an empty database query as history tool pass.
 ///
 /// @author kongweiguang
 async fn history(h: &Harness, composition: &DesktopComposition) {

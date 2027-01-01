@@ -1,4 +1,4 @@
-//! 运行时设置初始化与配置变更热刷新逻辑；保证消费者始终应用同一份已校验快照。
+//! Runtime settings initialization and config hot-refresh logic; ensures consumers always apply the same validated snapshot.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_domain::preferences::ConfigurationMode;
 use kerminal_infrastructure::commands::RemoteSuggestionPolicy;
 use tokio_util::sync::CancellationToken;
 
-/// 供 `install_external_plugins` 复用的一次性启动设置切片，避免冷启动二次读盘解析 `settings.toml`。
+/// One-shot startup settings slice reused by `install_external_plugins`, avoiding a second disk read/parse of `settings.toml` on cold start.
 ///
 /// @author kongweiguang
 pub(super) struct InitialPluginSettings {
@@ -29,7 +29,7 @@ pub(super) struct InitialPluginSettings {
     pub(super) plugin_catalog_url: String,
 }
 
-/// 初始运行时策略元组类型，与既有单元测试签名保持一致。
+/// Initial runtime policy tuple type, kept consistent with the existing unit test signature.
 pub(super) type InitialRuntimeSettingsTuple = (
     ExternalLaunchSettings,
     DesktopNotificationSettings,
@@ -39,7 +39,7 @@ pub(super) type InitialRuntimeSettingsTuple = (
     bool,
 );
 
-/// 读取一次设置并同时投影出运行态策略与外部插件默认配置；失败时回退到禁用安全策略。
+/// Read settings once and project both runtime policies and external plugin defaults; on failure fall back to disabled safe policies.
 ///
 /// @author kongweiguang
 pub(super) async fn load_initial_runtime_settings(
@@ -52,8 +52,8 @@ pub(super) async fn load_initial_runtime_settings(
     let settings = match preferences.load_settings().await {
         Ok(loaded) => loaded.settings,
         Err(error) => {
-            // 只使用禁用外发、通知和自动重连的安全默认策略；不构造保存请求，
-            // 因而不会把默认快照覆盖回受限或损坏的原 settings 文件。
+            // Use only safe defaults that disable outbound, notifications, and auto-reconnect; no save request is built,
+            // so the default snapshot never overwrites a restricted or corrupted original settings file.
             tracing::warn!(
                 event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
                 code = error.public_code().as_str(),
@@ -81,7 +81,7 @@ pub(super) async fn load_initial_runtime_settings(
     )
 }
 
-/// 统一构造禁用外发、通知、远端补全和自动重连的默认运行时元组。
+/// Uniformly build the default runtime tuple that disables outbound, notifications, remote completion, and auto-reconnect.
 ///
 /// @author kongweiguang
 fn disabled_runtime_settings_tuple() -> InitialRuntimeSettingsTuple {
@@ -95,7 +95,7 @@ fn disabled_runtime_settings_tuple() -> InitialRuntimeSettingsTuple {
     )
 }
 
-/// 使恢复态或损坏设置不能意外继续接收第三方启动参数。
+/// Prevents a recovery state or corrupted settings from unexpectedly continuing to accept third-party launch arguments.
 fn disabled_external_launch_settings() -> ExternalLaunchSettings {
     ExternalLaunchSettings {
         enabled: false,
@@ -105,17 +105,17 @@ fn disabled_external_launch_settings() -> ExternalLaunchSettings {
     }
 }
 
-/// 在只读恢复和解析失败时使用禁用状态，不让旧通知偏好继续触发系统弹窗。
+/// Use the disabled state on read-only recovery and parse failure so stale notification preferences cannot keep triggering system popups.
 fn disabled_notification_settings() -> DesktopNotificationSettings {
     DesktopNotificationSettings::default()
 }
 
-/// 配置恢复或校验失败时关闭远端补全，避免损坏配置继续触发 SSH/SFTP 探测。
+/// Disable remote completion on config recovery or validation failure so corrupted config cannot keep triggering SSH/SFTP probes.
 fn disabled_remote_suggestion_policy() -> RemoteSuggestionPolicy {
     RemoteSuggestionPolicy::new(false)
 }
 
-/// 配置刷新 worker 共享同一份依赖快照，避免函数参数列表掩盖这些策略的协同关系。
+/// Config refresh workers share the same dependency snapshot so function parameter lists do not hide how these policies cooperate.
 ///
 /// @author kongweiguang
 pub(super) struct RuntimeSettingsRefreshContext {
@@ -127,9 +127,9 @@ pub(super) struct RuntimeSettingsRefreshContext {
     pub(super) sftp_transfer_policy: SftpTransferPolicyStore,
 }
 
-/// 在唯一配置订阅上刷新所有依赖 settings.toml 的桌面策略。
+/// Refresh all desktop policies that depend on settings.toml on the single config subscription.
 ///
-/// 每次有效变更只加载一份经过 PreferencesService 校验的快照，避免消费者对磁盘各自解析或短暂分歧。
+/// Each valid change loads one snapshot validated by PreferencesService, avoiding per-consumer disk parsing or brief divergence.
 ///
 /// @author kongweiguang
 pub(super) async fn refresh_runtime_settings_on_changes(
@@ -205,7 +205,7 @@ pub(super) async fn refresh_runtime_settings_on_changes(
     }
 }
 
-/// 统一停用非可写模式下的自动重连、外部启动、系统通知和远端补全策略。
+/// Uniformly disable auto-reconnect, external launch, system notifications, and remote completion in non-writable modes.
 ///
 /// @author kongweiguang
 async fn disable_all_runtime_policies(
@@ -223,7 +223,7 @@ async fn disable_all_runtime_policies(
     );
 }
 
-/// 外部变更只应用当前可读的有效快照；读取失败或恢复态不继续沿用终端通知策略。
+/// External changes apply only the currently readable valid snapshot; on read failure or recovery state, do not keep using terminal notification policy.
 ///
 /// @author kongweiguang
 pub(super) async fn reload_runtime_settings(
@@ -242,7 +242,7 @@ pub(super) async fn reload_runtime_settings(
                 writable && snapshot.settings.terminal.auto_reconnect,
             )
             .await;
-            // 异步应用期间可能已进入恢复态；旧快照不得重新启用通知或外部入口。
+            // The app may enter recovery state during async apply; a stale snapshot must not re-enable notifications or external entry points.
             let writable =
                 writable && preferences.recovery_state().mode == ConfigurationMode::ReadWrite;
             update_external_launch_safely(
@@ -294,7 +294,7 @@ pub(super) async fn reload_runtime_settings(
     }
 }
 
-/// 将完整有效的 SFTP 参数快照提交给队列共享 store，失败时保留可诊断原因。
+/// Commit a fully valid SFTP parameter snapshot to the queue-shared store, keeping a diagnosable cause on failure.
 fn update_sftp_transfer_policy_safely(
     policy: &SftpTransferPolicyStore,
     settings: SftpPerformanceSettings,
@@ -307,7 +307,7 @@ fn update_sftp_transfer_policy_safely(
     }
 }
 
-/// 配置不可用时异步关闭自动重连，并等待策略应用后再处理下一次配置变化。
+/// Disable auto-reconnect asynchronously when config is unavailable, and wait for policy application before handling the next config change.
 async fn update_auto_reconnect_safely(sessions: &dyn SessionService, enabled: bool) {
     if let Err(error) = sessions.set_auto_reconnect_enabled(enabled).await {
         tracing::error!(
@@ -317,7 +317,7 @@ async fn update_auto_reconnect_safely(sessions: &dyn SessionService, enabled: bo
     }
 }
 
-/// 将新的恢复态硬门禁复制到 provider 持有的共享原子值，不改写用户来源偏好。
+/// Copy the new recovery-state hard gate into the provider's shared atomic without rewriting the user's source preference.
 fn update_remote_suggestion_policy_safely(
     policy: &RemoteSuggestionPolicy,
     updated: RemoteSuggestionPolicy,
@@ -325,7 +325,7 @@ fn update_remote_suggestion_policy_safely(
     policy.set_runtime_available(updated.runtime_available());
 }
 
-/// 同一设置快照更新全局与终端策略；终端策略无法更新时保守关闭全局通知。
+/// The same settings snapshot updates global and terminal policy; if terminal policy cannot be updated, conservatively disable global notifications.
 ///
 /// @author kongweiguang
 fn update_notification_settings_safely(
@@ -354,7 +354,7 @@ fn update_notification_settings_safely(
     }
 }
 
-/// 把策略更新失败写入安全诊断，避免 watcher 线程静默保持过期的启动行为。
+/// Write policy update failures to safe diagnostics so the watcher thread does not silently keep stale startup behavior.
 fn update_external_launch_safely(
     external_launch: &ExternalLaunchService,
     settings: ExternalLaunchSettings,

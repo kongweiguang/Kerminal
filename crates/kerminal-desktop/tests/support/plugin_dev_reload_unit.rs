@@ -1,4 +1,4 @@
-//! 开发信号与冻结边界的回归；进程恢复由应用层真实生命周期测试覆盖。
+//! Dev signal and freeze boundary regressions; process recovery is covered by real application lifecycle tests.
 //! @author kongweiguang
 
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest}
 
 use super::*;
 
-/// 构造真实协议解析过的最小快照，测试边界不依赖用户安装目录。
+/// Build minimal snapshots parsed by the real protocol; test boundaries do not depend on user install directories.
 fn prepared(directory: PathBuf) -> PreparedPlugin {
     let manifest = parse_manifest(
         include_bytes!("../../../../tests/fixtures/plugins/manifests/valid.json"),
@@ -31,7 +31,7 @@ fn prepared(directory: PathBuf) -> PreparedPlugin {
     }
 }
 
-/// 信号文件是协调协议，旧代次和重复代次都不能造成额外进程重启。
+/// The signal file is a coordination protocol; old and duplicate generations must not cause extra process restarts.
 #[test]
 fn signal_requires_a_new_positive_generation_and_absolute_directory() {
     let directory = std::env::temp_dir();
@@ -47,7 +47,7 @@ fn signal_requires_a_new_positive_generation_and_absolute_directory() {
     assert!(decode_signal(br#"{"generation":1,"plugin_dir":"relative","other":1}"#, 0).is_err());
 }
 
-/// 普通视图与脚本内容可以变化，注册器持有的清单始终保持同一契约。
+/// Ordinary views and script contents may change, while the manifest held by the registry keeps the same contract.
 #[test]
 fn frozen_contract_allows_view_and_resource_body_changes() {
     let frozen = prepared(std::env::temp_dir());
@@ -62,7 +62,7 @@ fn frozen_contract_allows_view_and_resource_body_changes() {
     assert!(validate_frozen_contract(&frozen, &changed).is_ok());
 }
 
-/// 权限和贡献变化必须显式重启，不能让热加载绕过启动时冻结的注册器。
+/// Permission and contribution changes require explicit restart; hot reload cannot bypass the startup-frozen registry.
 #[test]
 fn frozen_contract_rejects_manifest_or_translation_changes() {
     let frozen = prepared(std::env::temp_dir());
@@ -77,7 +77,7 @@ fn frozen_contract_rejects_manifest_or_translation_changes() {
     assert!(validate_frozen_contract(&frozen, &changed).is_err());
 }
 
-/// 信号上限与缺失文件在实际文件 API 上验证，避免无限等待或无界读取。
+/// Signal limits and missing files are verified on the real file API, avoiding infinite waits or unbounded reads.
 #[tokio::test]
 async fn signal_reader_bounds_input_and_accepts_missing_marker() {
     let directory = tempfile::tempdir().expect("temp root");
@@ -89,7 +89,7 @@ async fn signal_reader_bounds_input_and_accepts_missing_marker() {
     assert!(read_signal(&signal).await.is_err());
 }
 
-/// 外部写入者只能请求启动时选定的目录；另一个有效插件目录也不能替代它。
+/// External writers can only request the directory selected at startup; another valid plugin directory cannot substitute.
 #[tokio::test]
 async fn reload_validation_rejects_a_different_directory_before_reading_package() {
     let original = tempfile::tempdir().expect("original");
@@ -106,7 +106,7 @@ async fn reload_validation_rejects_a_different_directory_before_reading_package(
     assert!(matches!(result, Err(AppError::Conflict { .. })));
 }
 
-/// 已取消的重载不会开始包校验，关闭流程无需等待未请求的磁盘扫描。
+/// A cancelled reload starts no package verification, and shutdown need not wait for unrequested disk scans.
 #[tokio::test]
 async fn cancelled_reload_does_not_inspect_a_missing_directory() {
     let cancellation = CancellationToken::new();
@@ -124,7 +124,7 @@ async fn cancelled_reload_does_not_inspect_a_missing_directory() {
     assert!(matches!(result, Err(AppError::Cancelled { .. })));
 }
 
-/// 回执必须表达已完成或已拒绝；安全文案不带目录及错误源。
+/// Receipts must express completed or rejected; safe copy carries no directory or error source.
 #[tokio::test]
 async fn receipt_distinguishes_completed_and_rejected_generations() {
     let directory = tempfile::tempdir().expect("root");
@@ -146,7 +146,7 @@ async fn receipt_distinguishes_completed_and_rejected_generations() {
     );
 }
 
-/// 任务已返回业务错误时必须丢弃已消费的句柄，第二次关闭不能再次 poll 它。
+/// When the task returned a business error, discard the consumed handle; a second close must not poll it again.
 #[tokio::test]
 async fn shutdown_clears_completed_error_before_retry() {
     let mut reloader = DevPluginReloader {
@@ -170,7 +170,7 @@ async fn shutdown_clears_completed_error_before_retry() {
     );
 }
 
-/// 任务 panic 后 JoinError 已消费句柄，重试仍应安全结束。
+/// After a task panic, JoinError already consumed the handle; retry should still end safely.
 #[tokio::test]
 async fn shutdown_clears_panicked_task_before_retry() {
     let mut reloader = DevPluginReloader {
@@ -192,7 +192,7 @@ async fn shutdown_clears_panicked_task_before_retry() {
     );
 }
 
-/// 截止时间耗尽时任务尚未结束，必须保留原句柄等待后续明确释放。
+/// When the deadline expires and the task has not finished, keep the original handle for later explicit release.
 #[tokio::test]
 async fn shutdown_timeout_keeps_task_for_retry() {
     let (release, waiting) = tokio::sync::oneshot::channel::<()>();

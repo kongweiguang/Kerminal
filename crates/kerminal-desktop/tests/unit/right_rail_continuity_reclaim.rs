@@ -1,7 +1,7 @@
-//! Agent 连续性回收结果判定回归。
+//! Regressions for judging Agent continuity reclaim results.
 //!
-//! 测试只构造结果值，不触碰会话服务：证明 close 失败不会被后续生命周期读回覆盖，
-//! 且只有 close 成功后才依据注册表判断是否完成回收。
+//! Tests construct only result values without touching session services: prove close failures are not overwritten by later lifecycle read-back,
+//! and only after close succeeds is completion judged from the registry.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use super::{
     continuity_session_observation, merge_continuity_outcomes,
 };
 
-/// 注册表条目缺失才代表关闭后已收敛：此时没有元数据结果，身份按 Closed 记录且 PID 为空。
+/// A missing registry entry means converged after close: no metadata result here, identity recorded as Closed with empty PID.
 ///
 /// @author kongweiguang
 #[test]
@@ -31,9 +31,9 @@ fn missing_registry_entry_is_closed_without_process_identity() {
     assert_eq!(identity.process_id, None);
 }
 
-/// 条目仍存在时必须使用真实的元数据结果；读取失败原样上抛，不能退化成 `process_id=None`
-/// 让后续 Running/PID 断言以含混差异失败。元数据本身没有进程号（`Ok(None)`）与读取失败
-/// 是两种形态：前者是合法身份（PID 缺失），后者必须失败。
+/// When the entry still exists, the real metadata result must be used; read failures propagate as-is and cannot degrade to `process_id=None`
+/// making later Running/PID assertions fail with ambiguous differences. Metadata lacking a process ID (`Ok(None)`) and read failure
+/// are two forms: the former is valid identity (missing PID), the latter must fail.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,14 +66,14 @@ fn present_registry_entry_requires_metadata_and_preserves_its_error() {
     assert_eq!(failure.to_string(), "metadata-unavailable");
 }
 
-/// 生命周期与元数据结果必须成对出现；只有一侧存在说明读取流程不一致，直接失败关闭。
+/// Lifecycle and metadata result must appear in pairs; only one side existing means inconsistent read flow and fails closed.
 ///
 /// @author kongweiguang
 #[test]
 fn lifecycle_and_metadata_presence_must_agree() {
     let session_id = SessionId::new();
-    // 显式标注元素类型，避免依赖整函数体推断在数组字面量上传播 Result 的错误类型；
-    // 内层 Option 对应 SessionRuntimeMetadata.process_id 本身可缺失。
+    // Explicitly annotate element types, avoiding relying on whole-body inference propagating Result's error type through array literals;
+    // the inner Option corresponds to SessionRuntimeMetadata.process_id itself possibly missing.
     let cases: [(Option<SessionLifecycle>, Option<AppResult<Option<u32>>>); 2] = [
         (Some(SessionLifecycle::Running), None),
         (None, Some(Ok(Some(4100)))),
@@ -88,8 +88,8 @@ fn lifecycle_and_metadata_presence_must_agree() {
     }
 }
 
-/// close 已报超时但注册表随后显示 Exited/Closed 或已经没有该会话时，仍必须返回原始 close
-/// 错误及其来源链；这样脚本自行退出或注册表移除都不会被当成显式回收完成。
+/// When close already timed out but the registry later shows Exited/Closed or no session, still return the original close
+/// error and its source chain; script self-exit or registry removal cannot count as explicit reclaim completion.
 ///
 /// @author kongweiguang
 #[test]
@@ -116,7 +116,7 @@ fn close_failure_wins_over_later_terminal_registry_state() {
     }
 }
 
-/// 单独覆盖注册表缺失分支，避免只有 Exited/Closed 的断言掩盖 `None` 被误判为成功。
+/// Cover the registry-missing branch separately, avoiding only Exited/Closed assertions masking `None` misjudged as success.
 ///
 /// @author kongweiguang
 #[test]
@@ -130,8 +130,8 @@ fn close_failure_wins_over_missing_registry_entry() {
     assert_eq!(error.to_string(), "close-timeout");
 }
 
-/// close 成功且注册表条目已移除或进入 Closed 时，才报告本轮 PTY 已回收。`Exited` 只说明子进程
-/// 结束，ManagedSession 仍持有 writer、引擎与待清理所有权，不能据此丢弃回收 ID。
+/// Report this round's PTY reclaimed only when close succeeded and the registry entry was removed or reached Closed. `Exited` only means the child
+/// ended, while ManagedSession still holds writer, engine, and pending cleanup ownership, so reclaim IDs cannot be dropped on that basis.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn close_success_requires_registry_convergence() {
     }
 }
 
-/// close 成功但注册表仍处于 Running 时仍算未回收，不能因脚本稍后会退出而提前报成功。
+/// close success with the registry still Running counts as unreclaimed; the script exiting later cannot justify early success.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,9 +166,9 @@ fn close_success_with_running_lifecycle_is_still_a_failure() {
     assert_eq!(error.to_string(), "Agent PTY 在显式关闭期限后仍未回收");
 }
 
-/// `list` 找到条目后 `runtime_metadata` 恰逢关闭移除会返回 NotFound：回收轮询必须把它当作
-/// 可重试竞态而不是收敛证据，且在期限到达后失败；其它错误必须保留类型和 source 立即返回，
-/// 不能被窄化成重试或被推断成已关闭。
+/// After `list` finds the entry, `runtime_metadata` returning NotFound due to concurrent close removal must be treated by the reclaim poll as
+/// a retryable race, not converged evidence, and fail after deadline; other errors must keep type and source and return immediately,
+/// never narrowed into retries or inferred as closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,8 +231,8 @@ fn metadata_not_found_race_retries_only_before_the_deadline() {
     );
 }
 
-/// 收尾只遍历本轮记录的 A1/A2/B 与 Agent PTY，不按 Tab owner 扫描；Agent PTY 只进入
-/// 成功路径全集，普通本地清理不重复关闭它。缺失 Agent ID 时本地 ID 仍保留，保证后续目录清理。
+/// Cleanup traverses only this round's recorded A1/A2/B and Agent PTYs, not scanning by Tab owner; Agent PTYs enter only the
+/// success-path full set, and ordinary local cleanup does not close them twice. When Agent ID is missing local IDs remain for later catalog cleanup.
 ///
 /// @author kongweiguang
 #[test]
@@ -273,8 +273,8 @@ fn cleanup_scope_contains_only_flow_owned_session_identities() {
     assert_eq!(deduplicated.local_terminal_session_ids(), vec![a1]);
 }
 
-/// 只对 UI 明确报告的“尚未建立 pane/candidate/panel”重试；真实目标不匹配、工具错误和
-/// renderer 身份错误必须立即返回，不能被有界重试掩盖。
+/// Retry only UI-explicit "pane/candidate/panel not yet established"; real target mismatch, tool errors, and
+/// renderer identity errors must return immediately and not be masked by bounded retries.
 ///
 /// @author kongweiguang
 #[test]
@@ -297,8 +297,8 @@ fn only_explicit_not_ready_states_are_retried() {
     }
 }
 
-/// 归档/目录清理单边失败时保留原错误及其 source；双边失败时主错误仍是 source，
-/// 清理原因只作为附加信息，不能被后来的清理结果覆盖。
+/// On single-side archive/catalog cleanup failure keep the original error and its source; on double-side failure the primary error is still source,
+/// with cleanup reasons as supplementary info, never overwritten by later cleanup results.
 ///
 /// @author kongweiguang
 #[test]
@@ -350,7 +350,7 @@ fn cleanup_merge_preserves_primary_failure_and_reports_both_sides() {
     );
 }
 
-/// 失败路径直接复用同一合并器；清理非空时保留主错误链，空清理不额外包装。
+/// Failure paths reuse the same merger directly; non-empty cleanup keeps the primary chain, empty cleanup wraps nothing extra.
 ///
 /// @author kongweiguang
 #[test]
@@ -374,8 +374,8 @@ fn failure_cleanup_details_do_not_replace_original_error() {
     );
 }
 
-/// B 与已关闭 A2 的独立性必须同时比较 SessionId 与 PID；只比较其中一个会把 PID 复用或
-/// 残留会话当成新 Tab 的独立资源。A2 证据缺失时不能伪造“不同”结论。
+/// Independence of B from closed A2 must compare both SessionId and PID; comparing one mistakes PID reuse or
+/// residual sessions for the new Tab's independent resource. Missing A2 evidence cannot fake a "different" conclusion.
 ///
 /// @author kongweiguang
 #[test]
@@ -407,8 +407,8 @@ fn b_identity_must_exclude_both_closed_a2_session_and_process_id() {
     assert!(!b_reuses_closed_a2(&same_session, None));
 }
 
-/// A1/B 跨 Tab 复核要求仍是同一 SessionId、同一非空 PID 且 Running；任一缺失或改变都要失败，
-/// 防止用“仍看到旧画面”或同 ID 重建冒充原进程。
+/// A1/B cross-Tab recheck requires the same SessionId, same non-empty PID, and Running; any missing or changed value fails,
+/// preventing "old screen still visible" or same-ID rebuild from impersonating the original process.
 ///
 /// @author kongweiguang
 #[test]
@@ -450,9 +450,9 @@ fn running_identity_continuity_requires_same_nonzero_process_and_running_lifecyc
     }
 }
 
-/// A2 经生产 UI 关闭路径回收后，待回收集合必须立即排除 A2，而 A1/B 仍保留到收尾；
-/// A2 的关闭前身份证据不能随待回收 ID 一起清空，后续 B 复核还要用它排除复用。
-/// 这固定“pane 已移除 ≠ 资源登记已清空”两侧的一致性，防止只改一处造成悬空回收。
+/// After A2 is reclaimed via the production UI close path, the pending set must immediately exclude A2 while A1/B stay until cleanup;
+/// A2's pre-close identity evidence must not clear with pending reclaim IDs, since later B verification still uses it to exclude reuse.
+/// This pins consistency of both sides of "pane removed != resource registry cleared", preventing dangling reclaim from changing only one side.
 ///
 /// @author kongweiguang
 #[test]
@@ -472,14 +472,14 @@ fn closed_a2_leaves_reclaim_scope_but_keeps_closed_identity_evidence() {
         ..ContinuityResources::default()
     };
 
-    // 关闭前 A2 在本地待回收集合中，异常收尾仍能按身份关闭它。
+    // Before close, A2 is in the local pending reclaim set so abnormal cleanup can still close it by identity.
     let before_close: BTreeSet<_> = resources.local_terminal_session_ids().into_iter().collect();
     assert_eq!(
         before_close,
         [a1.clone(), a2.clone(), b.clone()].into_iter().collect()
     );
 
-    // 生产关闭路径收敛后：A2 退出待回收集合，A1/B 保留；关闭前身份证据继续存在。
+    // After the production close path converges: A2 leaves the pending set, A1/B remain; pre-close identity evidence stays.
     resources.a2_session_id = None;
     let after_close: BTreeSet<_> = resources.local_terminal_session_ids().into_iter().collect();
     assert_eq!(after_close, [a1, b].into_iter().collect());
@@ -491,16 +491,16 @@ fn closed_a2_leaves_reclaim_scope_but_keeps_closed_identity_evidence() {
     assert_eq!(closed.lifecycle, SessionLifecycle::Closed);
 }
 
-/// 回收循环把每个失败会话的原因聚合成动态明细，但主错误仍是首个类型化 `AppError`：
-/// `AppError::conflict` 只接受 `&'static str` 公开文案，逐会话动态原因只能走
-/// `ContinuityCombinedError` 的 detail 通道，不能反向改写错误构造约定。
+/// The reclaim loop aggregates each failed session's cause into dynamic details while the primary error is still the first typed `AppError`:
+/// `AppError::conflict` only accepts `&'static str` public copy, so per-session dynamic causes can only go through
+/// `ContinuityCombinedError`'s detail channel and cannot rewrite the error construction convention.
 ///
 /// @author kongweiguang
 #[test]
 fn reclaim_loop_keeps_typed_primary_error_and_dynamic_details() {
-    // 该行为由 reclaim_tracked_sessions_if_present 的折叠保证：executor 内聚合
-    // (primary, reasons)，外层经 combine_continuity_failure 合并。这里固定 detail
-    // 通道的合并语义本身：typed 主错误 + 动态原因必须同时出现且主错误链保留。
+    // This behavior is guaranteed by folding in reclaim_tracked_sessions_if_present: the executor aggregates
+    // (primary, reasons), and the outer layer merges via combine_continuity_failure. Here pin the detail
+    // channel merge semantics themselves: typed primary error + dynamic causes must both appear and the primary chain preserved.
     let primary: Box<dyn Error> =
         Box::new(AppError::conflict("Agent PTY 在显式关闭期限后仍未回收"));
     let combined = combine_continuity_failure(

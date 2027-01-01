@@ -4,14 +4,14 @@
 
 use super::*;
 
-/// 只修改协调器阶段，不在持有 RefCell borrow 时打开窗口或派发事件，避免重入借用 panic。
+/// Only mutate the coordinator phase; never open windows or dispatch events while holding a RefCell borrow, avoiding reentrant borrow panics.
 ///
 /// @author kongweiguang
 pub(super) fn set_startup_phase(shared: &UiShared, phase: DesktopStartupPhase) {
     shared.coordinator.borrow_mut().transition(phase);
 }
 
-/// 创建恢复会话并异步打开恢复窗口；订阅句柄由 RecoveryWindow 持有，成功切换后 drops 订阅并打破会话引用环。
+/// Create the recovery session and open the recovery window asynchronously; RecoveryWindow owns the subscription handle, drops it after a successful switch, and breaks the session reference cycle.
 ///
 /// @author kongweiguang
 pub(super) fn show_recovery_session(
@@ -51,7 +51,7 @@ pub(super) fn show_recovery_session(
     .detach();
 }
 
-/// 恢复视图只发出意图；所有可能访问磁盘或启动服务的分支都在这里转入后台任务。
+/// The recovery view only emits intents; every branch that may touch disk or start services moves into a background task here.
 ///
 /// @author kongweiguang
 pub(super) fn handle_recovery_event(
@@ -103,7 +103,7 @@ pub(super) fn handle_recovery_event(
             #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
             let host_list_acceptance = shared.host_list_acceptance;
             let cleanup_queue = shared.launch_state.borrow().cleanup_tasks.clone();
-            // 恢复等待使用独立预算，不能提前消耗之后活动工作台的关闭截止时间。
+            // Recovery waits use an independent budget and must not consume the later active-workbench close deadline early.
             let cleanup_deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
             let (cleanup_receiver, cleanup_gate_id) = spawn_cleanup_gate(
                 &shared.runtime_handle,
@@ -164,7 +164,7 @@ pub(super) fn handle_recovery_event(
     }
 }
 
-/// 打开目录也放到后台验证真实目录类型；完成回执只更新固定反馈槽。
+/// Opening a directory also runs in the background to validate the real directory type; the completion receipt only updates a fixed feedback slot.
 ///
 /// @author kongweiguang
 pub(super) fn handle_recovery_open_directory(session: &Rc<RefCell<RecoverySession>>, cx: &mut App) {
@@ -207,8 +207,8 @@ pub(super) fn handle_recovery_open_directory(session: &Rc<RefCell<RecoverySessio
     .detach();
 }
 
-/// 后台执行一个恢复动作并完成服务装配；此函数绝不在 GPUI 线程调用。
-/// 日志守卫检查与动作判断合并为短路条件，保持原有执行顺序。
+/// Run one recovery action and complete service assembly in the background; this function is never called on the GPUI thread.
+/// Combine the log guard check and action check into a short-circuit condition, preserving the original execution order.
 ///
 /// @author kongweiguang
 pub(super) fn perform_recovery_action(
@@ -227,7 +227,7 @@ pub(super) fn perform_recovery_action(
     let mut action_instance_id = instance_id.clone();
     let mut switch_instance = false;
 
-    // 所有可能改写原根的动作都先取得监听器；二次实例必须在仓储检查或迁移前拒绝。
+    // Every action that may rewrite the original root acquires the listener first; a secondary instance must be rejected before repository checks or migration.
     let mutates_original_root = matches!(
         action,
         RecoveryAction::Retry
@@ -328,7 +328,7 @@ pub(super) fn perform_recovery_action(
                     ));
                 }
             };
-            // 新根监听器必须在装配和开窗前取得；二次实例说明新根已有主实例，不能切换。
+            // The new root's listener must be acquired before assembly and window opening; a secondary instance means the new root already has a main instance and cannot be switched to.
             match acquire_recovery_primary(&runtime, &new_instance_id) {
                 Ok(primary) => reacquired_primary = Some(primary),
                 Err(error) => {
@@ -377,7 +377,7 @@ pub(super) fn perform_recovery_action(
                     ));
                 }
             };
-            // 整根备份改名后重新绑定同一路径的仓储与已冻结主机 codec。
+            // After the whole-root backup rename, rebind the repository and frozen host codec to the same path.
             let migration =
                 bootstrap::migration_service(context.root.as_path(), context.host_types.clone());
             let mut next_context =
@@ -433,7 +433,7 @@ pub(super) fn perform_recovery_action(
     Ok(prepared)
 }
 
-/// 备份前拒绝仍持有旧根日志的 worker；正常恢复态尚未初始化文件日志。
+/// Reject workers still holding logs on the old root before backup; a normal recovery state has not yet initialized file logging.
 ///
 /// @author kongweiguang
 pub(super) fn ensure_no_open_log_guard(logging: &SharedLogGuard) -> AppResult<()> {
@@ -448,7 +448,7 @@ pub(super) fn ensure_no_open_log_guard(logging: &SharedLogGuard) -> AppResult<()
     Ok(())
 }
 
-/// 在恢复 worker 中取得监听器；二次实例是明确冲突，不能静默接管其他根。
+/// Acquire the listener in the recovery worker; a secondary instance is an explicit conflict and must not silently take over another root.
 ///
 /// @author kongweiguang
 pub(super) fn acquire_recovery_primary(
@@ -467,7 +467,7 @@ pub(super) fn acquire_recovery_primary(
     }
 }
 
-/// 清理尚未移交的新监听器，并保留调用方选择的原恢复上下文。
+/// Clean up the not-yet-transferred listener and keep the original recovery context chosen by the caller.
 ///
 /// @author kongweiguang
 pub(super) fn recovery_action_failure(
@@ -490,7 +490,7 @@ pub(super) fn recovery_action_failure(
     })
 }
 
-/// 将失败回执中的未移交监听器交给 GPUI owner异步回收，worker 不再 block_on。
+/// Hand the untransferred listener from a failure receipt to the GPUI owner for async reclamation; the worker no longer block_on.
 ///
 /// @author kongweiguang
 pub(super) fn track_recovery_failure_primary(shared: &UiShared, failure: &mut RecoveryFailure) {
@@ -519,7 +519,7 @@ pub(super) fn commit_workbench_instance(
     track_primary_cleanup(shared, primary, "旧单实例监听器收尾失败");
 }
 
-/// 将后台回执应用到当前代次；成功时才关闭恢复窗口，失败时保留窗口和最新上下文。
+/// Apply the background receipt to the current generation; close the recovery window only on success, and keep the window and latest context on failure.
 ///
 /// @author kongweiguang
 pub(super) fn handle_recovery_result(
@@ -529,7 +529,7 @@ pub(super) fn handle_recovery_result(
     cx: &mut App,
 ) {
     if session.borrow().generation != generation {
-        // 旧动作即使已经成功装配也不能静默 drop：其运行时、插件和重取得的监听器仍需按截止时间回收。
+        // A stale action, even after successful assembly, must not be silently dropped: its runtime, plugins, and reacquired listener still need deadline-based reclamation.
         let shared = session.borrow().shared.clone();
         match result {
             Ok(Ok(prepared)) => {
@@ -655,7 +655,7 @@ pub(super) fn handle_recovery_result(
     }
 }
 
-/// 恢复内联错误跟随当前展示的语言偏好，避免中文 AppError 泄漏到英文界面。
+/// Recovery inline errors follow the current display language preference, avoiding Chinese AppError leaking into an English UI.
 ///
 /// @author kongweiguang
 pub(super) fn recovery_error_message(
@@ -665,7 +665,7 @@ pub(super) fn recovery_error_message(
     localized_app_error(error, presentation.preferred_language)
 }
 
-/// 失败回执原地更新恢复窗口，绝不留下零窗口或静默崩溃。
+/// Failure receipts update the recovery window in place, never leaving zero windows or crashing silently.
 ///
 /// @author kongweiguang
 pub(super) fn apply_recovery_failure(
@@ -689,7 +689,7 @@ pub(super) fn apply_recovery_failure(
     }
 }
 
-/// 更新当前恢复窗口的内联反馈；窗口已经关闭时只保留会话状态，不假装用户已看到消息。
+/// Update inline feedback in the current recovery window; if the window is closed, keep only session state rather than pretending the user saw the message.
 ///
 /// @author kongweiguang
 pub(super) fn set_recovery_feedback(

@@ -1,4 +1,4 @@
-//! 容器侧栏的只读原生交互验收，不改变夹具容器或 Compose 项目状态。
+//! Read-only native interaction acceptance for the container sidebar; does not change fixture container or Compose project state.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
     wait_for_stable_frame,
 };
 
-/// 容器专项逐主题独立登记基线、面板、详情和菜单，不借用完整右栏验收报告。
+/// Container specialty registers baseline, panel, detail, and menu independently per theme, not borrowing the full right-rail acceptance report.
 ///
 /// @author kongweiguang
 #[derive(Serialize)]
@@ -33,7 +33,7 @@ pub(super) struct ContainerThemeCaptureRecord {
     menus: Vec<menus::MenuCaptureRecord>,
 }
 
-/// 容器专项只激活本工具及其只读菜单，三种主题均运行与完整验收相同的交互检查。
+/// Container specialty activates only this tool and its read-only menu; all three themes run the same interaction checks as full acceptance.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_themes(
@@ -135,7 +135,7 @@ pub(super) async fn capture_themes(
     Ok(records)
 }
 
-/// 容器详情和监控使用同一目标的生产读取；完整右栏与容器专项共享动作和截图断言。
+/// Container detail and monitoring use the same target's production reads; full right-rail and container specialty share actions and screenshot assertions.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_container_states(
@@ -230,7 +230,7 @@ pub(super) async fn capture_container_states(
     .await
 }
 
-/// 逐帧读取真实元素位置；跳过目标消失会掩盖刷新时列表被替换的布局问题。
+/// Read real element positions frame by frame; skipping when the target disappears would mask layout issues where refresh replaces the list.
 ///
 /// @author kongweiguang
 fn selector_y(
@@ -248,7 +248,7 @@ fn selector_y(
         .map_err(Into::into)
 }
 
-/// 使用同一容器的实际监控框验证多行显示和刷新前后的纵向位置，不把完成回执当作像素验收。
+/// Use the same container's actual monitoring box to verify multi-line display and vertical position before/after refresh, not treating completion receipts as pixel acceptance.
 ///
 /// @author kongweiguang
 pub(super) async fn check_stats_refresh(
@@ -288,7 +288,7 @@ pub(super) async fn check_stats_refresh(
     .await
 }
 
-/// 点击目标项目并回读展开状态；连续单击都必须保持列表页且只改变一次折叠状态。
+/// Click the target item and read back expansion state; consecutive clicks must keep the list page and toggle collapse only once.
 ///
 /// @author kongweiguang
 async fn toggle_and_wait(
@@ -315,7 +315,7 @@ async fn toggle_and_wait(
     .await
 }
 
-/// 通过窗口内键盘输入选择真实菜单项，避免在验收桥直接调用详情导航。
+/// Select real menu items via in-window keyboard input, avoiding calling detail navigation directly through the acceptance bridge.
 ///
 /// @author kongweiguang
 fn menu_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
@@ -340,7 +340,7 @@ fn menu_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(),
     Ok(())
 }
 
-/// YAML 必须对应夹具真实端点、完成读取且不产生中央文件标签，等待响应时不信任旧帧。
+/// YAML must match the fixture's real endpoint, complete reading without creating a central file tab, and not trust old frames while waiting for the response.
 ///
 /// @author kongweiguang
 async fn wait_yaml(
@@ -371,7 +371,7 @@ async fn wait_yaml(
     .await
 }
 
-/// 对照实际 Input 与外层视口，并要求夹具末行的字形落在可见范围内，防止空白大容器掩盖短编辑器。
+/// Compare the actual Input with the outer viewport and require the fixture's last-line glyphs within the visible range, preventing a large blank container masking a short editor.
 ///
 /// @author kongweiguang
 async fn check_yaml_editor_layout(
@@ -428,7 +428,7 @@ async fn check_yaml_editor_layout(
     Ok(())
 }
 
-/// YAML 返回、项目返回均通过真实按钮，区分返回概览与返回列表两层导航。
+/// Both YAML return and project return use real buttons, distinguishing overview-return from list-return navigation layers.
 ///
 /// @author kongweiguang
 async fn back_to_list(
@@ -472,8 +472,8 @@ async fn back_to_list(
     .await
 }
 
-/// 三主题均在原生窗口中验证列表点击、菜单详情和 YAML 入口，不向夹具发送写命令。
-/// 项目成员使用已校验的 Compose 所有权及真实 ID，不能用独立容器的身份代替。
+/// All three themes verify list click, menu details, and YAML entry in native windows without sending write commands to the fixture.
+/// Project members use validated Compose ownership and real IDs; standalone container identity cannot substitute.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_compose(
@@ -725,7 +725,7 @@ pub(super) async fn capture_compose(
     menus::click_selector(cx, window, &list_yaml)?;
     wait_yaml(cx, root, window, host, &target, tabs_before).await?;
     check_yaml_editor_layout(cx, root, window, host, &target).await?;
-    // 从列表直达 YAML 时记住进入来源，单次返回直接回到列表。
+    // Remember the entry source when going directly from list to YAML, so a single back returns directly to the list.
     menus::click_selector(cx, window, "rr-compose-back")?;
     poll_root(
         cx,

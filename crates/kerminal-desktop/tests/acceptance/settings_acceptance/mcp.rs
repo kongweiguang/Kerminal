@@ -1,4 +1,4 @@
-//! 真实 MCP listener 与原生设置按钮的闭环验收，只作用于当前隔离组合根。
+//! Loop acceptance for the real MCP listener and native settings buttons, scoped only to the current isolated composition root.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use tokio::{
 
 use super::*;
 
-/// 同时验证持久化启停意图和真实 listener，防止只更新界面或只写配置却报告成功。
+/// Verify both persisted start/stop intent and the real listener, preventing success reports from updating only UI or only config.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(
@@ -114,7 +114,7 @@ pub(super) async fn verify(
         capture: Some(capture),
     }];
 
-    // 在三种主题下展开真实连接信息，检查恢复后可启动、可停止和配置数据的就绪状态。
+    // Expand real connection info under three themes and check readiness to start, stop, and config data after recovery.
     for (theme, name, selector) in THEMES {
         ensure_page(cx, root, window, "appearance", "appearance").await?;
         reveal_settings_selector(cx, root, window, "appearance", selector).await?;
@@ -176,8 +176,8 @@ pub(super) async fn verify(
     Ok(checks)
 }
 
-/// 局域网设置保存后必须以全部 IPv4 接口监听，并把真实网卡地址提供给复制入口。
-/// 结束后恢复本机监听与原端口，后续草稿检查仍使用同一隔离组合根。
+/// After saving LAN settings, must listen on all IPv4 interfaces and provide the real NIC addresses to the copy entry.
+/// After finishing restore local listening and the original port, so later draft checks still use the same isolated composition root.
 async fn verify_lan_mode(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -340,7 +340,7 @@ async fn verify_lan_mode(
     }])
 }
 
-/// 地址按钮由真实运行 listener 回填，不能靠固定等待假定异步列表已经出现。
+/// Address buttons are backfilled by the real running listener; never assume the async list appeared via fixed waits.
 async fn wait_for_lan_address(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -376,7 +376,7 @@ async fn wait_for_lan_address(
     }
 }
 
-/// 同时等共享 listener 终态和生产按钮的动作标签，不能把后台状态先到误当 UI 已完成。
+/// Wait for both shared listener terminal state and the production button's action label; background state arriving first is not UI completion.
 async fn wait_for_runtime(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -413,7 +413,7 @@ async fn wait_for_runtime(
     }
 }
 
-/// 每次读取当前帧的原生控件快照，避免沿用状态改变前的 label 或 disabled 值。
+/// Read the current frame's native control snapshot each time, avoiding stale label or disabled values from before state change.
 fn button(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -428,7 +428,7 @@ fn button(
     })??)
 }
 
-/// 用 100 Continue 确认 listener 已准入请求，再持有缺失 body 的连接稳定复现停止超时。
+/// Use 100 Continue to confirm the listener admitted the request, then hold a connection missing its body to reliably reproduce stop timeout.
 async fn open_barrier(endpoint: String) -> kerminal_application::AppResult<TcpStream> {
     tokio::time::timeout(Duration::from_secs(3), async move {
         let (authority, path) = endpoint.strip_prefix("http://").and_then(|value| value.split_once('/'))
@@ -446,7 +446,7 @@ async fn open_barrier(endpoint: String) -> kerminal_application::AppResult<TcpSt
     }).await.map_err(|_| AppError::timeout("MCP acceptance barrier"))?
 }
 
-/// 专项复用正式设置入口、真实 listener 与私有 desktop，只省略无关页面，不放宽隔离和资源收尾。
+/// Specialty reuses formal settings entries, the real listener, and the private desktop, omitting only unrelated pages without relaxing isolation or cleanup.
 pub(super) async fn capture_only(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -518,7 +518,7 @@ pub(super) async fn capture_only(
     Ok(())
 }
 
-/// 用系统保留端口复现真实占用；配置保存、失败重试、实际新地址及停止都经生产控件。
+/// Reproduce real occupancy with a system-reserved port; config save, failure retry, actual new address, and stop all go through production controls.
 async fn verify_draft_start(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -582,7 +582,7 @@ async fn verify_draft_start(
     screenshots.push(live.clone());
     reveal_settings_selector(cx, root, window, "mcp", "mcp-settings-port").await?;
     click_and_type(cx, window, "mcp-settings-port", "0")?;
-    // 展开连接信息后正文会滚动；必须先让按钮进入实际裁剪区域，避免点击标题栏上的旧几何。
+    // Expanding connection info scrolls the body; bring buttons into the actual clip area first, avoiding clicking old geometry on the header.
     reveal_settings_selector(cx, root, window, "mcp", "mcp-settings-toggle").await?;
     click_selector(cx, window, "mcp-settings-toggle")?;
     wait_for_runtime(cx, window, services, McpRuntimeState::Stopped).await?;

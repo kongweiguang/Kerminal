@@ -15,7 +15,7 @@ pub(super) struct SyncFixture {
     remote_folder: PathBuf,
 }
 
-/// 在本次验收输出目录下准备隔离的远端同步文件夹，并启用端到端加密同步。
+/// Prepare an isolated remote sync folder under this acceptance output directory and enable end-to-end encrypted sync.
 ///
 /// @author kongweiguang
 pub(super) async fn prepare(
@@ -67,7 +67,7 @@ pub(super) async fn prepare(
     Ok(SyncFixture { remote_folder })
 }
 
-/// 通过真实设置界面修改主题并点击生产同步按钮，验证加密同步包已提交至远端。
+/// Change theme via real settings UI and click the production sync button, verifying the encrypted sync package was committed remotely.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(

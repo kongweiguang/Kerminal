@@ -1,4 +1,4 @@
-//! 在隔离组合根验证 MCP 设置替换的端口占用与 CAS 回滚。
+//! Verify MCP settings replacement port occupancy and CAS rollback in an isolated composition root.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::DesktopComposition;
 
-/// 使用生产仓储，并在明确的读写边界注入一次故障，避免依赖任务调度时序。
+/// Use production repositories and inject one failure at an explicit read/write boundary, avoiding dependence on task scheduling order.
 #[derive(Default)]
 struct SettingsFaults {
     conflict: AtomicBool,
@@ -49,7 +49,7 @@ struct FaultInjectingRepository {
 
 #[async_trait]
 impl SettingsRepository for FaultInjectingRepository {
-    /// 在装载完成与提交开始之间取消，固定验证真实的提交门禁。
+    /// Cancel between load completion and commit start to pin the real commit gate.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         let result = self.store.load_settings().await;
         if let Some(cancellation) = self.faults.cancel_after_read.lock().unwrap().take() {
@@ -58,7 +58,7 @@ impl SettingsRepository for FaultInjectingRepository {
         result
     }
 
-    /// 在回读前模拟另一笔编辑，区分确定冲突和不可确认的提交结果。
+    /// Simulate another edit before read-back to distinguish definite conflict from unconfirmable commit results.
     async fn save_settings(
         &self,
         settings: SettingsSnapshot,
@@ -82,17 +82,17 @@ impl SettingsRepository for FaultInjectingRepository {
 
 #[async_trait]
 impl ConfigurationRepository for FaultInjectingRepository {
-    /// 复用生产恢复状态，避免测试假装损坏配置可写。
+    /// Reuse production recovery state, avoiding tests pretending corrupted config is writable.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         self.store.recovery_state()
     }
 
-    /// 这个用例不直接读原文，保留生产配置读取语义。
+    /// This case does not read the original text directly, keeping production config read semantics.
     async fn read(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         self.store.read(path).await
     }
 
-    /// 这个用例不直接写原文，仍通过生产仓储执行版本门禁。
+    /// This case does not write the original text directly, still using the production repository version gate.
     async fn write(
         &self,
         path: ConfigDocumentPath,
@@ -103,7 +103,7 @@ impl ConfigurationRepository for FaultInjectingRepository {
     }
 }
 
-/// 仅用当前组合根的真实服务构造第二个控制器，不重复创建会话或业务 service。
+/// Build a second controller using only real services of the current composition root, without recreating sessions or business services.
 fn controller(
     composition: &DesktopComposition,
     repository: Arc<FaultInjectingRepository>,
@@ -124,8 +124,8 @@ fn controller(
         .with_commands(composition.commands.as_ref().clone())
         .with_profiles(app.profiles.clone())
         .with_configuration_validation(app.configuration_validation.clone().unwrap())
-        // 测试控制器复用组合根服务，也必须注入同一冻结插件视图；自行构造时漏掉
-        // 会让 validate_complete 把运行门禁判成不可用，从而与生产启动行为分叉。
+        // Test controllers reuse composition root services and must also inject the same frozen plugin view; omitting it when constructing their own
+        // would make validate_complete judge the runtime gate unavailable, diverging from production startup behavior.
         .with_plugins(app.plugins.clone());
     let token_store: Arc<dyn McpTokenStore> = composition._vault.clone();
     McpRuntimeController::with_preferences(
@@ -137,20 +137,20 @@ fn controller(
     )
 }
 
-/// 选择隔离临时端口供下一步绑定；真实生产端口不在测试范围内。
+/// Choose an isolated temp port for the next bind; real production ports are out of test scope.
 async fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     listener.local_addr().unwrap().port()
 }
 
-/// 每次都从真实配置文件重新装配生产组合根，模拟用户完全退出后再次打开应用。
+/// Reassemble the production composition root from the real config file each time, simulating the user fully exiting and reopening the app.
 async fn build_production_composition(root: &std::path::Path) -> DesktopComposition {
     DesktopComposition::build(Handle::current(), root)
         .await
         .unwrap()
 }
 
-/// 组合根关闭必须等到后台 owner 回收，否则同一隔离根的重启回归会与上一周期争用。
+/// Composition root shutdown must wait for background owners to reclaim, or restart regression on the same isolated root races with the previous cycle.
 async fn shutdown_production_composition(composition: &mut DesktopComposition) {
     composition
         .shutdown_until(Instant::now() + Duration::from_secs(30))
@@ -158,7 +158,7 @@ async fn shutdown_production_composition(composition: &mut DesktopComposition) {
         .unwrap();
 }
 
-/// 读盘期间的取消必须阻止自动启动写入，同时保持监听器未启动。
+/// Cancellation during disk read must block auto-start writes while keeping the listener unstarted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_manual_start_cancelled_after_read_does_not_save_intent() {
     let root = tempfile::tempdir().unwrap();
@@ -186,7 +186,7 @@ async fn mcp_manual_start_cancelled_after_read_does_not_save_intent() {
     shutdown_production_composition(&mut composition).await;
 }
 
-/// 自动启动值相同、端口不同的回读不能让未知请求启动到外部改写的地址。
+/// Read-back with the same auto-start value but a different port must not let an unknown request start at an externally rewritten address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_manual_start_rejects_unknown_commit_with_other_listener() {
     let root = tempfile::tempdir().unwrap();
@@ -215,7 +215,7 @@ async fn mcp_manual_start_rejects_unknown_commit_with_other_listener() {
     shutdown_production_composition(&mut composition).await;
 }
 
-/// 端口占用不能中断原监听；CAS 冲突在新监听启动后仍需恢复原端口与配置。
+/// Port occupancy cannot interrupt the original listener; CAS conflicts must still restore the original port and config after the new listener starts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_reconfigure_preserves_listener_on_conflict() {
     let root = tempfile::tempdir().unwrap();
@@ -300,9 +300,9 @@ async fn mcp_reconfigure_preserves_listener_on_conflict() {
     assert!(loopback_still_accepts);
 }
 
-/// 手动启停意图必须跨生产组合根重启保留；首次默认、Agent 按需启动和普通退出不得固化。
+/// Manual start/stop intent must persist across production composition root restarts; first default, Agent on-demand start, and normal exit must not bake it in.
 ///
-/// 回归刻意使用真实 `settings.toml` 和动态端口反复装配/关闭组合根，避免只验证内存仓储。
+/// Regression deliberately uses real `settings.toml` and dynamic ports to repeatedly assemble/close the composition root, avoiding checking only memory repositories.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_manual_auto_start_survives_production_restart() {
     let root = tempfile::tempdir().unwrap();
@@ -324,7 +324,7 @@ async fn mcp_manual_auto_start_survives_production_restart() {
         .unwrap();
     assert!(root.path().join("settings.toml").is_file());
 
-    // Agent 按需启动只影响本次进程，不能把用户一次调用固化成下次自动启动。
+    // Agent on-demand start affects only this process; one user call must not become the next auto-start.
     let started = composition
         .mcp_runtime
         .start(CancellationToken::new())
@@ -349,7 +349,7 @@ async fn mcp_manual_auto_start_survives_production_restart() {
         McpRuntimeState::Stopped
     );
 
-    // 手动启动在绑定 listener 前确认意图；正常退出不得把 true 覆盖成 false。
+    // Manual start confirms intent before binding the listener; normal exit must not overwrite true with false.
     let started = composition
         .mcp_runtime
         .start_manually(CancellationToken::new())
@@ -381,7 +381,7 @@ async fn mcp_manual_auto_start_survives_production_restart() {
             .is_some_and(|endpoint| { endpoint.contains(&format!("127.0.0.1:{port}")) })
     );
 
-    // 监听草稿保存不得覆盖手动启动确认的偏好；即使调用方带回 false，磁盘值仍是权威。
+    // Saving a listener draft must not overwrite manual start confirmed preference; even if the caller passes false, disk value is authoritative.
     let current = composition.preferences.load_settings().await.unwrap();
     let mut listener_only = current.settings.mcp.clone();
     listener_only.auto_start = false;
@@ -409,7 +409,7 @@ async fn mcp_manual_auto_start_survives_production_restart() {
             .auto_start
     );
 
-    // 手动停止先写 false 再收尾，随后重启必须保持关闭，而不是被普通退出重新拉起。
+    // Manual stop writes false before cleanup; restart must stay off rather than being revived by normal exit.
     let stopped = composition
         .mcp_runtime
         .stop_manually_until(Instant::now() + Duration::from_secs(10))
@@ -446,7 +446,7 @@ async fn mcp_manual_auto_start_survives_production_restart() {
     shutdown_production_composition(&mut composition).await;
 }
 
-/// 端口占用时手动启动保留已确认的意图；重启恢复失败保持 Failed，可手动停止清理。
+/// Manual start on port occupancy keeps confirmed intent; restart recovery failure stays Failed and can be manually stopped and cleaned.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_occupied_port_keeps_auto_start_until_manual_stop() {
     let root = tempfile::tempdir().unwrap();
@@ -463,7 +463,7 @@ async fn mcp_occupied_port_keeps_auto_start_until_manual_stop() {
         .await
         .unwrap();
 
-    // 绑定失败不能撤销用户刚确认的意图，否则重启后会静默丢失自动启动。
+    // Bind failure cannot revoke just-confirmed user intent, or auto-start would silently vanish after restart.
     composition
         .mcp_runtime
         .start_manually(CancellationToken::new())
@@ -500,7 +500,7 @@ async fn mcp_occupied_port_keeps_auto_start_until_manual_stop() {
             .auto_start
     );
 
-    // 没有 listener 的 Failed 状态也能先确认 false，再清空失败快照。
+    // A Failed state without a listener can also confirm false first, then clear the failure snapshot.
     let stopped = composition
         .mcp_runtime
         .stop_manually_until(Instant::now() + Duration::from_secs(10))
@@ -519,7 +519,7 @@ async fn mcp_occupied_port_keeps_auto_start_until_manual_stop() {
             .auto_start
     );
 
-    // 取消只允许发生在写意图之前，预取消不得把 autoStart 改回 true。
+    // Cancellation is allowed only before writing intent; pre-cancel must not flip autoStart back to true.
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let error = composition

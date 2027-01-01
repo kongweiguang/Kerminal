@@ -1,10 +1,10 @@
-//! 验收选择器必须识别 Kit 的真实输入身份且保持容器作用域。
+//! Acceptance selectors must recognize Kit's real input identity and keep container scope.
 //!
 //! @author kongweiguang
 
 use super::{Bounds, ElementId, bounds_inside_viewport, is_scoped_input_path, point, px, size};
 
-/// 普通输入与数值输入的实体编号不同，但都必须在目标容器内被识别。
+/// Ordinary and numeric inputs have different entity numbers but both must be recognized inside the target container.
 ///
 /// @author kongweiguang
 #[test]
@@ -20,7 +20,7 @@ fn scoped_input_accepts_named_and_entity_identifiers() {
     ));
 }
 
-/// 同页另一字段或步进按钮不能误作当前字段的可编辑输入。
+/// Another field or stepper button on the same page must not be mistaken for the current field's editable input.
 ///
 /// @author kongweiguang
 #[test]
@@ -39,7 +39,7 @@ fn scoped_input_rejects_other_fields_and_step_buttons() {
     ));
 }
 
-/// 真实 150% 缩放坐标曾产生小于千分之一像素的边界差，不能让定位滚轮持续空转。
+/// Real 150% scale coordinates once produced boundary differences under a thousandth of a pixel; the locating wheel must not keep spinning.
 ///
 /// @author kongweiguang
 #[test]
@@ -55,7 +55,7 @@ fn viewport_accepts_fractional_scale_rounding() {
     assert!(bounds_inside_viewport(field, viewport));
 }
 
-/// 舍入容差不能放宽完整可见要求，四边真实裁切、过高控件和空区域都必须拒绝。
+/// Rounding tolerance cannot relax fully-visible requirements; real four-edge clipping, overly tall controls, and empty areas are rejected.
 ///
 /// @author kongweiguang
 #[test]

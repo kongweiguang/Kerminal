@@ -1,4 +1,4 @@
-//! GPUI 主线程托盘生命周期与 Root 退出门禁桥接。
+//! GPUI main-thread tray lifecycle and Root exit gate bridge.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_ui::{QuitIntent, RootView};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// App Global 持有非 Send 原生托盘对象，确保安装与释放都发生在 GPUI 主线程。
+/// App Global holds the non-Send native tray object so install and release both happen on the GPUI main thread.
 struct TrayLifecycle {
     _adapter: NativeTrayAdapter,
     cancellation: CancellationToken,
@@ -20,20 +20,20 @@ struct TrayLifecycle {
 
 impl Global for TrayLifecycle {}
 
-/// 将平台能力与实际托盘 owner 分开返回，避免 Conditional 状态被误当作已注册托盘。
+/// Return platform capability separately from the actual tray owner so a Conditional state is not mistaken for a registered tray.
 pub(super) struct TrayInstallReceipt {
     pub(super) availability: PlatformAvailability,
     pub(super) owner_installed: bool,
 }
 
 impl Drop for TrayLifecycle {
-    /// 先取消 UI receiver，再释放 tray adapter 让其停止并 join 原生事件桥线程。
+    /// Cancel the UI receiver first, then release the tray adapter so it stops and joins the native event bridge thread.
     fn drop(&mut self) {
         self.cancellation.cancel();
     }
 }
 
-/// 在 GPUI 主线程安装托盘；隐藏菜单依赖真实窗口能力，owner 状态只在 Global 注册后报告。
+/// Install the tray on the GPUI main thread; the hide menu depends on real window capability, and owner state is reported only after Global registration.
 /// @author kongweiguang
 pub fn install(
     cx: &mut App,
@@ -81,7 +81,7 @@ pub fn install(
     })
 }
 
-/// 将托盘动作映射到平台可见性能力；不支持隐藏的窗口不会伪装成隐藏或自动最小化。
+/// Map tray actions to platform visibility capabilities; windows that do not support hiding are not faked as hidden or auto-minimized.
 fn dispatch_action(
     action: TrayAction,
     root: &Entity<RootView>,
@@ -99,8 +99,8 @@ fn dispatch_action(
     }
 }
 
-/// 只有后端接受真实 hide/show 请求后才更新用户状态；显示时再请求 GPUI 激活应用与窗口，
-/// 避免 macOS 点击状态栏托盘时窗口仍留在其他应用之后。
+/// Update user state only after the backend accepts a real hide/show request; on show, also ask GPUI to activate the app and window,
+/// avoiding the macOS window remaining behind other apps when clicking the status bar tray.
 ///
 /// @author kongweiguang
 fn set_window_visibility(
@@ -132,7 +132,7 @@ fn set_window_visibility(
     }
 }
 
-/// 将平台窗口失败转成不含原生句柄或系统错误正文的可见提示。
+/// Convert platform window failures into visible prompts containing no native handles or system error text.
 /// @author kongweiguang
 fn report_visibility_failure(visible: bool, root: &Entity<RootView>, cx: &mut AsyncApp) {
     let message = if visible {

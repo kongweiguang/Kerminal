@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 在已经运行的 GPUI loop 中异步打开工作台；不创建 Application，也不执行迁移或阻塞性服务装配。
+/// Open the workbench asynchronously in an already running GPUI loop; creates no Application and performs no migration or blocking service assembly.
 ///
 /// @author kongweiguang
 pub(super) fn open_workbench(
@@ -65,7 +65,7 @@ pub(super) fn open_workbench(
             root.set_window_coordinator(desktop_windows.borrow().coordinator.clone())
         });
         desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));
-        // 性能驱动只在显式报告环境变量下运行，复用正式实例与共享执行器。
+        // Performance drivers run only under an explicit report env var, reusing the formal instance and shared executor.
         #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
         if let Err(error) = plugin_performance_acceptance::install(
             services.clone(),
@@ -78,7 +78,7 @@ pub(super) fn open_workbench(
             cx.quit();
             return root;
         }
-        // 重启验收复用普通主入口和 HostCoordinator，显式隔离环境变量之外不建立任务。
+        // Restart acceptance reuses the normal main entry and HostCoordinator; no task is set up outside the explicit isolated env vars.
         #[cfg(all(windows, feature = "right-rail-acceptance"))]
         if let Err(error) = plugin_restart_acceptance::install(
             services.clone(),
@@ -91,7 +91,7 @@ pub(super) fn open_workbench(
             cx.quit();
             return root;
         }
-        // 首帧之后再恢复监听，工作区同步变慢时窗口仍可操作。
+        // Resume listening after the first frame so the window stays interactive when workspace sync is slow.
         let mcp_root = root.downgrade();
         window.on_next_frame(move |_, app| {
             app.spawn(async move |app| {
@@ -105,7 +105,7 @@ pub(super) fn open_workbench(
             })
             .detach();
         });
-        // 只有正常插件模式的真实首帧才提交健康标记；恢复窗口和内置模式绝不写 .boot.toml。
+        // Only the real first frame in normal plugin mode commits the health marker; recovery windows and built-in mode never write .boot.toml.
         if !builtin_plugins_only {
             let boot = startup_plugins.clone();
             let executor = services.executor.clone();
@@ -270,7 +270,7 @@ pub(super) fn open_workbench(
                 !matches!(&event, RootViewEvent::RetryInstallReady { .. });
             let root_entity = root_entity.clone();
             let request_sender = completion_signal.clone();
-            // 每次事件各持有独立句柄，避免把订阅回调借用的 flush future 逃逸到 runtime。
+            // Each event holds an independent handle so the flush future borrowed by the subscription callback cannot escape to the runtime.
             let flush_handle = window_state_handle.clone();
             if should_flush_window_state {
                 root_entity.update(app, |root, cx| flush_handle.capture_navigation(root, cx));
@@ -369,7 +369,7 @@ pub(super) fn open_workbench(
     })
 }
 
-/// 等待日志初始化回执；日志失败只降级诊断输出，工作台仍提交实例并关闭恢复窗口。
+/// Wait for the log initialization receipt; log failure only degrades diagnostic output, and the workbench still commits the instance and closes the recovery window.
 ///
 /// @author kongweiguang
 pub(super) fn complete_workbench_open(
@@ -391,7 +391,7 @@ pub(super) fn complete_workbench_open(
         let logging_result = logging_task.await;
         cx.update(|cx| {
             if logging_result.is_err() {
-                // JoinError 不包含可安全记录的用户数据；直接stderr即可，不能因此关闭工作台。
+                // JoinError contains no user data that can be safely logged; write directly to stderr and never close the workbench because of it.
                 eprintln!("Kerminal 启动日志任务意外终止，工作台继续运行。");
             }
             commit_workbench_instance(&shared, &instance_id, switch_instance);
@@ -409,9 +409,9 @@ pub(super) fn complete_workbench_open(
     .detach();
 }
 
-/// 显式验收实例使用进程独立的 Windows 身份，避免继承启动宿主的 AppUserModelID，
-/// 令窗口定位、输入干扰检测及任务栏分组能区分验收窗口与宿主窗口。
-/// 只有有效的验收标题启用该路径；缓冲区在同步系统调用期间保持有效。
+/// Explicit acceptance instances use a process-unique Windows identity to avoid inheriting the launch host's AppUserModelID,
+/// so window location, input-interference detection, and taskbar grouping can distinguish acceptance windows from host windows.
+/// Only a valid acceptance title enables this path; the buffer stays valid during the synchronous system call.
 ///
 /// @author kongweiguang
 #[cfg(all(target_os = "windows", feature = "acceptance-metrics"))]
@@ -423,7 +423,7 @@ pub(super) fn set_diagnostic_process_identity() {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    // SAFETY: API 仅在调用期间读取 NUL 结尾的 UTF-16 字符串且不保留指针；只设置当前进程身份，不修改系统配置。
+    // SAFETY: The API only reads a NUL-terminated UTF-16 string during the call and retains no pointer; it only sets the current process identity without modifying system config.
     let result = unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(identity.as_ptr())
     };
@@ -435,7 +435,7 @@ pub(super) fn set_diagnostic_process_identity() {
     }
 }
 
-/// 退出、安装与扩展重启均沿用 Root 关闭插件时的绝对截止时间，不再分配第二轮预算。
+/// Exit, install, and extension restart all reuse the absolute deadline Root set when closing plugins; no second budget is allocated.
 ///
 /// @author kongweiguang
 pub(super) fn try_host_command_from_root_event(
@@ -477,7 +477,7 @@ pub(super) fn try_host_command_from_root_event(
     Some((command, deadline))
 }
 
-/// 将 Tokio timer 与窗口持久化等待放进共享 runtime，GPUI 只接收无 runtime 要求的 oneshot 回执。
+/// Run the Tokio timer and window persistence waits on the shared runtime; GPUI only receives runtime-free oneshot receipts.
 pub(super) fn spawn_window_state_flush<Flush>(
     runtime: tokio::runtime::Handle,
     flush: Flush,
@@ -499,7 +499,7 @@ where
     receiver
 }
 
-/// 二次启动、Dock 重开和外部 URL 都可能唤醒已隐藏或后台窗口；先恢复可见性，再同时激活窗口与应用。
+/// Second launches, Dock reopen, and external URLs may wake hidden or background windows; restore visibility first, then activate the window and app together.
 ///
 /// @author kongweiguang
 pub(super) fn show_and_activate_window(window: &gpui_kit::Window, app: &App) -> bool {

@@ -7,7 +7,7 @@
     windows_subsystem = "windows"
 )]
 
-// Action derive 固定展开 gpui:: 路径；macOS 菜单与原生探针共用同一 Kit facade。
+// Action derive expands fixed gpui:: paths; macOS menus and native probes share the same Kit facade.
 #[cfg(any(target_os = "macos", feature = "acceptance-metrics"))]
 extern crate gpui_kit as gpui;
 
@@ -163,7 +163,7 @@ type McpStartupFuture = Pin<
     >,
 >;
 
-/// 单实例、激活队列和宿主 owner 在恢复与工作台之间共享；PrimaryInstance 只在真正进入工作台时移交。
+/// Single instance, activation queue, and host owner are shared between recovery and workbench; PrimaryInstance is handed over only when truly entering the workbench.
 struct DesktopLaunchState {
     instance_id: String,
     primary: Option<PrimaryInstance<String>>,
@@ -178,7 +178,7 @@ struct DesktopLaunchState {
     cleanup_deadline: Option<TokioInstant>,
 }
 
-/// 后台已经完成迁移、插件冻结和服务装配的结果；AppServices 仍在 GPUI 线程投影，避免跨线程传递视图适配器。
+/// Background result of completed migration, plugin freezing, and service assembly; AppServices is still projected on the GPUI thread to avoid cross-thread view adapters.
 struct PreparedComposition {
     context: StartupContext,
     instance_id: String,
@@ -192,7 +192,7 @@ struct PreparedComposition {
     reacquired_primary: Option<PrimaryInstance<String>>,
 }
 
-/// GPUI 线程所需的一次工作台启动输入；宿主协调器另由 DesktopLaunchState 保存到最终收尾。
+/// One-time workbench launch input needed by the GPUI thread; the host coordinator is stored separately by DesktopLaunchState until final cleanup.
 struct WorkbenchLaunch {
     context: StartupContext,
     instance_id: String,
@@ -211,7 +211,7 @@ struct WorkbenchLaunch {
     host_list_telemetry: Option<Arc<Mutex<serde_json::Value>>>,
 }
 
-/// 窗口已创建但尚未提交的工作台；日志初始化尝试结束后关闭恢复窗口并切换实例身份，失败不阻断。
+/// A workbench whose window is created but not yet committed; after the log init attempt ends, close the recovery window and switch instance identity; failure does not block.
 struct PendingWorkbenchOpen {
     _window: gpui_kit::AnyWindowHandle,
     context: StartupContext,
@@ -221,7 +221,7 @@ struct PendingWorkbenchOpen {
     logging_task: tokio::task::JoinHandle<()>,
 }
 
-/// 初次启动只有两种可见结果：已装配的工作台，或不装配任何运行态服务的恢复会话。
+/// Initial startup has only two visible outcomes: an assembled workbench, or a recovery session with no runtime services assembled.
 struct RecoveryStartup {
     context: StartupContext,
     presentation: StartupRecoveryPresentation,
@@ -232,14 +232,14 @@ enum CoordinatedStartup {
     Recovery(Box<RecoveryStartup>),
 }
 
-/// 装配失败也保留当时的根和预检，失败后可以原地重试，不应退回 Win32 MessageBox。
+/// Assembly failure also keeps the root and precheck from that time for in-place retry, and must not fall back to a Win32 MessageBox.
 struct StartupPreparationError {
     context: StartupContext,
     presentation: StartupRecoveryPresentation,
     error: AppError,
 }
 
-/// 后台恢复动作的统一失败回执；JoinError 和取消也会转换成可见的类型化错误。
+/// Unified failure receipt for background recovery actions; JoinError and cancellation also become visible typed errors.
 struct RecoveryFailure {
     context: StartupContext,
     presentation: StartupRecoveryPresentation,
@@ -247,7 +247,7 @@ struct RecoveryFailure {
     pending_primary_cleanup: Option<PrimaryInstance<String>>,
 }
 
-/// GPUI 线程共享的宿主能力；后台闭包只克隆其中 Send 的 runtime、日志和单实例字段。
+/// Host capabilities shared on the GPUI thread; background closures clone only the Send runtime, log, and single-instance fields.
 #[derive(Clone)]
 struct UiShared {
     runtime_handle: tokio::runtime::Handle,
@@ -263,7 +263,7 @@ struct UiShared {
     host_list_acceptance: bool,
 }
 
-/// 当前恢复窗口的上下文和操作代次；迟到的后台回执不能覆盖更新后的根或新操作。
+/// Context and action generation of the current recovery window; late background receipts cannot overwrite a newer root or action.
 struct RecoverySession {
     shared: UiShared,
     context: StartupContext,
@@ -283,7 +283,7 @@ fn kerminal_title_bar_options(title: impl Into<gpui::SharedString>) -> TitlebarO
     }
 }
 
-/// Windows 抑制系统级缺 DLL 与崩溃模态弹窗，避免第三方插件缺运行库时阻塞子进程退出与宿主握手。
+/// Windows suppresses system-level missing-DLL and crash modal dialogs so third-party plugins missing runtimes do not block subprocess exit and host handshake.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -291,14 +291,14 @@ fn configure_windows_process_error_mode() {
     use windows_sys::Win32::System::Diagnostics::Debug::{
         SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
     };
-    // SAFETY: `SetErrorMode` 为进程级纯标志位设置，启动早期调用无线程竞争，并保留既有标志位。
+    // SAFETY: `SetErrorMode` is a process-level pure flag setting, called early in startup without thread contention, preserving existing flags.
     unsafe {
         let current = SetErrorMode(0);
         SetErrorMode(current | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     }
 }
 
-/// 验收参数缺少编译能力时明确拒绝，不能意外落入用户桌面启动；普通启动仍受迁移门禁保护。
+/// Explicitly reject acceptance arguments when the compile capability is missing instead of accidentally falling into a user desktop launch; regular startup stays behind the migration gate.
 ///
 /// @author kongweiguang
 fn main() {
@@ -319,8 +319,8 @@ fn main() {
     run_desktop(config_root);
 }
 
-/// 共享 runtime 仅用于取得单实例身份；迁移和插件状态写入都留给确认后的主实例。
-/// 这避免第二次启动在现有窗口运行时应用待重启变更，业务服务仍受迁移门禁保护。
+/// The shared runtime is only used to obtain single-instance identity; migration and plugin state writes are left to the confirmed primary instance.
+/// This prevents a second launch from applying pending-restart changes while a window is running; business services remain behind the migration gate.
 ///
 /// @author kongweiguang
 fn run_desktop(config_root: config_root::ConfigRoot) {
@@ -358,7 +358,7 @@ fn run_desktop(config_root: config_root::ConfigRoot) {
     }
 }
 
-/// GUI 初始化前优先展示原生错误提示；Windows 用系统 API，其他平台尽力调用成熟 dialog 后端。
+/// Show native error prompts before GUI initialization; Windows uses system APIs, other platforms best-effort use a mature dialog backend.
 fn report_fatal_startup_error(message: &str) {
     eprintln!("{message}");
 
@@ -375,7 +375,7 @@ fn report_fatal_startup_error(message: &str) {
             .encode_wide()
             .chain(once(0))
             .collect::<Vec<_>>();
-        // SAFETY: `MessageBoxW` 仅在调用期间读取这两个 NUL 结尾的 UTF-16 缓冲区，不保留指针。
+        // SAFETY: `MessageBoxW` only reads these two NUL-terminated UTF-16 buffers during the call and retains no pointers.
         unsafe {
             MessageBoxW(
                 std::ptr::null_mut(),
@@ -396,7 +396,7 @@ fn report_fatal_startup_error(message: &str) {
     }
 }
 
-/// 只提取标准 IO 错误的系统数字码，避免把任意错误文本写入长期诊断日志。
+/// Extract only the system numeric code from standard IO errors, avoiding arbitrary error text in long-lived diagnostic logs.
 fn source_raw_os_error(error: &(dyn Error + 'static)) -> Option<i32> {
     let mut source = Some(error);
     while let Some(current) = source {
@@ -408,8 +408,8 @@ fn source_raw_os_error(error: &(dyn Error + 'static)) -> Option<i32> {
     None
 }
 
-/// 主实例独占启动事务，先准备冻结目录和迁移，再装配业务服务；次实例只发送激活请求。
-/// 正式构建即使指定隔离根也执行同一门禁，使安装验收能覆盖真实的迁移决策。
+/// The primary instance owns the startup transaction, first preparing the frozen catalog and migration, then assembling business services; secondary instances only send activation requests.
+/// Formal builds run the same gate even with an isolated root so install acceptance covers real migration decisions.
 /// @author kongweiguang
 fn run_application(
     runtime: &ApplicationRuntime,
@@ -419,7 +419,7 @@ fn run_application(
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
     let host_list_acceptance =
         plugin_performance_acceptance::enabled_in_isolated_root(config_root.as_path())?;
-    // 缺少任一验收特性时显式拒绝性能报告环境，避免普通构建静默跑成不含共同列表的样本。
+    // Explicitly reject performance report env vars when any acceptance feature is missing, so regular builds do not silently run samples without the shared list.
     #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
     if std::env::var_os("KERMINAL_PLUGIN_PERFORMANCE_REPORT").is_some() {
         return Err(io::Error::other(
@@ -427,7 +427,7 @@ fn run_application(
         )
         .into());
     }
-    // 单实例身份只做只读路径解析；缺失根必须留给迁移屏障，不能在这里提前创建。
+    // Single-instance identity only performs read-only path resolution; a missing root must be left to the migration barrier and never created here.
     let instance_id = single_instance_id(config_root.as_path())?;
     let activation = current_process_external_activation()?;
     match acquire_single_instance(runtime, &instance_id)? {
@@ -436,7 +436,7 @@ fn run_application(
             Ok(())
         }
         SingleApplication::PrimaryInstance(primary) => {
-            // 根与 marker 门禁先于外部插件枚举；内置模式不能绕过门禁或变成系统致命弹窗。
+            // The root and marker gate precede external plugin enumeration; built-in mode cannot bypass the gate or turn into a fatal system popup.
             let prepared_migration = bootstrap::prepare_migration_service(config_root.as_path())?;
             let initial_inspection = prepared_migration.inspection.clone();
             let initial_inspection_error = prepared_migration.inspection_error.clone();
@@ -509,7 +509,7 @@ fn run_application(
                 #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
                 host_list_acceptance,
             );
-            // 日志 guard 必须晚于宿主与 runtime 清理再由 run_desktop flush。
+            // The log guard must flush after host and runtime cleanup, via run_desktop.
             *log_guard = shared_logging
                 .lock()
                 .ok()
@@ -519,8 +519,8 @@ fn run_application(
     }
 }
 
-/// 插件开关只影响启动快照，不能经单实例转发误变成文件打开请求。
-/// 其余原生 argv 与 cwd 仍复用既有 activation codec，保留原有外部启动语义。
+/// Plugin switches affect only the startup snapshot and must not be mistaken for file-open requests through single-instance forwarding.
+/// Remaining native argv and cwd still reuse the existing activation codec, preserving original external launch semantics.
 fn current_process_external_activation() -> AppResult<Option<ExternalActivation>> {
     let (_, arguments) = plugins::arguments::PluginStartupOptions::current()?;
     let working_directory = if arguments.len() > 1 {
@@ -535,7 +535,7 @@ fn current_process_external_activation() -> AppResult<Option<ExternalActivation>
     activation_from_os(arguments, working_directory)
 }
 
-/// 在 Tokio context 中注册既有产品身份；依赖 crate 的 panic 型错误在桌面边界收敛。
+/// Register the existing product identity in a Tokio context; panicking errors from dependency crates are contained at the desktop boundary.
 fn acquire_single_instance(
     runtime: &ApplicationRuntime,
     instance_id: &str,
@@ -543,7 +543,7 @@ fn acquire_single_instance(
     acquire_single_instance_on_handle(&runtime.handle(), instance_id)
 }
 
-/// 供恢复 worker 在没有 ApplicationRuntime 引用时复用同一单实例边界。
+/// Allows the recovery worker to reuse the same single-instance boundary without an ApplicationRuntime reference.
 ///
 /// @author kongweiguang
 fn acquire_single_instance_on_handle(
@@ -556,9 +556,9 @@ fn acquire_single_instance_on_handle(
     .map_err(|_| io::Error::other("无法取得 Kerminal 单实例监听器"))
 }
 
-/// 所有平台都只解析现存前缀并规范化缺失后缀；单实例身份绝不能为了首次启动创建数据根。
-/// Windows 与 Unix 共用同一策略，交给迁移屏障处理文件、链接、未来格式和不可写根。
-/// debug/release 都按数据根区分实例，避免 GPUI 测试版复用旧版正式身份而无法同时运行。
+/// All platforms only resolve existing prefixes and normalize missing suffixes; single-instance identity must never create the data root for first launch.
+/// Windows and Unix share the same policy, leaving files, links, future formats, and non-writable roots to the migration barrier.
+/// Both debug and release separate instances by data root so a GPUI test build does not reuse the legacy formal identity and fail to run alongside it.
 ///
 /// @author kongweiguang
 fn single_instance_id(config_root: &Path) -> Result<String, io::Error> {
@@ -580,7 +580,7 @@ fn single_instance_id(config_root: &Path) -> Result<String, io::Error> {
     Ok(format!("{APPLICATION_ID}.dev-{suffix}"))
 }
 
-/// 二次实例在启动边界有界发送；写入成功不代表已处理，超时可能已受理且不可自动重试。
+/// Secondary instances send with a bound at the startup boundary; a successful write does not mean processed, and a timeout may have been accepted and cannot auto-retry.
 fn activate_existing_instance(
     runtime: &ApplicationRuntime,
     secondary: SecondaryInstance<String>,
@@ -609,8 +609,8 @@ fn activate_existing_instance(
     Ok(())
 }
 
-/// 在调用线程同步执行装配；正式入口在 GPUI 前调用，恢复入口只在 spawn_blocking 中调用。
-/// 任何失败都回带当前 context 和最新只读预检，恢复窗口可以原地重试。
+/// Run assembly synchronously on the calling thread; the formal entry calls it before GPUI, and the recovery entry only inside spawn_blocking.
+/// Any failure returns the current context and latest read-only precheck so the recovery window can retry in place.
 ///
 /// @author kongweiguang
 async fn prepare_composition(
@@ -645,7 +645,7 @@ async fn prepare_composition(
     })
 }
 
-/// 装配的实际步骤只在迁移成功后执行；内置模式不调用 begin_startup，也不会推进 FirstFrame。
+/// Actual assembly steps run only after migration succeeds; built-in mode does not call begin_startup and does not advance FirstFrame.
 ///
 /// @author kongweiguang
 async fn prepare_composition_inner(
@@ -726,7 +726,7 @@ async fn prepare_composition_inner(
         );
         catalogs = catalogs_for(&startup_plugins, true)?;
     }
-    // 窗口状态读取与服务组合/插件安装互不依赖，提前并发执行以缩短首帧前关键路径。
+    // Window state reads and service composition/plugin install are independent and run concurrently to shorten the pre-first-frame critical path.
     let window_state_repository: Arc<dyn WindowStateRepository> =
         Arc::new(WindowStateStore::new(storage.clone()));
     let composition_future = async {
@@ -743,7 +743,7 @@ async fn prepare_composition_inner(
                 .install_external_plugins(startup_plugins.clone())
                 .await
         {
-            // 外部插件是可选能力；候选构造已在组合根内回收，核心工作台不能因此外部失败而关闭。
+            // External plugins are optional; candidate construction is already reclaimed in the composition root, so core workbench must not close on external failure.
             tracing::warn!(
                 event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
                 code = error.public_code().as_str(),
@@ -754,7 +754,7 @@ async fn prepare_composition_inner(
     let (composition_result, window_state_result) =
         tokio::join!(composition_future, window_state_repository.load());
     let composition = composition_result?;
-    // 内置模式不创建空外部 Runtime；外部装配失败或设置读取失败也不得提交首帧健康标记。
+    // Built-in mode creates no empty external Runtime; neither external assembly failure nor settings read failure may commit the first-frame health marker.
     let builtin_plugins_only = builtin_plugins_only || !composition.has_external_plugins();
     let window_state_load = match window_state_result {
         Ok(load) => load,
@@ -793,9 +793,9 @@ async fn prepare_composition_inner(
     })
 }
 
-/// 以插件目录的实际只读检查结果选择内置模式；显式 safe-mode 优先，恢复摘要不参与该决策。
-/// 自动安全模式仍由 `StartupPlugins` 的启动事务判定，避免把崩溃恢复状态固化成用户参数。
-/// 调用前根迁移门禁已经完成，因此插件检查本身失败只保守退回内置能力，不把局部目录问题升级成恢复窗口。
+/// Choose built-in mode based on the actual read-only plugin directory check; explicit safe-mode wins, and the recovery summary does not affect this decision.
+/// Automatic safe mode is still decided by the `StartupPlugins` startup transaction, avoiding baking crash recovery state into user arguments.
+/// The root migration gate has completed before this call, so a plugin check failure itself only conservatively falls back to built-in capabilities without escalating a local directory issue to the recovery window.
 ///
 /// @author kongweiguang
 fn startup_requires_builtin_plugins(context: &StartupContext, safe_mode: bool) -> AppResult<bool> {
@@ -830,8 +830,8 @@ fn startup_requires_builtin_plugins(context: &StartupContext, safe_mode: bool) -
     }
 }
 
-/// 进程只初始化一次文件日志；失败时回退到 stderr，绝不把可恢复的日志问题升级成启动阻断。
-/// 返回是否已有可用的 tracing subscriber，供迁移摘要选择结构化日志或直接 stderr 输出。
+/// File logging is initialized once per process; on failure fall back to stderr and never escalate a recoverable log issue into a startup block.
+/// Return whether a usable tracing subscriber exists, for migration summaries to choose structured logging or direct stderr output.
 ///
 /// @author kongweiguang
 fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> bool {
@@ -848,7 +848,7 @@ fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> bool {
             true
         }
         Err(_) => {
-            // 错误正文可能含完整用户路径，因此只记录固定事件码，不回显底层 error。
+            // Error text may contain full user paths, so log only fixed event codes and never echo the underlying error.
             eprintln!("Kerminal 文件日志初始化失败，回退到 stderr。");
             tracing::warn!(
                 event = "DESKTOP_FILE_LOGGING_UNAVAILABLE",
@@ -865,7 +865,7 @@ fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> bool {
     }
 }
 
-/// 在宿主接管前回收装配服务；任何提前返回都不能只 drop 存储和运行时句柄。
+/// Reclaim assembled services before the host takes over; no early return may merely drop storage and runtime handles.
 ///
 /// @author kongweiguang
 struct CompositionCleanupGuard {
@@ -906,7 +906,7 @@ impl Drop for CompositionCleanupGuard {
     }
 }
 
-/// 把后台准备好的 composition 投影为 GPUI 输入，并在这之后才移交 PrimaryInstance 和启动宿主。
+/// Project the background-prepared composition into GPUI input, and only afterwards hand over PrimaryInstance and start the host.
 ///
 /// @author kongweiguang
 fn launch_workbench(
@@ -932,7 +932,7 @@ fn launch_workbench(
     }
 }
 
-/// 实际投影不执行磁盘迁移或 runtime.block_on；验收清理同样派发到后台，避免 UI 线程等待 IO。
+/// The actual projection performs no disk migration or runtime.block_on; acceptance cleanup is also dispatched to the background to avoid UI-thread IO waits.
 ///
 /// @author kongweiguang
 fn launch_workbench_inner(
@@ -957,7 +957,7 @@ fn launch_workbench_inner(
         .composition
         .as_mut()
         .expect("composition cleanup guard must contain composition");
-    // 新的工作台尝试开始新的清理代；不能让上次失败尝试的截止时间影响本次正常运行后的退出。
+    // A new workbench attempt starts a new cleanup generation; the previous failed attempt's deadline must not affect this normal run's exit.
     shared.launch_state.borrow_mut().cleanup_deadline = None;
     let mcp_startup: McpStartupFuture = Box::pin(composition.restore_mcp_runtime());
     let mcp_snapshot = composition.mcp_runtime_snapshot();
@@ -1053,7 +1053,7 @@ fn launch_workbench_inner(
     })
 }
 
-/// 整个桌面进程只调用一次 GPUI `application.run`；健康启动和恢复重试共用这个事件循环。
+/// The desktop process calls GPUI `application.run` only once; healthy startup and recovery retries share this event loop.
 ///
 /// @author kongweiguang
 fn run_native_ui(
@@ -1207,7 +1207,7 @@ fn run_native_ui(
     Ok(())
 }
 
-/// 登记当前工作台目标并启动一次持久激活分派；失败窗口清空目标后，重试不会丢失 receiver。
+/// Register the current workbench target and start one persistent activation dispatch; after a failed window clears the target, retry does not lose the receiver.
 ///
 /// @author kongweiguang
 fn register_workbench_activation_target(
@@ -1235,7 +1235,7 @@ fn register_workbench_activation_target(
     install_activation_listener(shared.launch_state.clone(), cx);
 }
 
-/// 首次启动、二次启动和系统 URL 共用同一个 Root 分派任务；没有活动工作台时请求有界暂存。
+/// First launch, second launch, and system URLs share one Root dispatch task; requests are bounded-buffered while no workbench is active.
 ///
 /// @author kongweiguang
 fn install_activation_listener(launch_state: SharedLaunchState, cx: &mut App) {
@@ -1302,7 +1302,7 @@ fn install_activation_listener(launch_state: SharedLaunchState, cx: &mut App) {
     .detach();
 }
 
-/// 将宿主退出、安装和扩展重启回执投影到同一 Root 生命周期；重启失败仍保留已停止事实。
+/// Project host exit, install, and extension restart receipts into the same Root lifecycle; restart failure still preserves the stopped fact.
 /// @author kongweiguang
 fn apply_host_response(
     root_entity: gpui_kit::Entity<RootView>,
@@ -1404,14 +1404,14 @@ fn apply_host_response(
     }
 }
 
-/// 保存主窗口创建失败原因，退出清理后由进程入口给出可读诊断。
+/// Save the main window creation failure cause so the process entry can show readable diagnostics after exit cleanup.
 fn record_startup_error(error: &StartupError, message: String) {
     if let Ok(mut error) = error.lock() {
         *error = Some(message);
     }
 }
 
-/// 取出 UI 初始化失败消息；毒化时返回固定错误而不让启动问题静默消失。
+/// Take the UI initialization failure message; on poison return a fixed error so startup problems do not vanish silently.
 fn take_startup_error(error: &StartupError) -> Option<String> {
     match error.lock() {
         Ok(mut error) => error.take(),

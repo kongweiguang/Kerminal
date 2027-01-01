@@ -1,4 +1,4 @@
-//! 后台原生窗口中验证 Profile 模板与独立本地主机的完整连接路径。
+//! Verify the full connection path for Profile templates and standalone local hosts in background native windows.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ const INITIAL_CWD: &str = "C:\\Windows";
 const INITIAL_ARG: &str = "/Q";
 const INITIAL_ENV: &str = "K_SETTINGS_ACCEPTANCE=template";
 
-/// 从主机表单直接进入 Profile 设置并返回草稿，所有写入仍通过生产控件后再读回。
+/// Enter Profile settings directly from the host form and return to the draft; all writes still go through production controls before read-back.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(
@@ -103,7 +103,7 @@ pub(super) async fn verify(
     )
     .await?;
     wait_input_value(cx, window, "本地主机名称", "Local host name", HOST_NAME).await?;
-    // 先输入不同 Shell，再选择模板；若菜单未真正执行，后续 cmd.exe 回读必然失败。
+    // Type a different Shell first, then select the template; if the menu did not truly execute, the later cmd.exe read-back necessarily fails.
     fill_local_input(
         cx,
         root,
@@ -252,7 +252,7 @@ pub(super) async fn verify(
     {
         return Err(io::Error::other("deleting the local host also changed its template").into());
     }
-    // 后续设置验收仍从生产快捷键打开原模态，保证其页面流程和焦点测试不受本轮影响。
+    // Later settings acceptance still opens the original modal via production shortcuts, keeping its page flow and focus tests unaffected by this round.
     close_compact_sidebar(cx, window)?;
     activate_existing_terminal_tab(cx, window)?;
     wait_terminal_workspace(cx, root, window, &original_sessions).await?;
@@ -281,7 +281,7 @@ pub(super) async fn verify(
     ])
 }
 
-/// 报告只记录固定结果标签，避免把隔离配置、路径或测试环境值写入日志。
+/// The report records only fixed result labels, avoiding isolated config, paths, or test environment values in logs.
 /// @author kongweiguang
 fn check(action: &'static str, result: &str, capture: Option<CaptureRecord>) -> SettingCheck {
     SettingCheck {
@@ -293,7 +293,7 @@ fn check(action: &'static str, result: &str, capture: Option<CaptureRecord>) -> 
     }
 }
 
-/// 通过已安装的输入控件设置非空字段，使参数、目录和环境复制均有实际证据。
+/// Set non-empty fields via installed input controls so args, directory, and environment copies have real evidence.
 /// @author kongweiguang
 async fn fill_profile_snapshot(
     cx: &mut AsyncApp,
@@ -333,7 +333,7 @@ async fn fill_profile_snapshot(
     Ok(())
 }
 
-/// 显式等待保存门禁和可见按钮，避免将异步回声或未提交草稿当作持久化。
+/// Explicitly wait for the save gate and visible buttons, avoiding treating async echo or uncommitted drafts as persisted.
 /// @author kongweiguang
 async fn save_profile(
     cx: &mut AsyncApp,
@@ -354,7 +354,7 @@ async fn save_profile(
     Ok(())
 }
 
-/// Profile 页面通过真实滚轮逐步显示目标输入；只使用其当前可访问标签。
+/// The Profile page reveals target inputs step by step via the real wheel, using only their current accessible labels.
 /// @author kongweiguang
 async fn fill_profile_input(
     cx: &mut AsyncApp,
@@ -375,7 +375,7 @@ async fn fill_profile_input(
     Err(io::Error::other(format!("Profile input {en:?} could not be revealed")).into())
 }
 
-/// 本地编辑器使用自己的滚动区域，输入时不允许点击被裁切的字段。
+/// The local editor has its own scroll area; clipped fields must not be clicked while typing.
 /// @author kongweiguang
 async fn fill_local_input(
     cx: &mut AsyncApp,
@@ -398,7 +398,7 @@ enum LocalControl<'a> {
     Label(&'a str, &'a str),
 }
 
-/// 对真实主机表单滚动定位，比较控件与裁切区域，禁止把局部可见当成有效点击。
+/// Scroll to locate on the real host form and compare control with clip area, forbidding partially visible clicks.
 /// @author kongweiguang
 async fn reveal_local_control(
     cx: &mut AsyncApp,
@@ -434,7 +434,7 @@ async fn reveal_local_control(
     Err(io::Error::other("local host control could not be revealed").into())
 }
 
-/// 滚轮只投递到主机表单裁切区，不操作系统输入桌面。
+/// Wheel events go only to the host form clip area, never touching the OS input desktop.
 /// @author kongweiguang
 fn scroll_local_editor(
     cx: &mut AsyncApp,
@@ -462,7 +462,7 @@ fn scroll_local_editor(
     Ok(())
 }
 
-/// 匹配 Kit 输入实际公开的占位符标签，并要求身份唯一。
+/// Match the placeholder label actually exposed by the Kit input and require unique identity.
 /// @author kongweiguang
 fn labeled_input(
     window: &gpui::Window,
@@ -477,7 +477,7 @@ fn labeled_input(
     (matches.len() == 1).then(|| matches[0].clone())
 }
 
-/// 控件焦点由实际点击取得，不能直接改写输入实体。
+/// Control focus is gained by an actual click and cannot be rewritten directly on the input entity.
 /// @author kongweiguang
 fn click_labeled_input(
     cx: &mut AsyncApp,
@@ -508,7 +508,7 @@ fn click_labeled_input(
     })??)
 }
 
-/// 在新绘制帧确认输入焦点后逐字符发送，避免占用系统剪贴板。
+/// Send characters one by one after confirming input focus in a newly drawn frame, avoiding the system clipboard.
 /// @author kongweiguang
 async fn type_focused_input(
     cx: &mut AsyncApp,
@@ -547,7 +547,7 @@ async fn type_focused_input(
     wait_input_value(cx, window, zh, en, value).await
 }
 
-/// 等待输入的原生可访问值，不以按键已发送代替界面接收成功。
+/// Wait for the native accessible value of the input; sent keys do not replace UI acceptance success.
 /// @author kongweiguang
 async fn wait_input_value(
     cx: &mut AsyncApp,
@@ -578,7 +578,7 @@ async fn wait_input_value(
     }
 }
 
-/// 常规窗口使用底部新增按钮；窄窗口通过抽屉背景菜单打开同一连接弹窗。
+/// Regular windows use the bottom add button; narrow windows open the same connection dialog via the drawer background menu.
 /// @author kongweiguang
 async fn open_host_editor(
     cx: &mut AsyncApp,
@@ -596,7 +596,7 @@ async fn open_host_editor(
     wait_selector(cx, window, "connections-editor-save").await
 }
 
-/// 根据生产界面实际呈现选择协议，兼容极矮窗口的下拉菜单。
+/// Choose the protocol from what the production UI actually shows, compatible with dropdown menus in very short windows.
 /// @author kongweiguang
 async fn select_local_protocol(
     cx: &mut AsyncApp,
@@ -611,7 +611,7 @@ async fn select_local_protocol(
     wait_selector(cx, window, "connections-local-editor-save").await
 }
 
-/// 侧栏在窄宽度下可能卸载；仅通过实际切换按钮打开相应宿主。
+/// The sidebar may unmount at narrow widths; open the corresponding host only via the actual switch button.
 /// @author kongweiguang
 async fn ensure_sidebar_open(
     cx: &mut AsyncApp,
@@ -637,7 +637,7 @@ async fn ensure_sidebar_open(
     }
 }
 
-/// 设置快捷键执行前关闭紧凑抽屉，避免其焦点陷阱截获后续输入。
+/// Close the compact drawer before executing the settings shortcut so its focus trap does not capture later input.
 /// @author kongweiguang
 fn close_compact_sidebar(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
     if selector_visible(cx, window, "workbench-close-compact-host-drawer")? {
@@ -646,7 +646,7 @@ fn close_compact_sidebar(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(
     Ok(())
 }
 
-/// 隔离配置没有现存主机，在抽屉底部空白区打开生产背景菜单。
+/// The isolated config has no existing hosts; open the production background menu in the blank area at the drawer bottom.
 /// @author kongweiguang
 fn right_click_drawer_background(
     cx: &mut AsyncApp,
@@ -664,7 +664,7 @@ fn right_click_drawer_background(
     Ok(())
 }
 
-/// 针对稳定主机 ID 发送右击，避免操作当前选中的其他对象。
+/// Right-click the stable host ID, avoiding operating on other currently selected objects.
 /// @author kongweiguang
 fn right_click_selector(
     cx: &mut AsyncApp,
@@ -684,7 +684,7 @@ fn right_click_selector(
     Ok(())
 }
 
-/// 事件直接发送到隔离窗口，始终不触碰操作系统鼠标。
+/// Events go directly to the isolated window, never touching the OS mouse.
 /// @author kongweiguang
 fn dispatch_right_click(
     window: &mut gpui::Window,
@@ -716,7 +716,7 @@ fn dispatch_right_click(
     }
 }
 
-/// 列表可能正在异步刷新；每次重新打开菜单读取最新条目，避免使用过期闭包。
+/// The list may be refreshing asynchronously; reopen the menu each time to read the latest entries, avoiding stale closures.
 /// @author kongweiguang
 async fn select_menu_item(
     cx: &mut AsyncApp,
@@ -743,7 +743,7 @@ async fn select_menu_item(
     }
 }
 
-/// 每次只查询当前帧的唯一菜单项，防止异步刷新后点击旧位置。
+/// Query only the unique menu item of the current frame each time, preventing clicks at old positions after async refresh.
 /// @author kongweiguang
 fn menu_label_visible(
     cx: &mut AsyncApp,
@@ -767,7 +767,7 @@ fn menu_label_visible(
     })??)
 }
 
-/// 等待动态构造的菜单实际出现，再触发所属动作。
+/// Wait for the dynamically constructed menu to actually appear before triggering its action.
 /// @author kongweiguang
 async fn wait_menu_label(
     cx: &mut AsyncApp,
@@ -786,7 +786,7 @@ async fn wait_menu_label(
     }
 }
 
-/// 真实菜单点击必须命中唯一且位于视口内的可访问项。
+/// Real menu clicks must hit a unique accessible item inside the viewport.
 /// @author kongweiguang
 fn click_menu_label(
     cx: &mut AsyncApp,
@@ -814,7 +814,7 @@ fn click_menu_label(
     Ok(())
 }
 
-/// 每次重绘后再读取 selector，避免缓存已卸载页面的坐标。
+/// Read the selector again after each redraw, avoiding cached coordinates of unmounted pages.
 /// @author kongweiguang
 fn selector_visible(
     cx: &mut AsyncApp,
@@ -828,7 +828,7 @@ fn selector_visible(
     })??)
 }
 
-/// 异步编辑器或确认页面以真实按钮挂载作为可继续操作的条件。
+/// Async editor or confirmation pages use real button mounting as the precondition for further operation.
 /// @author kongweiguang
 async fn wait_selector(
     cx: &mut AsyncApp,
@@ -847,8 +847,8 @@ async fn wait_selector(
     }
 }
 
-/// 删除确认挂载后仍可能因目录重读暂时禁用；以实际 Click 能力作为可操作证据。
-/// 不通过修改面板状态跳过生产门禁，也不把缺省 disabled 标记当成启用证明。
+/// The delete confirmation may be temporarily disabled by catalog rereads after mounting; use actual Click capability as operable evidence.
+/// Do not bypass production gates by modifying panel state, nor treat a default disabled marker as proof of enablement.
 /// @author kongweiguang
 async fn wait_clickable_selector(
     cx: &mut AsyncApp,
@@ -880,7 +880,7 @@ async fn wait_clickable_selector(
     }
 }
 
-/// 模态关闭必须由 Root 的生产回执确认，仓储写入成功本身不证明界面完成。
+/// Modal close must be confirmed by Root's production receipt; a successful repository write alone does not prove UI completion.
 /// @author kongweiguang
 async fn wait_connections_modal(
     cx: &mut AsyncApp,
@@ -905,7 +905,7 @@ async fn wait_connections_modal(
     }
 }
 
-/// 根据唯一可见的关闭按钮身份定位同一个真实 Tab，只点击其不与关闭按钮重叠的主体。
+/// Locate the same real Tab by its unique visible close button identity and click only its body not overlapping the close button.
 ///
 /// @author kongweiguang
 fn activate_existing_terminal_tab(
@@ -943,7 +943,7 @@ fn activate_existing_terminal_tab(
     Ok(())
 }
 
-/// 等待既有 Tab 真正恢复终端工作区，并确认原 Ready 会话集合没有被重建或替换。
+/// Wait for the existing Tab to truly restore the terminal workspace and confirm the original Ready session set was not rebuilt or replaced.
 /// @author kongweiguang
 async fn wait_terminal_workspace(
     cx: &mut AsyncApp,
@@ -977,7 +977,7 @@ async fn wait_terminal_workspace(
     }
 }
 
-/// 左栏的默认模板名称证明目录完成刷新，不把初始空快照误认为模板隔离成功。
+/// Default template names in the left sidebar prove the catalog refreshed; do not mistake an initial empty snapshot for template isolation success.
 /// @author kongweiguang
 async fn wait_sidebar_default(
     cx: &mut AsyncApp,
@@ -1006,7 +1006,7 @@ async fn wait_sidebar_default(
     }
 }
 
-/// 左栏数据按主机 ID 读取，避免把同名模板误判为可见主机。
+/// Read left-sidebar data by host ID, avoiding mistaking same-named templates for visible hosts.
 /// @author kongweiguang
 fn sidebar_name(
     cx: &mut AsyncApp,
@@ -1023,7 +1023,7 @@ fn sidebar_name(
     })??)
 }
 
-/// 同时要求目录身份和真实行控件，保证主机确实到达用户可操作的左栏。
+/// Require both catalog identity and real row controls, ensuring hosts truly reach the user-operable left sidebar.
 /// @author kongweiguang
 async fn ensure_host_row(
     cx: &mut AsyncApp,
@@ -1048,7 +1048,7 @@ async fn ensure_host_row(
     }
 }
 
-/// 删除确认后等待目录监听回执，防止截图仍包含旧行。
+/// After delete confirmation wait for the catalog watcher receipt, preventing screenshots still containing old rows.
 /// @author kongweiguang
 async fn wait_sidebar_absent(
     cx: &mut AsyncApp,
@@ -1068,7 +1068,7 @@ async fn wait_sidebar_absent(
     }
 }
 
-/// 列表读回在同一个隔离应用执行器上运行，不通过真实 home 或旁路文件路径。
+/// List read-back runs on the same isolated application executor, not through the real home or bypass file paths.
 /// @author kongweiguang
 async fn read_hosts(
     services: &kerminal_ui::AppServices,
@@ -1084,7 +1084,7 @@ async fn read_hosts(
         .to_vec())
 }
 
-/// 读取稳定主机 ID 的最新版本，以便区分模板改动与主机自己的快照。
+/// Read the latest version of the stable host ID to distinguish template changes from the host's own snapshot.
 /// @author kongweiguang
 async fn read_host(
     services: &kerminal_ui::AppServices,
@@ -1101,7 +1101,7 @@ async fn read_host(
         .await?)
 }
 
-/// 环境只经正式凭据服务解密并在内存中比较，不进入报告、截图文件名或诊断日志。
+/// Environment is decrypted only via the formal credential service and compared in memory, never entering reports, screenshot names, or diagnostic logs.
 /// @author kongweiguang
 async fn read_environment(
     services: &kerminal_ui::AppServices,
@@ -1118,8 +1118,8 @@ async fn read_environment(
         .await?)
 }
 
-/// 等待唯一隔离主机的仓储结果时持续推进隐藏窗口的真实帧，确保异步回执正常消费。
-/// 重复名称和超时保留实际数量及预期状态，不能将未受理点击误报为写入已完成。
+/// Keep advancing hidden-window real frames while waiting for the repository result of the sole isolated host, ensuring async receipts are consumed.
+/// Duplicate names and timeouts keep actual counts and expected state; unaccepted clicks cannot be misreported as completed writes.
 /// @author kongweiguang
 async fn wait_for_host(
     cx: &mut AsyncApp,

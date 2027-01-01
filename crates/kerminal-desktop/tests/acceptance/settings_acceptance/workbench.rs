@@ -73,9 +73,9 @@ struct WorkbenchState {
     active_local_pane_id: Option<String>,
 }
 
-/// 右栏专项的成功和失败路径都要留下会话回收回执；只记录 shutdown 结果而不回读
-/// 会话表会无法区分“服务声称关闭”和“A/B PTY 已经没有存活条目”。
-/// 本验收没有逐 pane 显式 close，回执明确标注只能依赖组合根 shutdown。
+/// Both success and failure paths of right-rail specialty must leave session reclaim receipts; recording only shutdown without reading back
+/// the session table cannot distinguish "service claims closed" from "A/B PTY has no live entries".
+/// This acceptance does not explicitly close per pane, so the receipt clearly states it relies only on composition root shutdown.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RightRailSplitCleanupEvidence {
@@ -133,7 +133,7 @@ struct DuplicateDefaultProfileFixture {
 }
 
 impl DuplicateDefaultProfileFixture {
-    /// 在本次隔离配置根中模拟外部编辑器写入第二个默认 Profile，以触发真实异步 resolver 冲突。
+    /// Simulate an external editor writing a second default Profile in this isolated config root to trigger a real async resolver conflict.
     fn install(config_directory: &Path) -> Result<Self, Box<dyn Error>> {
         let path = config_directory
             .join("profiles")
@@ -156,7 +156,7 @@ impl DuplicateDefaultProfileFixture {
         Ok(Self { path })
     }
 
-    /// 显式修复隔离 Profile 冲突；Drop 继续兜底清理任何提前返回路径。
+    /// Explicitly repair the isolated Profile conflict; Drop continues to clean up any early-return path.
     fn remove(&self) -> Result<(), Box<dyn Error>> {
         match fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
@@ -167,18 +167,18 @@ impl DuplicateDefaultProfileFixture {
 }
 
 impl Drop for DuplicateDefaultProfileFixture {
-    /// 验收中断时也删除临时冲突文件，避免失败报告留下半修复的配置样本。
+    /// On acceptance interruption also delete the temporary conflict file, avoiding leaving a half-repaired config sample in failure reports.
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
 }
 
-/// 只有调用方显式设置验收环境变量时才启动独立 Root，避免普通设置验收意外创建工作区。
+/// Start a standalone Root only when the caller explicitly sets the acceptance env var, avoiding ordinary settings acceptance unexpectedly creating workspaces.
 pub(super) fn requested() -> bool {
     std::env::var_os(WORKBENCH_ACCEPTANCE_ENV).as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
-/// 使用全新配置根覆盖 fixture、终端和关闭流程，避免触碰用户配置并保证资源可独立回收。
+/// Cover fixture, terminal, and shutdown flow with a fresh config root, avoiding touching user config and ensuring independently reclaimable resources.
 ///
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
@@ -208,8 +208,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let config_directory = output_directory.join("config");
     fs::create_dir(&config_directory)?;
     let right_rail_environment = if right_rail_split_switch::requested() {
-        // 环境白名单必须在 DesktopComposition 和任何 PTY 创建之前成立；否则后续
-        // 子 shell 可能继承真实用户目录或模块路径，验收结果不再是私有隔离。
+        // The env whitelist must be in place before DesktopComposition and any PTY creation; otherwise later
+        // child shells may inherit the real user directory or module paths, and acceptance is no longer privately isolated.
         right_rail_split_switch::prepare_isolated_environment(&output_directory)?;
         Some(right_rail_split_switch::validate_isolated_environment(
             &output_directory,
@@ -218,8 +218,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    // 旧 split-directory helper 要求 USERPROFILE=config；右栏白名单使用 output/home，
-    // 两者不能共用。右栏只调用自己的 prepare_profile，旧 split scope 行为保持不变。
+    // The old split-directory helper requires USERPROFILE=config; right-rail whitelist uses output/home,
+    // so they cannot share. Right-rail only calls its own prepare_profile, and old split scope behavior stays unchanged.
     if split_directory::requested() {
         split_directory::prepare_isolated_profile(&config_directory)?;
     }
@@ -236,8 +236,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         }
     };
     let services = composition.app_services();
-    // run_hidden_window 按值消费 AppServices；shutdown 前后的会话回读只依赖 Arc<dyn SessionService>，
-    // 提前克隆该句柄即可，不必克隆整个服务集，也不改变回读时机。
+    // run_hidden_window consumes AppServices by value; session read-back before/after shutdown only needs Arc<dyn SessionService>,
+    // so clone that handle early without cloning the whole service set or changing read-back timing.
     let sessions_service = services.sessions.clone();
     let ui_result = match runtime.block_on(prepare_fixture(&services, &config_directory)) {
         Ok(fixture) => {
@@ -314,8 +314,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 在成功和失败退出后都回读会话表，证明组合根 shutdown 后 A/B 会话没有存活条目；
-/// 本验收不直接逐个关闭 pane，因此回执把依赖关系写成 shutdown，不能把它冒充显式回收。
+/// Read back the session table after both success and failure exits, proving A/B sessions have no live entries after composition root shutdown;
+/// this acceptance does not close panes individually, so the receipt states the dependency as shutdown rather than explicit reclaim.
 ///
 /// @author kongweiguang
 fn write_right_rail_split_cleanup(
@@ -378,10 +378,10 @@ struct WorkbenchContext {
     right_rail_environment: Option<right_rail_split_switch::EnvironmentIsolationEvidence>,
 }
 
-/// 通过应用服务创建隔离主机、置顶分组和默认 Profile，同时核对真实目录样式与连接生命周期。
-/// 加入未分组与 SFTP 样本覆盖菜单差异，所有网络地址均为未连接的隔离 fixture。
-/// 可显式选用 Store PowerShell 的真实安装入口，避免 cmd 样本掩盖应用别名启动故障。
-/// 右栏分屏专项在同一隔离根内额外保存一个独立 Profile，供显式分屏目标选择使用。
+/// Create isolated hosts, pinned group, and default Profile via application services while checking real catalog style and connection lifecycle.
+/// Add ungrouped and SFTP samples to cover menu differences, with all network addresses as unconnected isolated fixtures.
+/// Optionally choose the real Store PowerShell install entry, avoiding cmd samples masking app-alias launch failures.
+/// Right-rail split specialty additionally saves an independent Profile in the same isolated root for explicit split target selection.
 async fn prepare_fixture(
     services: &kerminal_ui::AppServices,
     config_directory: &Path,
@@ -571,7 +571,7 @@ async fn prepare_fixture(
     })
 }
 
-/// 在隐藏隔离窗口运行生产 Root，避免验收抢占用户前台并沿用真实事件和渲染路径。
+/// Run production Root in a hidden isolated window, avoiding acceptance stealing the user's foreground and keeping real event and render paths.
 fn run_hidden_window(
     services: kerminal_ui::AppServices,
     context: WorkbenchContext,
@@ -659,21 +659,21 @@ fn run_hidden_window(
     Ok(())
 }
 
-/// 默认 cmd 样本之外允许精确选择调用方提供的 PowerShell 入口，配置仍只写入隔离根。
+/// Beyond the default cmd sample, allow exact selection of a caller-provided PowerShell entry, with config still written only to the isolated root.
 ///
 /// @author kongweiguang
 fn acceptance_profile_shell() -> String {
     std::env::var(WORKBENCH_POWERSHELL_ENV).unwrap_or_else(|_| "cmd.exe".to_owned())
 }
 
-/// 用真实控件覆盖单击保持终端、双击及键盘连接、失败恢复、分屏与独立关闭，不借助中央详情按钮。
-/// 失败重试恢复本轮真实 shell；报告保留入口，区分普通 cmd 与 Store 应用别名验收。
-/// 专项验收只在显式环境变量开启时复用已创建会话，避免增加普通工作台验收耗时。
-/// 右栏分屏切换专项在同一隐藏窗口内独立驱动 pane 焦点和右栏目标，不混入左侧栏动效结论。
-/// 动效采样走平台帧提交，不能用测试驱动的离屏绘制代替真实 present。
-/// 重复打开优先记录有限的状态变化，始终保留带提示的观测以便定位短暂失败。
-/// 准入相关状态与提示一同记录，不把终端 Ready 推断为工作区持久化完成。
-/// 隐藏窗口先经正常原生绘制同步缓冲区和回调，避免离屏布局绕过窗口初始化。
+/// Cover single-click keeping terminal, double-click and keyboard connect, failure recovery, split, and independent close via real controls, not central detail buttons.
+/// Failure retry restores this round's real shell; the report keeps the entry, distinguishing ordinary cmd from Store app-alias acceptance.
+/// Specialty acceptance reuses created sessions only when the explicit env var is on, avoiding adding time to ordinary workbench acceptance.
+/// Right-rail split-switch specialty drives pane focus and right-rail targets independently in the same hidden window, not mixing left-sidebar motion conclusions.
+/// Motion sampling uses platform frame presentation; offscreen drawing driven by tests cannot replace real present.
+/// Repeated opens prefer recording limited state changes, always keeping notified observations to locate transient failures.
+/// Record admission-related state with notices, not inferring workspace persistence completion from terminal Ready.
+/// Hidden windows first sync buffers and callbacks via normal native drawing, avoiding offscreen layout bypassing window initialization.
 ///
 /// @author kongweiguang
 async fn capture_workbench(
@@ -865,7 +865,7 @@ async fn capture_workbench(
     )
     .await?;
     update_profile_shell(&services, &fixture, acceptance_profile_shell()).await?;
-    // 修复默认 shell 后仍从原加号入口重试，确认失败 reservation 已完整回滚。
+    // After fixing the default shell still retry from the original plus entry, confirming the failed reservation fully rolled back.
     click_selector(cx, window, "workspace-tabs-create-terminal")?;
     let recovered = wait_for_workbench_state(
         cx,
@@ -1270,7 +1270,7 @@ async fn capture_workbench(
     };
     let report_path = context.output_directory.join(WORKBENCH_REPORT_FILE);
     fs::write(report_path, serde_json::to_vec_pretty(&report)?)?;
-    // 终端焦点可激活私有桌面的隐藏窗口；统一策略仍要求其绝不显示且与用户输入桌面隔离。
+    // Terminal focus may activate the private desktop's hidden window; the unified policy still requires it never shown and isolated from the user input desktop.
     report
         .native_isolation
         .validate_window_state(window_visible, window_active)?;
@@ -1294,7 +1294,7 @@ async fn capture_workbench(
     Ok(())
 }
 
-/// 用当前 revision 更新 shell，保留 Profile 其余字段以便恢复只修正导致启动失败的值。
+/// Update shell with the current revision, keeping other Profile fields so recovery fixes only the value causing launch failure.
 async fn update_profile_shell(
     services: &kerminal_ui::AppServices,
     fixture: &AcceptanceFixture,
@@ -1325,7 +1325,7 @@ async fn update_profile_shell(
     Ok(())
 }
 
-/// 将完整已保存 Profile 投影回草稿，避免验收修复 shell 时误改未参与故障的字段。
+/// Project the fully saved Profile back into the draft, avoiding modifying fields unrelated to the failure when acceptance fixes the shell.
 fn profile_draft_with_shell(profile: &VersionedProfile, shell: String) -> ProfileDraft {
     ProfileDraft {
         id: Some(profile.profile.id.clone()),
@@ -1339,7 +1339,7 @@ fn profile_draft_with_shell(profile: &VersionedProfile, shell: String) -> Profil
     }
 }
 
-/// 使用进程唯一且不存在的可执行文件名，确定性触发失败而不运行任何测试命令。
+/// Use a process-unique nonexistent executable name to trigger failure deterministically without running any test command.
 fn acceptance_missing_shell() -> String {
     format!(
         "kerminal-acceptance-missing-shell-{}.exe",
@@ -1347,7 +1347,7 @@ fn acceptance_missing_shell() -> String {
     )
 }
 
-/// 先驱动隐藏窗口回调再读同一批 Root 状态；门禁只采集标签和操作 ID，不复制业务内容。
+/// Drive hidden-window callbacks first then read the same batch of Root state; the gate collects only tab and action IDs, not business content.
 fn workbench_state(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -1388,7 +1388,7 @@ fn workbench_state(
     })?
 }
 
-/// 以有界轮询等待真实 Root 投影；超时保留门禁状态，但不改变完成条件和等待预算。
+/// Wait for the real Root projection with bounded polling; timeout keeps gate state without changing completion conditions or wait budget.
 async fn wait_for_workbench_state<F>(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -1428,8 +1428,8 @@ where
     }
 }
 
-/// 从真实设置入口切换三种明暗模式并关闭设置标签后截图，避免只验证默认主题或绕过保存链路。
-/// 每个主题随后验证对象/背景菜单归属、Escape 焦点恢复和新建连接实际打开编辑器。
+/// Switch three light/dark modes via the real settings entry and screenshot after closing the settings tab, avoiding checking only the default theme or bypassing save.
+/// For each theme then verify object/background menu ownership, Escape focus recovery, and that new connection actually opens the editor.
 ///
 /// @author kongweiguang
 async fn capture_sidebar_themes(
@@ -1470,7 +1470,7 @@ async fn capture_sidebar_themes(
     Ok(())
 }
 
-/// 窄窗必须经真实按钮完成抽屉开关，并证明关闭后焦点回到原控件；宽窗原侧栏不受影响。
+/// Narrow windows must toggle the drawer via the real button and prove focus returns to the original control after closing; wide-window sidebars are unaffected.
 ///
 /// @author kongweiguang
 async fn verify_compact_host_drawer(
@@ -1502,7 +1502,7 @@ async fn verify_compact_host_drawer(
     Ok(())
 }
 
-/// 仅在导航不可见时走工作台入口，并等待实际刷新按钮出现，避免把未挂载的抽屉当成侧栏。
+/// Enter via the workbench entry only when navigation is invisible and wait for the actual refresh button, avoiding treating an unmounted drawer as the sidebar.
 ///
 /// @author kongweiguang
 async fn ensure_host_navigation_visible(
@@ -1516,7 +1516,7 @@ async fn ensure_host_navigation_visible(
     Ok(())
 }
 
-/// 主机抽屉遮住工作区时使用其关闭按钮，并回读两个真实控件确认遮罩已卸载。
+/// When the host drawer covers the workspace use its close button, and read back both real controls to confirm the overlay unmounted.
 ///
 /// @author kongweiguang
 fn close_compact_host_drawer(
@@ -1534,7 +1534,7 @@ fn close_compact_host_drawer(
     Ok(())
 }
 
-/// 在同一帧检查详情动作是否实际挂载，证明目录单击没有暗中替换中央终端。
+/// Check in the same frame whether detail actions actually mounted, proving a catalog single-click did not secretly replace the central terminal.
 ///
 /// @author kongweiguang
 fn workbench_selector_visible(
@@ -1550,7 +1550,7 @@ fn workbench_selector_visible(
     })??)
 }
 
-/// 与前一个单击组成真实第二击；同一窗口更新内读取派发后的状态，供后续轮询对照。
+/// Form a real second click with the previous single-click; read post-dispatch state in the same window update for later polling comparison.
 ///
 /// @author kongweiguang
 fn dispatch_workbench_second_click(
@@ -1599,7 +1599,7 @@ fn dispatch_workbench_second_click(
     Ok(())
 }
 
-/// 根据设置标签的无障碍名称定位所属关闭按钮，避免把其他终端标签当作关闭目标。
+/// Locate the owning close button by the settings tab's accessibility name, avoiding treating other terminal tabs as close targets.
 ///
 /// @author kongweiguang
 async fn close_preferences_tab(
@@ -1640,7 +1640,7 @@ async fn close_preferences_tab(
     Ok(())
 }
 
-/// 按键直接进入私有窗口的生产焦点与事件树，验证真实键盘路径而不注入操作系统键鼠。
+/// Keys enter the private window's production focus and event tree directly, verifying the real keyboard path without injecting OS input.
 ///
 /// @author kongweiguang
 fn dispatch_workbench_key(
@@ -1670,7 +1670,7 @@ fn dispatch_workbench_key(
     Ok(())
 }
 
-/// 等待详情页独有的可交互控件，避免用状态镜像或非交互容器代替实际可见性验证。
+/// Wait for detail-page-unique interactive controls, avoiding state mirrors or non-interactive containers as visibility evidence.
 async fn wait_for_selector(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,

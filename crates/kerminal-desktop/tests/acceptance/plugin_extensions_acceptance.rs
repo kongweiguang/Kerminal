@@ -1,4 +1,4 @@
-//! 扩展市场通过真实服务、HTTP 目录与安装确认界面完成隔离原生验收。
+//! Isolated native acceptance for the extension marketplace via real services, an HTTP catalog, and install confirmation UI.
 //! @author kongweiguang
 
 use crate::{
@@ -33,7 +33,7 @@ const WAIT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(100);
 const ACCEPTANCE_MODE: &str = "private-desktop-composition";
 const FRAME_VALIDATION: &str = "png-structure-crc-and-dimensions";
-// 全新隔离根只会提交这两项；缺少、重复或出现额外 pending 都说明安装回执不能作为本次证据。
+// A fresh isolated root commits only these two; missing, duplicate, or extra pending entries mean install receipts cannot serve as evidence for this round.
 const EXPECTED_PENDING: [&str; 2] = ["acme.market-two", "acme.file-search"];
 
 #[derive(Clone)]
@@ -41,28 +41,28 @@ struct Options {
     output: PathBuf,
     package: PathBuf,
     theme: String,
-    /// 启动器为本轮创建的唯一私有桌面；报告与隔离快照必须与它完全一致，不能用前缀或空值猜测。
+    /// The launcher creates the sole private desktop for this round; reports and isolation snapshots must match it exactly, never guessed by prefix or empty value.
     desktop: String,
 }
 
-/// 信任覆盖只能与新隔离根一起使用，实际安装仍由组合根的 ExtensionsService 执行。
+/// Trust override may only be used with a fresh isolated root; the actual install is still executed by the composition root's ExtensionsService.
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let options = options(std::env::args_os().skip(2))?;
     fs::create_dir(&options.output)?;
     let config = options.output.join("config");
     fs::create_dir(&config)?;
-    // 验收根使用当前格式；避免空根首次迁移在隔离环境产生 journal 竞态。
+    // The acceptance root uses the current format; avoids a first-migration journal race for empty roots in an isolated environment.
     fs::write(
         config.join(".kerminal-format.toml"),
         b"data_format = 4
 migration_contract = 5
 ",
     )?;
-    // 验收只要求目录 URL：目录按 JSON 加载，不再需要公钥或签名文件。
-    // 来源保存场景结束后还要用同一地址核对隔离配置与运行源，先在这里固定下来。
+    // Acceptance requires only a directory URL: the catalog loads as JSON and no public key or signature file is needed.
+    // After the source save scenario, also verify isolated config and runtime source with the same address; pin it here first.
     let expected_source = std::env::var("KERMINAL_PLUGIN_CATALOG_URL")
         .map_err(|_| io::Error::other("缺少一次性目录配置"))?;
-    // SAFETY: 当前入口尚未创建运行时或 UI 线程，仅修改候选进程自己的数据根。
+    // SAFETY: The entry has not created a runtime or UI thread yet; only the candidate process's own data root is modified.
     unsafe {
         std::env::set_var("KERMINAL_CONFIG_ROOT", &config);
     }
@@ -97,14 +97,14 @@ migration_contract = 5
         catalogs.0,
         catalogs.1,
     ))?;
-    // 与正式入口一致，先装配真实扩展服务和工厂，再克隆窗口依赖。
+    // Match the formal entry: assemble real extension services and factories first, then clone window dependencies.
     let installation = runtime.block_on(composition.install_external_plugins(startup));
     let services = composition.app_services();
     let ui: Result<_, Box<dyn Error>> = match installation {
         Ok(()) => run_window(services.clone(), &options),
         Err(error) => Err(error.into()),
     };
-    // 权威状态必须在关闭组合根前读取；pending 集合的严格核对也在同一阶段完成。
+    // Authoritative state must be read before closing the composition root; strict pending set checks happen in the same phase.
     let pending = match &services.extensions {
         Some(service) => runtime
             .block_on(service.overview())
@@ -115,9 +115,9 @@ migration_contract = 5
             }),
         None => Err(io::Error::other("缺少正式扩展服务").into()),
     };
-    // 来源保存的最终核对必须在组合根关闭前完成：设置从隔离磁盘真实回读，
-    // 运行源从正式扩展服务读取，两者都必须等于启动器注入的夹具地址。
-    // 这里只证明落盘值与运行源一致，不把 UI 内部回读次数当成证据。
+    // Final source-save verification must complete before closing the composition root: settings are read back from isolated disk,
+    // runtime source is read from the formal extension service, and both must equal the fixture address injected by the launcher.
+    // This only proves persisted value and runtime source agree, not treating UI internal read-back counts as evidence.
     let source_check = (|| -> Result<(String, String), Box<dyn Error>> {
         let runtime_url = services
             .extensions
@@ -140,13 +140,13 @@ migration_contract = 5
         .block_on(composition.shutdown_until(deadline.into()))
         .map_err(|error| -> Box<dyn Error> { error.into() });
     drop(primary);
-    // ApplicationRuntime::shutdown 没有返回值，无法观察运行时是否在超时前排空；报告只声明组合根资源。
+    // ApplicationRuntime::shutdown returns nothing, so runtime drain before timeout cannot be observed; the report only states composition root resources.
     runtime.shutdown();
-    // ui 的成功值同时包含生产退出截止时间；截止时间已在关闭阶段使用，报告只取快照。
+    // The ui success value also includes the production exit deadline; the deadline was used during shutdown, and the report only snapshots it.
     let ((mut report, _quit_deadline), pending_ids) =
         combine_acceptance_results(ui, shutdown, pending)?;
-    // 来源场景的配置与运行源核对独立于 UI 快照；两者不一致时整轮验收失败，
-    // 不能只把页面看起来正常当成保存闭环。
+    // Config and runtime source verification for the source scenario is independent of the UI snapshot; if they disagree, the whole acceptance round fails,
+    // rather than treating a page that looks fine as a closed save loop.
     let (config_url, runtime_url) = source_check?;
     report["source"]["configUrl"] = json!(config_url);
     report["source"]["runtimeUrl"] = json!(runtime_url);
@@ -156,7 +156,7 @@ migration_contract = 5
     report["localPackageSha256"] = json!(package);
     report["pendingCountReadBack"] = json!(pending_ids.len());
     report["pendingPluginIds"] = json!(pending_ids);
-    // 只有真实收到生产退出截止时间并有界面成功回执时才可达此处。
+    // Reachable only after actually receiving the production exit deadline and a UI success receipt.
     report["quitReceipt"] = json!(true);
     report["resourcesShutdownComplete"] = json!(true);
     report["runtimeShutdownObserved"] = json!(false);
@@ -169,7 +169,7 @@ migration_contract = 5
     Ok(())
 }
 
-/// 缺失或额外的 pending 都不能通过；只返回排序后的权威身份，避免数量相等掩盖替换。
+/// Missing or extra pending entries cannot pass; return only sorted authoritative identities so equal counts cannot hide replacement.
 fn validate_pending_install(
     overview: &kerminal_application::extensions::ExtensionsOverview,
     expected: &[&str],
@@ -193,10 +193,10 @@ fn validate_pending_install(
     Ok(actual)
 }
 
-/// 来源保存的最终一致性只比较配置回读、运行源与启动器注入地址。
+/// Final source-save consistency compares only config read-back, runtime source, and launcher-injected address.
 ///
-/// 三者任一为空或不同都说明保存、回读或切换没有形成闭环；单独成函数让单元测试
-/// 覆盖缺失、错配和成功路径，而不依赖真实窗口。
+/// If any of the three is empty or different, save, read-back, or switching did not close the loop; a separate function lets unit tests
+/// cover missing, mismatched, and success paths without a real window.
 /// @author kongweiguang
 fn validate_source_urls(
     config_url: &str,
@@ -220,7 +220,7 @@ struct AcceptanceFailures {
 }
 
 impl fmt::Display for AcceptanceFailures {
-    /// 同时暴露界面、资源关闭和状态回读的失败，避免任一阶段覆盖其余真实原因。
+    /// Expose UI, resource shutdown, and state read-back failures together so no phase masks the other real causes.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let messages = self
             .failures
@@ -232,13 +232,13 @@ impl fmt::Display for AcceptanceFailures {
 }
 
 impl Error for AcceptanceFailures {
-    /// 主错误链保留首个失败，其余失败仍由显示文本完整列出。
+    /// The main error chain keeps the first failure; display text still lists all remaining failures.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.failures.first().map(|error| error.as_ref())
     }
 }
 
-/// 三个阶段全部结束后统一决议；不能因为界面失败就跳过关闭错误或权威状态错误的保留。
+/// Resolve only after all three phases finish; UI failure must not skip keeping shutdown or authoritative state errors.
 fn combine_acceptance_results<T>(
     ui: Result<T, Box<dyn Error>>,
     shutdown: Result<(), Box<dyn Error>>,
@@ -272,7 +272,7 @@ fn combine_acceptance_results<T>(
     }
 }
 
-/// 输出根不能复用，包路径必须存在；主题与选项拼写错误均直接失败。
+/// Output roots cannot be reused and the package path must exist; theme and option typos fail directly.
 fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io::Error> {
     let mut arguments = arguments.into_iter();
     let mut values = std::collections::BTreeMap::new();
@@ -326,7 +326,7 @@ fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io:
     })
 }
 
-/// 本轮桌面名由启动器注入；只接受固定前缀和 32 位小写十六进制，缺失或别名都拒绝继续。
+/// The launcher injects this round's desktop name; accept only the fixed prefix and 32 lowercase hex digits, rejecting missing names or aliases.
 #[cfg(windows)]
 fn private_desktop_name() -> Result<String, io::Error> {
     let name = std::env::var("KERMINAL_PLUGIN_EXTENSIONS_DESKTOP")
@@ -345,16 +345,16 @@ fn private_desktop_name() -> Result<String, io::Error> {
     Ok(name)
 }
 
-/// 非 Windows 不提供私有桌面启动器；保留编译路径但不虚构桌面证据。
+/// Non-Windows provides no private desktop launcher; keep the compile path without inventing desktop evidence.
 #[cfg(not(windows))]
 fn private_desktop_name() -> Result<String, io::Error> {
     Ok(String::new())
 }
 
-/// 把启动器主题字符串映射为运行时主题。
+/// Map the launcher theme string to a runtime theme.
 ///
-/// 选项解析阶段已拒绝未知值；这里集中映射，供初次打开页面和来源保存后重新应用
-/// 共用，避免两处分支漂移导致某次回执后主题悄悄退回默认值。
+/// Option parsing already rejected unknown values; map centrally here so initial page open and post-source-save reapply
+/// share it, avoiding drift between the two branches that silently reverts the theme to default after a receipt.
 /// @author kongweiguang
 fn acceptance_theme(theme: &str) -> ThemeMode {
     match theme {
@@ -364,7 +364,7 @@ fn acceptance_theme(theme: &str) -> ThemeMode {
     }
 }
 
-/// 普通 Root 窗口在私有桌面绘制；退出以生产 QuitReady 截止时间为唯一成功门禁。
+/// Ordinary Root windows draw on the private desktop; exit uses the production QuitReady deadline as the sole success gate.
 fn run_window(
     services: AppServices,
     options: &Options,
@@ -446,7 +446,7 @@ fn run_window(
     Ok((report, deadline))
 }
 
-/// 列表选择通过键盘焦点与Enter，安装通过真实预检、确认按钮和权威状态回读。
+/// List selection uses keyboard focus and Enter; install uses real precheck, confirmation buttons, and authoritative state read-back.
 async fn exercise(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -454,7 +454,7 @@ async fn exercise(
     options: &Options,
 ) -> Result<Value, Box<dyn Error>> {
     let isolation = window.update(cx, |_, window, _| checked_isolation(window))??;
-    // 候选内的 Win32 采样还必须命中启动器指定的唯一桌面，而不是仅满足通用前缀。
+    // Win32 sampling within candidates must also hit the unique desktop specified by the launcher, not merely a generic prefix.
     #[cfg(windows)]
     validate_private_desktop(&isolation, &options.desktop)?;
     window.update(cx, |_, _, app| {
@@ -482,9 +482,9 @@ async fn exercise(
     })
     .await?;
     capture_frame(cx, window, &options.output.join("catalog.png")).await?;
-    // 初始目录就绪后真实点击页头来源入口：运行态来源已被验收环境覆盖为夹具地址，
-    // 而隔离设置仍为空；保持回填地址不变点击保存，才能让设置面板真实走一次
-    // 保存→load_settings 回读→切换运行源，而不是直接调用 set_source_url。
+    // Once the initial catalog is ready, really click the header source entry: runtime source is already overridden to the fixture address by the acceptance env,
+    // while isolated settings are still empty; clicking save with the backfilled address unchanged makes the settings panel truly run
+    // save -> load_settings read-back -> switch runtime source, instead of calling set_source_url directly.
     let source_url = std::env::var("KERMINAL_PLUGIN_CATALOG_URL")
         .map_err(|_| io::Error::other("缺少一次性目录配置"))?;
     let source_before = wait(cx, root, window, "来源入口就绪", |value| {
@@ -496,9 +496,9 @@ async fn exercise(
                 .is_some_and(Value::is_null)
     })
     .await?;
-    // 页头的商店来源与文件安装统一收进更多菜单；验收仍走真实点击与键盘选择，
-    // 不再依赖已被移除的独立来源按钮。菜单打开后第一个可选项就是“商店来源…”，
-    // Down 选中第一项、Enter 确认，与应用内键盘操作路径一致。
+    // The header's marketplace source and file install are consolidated into the more menu; acceptance still uses real clicks and keyboard selection,
+    // no longer relying on the removed standalone source button. The first selectable item after opening the menu is "Marketplace source...";
+    // Down selects the first item and Enter confirms, matching the in-app keyboard path.
     wait_selector(cx, window, "extensions-more").await?;
     click_selector(cx, window, "extensions-more", false)?;
     wait_selector(cx, window, "popup-menu").await?;
@@ -516,8 +516,8 @@ async fn exercise(
                 .is_some_and(Value::is_null)
     })
     .await?;
-    // 页面在延迟打开前就置位 source_dialog_open；等真实保存按钮进入渲染树后
-    // 再截图，避免把尚未绘制的空弹层当成证据。
+    // The page sets source_dialog_open before the delayed open; wait for the real save button in the render tree
+    // before screenshotting, avoiding treating an undrawn empty popup as evidence.
     wait_selector(cx, window, "extensions-source-save").await?;
     capture_frame(cx, window, &options.output.join("source-dialog.png")).await?;
     click_selector(cx, window, "extensions-source-save", false)?;
@@ -539,16 +539,16 @@ async fn exercise(
         },
     )
     .await?;
-    // 来源保存会触发设置面板回读并应用持久化主题，覆盖本轮内存中的验收主题；
-    // 保存闭环确认后重新应用，确保后续安装、统一列表和窄窗截图仍属于所选主题，
-    // 而不是把默认深色误当成 light 主题证据。
+    // Source save triggers settings panel read-back and applies the persisted theme, overriding this round's in-memory acceptance theme;
+    // reapply after the save loop is confirmed so later install, unified list, and narrow-window screenshots still match the chosen theme,
+    // rather than mistaking default dark for light theme evidence.
     window.update(cx, |_, _, app| {
         root.update(app, |root, cx| {
             root.set_right_rail_acceptance_theme(acceptance_theme(&options.theme), cx)
         })
     })?;
     wait_selector(cx, window, "extension-row-acme.market-one").await?;
-    // 行本身不抢焦点；点击第一行把焦点留在列表，再用真实键盘序列覆盖 Home/End/方向键。
+    // Rows do not steal focus; clicking the first row leaves focus in the list, then real key sequences cover Home/End/arrows.
     click_selector(cx, window, "extension-row-acme.market-one", false)?;
     for key in ["end", "home", "down"] {
         window.update(cx, |_, window, app| {
@@ -608,15 +608,15 @@ async fn exercise(
     })
     .await?;
     capture_frame(cx, window, &options.output.join("pending-restart.png")).await?;
-    // 宽窗五个标准阶段已在 1200x800 留证；再真实缩放窗口留下单栏列表、行点击详情
-    // 和 Escape 返回列表的关键状态。返回按钮只在窄布局渲染，选择器存在才能证明
-    // 页面确实降级为单栏。200% DPI 需要切换系统缩放，当前私有桌面会话无法可靠模拟，
-    // 报告如实标为未覆盖。
-    // 隐藏窗口只调用 resize 不会更新原生绘制表面；复用设置验收的隐藏窗口门禁，
-    // 真实改变尺寸、投递 WM_PAINT 并等待 GPU 目标同步后再读取页面宽度。
+    // Five standard wide-window stages are already evidenced at 1200x800; then really resize the window to capture single-column list, row-click detail,
+    // and Escape back to list. The back button renders only in narrow layout; only its presence proves
+    // the page truly degraded to single column. 200% DPI requires switching system scaling, which the current private desktop session cannot reliably simulate,
+    // so the report truthfully marks it uncovered.
+    // Calling resize on a hidden window does not update the native draw surface; reuse the hidden-window gate from settings acceptance,
+    // truly change size, deliver WM_PAINT, and wait for GPU target sync before reading page width.
     crate::settings_acceptance::prepare_capture_surface_for_title(cx, window, 700, 800, TITLE)
         .await?;
-    // 宽窗键盘选择把 back_to_list 置为真，缩放后先看到列表；等实测宽度降下来再点击。
+    // Wide-window keyboard selection sets back_to_list true, so the list shows first after resize; wait for measured width to drop before clicking.
     let narrow_list = wait(cx, root, window, "窄窗列表", |value| {
         value["page"]["back_to_list"] == true
             && value["page"]["pending"] == 2
@@ -635,7 +635,7 @@ async fn exercise(
     .await?;
     wait_selector(cx, window, "extension-back-to-list").await?;
     capture_frame(cx, window, &options.output.join("narrow-detail.png")).await?;
-    // 焦点已由行点击交给详情；真实 Escape 必须回到列表而不是关闭设置页。
+    // Focus was handed to detail by the row click; real Escape must return to the list, not close the settings page.
     window.update(cx, |_, window, app| {
         window.dispatch_keystroke(Keystroke::parse("escape").map_err(io::Error::other)?, app);
         Ok::<_, io::Error>(())
@@ -646,7 +646,7 @@ async fn exercise(
     .await?;
     wait_selector(cx, window, "extension-row-acme.market-one").await?;
     capture_frame(cx, window, &options.output.join("narrow-list-returned.png")).await?;
-    // 恢复脚本约定的 1200x800，最终 viewport 与五个标准阶段保持同一尺寸。
+    // The recovery script's agreed 1200x800; final viewport keeps the same size as the five standard stages.
     crate::settings_acceptance::prepare_capture_surface_for_title(cx, window, 1200, 800, TITLE)
         .await?;
     wait(cx, root, window, "恢复宽窗", |value| {
@@ -655,14 +655,14 @@ async fn exercise(
             && builtin_collapsed(value) == Some(true)
             && value["page"]["content_width"]
                 .as_f64()
-                // 1200 窗口的正文宽度约 903（导航与留白占其余部分），
-                // 只要明显高于 700 的窄窗阈值即可证明已恢复双栏。
+                // The body width of a 1200 window is about 903 (navigation and padding take the rest),
+                // so being clearly above the 700 narrow-window threshold proves two columns were restored.
                 .is_some_and(|width| width > 800.0)
     })
     .await?;
-    // 统一列表没有已安装 Tab：安装提交后直接等待真实分组快照。内置组默认收起，
-    // 待重启身份只出现在 pending 组，目录组按稳定身份去重；不能用返回态或
-    // pending 数量代替分组事实。
+    // The unified list has no installed tab: after install commit wait directly for the real group snapshot. The built-in group is collapsed by default,
+    // pending-restart identities appear only in the pending group, and catalog groups deduplicate by stable identity; never substitute return state or
+    // pending counts for grouping facts.
     let unified = wait(cx, root, window, "统一扩展列表", |value| {
         value["page"]["pending"] == 2
             && value["page"]["busy"] == false
@@ -685,8 +685,8 @@ async fn exercise(
         wait_selector(cx, window, selector).await?;
     }
     capture_frame(cx, window, &options.output.join("unified-list.png")).await?;
-    // 内置组标题本身是真实展开/收起入口；快照中的 collapsed 与渲染同源，
-    // 展开后还必须出现真实内置行，避免只改标题箭头。
+    // The built-in group header itself is the real expand/collapse entry; collapsed in the snapshot comes from the same source as rendering,
+    // and expanding must also reveal real built-in rows, avoiding changing only the header arrow.
     click_selector(cx, window, "extensions-group-builtin", false)?;
     let builtin_expanded = wait(cx, root, window, "内置组展开", |value| {
         builtin_collapsed(value) == Some(false)
@@ -704,8 +704,8 @@ async fn exercise(
     capture_frame(cx, window, &options.output.join("builtin-collapsed.png")).await?;
     let (viewport, scale) =
         window.update(cx, |_, window, _| viewport_evidence(window, [1200, 800]))??;
-    // 当前夹具没有已安装外部记录，也没有可更新版本；报告只记录真实候选数，
-    // 批量确认/执行没有在本轮原生流程中出现，不能据此宣称批量更新已通过。
+    // The current fixture has no installed external records or updatable versions; the report records only the real candidate count,
+    // and batch confirm/execute did not occur in this round's native flow, so batch update cannot be claimed passed.
     let installed_group_observed = group_count(&unified, "installed").is_some();
     let update_candidates = unified["page"]["update_candidates"]
         .as_u64()
@@ -722,7 +722,7 @@ async fn exercise(
     )
 }
 
-/// 验收线程的桌面、进程和输入桌面必须同时匹配本轮身份；任一字段缺失或类型不符都不能继续。
+/// The acceptance thread's desktop, process, and input desktop must all match this round's identity; any missing or mistyped field cannot continue.
 #[cfg(windows)]
 fn validate_private_desktop(isolation: &Value, expected: &str) -> Result<(), io::Error> {
     let process_id = isolation.get("processId").and_then(Value::as_u64);
@@ -750,7 +750,7 @@ fn validate_private_desktop(isolation: &Value, expected: &str) -> Result<(), io:
     Ok(())
 }
 
-/// 统一列表的组计数直接读取页面快照；缺失或类型不符返回 None，让等待继续到超时并打印真实快照。
+/// Group counts in the unified list read directly from the page snapshot; missing or mistyped returns None so the wait runs to timeout and prints the real snapshot.
 fn group_count(snapshot: &Value, kind: &str) -> Option<u64> {
     snapshot["page"]["groups"]
         .as_array()?
@@ -760,7 +760,7 @@ fn group_count(snapshot: &Value, kind: &str) -> Option<u64> {
         .as_u64()
 }
 
-/// 内置组折叠事实来自与渲染同源的快照；不能用返回列表或待重启数量推断。
+/// Built-in group collapse facts come from the same snapshot as rendering; never infer from returned list or pending-restart counts.
 fn builtin_collapsed(snapshot: &Value) -> Option<bool> {
     snapshot["page"]["groups"]
         .as_array()?
@@ -770,7 +770,7 @@ fn builtin_collapsed(snapshot: &Value) -> Option<bool> {
         .as_bool()
 }
 
-/// 截图只证明图片结构、CRC 和尺寸；没有同帧特征像素检查时不得宣称主题或系统合成已观察。
+/// Screenshots only prove image structure, CRC, and size; without same-frame pixel checks do not claim theme or system composition was observed.
 fn frame_evidence() -> Value {
     json!({
         "source": "gpui-render-to-image",
@@ -780,7 +780,7 @@ fn frame_evidence() -> Value {
     })
 }
 
-/// 快照只读取正式页面，所有等待推进绘制并持续校验私有桌面身份。
+/// Snapshots read only the formal page; all waits advance drawing and continuously verify private desktop identity.
 async fn wait(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,

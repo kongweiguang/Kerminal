@@ -218,7 +218,7 @@ struct DenseSceneSetup {
     input_preparation: &'static str,
 }
 
-/// 在新配置根中装配生产主机面板，并替换探测和串口目录为可控 fixture。
+/// Assemble the production host panel in a fresh config root and replace probe and serial port catalogs with controllable fixtures.
 ///
 /// @author kongweiguang
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -279,7 +279,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 创建输出目录前拒绝重复、格式错误和未知参数。
+/// Reject duplicate, malformed, and unknown arguments before creating the output directory.
 /// @author kongweiguang
 fn parse_options(
     arguments: impl IntoIterator<Item = std::ffi::OsString>,
@@ -330,7 +330,7 @@ fn parse_options(
     Ok(options)
 }
 
-/// 限制逻辑窗口尺寸，使隔离截图使用可预测的表单视口。
+/// Bound logical window size so isolated screenshots use a predictable form viewport.
 /// @author kongweiguang
 fn parse_dimension(
     value: std::ffi::OsString,
@@ -356,7 +356,7 @@ fn parse_dimension(
     Ok(dimension)
 }
 
-/// 只创建新的末级输出目录，保留既有验收报告和截图。
+/// Create only a new leaf output directory, preserving existing acceptance reports and screenshots.
 /// @author kongweiguang
 fn create_requested_output_directory(path: &Path) -> Result<PathBuf, io::Error> {
     let absolute = if path.is_absolute() {
@@ -371,7 +371,7 @@ fn create_requested_output_directory(path: &Path) -> Result<PathBuf, io::Error> 
     Ok(absolute)
 }
 
-/// 分配带时间戳的唯一目录，避免覆盖先前的验收结果。
+/// Allocate a unique timestamped directory to avoid overwriting previous acceptance results.
 /// @author kongweiguang
 fn create_unique_output_directory(parent: PathBuf) -> Result<PathBuf, io::Error> {
     fs::create_dir_all(&parent)?;
@@ -393,7 +393,7 @@ fn create_unique_output_directory(parent: PathBuf) -> Result<PathBuf, io::Error>
     ))
 }
 
-/// 打开隐藏原生窗口，由生产编辑器负责主机表单与协议切换。
+/// Open the hidden native window; the production editor owns the host form and protocol switching.
 /// @author kongweiguang
 fn run_window(
     services: kerminal_ui::AppServices,
@@ -488,7 +488,7 @@ fn run_window(
     }
 }
 
-/// 将请求的逻辑视口置于隔离桌面的主显示器中心。
+/// Center the requested logical viewport on the isolated desktop's primary display.
 /// @author kongweiguang
 fn acceptance_bounds(cx: &App, width: u32, height: u32) -> Result<Bounds<gpui::Pixels>, io::Error> {
     let display = cx.primary_display().ok_or_else(|| {
@@ -500,8 +500,8 @@ fn acceptance_bounds(cx: &App, width: u32, height: u32) -> Result<Bounds<gpui::P
     ))
 }
 
-/// 先等待隐藏原生 GPU 目标就绪，再覆盖全部分类；逻辑窗口尺寸不能替代实际渲染目标。
-/// 探测门闩明确控制旧结果的释放顺序，中文场景与保存均使用本轮隔离配置。
+/// First wait for the hidden native GPU target to be ready, then cover all categories; logical window size cannot substitute for the actual render target.
+/// The probe latch explicitly controls release order of old results; Chinese scenarios and saving both use this round's isolated config.
 /// @author kongweiguang
 async fn capture_acceptance(
     cx: &mut AsyncApp,
@@ -787,7 +787,7 @@ async fn capture_acceptance(
     Ok(())
 }
 
-/// 隐藏窗口先绘制拿到真实边界，再按需滚动并重绘；只有实际可见时才记录截图。
+/// The hidden window draws first to get real bounds, then scrolls and redraws on demand; screenshots are recorded only when actually visible.
 /// @author kongweiguang
 async fn capture_private_key_sources(
     cx: &mut AsyncApp,
@@ -853,7 +853,7 @@ async fn capture_private_key_sources(
     Ok(sources)
 }
 
-/// 长中文错误经应用探测和生产回调进入底栏，再真实点击详情，避免直接注入 UI 状态造图。
+/// Long Chinese errors enter the bottom bar through application probes and production callbacks, then the details are really clicked, avoiding injecting UI state to fake screenshots.
 /// @author kongweiguang
 async fn capture_long_error(
     cx: &mut AsyncApp,
@@ -925,7 +925,7 @@ async fn capture_long_error(
     Ok(record)
 }
 
-/// 每类只保存公开合成值；真实按钮触发生产 CAS，目录读回和重开字段匹配后才形成成功证据。
+/// Save only public synthetic values per category; real buttons trigger production CAS, and success evidence forms only after directory read-back and reopened field match.
 /// @author kongweiguang
 async fn capture_persistence(
     cx: &mut AsyncApp,
@@ -956,7 +956,7 @@ async fn capture_persistence(
         };
         let renamed = format!("{name} renamed");
         let mut saved_id = None;
-        // 首次创建验证写入，第二次只改名称；两次都等待仓储刷新后重开，防止内存回执掩盖丢值。
+        // First creation verifies writes, the second only changes the name; both reopen after waiting for repository refresh so in-memory receipts cannot mask lost values.
         for (rename_only, current_name) in [(false, &name), (true, &renamed)] {
             if rename_only {
                 let renamed = window
@@ -1059,7 +1059,7 @@ async fn capture_persistence(
     Ok(records)
 }
 
-/// 展开场景排在探测和持久化之后，不调用探测或保存；真实控件负责切换，公开样本只负责填值。
+/// Expansion scenarios run after probe and persistence and do not call probe or save; real controls switch, and public samples only fill values.
 /// @author kongweiguang
 async fn capture_dense_scenes(
     cx: &mut AsyncApp,
@@ -1160,8 +1160,8 @@ async fn capture_dense_scenes(
     Ok(records)
 }
 
-/// 新草稿与已保存样本分离，基线取自展开前的实际视口和底栏，避免把窗口不变冒充表单稳定。
-/// 分类来自冻结的生产清单，保留静态身份以满足下一帧导航回调的生命周期。
+/// The new draft is separate from saved samples, and the baseline comes from the actual viewport and bottom bar before expansion, avoiding mistaking an unchanged window for a stable form.
+/// Categories come from the frozen production manifest, retaining static identity to satisfy the next-frame navigation callback lifecycle.
 /// @author kongweiguang
 async fn prepare_dense_editor(
     cx: &mut AsyncApp,
@@ -1190,7 +1190,7 @@ async fn prepare_dense_editor(
         .map_err(|error| error.to_string())
 }
 
-/// 样本准备失败即终止，不用直接改开关或补建跳板掩盖真实点击未生效。
+/// Stop immediately when sample preparation fails; do not mask an ineffective real click by toggling switches directly or adding a ladder.
 /// @author kongweiguang
 fn prepare_dense_fields(
     cx: &mut AsyncApp,
@@ -1210,7 +1210,7 @@ fn prepare_dense_fields(
         .ok_or_else(|| format!("native controls did not prepare dense scene {scene}"))
 }
 
-/// 使用已标记的生产焦点与滚动准备入口；绘制后再检查下部输入实际可见，避免仅看偏移量。
+/// Use marked production focus and scroll preparation entries; after drawing, verify lower inputs are actually visible instead of only checking offset.
 /// @author kongweiguang
 async fn position_dense_jumps(
     cx: &mut AsyncApp,
@@ -1232,7 +1232,7 @@ async fn position_dense_jumps(
     Ok(())
 }
 
-/// 记录截图对应的生产状态，并严格比较展开前后正文、状态栏与保存按钮的真实边界。
+/// Record the production state corresponding to the screenshot and strictly compare real bounds of body, status bar, and save button before and after expansion.
 /// @author kongweiguang
 fn record_dense_scene(
     cx: &mut AsyncApp,
@@ -1312,7 +1312,7 @@ fn record_dense_scene(
     Ok(record)
 }
 
-/// 宽窗口点击实际协议按钮；折叠菜单的窄窗口明确记录生产方法导航，并核对活动编辑器。
+/// In wide windows click the actual protocol buttons; in narrow windows with a collapsed menu, explicitly record production method navigation and verify the active editor.
 /// @author kongweiguang
 async fn select_protocol(
     cx: &mut AsyncApp,
@@ -1341,7 +1341,7 @@ async fn select_protocol(
     Ok(native)
 }
 
-/// 分类从生产清单取得；点击后的状态必须一致，紧凑菜单采用可审计的方法入口回退。
+/// Categories come from the production manifest; post-click state must match, and compact menus use an auditable method entry fallback.
 /// @author kongweiguang
 async fn select_section(
     cx: &mut AsyncApp,
@@ -1386,7 +1386,7 @@ async fn select_section(
     Ok(native)
 }
 
-/// 优先使用产品 selector，其他真实控件按同版本 Kit 的 ElementId 快照定位；统一派发窗口鼠标事件。
+/// Prefer product selectors; locate other real controls by same-version Kit ElementId snapshots and dispatch window mouse events uniformly.
 /// @author kongweiguang
 fn click_if_present(
     cx: &mut AsyncApp,
@@ -1411,7 +1411,7 @@ fn click_if_present(
         .map_err(|error| error.to_string())?
 }
 
-/// 锁定版本的 RadioGroup 会重写子项为整数 ID，必须在真实分组作用域内定位，不能用构造时标签猜 ID。
+/// The locked RadioGroup rewrites children to integer IDs, so locate within the real group scope and do not guess IDs from construction labels.
 /// @author kongweiguang
 fn require_radio_option(
     cx: &mut AsyncApp,
@@ -1433,7 +1433,7 @@ fn require_radio_option(
         .map_err(|error| error.to_string())?
 }
 
-/// 原生点击只接受完全位于视口内的已绘制目标，避免对屏外坐标误派发并掩盖交互遗漏。
+/// Native clicks accept only drawn targets fully inside the viewport, avoiding misdispatch to off-screen coordinates that masks missed interaction.
 /// @author kongweiguang
 fn dispatch_native_click(
     window: &mut gpui::Window,
@@ -1480,7 +1480,7 @@ fn dispatch_native_click(
     Ok(())
 }
 
-/// Probe 与 Save 不能用内部方法伪装点击成功，缺少真实按钮即终止本轮验收。
+/// Probe and Save cannot fake click success with internal methods; missing real buttons ends the round of acceptance.
 /// @author kongweiguang
 fn require_click(cx: &mut AsyncApp, window: AnyWindowHandle, selector: &str) -> Result<(), String> {
     if click_if_present(cx, window, selector)? {
@@ -1490,7 +1490,7 @@ fn require_click(cx: &mut AsyncApp, window: AnyWindowHandle, selector: &str) -> 
     }
 }
 
-/// 等待 fixture 确实收到或完成请求，避免“running”状态先于后台启动而造成迟到测试空转。
+/// Wait for the fixture to actually receive or complete the request, avoiding a late test spinning because "running" precedes background startup.
 /// @author kongweiguang
 async fn wait_for_fixture(
     cx: &mut AsyncApp,
@@ -1519,7 +1519,7 @@ async fn wait_for_fixture(
     }
 }
 
-/// 从本帧已绘制的正文与底栏控件读取几何，不能以系统窗口不变代替内容没有被挤压。
+/// Read geometry from the body and bottom bar controls drawn this frame; an unchanged system window does not mean content was not squeezed.
 /// @author kongweiguang
 fn capture_editor_geometry(
     window: &gpui::Window,
@@ -1554,7 +1554,7 @@ fn capture_editor_geometry(
     })
 }
 
-/// 通过锁定版本的 Kit 主题 API 设置生产控件使用的外观。
+/// Set the appearance of production controls via the locked Kit theme API.
 /// @author kongweiguang
 fn apply_theme(cx: &mut AsyncApp, window: AnyWindowHandle, mode: ThemeMode) -> Result<(), String> {
     window
@@ -1576,7 +1576,7 @@ fn apply_theme(cx: &mut AsyncApp, window: AnyWindowHandle, mode: ThemeMode) -> R
         .map_err(|error| error.to_string())
 }
 
-/// 等待布局与异步状态稳定后再采样画面。
+/// Wait for layout and async state to stabilize before sampling the screen.
 /// @author kongweiguang
 async fn settle_frame(cx: &mut AsyncApp) {
     cx.background_executor()
@@ -1584,7 +1584,7 @@ async fn settle_frame(cx: &mut AsyncApp) {
         .await;
 }
 
-/// 在有界期限内等待指定探测状态，避免依赖固定延时猜测结果。
+/// Wait for the specified probe state within a bounded period, avoiding guessing results with fixed delays.
 /// @author kongweiguang
 async fn wait_for_probe(
     cx: &mut AsyncApp,
@@ -1611,7 +1611,7 @@ async fn wait_for_probe(
     }
 }
 
-/// 错误场景必须等到生产回调写入错误，不能把“无结果且未运行”的初始状态误判为失败。
+/// Error scenarios must wait for the production callback to write the error; do not misjudge the initial "no result and not running" state as failure.
 /// @author kongweiguang
 async fn wait_for_probe_error(
     cx: &mut AsyncApp,
@@ -1642,7 +1642,7 @@ async fn wait_for_probe_error(
     }
 }
 
-/// 使用同一原生渲染器截取指定生命周期状态和窗口几何。
+/// Capture the specified lifecycle state and window geometry with the same native renderer.
 /// @author kongweiguang
 fn capture_probe_state(
     cx: &mut AsyncApp,
@@ -1681,7 +1681,7 @@ fn capture_probe_state(
     Ok((record, lifecycle))
 }
 
-/// 只序列化稳定的结果类别，不写入错误详情或主机输入。
+/// Serialize only stable result categories, never error details or host input.
 /// @author kongweiguang
 fn outcome_id(outcome: &ConnectionProbeOutcome) -> String {
     match outcome {
@@ -1702,7 +1702,7 @@ fn outcome_id(outcome: &ConnectionProbeOutcome) -> String {
     }
 }
 
-/// 隐藏 HWND 没有普通帧循环；显式交付下一帧回调，避免生产焦点交接滞留到后续截图。
+/// A hidden HWND has no normal frame loop; explicitly deliver the next-frame callback so production focus handoff does not stall until later screenshots.
 /// @author kongweiguang
 fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
     let frame = window.draw(app);
@@ -1713,7 +1713,7 @@ fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
     }
 }
 
-/// 先绘制隐藏窗口并交付下一帧回调再读取像素，确保截图对应当前生产实体状态。
+/// Draw the hidden window and deliver the next-frame callback before reading pixels so screenshots match the current production entity state.
 /// @author kongweiguang
 fn save_frame(
     cx: &mut AsyncApp,
@@ -1804,7 +1804,7 @@ fn save_frame(
     })
 }
 
-/// 只记录首个失败，避免后续关闭错误掩盖原始原因。
+/// Record only the first failure so later close errors do not mask the original cause.
 /// @author kongweiguang
 fn set_failure(failure: &Mutex<Option<String>>, message: String) {
     if let Ok(mut failure) = failure.lock()
@@ -1814,7 +1814,7 @@ fn set_failure(failure: &Mutex<Option<String>>, message: String) {
     }
 }
 
-/// 三个请求由独立门闩控制，旧请求刻意忽略取消，以验证生产 generation 会拒绝异类迟到结果。
+/// Three requests are controlled by independent latches; the old request deliberately ignores cancellation to verify production generation rejects heterogeneous late results.
 struct ControlledProbeFixture {
     requests: AtomicUsize,
     completed: AtomicUsize,
@@ -1823,7 +1823,7 @@ struct ControlledProbeFixture {
 }
 
 impl ControlledProbeFixture {
-    /// 每个门闩只允许放行一次；旧请求只能在新 SSH 成功后由验收编排显式释放。
+    /// Each latch releases only once; the old request can be released explicitly by the acceptance orchestrator only after the new SSH succeeds.
     /// @author kongweiguang
     fn release(&self, request: usize) -> Result<(), String> {
         let Some(gate) = self.gates.get(request) else {
@@ -1839,7 +1839,7 @@ impl ControlledProbeFixture {
         Ok(())
     }
 
-    /// 验收失败或窗口 panic 后也必须放行仍受 executor 管理的请求，避免门闩阻塞统一资源收尾。
+    /// On acceptance failure or window panic, still release requests managed by the executor so latches do not block unified resource cleanup.
     /// @author kongweiguang
     fn release_remaining(&self) {
         for (request, gate) in self.gates.iter().enumerate() {
@@ -1853,7 +1853,7 @@ impl ControlledProbeFixture {
 
 #[async_trait]
 impl ConnectionProbeBackend for ControlledProbeFixture {
-    /// 先登记真实请求，再等待专用门闩；不依赖机器负载猜测延迟，也不响应取消而绕开旧结果回调。
+    /// Register the real request first, then wait on the dedicated latch; do not guess latency from machine load, and do not bypass the old result callback on cancellation.
     /// @author kongweiguang
     async fn probe(
         &self,
@@ -1886,14 +1886,14 @@ impl ConnectionProbeBackend for ControlledProbeFixture {
     }
 }
 
-/// 独立错误场景不计入三请求生命周期，长文本不包含真实端点、凭据或系统诊断。
+/// The independent error scenario does not count toward the three-request lifecycle; long text contains no real endpoints, credentials, or system diagnostics.
 struct LongErrorProbeFixture {
     requests: AtomicUsize,
 }
 
 #[async_trait]
 impl ConnectionProbeBackend for LongErrorProbeFixture {
-    /// 通过真实错误返回值进入生产错误处理，不能直接设置面板错误或弹层状态。
+    /// Enter production error handling through real error returns; never set panel errors or popup state directly.
     /// @author kongweiguang
     async fn probe(
         &self,
@@ -1905,12 +1905,12 @@ impl ConnectionProbeBackend for LongErrorProbeFixture {
     }
 }
 
-/// 提供合成设备名称，使串口选择器无需连接硬件也可验收。
+/// Provide synthetic device names so the serial port picker can be accepted without connected hardware.
 struct FixtureSerialPorts;
 
 #[async_trait]
 impl SerialPortRepository for FixtureSerialPorts {
-    /// 返回合成设备项，不调用平台串口接口，也不打开设备路径。
+    /// Return synthetic device items without calling platform serial APIs or opening device paths.
     /// @author kongweiguang
     async fn list(&self, cancellation: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>> {
         if cancellation.is_cancelled() {

@@ -1,4 +1,4 @@
-//! 终端通知桥接与关闭回收回归测试。
+//! Terminal notification bridge and shutdown reclamation regression tests.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ struct RecordingPort(Mutex<Vec<NotificationPayload>>);
 
 #[async_trait]
 impl NotificationPort for RecordingPort {
-    /// 记录通知服务真正发送的内容，避免测试依赖操作系统通知。
+    /// Record what the notification service actually sends, avoiding tests depending on OS notifications.
     ///
     /// @author kongweiguang
     async fn send(&self, payload: NotificationPayload) -> AppResult<()> {
@@ -28,7 +28,7 @@ impl NotificationPort for RecordingPort {
     }
 }
 
-/// 桥只转发终端通知，剪贴板留给其他订阅者，并始终使用当前窗口状态。
+/// The bridge forwards only terminal notifications, leaving clipboard to other subscribers, always using the current window state.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -89,7 +89,7 @@ async fn forwards_background_terminal_events_without_writing_clipboard() {
     assert_eq!(port.0.lock().expect("port").len(), 1);
 }
 
-/// 系统通知迟迟不返回时保留 worker owner，超时后仍可用新的绝对 deadline 等待回收。
+/// When a system notification does not return promptly, keep the worker owner so timeout can still await reclaim with a new absolute deadline.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 装配失败后的清理不占用 GPUI 线程，且仍使用统一的绝对关闭预算。
+/// Post-assembly cleanup does not occupy the GPUI thread and still uses the unified absolute shutdown budget.
 ///
 /// @author kongweiguang
 pub(crate) fn spawn_composition_cleanup(
@@ -24,7 +24,7 @@ pub(crate) fn spawn_composition_cleanup(
     })
 }
 
-/// 失效代次的成功装配不能进入工作台，但在后台完整回收，避免取消/连点恢复动作泄漏服务。
+/// A successful assembly for a stale generation cannot enter the workbench but is fully reclaimed in the background, avoiding leaked services on cancel/rapid recovery clicks.
 ///
 /// @author kongweiguang
 pub(crate) fn spawn_prepared_cleanup(
@@ -66,7 +66,7 @@ pub(crate) fn spawn_prepared_cleanup(
     })
 }
 
-/// 在共享 runtime 上异步关闭监听器，GPUI 不 block_on，失败由跟踪任务向后传播。
+/// Shut down the listener asynchronously on the shared runtime; GPUI does not block_on, and failures propagate via the tracking task.
 ///
 /// @author kongweiguang
 pub(crate) fn spawn_primary_cleanup(
@@ -88,7 +88,7 @@ pub(crate) fn spawn_primary_cleanup(
     })
 }
 
-/// 登记监听器清理任务，保留错误供下一次恢复门禁或最终收尾检查。
+/// Register a listener cleanup task, retaining errors for the next recovery gate or final cleanup check.
 ///
 /// @author kongweiguang
 pub(super) fn track_primary_cleanup(
@@ -100,7 +100,7 @@ pub(super) fn track_primary_cleanup(
     shared.launch_state.borrow_mut().cleanup_tasks.push(task);
 }
 
-/// 整个启动实例只计算一次清理截止时间，失败重试与最终退出不会分别延长同一资源的等待预算。
+/// Compute the cleanup deadline once per startup instance so failure retries and final exit do not separately extend the wait budget for the same resource.
 ///
 /// @author kongweiguang
 pub(super) fn shared_cleanup_deadline(shared: &UiShared) -> TokioInstant {
@@ -110,7 +110,7 @@ pub(super) fn shared_cleanup_deadline(shared: &UiShared) -> TokioInstant {
         .get_or_insert_with(|| TokioInstant::now() + SHUTDOWN_TIMEOUT)
 }
 
-/// 清理句柄可在 GPUI 与 Tokio 之间共享；join gate 自身也留在队列中，取消回执不会丢失未完成工作。
+/// Cleanup handles are shareable between GPUI and Tokio; the join gate itself stays in the queue so cancellation receipts do not lose unfinished work.
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
@@ -120,7 +120,7 @@ pub(super) struct CleanupTaskQueue {
 }
 
 impl CleanupTaskQueue {
-    /// 登记一个清理或 join gate 句柄；锁只保护队列，绝不跨 await 持有。
+    /// Register a cleanup or join gate handle; the lock only protects the queue and is never held across await.
     ///
     /// @author kongweiguang
     pub(super) fn push(&self, task: CleanupTask) {
@@ -130,7 +130,7 @@ impl CleanupTaskQueue {
             .push(task);
     }
 
-    /// 取出待等待句柄，并可排除当前 gate，避免 gate 等待自己形成死锁。
+    /// Take handles to wait for, optionally excluding the current gate to avoid the gate waiting on itself and deadlocking.
     ///
     /// @author kongweiguang
     pub(super) fn take(&self, exclude: Option<tokio::task::Id>) -> Vec<CleanupTask> {
@@ -153,7 +153,7 @@ impl CleanupTaskQueue {
         taken
     }
 
-    /// 把超时或尚未轮询的句柄交还队列，保留后续重试和最终收尾的所有权。
+    /// Return timed-out or unpolled handles to the queue, retaining ownership for later retries and final cleanup.
     ///
     /// @author kongweiguang
     pub(super) fn requeue(&self, tasks: Vec<CleanupTask>) {
@@ -166,7 +166,7 @@ impl CleanupTaskQueue {
             .extend(tasks);
     }
 
-    /// 保留已展示的清理失败，最终收尾仍能返回，不会因 gate 句柄回收而丢失。
+    /// Keep already-reported cleanup failures so final cleanup can still return them and they are not lost when gate handles are reclaimed.
     ///
     /// @author kongweiguang
     pub(super) fn record_failure(&self, error: AppError) {
@@ -179,7 +179,7 @@ impl CleanupTaskQueue {
         }
     }
 
-    /// 取出待最终收尾传播的首个清理失败。
+    /// Take the first cleanup failure to propagate in final cleanup.
     ///
     /// @author kongweiguang
     pub(super) fn take_failures(&self) -> Vec<AppError> {
@@ -191,7 +191,7 @@ impl CleanupTaskQueue {
         )
     }
 
-    /// 正常收到 gate 回执后移除已完成 gate；取消时不执行此操作，句柄仍由队列保留。
+    /// Remove a completed gate after receiving its receipt; on cancellation this is not done and the queue keeps the handle.
     ///
     /// @author kongweiguang
     pub(super) fn reap(&self, gate_id: tokio::task::Id) {
@@ -207,7 +207,7 @@ pub(super) struct CleanupJoinOutcome {
     pub(super) failure: Option<AppError>,
 }
 
-/// 真正的等待逻辑只在 Tokio runtime 内调用；超时句柄留在 inputs 中由调用方重新入队。
+/// Actual waiting logic is only invoked inside the Tokio runtime; timed-out handles remain in inputs for the caller to re-enqueue.
 ///
 /// @author kongweiguang
 pub(super) async fn join_cleanup_tasks_inner(
@@ -247,7 +247,7 @@ pub(super) async fn join_cleanup_tasks_inner(
     failure
 }
 
-/// 在 runtime 内等待初始句柄及先前 gate 重新入队的工作；自己 gate 不会被再次取出。
+/// Wait inside the runtime for initial handles and work re-enqueued by prior gates; the gate itself is never taken again.
 ///
 /// @author kongweiguang
 pub(super) async fn join_cleanup_queue(
@@ -273,7 +273,7 @@ pub(super) async fn join_cleanup_queue(
     CleanupJoinOutcome { tasks, failure }
 }
 
-/// 从任意线程发起清理等待；timer 和 JoinHandle 轮询均发生在共享 Tokio runtime 中。
+/// Start a cleanup wait from any thread; both timer and JoinHandle polling happen on the shared Tokio runtime.
 ///
 /// @author kongweiguang
 pub(super) fn join_cleanup_tasks(
@@ -286,7 +286,7 @@ pub(super) fn join_cleanup_tasks(
     runtime.spawn(async move { join_cleanup_queue(&queue, tasks, own_gate, deadline).await })
 }
 
-/// 在共享 runtime 中运行清理 gate，GPUI 只等待 oneshot；gate 句柄仍由队列持有以抵抗取消。
+/// Run the cleanup gate on the shared runtime; GPUI only awaits a oneshot, while the queue keeps the gate handle to resist cancellation.
 ///
 /// @author kongweiguang
 pub(super) fn spawn_cleanup_gate(
@@ -314,7 +314,7 @@ pub(super) fn spawn_cleanup_gate(
     (receiver, gate_id)
 }
 
-/// 统一回收工作台宿主、恢复态主实例和后台清理任务，全部使用同一个绝对截止时间。
+/// Uniformly reclaim the workbench host, recovery-state main instance, and background cleanup tasks against the same absolute deadline.
 ///
 /// @author kongweiguang
 pub(super) fn finalize_desktop_launch(
@@ -373,7 +373,7 @@ pub(super) fn finalize_desktop_launch(
     }
 }
 
-/// 工作台打开失败后异步回收宿主；恢复窗口仍可显示错误，后续重试会重新取得单实例。
+/// Reclaim the host asynchronously after the workbench fails to open; the recovery window can still show the error, and later retries reacquire the single instance.
 ///
 /// @author kongweiguang
 pub(crate) fn spawn_host_cleanup(shared: &UiShared) -> tokio::task::JoinHandle<AppResult<()>> {
@@ -383,7 +383,7 @@ pub(crate) fn spawn_host_cleanup(shared: &UiShared) -> tokio::task::JoinHandle<A
     let Some(mut host) = host else {
         return runtime.spawn(async { Ok(()) });
     };
-    // 只有真实工作台宿主开始关闭时才分配共享截止时间。
+    // Allocate the shared deadline only when the real workbench host begins closing.
     let deadline = shared_cleanup_deadline(shared);
     runtime.spawn(async move {
         let result = host.finalize(deadline).await;
@@ -397,7 +397,7 @@ pub(crate) fn spawn_host_cleanup(shared: &UiShared) -> tokio::task::JoinHandle<A
     })
 }
 
-/// 登记宿主清理任务，保留内部 AppError 供最终收尾和下一次恢复动作检查。
+/// Register the host cleanup task, retaining the inner AppError for final cleanup and the next recovery action check.
 ///
 /// @author kongweiguang
 pub(super) fn track_host_cleanup(shared: &UiShared) {

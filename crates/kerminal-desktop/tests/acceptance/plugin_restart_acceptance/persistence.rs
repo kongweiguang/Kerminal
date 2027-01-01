@@ -1,7 +1,7 @@
-//! 三代重启验收的真实标签草稿、跨代恢复和本地保存证据。
+//! Real tab drafts, cross-generation recovery, and local save evidence for three-generation restart acceptance.
 //!
-//! 这里只通过正式工作区、NativeRenderer、GPUI 指针事件和插件设置端口观察结果；
-//! 新进程是否恢复由上一代收据与下一代 Tab ID/草稿的精确衔接证明。
+//! Observe only through formal workspace, NativeRenderer, GPUI pointer events, and plugin settings ports;
+//! whether a new process recovered is proven by exact linkage between the previous generation's receipt and the next generation's Tab ID/draft.
 //!
 //! @author kongweiguang
 
@@ -26,17 +26,17 @@ const NOTES_PLUGIN: &str = "acme.notes";
 const NOTES_VIEW: &str = "notes.editor";
 const SEED_ALPHA: &str = "P7 恢复草稿 A 猫";
 const SEED_BETA: &str = "P7 恢复草稿 B 🙂";
-// 第二个标签保存后再留下未保存草稿，使两个恢复草稿都不同于插件全局状态，排除跨 Tab 回退到全局值。
+// Save the second tab then leave an unsaved draft, so both recovered drafts differ from the plugin global state, ruling out cross-tab fallback to the global value.
 const SEED_GAMMA: &str = "P7 恢复草稿 C 猫🙂";
 const SAVE_READBACK: &str = "plugin-settings-service.state_get";
 
-/// 验收失败详情只写隔离目录；给每步附加稳定阶段名，避免公开文案掩盖真实等待点。
+/// Acceptance failure details write only to the isolated directory; attach a stable phase name to each step so public copy does not hide the real wait point.
 fn stage(error: AppError, name: &'static str) -> AppError {
     let detail = super::error_chain(&error);
     error.with_source(std::io::Error::other(format!("{name}: {detail}")))
 }
 
-/// 已创建的标签以 Tab ID 为跨进程身份；viewId 和实例代次只用于本进程内串线检查。
+/// Created tabs use Tab ID as cross-process identity; viewId and instance generation are only for in-process wiring checks.
 #[derive(Clone, Debug)]
 struct CapturedTab {
     tab_id: String,
@@ -48,7 +48,7 @@ struct CapturedTab {
 }
 
 impl CapturedTab {
-    /// 收据字段保持原始值，脚本再独立与上一代哈希外的 Tab ID/草稿比对。
+    /// Receipt fields keep raw values; the script independently compares Tab ID/draft against the previous generation outside the hash.
     fn to_value(&self) -> Value {
         json!({
             "tabId": self.tab_id,
@@ -68,7 +68,7 @@ impl CapturedTab {
     }
 }
 
-/// bootstrap 代没有插件标签；保留同一结构让脚本必须看到明确的空集合。
+/// The bootstrap generation has no plugin tabs; keep the same structure so the script must see an explicit empty collection.
 pub(super) fn bootstrap_evidence() -> Value {
     json!({
         "schemaVersion": 1,
@@ -85,8 +85,8 @@ pub(super) fn bootstrap_evidence() -> Value {
     })
 }
 
-/// 每代都在正式视图上完成创建、恢复、激活和版本动作，最后返回活动快照与能力证据。
-/// 主线已移除人工回退，第三代只验证升级后的新能力与数据恢复，不再构造回退代。
+/// Each generation completes create, recover, activate, and version actions on the formal view, returning the active snapshot and capability evidence at the end.
+/// The mainline removed manual rollback; the third generation only verifies new capabilities and data recovery after upgrade, never constructing a rollback generation.
 pub(super) async fn exercise_generation(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -103,7 +103,7 @@ pub(super) async fn exercise_generation(
     }
 }
 
-/// 1.0 代实际创建两个标签、分别输入并点击 Save；回执中的标签身份供后续进程比对。
+/// Generation 1.0 really creates two tabs, types into each, and clicks Save; tab identities in receipts let later processes compare.
 async fn seed_two_tabs(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -142,7 +142,7 @@ async fn seed_two_tabs(
     )
     .await
     .map_err(|error| stage(error, "seed:second-save"))?;
-    // 保留一个未保存草稿，使次要标签的恢复值也不同于最后保存的全局插件状态。
+    // Keep one unsaved draft so the secondary tab's recovered value also differs from the last saved global plugin state.
     edit_and_wait(cx, root, window, &second_id, SEED_GAMMA)
         .await
         .map_err(|error| stage(error, "seed:gamma-edit"))?;
@@ -183,7 +183,7 @@ async fn seed_two_tabs(
     Ok((final_snapshot, receipt, capability))
 }
 
-/// 1.1 代禁止新建标签；先按工作区恢复两个标签，再只对其中一个执行真实 Count。
+/// Generation 1.1 forbids creating new tabs; first recover two tabs per workspace, then run a real Count on only one of them.
 async fn restore_and_count(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -221,7 +221,7 @@ async fn restore_and_count(
     if counted_draft == first_draft {
         return Err(AppError::conflict("Count 动作未形成可区分的新草稿"));
     }
-    // Count 的每次输入都记录在能力收据中；最终草稿必须等于最后一次真实输入，才能把点击结果与跨代恢复值绑定。
+    // Each Count input is recorded in capability receipts; the final draft must equal the last real input to bind the click result to the cross-generation recovered value.
     let last_count_input = capability["behavior"]["cases"]
         .as_array()
         .and_then(|cases| cases.last())
@@ -251,7 +251,7 @@ async fn restore_and_count(
     Ok((final_snapshot, receipt, capability))
 }
 
-/// 打开入口仍是正式工作区事务；调用方只接受返回的稳定 Tab ID。
+/// The open entry is still the formal workspace transaction; the caller accepts only the returned stable Tab ID.
 fn open_notes(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
@@ -266,7 +266,7 @@ fn open_notes(
         .map_err(io_error)?
 }
 
-/// 已存在标签只通过真实标签控件点击激活，隐藏实例由正式恢复路径按需创建。
+/// Existing tabs are activated only by clicking real tab controls; hidden instances are created on demand by the formal recovery path.
 async fn activate_tab(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -299,7 +299,7 @@ async fn activate_tab(
     ))
 }
 
-/// 输入后必须等 renderer 数据与真实 textarea 同时更新，避免只改投影就进入保存。
+/// After typing, wait for renderer data and the real textarea to update together, avoiding entering save with only the projection changed.
 async fn edit_and_wait(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -312,7 +312,7 @@ async fn edit_and_wait(
     wait_active_note(cx, root, window, Some(tab_id), Some(draft)).await
 }
 
-/// Save 成功以插件设置服务独立回读为准，并记录动作前后控件与旧状态以拒绝未触发。
+/// Save success is judged by independent read-back from the plugin settings service, recording controls and old state before/after the action to reject untriggered clicks.
 async fn save_active(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -340,7 +340,7 @@ async fn save_active(
     crate::plugin_acceptance::click_selector(cx, window, SAVE_BUTTON, false)
         .map_err(|error| io_error(std::io::Error::other(error.to_string())))?;
     let observed = wait_plugin_state(cx, window, executor, settings, input).await?;
-    // 插件状态回读可能早于宿主下一帧；显式推进绘制后再记录控件，避免把点击前快照标成动作后事实。
+    // Plugin state read-back may precede the host's next frame; explicitly advance drawing before recording controls so pre-click snapshots are not labeled post-action facts.
     window
         .update(cx, |_, window, app| {
             crate::plugin_acceptance::draw(window, app)
@@ -371,12 +371,12 @@ async fn save_active(
     }))
 }
 
-/// Save 按钮是普通控件，仍要求当前绘制中的角色、名称、可点击与正布局。
+/// The Save button is an ordinary control and still requires role, name, clickability, and positive layout in the current drawing.
 fn save_control(window: &Window) -> AppResult<Value> {
     control_evidence(window, SAVE_BUTTON)
 }
 
-/// 状态读取走共享应用执行器；收据记录实际返回对象，不用 toast 或忙碌图标代偿。
+/// State reads go through the shared application executor; receipts record the actually returned object, with no toast or busy-icon compensation.
 async fn read_plugin_state(
     executor: &ApplicationTaskExecutor,
     settings: &PluginSettingsService,
@@ -388,7 +388,7 @@ async fn read_plugin_state(
         .await
 }
 
-/// 回读必须出现精确文本；超时保留最后状态并阻止后续退出证据被误算成功。
+/// Read-back must show the exact text; on timeout keep the last state and prevent later exit evidence from being counted as success.
 async fn wait_plugin_state(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -419,7 +419,7 @@ async fn wait_plugin_state(
     }
 }
 
-/// 恢复等待只检查工作区身份和两个笔记标签，renderer 由随后真实点击按需创建。
+/// Recovery wait checks only workspace identity and the two note tabs; the renderer is created on demand by the subsequent real click.
 async fn wait_restored_tabs(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -450,7 +450,7 @@ async fn wait_restored_tabs(
     }
 }
 
-/// 新建标签允许空草稿，但仍要求活动 renderer、具体 Tab 和 textarea 投影一致。
+/// New tabs may have an empty draft but still require active renderer, specific Tab, and textarea projections to agree.
 async fn wait_active_note_ready(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -484,7 +484,7 @@ async fn wait_active_note_ready(
     }
 }
 
-/// 等待活动笔记 renderer 的文本、textarea 和版本身份同时稳定，防止旧绘制满足新动作。
+/// Wait for the active note renderer's text, textarea, and version identity to stabilize together, preventing old drawings from satisfying new actions.
 async fn wait_active_note(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -524,7 +524,7 @@ async fn wait_active_note(
     }
 }
 
-/// 标签控件是真实 Role::Tab 节点；标签名称可重复，因此身份仍以路径里的稳定 ID 为准。
+/// Tab controls are real Role::Tab nodes; tab names may repeat, so identity still follows the stable ID in the path.
 fn tab_control_evidence(window: &Window, selector: &str) -> AppResult<Value> {
     let id: ElementId = selector.to_owned().into();
     let matches = gpui_kit::base::test_support::snapshots(window)
@@ -553,7 +553,7 @@ fn tab_control_evidence(window: &Window, selector: &str) -> AppResult<Value> {
     }))
 }
 
-/// 标签必须在当前绘制中可见且可点击；缺失或重复都拒绝，不能以快照里的 Tab ID 代替控件。
+/// Tabs must be visible and clickable in the current drawing; missing or duplicate matches are rejected, and snapshot Tab IDs cannot replace controls.
 async fn wait_tab_control(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -572,7 +572,7 @@ async fn wait_tab_control(
             return Ok(control);
         }
         if Instant::now() >= deadline {
-            // 失败回执沿 source 链保留控件证据，用于区分未挂载与屏外裁切。
+            // Failure receipts keep control evidence along the source chain to distinguish unmounted from off-screen clipping.
             return Err(AppError::timeout("等待可点击的工作区标签控件")
                 .with_source(std::io::Error::other(control.to_string())));
         }
@@ -580,7 +580,7 @@ async fn wait_tab_control(
     }
 }
 
-/// Role::Tab 与 Click 能力、禁用状态和有限正布局同时成立才算当前标签可操作。
+/// A tab is operable only when Role::Tab, Click capability, non-disabled state, and finite positive layout all hold.
 pub(super) fn valid_tab_control(value: &Value, selector: &str) -> bool {
     value["selector"] == selector
         && value["isTab"] == true
@@ -600,7 +600,7 @@ pub(super) fn valid_tab_control(value: &Value, selector: &str) -> bool {
         })
 }
 
-/// 只返回工作区中两个笔记内容标签；重复或数量不符直接失败，避免以空白新标签补位。
+/// Return only the two note content tabs in the workspace; duplicates or wrong counts fail directly, avoiding blank new tabs as substitutes.
 fn note_tabs(snapshot: &Value) -> AppResult<Vec<&Value>> {
     let tabs = snapshot["tabs"]
         .as_array()
@@ -625,7 +625,7 @@ fn note_tabs(snapshot: &Value) -> AppResult<Vec<&Value>> {
     Ok(notes)
 }
 
-/// 标签 ID 顺序来自工作区快照；脚本随后用上一代集合验证没有新开标签。
+/// Tab ID order comes from the workspace snapshot; the script then verifies with the previous generation's set that no new tabs opened.
 fn note_tab_ids(snapshot: &Value) -> AppResult<Vec<String>> {
     note_tabs(snapshot)?
         .into_iter()
@@ -638,7 +638,7 @@ fn note_tab_ids(snapshot: &Value) -> AppResult<Vec<String>> {
         .collect()
 }
 
-/// 活动标签必须属于两份笔记，不能由其他内容类型满足 renderer 等待。
+/// The active tab must belong to the two notes; other content types cannot satisfy the renderer wait.
 fn active_tab(snapshot: &Value) -> Option<&Value> {
     let active = snapshot["activeTabId"].as_str()?;
     snapshot["tabs"]
@@ -647,7 +647,7 @@ fn active_tab(snapshot: &Value) -> Option<&Value> {
         .find(|tab| tab["tabId"] == active && tab["contentId"] == NOTES_CONTENT)
 }
 
-/// 数据与真实 textarea 一致才构成可见草稿；隐藏标签也使用同一判据。
+/// Visible draft requires data and the real textarea to agree; hidden tabs use the same criterion.
 fn active_note_draft(snapshot: &Value) -> AppResult<&str> {
     let (_, renderer) = active_renderer(snapshot)?;
     let text = renderer["data"]["text"]
@@ -664,7 +664,7 @@ fn active_note_draft(snapshot: &Value) -> AppResult<&str> {
     Ok(text)
 }
 
-/// 每个标签的状态都从自己的 renderer 读取；不能复用活动标签数据制造隔离假象。
+/// Each tab's state is read from its own renderer; never reuse active tab data to fake isolation.
 fn capture_tabs(snapshot: &Value) -> AppResult<Vec<CapturedTab>> {
     note_tabs(snapshot)?
         .into_iter()
@@ -725,7 +725,7 @@ fn capture_tabs(snapshot: &Value) -> AppResult<Vec<CapturedTab>> {
         .collect()
 }
 
-/// 隔离检查同时覆盖 Tab/实例/viewId 和草稿，Count 变化只能落在指定标签。
+/// Isolation checks cover Tab/instance/viewId and draft; Count changes may land only on the specified tab.
 fn checks(before: &[CapturedTab], after: &[CapturedTab], target: Option<&str>) -> Value {
     let unique = |values: Vec<&str>| values.into_iter().collect::<BTreeSet<_>>().len() == 2;
     let stable_views = before
@@ -752,7 +752,7 @@ fn checks(before: &[CapturedTab], after: &[CapturedTab], target: Option<&str>) -
     })
 }
 
-/// 构造后立即用同一严格判据自检；测试和脚本再分别覆盖收据篡改与跨代衔接。
+/// Self-check immediately after construction with the same strict criteria; tests and scripts separately cover receipt tampering and cross-generation linkage.
 fn persistence_receipt(
     phase: u8,
     mode: &str,
@@ -781,7 +781,7 @@ fn persistence_receipt(
     Ok(receipt)
 }
 
-/// 收据必须能用具体 Tab ID、草稿、控件和回读自洽解释，布尔汇总不能掩盖数组矛盾。
+/// Receipts must be self-consistently explained by concrete Tab ID, draft, controls, and read-back; boolean summaries cannot mask array contradictions.
 pub(super) fn validate_persistence_receipt(receipt: &Value, phase: u8) -> AppResult<()> {
     if receipt["schemaVersion"] != 1 || receipt["phase"] != phase {
         return Err(AppError::conflict("标签恢复收据身份不符"));
@@ -992,7 +992,7 @@ pub(super) fn validate_persistence_receipt(receipt: &Value, phase: u8) -> AppRes
     Ok(())
 }
 
-/// 数组项先验证实际身份字段，再用于集合比较，避免空对象通过数量检查。
+/// Validate actual identity fields of array items before set comparison, avoiding empty objects passing count checks.
 fn validated_tabs(value: &Value) -> AppResult<Vec<CapturedTab>> {
     let tabs = value
         .as_array()
@@ -1028,7 +1028,7 @@ fn validated_tabs(value: &Value) -> AppResult<Vec<CapturedTab>> {
         .collect()
 }
 
-/// 非空字符串是标签和实例身份的最低要求，空值不能靠数组计数补足。
+/// Non-empty strings are the minimum for tab and instance identity; empty values cannot be made up by array counts.
 fn nonempty(value: &Value, key: &str) -> AppResult<String> {
     value[key]
         .as_str()
@@ -1037,7 +1037,7 @@ fn nonempty(value: &Value, key: &str) -> AppResult<String> {
         .ok_or_else(|| AppError::conflict("标签恢复字段为空"))
 }
 
-/// 身份、实例、viewId 和草稿分别唯一；进程代次只在存在性上校验，不假设跨进程递增。
+/// Identity, instance, viewId, and draft are each unique; process generation is checked only for existence, without assuming cross-process monotonic increase.
 fn unique_tabs(tabs: &[CapturedTab]) -> bool {
     let unique =
         |values: Vec<&str>| values.into_iter().collect::<BTreeSet<_>>().len() == tabs.len();

@@ -1,4 +1,4 @@
-//! 隔离 fixture 的真实右栏操作回读；不向操作系统发送鼠标或键盘事件。
+//! Real right-rail operation read-back on isolated fixtures; sends no mouse or keyboard events to the OS.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ pub(super) struct FunctionalRecord {
     evidence: CaptureRecord,
 }
 
-/// 每个动作只在生产视图接受后推进，读取等待仍驱动真实绘制与异步回执，不直接改业务快照。
+/// Each action advances only after the production view accepts it; wait reads still drive real drawing and async receipts without editing business snapshots directly.
 ///
 /// @author kongweiguang
 pub(super) async fn poll_root<T>(
@@ -47,7 +47,7 @@ pub(super) async fn poll_root<T>(
     }
 }
 
-/// 只把 readback 条件已满足的状态存为证据；接口受理和弹框打开不冒充业务完成。
+/// Store only states whose readback condition is satisfied as evidence; interface acceptance and popup opening do not count as business completion.
 ///
 /// @author kongweiguang
 pub(super) async fn checkpoint(
@@ -76,7 +76,7 @@ pub(super) async fn checkpoint(
     Ok(())
 }
 
-/// activity 首帧截图允许主窗口在已证明的私有桌面上可见/活动，仍使用同一稳定帧与像素摘要。
+/// The activity first-frame screenshot allows the main window to be visible/active on a proven private desktop, still using the same stable frame and pixel digest.
 ///
 /// @author kongweiguang
 pub(super) async fn checkpoint_visible(
@@ -105,7 +105,7 @@ pub(super) async fn checkpoint_visible(
     Ok(())
 }
 
-/// 同一窗口事件循环内绘制刷新中状态，避免快速 SFTP 回执掩盖列表闪烁。
+/// Draw refreshing state within the same window event loop so fast SFTP receipts do not mask list flicker.
 ///
 /// @author kongweiguang
 fn capture_refresh_in_flight(
@@ -283,7 +283,7 @@ fn capture_refresh_in_flight(
     Ok(result)
 }
 
-/// 专项先检查左栏折叠不触发 SFTP 读取，再在三种主题下验证主动刷新的真实回执。
+/// Specialty first checks that collapsing the left sidebar triggers no SFTP read, then verifies active refresh receipts under all three themes.
 ///
 /// @author kongweiguang
 async fn run_refresh_only(
@@ -362,10 +362,10 @@ async fn run_refresh_only(
     Ok(records)
 }
 
-/// 名称绑定本轮精确 SFTP fixture，目录创建后实测右键菜单，失败后由归属 fixture 清理兜底。
+/// Names bind this round's exact SFTP fixture; measure the context menu after directory creation, with owning fixture cleanup as fallback on failure.
 ///
 /// @author kongweiguang
-/// 确认和取消点击生产按钮，再用精确 fixture listing 回读，避免直接调用 owner 掩盖事件重入。
+/// Confirm and cancel click production buttons, then read back with the exact fixture listing, avoiding direct owner calls that mask event reentry.
 async fn run_files(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -524,7 +524,7 @@ async fn run_files(
     Ok(())
 }
 
-/// 创建、改名和结束都使用相同 session ID 回读；唯一名称从输出目录派生，拒绝复用种子会话。
+/// Create, rename, and finish all read back using the same session ID; unique names derive from the output directory, rejecting seed session reuse.
 ///
 /// @author kongweiguang
 async fn run_tmux(
@@ -617,8 +617,8 @@ async fn run_tmux(
     Ok(())
 }
 
-/// 原生截图之后串行操作同一 fixture；每一阶段都复核当前工具、主机和冻结目标。
-/// 会切换 Tab 的流程必须恢复原终端；最后才测试保留未提交文本的 Fill，避免污染其它动作。
+/// Operate the same fixture serially after native screenshots; each phase rechecks the current tool, host, and frozen target.
+/// Flows that switch tabs must restore the original terminal; test Fill preserving uncommitted text last to avoid polluting other actions.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -663,7 +663,7 @@ pub(super) async fn run(
     Ok(records)
 }
 
-/// 跟随或刷新专项显式收窄执行范围；完整模式保留目录操作和传输、编辑器闭环。
+/// Follow or refresh specialty explicitly narrows execution scope; full mode keeps directory operations, transfers, and the editor loop.
 ///
 /// @author kongweiguang
 pub(super) async fn run_sftp_only(

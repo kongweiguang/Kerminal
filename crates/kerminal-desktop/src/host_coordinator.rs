@@ -1,4 +1,4 @@
-//! 有界串行宿主协调器，统一退出、更新安装和单实例资源收尾。
+//! Bounded serial host coordinator for unified exit, update installation, and single-instance resource cleanup.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ const UPDATE_RESTART_BUDGET: std::time::Duration = std::time::Duration::from_sec
 #[cfg(feature = "acceptance-metrics")]
 pub(crate) mod quit_diagnostics;
 
-/// 宿主边界收到的状态转换；安装重试显式绕过已完成的 composition shutdown。
+/// State transitions received at the host boundary; install retries explicitly bypass a completed composition shutdown.
 #[derive(Clone, Debug)]
 pub(crate) enum HostCommand {
     Quit {
@@ -59,7 +59,7 @@ pub(crate) enum HostCommand {
     },
 }
 
-/// 命令执行后回给 GPUI 的最小结果；界面只负责状态展示和退出，不接触宿主资源。
+/// Minimal result returned to GPUI after command execution; the UI only shows state and exits, never touching host resources.
 pub(crate) enum HostResponse {
     Quit {
         intent: QuitIntent,
@@ -79,7 +79,7 @@ pub(crate) enum HostResponse {
     Finalized(Result<(), String>),
 }
 
-/// 更新结果决定 UI 保持可重试、退出或显示已安装但无法自动重启的确定状态。
+/// Update results decide whether the UI stays retryable, exits, or shows the definite installed-but-cannot-auto-restart state.
 pub(crate) enum UpdateHostAction {
     KeepOpen,
     Quit,
@@ -89,7 +89,7 @@ pub(crate) enum UpdateHostAction {
     ListenerRecovery(PrimaryListenerRecovery),
 }
 
-/// Windows 更新无副作用失败后，单实例入口必须恢复或明确报告已被其他主实例占用。
+/// After a side-effect-free Windows update failure, the single-instance entry must recover or explicitly report that another primary instance holds it.
 #[cfg(any(windows, test))]
 pub(crate) enum PrimaryListenerRecovery {
     Restored,
@@ -108,13 +108,13 @@ struct HostRequest {
     completion: oneshot::Sender<HostResponse>,
 }
 
-/// Root 持有的有界命令发送端；容量耗尽时等待队列消费，绝不静默丢退出意图。
+/// Bounded command sender held by Root; when capacity is exhausted it waits for queue consumption and never silently drops exit intents.
 #[derive(Clone)]
 pub(crate) struct HostCoordinatorSender {
     sender: mpsc::Sender<HostRequest>,
 }
 
-/// 仍由 desktop 持有实际 composition 和 coordinator JoinHandle，失败后可以继续收尾。
+/// Desktop still holds the actual composition and coordinator JoinHandle so cleanup can continue after failure.
 pub(crate) struct HostCoordinator {
     sender: HostCoordinatorSender,
     task: JoinHandle<()>,
@@ -124,8 +124,8 @@ pub(crate) struct HostCoordinator {
     task_done: bool,
 }
 
-/// 主实例监听 task 与取消令牌保持同一 owner，截止时间耗尽时不丢弃 JoinHandle。
-/// Windows 更新恢复元数据仅在 Windows 产品构建保留，跨平台单测仍覆盖恢复状态路径。
+/// Primary instance listener task and cancellation token keep the same owner; JoinHandle is not dropped when the deadline expires.
+/// Windows update recovery metadata is kept only in Windows product builds; cross-platform unit tests still cover the recovery state path.
 pub(crate) struct PrimaryListener {
     #[cfg(any(windows, test))]
     instance_id: String,
@@ -139,7 +139,7 @@ pub(crate) struct PrimaryListener {
 }
 
 impl HostCoordinator {
-    /// 串行 worker 持有同一收尾 owner 与有效启动选项，重启不能从原始参数恢复已被安全模式禁用的开发包。
+    /// The serial worker holds the same cleanup owner and effective launch options; restart cannot restore from original args a dev package disabled by safe mode.
     pub(crate) fn start(
         handle: tokio::runtime::Handle,
         composition: std::sync::Arc<AsyncMutex<DesktopComposition>>,
@@ -151,7 +151,7 @@ impl HostCoordinator {
         let (sender, receiver) = mpsc::channel(HOST_QUEUE_CAPACITY);
         let sender = HostCoordinatorSender { sender };
         let listener = std::sync::Arc::new(AsyncMutex::new(listener));
-        // 在任何原地更新移动旧包前冻结当前进程入口路径，供 macOS `.app` 原地替换后安全重启。
+        // Freeze the current process entry path before any in-place update moves the old package, for safe restart after macOS `.app` in-place replacement.
         let startup_executable = std::env::current_exe().ok();
         let task = handle.spawn(run_host_coordinator(
             receiver,
@@ -172,12 +172,12 @@ impl HostCoordinator {
         }
     }
 
-    /// 克隆轻量发送端给 Root 订阅；队列所有权仍由宿主 wrapper 持有。
+    /// Clone a lightweight sender for Root subscription; queue ownership stays with the host wrapper.
     pub(crate) fn sender(&self) -> HostCoordinatorSender {
         self.sender.clone()
     }
 
-    /// GPUI loop 结束后复用同一 owner 完成关闭；固定提交事件可区分最终补偿与窗口内主动退出。
+    /// After the GPUI loop ends, reuse the same owner to finish shutdown; fixed commit events distinguish final compensation from in-window active exit.
     ///
     /// @author kongweiguang
     pub(crate) async fn finalize(&mut self, deadline: Instant) -> AppResult<()> {
@@ -257,7 +257,7 @@ impl HostCoordinator {
 }
 
 impl HostCoordinatorSender {
-    /// 排队与回执仅记录固定事件，保留原错误语义并区分请求未入队和入队后丢失回执。
+    /// Queueing and receipts record only fixed events, preserving original error semantics and distinguishing not-queued from receipt lost after queueing.
     ///
     /// @author kongweiguang
     pub(crate) async fn submit(&self, command: HostCommand) -> AppResult<HostResponse> {
@@ -286,7 +286,7 @@ impl HostCoordinatorSender {
 }
 
 impl PrimaryListener {
-    /// 使用同一 instance ID 与激活队列；仅 Windows 更新失败恢复需要在关闭后保留这些状态。
+    /// Use the same instance ID and activation queue; only Windows update failure recovery needs to keep these states after shutdown.
     pub(crate) fn new(
         _instance_id: String,
         activation_sender: ActivationQueueSender,
@@ -314,7 +314,7 @@ impl PrimaryListener {
         }
     }
 
-    /// 同一绝对 deadline 内停止 consumer 与 package accept loop；任一超时都保留原 owner 供重试。
+    /// Stop the consumer and package accept loop within the same absolute deadline; any timeout keeps the original owner for retry.
     async fn stop_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.cancellation.cancel();
         let consumer_result = if let Some(task) = self.task.as_mut() {
@@ -357,8 +357,8 @@ impl PrimaryListener {
         }
     }
 
-    /// 旧 listener 完整 join 后才重新争用原身份，并把新消息转发到原 activation queue。
-    /// Windows 产品路径需要它；Linux/macOS 单测保留相同状态机覆盖，产品构建不带此方法。
+    /// Re-contend for the original identity only after the old listener fully joins, and forward new messages to the original activation queue.
+    /// Needed by the Windows product path; Linux/macOS unit tests keep the same state machine coverage, and product builds omit this method.
     #[cfg(any(windows, test))]
     async fn restore_until(&mut self, deadline: Instant) -> PrimaryListenerRecovery {
         if Instant::now() >= deadline {
@@ -396,12 +396,12 @@ impl PrimaryListener {
             self.activation_sender.clone(),
         ));
 
-        // Listener 已成功重建并由同一 owner 接管，回执必须反映实际状态；超时检查只在获取前执行。
+        // The listener was successfully rebuilt and taken over by the same owner; receipts must reflect actual state, and the timeout check runs only before acquisition.
         PrimaryListenerRecovery::Restored
     }
 }
 
-/// 每次恢复都在唯一 runtime 上创建一条转发任务，停止时可由 PrimaryListener join。
+/// Each recovery creates one forwarding task on the sole runtime, joinable by PrimaryListener on stop.
 fn spawn_message_forwarder(
     runtime: &tokio::runtime::Handle,
     cancellation: CancellationToken,
@@ -417,7 +417,7 @@ fn spawn_message_forwarder(
     })
 }
 
-/// 接收本进程的单实例消息并转入有界 Root 队列，错误日志不包含 wire 内容。
+/// Receive single-instance messages for this process and forward them to the bounded Root queue; error logs contain no wire content.
 async fn forward_primary_messages(
     mut primary: PrimaryInstance<String>,
     queue: ActivationQueueSender,
@@ -437,9 +437,9 @@ async fn forward_primary_messages(
     }
 }
 
-/// 串行处理同一 owner 的关闭与扩展重启；只有资源及监听器均回收才启动下一进程。
-/// Quit 完成与回执 send 返回分开记录，后者仅确认交付及同步唤醒已返回，不代表 GPUI 已消费。
-/// 验收构建在成功回执后后台采样两次，不等待诊断，也不把诊断加入业务关闭 owner。
+/// Serially handle shutdown and extension restart for the same owner; start the next process only after resources and listener are reclaimed.
+/// Record Quit completion and receipt send return separately; the latter only confirms delivery and sync wakeup returned, not that GPUI consumed it.
+/// Acceptance builds sample twice in the background after a successful receipt without waiting for diagnostics or adding them to the business shutdown owner.
 /// @author kongweiguang
 async fn run_host_coordinator(
     mut receiver: mpsc::Receiver<HostRequest>,
@@ -578,7 +578,7 @@ async fn run_host_coordinator(
 #[path = "../tests/support/host_coordinator_unit.rs"]
 mod tests;
 
-/// 保留原 owner/截止时间和错误类别；固定事件只报告 composition 阶段，不泄露聚合错误的动态正文。
+/// Keep the original owner/deadline and error category; fixed events report only the composition phase and do not leak dynamic aggregated error text.
 ///
 /// @author kongweiguang
 async fn ensure_quiesced(
@@ -609,7 +609,7 @@ async fn ensure_quiesced(
     result
 }
 
-/// 在同一截止时间停止 listener；只记录稳定错误码，超时仍由同一 owner 保留实际重试能力。
+/// Stop the listener within the same deadline; record only stable error codes, and timeouts keep real retry ability in the same owner.
 ///
 /// @author kongweiguang
 async fn stop_listener_until(
@@ -634,7 +634,7 @@ async fn stop_listener_until(
     result
 }
 
-/// 安装用例共享宿主资源上下文，保留退出重试和 listener 恢复所需的同一 owner。
+/// Install cases share the host resource context, retaining the same owner needed for exit retry and listener recovery.
 /// @author kongweiguang
 struct InstallUpdateContext<'a> {
     quiesced: &'a mut bool,
@@ -646,7 +646,7 @@ struct InstallUpdateContext<'a> {
     config_root: Option<&'a Path>,
 }
 
-/// 安装重试复用已收尾宿主；Unix 保留单实例入口到安装确认成功，Windows 由安装器安排新版启动。
+/// Install retries reuse the cleaned-up host; Unix keeps the single-instance entry until install confirmation succeeds, while Windows lets the installer schedule the new version.
 /// @author kongweiguang
 async fn install_update(
     update_id: DownloadedUpdateId,
@@ -751,7 +751,7 @@ async fn install_update(
     }
 }
 
-/// 安装和提权等待可能耗尽旧收尾预算。确认安装后为重启单独计时，关闭监听器后才启动新版。
+/// Install and elevation waits may exhaust the old cleanup budget. After install confirmation, time restart separately and start the new version only after closing the listener.
 #[cfg(not(target_os = "windows"))]
 async fn restart_after_install(
     listener: &std::sync::Arc<AsyncMutex<PrimaryListener>>,
@@ -776,9 +776,9 @@ async fn restart_after_install(
     }
 }
 
-/// 仅 Windows 更新失败后需要恢复已关闭的 listener；其他平台在无副作用失败时监听仍保持运行。
+/// Only a Windows update failure needs to recover the closed listener; on other platforms the listener stays running after a side-effect-free failure.
 ///
-/// 在同一宿主 owner 上串行恢复 listener；超时保留其内部任务句柄，不创建第二条 accept loop。
+/// Recover the listener serially on the same host owner; on timeout keep its inner task handle and do not create a second accept loop.
 #[cfg(windows)]
 async fn restore_listener_until(
     listener: &std::sync::Arc<AsyncMutex<PrimaryListener>>,
@@ -790,7 +790,7 @@ async fn restore_listener_until(
     Ok(listener.restore_until(deadline).await)
 }
 
-/// 结果未知时保留 Root 的人工确认状态；只对确定安装结果启动新版进程。
+/// Keep Root's manual confirmation state when the result is unknown; start a new process only for a definite install result.
 fn classify_install_result(result: &UpdateInstallResult) -> UpdateCompletionPath {
     match result {
         UpdateInstallResult::NotStarted(_)
@@ -802,8 +802,8 @@ fn classify_install_result(result: &UpdateInstallResult) -> UpdateCompletionPath
     }
 }
 
-/// 扩展重启没有安装器代为启动进程；所有平台都须在原截止时间内明确启动当前程序。
-/// 失败仅报告启动结果，由 Root 根据原操作提供重试，避免错误说明引导用户退出。
+/// Extension restart has no installer to launch the process; all platforms must explicitly start the current program within the original deadline.
+/// On failure report only the launch result; Root offers retries based on the original operation so error copy does not steer users to quit.
 ///
 /// @author kongweiguang
 fn restart_extensions_until(
@@ -820,10 +820,10 @@ fn restart_extensions_until(
     })
 }
 
-/// 旧 listener 已同步关闭且应用资源已回收才调用；Windows 同样显式 spawn，再由 GPUI 有序退出。
-/// Linux AppImage 从外层包启动新版，macOS `.app` 使用启动时冻结的包路径经 LaunchServices 重启
-/// （避免原地更新移动旧包后 `current_exe()` 指向已删除的临时备份路径），其余形态沿用原入口。
-/// 只传递冻结的插件参数，不重放外部激活。
+/// Call only after the old listener is synchronously closed and app resources reclaimed; Windows also spawns explicitly, then GPUI exits in order.
+/// Linux AppImage launches the new version from the outer package; macOS `.app` restarts via LaunchServices using the package path frozen at startup
+/// (avoiding `current_exe()` pointing to a deleted temporary backup path after in-place updates move the old package); other forms reuse the original entry.
+/// Pass only frozen plugin arguments; do not replay external activation.
 ///
 /// @author kongweiguang
 fn restart_current_process(
@@ -836,7 +836,7 @@ fn restart_current_process(
         .map(|_| ())
 }
 
-/// 构造重启命令但不启动进程，便于验证各平台都保留当前活动配置根。
+/// Build the restart command without spawning a process, to verify all platforms keep the current active config root.
 ///
 /// @author kongweiguang
 fn restart_command(
@@ -853,7 +853,7 @@ fn restart_command(
     restart_command_for_paths(&executable, &working_directory, arguments, config_root)
 }
 
-/// 按当前平台组装命令；显式活动根优先于继承环境，相对根以重启工作目录绝对化。
+/// Assemble the command for the current platform; the explicit active root wins over inherited env, and a relative root is made absolute against the restart working directory.
 ///
 /// @author kongweiguang
 fn restart_command_for_paths(
@@ -902,7 +902,7 @@ fn restart_command_for_paths(
     Ok(command)
 }
 
-/// 为普通及 AppImage 重启命令写入绝对活动根，避免子进程回到原始保护根。
+/// Write the absolute active root into regular and AppImage restart commands so the child process does not fall back to the original protected root.
 ///
 /// @author kongweiguang
 fn set_restart_config_root(command: &mut Command, root: &Path, working_directory: &Path) {
@@ -914,7 +914,7 @@ fn set_restart_config_root(command: &mut Command, root: &Path, working_directory
     command.env(crate::config_root::CONFIG_ROOT_ENV, absolute_root);
 }
 
-/// 从可执行文件路径识别标准 macOS `<App>.app/Contents/MacOS/<bin>` 包根；非包形态返回 `None`。
+/// Recognize the standard macOS `<App>.app/Contents/MacOS/<bin>` bundle root from the executable path; return `None` for non-bundle forms.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "macos", test))]
@@ -935,8 +935,8 @@ fn macos_app_bundle_path(executable: &Path) -> Option<PathBuf> {
     is_app_bundle.then(|| bundle_dir.to_path_buf())
 }
 
-/// 构造经 `/usr/bin/open -n` 重启 macOS `.app` 的命令；显式隔离的 `KERMINAL_CONFIG_ROOT`
-/// 转为绝对路径后通过 `--env` 透传，避免 LaunchServices 丢失隔离根或改变相对路径基准。
+/// Build the command that restarts a macOS `.app` via `/usr/bin/open -n`; an explicit isolated `KERMINAL_CONFIG_ROOT`
+/// is converted to an absolute path and forwarded via `--env`, avoiding LaunchServices dropping the isolated root or changing the relative path base.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "macos", test))]
@@ -967,7 +967,7 @@ fn macos_bundle_restart_command(
     Ok(command)
 }
 
-/// 只投影冻结后的插件开关；安全模式优先清除开发目标，路径保留原生编码且必须为绝对路径。
+/// Project only frozen plugin switches; safe mode clears dev targets first, and paths keep native encoding and must be absolute.
 fn restart_arguments(options: &PluginStartupOptions) -> std::io::Result<Vec<OsString>> {
     if options.safe_mode {
         return Ok(vec![OsString::from("--safe-mode")]);

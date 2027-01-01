@@ -1,4 +1,4 @@
-//! 桌面组合根的内置 RDP 服务、插件合并与退出所有权回归。
+//! Regressions for desktop composition root built-in RDP service, plugin merging, and exit ownership.
 //!
 //! @author kongweiguang
 
@@ -31,17 +31,17 @@ use crate::plugins::{arguments::PluginStartupOptions, startup::StartupPlugins};
 struct ExistingRdpFactory;
 
 impl ContentFactory for ExistingRdpFactory {
-    /// 模拟调用方提供的同身份工厂，确认组合与外部插件安装均不替换原实例。
+    /// Simulate a caller-provided same-identity factory, confirming composition and external plugin install both do not replace the original instance.
     fn content_id(&self) -> &str {
         "rdpSession"
     }
 
-    /// 夹具只代表标签，不创建真实 GPUI 窗口。
+    /// The fixture only represents a tab and creates no real GPUI window.
     fn supports(&self, kind: ContentKind) -> bool {
         kind == ContentKind::Tab
     }
 
-    /// 测试只检查工厂注册；意外创建视图时明确失败，避免伪造页面。
+    /// Tests only check factory registration; accidental view creation fails explicitly, avoiding fake pages.
     fn create(
         &self,
         _scope: &ContentScope,
@@ -53,7 +53,7 @@ impl ContentFactory for ExistingRdpFactory {
     }
 }
 
-/// 回环目标不依赖真实配置、远程 RDP 服务或外部客户端。
+/// Loopback targets depend on no real config, remote RDP service, or external clients.
 fn target() -> RdpSessionTarget {
     RdpSessionTarget {
         host_id: HostId::new(),
@@ -71,7 +71,7 @@ fn target() -> RdpSessionTarget {
     }
 }
 
-/// 用真实配置仓储和无凭据草稿验证服务从组合根读取相同主机。
+/// Verify with a real config repository and credential-free drafts that services read the same host from the composition root.
 fn draft(id: HostId) -> HostDraft {
     HostDraft {
         id: Some(id),
@@ -99,7 +99,7 @@ fn draft(id: HostId) -> HostDraft {
     }
 }
 
-/// 请求使用已保存主机身份；测试不会持久化密码或访问真实主机。
+/// Requests use saved host identity; tests never persist passwords or access real hosts.
 fn request(host_id: HostId) -> RdpSessionOpenRequest {
     RdpSessionOpenRequest {
         host_id,
@@ -110,7 +110,7 @@ fn request(host_id: HostId) -> RdpSessionOpenRequest {
     }
 }
 
-/// 写入最小原生视图包，使安装路径实际追加外部标签工厂而非只遍历空目录。
+/// Write a minimal native view package so the install path actually appends external tab factories instead of traversing an empty directory.
 fn create_external_plugin(directory: &Path) {
     std::fs::create_dir_all(directory).expect("create isolated plugin directory");
     std::fs::write(
@@ -136,7 +136,7 @@ fn create_external_plugin(directory: &Path) {
     .expect("write isolated plugin view");
 }
 
-/// 普通构造使用真实主机和工厂，退出必须关闭由应用服务创建的同一会话。
+/// Ordinary construction uses real hosts and factories; exit must close the same session created by application services.
 #[tokio::test(flavor = "current_thread")]
 async fn builtin_service_uses_saved_hosts_and_shuts_down_its_session() {
     let root = tempfile::tempdir().expect("isolated root");
@@ -183,7 +183,7 @@ async fn builtin_service_uses_saved_hosts_and_shuts_down_its_session() {
     assert!(matches!(result, Err(AppError::Cancelled { .. })));
 }
 
-/// 内置 RDP 声明与既有工厂在真实外部标签追加后共同保留，两者不能互相覆盖。
+/// Built-in RDP declarations and existing factories are preserved together after real external tab append; neither may overwrite the other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn builtin_rdp_and_custom_factory_survive_external_plugin_installation() {
     let root = tempfile::tempdir().expect("isolated root");
@@ -256,7 +256,7 @@ async fn builtin_rdp_and_custom_factory_survive_external_plugin_installation() {
         .expect("shutdown");
 }
 
-/// 让 RDP actor 的独立运行时暂不调度，确定性检验桌面超时错误和原 owner 的重试。
+/// Keep the RDP actor's independent runtime unscheduled to deterministically check desktop timeout errors and original owner retry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn embedded_shutdown_timeout_is_reported_and_retry_reclaims_original_owner() {
     let root = tempfile::tempdir().expect("isolated root");
@@ -324,7 +324,7 @@ async fn embedded_shutdown_timeout_is_reported_and_retry_reclaims_original_owner
     worker.join().expect("join actor runtime");
 }
 
-/// 冻结目录保留唯一内置提供方及 RDP 内容声明，工厂校验正常通过。
+/// The frozen catalog keeps the sole built-in provider and RDP content declarations; factory validation passes normally.
 #[test]
 fn rdp_content_declaration_validates_in_builtin_catalog() {
     let (plugins, _) = crate::plugin_catalogs::catalogs_for_plugins_inner(&[], &[], "en", false)

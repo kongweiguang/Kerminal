@@ -1,11 +1,11 @@
-//! 外部插件十万行列表验收的纯逻辑回归：目标规划、范围变化和类型失败关闭。
+//! Pure logic regressions for the 100k-row external plugin list acceptance: target planning, range changes, and type fail-closed.
 //! @author kongweiguang
 
 use serde_json::json;
 
 use super::*;
 
-/// 构造最小可解析证据；测试只覆盖解析和判定，不创建renderer或窗口。
+/// Build minimal parseable evidence; tests cover only parsing and judgment, creating no renderer or window.
 fn ready_evidence(range: (usize, usize), rows: Vec<(usize, String)>) -> ListEvidence {
     ListEvidence {
         instance: "instance-a".to_owned(),
@@ -23,7 +23,7 @@ fn ready_evidence(range: (usize, usize), rows: Vec<(usize, String)>) -> ListEvid
     }
 }
 
-/// 连续目标必须领先上一目标至少一整页，不能回退或原地重复。
+/// Continuous targets must lead the previous target by at least one full page, never moving back or repeating in place.
 #[test]
 fn continuous_target_advances_by_one_visible_page() {
     let baseline = VisibleRange {
@@ -36,7 +36,7 @@ fn continuous_target_advances_by_one_visible_page() {
     );
 }
 
-/// 空范围、未超过上一目标或接近数据末端时都必须显式失败，不能用固定小步距冒充位移。
+/// Empty ranges, not exceeding the previous target, or nearing the data end must fail explicitly; fixed small steps cannot fake movement.
 #[test]
 fn continuous_target_fails_closed_without_progress() {
     let baseline = VisibleRange {
@@ -58,7 +58,7 @@ fn continuous_target_fails_closed_without_progress() {
     );
 }
 
-/// 请求前的目标检查只拒绝已可见和越界值；向后往返到范围之外仍应允许。
+/// Pre-request target checks reject only already-visible and out-of-range values; round trips back outside the range are still allowed.
 #[test]
 fn request_target_rejects_in_place_and_out_of_range() {
     let baseline = VisibleRange {
@@ -71,7 +71,7 @@ fn request_target_rejects_in_place_and_out_of_range() {
     assert!(validate_request_target(baseline, 100_000, 100_000).is_err());
 }
 
-/// 15个往返目标必须覆盖首中末，且相邻目标不同，避免把同索引原地滚动计入往返。
+/// The 15 round-trip targets must cover first/middle/last with distinct adjacent targets, avoiding counting same-index in-place scrolls.
 #[test]
 fn roundtrip_sequence_visits_anchors_without_adjacent_repeats() {
     assert_eq!(ROUNDTRIP_TARGETS.len(), 15);
@@ -81,7 +81,7 @@ fn roundtrip_sequence_visits_anchors_without_adjacent_repeats() {
     assert!(ROUNDTRIP_TARGETS.windows(2).all(|pair| pair[0] != pair[1]));
 }
 
-/// 快照解析必须区分未就绪和类型错误，字符串代次、字符串状态与错误行索引都不能通过。
+/// Snapshot parsing must distinguish not-ready from type errors; string generations, string states, and error row indices cannot pass.
 #[test]
 fn evidence_parser_reports_waiting_missing_and_wrong_types() {
     let ready = json!({
@@ -142,8 +142,8 @@ fn evidence_parser_reports_waiting_missing_and_wrong_types() {
     assert!(inspect_list(&missing_rows).is_err());
 }
 
-/// 插件摘要必须覆盖所有包文件并按路径字节序、长度前缀拼接；该向量与 PowerShell 门禁共用，
-/// 两边任一实现漂移都会得到不同摘要，而不是各自生成“看起来合法”的独立结果。
+/// The plugin digest must cover all package files concatenated by path byte order with length prefixes; this vector is shared with the PowerShell gate,
+/// so drift on either side yields different digests rather than each producing an independently "plausible" result.
 #[test]
 fn plugin_content_digest_matches_shared_known_vector() {
     let mut files = std::collections::BTreeMap::new();
@@ -154,7 +154,7 @@ fn plugin_content_digest_matches_shared_known_vector() {
         "b58ce47fdb58840d6acd856e0607cadbb6e5cb26d4542cb5a18de43c5c2cdd5f"
     );
 
-    // 空文件也必须参与摘要；只摘要非空内容会让新增的空入口脚本完全不可见。
+    // Empty files must also participate in the digest; hashing only non-empty content would make newly added empty entry scripts invisible.
     files.insert("main.js".to_owned(), Vec::new());
     assert_eq!(
         plugin_content_digest(&files),
@@ -162,7 +162,7 @@ fn plugin_content_digest_matches_shared_known_vector() {
     );
 }
 
-/// 同路径的内容变化必须改变摘要，且内容边界不能靠拼接“借用”另一文件的长度。
+/// Content changes at the same path must change the digest, and content boundaries cannot "borrow" another file's length via concatenation.
 #[test]
 fn plugin_content_digest_changes_with_content_and_path_boundaries() {
     let mut original = std::collections::BTreeMap::new();
@@ -184,7 +184,7 @@ fn plugin_content_digest_changes_with_content_and_path_boundaries() {
     );
 }
 
-/// 证据链只接受与上一观测完全相等的请求前范围；任何未记录的中间滚动都必须失败关闭。
+/// The evidence chain accepts only a pre-request range exactly equal to the previous observation; any unrecorded intermediate scroll must fail closed.
 #[test]
 fn contiguous_baseline_rejects_unrecorded_scroll() {
     let previous = VisibleRange {
@@ -200,7 +200,7 @@ fn contiguous_baseline_rejects_unrecorded_scroll() {
     assert!(error.to_string().contains("不连续"));
 }
 
-/// renderer的真实失败状态带诊断文本，解析必须按前缀识别并原样保留原因。
+/// The renderer's real failure state carries diagnostic text; parsing must recognize it by prefix and keep the reason verbatim.
 #[test]
 fn failed_status_preserves_renderer_diagnostic() {
     let snapshot = json!({"list": {"status": "Failed(\"rpc timeout\")"}});
@@ -209,7 +209,7 @@ fn failed_status_preserves_renderer_diagnostic() {
     assert!(error.to_string().contains("rpc timeout"));
 }
 
-/// 预暖观测必须同时记录请求前范围和真实可见范围，报告才能独立重放预暖而非口头声明。
+/// Warmup observations must record both pre-request range and real visible range so reports can replay warmup independently of verbal claims.
 #[test]
 fn warmup_observation_records_both_ranges() {
     let snapshot = json!({"list": {"status": "Ready"}});
@@ -236,26 +236,26 @@ fn warmup_observation_records_both_ranges() {
     assert_eq!(value["list"]["status"], "Ready");
 }
 
-/// 帧样本下限与 PowerShell 门禁保持同一数值，前后两半各需一半，避免脚本只检查单帧。
+/// The frame sample floor matches the PowerShell gate's value, each half needs half, avoiding scripts checking only a single frame.
 #[test]
 fn frame_sample_floor_is_one_hundred_with_each_half_checked() {
     assert_eq!(MIN_FRAME_SAMPLES, 100);
     assert_eq!(MIN_FRAME_SAMPLES_PER_HALF, 50);
 }
 
-/// 视口高度与字体大小共同给出观测跨度下限，且不低于八行绝对下限。
+/// Viewport height and font size jointly set the observation span floor, and not below the eight-row absolute floor.
 #[test]
 fn minimum_observed_span_uses_half_of_estimated_rows_and_never_below_eight() {
     let metadata = json!({"viewport": [1024.0, 720.0], "fontSize": 14.5});
-    // 720 / (14.5 * 2.5) = 19.86 -> 19 行，取一半为 9。
+    // 720 / (14.5 * 2.5) = 19.86 -> 19 rows, half is 9.
     assert_eq!(minimum_observed_span(&metadata).expect("span floor"), 9);
     let small = json!({"viewport": [800.0, 300.0], "fontSize": 20.0});
-    // 300 / 50 = 6 行，一半为 3，仍取八行绝对下限。
+    // 300 / 50 = 6 rows, half is 3, still the eight-row absolute floor.
     assert_eq!(minimum_observed_span(&small).expect("span floor"), 8);
     assert!(minimum_observed_span(&json!({"viewport": [800.0, 600.0], "fontSize": 0.0})).is_err());
 }
 
-/// 完成条件必须同时满足新范围、目标包含、真实业务键和同一实例代次；任何旧帧都只算未完成。
+/// Completion requires new range, target containment, real business key, and same instance generation together; any old frame is incomplete.
 #[test]
 fn observation_requires_changed_range_real_key_and_same_identity() {
     let baseline = VisibleRange {
@@ -298,8 +298,8 @@ fn observation_requires_changed_range_real_key_and_same_identity() {
     assert!(!same_instance(&expected, &other_generation));
 }
 
-/// 首屏 Ready 但分页未到时集合仍是 total=0、0..40 的占位形状；它必须继续等待，
-/// 不能被 end>total 误判为硬失败，也不能在已有业务行时放行。
+/// When the first screen is Ready but pagination has not arrived, the collection is still the placeholder shape total=0, 0..40; it must keep waiting,
+/// not misjudged as hard failure by end>total, and not allowed when business rows already exist.
 #[test]
 fn ready_with_zero_total_and_empty_rows_is_waiting() {
     let pending = json!({
@@ -332,7 +332,7 @@ fn ready_with_zero_total_and_empty_rows_is_waiting() {
     assert!(error.to_string().contains("零"));
 }
 
-/// 分页错误必须从集合快照进入失败关闭并保留原文，不能因为 renderer 仍是 Ready 就继续采样。
+/// Pagination errors must enter fail-closed from the collection snapshot and keep original text; sampling cannot continue just because the renderer is Ready.
 #[test]
 fn collection_error_fails_and_preserves_diagnostic() {
     let snapshot = json!({
@@ -388,7 +388,7 @@ fn collection_error_fails_and_preserves_diagnostic() {
     assert!(inspect_list(&wrong_type).is_err());
 }
 
-/// 成功页会清除可见错误文本；累计错误计数必须继续失败，不能把旧错误洗成无错误样本。
+/// A success page clears visible error text; the cumulative error count must still fail, not washing old errors into error-free samples.
 #[test]
 fn cleared_error_still_fails_via_cumulative_counter() {
     let snapshot = json!({
@@ -414,8 +414,8 @@ fn cleared_error_still_fails_via_cumulative_counter() {
     assert!(error.to_string().contains("1次分页错误"));
 }
 
-/// 连续阶段不接受回退整页、回到第0行、落后目标超过两行或跨度明显漂移的观测；
-/// 目标前两行的渲染超采样仍属于同一页前进。
+/// Continuous phases reject observations returning a whole page back, returning to row 0, lagging the target by over two rows, or clearly drifting span;
+/// render oversampling two rows before the target is still the same page forward.
 #[test]
 fn continuous_forward_rejects_backward_and_unstable_ranges() {
     let baseline = VisibleRange {
@@ -447,7 +447,7 @@ fn continuous_forward_rejects_backward_and_unstable_ranges() {
         )
         .is_ok()
     );
-    // 回到更早范围或第0行都不是前向。
+    // Returning to an earlier range or row 0 is not forward.
     assert!(
         validate_continuous_forward(
             baseline,
@@ -464,7 +464,7 @@ fn continuous_forward_rejects_backward_and_unstable_ranges() {
         validate_continuous_forward(baseline, target, VisibleRange { start: 0, end: 40 }, 8)
             .is_err()
     );
-    // 目标位于新视口起点之后一页内的正常渲染仍属于前向。
+    // Normal rendering within one page after the new viewport start is still forward.
     assert!(
         validate_continuous_forward(
             baseline,
@@ -477,7 +477,7 @@ fn continuous_forward_rejects_backward_and_unstable_ranges() {
         )
         .is_ok()
     );
-    // 跨度差超过两行说明采样的是另一视口尺寸。
+    // A span difference over two rows means another viewport size was sampled.
     assert!(
         validate_continuous_forward(
             baseline,
@@ -490,7 +490,7 @@ fn continuous_forward_rejects_backward_and_unstable_ranges() {
         )
         .is_err()
     );
-    // 两行残片低于绝对下限，即使目标恰在其中也不能通过。
+    // A two-row fragment is below the absolute floor and cannot pass even if the target happens to be in it.
     assert!(
         validate_observed_span(
             VisibleRange {
@@ -503,8 +503,8 @@ fn continuous_forward_rejects_backward_and_unstable_ranges() {
     );
 }
 
-/// 来源快照必须绑定本轮标签和正式外部插件；宿主 fixture、其它提供方、活动标签变化和
-/// 绑定错误都必须立即失败，列表尚未出现时才保持等待。
+/// Source snapshots must bind this round's tab and formal external plugin; host fixtures, other providers, active tab changes, and
+/// binding errors must all fail immediately, waiting only while the list has not appeared.
 #[test]
 fn source_binding_rejects_host_fixture_and_wrong_tab() {
     let tab = TabId::parse("tab-list").expect("tab id");

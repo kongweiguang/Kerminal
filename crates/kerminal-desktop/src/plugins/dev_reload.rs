@@ -1,4 +1,4 @@
-//! 仅显式开发模式读取 CLI 的重载信号；正式安装目录仍在重启后生效。
+//! Only explicit dev mode reads CLI reload signals; formal install directories still apply after restart.
 //! @author kongweiguang
 
 use std::{
@@ -24,7 +24,7 @@ const MAX_SIGNAL_BYTES: u64 = 64 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 const RELOAD_BUDGET: Duration = Duration::from_secs(10);
 
-/// 任务所有权留在桌面组合根，退出时必须等待真实收尾，不能仅丢弃 JoinHandle。
+/// Task ownership stays with the desktop composition root; exit must await real cleanup and cannot merely drop the JoinHandle.
 pub struct DevPluginReloader {
     cancellation: CancellationToken,
     task: Option<JoinHandle<AppResult<()>>>,
@@ -44,7 +44,7 @@ struct ReloadCursor {
 }
 
 impl DevPluginReloader {
-    /// 开关和目标来自启动参数；没有 --dev-plugin 时连信号文件都不读取。
+    /// Switch and target come from startup arguments; without --dev-plugin not even the signal file is read.
     pub fn start(
         startup: &StartupPlugins,
         root: &Path,
@@ -77,14 +77,14 @@ impl DevPluginReloader {
         }))
     }
 
-    /// 与进程关闭共享绝对截止时间；超时保留句柄，下一轮退出可继续等待。
+    /// Shares the absolute deadline with process shutdown; on timeout keep the handle so the next exit round can keep waiting.
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.cancellation.cancel();
         if let Some(task) = self.task.as_mut() {
             let result = tokio::time::timeout_at(deadline.into(), task)
                 .await
                 .map_err(|_| AppError::timeout("开发插件监听退出"))?;
-            // JoinHandle 一旦返回就已消费，先清除 owner，错误路径也不能再次 poll。
+            // A JoinHandle is consumed once returned; clear the owner first so the error path cannot poll it again.
             self.task = None;
             result.map_err(|source| {
                 AppError::infrastructure_with_source("开发插件监听异常退出", source)
@@ -95,13 +95,13 @@ impl DevPluginReloader {
 }
 
 impl Drop for DevPluginReloader {
-    /// 非正常退出仍通知受管任务收尾；正常路径由 shutdown_until 保留并验证 owner。
+    /// Abnormal exit still notifies managed tasks to clean up; the normal path is retained and the owner verified by shutdown_until.
     fn drop(&mut self) {
         self.cancellation.cancel();
     }
 }
 
-/// 每次只处理一个代次；构建较快时下一轮直接读取最新文件，不积压旧进程重启。
+/// Handle one generation at a time; when builds are fast, the next round reads the latest file directly without piling up old process restarts.
 async fn watch(
     signal: PathBuf,
     receipt: PathBuf,
@@ -141,7 +141,7 @@ async fn watch(
                 continue;
             }
         };
-        // 无效的新构建也消费该代次，防止对同一失败副作用自动重试。
+        // Invalid new builds also consume the generation, preventing automatic retry of the same failed side effect.
         cursor.generation = request.generation;
         let generation = request.generation;
         let prepared = validate_reload(frozen.clone(), request, cancellation.clone()).await;
@@ -170,7 +170,7 @@ async fn watch(
     }
 }
 
-/// 固定小上限后再解析，开发信号不能借由错误文件占满内存。
+/// Enforce a small fixed limit before parsing so dev signals cannot exhaust memory via a bad file.
 async fn read_signal(path: &Path) -> AppResult<Option<Vec<u8>>> {
     let file = match tokio::fs::File::open(path).await {
         Ok(file) => file,
@@ -195,7 +195,7 @@ async fn read_signal(path: &Path) -> AppResult<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// 代次单调递增；迟到的旧文件不会重复关闭已经恢复的插件。
+/// Generations increase monotonically; late stale files do not re-close an already recovered plugin.
 fn decode_signal(bytes: &[u8], current: u64) -> AppResult<Option<ReloadSignal>> {
     let signal: ReloadSignal =
         serde_json::from_slice(bytes).map_err(|_| AppError::invalid("开发插件重载信号无效"))?;
@@ -205,7 +205,7 @@ fn decode_signal(bytes: &[u8], current: u64) -> AppResult<Option<ReloadSignal>> 
     Ok((signal.generation > current).then_some(signal))
 }
 
-/// 包校验是阻塞磁盘工作；等待真实返回后才响应取消，避免后台验证脱管。
+/// Package verification is blocking disk work; respond to cancellation only after it truly returns, avoiding orphaned background verification.
 async fn validate_reload(
     frozen: Arc<PreparedPlugin>,
     signal: ReloadSignal,
@@ -247,7 +247,7 @@ async fn validate_reload(
     result
 }
 
-/// 注册器、配置 codec 和授权在启动时冻结，热重载只替换逻辑及界面资源正文。
+/// Registry, config codec, and authorization freeze at startup; hot reload only replaces logic and UI resource bodies.
 pub(super) fn validate_frozen_contract(
     frozen: &PreparedPlugin,
     replacement: &PreparedPlugin,
@@ -265,9 +265,9 @@ pub(super) fn validate_frozen_contract(
     Ok(())
 }
 
-/// 回执只含代次及受控错误；CLI/验收能区分已请求与已完成，不泄漏本机路径。
+/// Receipts contain only the generation and controlled errors; CLI/acceptance can distinguish requested from completed without leaking local paths.
 ///
-/// 写入前确保 `plugins/` 目录存在，与 `sdk/cli` 写入 `plugins/dev-reload.json` 及迁移白名单保持同一路径契约。
+/// Ensure the `plugins/` directory exists before writing, keeping the same path contract as `sdk/cli` writing `plugins/dev-reload.json` and the migration whitelist.
 ///
 /// @author kongweiguang
 async fn write_receipt(
@@ -289,7 +289,7 @@ async fn write_receipt(
             AppError::infrastructure_with_source("创建开发插件重载目录失败", source)
         })?;
     }
-    // 先写同目录临时文件并刷盘再替换，避免 CLI 监听方读到写入一半的半截 JSON。
+    // Write a same-directory temp file and flush before replacing, so CLI listeners never read half-written JSON.
     let target = path.to_path_buf();
     tokio::task::spawn_blocking(move || -> AppResult<()> {
         let parent = target

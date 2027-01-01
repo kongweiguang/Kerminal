@@ -1,4 +1,4 @@
-//! 随 Linux 桌面程序分发并注册的 CJK 字体。
+//! CJK fonts distributed and registered with the Linux desktop app.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ const NOTO_SANS_CJK_SC_REGULAR: &[u8] =
     include_bytes!("../../../resources/fonts/NotoSansCJKsc-Regular.otf");
 const NOTO_SANS_CJK_SC_FAMILY: &str = "Noto Sans CJK SC";
 
-/// 首窗之前把字体加入 GPUI 的同一 TextSystem，并确认 Cosmic Text 能看到 fallback 家族。
+/// Add fonts to GPUI's single TextSystem before the first frame and confirm Cosmic Text sees the fallback families.
 ///
 /// @author kongweiguang
 pub(crate) fn register_noto_sans_cjk_sc(text_system: &TextSystem) -> Result<()> {

@@ -1,4 +1,4 @@
-//! 显式验收环境驱动普通 main 的三代进程，重启与资源回收始终由生产宿主拥有。
+//! Drive three generations of the ordinary main process under the explicit acceptance environment; restart and resource reclamation stay with the production host.
 //! @author kongweiguang
 
 use std::{
@@ -33,8 +33,8 @@ const CHECK_BUTTON: &str = "external-button-root.2.1";
 const COPY_BUTTON: &str = "external-button-root.2.2";
 const COUNT_BUTTON: &str = "external-button-root.2.3";
 
-/// 启动阶段的插件目录/设置读取可能与权威状态锁重叠；短暂等待后仍通过正式服务回读，
-/// 不绕过锁、不直接读文件，也不把持久错误伪装成成功。
+/// Plugin catalog/settings reads during startup may overlap the authoritative state lock; after a short wait, still read back through formal services,
+/// never bypassing the lock, reading files directly, or disguising persistent errors as success.
 async fn extension_overview(service: &ExtensionsService) -> AppResult<ExtensionsOverview> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -49,7 +49,7 @@ async fn extension_overview(service: &ExtensionsService) -> AppResult<Extensions
     }
 }
 
-/// 将 `ExtensionsOverview` 序列化为验收报告所需的摘要 JSON。
+/// Serialize `ExtensionsOverview` into the summary JSON required by the acceptance report.
 ///
 /// @author kongweiguang
 fn overview_report(overview: &ExtensionsOverview) -> Value {
@@ -89,7 +89,7 @@ struct Options {
     theme: ThemeMode,
 }
 
-/// 普通发行路径默认无动作；只读环境后调度，路径回读及所有文件操作均进入共享执行器。
+/// The ordinary release path no-ops by default; schedule only after reading the env, with path read-back and all file operations on the shared executor.
 pub(crate) fn install(
     services: AppServices,
     root: Entity<RootView>,
@@ -151,13 +151,13 @@ pub(crate) fn install(
         .await;
         if let Err(error) = result {
             let path = options.output.join(format!("failure-{}.json", std::process::id()));
-            // 公开 message 供脚本失败关闭；detail 只写入隔离验收目录，沿 source 链保留内部阶段。
+            // Public message for script fail-closed; detail is written only to the isolated acceptance directory, keeping internal phases along the source chain.
             let report = json!({"status":"failed", "processId":std::process::id(), "message":error.public_message(), "detail":error_chain(&error)});
             if let Err(write_error) = executor.run(move |_| async move { write_json(path, report).await }).await {
                 tracing::error!(event="PLUGIN_RESTART_FAILURE_RECEIPT_FAILED", error=%write_error);
             }
             tracing::error!(event="PLUGIN_RESTART_ACCEPTANCE_FAILED", error=%error);
-            // 失败分支同样要求生产退出明确受理；false 和窗口错误都必须留下诊断，不能静默当作已退出。
+            // Failure branches also require explicit acceptance by the production exit; false and window errors must leave diagnostics and never silently count as exited.
             match window.update(cx, |_, _, app| root.update(app, |root, cx| root.request_quit(QuitIntent::Exit, cx))) {
                 Ok(true) => {}
                 Ok(false) => tracing::error!(event="PLUGIN_RESTART_FAILURE_QUIT_FAILED", accepted=false),
@@ -168,7 +168,7 @@ pub(crate) fn install(
     Ok(true)
 }
 
-/// 每代先让脚本持有真实退出句柄，再用正式视图和事件路径核对能力；成功只提交退出意图，不自行 spawn。
+/// Each generation first lets the script hold the real exit handle, then verifies capability through formal view and event paths; success only commits the exit intent, never spawning itself.
 async fn exercise(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -190,8 +190,8 @@ async fn exercise(
         let config = tokio::fs::canonicalize(&setup.config).await.map_err(io_error)?;
         let expected = tokio::fs::canonicalize(setup.output.join("config")).await.map_err(io_error)?;
         if config != expected { return Err(AppError::invalid("重启验收配置根不属于本轮输出")); }
-        // 主线单版本目录已移除人工回退，验收状态机固定为三代；发现旧四代残留时显式失败，
-        // 避免把已不存在的回退代当成下一阶段继续授权，也不能静默沿用旧成功收据。
+        // The mainline single-version catalog removed manual rollback; the acceptance state machine is fixed at three generations, and old four-generation residue fails explicitly,
+        // avoiding authorizing a nonexistent rollback generation as the next phase or silently reusing old success receipts.
         if tokio::fs::try_exists(setup.output.join("observed-2.json")).await.map_err(io_error)? {
             return Err(AppError::invalid("重启验收仍是旧四代形态"));
         }
@@ -235,8 +235,8 @@ async fn exercise(
     window
         .update(cx, |_, window, app| {
             root.update(app, |root, cx| {
-                // 重启验收只操作工作区标签和内容；右栏活动面板会挤窄标签栏，
-                // 使已保存的首标签脱离可点击可视区，因此先沿生产开关关闭它。
+                // Restart acceptance only operates workspace tabs and content; an active right-rail panel narrows the tab bar,
+                // pushing the saved first tab out of the clickable visible area, so turn it off via the production switch first.
                 root.close_right_rail_acceptance_panels(window, cx);
                 root.set_right_rail_acceptance_theme(options.theme, cx);
             })
@@ -258,7 +258,7 @@ async fn exercise(
             }),
         )
     };
-    // GPU读回留在所属窗口线程；这不是系统合成画面，编码和写盘在执行器中完成。
+    // GPU read-back stays on its owning window thread; this is not a system-composited image, and encoding and disk writes happen on the executor.
     let image = window
         .update(cx, |_, window, app| {
             crate::plugin_acceptance::draw(window, app);
@@ -308,8 +308,8 @@ async fn exercise(
                     return Err(AppError::conflict("本地安装未形成确定的待重启事务"));
                 }
             }
-            // 第三代只核对升级后的运行态并退出；主线单版本目录已固定拒绝回退，
-            // 验收不能再制造人工回退事务，否则会把已移除的旧契约当成成功路径。
+            // The third generation only verifies upgraded runtime state and exits; the mainline single-version catalog has fixed rejection of rollback,
+            // and acceptance cannot manufacture manual rollback transactions, or it would treat the removed old contract as a success path.
             let overview = service.overview().await?;
             if let Some(version) = version {
                 validate_state(
@@ -324,7 +324,7 @@ async fn exercise(
         })
         .await
         .map_err(|error| stage_error(error, "阶段安装与状态回读"))?;
-    // 前两代分别产生初始安装和本地更新事务，第三代只完成升级后核验并退出。
+    // The first two generations produce initial install and local update transactions respectively; the third only verifies after upgrade and exits.
     let operation = match phase {
         0 => "local-file-initial-install",
         1 => "local-file-update",
@@ -357,8 +357,8 @@ async fn exercise(
     if !quit_accepted {
         return Err(AppError::conflict("生产退出请求未被接受"));
     }
-    // 完成收据在全部动作和退出请求之后发布；没有它时，缺 failure 或临时文件不能算成功。
-    // Root 的 QuitReady 只在进入生产 HostCommand 后产生 HOST_QUIT/RESTART 收据，脚本另行核对。
+    // The completion receipt is published after all actions and the exit request; without it, missing failure or temp files cannot count as success.
+    // Root's QuitReady produces HOST_QUIT/RESTART receipts only after entering production HostCommand, and the script verifies separately.
     let completion = json!({
         "schemaVersion": 1,
         "status": "completed",
@@ -378,7 +378,7 @@ async fn exercise(
     Ok(())
 }
 
-/// 保留活动标签、实例和进程代次，避免异步验收把另一实例的更新误认为当前控件的结果。
+/// Retain active tab, instance, and process generation so async acceptance does not mistake another instance's update for the current control's result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RendererIdentity {
     tab: String,
@@ -387,7 +387,7 @@ struct RendererIdentity {
     process_generation: u64,
 }
 
-/// 只接受正式笔记 renderer 的活动标签及健康运行状态，不能以冻结包或预期数据代替实体。
+/// Accept only the active tab of the formal note renderer and healthy runtime state; frozen packages or expected data cannot substitute for the entity.
 fn active_renderer(snapshot: &Value) -> AppResult<(&str, &Value)> {
     let tab_id = snapshot["activeTabId"]
         .as_str()
@@ -407,7 +407,7 @@ fn active_renderer(snapshot: &Value) -> AppResult<(&str, &Value)> {
     Ok((tab_id, renderer))
 }
 
-/// 每项身份均来自真实 renderer 回执；脚本进程代次必须存在且不能使用静态插件的零代次。
+/// Every identity comes from real renderer receipts; the script process generation must exist and cannot use static plugins' generation zero.
 fn renderer_identity(snapshot: &Value) -> AppResult<RendererIdentity> {
     let (tab, renderer) = active_renderer(snapshot)?;
     let instance = renderer["instance"]
@@ -429,7 +429,7 @@ fn renderer_identity(snapshot: &Value) -> AppResult<RendererIdentity> {
     })
 }
 
-/// 从真实 GPUI 控件最近一次绘制的语义快照取事实；布局可见性不代表物理屏幕可见。
+/// Take facts from the latest drawn semantic snapshot of real GPUI controls; layout visibility does not mean physical screen visibility.
 fn control_evidence(window: &Window, selector: &str) -> AppResult<Value> {
     let id: ElementId = selector.to_owned().into();
     let matches = gpui_kit::base::test_support::snapshots(window)
@@ -457,7 +457,7 @@ fn control_evidence(window: &Window, selector: &str) -> AppResult<Value> {
     }))
 }
 
-/// 同时约束语义、非禁用标记和有限正尺寸；Click 只代表节点声明的能力，不代表物理点击成功。
+/// Constrain semantics, non-disabled marker, and finite positive size together; Click only represents node-declared capability, not a physical click success.
 fn valid_button(value: &Value, names: &[&str]) -> bool {
     value["isButton"] == true
         && value["layoutVisible"] == true
@@ -476,19 +476,19 @@ fn valid_button(value: &Value, names: &[&str]) -> bool {
         })
 }
 
-/// 动作前保留旧结果且必须与新期望不同，避免已有值让未触发的点击也通过。
+/// Keep the old result before the action and require it to differ from the new expectation, avoiding a previously existing value letting an untriggered click pass.
 fn valid_count_before_click(before: &Value, previous: &Value, expected: u64) -> bool {
     before == previous && before != &json!(expected)
 }
 
-/// 更新必须对应当前输入且控件重新声明 Click，不能把旧值或动作中途补丁当作结果。
+/// The update must match the current input and the control must redeclare Click; old values or mid-action patches are not results.
 fn count_result_ready(renderer: &Value, count_button: &Value, input: &str, expected: u64) -> bool {
     valid_button(count_button, &["Count code points", "统计码点"])
         && renderer["data"]["text"] == input
         && renderer["data"]["codePointCount"] == expected
 }
 
-/// 每一代先确认已有按钮真实挂载，再比较复制和统计控件；空白视图不能冒充旧版缺失。
+/// Each generation first confirms the existing button is truly mounted, then compares copy and stats controls; a blank view cannot pass for a missing old version.
 fn validate_view_semantics(controls: &Value, new_version: bool) -> AppResult<()> {
     if !valid_button(&controls["save"], &["Save", "保存"])
         || !valid_button(
@@ -510,7 +510,7 @@ fn validate_view_semantics(controls: &Value, new_version: bool) -> AppResult<()>
     Ok(())
 }
 
-/// 合成输入只经 GPUI 窗口事件分发，结果来自实际插件进程补丁，不访问系统剪贴板。
+/// Synthetic input only goes through GPUI window event dispatch; results come from real plugin process patches and never touch the system clipboard.
 async fn inspect_capability(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -592,7 +592,7 @@ async fn inspect_capability(
     }))
 }
 
-/// 打开回执可能先于控件挂载；等待真实绘制完成，并在超时时保留末次语义事实。
+/// The open receipt may precede control mounting; wait for real drawing to complete and keep the last semantic facts on timeout.
 async fn wait_view_semantics(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -632,7 +632,7 @@ async fn wait_view_semantics(
     }
 }
 
-/// 每轮重新检查隔离和实体身份；结果到达后仍须观察到控件声明 Click，不推断其他任务均已结束。
+/// Each round rechecks isolation and entity identity; after the result arrives, still observe the control declaring Click without inferring other tasks ended.
 async fn wait_capability_snapshot(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -666,8 +666,8 @@ async fn wait_capability_snapshot(
     }
 }
 
-/// 权威状态与当前运行版本分开校验，排队成功必须同时满足活动版本未热替换及确切 pending 目标。
-/// 主线单版本目录不再接受回退排队，pending 只允许本代产生的 Update；出现其他形状即拒绝。
+/// Verify authoritative state separately from the current running version; queueing success requires the active version not hot-swapped and the exact pending target.
+/// The mainline single-version catalog no longer accepts rollback queueing; pending may only contain Update produced by this generation, and any other shape is rejected.
 fn validate_state(
     overview: &ExtensionsOverview,
     version: &str,
@@ -703,7 +703,7 @@ fn validate_state(
     Ok(())
 }
 
-/// 初始代从普通迁移创建的空根开始，首次安装也必须回读正式 installer 产生的确切 pending。
+/// The initial generation starts from an empty root created by ordinary migration; first install must also read back the exact pending produced by the formal installer.
 fn validate_bootstrap(overview: &ExtensionsOverview, pending: bool) -> AppResult<()> {
     let notes_id = kerminal_domain::plugins::PluginId::parse("acme.notes")
         .map_err(|_| AppError::invalid("验收插件 ID 无效"))?;
@@ -723,8 +723,8 @@ fn validate_bootstrap(overview: &ExtensionsOverview, pending: bool) -> AppResult
     Ok(())
 }
 
-/// 初始安装尚无活动版本，随后只允许 1.0.0 和升级后的 1.1.0 两代；
-/// 第四个阶段必须报错，防止旧四代脚本把已移除的回退代继续当作成功路径。
+/// Initial install has no active version yet, then only 1.0.0 and upgraded 1.1.0 generations are allowed;
+/// the fourth stage must error so old four-generation scripts do not keep treating the removed rollback generation as a success path.
 fn expected_version(phase: u8) -> AppResult<Option<&'static str>> {
     match phase {
         0 => Ok(None),
@@ -734,7 +734,7 @@ fn expected_version(phase: u8) -> AppResult<Option<&'static str>> {
     }
 }
 
-/// 观察正式工厂创建的活动NativeRenderer，并先完成真实绘制；只在工作区和设置完成恢复后打开内容。
+/// Observe the active NativeRenderer created by the formal factory and complete real drawing first; open content only after workspace and settings recovery finish.
 async fn wait_view(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -773,12 +773,12 @@ async fn wait_view(
     }
 }
 
-/// 单次收据先完整写临时文件再发布；重复阶段拒绝覆盖，防止故障重跑被误计作新的进程代次。
+/// Each receipt is fully written to a temp file then published; repeated phases reject overwrite so failure reruns are not counted as a new process generation.
 async fn write_json(path: PathBuf, value: Value) -> AppResult<()> {
     write_json_with_digest(path, value).await.map(|_| ())
 }
 
-/// 发布时返回精确落盘字节的摘要，完成收据可据此绑定 observed，而不是只声明阶段成功。
+/// Publishing returns the digest of the exact persisted bytes so completion receipts can bind observed instead of merely declaring phase success.
 async fn write_json_with_digest(path: PathBuf, value: Value) -> AppResult<String> {
     let temporary = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&value).map_err(io_error)?;
@@ -799,18 +799,18 @@ async fn write_json_with_digest(path: PathBuf, value: Value) -> AppResult<String
     Ok(digest)
 }
 
-/// 外层阶段名保留内部错误文案，避免 with_source 替换源链后丢失真实等待点。
+/// Outer phase names keep inner error copy, avoiding losing the real wait point after with_source replaces the source chain.
 fn stage_error(error: AppError, name: &'static str) -> AppError {
     let detail = error_chain(&error);
     error.with_source(std::io::Error::other(format!("{name}: {detail}")))
 }
 
-/// 固定错误分类保留原始source，避免将文件或GPU错误吞成验收成功。
+/// Fixed error categories keep the original source, avoiding swallowing file or GPU errors as acceptance success.
 fn io_error(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> AppError {
     AppError::infrastructure_with_source("插件重启验收失败", std::io::Error::other(error))
 }
 
-/// 验收失败详情沿 source 链展开；只写入隔离输出目录，不进入普通日志或远程通道。
+/// Acceptance failure details expand along the source chain; write only to the isolated output directory, never regular logs or remote channels.
 pub(super) fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
     let mut parts = vec![error.to_string()];
     let mut source = error.source();

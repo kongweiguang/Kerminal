@@ -1,4 +1,4 @@
-//! 桌面组合根的三段式绝对截止时间优雅关闭逻辑。
+//! Three-phase graceful shutdown with a shared absolute deadline for the desktop composition root.
 //!
 //! @author kongweiguang
 
@@ -16,11 +16,11 @@ use tokio::{
 use super::{DesktopComposition, notification_bridge::NotificationBridge};
 
 impl DesktopComposition {
-    /// 按「1. MCP -> 2. Plugins -> 3. Core Services」顺序使用同一绝对 `deadline` 优雅关闭全部桌面服务。
+    /// Gracefully shut down all desktop services in the order "1. MCP -> 2. Plugins -> 3. Core Services" using the same absolute `deadline`.
     ///
-    /// - 第 1 阶段先停止 MCP listener 与在途请求并随后关闭 Agent intake，确保不再有新外部插件调用进入；
-    /// - 第 2 阶段再停止外部插件运行时（Sidecar 与在途 Oneshot 进程及插件后台任务），保证其仍可使用共享执行器清理；
-    /// - 第 3 阶段最后回收 Core Services（执行器、会话、SSH、传输、RDP 与日志），任何子系统超时或失败均如实返回。
+    /// - Phase 1 stops the MCP listener and in-flight requests, then closes Agent intake, so no new external plugin calls can enter;
+    /// - Phase 2 stops external plugin runtimes (Sidecar and in-flight Oneshot processes plus plugin background tasks) so they can still clean up using the shared executor;
+    /// - Phase 3 finally reclaims Core Services (executor, sessions, SSH, transfers, RDP, and logs); any subsystem timeout or failure is reported truthfully.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
@@ -97,7 +97,7 @@ impl DesktopComposition {
                             None => Ok(()),
                         }
                     },
-                    // 先完成连接池收尾（取消在途 single-flight 并关闭池化连接），再由底层 SSH 统一排空清理队列。
+                    // Finish connection pool teardown first (cancel in-flight single-flight and close pooled connections), then let the underlying SSH drain its cleanup queue.
                     async {
                         let pool_result = pooled_remote_connections.shutdown_until(deadline).await;
                         let backend_result =
@@ -144,7 +144,7 @@ impl DesktopComposition {
         )
         .await?;
 
-        // 只在 MCP、插件与所有核心服务都已干净退出后才清除暂存密码，失败时保留仍需重试的 owner。
+        // Clear staged passwords only after MCP, plugins, and all core services have exited cleanly; on failure keep the owner that still needs a retry.
         let mut final_failures = Vec::new();
         record_shutdown_result(
             &mut final_failures,
@@ -164,7 +164,7 @@ impl DesktopComposition {
     }
 }
 
-/// 超时保留 notification worker handle，后续退出重试继续等待同一桥接任务。
+/// On timeout, keep the notification worker handle so later exit retries keep waiting on the same bridge task.
 async fn stop_notification_bridge(
     bridge: &mut Option<NotificationBridge>,
     deadline: Instant,
@@ -175,7 +175,7 @@ async fn stop_notification_bridge(
     }
 }
 
-/// 停止 watcher 并等待 settings 消费者；超时保留仍在运行的 join owner。
+/// Stop the watcher and wait for settings consumers; on timeout keep the still-running join owner.
 async fn stop_configuration_watcher(
     watcher: &mut Option<ConfigurationChangeWatcher>,
     settings_task: &mut Option<JoinHandle<AppResult<()>>>,
@@ -198,7 +198,7 @@ async fn stop_configuration_watcher(
     }
 }
 
-/// 停止系统文件观察并保留超时 worker 的句柄，便于共享截止时间内的重试收尾。
+/// Stop system file observation and keep the timed-out worker handle for retry cleanup within the shared deadline.
 async fn stop_watcher(
     watcher: &mut Option<ConfigurationChangeWatcher>,
     deadline: Instant,
@@ -211,7 +211,7 @@ async fn stop_watcher(
     Ok(())
 }
 
-/// 等待 settings refresh task 真正完成；超时时不丢弃其 JoinHandle。
+/// Wait for the settings refresh task to truly finish; do not drop its JoinHandle on timeout.
 async fn join_settings_refresh_task(
     task: &mut Option<JoinHandle<AppResult<()>>>,
     deadline: Instant,
@@ -229,7 +229,7 @@ async fn join_settings_refresh_task(
     })?
 }
 
-/// 将 RDP 正在监管的客户端进程纳入与其它服务相同的绝对退出预算；未构造时无资源可回收。
+/// Bring the RDP supervised client process under the same absolute exit budget as other services; nothing to reclaim when not constructed.
 pub(super) async fn shutdown_rdp(
     rdp: Option<&SystemRdpPlatformLauncher>,
     deadline: Instant,
@@ -240,7 +240,7 @@ pub(super) async fn shutdown_rdp(
     }
 }
 
-/// 并行等待依赖同一会话资源的后台任务、PTY 和两种 RDP owner，避免互相等待导致超时。
+/// In parallel, wait for background tasks sharing the same session resources, PTYs, and both RDP owners to avoid mutual waiting that causes timeouts.
 ///
 /// @author kongweiguang
 pub(super) async fn join_session_dependent_shutdowns<E, S, R, I>(
@@ -263,7 +263,7 @@ where
     )
 }
 
-/// MCP listener 停止并清除活动 endpoint 后才关闭 Agent 写入口，失败时保留可重试顺序。
+/// Close the Agent write entry only after the MCP listener stops and clears the active endpoint; on failure keep the retryable order.
 pub(super) async fn shutdown_mcp_before_agent_shutdown<F, B>(
     mcp_shutdown: F,
     begin_agent_shutdown: B,
@@ -277,10 +277,10 @@ where
     Ok(())
 }
 
-/// 严格按「1. MCP -> 2. Plugins -> 3. Core Services」三段顺序推进优雅关闭，共享同一绝对截止时间。
+/// Advance graceful shutdown strictly in the three-phase order "1. MCP -> 2. Plugins -> 3. Core Services", sharing one absolute deadline.
 ///
-/// 第 1 阶段 MCP 失败或超时时提前返回，保留 Agent endpoint 清理与重试能力，禁止在 MCP 未排空前关闭插件；
-/// 第 2 阶段插件失败或超时时记录真实错误并继续关闭第 3 阶段核心服务，避免核心 PTY/SSH 句柄泄漏，且不伪造成功。
+/// Return early if Phase 1 MCP fails or times out, preserving Agent endpoint cleanup and retry; never close plugins before MCP is drained;
+/// On Phase 2 plugin failure or timeout, record the real error and continue closing Phase 3 core services to avoid leaking core PTY/SSH handles, without faking success.
 ///
 /// @author kongweiguang
 pub(super) async fn shutdown_mcp_then_plugins_then_core<M, P, C>(
@@ -313,7 +313,7 @@ where
     }
 }
 
-/// 收尾失败时保留原始错误，同时留下可用于定位的固定资源名。
+/// On cleanup failure keep the original error while also recording a fixed resource name for locating it.
 fn record_shutdown_result(
     failures: &mut Vec<AppError>,
     resource: &'static str,
@@ -325,7 +325,7 @@ fn record_shutdown_result(
     append_failure(failures, result);
 }
 
-/// 诊断只公开产品定义的资源名和错误码，避免写入路径、会话身份或底层错误正文。
+/// Diagnostics expose only product-defined resource names and error codes, never write paths, session identities, or underlying error text.
 fn log_shutdown_failure(resource: &'static str, error: &AppError) {
     tracing::warn!(
         event = "HOST_RESOURCE_STOP_FAILED",
@@ -334,26 +334,26 @@ fn log_shutdown_failure(resource: &'static str, error: &AppError) {
     );
 }
 
-/// 记录一个子系统错误并继续关闭其余资源，避免首个失败跳过后续清理。
+/// Record one subsystem error and continue closing the remaining resources so the first failure does not skip later cleanup.
 fn append_failure(failures: &mut Vec<AppError>, result: AppResult<()>) {
     if let Err(error) = result {
         failures.push(error);
     }
 }
 
-/// 保留全部异步退出错误作为单一安全错误的 source，供诊断继续检查原始 cause。
+/// Keep all async exit errors as the source of a single safe error so diagnostics can inspect the original cause.
 #[derive(Debug)]
 pub(super) struct ShutdownFailures(pub(super) Vec<AppError>);
 
 impl fmt::Display for ShutdownFailures {
-    /// 只展示失败数量，不把协议端点、文件路径或底层错误文本写入用户提示。
+    /// Show only the failure count; do not put protocol endpoints, file paths, or underlying error text into user prompts.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{} 个桌面资源清理步骤失败", self.0.len())
     }
 }
 
 impl Error for ShutdownFailures {
-    /// 将首个有类型的失败保留在标准错误链中；其余失败仍留在聚合 source 中。
+    /// Keep the first typed failure in the standard error chain; the remaining failures stay in the aggregated source.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.0.first().map(|error| error as &(dyn Error + 'static))
     }

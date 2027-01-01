@@ -1,4 +1,4 @@
-//! 隔离原生窗口中的双端主机标签、右键传输与拖拽验收。
+//! Dual-end host tabs, context-menu transfer, and drag acceptance in isolated native windows.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ use super::{
 const SOURCE_FIXTURE_HOST: &str = "transfer-source-fixture";
 const DRAG_PREVIEW_SELECTOR: &str = "files-drag-preview";
 
-/// 仅修改新复制的验收配置，通过现有 CAS 服务生成长名称而不触碰用户配置或 fixture 源。
+/// Modify only the newly copied acceptance config, generating long names through the existing CAS service without touching user config or fixture sources.
 ///
 /// @author kongweiguang
 pub(super) async fn prepare_long_fixture_host_names(
@@ -88,7 +88,7 @@ pub(super) async fn prepare_long_fixture_host_names(
     Ok(())
 }
 
-/// 每个端点都绑定本轮随机目录项，失败时由隔离 fixture 负责后续清理。
+/// Each endpoint binds this round's random directory entry; on failure the isolated fixture handles later cleanup.
 struct WorkspaceFixture {
     source_host: HostId,
     target_host: HostId,
@@ -119,8 +119,8 @@ struct WorkspaceFixture {
     payload: String,
 }
 
-/// 通过真实窗口事件完成主机切换、右键复制和两类拖拽，并以端点与正文回读确认。
-/// 共享页先产生真实任务，再激活独立标签验证其队列为空，防止来源隔离只在测试替身中成立。
+/// Complete host switching, context-menu copy, and both drag types via real window events, confirming by endpoint and body read-back.
+/// The shared page first produces real tasks, then an independent tab verifies its queue is empty, preventing source isolation from holding only in test doubles.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -533,7 +533,7 @@ pub(super) async fn run(
         },
     )
     .await?;
-    // 共享工作台已经完成多次复制；新标签必须保持自己的空队列，不能借用全局任务投影。
+    // The shared workbench already completed several copies; the new tab must keep its own empty queue and cannot borrow the global task projection.
     let independent_rows = window.update(cx, |_, _, app| {
         root.update(app, |root, cx| root.transfer_workspace_acceptance_rows(cx))
     })?;
@@ -625,7 +625,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// 以同一真实窄空目录截取三种外观，保证主题切换没有借用另一份布局或夹具状态。
+/// Capture three appearances with the same real narrow empty directory, ensuring theme switching does not borrow another layout or fixture state.
 ///
 /// @author kongweiguang
 async fn capture_narrow_empty_themes(
@@ -671,7 +671,7 @@ async fn capture_narrow_empty_themes(
     Ok(())
 }
 
-/// 构造单个合法名称的子目标，不把远端 POSIX 路径解释为 Windows 路径。
+/// Construct a single valid-named sub-target, never interpreting a remote POSIX path as a Windows path.
 ///
 /// @author kongweiguang
 fn child(parent: &FileEndpoint, name: &str) -> Result<FileEndpoint, Box<dyn Error>> {
@@ -686,7 +686,7 @@ fn child(parent: &FileEndpoint, name: &str) -> Result<FileEndpoint, Box<dyn Erro
     })
 }
 
-/// 从已知远端子目标得到父目录，避免用字符串猜测目录边界。
+/// Derive the parent directory from the known remote sub-target, avoiding guessing directory boundaries from strings.
 ///
 /// @author kongweiguang
 fn parent_endpoint(endpoint: &FileEndpoint) -> Result<FileEndpoint, Box<dyn Error>> {
@@ -701,7 +701,7 @@ fn parent_endpoint(endpoint: &FileEndpoint) -> Result<FileEndpoint, Box<dyn Erro
     })
 }
 
-/// 在专用根目录下创建互不冲突的本轮数据；每个写入明确要求新建。
+/// Create non-conflicting this-round data under the dedicated root directory; every write explicitly requires new creation.
 ///
 /// @author kongweiguang
 async fn create_fixture(
@@ -831,7 +831,7 @@ async fn create_fixture(
     })
 }
 
-/// 只在全部任务成功后删除本轮精确创建的文件与空目录，不清理未知提交材料。
+/// Delete only the exact files and empty directories created this round after all tasks succeed, not unknown commit material.
 ///
 /// @author kongweiguang
 async fn cleanup_fixture(
@@ -879,7 +879,7 @@ async fn cleanup_fixture(
     Ok(())
 }
 
-/// 复用生产预检创建独立标签，并以稳定 TabId 排除已有标签与重复回执。
+/// Reuse production precheck to create independent tabs and use stable TabId to exclude existing tabs and duplicate receipts.
 ///
 /// @author kongweiguang
 async fn create_transfer_tab(
@@ -926,7 +926,7 @@ async fn create_transfer_tab(
     .await
 }
 
-/// 等待关闭回执和标签从快照移除，再发出下一次关闭以避免资源事务相互覆盖。
+/// Wait for close receipts and tab removal from snapshots before issuing the next close, avoiding resource transactions overwriting each other.
 ///
 /// @author kongweiguang
 async fn wait_transfer_tab_closed(
@@ -951,7 +951,7 @@ async fn wait_transfer_tab_closed(
     .await
 }
 
-/// 从真实会话仓储反复回读两个标签，确认左右端点和目录已保存且互不串写。
+/// Repeatedly read back both tabs from the real session repository, confirming left/right endpoints and directories saved without cross-writes.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -1001,7 +1001,7 @@ async fn wait_persisted_transfer_tabs(
     }
 }
 
-/// 两侧标题与搜索框必须完整落入中央区域；检测真实绘制边界而不是依赖 flex 声明。
+/// Titles and search boxes on both sides must fall fully inside the central area; check real drawn bounds instead of relying on flex declarations.
 ///
 /// @author kongweiguang
 fn assert_browser_geometry(
@@ -1040,7 +1040,7 @@ fn assert_browser_geometry(
     Ok(())
 }
 
-/// 窄窗通过右栏图标关闭原 fixture 面板，为双列传输台提供真实可用宽度。
+/// In narrow windows close the original fixture panel via the right-rail icon to give the dual-column transfer desk real usable width.
 ///
 /// @author kongweiguang
 pub(super) async fn close_fixture_rail_for_narrow(
@@ -1090,7 +1090,7 @@ pub(super) async fn close_fixture_rail_for_narrow(
     .await
 }
 
-/// 只点击当前实际绘制的可访问控件，避免用内部动作冒充用户输入。
+/// Click only accessible controls actually drawn this frame, avoiding internal actions impersonating user input.
 ///
 /// @author kongweiguang
 pub(super) fn click_visible_element(
@@ -1132,7 +1132,7 @@ pub(super) fn click_visible_element(
     Ok(())
 }
 
-/// 窄窗使用真实分隔条拖到约 200 逻辑像素，再以绘制边界确认，而非假设窗口宽度等于面板宽度。
+/// In narrow windows drag the real splitter to about 200 logical pixels and confirm by drawn bounds, not assuming window width equals panel width.
 ///
 /// @author kongweiguang
 async fn resize_left_panel_to_narrow(
@@ -1207,8 +1207,8 @@ async fn resize_left_panel_to_narrow(
     }
 }
 
-/// 在重复主机标签仍存在时回读两侧真实绘制边界，并留存关闭命中前的截图。
-/// 只有完整 chip、关闭按钮与搜索入口互不遮挡时才接受；等待布局滚动的下一帧。
+/// Read back both sides' real drawn bounds while duplicate host tabs still exist, and keep a screenshot before the close hit.
+/// Accept only when complete chip, close button, and search entry do not occlude each other; wait for the next frame after layout scroll.
 ///
 /// @author kongweiguang
 async fn capture_active_chip_geometry(
@@ -1284,7 +1284,7 @@ async fn capture_active_chip_geometry(
     }
 }
 
-/// 在生产搜索框输入主机 ID 并验证受控搜索词；窄窗失败保留输入前后焦点和真实几何。
+/// Type the host ID into the production search box and verify the controlled query; narrow-window failure keeps focus and real geometry before/after input.
 ///
 /// @author kongweiguang
 pub(super) async fn select_host(
@@ -1344,7 +1344,7 @@ pub(super) async fn select_host(
     Ok(())
 }
 
-/// 只读记录当前标签、文件端点、搜索词、焦点和候选项边界；不通过探针改变输入状态。
+/// Read-only record current tab, file endpoint, query, focus, and candidate bounds; do not change input state via probes.
 ///
 /// @author kongweiguang
 fn capture_host_search_state(
@@ -1417,7 +1417,7 @@ fn capture_host_search_state(
     Ok(())
 }
 
-/// 窄窗中先滚动标签视口，再仅点击目标和实际裁剪区域的交集，避免误命中旁边的搜索框。
+/// In narrow windows scroll the tab viewport first, then click only the intersection of target and actual clip area, avoiding hitting the adjacent search box.
 ///
 /// @author kongweiguang
 async fn click_host_tab(
@@ -1501,7 +1501,7 @@ async fn click_host_tab(
     Err(io::Error::other(format!("主机标签 {target} 无法滚入可视区域")).into())
 }
 
-/// 等待当前真实绘制树出现指定控件，防止读取上一帧布局后误点。
+/// Wait for the specified control to appear in the current real draw tree, preventing clicks based on the previous frame's layout.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_selector(
@@ -1524,7 +1524,7 @@ pub(super) async fn wait_selector(
     }
 }
 
-/// 端点和目录完成必须同时匹配；错误只报告所选目标，不隐式回退。
+/// Endpoint and directory completion must match together; errors report only the selected target without implicit fallback.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_endpoint(
@@ -1549,7 +1549,7 @@ pub(super) async fn wait_endpoint(
     .await
 }
 
-/// 本机标签只在真实本机目录已读回后计为激活成功。
+/// Local tabs count as active only after the real local directory has been read back.
 ///
 /// @author kongweiguang
 async fn wait_local(
@@ -1569,7 +1569,7 @@ async fn wait_local(
     .await
 }
 
-/// 通过稳定标签 ID 区分同主机重复标签，禁止用主机名代替当前活动项。
+/// Distinguish duplicate tabs of the same host by stable tab ID; never substitute host name for the current active item.
 ///
 /// @author kongweiguang
 async fn wait_active_host_tab(
@@ -1591,7 +1591,7 @@ async fn wait_active_host_tab(
     .await
 }
 
-/// 真实行点击后核对选择集合，避免把仅有焦点的行当作可传输选择。
+/// Check the selection set after a real row click, avoiding treating a merely focused row as a transferable selection.
 ///
 /// @author kongweiguang
 async fn wait_selected(
@@ -1610,7 +1610,7 @@ async fn wait_selected(
     .await
 }
 
-/// 捕获真实行、列表裁切、目录和选择，供每次滚动与点击前后的状态对照。
+/// Capture real rows, list clipping, catalog, and selection for state comparison before/after each scroll and click.
 ///
 /// @author kongweiguang
 fn fixture_row_geometry(
@@ -1660,7 +1660,7 @@ fn fixture_row_geometry(
         .map_err(Into::into)
 }
 
-/// 记录中央列表目录与选区，再使用与右栏相同的真实滚动查找流程。
+/// Record the central list catalog and selection, then use the same real scroll search flow as the right rail.
 ///
 /// @author kongweiguang
 async fn reveal_fixture_row(
@@ -1690,7 +1690,7 @@ async fn reveal_fixture_row(
     .await
 }
 
-/// 已挂载的虚拟行按实际裁切区域对齐；未挂载时从顶部小步扫描，避免窄视口跨过目标。
+/// Align mounted virtual rows to the actual clip area; when unmounted scan from the top in small steps to avoid a narrow viewport skipping the target.
 ///
 /// @author kongweiguang
 pub(super) async fn reveal_file_row(
@@ -1825,7 +1825,7 @@ pub(super) async fn reveal_file_row(
     Err(io::Error::other(format!("文件行未进入列表裁切区域: {row_selector}")).into())
 }
 
-/// 文件行必须完整处于列表与窗口共同区域，避免滚动区外的调试坐标点击到预览或队列。
+/// File rows must lie fully in the shared list/window area, avoiding clicks at out-of-scroll debug coordinates landing on preview or queue.
 ///
 /// @author kongweiguang
 fn row_inside_clip(row: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
@@ -1838,7 +1838,7 @@ fn row_inside_clip(row: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
         && row.origin.y + row.size.height <= clip.origin.y + clip.size.height + epsilon
 }
 
-/// 真实点击后仍以唯一选择回读为准，并保存失败时的最新画面及目录状态。
+/// After a real click still rely on unique selection read-back, saving the latest frame and catalog state on failure.
 ///
 /// @author kongweiguang
 async fn click_fixture_row(
@@ -1874,7 +1874,7 @@ async fn click_fixture_row(
     result
 }
 
-/// 双击前先显露列表行；第二次按下前复核裁切，防止两次点击落到不同位置。
+/// Reveal the list row before double-click; recheck clipping before the second press so both clicks do not land at different positions.
 ///
 /// @author kongweiguang
 pub(super) async fn double_click_selector(
@@ -1923,7 +1923,7 @@ pub(super) async fn double_click_selector(
     Ok(())
 }
 
-/// 右键前按实际列表裁切显露目标，再使用真实事件打开生产上下文菜单。
+/// Before right-click, reveal the target per actual list clipping, then open the production context menu with real events.
 ///
 /// @author kongweiguang
 async fn open_context_menu(
@@ -1976,7 +1976,7 @@ async fn open_context_menu(
     wait_selector(cx, window, "rr-popup-menu").await
 }
 
-/// 从真实无障碍菜单检查常用命令和移除项，避免截图遮挡导致的误判。
+/// Check common commands and remove items from the real accessible menu, avoiding misjudgment from screenshot occlusion.
 ///
 /// @author kongweiguang
 fn check_file_menu(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
@@ -2018,7 +2018,7 @@ fn check_file_menu(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box
     Ok(())
 }
 
-/// 在已打开的真实菜单中按目标侧的无障碍标签定位复制命令并发出鼠标事件。
+/// Locate the copy command by target-side accessibility label in the already open real menu and send mouse events.
 ///
 /// @author kongweiguang
 fn click_copy_menu_item(
@@ -2071,7 +2071,7 @@ fn click_copy_menu_item(
     Ok(())
 }
 
-/// Escape 只关闭顶部菜单，并等待控件从真实绘制树消失。
+/// Escape closes only the top menu; wait for the control to disappear from the real draw tree.
 ///
 /// @author kongweiguang
 async fn dismiss_menu(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
@@ -2103,7 +2103,7 @@ async fn dismiss_menu(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), 
     }
 }
 
-/// 拖动前后读取预览与鼠标差值，确认小预览随光标而不是停在原文件行。
+/// Read preview and mouse delta before and after drag, confirming the small preview follows the cursor instead of staying at the original file row.
 ///
 /// @author kongweiguang
 async fn drag_to_other_side(
@@ -2232,7 +2232,7 @@ async fn drag_to_other_side(
     Ok(())
 }
 
-/// 等待拖拽预览真实绘制，不能仅凭开始拖动的事件判断预览存在。
+/// Wait for the drag preview to actually draw; the drag-start event alone cannot prove the preview exists.
 ///
 /// @author kongweiguang
 async fn wait_drag_preview(
@@ -2250,7 +2250,7 @@ async fn wait_drag_preview(
         .map_err(Into::into)
 }
 
-/// 只接受精确源、目标、类型和已确认提交回执的终态，失败按原始队列状态报告。
+/// Accept only terminal states with exact source, target, type, and confirmed commit receipt; failures report the original queue state.
 ///
 /// @author kongweiguang
 async fn wait_transfer(
@@ -2296,7 +2296,7 @@ async fn wait_transfer(
     .await
 }
 
-/// 完整读取两端文本并核对原 endpoint 和内容，传输状态不能代替实际数据结果。
+/// Fully read both ends' text and verify original endpoint and content; transfer status cannot substitute for actual data results.
 ///
 /// @author kongweiguang
 pub(super) async fn assert_text(
@@ -2319,7 +2319,7 @@ pub(super) async fn assert_text(
     Ok(())
 }
 
-/// 恢复原 fixture 终端，保持后续右栏验证目标与本轮启动时一致。
+/// Restore the original fixture terminal to keep later right-rail verification targets matching this round's launch.
 ///
 /// @author kongweiguang
 async fn restore_terminal(

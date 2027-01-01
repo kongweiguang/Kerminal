@@ -1,4 +1,4 @@
-//! 正式原生RPC列表十万行采样，保留帧时间线和业务行可见证据。
+//! Formal native RPC list 100k-row sampling, retaining frame timeline and business row visibility evidence.
 //! @author kongweiguang
 
 use crate::{
@@ -40,36 +40,36 @@ const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(16);
 const TOTAL_ROWS: usize = 100_000;
 const CONTINUOUS_TARGETS: usize = 500;
-/// 与 PowerShell 门禁共用同一帧样本下限，单帧或少量帧不能证明列表在采样窗内持续呈现。
+/// Share the same frame-sample floor as the PowerShell gate; one or a few frames cannot prove the list was continuously rendered in the sampling window.
 const MIN_FRAME_SAMPLES: usize = 100;
-/// 采样窗前后的每一半都必须有独立帧证据，不能用集中在某一瞬间的帧冒充整窗活动。
+/// Each half before and after the sampling window must have independent frame evidence; frames clustered at one instant cannot stand for whole-window activity.
 const MIN_FRAME_SAMPLES_PER_HALF: usize = MIN_FRAME_SAMPLES / 2;
-/// 即使视口很小，观测跨度也不能低于八行；避免两行报告绕过前向页证明。
+/// Even with a tiny viewport, the observation span cannot be below eight rows, avoiding two-row reports bypassing forward-page proof.
 const MIN_OBSERVED_SPAN: usize = 8;
-/// 连续阶段只接受真实前向：观测起点不得回到请求前范围，也无须超过目标太多；
-/// 渲染超采样在起点和跨度上各保留两行的可解释余量，超过即视为范围漂移而非同一页前进。
+/// Continuous phases accept only real forward progress: the observation start must not return before the request range, and need not exceed the target by much;
+/// render oversampling keeps two rows of explainable slack in start and span; exceeding that is range drift, not forward progress on the same page.
 const CONTINUOUS_RANGE_TOLERANCE: usize = 2;
-/// 逐条观测与报告共用同一输入来源文本，PS 门禁可拒绝把物理输入或其它滚动通道写进证据。
+/// Per-item observations and the report share the same input source text so the PS gate can reject physical input or other scroll channels in evidence.
 const INPUT_MODE: &str = "production VirtualListScrollHandle.scroll_to_item";
-/// 正式 RPC 列表身份固定到具体外部插件、视图和 Sidecar 运行时，宿主 fixture 不能靠相同快照形状冒充。
+/// Formal RPC list identity is pinned to the specific external plugin, view, and Sidecar runtime; host fixtures cannot impersonate by matching snapshot shape.
 const LIST_CONTENT_ID: &str = "test.list-performance/records";
 const LIST_PLUGIN_ID: &str = "test.list-performance";
 const LIST_VIEW: &str = "records";
 const LIST_RUNTIME: &str = "sidecar";
 const HOST_LIST_CONTENT_ID: &str = "acceptance.host-list";
 const HOST_LIST_PLUGIN_ID: &str = "fixture.host-list";
-/// 副本不可变策略同时写入报告与 PS 门禁；只读位与摘要重算共同覆盖原地写和同尺寸换入。
+/// The immutable-copy policy is written into both report and PS gate; read-only bits and digest recomputation together cover in-place writes and same-size swaps.
 const IMMUTABLE_COPY_MODE: &str = "all acceptance-copy files set read-only before startup; full-tree digest recomputed after sampling";
-/// 摘要规则同时写进报告并逐字校验，跨语言重算不能各自漂移到不同拼接方式。
+/// The digest rule is written into the report and checked verbatim so cross-language recomputation cannot drift to different concatenation.
 const PLUGIN_DIGEST_RULE: &str = "sha256 over all regular files under plugin root, sorted by ordinal UTF-8 path bytes, each file contributing uint64-le path length, path bytes, uint64-le content length, content bytes";
-/// 预暖末目标停在 20_000；采样首目标必须由实际可视范围重新推导，不能与它原地重合。
+/// Warmup ends at 20_000; the first sampling target must be re-derived from the actual visible range and cannot coincide with it.
 const WARMUP_TARGETS: [usize; 2] = [50_000, 20_000];
-/// 15 个首中末目标显式避开相邻重复，避免把原地滚动算作一次往返。
+/// The 15 first/middle/last targets explicitly avoid adjacent duplicates, avoiding counting an in-place scroll as a round trip.
 const ROUNDTRIP_TARGETS: [usize; 15] = [
     0, 49_999, 99_999, 49_999, 0, 49_999, 0, 99_999, 0, 49_999, 0, 99_999, 49_999, 0, 49_999,
 ];
 
-/// 可视范围来自renderer最近一帧实际构造的范围，包含其绘制超采样，不代表物理显示边界。
+/// The visible range comes from the range actually built by the renderer in its latest frame, including render oversampling, not physical display bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VisibleRange {
     start: usize,
@@ -77,13 +77,13 @@ struct VisibleRange {
 }
 
 impl VisibleRange {
-    /// 只按半开区间判断，目标恰在 end 时属于视口之外的真实前进位置。
+    /// Judge only by half-open range; a target exactly at end is a real forward position outside the viewport.
     fn contains(self, index: usize) -> bool {
         index >= self.start && index < self.end
     }
 }
 
-/// 一次列表快照解析出的强类型证据；字符串、数字和布尔字段都在解析处失败关闭。
+/// Strongly typed evidence parsed from one list snapshot; string, numeric, and boolean fields all fail closed at parse time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListEvidence {
     instance: String,
@@ -97,14 +97,14 @@ struct ListEvidence {
     fetch_errors: u64,
 }
 
-/// 列表尚未就绪与已经可验证必须区分，避免把Opening或缺失集合当成成功样本。
+/// Not-ready and verifiable lists must be distinguished, avoiding treating Opening or a missing collection as a success sample.
 #[derive(Debug)]
 enum ListSnapshot {
     Waiting,
     Ready(ListEvidence),
 }
 
-/// 插件实例身份和进程代次共同固定采样归属；任一变化都说明发生了重建或重启。
+/// Plugin instance identity and process generation pin the sample ownership; any change means a rebuild or restart occurred.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ExpectedInstance {
     instance: String,
@@ -118,22 +118,22 @@ struct Options {
     theme: String,
 }
 
-/// 独立根和正式插件扫描保持与产品相同组合；结束始终等待正常关闭截止时间。
+/// Isolated root and formal plugin scanning keep the same composition as production; ending always awaits the normal shutdown deadline.
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut options = options(std::env::args_os().skip(2))?;
     fs::create_dir(&options.output)?;
-    // 宿主必须从输出根内的验收副本读取插件：原 fixture 之后被改动或替换都不会影响本轮
-    // 实际执行的字节，PS 也能对报告声明的同一目录独立重算摘要。
+    // The host must read plugins from the acceptance copy under the output root: later changes or replacement of the original fixture do not affect bytes actually
+    // executed this round, and PS can independently recompute the digest for the same directory declared in the report.
     let source_plugin = options.plugin.clone();
     let plugin_copy = options.output.join("plugin");
     copy_plugin_tree(&source_plugin, &plugin_copy)?;
-    // 副本文件在启动前统一设为只读；宿主只能读取，运行期间任何写入都会失败，
-    // 再配合采样结束摘要重算覆盖同尺寸换入换出的替换场景。
+    // Copy files are set read-only uniformly before startup; the host can only read, any runtime write fails,
+    // and digest recomputation at sampling end covers same-size swap replacement scenarios.
     mark_copy_read_only(&plugin_copy)?;
     options.plugin = plugin_copy.canonicalize()?;
     let config = options.output.join("config");
     fs::create_dir(&config)?;
-    // SAFETY: 本入口尚未创建线程，只设置当前候选的独立数据根。
+    // SAFETY: This entry has not created threads yet; only the current candidate's isolated data root is set.
     unsafe {
         std::env::set_var("KERMINAL_CONFIG_ROOT", &config);
     }
@@ -158,8 +158,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     {
         return Err(io::Error::other("十万行fixture未加载").into());
     }
-    // 候选身份必须绑定实际执行的全部包文件：Sidecar 二进制、native 视图和清单本身都在内，
-    // 只摘要 manifest/resources 会让替换 Sidecar 却复用旧摘要的候选混过验收。
+    // Candidate identity must bind all package files actually executed: Sidecar binary, native views, and the manifest itself;
+    // hashing only manifest/resources would let a candidate that replaced the Sidecar while reusing the old digest slip past acceptance.
     let plugin_hash = plugin_tree_digest(&options.plugin)?;
     let catalogs = startup.catalogs("en")?;
     bootstrap::run_after_migration(
@@ -188,7 +188,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     runtime.shutdown();
     let (mut report, _) = ui?;
     shutdown?;
-    // 副本在采样窗内必须保持逐字节不变；PS 会从同一路径重算摘要，任何中途替换都在两处暴露。
+    // Copies must remain byte-identical during the sampling window; PS recomputes the digest from the same path, exposing any mid-run replacement in both places.
     if plugin_tree_digest(&options.plugin)? != plugin_hash {
         return Err(io::Error::other("插件验收副本在采样期间发生变化").into());
     }
@@ -207,7 +207,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 参数必须明确绑定候选插件和全新根，不回退用户数据目录或忽略未知选项。
+/// Arguments must explicitly bind the candidate plugin and a fresh root, never falling back to user data directories or ignoring unknown options.
 fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io::Error> {
     let mut values = std::collections::BTreeMap::new();
     let mut arguments = arguments.into_iter();
@@ -253,13 +253,13 @@ fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io:
     })
 }
 
-/// 摘要固定真实文件字节，文件名或版本不能代替候选身份。
+/// Digests pin real file bytes; file names or versions cannot substitute for candidate identity.
 fn digest(bytes: &[u8]) -> String {
     kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
-/// 包内全部普通文件按路径字节序参与摘要；路径与内容各自长度前缀，
-/// 使文件名和内容边界不会因简单拼接产生歧义，也让 PowerShell 能独立重算出同一结果。
+/// All regular files in the package participate in the digest in path byte order; paths and contents are each length-prefixed,
+/// so filename and content boundaries are unambiguous under simple concatenation and PowerShell can independently recompute the same result.
 fn plugin_content_digest(files: &std::collections::BTreeMap<String, Vec<u8>>) -> String {
     let mut hash = Sha256::new();
     for (path, bytes) in files {
@@ -271,15 +271,15 @@ fn plugin_content_digest(files: &std::collections::BTreeMap<String, Vec<u8>>) ->
     kerminal_infrastructure::encode_lower_hex(&hash.finalize())
 }
 
-/// 从验收副本递归读取全部普通文件并按共享规则摘要；PS 对同一目录使用相同路径字节序和
-/// 长度前缀，因此任何额外注入、二进制替换或视图修改都会让两侧摘要同时变化。
+/// Recursively read all regular files from the acceptance copy and digest by shared rules; PS uses the same path byte order and
+/// length prefixes on the same directory, so any extra injection, binary replacement, or view edit changes both digests.
 fn plugin_tree_digest(directory: &Path) -> Result<String, io::Error> {
     let mut files = BTreeMap::new();
     collect_plugin_files(directory, directory, &mut files)?;
     Ok(plugin_content_digest(&files))
 }
 
-/// 递归枚举普通文件并拒绝链接；相对路径统一使用 `/`，与 PowerShell 重算规则逐字一致。
+/// Recursively enumerate regular files and reject links; relative paths uniformly use `/`, matching the PowerShell recomputation rules verbatim.
 fn collect_plugin_files(
     root: &Path,
     directory: &Path,
@@ -323,15 +323,15 @@ fn collect_plugin_files(
     Ok(())
 }
 
-/// 逐项复制插件包并拒绝链接；验收副本必须只包含本轮输出根内的普通文件，
-/// 否则宿主仍可能读取连接指向的外部字节，摘要也无法代表实际执行内容。
+/// Copy the plugin package item by item and reject links; the acceptance copy must contain only regular files under this round's output root,
+/// otherwise the host could still read external bytes through links, and the digest would not represent executed content.
 fn copy_plugin_tree(source: &Path, target: &Path) -> Result<(), io::Error> {
     fs::create_dir(target)?;
     copy_plugin_directory(source, target)
 }
 
-/// 递归把副本普通文件设为只读；目录保持可遍历，宿主只读路径不受影响。
-/// 只读位阻止原地覆盖，采样结束的全文件摘要再拦截删除后同尺寸换入。
+/// Recursively set copied regular files read-only; directories stay traversable, and the host read-only path is unaffected.
+/// The read-only bit blocks in-place overwrite, and the full-file digest at sampling end catches delete-then-same-size-swap.
 fn mark_copy_read_only(directory: &Path) -> Result<(), io::Error> {
     let mut entries = fs::read_dir(directory)
         .map_err(|error| io::Error::other(format!("读取插件副本目录失败：{error}")))?
@@ -354,7 +354,7 @@ fn mark_copy_read_only(directory: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 目录递归保持普通文件与目录语义；排序只让失败诊断稳定，不参与摘要计算。
+/// Directory recursion keeps regular file and directory semantics; sorting only stabilizes failure diagnostics and does not affect digest computation.
 fn copy_plugin_directory(source: &Path, target: &Path) -> Result<(), io::Error> {
     let mut entries = fs::read_dir(source)
         .map_err(|error| io::Error::other(format!("读取插件目录失败：{error}")))?
@@ -389,7 +389,7 @@ fn copy_plugin_directory(source: &Path, target: &Path) -> Result<(), io::Error> 
     Ok(())
 }
 
-/// 私有桌面的真实可见窗口沿普通 Root 装配；退出必须收到生产关闭回执。
+/// The real visible window on the private desktop assembles along the ordinary Root path; exit must receive a production shutdown receipt.
 fn run_window(
     services: AppServices,
     options: &Options,
@@ -463,17 +463,17 @@ fn run_window(
     Ok((report, deadline))
 }
 
-/// 临时采样状态必须在异常返回时也恢复，避免影响同进程其他验收。
+/// Temporary sampling state must be restored even on abnormal return, avoiding affecting other acceptance runs in the same process.
 struct TraceRestore(bool);
 impl Drop for TraceRestore {
-    /// 恢复原始开关，不把验收采样遗留为应用默认设置。
+    /// Restore original switches and never leave acceptance sampling as an application default.
     fn drop(&mut self) {
         profiler::set_trace_enabled(self.0);
     }
 }
 
-/// 按可视页采样后由单一生产退出事务完成内容收尾，避免额外异步关闭与工作区保存竞争。
-/// 轮询只证明业务行构造已可观察，不能当作显示延迟。
+/// After sampling visible pages, finish content teardown in a single production exit transaction, avoiding races between extra async closes and workspace saves.
+/// Polling only proves business row construction is observable and cannot be treated as display latency.
 async fn exercise(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -486,8 +486,8 @@ async fn exercise(
         })
     })?;
     wait_workspace(cx, root, window).await?;
-    // 标签身份是整轮来源绑定的锚点：之后每次快照都要求它仍是活动外部内容标签，
-    // 不能靠活动作用域滚动到哪个列表就采哪个列表。
+    // Tab identity is the anchor for source binding this round: every later snapshot requires it to still be the active external content tab,
+    // never sampling whichever list the active scope scrolls to.
     let tab = window.update(cx, |_, window, app| {
         root.update(app, |root, cx| {
             root.set_right_rail_acceptance_theme(
@@ -501,7 +501,7 @@ async fn exercise(
             root.plugin_list_performance_open(window, cx)
         })
     })??;
-    // 首屏先建立实例和代次基线；之后每个目标都必须由同一实例构造，不能用替身范围补位。
+    // The first screen establishes instance and generation baselines; each later target must be built by the same instance, never filled in by substitute ranges.
     let (first, first_evidence) = wait_target(cx, root, window, &tab, 0, None, None).await?;
     let source = inspect_source(&first, &tab)?
         .ok_or_else(|| io::Error::other("首屏就绪后仍缺少来源证据"))?;
@@ -509,10 +509,10 @@ async fn exercise(
         instance: first_evidence.instance.clone(),
         generation: first_evidence.generation,
     };
-    // 首屏范围是整条证据链的唯一锚点：之后每一步的请求前范围必须等于上一步实际观测范围，
-    // 这样 PS 侧能逐条重放，无法通过删改中间观测伪造跳步或往返。
+    // The first screen range is the sole anchor of the evidence chain: each later pre-request range must equal the previous actually observed range,
+    // so PS can replay item by item and cannot fake skipped steps or round trips by deleting or editing intermediate observations.
     let mut previous_visible = first_evidence.range;
-    // 先完成远离 0 的预暖，再让采样首目标由实际可视范围推导，避免预暖和首个样本原地重合。
+    // Complete warmup far from 0 first, then derive the first sampling target from the actual visible range to avoid coinciding with warmup.
     let mut warmup_targets = Vec::with_capacity(WARMUP_TARGETS.len());
     let mut warmup_observations = Vec::with_capacity(WARMUP_TARGETS.len());
     for (step, index) in WARMUP_TARGETS.into_iter().enumerate() {
@@ -541,7 +541,7 @@ async fn exercise(
         warmup_targets.push(index);
     }
     let sampling_started_unix_ms = unix_ms()?;
-    // 采样窗起点读取累计分页计数；结束后再读同一字段，成功的净增长证明目标行由本轮新页构造。
+    // Read the cumulative page count at the sampling window start; re-read the same field at end, and a positive net gain proves target rows were newly built this round.
     let fetch_start = current_evidence(cx, root, window, &tab)?;
     let origin = Instant::now();
     let old_trace = profiler::trace_enabled();
@@ -555,7 +555,7 @@ async fn exercise(
         (
             window.frame_duration_snapshot(),
             window.window_handle().window_id(),
-            // visible只在采样起点读取一次；它是OS窗口可见性，列表的content可见性由每帧快照单独记录。
+            // visible is read once at sampling start; it is OS window visibility, while list content visibility is recorded separately per-frame snapshots.
             json!({"viewport":[viewport.width.as_f32(),viewport.height.as_f32()],"scaleFactor":window.scale_factor(),"fontFamily":theme.font_family.to_string(),"fontSize":theme.font_size.as_f32(),"darkMode":theme.is_dark(),"themeScope":"darkMode read from the live GPUI Theme at sampling start; system mode is not forced to a specific appearance","debugAssertions":cfg!(debug_assertions),"targetOs":std::env::consts::OS,"targetArch":std::env::consts::ARCH,"visible":window.is_visible(),"visibleScope":"OS window visibility sampled once at sampling start; list.visible is renderer content visibility, not OS window visibility","visibleSampledAt":"sampling-start","active":window.is_window_active(),"activeScope":"OS window active state sampled once at sampling start in a private desktop; not proof the window remained focused or received user input","nativeIsolation":isolation}),
         )
     })?;
@@ -566,7 +566,7 @@ async fn exercise(
         .last()
         .copied()
         .ok_or_else(|| io::Error::other("缺少预暖目标"))?;
-    // 连续阶段把实际可视跨度作为步距，目标至少领先一整页；极高视口下无法继续前进时显式失败。
+    // Continuous phases use the actual visible span as step size, with the target at least one full page ahead; explicitly fail when a huge viewport cannot advance.
     for step in 0..CONTINUOUS_TARGETS {
         let baseline = current_range(cx, root, window, &tab)?;
         require_contiguous_baseline(baseline, previous_visible)?;
@@ -584,8 +584,8 @@ async fn exercise(
             Some(&expected),
         )
         .await?;
-        // 连续阶段必须真实前向：仅“范围发生变化”仍可能回到第 0 行或跳到无关区域，
-        // 因此这里同时约束起点、目标邻近度和跨度，与 PS 对同一条观测做逐项重放。
+        // Continuous phases must move truly forward: "range changed" alone could return to row 0 or jump to an unrelated area,
+        // so start, target proximity, and span are all constrained here, matching PS replay of the same observation item by item.
         validate_continuous_forward(baseline, target, observed.range, minimum_observed_span)?;
         drain_frames(&mut collector, window_id, origin, &mut raw);
         observations.push(observation(
@@ -601,7 +601,7 @@ async fn exercise(
         previous_visible = observed.range;
         previous_target = target;
     }
-    // 15 个首中末目标按显式序列验证；相邻目标不同，且每个目标都必须落在请求后的新范围。
+    // The 15 first/middle/last targets are verified by an explicit sequence; adjacent targets differ and each must fall in the new post-request range.
     if ROUNDTRIP_TARGETS.windows(2).any(|pair| pair[0] == pair[1])
         || ROUNDTRIP_TARGETS[0] == previous_target
     {
@@ -623,7 +623,7 @@ async fn exercise(
             Some(&expected),
         )
         .await?;
-        // 往返阶段同样要求完整视口跨度，不能以两行残片证明目标页。
+        // Round-trip phases also require a full viewport span; a two-row fragment cannot prove the target page.
         validate_observed_span(observed.range, minimum_observed_span)?;
         drain_frames(&mut collector, window_id, origin, &mut raw);
         observations.push(observation(
@@ -638,8 +638,8 @@ async fn exercise(
         ));
         previous_visible = observed.range;
     }
-    // 等待已排队的原生呈现收尾；不主动draw制造性能样本。时间窗在收尾帧之后闭合，
-    // 这样 raw-frames 中每条记录都落在报告声明的采样窗内，PS 不会把收尾帧误判为窗外数据。
+    // Wait for already-queued native presentation to finish; do not draw actively to manufacture performance samples. The time window closes after the final frame,
+    // so every raw-frames record falls within the report-declared sampling window, and PS does not misjudge the final frame as out-of-window data.
     cx.background_executor()
         .timer(Duration::from_millis(120))
         .await;
@@ -655,7 +655,7 @@ async fn exercise(
     {
         return Err(io::Error::other("列表采样墙钟与单调时钟不一致").into());
     }
-    // 成功页计数必须在采样窗内净增长；仅读取缓存或重复旧行不能作为本轮目标行证据。
+    // Success page counts must grow net within the sampling window; reading cache or repeating old rows is not evidence of this round's target rows.
     let fetch_end = current_evidence(cx, root, window, &tab)?;
     if fetch_end.fetch_successes <= fetch_start.fetch_successes || fetch_end.fetch_errors > 0 {
         return Err(io::Error::other(format!(
@@ -698,7 +698,7 @@ async fn exercise(
         ))
         .into());
     }
-    // 前后两半各自都需要达到下限的一半，防止帧集中在采样窗某一瞬间。
+    // Both the first and second halves must each reach half the floor, preventing frames from clustering at one instant of the sampling window.
     for (kind, first, second) in [
         (
             "draw",
@@ -726,7 +726,7 @@ async fn exercise(
         options.output.join("row-observations.json"),
         serde_json::to_vec_pretty(&observations)?,
     )?;
-    // 由同一生产退出事务关闭内容并保存工作区，不能先发异步关标签再立即退出形成 Busy 竞态。
+    // Close content and save the workspace in the same production exit transaction; do not send async tab close then exit immediately, creating a Busy race.
     window.update(cx, |_, _, app| {
         root.update(app, |root, cx| root.request_quit(QuitIntent::Exit, cx))
     })?;
@@ -750,7 +750,7 @@ async fn exercise(
     )
 }
 
-/// 观测只把请求前范围、请求后范围和原始实体快照并列保存；不从样本推导帧率或物理显示时延。
+/// Observations store pre-request range, post-request range, and raw entity snapshot side by side; frame rate or physical display latency is not derived from samples.
 fn observation(
     phase: &str,
     step: usize,
@@ -776,7 +776,7 @@ fn observation(
     })
 }
 
-/// 预暖同样留下可重放的请求前/请求后范围；只有确实观测到目标行，预暖才不能被报告口头声明代替。
+/// Warmup also leaves replayable pre/post-request ranges; only actually observing the target row keeps warmup from being a verbal report claim.
 fn warmup_observation(
     step: usize,
     index: usize,
@@ -797,7 +797,7 @@ fn warmup_observation(
     })
 }
 
-/// 请求前范围必须等于上一观测到的范围；不连续说明中间存在未记录滚动，证据链无法重放。
+/// The pre-request range must equal the previously observed range; discontinuity means unrecorded scrolling in between and the evidence chain cannot replay.
 fn require_contiguous_baseline(
     baseline: VisibleRange,
     previous_visible: VisibleRange,
@@ -811,7 +811,7 @@ fn require_contiguous_baseline(
     Ok(())
 }
 
-/// 请求前范围必须来自已就绪列表；未就绪立即显式失败，不能默认为空视口后继续采样。
+/// The pre-request range must come from a ready list; not ready fails explicitly immediately and never defaults to an empty viewport to keep sampling.
 fn current_range(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -821,8 +821,8 @@ fn current_range(
     Ok(current_evidence(cx, root, window, tab)?.range)
 }
 
-/// 读取同一标签当前就绪证据；采样窗起点/终点和请求前范围共用这条路径，
-/// 避免两处各自解析导致计数或实例绑定漂移。
+/// Read the current ready evidence for the same tab; sampling window start/end and pre-request range share this path,
+/// avoiding separate parsing causing count or instance binding drift.
 fn current_evidence(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -852,7 +852,7 @@ fn current_evidence(
     }
 }
 
-/// 工作区与设置就绪只作为打开前提；列表内容仍由wait_target逐帧验证，不能相互代替。
+/// Workspace and settings readiness are only open preconditions; list content is still verified frame by frame by wait_target and cannot substitute.
 async fn wait_workspace(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -877,8 +877,8 @@ async fn wait_workspace(
     }
 }
 
-/// 只有目标在请求前范围之外、落入请求后新范围、并对应真实构造业务键时才完成；
-/// 旧帧继续保持等待，空动作最终超时，类型错误由快照解析立即失败关闭。
+/// Complete only when the target is outside the pre-request range, falls in the new post-request range, and maps to a real constructed business key;
+/// old frames keep waiting, empty actions eventually time out, and type errors fail closed immediately at snapshot parse.
 async fn wait_target(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -899,8 +899,8 @@ async fn wait_target(
                 root.plugin_list_performance_snapshot_for_tab(tab, cx)
             })
         })?;
-        // 来源绑定先于列表解析：活动标签被切走或内容提供方不符时立即失败，
-        // 不能等到超时后把“采不到目标行”当作唯一诊断。
+        // Source binding precedes list parsing: fail immediately if the active tab switches away or the content provider mismatches,
+        // rather than waiting for timeout and treating "cannot sample target row" as the sole diagnostic.
         inspect_source(&snapshot, tab)?;
         match inspect_list(&snapshot)? {
             ListSnapshot::Waiting => {}
@@ -949,7 +949,7 @@ async fn wait_target(
     }
 }
 
-/// 所有滚动都走生产验收入口；错误保持原类型返回，不能把无效索引伪装成一次空滚动。
+/// All scrolling goes through the production acceptance entry; errors return with original types, never disguising an invalid index as an empty scroll.
 fn request_scroll(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -964,7 +964,7 @@ fn request_scroll(
     Ok(())
 }
 
-/// 连续步距使用实际可视跨度：目标至少领先当前范围一整页，极大视口无法继续时明确失败。
+/// Continuous step size uses the actual visible span: the target is at least one full page ahead of the current range, failing explicitly when a huge viewport cannot advance.
 fn continuous_target(
     baseline: VisibleRange,
     previous_target: Option<usize>,
@@ -992,7 +992,7 @@ fn continuous_target(
     Ok(target)
 }
 
-/// 请求前就拒绝已可见或越界目标，避免把原地滚动或无效索引当作真实位移。
+/// Reject already-visible or out-of-bounds targets before requesting, avoiding treating in-place scroll or invalid index as real movement.
 fn validate_request_target(
     baseline: VisibleRange,
     target: usize,
@@ -1010,7 +1010,7 @@ fn validate_request_target(
     Ok(())
 }
 
-/// 同时要求新范围、目标包含关系和真实业务键，三者缺一都不能证明目标行曾被构造。
+/// Require new range, target containment, and a real business key together; missing any one cannot prove the target row was constructed.
 fn target_observed(evidence: &ListEvidence, target: usize, baseline: VisibleRange) -> bool {
     let expected_key = format!("record-{target}");
     evidence.range != baseline
@@ -1022,13 +1022,13 @@ fn target_observed(evidence: &ListEvidence, target: usize, baseline: VisibleRang
             .any(|(index, key)| *index == target && key == &expected_key)
 }
 
-/// 实例与代次必须完全一致；只比较其中一项会把插件重建后的新实例误当成同一轮采样。
+/// Instance and generation must match exactly; comparing only one mistakes a rebuilt plugin's new instance for the same sampling round.
 fn same_instance(expected: &ExpectedInstance, evidence: &ListEvidence) -> bool {
     expected.instance == evidence.instance && expected.generation == evidence.generation
 }
 
-/// 连续阶段的范围必须保持前向且跨度稳定：起点不得回到请求前范围或更早，
-/// 允许目标前两行的渲染超采样；跨度低于视口合理下限的一半或差超过两行都失败。
+/// Continuous phase ranges must stay forward with a stable span: start must not return to or before the pre-request range,
+/// render oversampling two rows before the target is allowed; a span below half the reasonable viewport floor or a difference over two rows fails.
 fn validate_continuous_forward(
     baseline: VisibleRange,
     _target: usize,
@@ -1041,7 +1041,7 @@ fn validate_continuous_forward(
             visible.start, visible.end, baseline.start, baseline.end
         )));
     }
-    // 虚拟列表把目标放到新视口起点之后的一段是正常渲染行为，不以目标靠近起点作为前向判据。
+    // Virtual lists normally place the target some distance past the new viewport start; proximity to start is not a forward criterion.
     validate_observed_span(visible, minimum_span)?;
     let baseline_span = baseline.end.saturating_sub(baseline.start);
     let visible_span = visible.end.saturating_sub(visible.start);
@@ -1053,8 +1053,8 @@ fn validate_continuous_forward(
     Ok(())
 }
 
-/// 视口高度除以按字体两倍半行高估算的可见行数，取一半作为观测跨度合理下限；
-/// 再与八行绝对下限取大值，防止两行范围被当作完整一页。
+/// Estimate visible rows as viewport height divided by 2.5 line heights, take half as the reasonable observation span floor,
+/// then take the max with the eight-row absolute floor so a two-row range is not treated as a full page.
 fn minimum_observed_span(metadata: &Value) -> Result<usize, io::Error> {
     let height = metadata
         .get("viewport")
@@ -1072,7 +1072,7 @@ fn minimum_observed_span(metadata: &Value) -> Result<usize, io::Error> {
     Ok(MIN_OBSERVED_SPAN.max(half))
 }
 
-/// 单次观测跨度不得低于本轮视口下限；连续和往返阶段共用同一判定。
+/// A single observation span must not fall below this round's viewport floor; continuous and round-trip phases share the same check.
 fn validate_observed_span(visible: VisibleRange, minimum_span: usize) -> Result<(), io::Error> {
     let span = visible.end.saturating_sub(visible.start);
     if span < minimum_span {
@@ -1083,9 +1083,9 @@ fn validate_observed_span(visible: VisibleRange, minimum_span: usize) -> Result<
     Ok(())
 }
 
-/// 来源快照先于列表解析：活动标签、内容注册表和 renderer 身份共同绑定同一个外部插件，
-/// 宿主 fixture 或其它插件列表即使拥有相同形状也不能进入证据链。列表尚未出现时返回 None，
-/// 由既有等待逻辑处理，而不是把未就绪误报成来源伪造。
+/// Source snapshots precede list parsing: active tab, content registry, and renderer identity jointly bind the same external plugin;
+/// host fixtures or other plugin lists cannot enter the evidence chain even with the same shape. Return None while the list is absent,
+/// leaving it to existing wait logic rather than misreporting not-ready as source forgery.
 fn inspect_source(snapshot: &Value, expected_tab: &TabId) -> Result<Option<Value>, io::Error> {
     if let Some(error) = snapshot.get("bindingError").and_then(Value::as_str) {
         return Err(io::Error::other(format!("列表标签来源绑定失败：{error}")));
@@ -1173,7 +1173,7 @@ fn inspect_source(snapshot: &Value, expected_tab: &TabId) -> Result<Option<Value
     })))
 }
 
-/// 快照按强类型逐字段解析；缺失字段表示尚未就绪，类型错误则立即失败关闭。
+/// Snapshots parse field by field with strong types; missing fields mean not ready, while type errors fail closed immediately.
 fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
     let Some(list) = snapshot.get("list") else {
         return Ok(ListSnapshot::Waiting);
@@ -1185,8 +1185,8 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
         return Err(io::Error::other("列表快照list字段不是JSON对象"));
     }
     let status = required_str(list, "status", "列表快照")?;
-    // renderer以Debug格式输出 Failed("原因")，必须按前缀识别并把原因带进错误，
-    // 否则真实失败会被误报成未知状态而丢失诊断。
+    // The renderer outputs Failed("reason") in Debug format; recognize by prefix and carry the reason into the error,
+    // otherwise real failures are misreported as unknown state and diagnostics are lost.
     if status.starts_with("Failed") {
         return Err(io::Error::other(format!(
             "列表renderer进入失败状态：{status}"
@@ -1197,8 +1197,8 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
         "Opening" | "Recovering" => return Ok(ListSnapshot::Waiting),
         other => return Err(io::Error::other(format!("未知列表renderer状态：{other}"))),
     }
-    // Ready 只描述打开流程；显隐通知或其它异步错误仍可能留在实体上，
-    // 有错误就必须连同原文失败，不能继续把列表当作成功样本。
+    // Ready only describes the open flow; show/hide notifications or other async errors may still remain on the entity,
+    // and any error must fail with its original text instead of continuing to treat the list as a success sample.
     if let Some(error) = list.get("error").filter(|value| !value.is_null()) {
         let message = error
             .as_str()
@@ -1218,7 +1218,7 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
     if !collection.is_object() {
         return Err(io::Error::other("列表collection字段不是JSON对象"));
     }
-    // 分页错误必须进入快照门禁；字符串原文保留，缺失或非字符串/null以外类型都失败关闭。
+    // Pagination errors must enter the snapshot gate; keep the original string, and missing or non-string/non-null types fail closed.
     let Some(collection_error) = collection.get("error") else {
         return Err(io::Error::other("列表集合error字段缺失"));
     };
@@ -1234,7 +1234,7 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
     let fetch_requests = required_u64(collection, "fetch_requests", "列表集合")?;
     let fetch_successes = required_u64(collection, "fetch_successes", "列表集合")?;
     let fetch_errors = required_u64(collection, "fetch_errors", "列表集合")?;
-    // 成功页会清除可见错误文本，累计错误计数不会；任何一次失败都必须保留诊断并停止采样。
+    // A success page clears visible error text but not the cumulative error count; any failure must keep diagnostics and stop sampling.
     if fetch_errors > 0 {
         return Err(io::Error::other(format!(
             "列表集合累计{fetch_errors}次分页错误"
@@ -1263,8 +1263,8 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
         let key = required_str(row, "key", "可视行")?.to_owned();
         rendered.push((index, key));
     }
-    // 首屏 Ready 早于分页返回时集合仍是 total=0、0..40 的占位形状；
-    // 它不是错误，也不能作为目标证据，必须继续等待真实总数和首批业务行出现。
+    // When the first screen becomes Ready before pagination returns, the collection is still the placeholder shape total=0, 0..40;
+    // that is not an error and cannot be target evidence; keep waiting for the real total and first batch of business rows.
     if total == 0 && rendered.is_empty() {
         return Ok(ListSnapshot::Waiting);
     }
@@ -1292,7 +1292,7 @@ fn inspect_list(snapshot: &Value) -> Result<ListSnapshot, io::Error> {
     }))
 }
 
-/// 字段缺失或类型不符都返回错误；PowerShell侧会得到非零退出和stderr，而不是静默零值。
+/// Missing or mistyped fields return errors; the PowerShell side gets a nonzero exit and stderr, not silent zeros.
 fn required_u64(value: &Value, key: &str, context: &str) -> Result<u64, io::Error> {
     value
         .get(key)
@@ -1300,7 +1300,7 @@ fn required_u64(value: &Value, key: &str, context: &str) -> Result<u64, io::Erro
         .ok_or_else(|| io::Error::other(format!("{context}字段{key}缺失或类型错误")))
 }
 
-/// 只接受非空字符串；空实例或空业务键不能作为身份证据。
+/// Accept only non-empty strings; empty instances or business keys cannot serve as identity evidence.
 fn required_str<'a>(value: &'a Value, key: &str, context: &str) -> Result<&'a str, io::Error> {
     value
         .get(key)
@@ -1309,7 +1309,7 @@ fn required_str<'a>(value: &'a Value, key: &str, context: &str) -> Result<&'a st
         .ok_or_else(|| io::Error::other(format!("{context}字段{key}缺失或类型错误")))
 }
 
-/// 布尔字段必须保持JSON布尔类型，字符串"true"不能冒充可见状态。
+/// Boolean fields must stay JSON booleans; the string "true" cannot impersonate visible state.
 fn required_bool(value: &Value, key: &str, context: &str) -> Result<bool, io::Error> {
     value
         .get(key)
@@ -1317,7 +1317,7 @@ fn required_bool(value: &Value, key: &str, context: &str) -> Result<bool, io::Er
         .ok_or_else(|| io::Error::other(format!("{context}字段{key}缺失或类型错误")))
 }
 
-/// 采样窗两端各取一次系统墙钟，仅与单调时钟长度交叉核对；不据此推导物理显示时刻。
+/// Read the system wall clock once at each end of the sampling window, only cross-checked against monotonic clock length; not used to derive physical display time.
 fn unix_ms() -> Result<u64, io::Error> {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1326,7 +1326,7 @@ fn unix_ms() -> Result<u64, io::Error> {
     u64::try_from(millis).map_err(|_| io::Error::other("Unix毫秒超出u64"))
 }
 
-/// 原始事件只保留当前窗口，时戳使用同一个单调时钟原点，不映射成物理显示时刻。
+/// Raw events keep only the current window, timestamps use the same monotonic clock origin, and are not mapped to physical display time.
 fn drain_frames(
     collector: &mut FrameTimingCollector,
     window_id: gpui_kit::WindowId,
@@ -1342,12 +1342,12 @@ fn drain_frames(
     }
 }
 
-/// 固定单位且显式饱和，避免平台usize宽度改变原始数据格式。
+/// Fixed units with explicit saturation, avoiding platform usize width changing the raw data format.
 fn ns(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// 私有桌面证据来自Win32真实线程归属；其他平台不伪造通过。
+/// Private desktop evidence comes from real Win32 thread ownership; other platforms do not fake a pass.
 fn isolation_evidence() -> Result<Value, io::Error> {
     #[cfg(windows)]
     {

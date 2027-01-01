@@ -1,4 +1,4 @@
-//! 迁移门禁、恢复策略与旧来源权限回归；不装配 runtime、日志、单实例或窗口。
+//! Migration gate, recovery policy, and legacy source permission regressions; assembles no runtime, logging, single-instance, or windows.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
     allow_backup_and_initialize, ensure_headless_ready, migration_service, run_startup_migration,
 };
 
-/// 构造完整的预检 DTO，避免测试缺字段时意外依赖 serde 默认值。
+/// Construct a full precheck DTO, avoiding tests accidentally depending on serde defaults when fields are missing.
 ///
 /// @author kongweiguang
 fn inspection(
@@ -47,7 +47,7 @@ fn inspection(
     }
 }
 
-/// 构造完整迁移回执，重点保留 outcome 以区分真实迁移和旧豁免伪造的 AlreadyCurrent。
+/// Construct a full migration receipt, keeping outcome to distinguish real migration from fake AlreadyCurrent exemptions.
 ///
 /// @author kongweiguang
 fn report(outcome: DataMigrationOutcome) -> DataMigrationReport {
@@ -69,14 +69,14 @@ struct RejectingMigration {
 }
 
 impl DataMigrationRepository for RejectingMigration {
-    /// 失败后允许启动屏障读取丰富预检，但不能把这次读取当成迁移成功。
+    /// After failure the startup barrier may read the rich precheck, but that read must not count as migration success.
     ///
     /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
         Ok(self.inspection.clone())
     }
 
-    /// 精确保留仓储的确定失败、冲突或未知分类。
+    /// Preserve the repository's definite failure, conflict, or unknown classification exactly.
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
@@ -90,7 +90,7 @@ struct CurrentRootMigration {
 }
 
 impl DataMigrationRepository for CurrentRootMigration {
-    /// 空根在纯当前格式门禁下属于 Fresh，初始化后返回 Initialized。
+    /// An empty root is Fresh under the pure current-format gate, returning Initialized after init.
     ///
     /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
@@ -102,7 +102,7 @@ impl DataMigrationRepository for CurrentRootMigration {
         ))
     }
 
-    /// 真实仓储执行初始化；启动层不得合成无变更回执。
+    /// The real repository performs initialization; the startup layer must not synthesize a no-change receipt.
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
@@ -111,7 +111,7 @@ impl DataMigrationRepository for CurrentRootMigration {
     }
 }
 
-/// 损坏、未来格式、锁冲突和未知提交都必须保留原始错误及预检，且不能启动后继资源。
+/// Corruption, future formats, lock conflicts, and unknown commits must keep original errors and prechecks and start no successor resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -151,7 +151,7 @@ fn failed_or_unknown_migration_never_starts_desktop_resources() {
     }
 }
 
-/// 新根初始化必须走真实仓储，不得被启动层伪装成 AlreadyCurrent。
+/// New root initialization must use the real repository and not be disguised as AlreadyCurrent by the startup layer.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +166,7 @@ fn fresh_root_initializes_cleanly_without_an_exemption() {
     assert_eq!(report.changed_file_count, 1);
 }
 
-/// 即使调用方保留旧兼容参数，瞬时冲突也不能被吞掉；待恢复事务必须仍然可见。
+/// Even when callers keep legacy compat parameters, transient conflicts cannot be swallowed; pending recovery transactions must stay visible.
 ///
 /// @author kongweiguang
 #[test]
@@ -194,7 +194,7 @@ fn pending_recovery_and_transient_errors_are_never_swallowed() {
     );
 }
 
-/// 成功屏障必须先把真实临时根提交为 Current，再允许调用方进入普通桌面装配。
+/// A successful barrier must first commit the real temp root as Current before allowing ordinary desktop assembly.
 ///
 /// @author kongweiguang
 #[test]
@@ -214,8 +214,8 @@ fn successful_migration_commits_before_the_start_callback() {
     );
 }
 
-/// 纯当前格式根门禁下，缺乏 `.kerminal-format.toml` 的非空目录无论传入何种 codec
-/// 都必须保守判定为 `Blocked([UnknownNonEmptyRoot])`，且绝不读取改写原文件。
+/// Under the pure current-format root gate, a non-empty directory lacking `.kerminal-format.toml`, with any codec,
+/// must conservatively resolve to `Blocked([UnknownNonEmptyRoot])` and never read or rewrite original files.
 ///
 /// @author kongweiguang
 #[test]
@@ -266,7 +266,7 @@ struct SequenceMigration {
 }
 
 impl DataMigrationRepository for SequenceMigration {
-    ///依次返回预检，模拟 Fresh 检查后的并发状态变化。
+    /// Return prechecks in sequence, simulating concurrent state changes after the Fresh check.
     ///
     /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
@@ -277,7 +277,7 @@ impl DataMigrationRepository for SequenceMigration {
             .ok_or_else(|| AppError::infrastructure("missing test inspection"))
     }
 
-    /// 重检发现 Blocked 后不应调用此方法。
+    /// Do not call this method after recheck finds Blocked.
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
@@ -286,7 +286,7 @@ impl DataMigrationRepository for SequenceMigration {
     }
 }
 
-/// Fresh 必须重检；并发出现的受保护/不兼容数据不能被无头入口静默当成全新根初始化。
+/// Fresh must recheck; concurrently appearing protected/incompatible data cannot be silently initialized as a fresh root by headless entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn headless_fresh_recheck_rejects_concurrent_blocked_mutation() {
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// Current 的非根维护标记不会让 MCP 反复初始化，真正的 RecoveryRequired 仍会拒绝。
+/// Non-root maintenance markers on Current do not make MCP re-initialize, while real RecoveryRequired is still rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -333,7 +333,7 @@ fn headless_current_allows_non_recovery_maintenance() {
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// 当前根的单文件异常与插件布局异常不再拒绝无头启动，也不触发迁移写入。
+/// Single-file and plugin layout anomalies on the current root no longer reject headless startup or trigger migration writes.
 ///
 /// @author kongweiguang
 #[test]
@@ -368,7 +368,7 @@ fn headless_current_allows_local_issues_without_writing() {
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// 有结构化局部维护证据的 pending 先由仓储收敛，再重检当前根，不能直接带进普通写服务。
+/// Pending with structured local maintenance evidence is converged by the repository first, then rechecked on the current root, never passed directly into ordinary write services.
 ///
 /// @author kongweiguang
 #[test]
@@ -403,7 +403,7 @@ fn headless_current_resolves_structured_local_pending_before_starting() {
     assert!(migrate_called.load(Ordering::SeqCst));
 }
 
-/// 无法确认的活动事务仍然拒绝无头写服务，不能把 pending 当成普通局部提示。
+/// Unconfirmable active transactions still reject headless write services; pending cannot be treated as an ordinary local notice.
 ///
 /// @author kongweiguang
 #[test]
@@ -423,7 +423,7 @@ fn headless_current_rejects_unconfirmed_active_transaction() {
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// 整根备份只开放给有 Kerminal 归属证据的普通目录，外国目录和文件路径一律拒绝。
+/// Whole-root backup is open only to ordinary directories with Kerminal ownership evidence; foreign directories and file paths are rejected.
 ///
 /// @author kongweiguang
 #[test]

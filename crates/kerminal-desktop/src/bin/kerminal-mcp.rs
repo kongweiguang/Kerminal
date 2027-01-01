@@ -1,27 +1,29 @@
-//! Kerminal 无窗口本地 stdio MCP 可执行入口。
+//! Windowless local stdio MCP executable entry point for Kerminal.
 //!
-//! stdout 严格仅承载 MCP JSON-RPC 帧；所有诊断与错误均经脱敏写往 stderr。
+//! stdout carries strictly MCP JSON-RPC frames; all diagnostics and errors are sanitized and written to stderr.
 //!
 //! @author kongweiguang
 
-#[allow(dead_code)] // 无头 MCP 仅使用迁移门禁子集，桌面入口复用同一源码文件。
+#[allow(dead_code)] // Headless MCP only uses the migration-gate subset; the desktop entry reuses the same source file.
 #[path = "../bootstrap.rs"]
 mod bootstrap;
-#[allow(dead_code)] // 无头 MCP 仅使用默认根与路径归一化，单实例与备份策略仅桌面使用。
+#[allow(dead_code)]
+// Headless MCP only uses the default root and path normalization; single-instance and backup policies are desktop-only.
 #[path = "../config_root.rs"]
 mod config_root;
-#[allow(dead_code)] // 共享无头组合模块同时服务组合测试与 MCP 入口。
+#[allow(dead_code)] // The shared headless composition module serves both composition tests and the MCP entry.
 #[path = "../headless_composition.rs"]
 mod headless_composition;
-#[allow(dead_code)] // 无头 MCP 仅使用 stderr 脱敏日志，文件日志守卫仅桌面使用。
+#[allow(dead_code)] // Headless MCP only uses sanitized stderr logging; file log guards are desktop-only.
 #[path = "../logging.rs"]
 mod logging;
-#[allow(dead_code)] // 无头 MCP 使用只读快照目录，离线目录仅桌面与迁移入口使用。
+#[allow(dead_code)]
+// Headless MCP uses a read-only snapshot directory; the offline directory is only used by desktop and migration entry points.
 #[path = "../plugin_catalogs.rs"]
 mod plugin_catalogs;
 #[path = "../runtime.rs"]
 mod runtime;
-#[allow(dead_code)] // 无头 MCP 仅消费 recorder，repository 由桌面二进制消费。
+#[allow(dead_code)] // Headless MCP only consumes the recorder; the repository is consumed by the desktop binary.
 #[path = "../session_log_runtime.rs"]
 mod session_log_runtime;
 
@@ -60,7 +62,7 @@ enum CliAction {
     Version,
 }
 
-/// 无窗口控制台主入口：只解析极简原生参数，运行 stdio MCP 并在退出前有界回收全部资源。
+/// Windowless console main entry: parses only minimal native arguments, runs stdio MCP, and reclaims all resources within a bounded time before exiting.
 ///
 /// @author kongweiguang
 fn main() -> ExitCode {
@@ -97,7 +99,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// 保留原生 OsString 参数以兼容 Windows 中文、空格及非 UTF-8 配置路径，拒绝未知参数防止静默忽略。
+/// Preserve native OsString arguments to support Chinese, spaces, and non-UTF-8 config paths on Windows; reject unknown arguments instead of silently ignoring them.
 ///
 /// @author kongweiguang
 fn parse_arguments(
@@ -140,7 +142,7 @@ fn parse_arguments(
     Ok(CliAction::Serve { config_root })
 }
 
-/// 启动只读迁移门禁、无头核心服务与 stdio 循环，并在退出时按同一截止时间回收全部资源。
+/// Starts the read-only migration gate, headless core services, and the stdio loop, then reclaims all resources against the same deadline on exit.
 ///
 /// @author kongweiguang
 fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
@@ -154,7 +156,7 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
             .map(|root| root.as_path().to_path_buf())
             .map_err(|error| AppError::invalid("无法解析 Kerminal 数据目录").with_source(error))?,
     };
-    // 统一在入口将相对路径转为规范绝对路径，保证迁移门禁、插件只读快照与组合根共用同一根锁。
+    // Normalize relative paths to canonical absolute paths at the entry so the migration gate, plugin read-only snapshot, and composition root share one root lock.
     let root = if raw_root.is_absolute() {
         config_root::normalize_path(&raw_root)
     } else {
@@ -164,7 +166,7 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
         config_root::normalize_path(&current_dir.join(raw_root))
     };
 
-    // 根格式门禁必须先于任何普通读写服务和运行态资源装配执行。
+    // The root format gate must run before any regular read/write services and runtime resource assembly.
     let prepared = bootstrap::prepare_migration_service(&root)?;
     let migration_service = prepared.service;
     bootstrap::ensure_headless_ready(&migration_service)?;
@@ -233,10 +235,10 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
     run_result
 }
 
-/// 只读加载当前存储根下的插件注册表、主机配置目录与已启用外部插件清单。
+/// Read-only loads the plugin registry, host config directory, and enabled external plugin manifest under the current storage root.
 ///
-/// 外部插件布局、包或声明异常只回退到内置目录，不写启动事务、状态或恢复材料；
-/// 根目录门禁已在调用前完成，因此这里不会把未来根或未知根误当成可降级插件问题。
+/// External plugin layout, package, or declaration anomalies only fall back to the built-in catalog; no startup transaction, state, or recovery material is written;
+/// The root gate has already completed before this call, so future or unknown roots are never misclassified as degradable plugin issues here.
 ///
 /// @author kongweiguang
 fn load_headless_plugins(
@@ -249,7 +251,7 @@ fn load_headless_plugins(
     let inspection = match kerminal_infrastructure::plugins::inspection::inspect(storage.root()) {
         Ok(inspection) => inspection,
         Err(error) => {
-            // 根门禁已在调用前完成；插件目录读取失败只关闭外置能力，不能反向放行受保护根。
+            // The root gate has already completed before this call; a plugin catalog read failure only disables external capabilities and must not let protected roots pass.
             tracing::warn!(
                 event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
                 code = error.public_code().as_str(),
@@ -271,7 +273,7 @@ fn load_headless_plugins(
     let store = match PluginStore::new(storage) {
         Ok(store) => store,
         Err(error) => {
-            // 插件存储只是可选外部能力；核心 MCP 稍后仍使用全新内置目录装配。
+            // Plugin storage is only an optional external capability; core MCP is still assembled later with a fresh built-in catalog.
             let error = AppError::infrastructure_with_source("读取插件存储失败", error);
             tracing::warn!(
                 event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
@@ -328,7 +330,7 @@ fn load_headless_plugins(
     Ok((catalogs, enabled_plugins))
 }
 
-/// 构造零外部插件的无头目录；该路径不创建插件目录、锁、boot marker 或恢复文件。
+/// Build a headless catalog with zero external plugins; this path creates no plugin directory, lock, boot marker, or recovery file.
 ///
 /// @author kongweiguang
 fn builtin_headless_plugins() -> AppResult<(
@@ -338,10 +340,10 @@ fn builtin_headless_plugins() -> AppResult<(
     Ok((plugin_catalogs::builtin_catalogs()?, Vec::new()))
 }
 
-/// 监听中断、终止与控制台/会话关闭信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。
+/// Listen for interrupt, terminate, and console/session close signals and forward them to a unified cancellation token so PTY and SSH resources are released in order when the client terminates the process.
 ///
-/// Windows 下同时覆盖 `CTRL_C`、`CTRL_BREAK`、`CTRL_CLOSE`、`CTRL_LOGOFF` 与 `CTRL_SHUTDOWN`；
-/// Unix 下同时覆盖 `SIGINT`、`SIGTERM` 与 `SIGHUP`。单路信号注册失败时仅忽略该路，不影响其余信号监听。
+/// On Windows this also covers `CTRL_C`, `CTRL_BREAK`, `CTRL_CLOSE`, `CTRL_LOGOFF`, and `CTRL_SHUTDOWN`;
+/// On Unix this also covers `SIGINT`, `SIGTERM`, and `SIGHUP`. If one signal registration fails, only that channel is ignored; the remaining signal listeners are unaffected.
 ///
 /// @author kongweiguang
 fn spawn_shutdown_signal_listener(shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
@@ -425,7 +427,7 @@ fn spawn_shutdown_signal_listener(shutdown: CancellationToken) -> tokio::task::J
     })
 }
 
-/// 输出简明用法说明，仅在显式请求 `--help` 时写入 stdout。
+/// Print concise usage text to stdout only when `--help` is explicitly requested.
 ///
 /// @author kongweiguang
 fn help_text() -> &'static str {

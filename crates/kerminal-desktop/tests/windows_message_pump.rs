@@ -1,4 +1,4 @@
-//! 固定真实 Win32 队列过滤语义，不把消息范围过滤与 QS 分类过滤混为一谈。
+//! Pin real Win32 queue filter semantics, not conflating message-range filtering with QS class filtering.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@
 
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// GPUI 的 paint/input 分类不会消耗 quit；据此排除错误根因，不为未证实问题改退出控制流。
+/// GPUI's paint/input classes do not consume quit; use this to exclude wrong root causes without changing exit control flow for unproven issues.
 #[test]
 fn nested_paint_and_input_filters_leave_quit_for_outer_loop() {
     std::thread::spawn(|| {
@@ -26,7 +26,7 @@ fn nested_paint_and_input_filters_leave_quit_for_outer_loop() {
     .expect("isolated Windows message queue regression failed");
 }
 
-/// 普通消息范围不会排除 WM_QUIT，与上面的高位 QS 分类约束形成明确对照。
+/// Ordinary message ranges do not exclude WM_QUIT, forming a clear contrast with the high-bit QS class constraint above.
 #[test]
 fn message_range_filter_still_retrieves_quit() {
     std::thread::spawn(|| {

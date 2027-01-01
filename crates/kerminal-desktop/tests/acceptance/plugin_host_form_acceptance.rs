@@ -1,5 +1,5 @@
-//! 插件主机类型表单的隔离原生验收：受监督 Sidecar 插件、生产面板表单、host.test/save/open 与结果 Tab。
-//! 入口只由显式环境变量触发；正常启动和发行构建不注册菜单或可发现命令。
+//! Isolated native acceptance for the plugin host form: supervised Sidecar plugin, production panel form, host.test/save/open, and result tab.
+//! The entry is triggered only by an explicit env var; normal startup and release builds register no menu or discoverable command.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 const NAME: &str = "HTTP 验收主机";
 const URL: &str = "https://example.com/";
 
-/// 环境变量由隔离启动器设置，避免把路径或主题拼进可被无关进程读取的命令行。
+/// The isolated launcher sets env vars, avoiding putting paths or themes into a command line readable by unrelated processes.
 #[derive(Clone)]
 struct Options {
     output: PathBuf,
@@ -57,13 +57,13 @@ struct UiResult {
     deadline: Instant,
 }
 
-/// 只接受显式绝对路径和三主题之一；输出根必须为空并位于调用方指定位置。
+/// Accept only an explicit absolute path and one of three themes; the output root must be empty and at the caller-specified location.
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let options = options_from_env()?;
     fs::create_dir(&options.output)?;
     let config_directory = options.output.join("config");
     fs::create_dir(&config_directory)?;
-    // 与 P3/P5 验收一致：预先写入当前格式，避免空根首次迁移和验收日志产生 journal 竞态。
+    // Match P3/P5 acceptance: prewrite the current format to avoid a journal race between first migration of an empty root and acceptance logs.
     fs::write(
         config_directory.join(".kerminal-format.toml"),
         b"data_format = 4\nmigration_contract = 5\n",
@@ -140,7 +140,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 只读取本次启动器设置的三个环境变量；缺省或非法时拒绝，不访问用户配置或网络。
+/// Read only the three env vars set by this launcher; reject missing or invalid values, never accessing user config or the network.
 fn options_from_env() -> Result<Options, io::Error> {
     let output = std::env::var_os("KERMINAL_PLUGIN_HOST_FORM_OUTPUT")
         .map(PathBuf::from)
@@ -170,7 +170,7 @@ fn options_from_env() -> Result<Options, io::Error> {
     })
 }
 
-/// 只对真实 Sidecar 计算清单、资源和当前平台入口摘要，不能用包目录名冒充执行内容。
+/// Compute manifest, resource, and current-platform entry digests only for a real Sidecar; package directory names cannot substitute for executed content.
 fn plugin_digest(
     prepared: &kerminal_application::external_contributions::PreparedPlugin,
 ) -> Result<String, Box<dyn Error>> {
@@ -201,7 +201,7 @@ fn digest(bytes: &[u8]) -> String {
     kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
-/// 隐藏原生窗口只运行在已证明隔离的桌面，退出等待与截图沿用同一窗口句柄。
+/// The hidden native window runs only on a proven isolated desktop; exit waits and screenshots reuse the same window handle.
 fn run_window(
     services: AppServices,
     startup: Arc<StartupPlugins>,
@@ -309,7 +309,7 @@ fn run_window(
     Ok(UiResult { report, deadline })
 }
 
-/// 走生产面板、表单、测试、保存与打开入口；只读回报文与持久配置，不直接写主机文件。
+/// Go through production panel, form, test, save, and open entries; only read back copy and persisted config, never writing host files directly.
 async fn exercise(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -324,7 +324,7 @@ async fn exercise(
         snapshot["workspaceReady"] == true && snapshot["settingsReady"] == true
     })
     .await?;
-    // 这里按本轮插件的真实结果内容身份断言，确保 http-check 结果视图已冻结注册。
+    // Assert by this round's real plugin result content identity to ensure the http-check result view is frozen and registered.
     if services.plugins.content_type(RESULT_CONTENT).is_none() {
         return Err(io::Error::other("http-check 结果内容未注册").into());
     }
@@ -525,7 +525,7 @@ async fn wait_persisted_host(
     }
 }
 
-/// 全量快照同时包含工作区标签、插件表单和退出回执，避免各阶段观察不同来源。
+/// Full snapshots include workspace tabs, plugin forms, and exit receipts, avoiding phases observing different sources.
 async fn wait(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -569,7 +569,7 @@ async fn wait_with(
     }
 }
 
-/// 启动路径在迁移前不初始化日志；这里只输出分类与错误码，不展开路径或数据。
+/// The startup path does not initialize logging before migration; output only categories and error codes here, never paths or data.
 fn report_migration_io_error(error: &kerminal_application::AppError) {
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
     for depth in 0..16 {

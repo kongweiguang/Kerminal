@@ -1,4 +1,4 @@
-//! 外部插件的桌面组合入口；声明冻结早于配置扫描，运行服务晚于基础设施装配。
+//! Desktop composition entry for external plugins; declaration freezing precedes config scanning, and runtime services follow infrastructure assembly.
 //! @author kongweiguang
 
 pub mod arguments;

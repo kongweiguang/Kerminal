@@ -1,7 +1,7 @@
-//! 无窗口核心服务装配与统一退出回收，供 `kerminal-mcp` stdio 入口使用。
+//! Windowless core service assembly and unified exit reclamation for the `kerminal-mcp` stdio entry.
 //!
-//! 不依赖 GPUI、窗口、托盘、通知、RDP、更新器或外部插件桌面视图；传输恢复仓储显式使用
-//! 进程内内存实现，彻底避免与桌面共享 `recovery.json` 导致跨进程误判活跃任务为崩溃孤儿。
+//! Does not depend on GPUI, windows, tray, notifications, RDP, updater, or external plugin desktop views; transfer recovery repository explicitly uses
+//! an in-process memory implementation, completely avoiding shared `recovery.json` with desktop that would misjudge active tasks as crash orphans across processes.
 //!
 //! @author kongweiguang
 
@@ -85,27 +85,27 @@ use serde_json::Value;
 use tokio::{runtime::Handle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-/// 单次无头构造的失败分类；只有外部插件阶段才允许外层切换到全新内置目录。
+/// Failure classification for a single headless construction; only the external plugin phase may switch the outer layer to a fresh built-in catalog.
 enum HeadlessBuildFailure {
     Core(AppError),
     External(AppError),
 }
 
 impl From<AppError> for HeadlessBuildFailure {
-    /// 核心服务错误不伪装成可选插件故障，避免外层吞掉真正的启动失败。
+    /// Core service errors are not disguised as optional plugin failures, preventing the outer layer from swallowing a real startup failure.
     fn from(error: AppError) -> Self {
         Self::Core(error)
     }
 }
 
-/// 已完整构造的无头外部插件 owner；只有全部阶段成功后才进入组合根。
+/// Fully constructed headless external plugin owner; enters the composition root only after all phases succeed.
 struct HeadlessExternalPlugins {
     process: Arc<dyn PluginProcessPort>,
     host_api: Arc<PluginHostApiService>,
     _runtime: Arc<PluginRuntimeService>,
 }
 
-/// 无窗口 MCP 进程的服务组合根；进程内保持唯一执行器、会话注册表、连接池与无头插件运行时，并在退出时按同一截止时间回收。
+/// Service composition root of the windowless MCP process; keeps a single executor, session registry, connection pool, and headless plugin runtime in-process, reclaimed against the same deadline on exit.
 ///
 /// @author kongweiguang
 pub struct HeadlessCoreComposition {
@@ -118,15 +118,15 @@ pub struct HeadlessCoreComposition {
     transfers: TransferService,
     session_logs: SessionLogRuntime,
     mcp_services: McpServices,
-    // 保留 Vault 所有权，确保凭据解析与写入生命周期覆盖整个进程运行期。
+    // Retain Vault ownership so credential resolution and write lifecycle cover the entire process runtime.
     _vault: Arc<VaultStore>,
 }
 
 impl HeadlessCoreComposition {
-    /// 在无 GPUI / 无窗口上下文下装配完整核心服务与外部插件运行时（支持 Oneshot 与无界面 Sidecar）。
+    /// Assemble full core services and external plugin runtime without GPUI / window context (supports Oneshot and headless Sidecar).
     ///
-    /// 所有进程规格、宿主持久化能力与 `HeadlessPluginUiPort` 均从同一 `StorageCoordinator` 与冻结
-    /// `enabled_plugins` 派生；依赖桌面弹窗的 `ui.*` 请求会立即返回受控不可用错误而不挂起。
+    /// All process specs, host persistence capabilities, and `HeadlessPluginUiPort` derive from the same `StorageCoordinator` and frozen
+    /// `enabled_plugins`; `ui.*` requests that depend on desktop popups immediately return a controlled unavailable error without hanging.
     ///
     /// @author kongweiguang
     pub async fn build_with_plugins(
@@ -137,7 +137,7 @@ impl HeadlessCoreComposition {
         locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
-        // 内层返回后局部 owner 已释放，外层才能安全地用同一根创建全新内置组合。
+        // After the inner scope returns, local owners are released so the outer layer can safely build a fresh built-in composition with the same root.
         let fallback_runtime = runtime.clone();
         let fallback_locale = locale.clone();
         let fallback_storage = storage.clone();
@@ -179,7 +179,7 @@ impl HeadlessCoreComposition {
         }
     }
 
-    /// 外部失败后使用全新内置目录构造；内置自身失败仍直接返回，不形成重试循环。
+    /// After an external failure, construct with a fresh built-in catalog; a built-in failure itself returns directly, forming no retry loop.
     ///
     /// @author kongweiguang
     async fn build_builtin_fallback(
@@ -206,7 +206,7 @@ impl HeadlessCoreComposition {
         }
     }
 
-    /// 单次构造核心服务和可选外部 Runtime；外部失败会清理候选及临时核心 owner。
+    /// Construct core services and the optional external Runtime once; an external failure cleans up candidates and temporary core owners.
     async fn build_with_plugins_inner(
         runtime: Handle,
         plugins: Arc<PluginRegistry>,
@@ -256,7 +256,7 @@ impl HeadlessCoreComposition {
         ));
         let raw_remote_connections: Arc<dyn RemoteConnectionService> =
             remote_connection_backend.clone();
-        // 无头 MCP 进程同样复用按主机辅助连接池，防止连续 ssh_command / SFTP 调用打爆目标防爆破限制。
+        // The headless MCP process also reuses the per-host auxiliary connection pool, preventing consecutive ssh_command / SFTP calls from tripping target brute-force limits.
         let pooled_remote_connections = Arc::new(PooledRemoteConnectionService::new(
             raw_remote_connections.clone(),
             saved_hosts,
@@ -281,7 +281,7 @@ impl HeadlessCoreComposition {
         let (sftp_settings, auto_reconnect_enabled, theme_name, settings_available) =
             initial_headless_settings(&preferences, writable).await?;
         if !settings_available {
-            // 设置不可读或仓储处于只读恢复态时，只保留内置能力，不启动外置进程。
+            // When settings are unreadable or the repository is in read-only recovery, keep only built-in capabilities and do not start external processes.
             enabled_plugins.clear();
         }
         let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
@@ -397,7 +397,7 @@ impl HeadlessCoreComposition {
         );
         let files = FileService::new(vec![local_files, sftp_files], bookmark_repository)?;
 
-        // 容器批量传输长时占用高吞吐 tar 流，使用独占 SSH 执行器与 SFTP 传输保持一致的旁路隔离。
+        // Container bulk transfer holds high-throughput tar streams for long periods; use the exclusive SSH executor and SFTP transfer to keep consistent side-channel isolation.
         let transfer_command_executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
             StructuredOperationsCommandExecutor::new(raw_remote_connections.clone()),
         );
@@ -405,7 +405,7 @@ impl HeadlessCoreComposition {
             Arc::new(SftpTransferBackend::new(raw_remote_connections)),
             Arc::new(ContainerTransferBackend::new(transfer_command_executor)),
         ];
-        // 无窗口子进程的传输任务随子进程存活，使用内存恢复仓储避免污染桌面共享 recovery.json。
+        // Windowless subprocess transfer tasks live with the subprocess and use an in-memory recovery repository to avoid polluting the desktop-shared recovery.json.
         let transfers = TransferService::new_with_recovery_repository(
             transfer_backends,
             runtime.clone(),
@@ -418,7 +418,7 @@ impl HeadlessCoreComposition {
         let task_executor = ApplicationTaskExecutor::new(runtime);
         let configuration_validation =
             ConfigurationValidationService::new(Arc::new(configuration.clone()));
-        // 核心 MCP 先不持有外部 Runtime；候选失败时可以整组销毁并换全新内置目录。
+        // Core MCP does not hold the external Runtime initially; on candidate failure the whole group can be destroyed and replaced with a fresh built-in catalog.
         let mcp_services = McpServices::new(session_service.clone())
             .with_transport_mode(McpTransportMode::HeadlessStdio)
             .with_task_executor(task_executor.clone())
@@ -525,7 +525,7 @@ impl HeadlessCoreComposition {
 
         match external_result {
             Ok(external) => {
-                // 没有后续可失败步骤，Runtime 与 owner 在同一提交点发布。
+                // No later fallible steps remain; the Runtime and owner are published at the same commit point.
                 composition
                     .mcp_services
                     .set_plugin_runtime(external._runtime.clone(), locale);
@@ -557,31 +557,31 @@ impl HeadlessCoreComposition {
         }
     }
 
-    /// 返回绑定当前无头运行时的 MCP 服务句柄。
+    /// Return the MCP service handle bound to the current headless runtime.
     ///
     /// @author kongweiguang
     pub fn mcp_services(&self) -> McpServices {
         self.mcp_services.clone()
     }
 
-    /// 返回外部 Runtime 是否已完整提交；内置兜底实例始终为 false。
+    /// Return whether the external Runtime was fully committed; the built-in fallback instance is always false.
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // 供共享 headless 模块的组合测试及其他 bin 调用。
+    #[allow(dead_code)] // For composition tests of the shared headless module and other bin calls.
     pub fn has_external_plugins(&self) -> bool {
         self.external_plugins.is_some()
     }
 
-    /// 先停掉后台插件清理监听，再停止无头插件运行时并回收全部插件会话/转发，随后用同一绝对截止时间并行回收其余资源。
-    /// 任意子系统失败或超时均保留原始原因并继续回收其余资源，不静默伪造退出成功。
+    /// First stop the background plugin cleanup listener, then stop the headless plugin runtime and reclaim all plugin sessions/forwarding, then reclaim remaining resources in parallel against the same absolute deadline.
+    /// Any subsystem failure or timeout keeps the original cause and continues reclaiming other resources, never silently faking a successful exit.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         let mut failures = Vec::new();
         if let Some(external) = self.external_plugins.as_mut() {
-            // 先停掉后台进程状态清理监听，避免进程监督器广播触发独立的清理竞态。
+            // Stop the background process state cleanup listener first to avoid the process supervisor broadcast triggering an independent cleanup race.
             external.host_api.cancel_process_cleanup_monitor();
-            // 插件子进程及在途 Oneshot 依赖共享任务执行器清理回调，必须先于 task_executor 关闭。
+            // Plugin subprocesses and in-flight Oneshot depend on shared task executor cleanup callbacks and must be stopped before task_executor closes.
             record_shutdown_result(
                 &mut failures,
                 "plugins",
@@ -651,7 +651,7 @@ impl HeadlessCoreComposition {
     }
 }
 
-/// 回收尚未提交的无头插件候选；失败仍返回类型化错误，不能把超时冒充为已回收。
+/// Reclaim uncommitted headless plugin candidates; failures still return typed errors, and timeouts are never passed off as reclaimed.
 ///
 /// @author kongweiguang
 async fn cleanup_headless_candidate(
@@ -683,15 +683,15 @@ async fn cleanup_headless_candidate(
     }
 }
 
-/// 无窗口宿主界面端口：对需要弹窗或剪切板交互的 `ui.*` / `clipboard.*` / `terminal.paste`
-/// 请求立即返回受控 `METHOD_NOT_FOUND`（或在已取消时返回 `CANCELLED`），绝不阻塞或挂起插件。
+/// Windowless host UI port: immediately returns a controlled `METHOD_NOT_FOUND` (or `CANCELLED` when cancelled) for `ui.*` / `clipboard.*` / `terminal.paste`
+/// requests that need popups or clipboard interaction, never blocking or hanging plugins.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default)]
 struct HeadlessPluginUiPort;
 
 impl PluginUiPort for HeadlessPluginUiPort {
-    /// 无头 stdio 运行时没有 GPUI 窗口上下文，显式拒绝窗口交互能力以便插件按协议降级。
+    /// The headless stdio runtime has no GPUI window context and explicitly rejects window interaction capabilities so plugins degrade per protocol.
     ///
     /// @author kongweiguang
     fn invoke<'life0, 'life1, 'life2, 'life3, 'async_trait>(
@@ -724,9 +724,9 @@ impl PluginUiPort for HeadlessPluginUiPort {
     }
 }
 
-/// 从已验证并启用的外部插件快照构造无头进程监督规格，分别覆盖 Sidecar 与 Oneshot 运行形态。
+/// Build headless process supervision specs from the validated and enabled external plugin snapshot, covering both Sidecar and Oneshot run forms.
 ///
-/// 当无启用插件时跳过平台探测；声明式 `RuntimeKind::None` 不生成进程规格。
+/// Skip platform probing when no plugins are enabled; the declarative `RuntimeKind::None` produces no process spec.
 ///
 /// @author kongweiguang
 fn build_headless_process_specs(
@@ -779,7 +779,7 @@ fn build_headless_process_specs(
     Ok((sidecar_specs, oneshot_specs))
 }
 
-/// 一次读取与后台执行相关的设置快照；只读恢复模式下保守关闭自动重连并使用默认 SFTP 预算。
+/// Read the settings snapshot relevant to background execution once; in read-only recovery, conservatively disable auto-reconnect and use the default SFTP budget.
 ///
 /// @author kongweiguang
 async fn initial_headless_settings(
@@ -792,8 +792,8 @@ async fn initial_headless_settings(
     let settings = match preferences.load_settings().await {
         Ok(loaded) => loaded.settings,
         Err(error) => {
-            // 无头入口同样不能因局部设置损坏而拒绝启动；默认关闭自动重连，
-            // 且不把默认快照写回原文件，仓储仍保留原有的只读与 CAS 保护。
+            // The headless entry likewise must not refuse startup due to local settings corruption; auto-reconnect is off by default,
+            // and the default snapshot is never written back to the original file; the repository keeps its read-only and CAS protections.
             tracing::warn!(
                 event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
                 code = error.public_code().as_str(),
@@ -809,7 +809,7 @@ async fn initial_headless_settings(
     Ok((settings.sftp, settings.terminal.auto_reconnect, theme, true))
 }
 
-/// 统一记录固定资源名的脱敏退出诊断，避免把路径或底层错误正文写入日志。
+/// Uniformly log sanitized exit diagnostics with fixed resource names, avoiding paths or underlying error text in logs.
 ///
 /// @author kongweiguang
 fn record_shutdown_result(
@@ -827,7 +827,7 @@ fn record_shutdown_result(
     }
 }
 
-/// 聚合无头收尾失败，对外仅呈现失败计数，完整原因保留在错误链中。
+/// Aggregate headless cleanup failures and expose only the failure count; full causes remain in the error chain.
 #[derive(Debug)]
 struct HeadlessShutdownFailures(Vec<AppError>);
 

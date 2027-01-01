@@ -1,4 +1,4 @@
-//! 验证 Logs 生产历史列表、行内操作及原终端未提交输入。
+//! Verify the Logs production history list, inline actions, and uncommitted input in the original terminal.
 //!
 //! @author kongweiguang
 
@@ -27,8 +27,8 @@ use native_actions::{click_selector, verify_copy_with_clipboard_restore};
 const SEEDED_ENTRIES: usize = 24;
 const USER_ENTRIES: usize = 23;
 
-/// 只在隔离 fixture pane 内串行执行 Logs 写入；每次变化按实际窗口容量和限定快照回读确认。
-/// 复制及填入提示会改变可用高度，遍历前先结束旧反馈并重新建立分页基准。
+/// Run Logs writes serially only inside the isolated fixture pane; each change is confirmed by actual window capacity and bounded snapshot read-back.
+/// Copy and fill notices change available height; finish old feedback and rebuild the paging baseline before traversing.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -113,7 +113,7 @@ pub(super) async fn run(
     }
     verify_copy_and_fill(cx, root, window, capture, records, run_id, &first_page).await?;
 
-    // 主动翻页结束填入反馈；复制提示仍可保留，不能复用操作前的容量和页数。
+    // Actively paging ends fill feedback; copy notice may remain, and pre-action capacity and page count cannot be reused.
     if read_snapshot(cx, root, window, host_id, run_id)
         .await?
         .page_count()
@@ -395,9 +395,9 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// 通过真实按钮点击验证复制及未提交填入，始终限定本轮 fixture 的记录、终端和光标。
-/// 成功提示会挤占列表空间，须在布局稳定后核对反馈与完整行，防止被动重排误作废操作。
-/// 本轮隔离输入核验后用 Ctrl+C 建立新提示符；仅清除 readline 文字不足以结束旧输入代次。
+/// Verify copy and uncommitted fill via real button clicks, always scoped to this round's fixture record, terminal, and cursor.
+/// Success notices take list space; verify feedback and complete rows after layout stabilizes, preventing passive reflow from invalidating operations.
+/// After verifying isolated input this round, use Ctrl+C to establish a new prompt; clearing readline text alone is insufficient to end the old input generation.
 ///
 /// @author kongweiguang
 async fn verify_copy_and_fill(
@@ -491,7 +491,7 @@ async fn verify_copy_and_fill(
     }
     verify_history_geometry(cx, window, &filled)?;
 
-    // 后续验收复用同一隔离 pane；只在原 binding 仍持有焦点时清除未提交输入。
+    // Later acceptance reuses the same isolated pane; clear uncommitted input only while the original binding still holds focus.
     window.update(cx, |_, window, app| {
         let focused = root
             .update(app, |root, cx| {
@@ -530,7 +530,7 @@ async fn verify_copy_and_fill(
     Ok(())
 }
 
-/// 查询完成后再等两个连续帧的分页投影一致，避免首次布局调整容量后仍拿旧行数检查新画面。
+/// After the query completes, wait for two consecutive frames with consistent paging projection, avoiding checking the new screen with old row counts after first layout adjusts capacity.
 ///
 /// @author kongweiguang
 async fn read_snapshot(
@@ -574,7 +574,7 @@ async fn read_snapshot(
     }
 }
 
-/// 核对 seed、查询键、来源、分页边界和当前页，避免仅凭操作请求认定功能成功。
+/// Check seed, query key, source, paging boundaries, and current page, avoiding judging success only by the operation request.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -616,7 +616,7 @@ fn verify_snapshot(
     Ok(())
 }
 
-/// 用当前帧的真实 bounds 检查完整行、列表利用率和分页中线，防止快照条数正确但实际裁切或错位。
+/// Use the current frame's real bounds to check complete rows, list utilization, and paging midline, preventing correct snapshot counts with actual clipping or misalignment.
 ///
 /// @author kongweiguang
 fn verify_history_geometry(
@@ -667,7 +667,7 @@ fn verify_history_geometry(
     Ok(())
 }
 
-/// 合并所有实际页面验证种子集合与来源，确保动态容量不会漏页或重复展示记录。
+/// Merge all actual pages to verify the seed set and sources, ensuring dynamic capacity neither skips pages nor duplicates records.
 ///
 /// @author kongweiguang
 fn verify_seed_sources(

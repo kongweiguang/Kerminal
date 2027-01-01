@@ -1,15 +1,15 @@
-//! 生产构建的 GitHub 更新源与编译期信任根。
+//! GitHub update source and compile-time trust root for production builds.
 //!
 //! @author kongweiguang
 
 use kerminal_application::AppResult;
 use kerminal_infrastructure::platform::updater::UpdaterSettings;
 
-/// 更新地址固定为本项目的独立 GPUI 清单，避免旧 Tauri feed 被误当成新格式。
+/// The update URL is fixed to this project's standalone GPUI manifest, avoiding mistaking the old Tauri feed for the new format.
 const RELEASE_ENDPOINT: &str =
     "https://github.com/kongweiguang/Kerminal/releases/latest/download/kerminal-updater.json";
 
-/// 只接受构建时注入的公钥；开发构建缺少公钥时不访问更新源。
+/// Accept only the public key injected at build time; dev builds without a public key do not contact the update source.
 ///
 /// @author kongweiguang
 pub(crate) fn production_updater_settings() -> AppResult<Option<UpdaterSettings>> {
@@ -19,7 +19,7 @@ pub(crate) fn production_updater_settings() -> AppResult<Option<UpdaterSettings>
     )
 }
 
-/// 将缺失与无效信任根区分开，使签名发布流程能在构建前拒绝无效配置。
+/// Distinguish missing from invalid trust roots so the signed release pipeline can reject invalid config before build.
 ///
 /// @author kongweiguang
 fn settings_for_build(

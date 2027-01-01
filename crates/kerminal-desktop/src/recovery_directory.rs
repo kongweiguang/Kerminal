@@ -1,4 +1,4 @@
-//! 恢复窗口“打开数据目录”的后台能力。
+//! Background capability for "Open data directory" in the recovery window.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_application::preferences::InterfaceLanguage;
 use crate::recovery_support::{is_plain_directory, normalized_active_root};
 use crate::recovery_text::localized_recovery_text;
 
-/// 目录打开失败保留双语文案，实际选择语言延迟到 GPUI 回执线程。
+/// Directory open failures keep bilingual copy; the actual language choice is deferred to the GPUI receipt thread.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -22,7 +22,7 @@ pub(crate) struct RecoveryOpenError {
 }
 
 impl RecoveryOpenError {
-    /// 将稳定中文错误映射为双语文案，未知错误使用通用恢复提示。
+    /// Map stable Chinese errors to bilingual copy; unknown errors use the generic recovery hint.
     ///
     /// @author kongweiguang
     pub(crate) fn from_zh(zh_cn: String) -> Self {
@@ -46,14 +46,14 @@ impl RecoveryOpenError {
         Self { zh_cn, en_us }
     }
 
-    /// 按当前界面语言返回可展示的目录打开错误。
+    /// Return a displayable directory-open error for the current UI language.
     ///
     /// @author kongweiguang
     pub fn localized(&self) -> String {
         self.localized_with(None)
     }
 
-    /// 按调用方已读取的语言偏好返回错误，避免后台线程猜测 UI locale。
+    /// Return the error for the language preference already read by the caller, avoiding background threads guessing the UI locale.
     ///
     /// @author kongweiguang
     pub fn localized_with(&self, language: Option<InterfaceLanguage>) -> String {
@@ -61,7 +61,7 @@ impl RecoveryOpenError {
     }
 }
 
-/// 在后台打开当前数据目录；不等待文件管理器退出，避免 UI 线程阻塞。
+/// Open the current data directory in the background; do not wait for the file manager to exit, avoiding UI-thread blocking.
 ///
 /// @author kongweiguang
 pub(crate) fn open_directory_in_background(
@@ -71,7 +71,7 @@ pub(crate) fn open_directory_in_background(
     runtime.spawn_blocking(move || open_directory(&active_root))
 }
 
-/// 校验目录真实存在后启动系统文件管理器；根目录不存在时回退到普通父目录。
+/// Verify the directory truly exists before launching the system file manager; fall back to the ordinary parent directory when the root is missing.
 ///
 /// @author kongweiguang
 fn open_directory(active_root: &Path) -> Result<(), RecoveryOpenError> {

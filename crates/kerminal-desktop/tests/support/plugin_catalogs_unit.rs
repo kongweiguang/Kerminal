@@ -1,11 +1,11 @@
-//! 迁移与只读目录测试：验证只读装配的零写入回退、结构化插件问题与真正内置启动模式。
+//! Migration and read-only catalog tests: zero-write fallback, structured plugin issues, and truly built-in startup mode.
 //!
 //! @author kongweiguang
 
 use std::path::Path;
 
-/// 只读迁移目录在全新、当前、损坏或未来配置根下都绝不写入磁盘、不建锁；
-/// 无法证明的外界插件材料退回内置目录，但不阻断上层预检输出。
+/// The read-only migration catalog never writes disk or creates locks on fresh, current, corrupted, or future config roots;
+/// external plugin material that cannot be proven falls back to the built-in catalog without blocking upper precheck output.
 ///
 /// @author kongweiguang
 #[test]
@@ -83,7 +83,7 @@ fn migration_catalogs_never_write_to_the_root() {
     }
 }
 
-/// 递归采集测试目录相对路径与字节内容快照，验证只读入口不改写磁盘。
+/// Recursively snapshot relative paths and byte contents of the test directory to verify the read-only entry does not rewrite disk.
 ///
 /// @author kongweiguang
 fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
@@ -110,8 +110,8 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// 损坏或未来 `schema` 的 `state.toml` 在 `migration_catalogs` 中退回纯内置目录且零写入；
-/// 插件布局分类给出明确问题，未来 schema 触发内置模式而不是永久阻断整棵应用。
+/// `state.toml` with corrupted or future `schema` falls back to a pure built-in catalog with zero writes in `migration_catalogs`;
+/// plugin layout classification reports explicit issues, and future schemas trigger built-in mode rather than permanently blocking the whole app.
 ///
 /// @author kongweiguang
 #[test]
@@ -148,7 +148,7 @@ fn broken_state_is_reported_instead_of_bricking_startup() {
     }
 }
 
-/// 合法状态下的损坏外部插件也不得让迁移目录装配失败；退回内置目录且保持零写入。
+/// Even a corrupted external plugin in valid state must not fail migration catalog assembly; fall back to built-in with zero writes.
 ///
 /// @author kongweiguang
 #[test]
@@ -180,10 +180,10 @@ fn broken_external_plugin_falls_back_to_builtins_without_writes() {
     assert!(!root.join(".storage.lock").exists());
 }
 
-/// 新能力插件（api `>=1.1.0 <2.0.0`）必须按权威宿主契约被目录装配接受。
-/// 本文件同时被桌面主程序与无头 MCP 两个编译入口以 `#[path]` 共享引入，
-/// 测试在两个入口下都编译：任何入口退回 1.0 字面量都会在此失败，
-/// 以此核对两个编译入口引用的是同一权威版本而不是仅替换测试数据。
+/// New-capability plugins (api `>=1.1.0 <2.0.0`) must be accepted by catalog assembly per the authoritative host contract.
+/// This file is shared by the desktop main and headless MCP compile entries via `#[path]`,
+/// so tests compile under both entries: any entry falling back to the 1.0 literal fails here,
+/// verifying both compile entries reference the same authoritative version rather than only replacing test data.
 ///
 /// @author kongweiguang
 #[test]

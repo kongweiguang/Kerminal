@@ -1,4 +1,4 @@
-//! 隐藏原生窗口的右栏验收截图入口。
+//! Right-rail acceptance screenshot entry for hidden native windows.
 //!
 //! @author kongweiguang
 
@@ -211,7 +211,7 @@ struct AcceptanceOptions {
     transfer_restart_verify: Option<PathBuf>,
 }
 
-/// 跨主题截图共享的 fixture 绑定、输出位置和窗口尺寸快照。
+/// Fixture binding, output location, and window size snapshots shared across theme screenshots.
 struct RightRailCaptureContext {
     output_directory: PathBuf,
     config_directory: PathBuf,
@@ -224,7 +224,7 @@ struct RightRailCaptureContext {
     container_target_port: u16,
     requested_window_width: Option<u32>,
     requested_window_height: Option<u32>,
-    /// 窗口内 UI rem/字体放大倍数；仅 Agent 验收可选，不等同于系统 DPI 模拟。
+    /// In-window UI rem/font scale factor; optional only for Agent acceptance and not equivalent to simulating system DPI.
     requested_ui_scale: Option<f32>,
     requested_bounds_size: Option<(f32, f32)>,
     functional_only: bool,
@@ -245,7 +245,7 @@ struct FixtureManifest {
     container_target_port: u16,
 }
 
-/// 专项窗口仅允许在已验证的私有桌面启动，不改变普通应用或隐藏验收窗口的行为。
+/// Dedicated windows may start only on a verified private desktop, without changing behavior of regular apps or hidden acceptance windows.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -253,8 +253,8 @@ pub(super) fn run_drag_acceptance() -> Result<(), Box<dyn Error>> {
     drag::run()
 }
 
-/// 只从隔离 fixture 读取配置并复制到新输出目录，用户配置不进入验收 Composition。
-/// 仅向 stderr 输出固定 target 的脱敏提交诊断；无法安装全局订阅器时中止验收。
+/// Read config only from the isolated fixture and copy it to a new output directory; user config never enters acceptance Composition.
+/// Output only sanitized commit diagnostics with fixed targets to stderr; abort acceptance if the global subscriber cannot be installed.
 ///
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
@@ -404,8 +404,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 仅 Agent 连续性入口：创建全新输出与配置文件后启动同一生产组合根，不读取 fixture manifest、
-/// known_hosts、vault 或 key，也不启动任何网络目标。窗口仍隐藏，结果写入同一报告目录。
+/// Agent-continuity entry only: create a fresh output and config file then start the same production composition root without reading fixture manifest,
+/// known_hosts, vault, or key, and without starting any network target. The window stays hidden and results go to the same report directory.
 ///
 /// @author kongweiguang
 fn run_agent_continuity_only(options: AcceptanceOptions) -> Result<(), Box<dyn Error>> {
@@ -422,31 +422,31 @@ fn run_agent_continuity_only(options: AcceptanceOptions) -> Result<(), Box<dyn E
     fs::create_dir(&config_directory)?;
     let profiles = config_directory.join("profiles");
     fs::create_dir(&profiles)?;
-    // 用户可能正在运行主程序并占用默认 MCP 端口；Agent 验收必须在启动前写入唯一回环端口，
-    // 否则 Agent 创建会在 MCP 启动阶段失败。预留 listener 持有到组合根启动前，缩小竞态窗口。
+    // The user may be running the main app and occupying the default MCP port; Agent acceptance must write a unique loopback port before startup,
+    // otherwise Agent creation fails during MCP startup. The reserved listener is held until just before composition root startup to narrow the race window.
     let mcp_port_reservation =
         super::settings_acceptance::seed_isolated_mcp_port(&config_directory)?;
     write_local_agent_profile(
         &profiles.join("agent-continuity-local.toml"),
         &output_directory,
     )?;
-    // 组合根与运行时都按环境变量解析配置根；必须在创建 runtime/UI 线程前设置，避免另一线程读取
-    // 旧进程值或用户真实目录。先清除继承的其他 KERMINAL_* 开关，保证 Agent-only 模式不被外部
-    // 并行验收或用户 shell 改写；再移除 fixture manifest，本地分支不会意外回到远程夹具。
+    // Both composition root and runtime resolve the config root from env vars; this must be set before creating the runtime/UI thread so another thread does not read
+    // stale process values or the user's real directory. Clear other inherited KERMINAL_* switches first so Agent-only mode is not altered by external
+    // parallel acceptance or the user's shell; then remove the fixture manifest so the local branch does not unexpectedly fall back to remote fixtures.
     //
-    // SAFETY: 此处仍位于单线程启动路径，尚未创建 ApplicationRuntime 或 GPUI 线程。
-    // 探针开关只接受显式 1；boot 在 clear 前捕获，仅 Agent-only 本轮重新设置，
-    // 不让其它验收或普通启动继承，也不为全局 clear 加宽泛例外。矩阵需要区分真实安装与
-    // App Execution Alias，因此把脚本解析出的两个绝对路径与开关一起捕获，避免运行时
-    // 再按 PATH 搜索或读取已被清理的 KERMINAL_*。
+    // SAFETY: This is still on the single-threaded startup path; no ApplicationRuntime or GPUI thread has been created yet.
+    // Probe switches accept only explicit 1; boot is captured before clear and re-set only for Agent-only this round,
+    // so other acceptance runs or regular startup do not inherit them, without adding broad exceptions to global clear. The matrix must distinguish real installs from
+    // App Execution Alias, so the two absolute paths parsed by the script are captured with the switches, avoiding runtime
+    // PATH searches or reading already-cleared KERMINAL_* variables.
     let acceptance_pty_probe = std::env::var("KERMINAL_ACCEPTANCE_PTY_PROBE")
         .ok()
         .as_deref()
         == Some("1");
     let acceptance_pwsh_real = std::env::var_os("KERMINAL_ACCEPTANCE_PWSH_REAL");
     let acceptance_pwsh_alias = std::env::var_os("KERMINAL_ACCEPTANCE_PWSH_ALIAS");
-    // 窗口内 UI rem/字体放大只用于验收取证，不等同于系统 DPI；限制在 1.0–3.0，
-    // 非法值忽略而不是把错误比例传给窗口。
+    // In-window UI rem/font scaling is only for acceptance evidence, not equivalent to system DPI; clamp to 1.0-3.0,
+    // ignoring invalid values rather than passing wrong ratios to the window.
     let acceptance_ui_scale = std::env::var("KERMINAL_ACCEPTANCE_UI_SCALE")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
@@ -510,9 +510,9 @@ fn run_agent_continuity_only(options: AcceptanceOptions) -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Agent-only 输出在创建前锚定为绝对路径，保证子进程使用同一 config/stage 身份；
-/// 使用 lexical absolute 而不是 canonicalize，避免 Windows `\\?\` 前缀进入 shell 参数和报告，
-/// 同时仍按当前工作目录解析显式相对路径。默认路径与显式路径都经过同一入口。
+/// Anchor Agent-only output as an absolute path before creation so child processes use the same config/stage identity;
+/// use lexical absolute rather than canonicalize to keep the Windows `\\?\` prefix out of shell arguments and reports,
+/// while still resolving explicit relative paths against the current working directory. Default and explicit paths go through the same entry.
 ///
 /// @author kongweiguang
 fn absolute_agent_continuity_output_base(requested: Option<&Path>) -> Result<PathBuf, io::Error> {
@@ -527,8 +527,8 @@ fn absolute_agent_continuity_output_base(requested: Option<&Path>) -> Result<Pat
     std::path::absolute(path)
 }
 
-/// TOML 基本字符串需要转义反斜杠、引号和控制字符；输出目录由用户参数或当前目录派生，
-/// 不能假定只含 ASCII 安全字符，否则 Windows 路径会把 profile 写坏。
+/// TOML basic strings need escaped backslashes, quotes, and control characters; the output directory derives from user arguments or the current directory,
+/// so ASCII-safe characters cannot be assumed, or Windows paths would corrupt the profile.
 ///
 /// @author kongweiguang
 fn toml_basic_string(value: &str) -> String {
@@ -551,21 +551,21 @@ fn toml_basic_string(value: &str) -> String {
     escaped
 }
 
-/// 只写默认本地 profile：pwsh 7、无登录脚本、无环境明文；固定时间戳避免每轮报告漂移。
-/// 显式把 cwd 指向本轮隔离输出目录：Windows KnownFolder 不服从环境变量重定向，若留给
-/// 默认工作目录，验收 shell 仍可能从真实用户目录启动；这里用 profile 支持的 cwd 收紧起点。
+/// Write only the default local profile: pwsh 7, no login script, no plaintext env; a fixed timestamp avoids report drift each round.
+/// Explicitly point cwd at this round's isolated output directory: Windows KnownFolder does not honor env var redirection, so if left at
+/// the default working directory, the acceptance shell may still start from the real user directory; use the profile-supported cwd to tighten the starting point.
 ///
 /// @author kongweiguang
 fn write_local_agent_profile(path: &Path, working_directory: &Path) -> io::Result<()> {
-    // 脚本已验证 pwsh 7 的真实绝对路径时优先使用，避免子进程按 PATH 搜索到 Store alias
-    // 或其它同名 shim；未提供时保持原有 pwsh.exe 默认，不改变普通本地启动行为。
+    // Prefer the verified real absolute path of pwsh 7 when provided, avoiding child PATH searches hitting a Store alias
+    // or other same-name shim; when omitted keep the existing pwsh.exe default, preserving regular local launch behavior.
     let configured_shell = std::env::var("KERMINAL_ACCEPTANCE_PWSH").ok();
     let shell = resolve_local_agent_shell(configured_shell.as_deref())?;
     write_local_agent_profile_with_shell(path, working_directory, &shell)
 }
 
-/// 解析验收 profile 的 shell：显式值必须是绝对路径，避免 PATH 搜索差异；未提供或空白时
-/// 保持 pwsh.exe 默认。纯函数便于测试，不读取环境变量。
+/// Resolve the shell for the acceptance profile: an explicit value must be an absolute path, avoiding PATH search differences; when omitted or blank
+/// keep the pwsh.exe default. Pure function for testing, does not read env vars.
 ///
 /// @author kongweiguang
 fn resolve_local_agent_shell(value: Option<&str>) -> io::Result<String> {
@@ -583,8 +583,8 @@ fn resolve_local_agent_shell(value: Option<&str>) -> io::Result<String> {
     }
 }
 
-/// 以显式 shell 值写本地 Agent 验收 profile；拆出纯函数便于测试绝对路径转义，
-/// 不读取环境变量，也不改变生产启动器的 shell 解析。
+/// Write the local Agent acceptance profile with an explicit shell value; split into a pure function to test absolute path escaping,
+/// reading no env vars and not changing the production launcher's shell resolution.
 ///
 /// @author kongweiguang
 fn write_local_agent_profile_with_shell(
@@ -618,8 +618,8 @@ fn write_local_agent_profile_with_shell(
     fs::write(path, document)
 }
 
-/// UI 与组合根关闭都要纳入同一结果：仅一侧失败时直接返回该侧原始错误，保留类型和来源链；
-/// 只有两侧同时失败时才构造合并错误，避免先前的 `ui_result?` 吞掉已发生的 shutdown 错误。
+/// Include both UI and composition root shutdown in the same result: when only one side fails, return that side's original error directly, preserving type and source chain;
+/// construct a combined error only when both sides fail, avoiding an earlier `ui_result?` swallowing an already-occurred shutdown error.
 ///
 /// @author kongweiguang
 fn acceptance_outcome(
@@ -637,14 +637,14 @@ fn acceptance_outcome(
     }
 }
 
-/// 解析验收参数并拒绝重复或未知选项，防止把拼错的路径静默交给产品启动流程。
+/// Parse acceptance arguments and reject duplicate or unknown options, preventing a mistyped path from silently entering the product startup flow.
 ///
 /// @author kongweiguang
 fn requested_options() -> Result<AcceptanceOptions, io::Error> {
     parse_options(std::env::args_os().skip(2))
 }
 
-/// 从显式参数流解析互斥子模式，使拼写错误或重复选项不会静默扩大验收范围。
+/// Parse mutually exclusive submodes from the explicit argument stream so typos or duplicate options do not silently broaden acceptance scope.
 ///
 /// @author kongweiguang
 fn parse_options(
@@ -914,14 +914,14 @@ fn resolve_fixture_config_directory(
     Ok(source)
 }
 
-/// 输出目录创建前校验隔离 SFTP 路径、容器名称和受控端口，缺失字段不得退回其它资源。
+/// Validate isolated SFTP paths, container names, and controlled ports before creating the output directory; missing fields must not fall back to other resources.
 ///
 /// @author kongweiguang
 fn read_fixture_manifest() -> Result<FixtureManifest, Box<dyn Error>> {
     read_fixture_manifest_from(None)
 }
 
-/// 自定义清单仅用于独立验收实例，并沿用默认清单的目录身份校验。
+/// Custom manifests are only for isolated acceptance instances and keep the default manifest's directory identity checks.
 ///
 /// @author kongweiguang
 fn read_fixture_manifest_from(requested: Option<&Path>) -> Result<FixtureManifest, Box<dyn Error>> {
@@ -973,7 +973,7 @@ fn read_fixture_manifest_from(requested: Option<&Path>) -> Result<FixtureManifes
     Ok(manifest)
 }
 
-/// 规范化后只接受 manifest 同目录下的专用 local-files 目录，防止 fixture 输入指向用户文件。
+/// After normalization accept only the dedicated local-files directory alongside the manifest, preventing fixture input from pointing at user files.
 ///
 /// @author kongweiguang
 fn resolve_fixture_local_files_root(
@@ -1036,8 +1036,8 @@ fn reject_user_configuration_directory(source: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// Agent-only 入口比通用右栏验收更严格：输出和触发文件不能落在真实主目录或 KnownFolder
-/// 相关环境根下。默认仓库若位于用户目录内也必须直接失败，而不是未经证明地写入用户空间。
+/// The Agent-only entry is stricter than general right-rail acceptance: output and trigger files cannot fall under the real home directory or KnownFolder-
+/// related env roots. If the default repository lies inside the user directory it must fail directly rather than writing into user space without proof.
 ///
 /// @author kongweiguang
 fn reject_agent_continuity_output_path(path: &Path) -> Result<(), io::Error> {
@@ -1067,9 +1067,9 @@ fn reject_agent_continuity_output_path(path: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 只保留本轮将要设置的 `KERMINAL_CONFIG_ROOT`，清除其他继承的 `KERMINAL_*` 开关。
-/// 这些变量可能来自用户 shell 或并行验收，未枚举的开关会改变模式；Agent-only 入口在
-/// 创建 runtime 前清空它们，避免隔离结论依赖调用方是否完整清理环境。
+/// Keep only the `KERMINAL_CONFIG_ROOT` to be set this round, clearing other inherited `KERMINAL_*` switches.
+/// These vars may come from the user's shell or parallel acceptance, and unenumerated switches change modes; the Agent-only entry clears them
+/// before creating the runtime, avoiding isolation conclusions depending on the caller cleaning the environment completely.
 ///
 /// @author kongweiguang
 fn clear_inherited_kerminal_environment() {
@@ -1082,7 +1082,7 @@ fn clear_inherited_kerminal_environment() {
         })
         .collect::<Vec<_>>();
     for name in inherited {
-        // SAFETY: 此函数只在创建 ApplicationRuntime/GPUI 线程之前的单线程启动路径调用。
+        // SAFETY: This function is called only on the single-threaded startup path before creating ApplicationRuntime/GPUI threads.
         unsafe {
             std::env::remove_var(name);
         }
@@ -1246,7 +1246,7 @@ fn copy_fixture_directory_contents(source: &Path, destination: &Path) -> Result<
     Ok(())
 }
 
-/// 显式目录只创建最后一级，存在时拒绝覆盖用户已有验收证据。
+/// Explicit directories create only the last level and refuse to overwrite existing user acceptance evidence.
 ///
 /// @author kongweiguang
 fn create_requested_output_directory(path: &Path) -> Result<PathBuf, io::Error> {
@@ -1259,7 +1259,7 @@ fn create_requested_output_directory(path: &Path) -> Result<PathBuf, io::Error> 
     Ok(path.to_path_buf())
 }
 
-/// 用时间、进程号和原子目录创建组合生成唯一输出路径，不依赖随机数或覆写策略。
+/// Generate a unique output path from time, process ID, and atomic directory creation, without randomness or overwrite policies.
 ///
 /// @author kongweiguang
 fn create_unique_output_directory(base: PathBuf) -> Result<PathBuf, io::Error> {
@@ -1282,7 +1282,7 @@ fn create_unique_output_directory(base: PathBuf) -> Result<PathBuf, io::Error> {
     ))
 }
 
-/// 使用生产 Composition 与真正的原生 GPUI renderer；窗口隐藏且不请求 OS 焦点，错误经共享回执返回。
+/// Use production Composition and the real native GPUI renderer; the window is hidden and requests no OS focus, and errors return via shared receipts.
 ///
 /// @author kongweiguang
 fn run_hidden_window(
@@ -1343,8 +1343,8 @@ fn run_hidden_window(
             let open_failure = Arc::clone(&failure_for_app);
             let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-                // 只放大窗口内 rem/字体，不修改系统 DPI 或显示设置；截图报告会标明这是
-                // window_rem_not_system_dpi，避免把逻辑像素尺寸当成 200% 系统缩放。
+                // Scale only in-window rem/font without changing system DPI or display settings; screenshot reports mark this as
+                // window_rem_not_system_dpi so logical pixel size is not mistaken for 200% system scaling.
                 if let Some(scale) = requested_ui_scale {
                     window.set_rem_size(px(16. * scale));
                 }
@@ -1437,8 +1437,8 @@ fn run_hidden_window(
     Ok(())
 }
 
-/// 原生 activity 验收的第二个顶层窗口：只用于让主窗口真实失活/激活，不承载产品视图。
-/// 与主窗口同线程、同 private desktop；不切换用户 input desktop，也不读取用户窗口。
+/// Second top-level window for native activity acceptance: only to make the main window really deactivate/activate, carrying no product view.
+/// Same thread and private desktop as the main window; does not switch the user input desktop or read user windows.
 struct AcceptanceActivityWindow;
 
 impl gpui_kit::Render for AcceptanceActivityWindow {
@@ -1451,7 +1451,7 @@ impl gpui_kit::Render for AcceptanceActivityWindow {
     }
 }
 
-/// 在主窗口同一 private desktop 上打开并聚焦辅助窗口；调用方必须在所有路径显式关闭。
+/// Open and focus the helper window on the main window's private desktop; callers must explicitly close it on all paths.
 ///
 /// @author kongweiguang
 pub(super) async fn open_acceptance_activity_window(
@@ -1478,7 +1478,7 @@ pub(super) async fn open_acceptance_activity_window(
     Ok(handle)
 }
 
-/// 关闭辅助窗口；只操作本轮自己创建的句柄，不枚举或关闭其它窗口。
+/// Close the helper window; only operates the handle created this round, never enumerating or closing other windows.
 ///
 /// @author kongweiguang
 pub(super) fn close_acceptance_activity_window(
@@ -1489,7 +1489,7 @@ pub(super) fn close_acceptance_activity_window(
     Ok(())
 }
 
-/// 显示/隐藏验收主窗口；隐藏窗口只用于隔离截图，activity 步骤需要真实可见才能失活/激活。
+/// Show/hide the acceptance main window; hidden windows are only for isolated screenshots, and the activity step needs real visibility to deactivate/activate.
 ///
 /// @author kongweiguang
 pub(super) fn set_acceptance_window_visibility(
@@ -1509,9 +1509,9 @@ pub(super) fn set_acceptance_window_visibility(
     result.map_err(|detail| io::Error::other(format!("设置验收窗口可见性失败：{detail}")).into())
 }
 
-/// 激活验收窗口：只在已证明的私有非输入桌面、同进程/同 UI 线程、确切本轮 HWND 上调用
-/// SetActiveWindow/SetFocus；不调用前台窗口、输入注入、桌面切换或线程附加 API，
-/// 避免影响用户 input desktop。其它平台明确 unsupported。
+/// Activate the acceptance window: call SetActiveWindow/SetFocus only on a proven private non-input desktop, same process/UI thread, exact this-round HWND;
+/// never call foreground window, input injection, desktop switching, or thread attach APIs,
+/// avoiding affecting the user input desktop. Other platforms explicitly unsupported.
 ///
 /// @author kongweiguang
 pub(super) fn activate_acceptance_window(
@@ -1564,7 +1564,7 @@ pub(super) fn activate_acceptance_window(
                     "验收窗口句柄不属于当前进程/UI 线程，拒绝激活",
                 ));
             }
-            // 只切本线程私有桌面内的活动窗口/焦点，不触碰 input desktop 的 foreground 路径。
+            // Switch only the active window/focus within this thread's private desktop; never touch the input desktop foreground path.
             unsafe {
                 SetActiveWindow(hwnd);
                 SetFocus(hwnd);
@@ -1728,15 +1728,15 @@ async fn wait_for_window_size(
     }
 }
 
-/// 按生产 Root 动作捕获三种主题及右栏面板，保留请求尺寸与实测窗口尺寸的独立口径。
-/// 受控文件准备沿用组合根的共享 services，避免验收另建执行器或绕开生产文件端口。
-/// 工具操作后再验收自定义保存和 Tab 隔离，并恢复设置，避免布局草稿污染前面的主题对照。
-/// 子模式明确标记视觉、全部功能或 SFTP 功能范围；每个选定流程保留原有全部检查。
-/// 日志专用环境开关仅在功能子模式生效，并单独标记回执，避免无关采样和 Agent 端口阻断布局回归。
-/// 隧道专用开关同样只作用于功能模式，保留默认完整验收流程。
-/// 容器专项只在截图模式执行，并单独登记范围，不依赖其他工具的采样与交互。
-/// 片段专项仅作用于截图模式并独立标记范围，不替代其他工具的完整验收。
-/// 先等待隐藏窗口的原生绘制目标与实际视口一致，再进行状态和帧采样。
+/// Capture three themes and right-rail panels via production Root actions, keeping requested size and measured window size as separate measures.
+/// Controlled file preparation reuses the composition root's shared services, avoiding a separate acceptance executor or bypassing production file ports.
+/// After tool operations, also accept custom save and Tab isolation and restore settings, avoiding layout drafts polluting earlier theme comparisons.
+/// Submodes explicitly mark visual, full functional, or SFTP functional scope; each selected flow keeps all original checks.
+/// Log-specific env switches apply only in functional submodes and are separately marked in receipts, avoiding unrelated sampling and Agent port blocking layout regression.
+/// Tunnel-specific switches likewise apply only to functional mode, preserving the default full acceptance flow.
+/// Container specialty runs only in screenshot mode and registers its scope separately, not depending on other tools' sampling and interaction.
+/// Snippet specialty applies only to screenshot mode and marks scope independently, not replacing full acceptance of other tools.
+/// First wait for the hidden window's native draw target to match the actual viewport, then sample state and frames.
 ///
 /// @author kongweiguang
 async fn capture_right_rail(
@@ -1925,8 +1925,8 @@ async fn capture_right_rail(
     Ok(())
 }
 
-/// 仅本地 Agent 连续性验收：不采样主题、不访问 fixture 网络目标，只运行生产 Root 连续性用例，
-/// 再按与其他模式相同的窗口/隔离证据格式落盘，避免报告缺少原生窗口事实。
+/// Local Agent continuity acceptance only: samples no theme, accesses no fixture network target, runs only production Root continuity cases,
+/// then persists in the same window/isolation evidence format as other modes, avoiding reports missing native window facts.
 ///
 /// @author kongweiguang
 async fn capture_agent_continuity_only(
@@ -1978,7 +1978,7 @@ async fn capture_agent_continuity_only(
     Ok(())
 }
 
-/// 汇总窗口可见性、活动状态、逻辑尺寸和隔离证据，并在两种捕获模式间共享同一尺寸校验。
+/// Summarize window visibility, active state, logical size, and isolation evidence, sharing one size check across both capture modes.
 ///
 /// @author kongweiguang
 async fn capture_window_evidence(
@@ -2052,9 +2052,9 @@ async fn activate_dialog_tool(
     wait_for_panel_readiness(cx, root, window, tool, fixture_host_id, tool_name).await
 }
 
-/// 每种主题独立验证真实面板和弹层，SFTP 路径与书签的同行几何也逐主题检查。
-/// 片段专项单独产出真实交互证据，完整验收仍保留其他工具的全部断言。
-/// 像素稳定和延迟焦点分别等待，不以主动赋焦或旧帧冒充生产窗口就绪。
+/// Each theme independently verifies real panels and popups; SFTP path and bookmark inline geometry are also checked per theme.
+/// Snippet specialty produces real interaction evidence separately; full acceptance still keeps all assertions for other tools.
+/// Wait separately for pixel stability and delayed focus; never fake production window readiness by forcing focus or old frames.
 ///
 /// @author kongweiguang
 async fn capture_theme(
@@ -2771,7 +2771,7 @@ where
     }
 }
 
-/// 首帧先完成 SFTP 的生产懒装配，再导航 fixture 目录并等待精确 endpoint 的 listing 提交。
+/// The first frame completes SFTP production lazy assembly first, then navigates the fixture directory and waits for the exact endpoint listing commit.
 ///
 /// @author kongweiguang
 async fn navigate_and_wait_for_sftp_directory(
@@ -3084,7 +3084,7 @@ async fn wait_for_stable_frame(
     Ok(capture)
 }
 
-/// activity 首帧截图允许主窗口在已证明的私有桌面上可见/活动，仍要求同一稳定帧与像素摘要。
+/// The activity first-frame screenshot allows the main window to be visible/active on a proven private desktop, still requiring the same stable frame and pixel digest.
 ///
 /// @author kongweiguang
 async fn wait_for_stable_frame_visible(
@@ -3127,7 +3127,7 @@ async fn wait_for_stable_frame_with_candidates(
     .await
 }
 
-/// 隐藏采样与 activity 采样共用同一稳定帧循环，只在隔离校验上区分是否允许可见窗口。
+/// Hidden sampling and activity sampling share the same stable frame loop, differing only in the isolation check allowing visible windows.
 ///
 /// @author kongweiguang
 async fn wait_for_stable_frame_with_candidates_and_validation(
@@ -3222,7 +3222,7 @@ async fn wait_for_stable_frame_with_candidates_and_validation(
 #[path = "../unit/right_rail_frame_stability.rs"]
 mod frame_stability_tests;
 
-/// 核对实际栅格与当前逻辑视口，避免离屏 GPU 初始 1×1 目标被当作有效的稳定帧。
+/// Compare the actual raster with the current logical viewport, avoiding treating the offscreen GPU's initial 1x1 target as a valid stable frame.
 ///
 /// @author kongweiguang
 fn validate_capture_viewport(window: &gpui::Window, width: u32, height: u32) -> io::Result<()> {
@@ -3246,9 +3246,9 @@ fn validate_capture_viewport(window: &gpui::Window, width: u32, height: u32) -> 
     Ok(())
 }
 
-/// 从原生 renderer 采样当前窗口像素摘要，稳定等待与最终截图使用同一帧证据来源。
-/// 隐藏 HWND 没有可见帧循环，绘制后显式交付 Kit 的下一帧回调，令生产焦点转移与可见窗口一致。
-/// 每次采样立即检查平台状态，意外激活时停止当前步骤，不等整批截图完成才发现问题。
+/// Sample the current window pixel digest from the native renderer; stability wait and final screenshot use the same frame evidence source.
+/// A hidden HWND has no visible frame loop; after drawing, explicitly deliver Kit's next-frame callback so production focus transfer matches visible windows.
+/// Check platform state immediately after each sample; on unexpected activation stop the current step instead of waiting for the whole screenshot batch.
 ///
 /// @author kongweiguang
 fn frame_signature(
@@ -3258,7 +3258,7 @@ fn frame_signature(
     frame_signature_with_validation(cx, window_handle, false)
 }
 
-/// activity 验收允许主窗口在已证明的私有桌面上可见/活动，仍复用同一首帧绘制与像素摘要。
+/// Activity acceptance allows the main window to be visible/active on a proven private desktop, still reusing the same first-frame draw and pixel digest.
 ///
 /// @author kongweiguang
 fn frame_signature_visible(
@@ -3268,7 +3268,7 @@ fn frame_signature_visible(
     frame_signature_with_validation(cx, window_handle, true)
 }
 
-/// 隐藏采样与 activity 采样共用同一绘制/截图路径，只在隔离校验上区分是否允许可见窗口。
+/// Hidden sampling and activity sampling share the same draw/screenshot path, differing only in the isolation check allowing visible windows.
 ///
 /// @author kongweiguang
 fn frame_signature_with_validation(
@@ -3309,7 +3309,7 @@ fn frame_signature_with_validation(
     Ok(signature)
 }
 
-/// 强制渲染并保存最终验收帧；不匹配当前视口或全透明的帧不作为成功证据。
+/// Force render and save the final acceptance frame; frames not matching the current viewport or fully transparent are not success evidence.
 ///
 /// @author kongweiguang
 fn save_frame(
@@ -3320,7 +3320,7 @@ fn save_frame(
     save_frame_with_validation(cx, window_handle, path, false)
 }
 
-/// activity 首帧截图允许主窗口在已证明的私有桌面上可见/活动，仍保存同一像素摘要。
+/// The activity first-frame screenshot allows the main window to be visible/active on a proven private desktop, still saving the same pixel digest.
 ///
 /// @author kongweiguang
 fn save_frame_visible(
@@ -3331,7 +3331,7 @@ fn save_frame_visible(
     save_frame_with_validation(cx, window_handle, path, true)
 }
 
-/// 隐藏采样与 activity 采样共用同一渲染/保存路径，只在隔离校验上区分是否允许可见窗口。
+/// Hidden sampling and activity sampling share the same render/save path, differing only in the isolation check allowing visible windows.
 ///
 /// @author kongweiguang
 fn save_frame_with_validation(
@@ -3382,7 +3382,7 @@ fn save_frame_with_validation(
     })
 }
 
-/// 异步 UI 任务只设置一次首要失败原因，保留最初能定位问题的回执。
+/// Async UI tasks set the primary failure cause only once, keeping the first receipt that locates the issue.
 ///
 /// @author kongweiguang
 fn set_failure(failure: &Mutex<Option<String>>, message: String) {

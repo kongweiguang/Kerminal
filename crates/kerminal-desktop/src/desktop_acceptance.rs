@@ -28,7 +28,7 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
         eprintln!("原生列表探针未编译；请使用 --features acceptance-metrics 构建。");
         return Some(2);
     }
-    // 原生性能探针只编译进验收构建，始终使用显式隔离根，不进入普通迁移或服务装配。
+    // Native performance probes compile only into acceptance builds, always use an explicit isolated root, and never enter regular migration or service assembly.
     #[cfg(feature = "acceptance-metrics")]
     if let Some(argument) = std::env::args_os().nth(1) {
         let result = if argument == "--native-list-probe" {
@@ -46,13 +46,13 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
             return Some(0);
         }
     }
-    // 离线校验必须早于配置根门禁和桌面初始化；脚本只能读取显式指定的根目录。
+    // Offline validation must precede the config root gate and desktop initialization; the script can only read the explicitly specified root directory.
     if let Some(exit_code) =
         crate::configuration_validation::run_from_args(std::env::args_os().skip(1))
     {
         return Some(exit_code);
     }
-    // 扩展页验收只使用显式测试目录与隔离根，不改变普通发行版的固定市场来源。
+    // Extension page acceptance uses only explicit test directories and isolated roots, without changing the fixed marketplace source of regular releases.
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == "--plugin-extensions-acceptance")
@@ -71,7 +71,7 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
             return Some(1);
         }
     }
-    // 列表性能验收使用正式外部工厂及分页运行服务，默认发行构建不开放独立探针入口。
+    // List performance acceptance uses the formal external factory and paged runtime services; default release builds expose no standalone probe entry.
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == "--plugin-list-performance-acceptance")
@@ -144,7 +144,7 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
             return Some(2);
         }
     }
-    // 主机类型表单验收由隔离启动器的环境变量触发，普通启动不注册该入口。
+    // Host form acceptance is triggered by an env var in the isolated launcher; regular startup does not register this entry.
     if std::env::var_os("KERMINAL_PLUGIN_HOST_FORM_OUTPUT").is_some() {
         #[cfg(all(windows, feature = "right-rail-acceptance"))]
         {
@@ -208,7 +208,7 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
         #[cfg(feature = "right-rail-acceptance")]
         {
             if let Err(error) = right_rail_acceptance::run() {
-                // 脚本验收不可弹原生 MessageBox，否则隐藏窗口失败会阻塞并打断用户的前台工作。
+                // Script acceptance must not pop a native MessageBox; a hidden window failure would block and interrupt the user's foreground work.
                 eprintln!("右栏验收运行失败：{error}");
                 return Some(1);
             }

@@ -22,7 +22,7 @@ pub(crate) struct DesktopIsolationEvidence {
 }
 
 impl DesktopIsolationEvidence {
-    /// 可见窗口始终拒绝；只有 Win32 证明线程位于非输入桌面后，才允许隐藏窗口的线程内活动状态。
+    /// Visible windows are always rejected; only after Win32 proves the thread is on a non-input desktop is in-thread activity allowed for hidden windows.
     ///
     /// @author kongweiguang
     pub(crate) fn validate_window_state(
@@ -41,8 +41,8 @@ impl DesktopIsolationEvidence {
         Ok(())
     }
 
-    /// 插件验收运行普通应用窗口；只要已证明位于独立非输入桌面，可见窗口仍不占用用户桌面，
-    /// 不能套用右栏“必须隐藏”的采样约束。未知桌面或输入桌面仍失败关闭。
+    /// Plugin acceptance runs ordinary app windows; as long as an independent non-input desktop is proven, visible windows still do not occupy the user desktop,
+    /// so right-rail's "must be hidden" sampling constraint cannot be applied. Unknown desktops or the input desktop still fail closed.
     pub(crate) fn validate_plugin_window_state(
         &self,
         _visible: bool,
@@ -65,7 +65,7 @@ impl DesktopIsolationEvidence {
         Ok(())
     }
 
-    /// 原生 activity 验收允许主窗口在已证明的私有桌面上可见/活动；仍拒绝输入桌面或未证明隔离。
+    /// Native activity acceptance allows the main window to be visible/active on a proven private desktop; still rejects input desktop or unproven isolation.
     ///
     /// @author kongweiguang
     pub(crate) fn validate_activity_window_state(
@@ -76,7 +76,7 @@ impl DesktopIsolationEvidence {
         self.validate_plugin_window_state(visible, active)
     }
 
-    /// 动效专项允许显示之前必须先证明 UI 线程属于本轮私有桌面，绝不依赖隐藏窗口的默认状态。
+    /// Motion specialty must prove the UI thread belongs to this round's private desktop before allowing display, never relying on hidden-window defaults.
     ///
     /// @author kongweiguang
     #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -98,7 +98,7 @@ impl DesktopIsolationEvidence {
         Ok(())
     }
 
-    /// 采样期间还要确认私有窗口真实显示且当前活动 HWND 未切换，避免稀疏帧伪装成完整动效。
+    /// During sampling also confirm the private window is truly shown and the active HWND has not switched, avoiding sparse frames faking complete motion.
     ///
     /// @author kongweiguang
     #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -177,9 +177,9 @@ pub(crate) fn capture() -> Result<DesktopIsolationEvidence, io::Error> {
         return Err(last_os_error("GetCurrentProcessId"));
     }
     let active_window = unsafe { GetActiveWindow() };
-    // GetForegroundWindow 在调用线程所属 desktop 上查询；私有 desktop 上的活动 HWND
-    // 不能代表用户输入 desktop 的前台。隔离以 owning thread 与 OpenInputDesktop
-    // 的实际名称不同为依据，外层脚本另在 Default desktop 采样并检查本轮进程归属。
+    // GetForegroundWindow queries on the calling thread's desktop; an active HWND on a private desktop
+    // cannot represent the user input desktop's foreground. Isolation is based on the owning thread and OpenInputDesktop
+    // having different actual names; the outer script separately samples on the Default desktop and checks this round's process ownership.
     let isolation_proven = ui_thread_desktop_name.starts_with("KerminalRail-")
         && !ui_thread_desktop_name.eq_ignore_ascii_case(&input_desktop_name);
 
@@ -197,7 +197,7 @@ pub(crate) fn capture() -> Result<DesktopIsolationEvidence, io::Error> {
     })
 }
 
-/// 非 Windows 显式返回未证明隔离，缺少平台证据不能被误当成安全放行。
+/// Non-Windows explicitly returns unproven isolation; missing platform evidence cannot be mistaken for safe allowance.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -205,7 +205,7 @@ pub(crate) fn capture() -> Result<DesktopIsolationEvidence, io::Error> {
     Ok(DesktopIsolationEvidence::default())
 }
 
-/// 桌面名称使用有上限的 UTF-16 缓冲区，仅按 Win32 提供的必要长度重试，拒绝损坏或空白结果。
+/// Desktop names use a bounded UTF-16 buffer, retrying only for the necessary length Win32 reports, rejecting corrupted or blank results.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -268,7 +268,7 @@ fn desktop_name(
     }
 }
 
-/// 保留原始操作系统错误种类并补上失败 API 名称，防止清理或重试掩盖最初的隔离诊断。
+/// Preserve the original OS error kind and append the failing API name, preventing cleanup or retry from masking the initial isolation diagnostic.
 ///
 /// @author kongweiguang
 #[cfg(windows)]

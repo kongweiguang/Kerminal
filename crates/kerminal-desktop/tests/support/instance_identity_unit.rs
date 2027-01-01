@@ -1,4 +1,4 @@
-//! 单实例身份必须与隔离配置根一一对应。
+//! Single-instance identity must correspond one-to-one with the isolated config root.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use crate::{
     startup_coordinator::{DesktopStartupCoordinator, StartupContext},
 };
 
-/// 宿主测试只构造有关闭截止时间的事件，遇到其它事件应在断言处失败。
+/// Host tests construct only events with close deadlines; encountering other events should fail at assertions.
 ///
 /// @author kongweiguang
 fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, Instant) {
@@ -49,18 +49,18 @@ static NEXT_TEST_INSTANCE: AtomicU64 = AtomicU64::new(1);
 struct ThreadUnparker(std::thread::Thread);
 
 impl Wake for ThreadUnparker {
-    /// Tokio oneshot 通知外部测试线程恢复轮询，不要求调用线程进入 Tokio runtime。
+    /// Tokio oneshot notifies the external test thread to resume polling without requiring the calling thread to enter the Tokio runtime.
     fn wake(self: Arc<Self>) {
         self.0.unpark();
     }
 
-    /// 引用式唤醒保留同一测试线程句柄，避免额外的 runtime 或 executor 依赖。
+    /// Reference wakeups keep the same test thread handle, avoiding extra runtime or executor dependencies.
     fn wake_by_ref(self: &Arc<Self>) {
         self.0.unpark();
     }
 }
 
-/// 在纯 std future executor 上等待，回归 GPUI 一类调用线程不具备 Tokio context 的边界。
+/// Wait on a pure std future executor, regressing the boundary where GPUI-like calling threads lack Tokio context.
 fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadUnparker(std::thread::current())));
     let mut context = Context::from_waker(&waker);
@@ -73,7 +73,7 @@ fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// 生成独立测试 socket 身份，不会连接或探测正式产品实例。
+/// Generate an independent test socket identity that never connects to or probes a formal product instance.
 fn unique_test_instance_id() -> String {
     let sequence = NEXT_TEST_INSTANCE.fetch_add(1, Ordering::Relaxed);
     format!(
@@ -82,7 +82,7 @@ fn unique_test_instance_id() -> String {
     )
 }
 
-/// 只持有当前测试独占的目录，避免 Windows 真实目录解析接触正式配置或共享静态 fixture。
+/// Hold only the current test's exclusive directory, avoiding Windows real directory resolution touching formal config or shared static fixtures.
 struct InstanceConfigRoot {
     absolute: PathBuf,
     #[cfg(windows)]
@@ -90,7 +90,7 @@ struct InstanceConfigRoot {
 }
 
 impl InstanceConfigRoot {
-    /// 在当前测试工作目录下生成独占的相对根，同时保留绝对写法用于验证真实别名。
+    /// Generate an exclusive relative root under the current test working directory while keeping an absolute form for real alias verification.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -113,7 +113,7 @@ impl InstanceConfigRoot {
 }
 
 impl Drop for InstanceConfigRoot {
-    /// 仅清理本测试唯一生成的根；失败回归已经 panic 时不再制造 double panic。
+    /// Clean only this test's uniquely generated root; avoid double panic when the failure regression already panicked.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -121,8 +121,8 @@ impl Drop for InstanceConfigRoot {
     }
 }
 
-/// 两种构建模式都必须按目录隔离，不能与旧版固定产品身份或另一测试根互发激活消息。
-/// 首次身份计算只读解析路径，缺失根仍由后续迁移屏障创建。
+/// Both build modes must isolate by directory, not exchanging activation messages with legacy fixed product identity or another test root.
+/// First identity computation resolves paths read-only; missing roots are still created by the later migration barrier.
 ///
 /// @author kongweiguang
 #[test]
@@ -152,7 +152,7 @@ fn different_config_roots_have_distinct_instance_ids() {
     assert!(second.starts_with(APPLICATION_ID));
 }
 
-/// 消除点段后保持实例身份稳定，避免相同配置根意外启动第二个主实例。
+/// Keep instance identity stable after removing dot segments, avoiding the same config root accidentally starting a second primary instance.
 #[test]
 fn path_normalization_collapses_parent_components() {
     assert_eq!(
@@ -161,8 +161,8 @@ fn path_normalization_collapses_parent_components() {
     );
 }
 
-/// Windows 的同目录别名必须投递给同一个真实 named-pipe owner，不能只比较两个计算值。
-/// 测试先验证缺失根只读身份，再显式创建fixture；大小写别名仍由真实文件系统决定。
+/// Windows same-directory aliases must deliver to the same real named-pipe owner, not just comparing two computed values.
+/// Tests first verify missing-root read-only identity, then explicitly create fixtures; case aliases are still decided by the real filesystem.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -277,7 +277,7 @@ fn windows_config_root_aliases_reuse_primary_and_focus_queue() {
         .expect("aliased primary listener must join");
 }
 
-/// 隔离根切换必须同时换身份：新根拒绝重复主实例，旧根只在提交后释放。
+/// Isolated root switch must switch identity together: the new root rejects duplicate primaries, and the old root releases only after commit.
 ///
 /// @author kongweiguang
 #[test]
@@ -363,7 +363,7 @@ fn isolated_instance_switch_retires_old_root_and_rejects_duplicate() {
     }
 }
 
-/// 规范路径的前缀转换保持普通磁盘及 UNC 的旧 hash 表示，避免本次修复无谓迁移全部隔离实例名。
+/// Canonical path prefix conversion preserves old hash representation for ordinary disks and UNC, avoiding needless migration of all isolated instance names.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -379,7 +379,7 @@ fn windows_instance_path_normalization_preserves_ordinary_prefixes() {
     );
 }
 
-/// 文件根不在单实例阶段被拒绝或改写；身份计算成功后由原生迁移恢复窗口处理。
+/// File roots are not rejected or rewritten in the single-instance phase; after identity computes successfully native migration handles the recovery window.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -409,7 +409,7 @@ fn windows_file_backed_root_identity_is_read_only_and_defers_to_recovery() {
     );
 }
 
-/// 从普通测试线程调用真实二次实例发送路径，确保 Tokio timeout 在 block_on runtime 内创建。
+/// Call the real secondary send path from an ordinary test thread, ensuring Tokio timeout is created inside the block_on runtime.
 #[test]
 fn secondary_instance_send_works_without_caller_tokio_context() {
     let runtime = ApplicationRuntime::new().expect("application runtime should start");
@@ -448,7 +448,7 @@ fn secondary_instance_send_works_without_caller_tokio_context() {
         .expect("test listener must be joined");
 }
 
-/// 证明 GPUI 外部 future executor 可以 await 共享 Tokio 执行器的 oneshot 回执。
+/// Prove a GPUI-style external future executor can await shared Tokio executor oneshot receipts.
 #[test]
 fn application_task_executor_accepts_non_tokio_waiter() {
     let runtime = ApplicationRuntime::new().expect("application runtime should start");
@@ -461,7 +461,7 @@ fn application_task_executor_accepts_non_tokio_waiter() {
         .expect("tracked task must be joined before runtime shutdown");
 }
 
-/// 验证 UI 风格 executor 等待窗口 flush 回执时，Tokio deadline 由共享 runtime 内部驱动。
+/// Verify Tokio deadlines are driven inside the shared runtime when a UI-style executor awaits a window flush receipt.
 #[test]
 fn window_state_flush_bridge_accepts_non_tokio_waiter() {
     let runtime = ApplicationRuntime::new().expect("application runtime should start");
@@ -477,7 +477,7 @@ fn window_state_flush_bridge_accepts_non_tokio_waiter() {
     );
 }
 
-/// 通过桌面驱动实际使用的步骤核对 A 确认后直接继续主窗口退出，无需再访问 B 的原生句柄。
+/// Check via the steps actually used by the desktop driver that after A confirms, the main window exits directly without accessing B's native handle.
 ///
 /// @author kongweiguang
 #[test]
@@ -529,7 +529,7 @@ fn desktop_finishes_quit_after_queued_window_closed_independently() {
     );
 }
 
-/// 退出、扩展重启和安装重试均复用 Root 的截止时间，不能绕过同一个资源收尾预算。
+/// Exit, extension restart, and install retry all reuse Root's deadline, never bypassing the same resource cleanup budget.
 ///
 /// @author kongweiguang
 #[test]
@@ -580,7 +580,7 @@ fn root_events_preserve_the_shared_shutdown_deadline() {
     }
 }
 
-/// 缺失叶子不能让大小写别名在首次创建前后分裂成两个单实例身份。
+/// Missing leaves must not split a case alias into two single-instance identities before and after first creation.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -668,7 +668,7 @@ fn windows_missing_leaf_identity_is_stable_across_creation() {
     }
 }
 
-/// 身份折叠必须跟真实文件系统一致：真别名合并，完整大小写映射候选不能被误合并。
+/// Identity folding must match the real filesystem: true aliases merge, while complete case-mapping candidates are not wrongly merged.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -722,7 +722,7 @@ fn windows_identity_matches_filesystem_case_aliases() {
     }
 }
 
-/// 与配置根测试相同的无窗口 junction 创建方式，仅操作当前测试的临时目录。
+/// Same windowless junction creation as config root tests, operating only on the current test's temp directory.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -756,7 +756,7 @@ fn create_directory_alias(link: &Path, target: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 父目录 junction 必须在叶子尚不存在时也解析到同一目标身份，不能等首次创建后才收敛。
+/// Parent directory junctions must resolve to the same target identity even before the leaf exists, not converging only after first creation.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -827,7 +827,7 @@ fn windows_missing_leaf_junction_identity_matches_target() {
     }
 }
 
-/// 显式 case-sensitive 父目录不能被全局小写归一误合并；需要权限，故默认不进入普通测试。
+/// Explicit case-sensitive parent directories must not be wrongly merged by global lowercase normalization; requires privileges, so not in regular tests by default.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -881,7 +881,7 @@ fn windows_case_sensitive_parent_keeps_missing_leaf_identities_distinct() {
     );
 }
 
-/// 清理等待必须可在没有 Tokio context 的 GPUI 线程发起，不能在首次 poll 时 panic。
+/// Cleanup waits must be startable from a GPUI thread without Tokio context and must not panic on first poll.
 ///
 /// @author kongweiguang
 #[test]
@@ -901,7 +901,7 @@ fn cleanup_join_runs_without_tokio_context() {
     assert!(outcome.tasks.is_empty());
 }
 
-/// GPUI 回执取消时，gate 和超时 worker 仍须有 owner，不能 detached 后静默丢失。
+/// When a GPUI receipt is cancelled, gate and timeout workers must still have an owner and not be silently lost after detaching.
 ///
 /// @author kongweiguang
 #[test]
@@ -967,7 +967,7 @@ impl DataMigrationRepository for WitnessMigration {
     }
 }
 
-/// Retry 在仓储检查前必须拒绝重复主实例， sentinel 和迁移 witness 都不能被触碰。
+/// Retry must reject duplicate primaries before repository checks; sentinels and migration witnesses must remain untouched.
 ///
 /// @author kongweiguang
 #[test]

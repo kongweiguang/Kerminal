@@ -1,4 +1,4 @@
-//! 日志格式器的敏感字段回归测试。
+//! Sensitive field regression tests for the log formatter.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use tracing_subscriber::{EnvFilter, fmt::MakeWriter};
 
 use super::RedactedFields;
 
-/// 固定宿主阶段及回执两端经真实格式器仍可检索；动态错误正文保持脱敏，不扩张敏感边界。
+/// Fixed host phases and receipt ends remain searchable through the real formatter; dynamic error text stays sanitized without expanding sensitive boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -74,7 +74,7 @@ fn host_shutdown_events_survive_without_dynamic_error_text() {
     assert!(!output.contains("synthetic private cleanup detail"));
 }
 
-/// 退出采样仅公开编译期 basename、行号和有界数值，完整路径、正文及控制字符仍需被脱敏。
+/// Exit sampling exposes only compile-time basenames, line numbers, and bounded numbers; full paths, text, and control characters are still sanitized.
 ///
 /// @author kongweiguang
 #[test]
@@ -122,7 +122,7 @@ fn quit_task_sample_preserves_source_basename_without_paths_or_terminal_text() {
     assert!(!output.contains("synthetic private terminal body"));
 }
 
-/// IME 排查必须能看见固定阶段和计数，同时新开关不放行正文、键值、目标身份或任意数值。
+/// IME investigation must see fixed phases and counts while new switches allow no text, key values, target identity, or arbitrary numbers.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ struct BufferFactory(Arc<Mutex<Vec<u8>>>);
 struct BufferWriter(Arc<Mutex<Vec<u8>>>);
 
 impl Write for BufferWriter {
-    /// 将测试日志写入内存缓冲，避免碰触真实用户日志目录。
+    /// Write test logs to an in-memory buffer, avoiding touching the real user log directory.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut buffer = self
             .0
@@ -188,7 +188,7 @@ impl Write for BufferWriter {
         Ok(bytes.len())
     }
 
-    /// 内存 writer 没有外部缓冲，保留接口以构造标准 fmt layer。
+    /// The memory writer has no external buffer; keep the interface to construct the standard fmt layer.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -197,14 +197,14 @@ impl Write for BufferWriter {
 impl<'writer> MakeWriter<'writer> for BufferFactory {
     type Writer = BufferWriter;
 
-    /// 为每条记录复用同一个内存缓冲，使测试无需安装全局 subscriber。
+    /// Reuse one memory buffer per record so tests need no global subscriber.
     fn make_writer(&'writer self) -> Self::Writer {
         BufferWriter(Arc::clone(&self.0))
     }
 }
 
-/// 验证有限事件码与诊断数值可检索，同时动态消息、凭据、路径和终端正文均脱敏。
-/// 输入诊断仅公开资格状态，不因排查历史记录而扩大正文与标识符的日志边界。
+/// Verify limited event codes and diagnostic numbers are searchable while dynamic messages, credentials, paths, and terminal text are sanitized.
+/// Input diagnostics expose only eligibility state, not widening text and identifier logging boundaries for investigating history records.
 ///
 /// @author kongweiguang
 #[test]
@@ -285,8 +285,8 @@ fn safe_diagnostics_survive_and_sensitive_values_are_redacted() {
     assert!(!output.contains("unlisted-error-code"));
 }
 
-/// 验证 opt-in resize/CPR 仅暴露固定事件、几何与 reader 序号/长度，便于关联时序而不放行正文。
-/// 未知数值、session 标识、命令与 VT 文本继续脱敏，不能因诊断需要扩大文本日志边界。
+/// Verify opt-in resize/CPR exposes only fixed events, geometry, and reader sequence/length, easing timing correlation without exposing text.
+/// Unknown numbers, session identities, commands, and VT text stay sanitized; diagnostic needs cannot widen text logging boundaries.
 ///
 /// @author kongweiguang
 #[test]

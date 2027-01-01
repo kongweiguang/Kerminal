@@ -1,4 +1,4 @@
-//! 隔离原生窗口中的真实 ConPTY 列重排验收。
+//! Real ConPTY column reflow acceptance in isolated native windows.
 //!
 //! @author kongweiguang
 
@@ -14,15 +14,15 @@ const PROMPT: &str = "root@pkuai01:~# ";
 const INPUT_LINE: &str = "root@pkuai01:~# sss";
 const ERROR_PREFIX: &str = "Command 'sss' not found, but there are 17 similar ones.";
 
-/// 专项仅由启动器显式打开，避免普通工作台验收向 shell 注入测试输出。
+/// Specialty is opened explicitly only by the launcher, avoiding ordinary workbench acceptance injecting test output into shells.
 ///
 /// @author kongweiguang
 pub(super) fn requested() -> bool {
     std::env::var_os(COLUMN_REFLOW_ENV).as_deref() == Some(OsStr::new("1"))
 }
 
-/// 真实 cmd/ConPTY 输出与 resize 一起验证，报告区分未形成折行的无效样本和真正通过的样本。
-/// 只操作当前隔离会话与输出目录；SSH 截图的原始输出流不属于此次验证证据。
+/// Verify real cmd/ConPTY output with resize together, with the report separating invalid samples without wrapping from truly passing samples.
+/// Operate only the current isolated session and output directory; raw output streams of SSH screenshots are not evidence here.
 ///
 /// @author kongweiguang
 pub(super) async fn capture(
@@ -189,7 +189,7 @@ pub(super) async fn capture(
     Ok(())
 }
 
-/// 命令行路径只接受 cmd 可安全引用的绝对文本，避免测试路径被解释为 shell 语法。
+/// Command-line paths accept only absolute text cmd can safely quote, avoiding test paths interpreted as shell syntax.
 ///
 /// @author kongweiguang
 fn cmd_path(path: &Path) -> Result<&str, io::Error> {
@@ -204,7 +204,7 @@ fn cmd_path(path: &Path) -> Result<&str, io::Error> {
     Ok(text)
 }
 
-/// 仅裁剪网格行尾填充，保留首部与整行空白，防止证据转换掩盖顶部空行。
+/// Trim only trailing padding in grid rows, keeping leading and whole-line whitespace so evidence conversion does not hide top blank lines.
 ///
 /// @author kongweiguang
 fn row_text(row: &kerminal_terminal::snapshot::TerminalRow) -> String {
@@ -216,7 +216,7 @@ fn row_text(row: &kerminal_terminal::snapshot::TerminalRow) -> String {
         .to_owned()
 }
 
-/// 显式保存尺寸、历史、光标与每一行，供失败样本和渲染重排的差异复核。
+/// Explicitly save size, history, cursor, and every row for failure samples and render reflow diff review.
 ///
 /// @author kongweiguang
 fn snapshot_evidence(snapshot: &RenderSnapshot) -> Value {
@@ -233,7 +233,7 @@ fn snapshot_evidence(snapshot: &RenderSnapshot) -> Value {
     })
 }
 
-/// 等待共享会话服务的稳定快照，同时驱动隐藏窗口布局，避免将 resize 请求当作已生效。
+/// Wait for the shared session service's stable snapshot while driving hidden-window layout, avoiding treating resize requests as effective.
 ///
 /// @author kongweiguang
 async fn wait_snapshot<F>(

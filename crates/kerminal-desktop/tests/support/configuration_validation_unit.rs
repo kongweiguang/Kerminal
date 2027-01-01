@@ -1,4 +1,4 @@
-//! 离线配置校验 CLI 的参数边界测试，不触碰真实用户配置根。
+//! Argument boundary tests for the offline config validation CLI, not touching the real user config root.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use super::{parse_root_argument, run_from_args, run_validation};
 
-/// Windows 路径以单个原生参数保留空格，不由 helper 再拼接或拆分。
+/// Windows paths keep spaces in a single native argument, not re-joined or split by helpers.
 ///
 /// @author kongweiguang
 #[test]
@@ -20,7 +20,7 @@ fn validator_command_preserves_a_root_path_with_spaces() {
     assert_eq!(parsed, Some(Ok(root)));
 }
 
-/// 非 validator 启动参数必须交还给主程序的其它早期命令处理。
+/// Non-validator launch arguments must return to the main program's other early command handling.
 ///
 /// @author kongweiguang
 #[test]
@@ -30,7 +30,7 @@ fn validator_command_ignores_other_first_arguments() {
     assert_eq!(parsed, None);
 }
 
-/// 缺少根、空根或多余参数都拒绝执行，避免错误验证当前工作目录。
+/// Missing root, empty root, or extra arguments refuse execution, avoiding wrongly validating the current working directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -48,7 +48,7 @@ fn validator_command_rejects_missing_empty_and_extra_arguments() {
     }
 }
 
-/// CLI 返回码区分参数错误，不能把缺少根路径当作正常启动或当前目录校验。
+/// CLI exit codes distinguish argument errors; missing root cannot be treated as normal startup or current-directory validation.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,7 +58,7 @@ fn validator_command_returns_usage_error_for_missing_root() {
     assert_eq!(exit_code, Some(2));
 }
 
-/// 只读 CLI 对缺省根输出有效报告并返回成功，同时不创建该根目录。
+/// The read-only CLI outputs a valid report and returns success for the default root without creating that root directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -76,7 +76,7 @@ fn validator_command_returns_success_without_creating_a_missing_root() {
     assert!(!root.exists());
 }
 
-/// 配置诊断作为有效 JSON 输出并返回非零验证失败码，且不触碰原始文档。
+/// Config diagnostics output as valid JSON with a nonzero validation failure code and do not touch the original document.
 ///
 /// @author kongweiguang
 #[test]
@@ -95,7 +95,7 @@ fn validator_command_returns_invalid_status_without_rewriting_the_document() {
     assert_eq!(std::fs::read(settings).unwrap(), source);
 }
 
-/// 样例先满足密钥隔离规则，再验证同一插件文件随目录使用 codec，避免其它诊断掩盖提供方分支。
+/// Samples first satisfy secret isolation rules, then verify the same plugin file uses codecs per catalog, avoiding other diagnostics masking the provider branch.
 ///
 /// @author kongweiguang
 #[test]

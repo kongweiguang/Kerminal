@@ -192,7 +192,7 @@ async fn run_checks(
     Ok(())
 }
 
-/// 宽转窄后先等待稳定绘制，再验证挂载和焦点并派发 Escape；显式关闭的工具不得跨断点复活。
+/// After wide-to-narrow switch wait for stable drawing, then verify mount and focus and dispatch Escape; explicitly closed tools must not revive across breakpoints.
 ///
 /// @author kongweiguang
 async fn exercise_compact_escape(
@@ -308,7 +308,7 @@ async fn exercise_compact_escape(
     }
 }
 
-/// 等原生尺寸到位后唤醒隐藏窗口的绘制，再检查实际视口和响应式投影，避免把待提交尺寸当成完成。
+/// Wait for native size then wake hidden-window drawing before checking actual viewport and responsive projection, avoiding treating pending size as done.
 ///
 /// @author kongweiguang
 async fn resize_viewport(
@@ -365,7 +365,7 @@ async fn resize_viewport(
     }
 }
 
-/// 隐藏 HWND 无常规帧循环；只向当前进程和 UI 线程持有的验收窗口排队原生绘制，避免重入。
+/// Hidden HWNDs have no normal frame loop; queue native drawing only to the acceptance window held by this process and UI thread, avoiding reentry.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -379,7 +379,7 @@ fn request_hidden_resize_paint() -> Result<(), io::Error> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // SAFETY: 标题以 NUL 结尾，只向核验过的本进程 UI 线程窗口发送无参数的异步消息。
+    // SAFETY: The title is NUL-terminated and a parameterless async message is sent only to the verified window on this process's UI thread.
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if hwnd.is_null() {
@@ -397,7 +397,7 @@ fn request_hidden_resize_paint() -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 其他平台沿用自身窗口绘制调度，后续视口与投影门禁仍然有效。
+/// Other platforms keep their own window draw scheduling; later viewport and projection gates remain effective.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -433,8 +433,8 @@ fn assert_compact_tool_drawer(
     Ok(())
 }
 
-/// 在生产标题拖柄按下后先绘制一帧，让真实拖动监听生效；用位置回读证明移动且 MouseUp 后没有继续跟随。
-/// 事件只发往隔离窗口，拖动幅度保留在 main 浮窗的边缘预算内，不依赖系统鼠标位置。
+/// After pressing the production title drag handle draw one frame so the real drag listener takes effect; prove movement by position read-back and that MouseUp stops following.
+/// Events go only to the isolated window, drag extent stays within main float window edge budget, not relying on system mouse position.
 ///
 /// @author kongweiguang
 async fn exercise_floating_drag(
@@ -522,7 +522,7 @@ async fn exercise_floating_drag(
     .await
 }
 
-/// 在真实弹框检查末行操作及显隐槽位，再取消草稿并确认 Root 配置未发生变化。
+/// In the real dialog check the last-row actions and visibility slots, then cancel the draft and confirm Root config is unchanged.
 ///
 /// @author kongweiguang
 async fn exercise_cancel(
@@ -570,7 +570,7 @@ async fn exercise_cancel(
     Ok(())
 }
 
-/// 先滚动真实列表使 Logs 整行进入裁切区，再通过原生开关和位置菜单验证动作并恢复草稿。
+/// First scroll the real list so the whole Logs row enters the clip area, then verify via native switch and position menu and restore the draft.
 ///
 /// @author kongweiguang
 async fn exercise_logs_customizer_row(
@@ -635,7 +635,7 @@ async fn exercise_logs_customizer_row(
     Ok(())
 }
 
-/// 从当前帧核对 Logs 控件和固定页脚，并把无障碍名称映射为实际草稿位置枚举。
+/// Check the Logs control and fixed footer from the current frame, mapping accessibility names to actual draft position enum.
 ///
 /// @author kongweiguang
 fn logs_customizer_controls(
@@ -700,7 +700,7 @@ fn logs_customizer_controls(
         .map_err(Into::into)
 }
 
-/// 位置语义来自草稿驱动的完整无障碍名称，不读取可能被截短的按钮可见文案。
+/// Position semantics come from the draft-driven full accessibility name, not possibly truncated button visible text.
 ///
 /// @author kongweiguang
 fn customizer_placement_from_label(label: &str) -> Option<ToolRailPanelPlacement> {
@@ -737,7 +737,7 @@ fn customizer_placement_from_label(label: &str) -> Option<ToolRailPanelPlacement
     })
 }
 
-/// 显隐切换两次后恢复原草稿；比较本帧的四个生产槽位，避免把布局跳动误判为稳定。
+/// After toggling visibility twice restore the original draft; compare the four production slots this frame, avoiding mistaking layout jitter for stability.
 ///
 /// @author kongweiguang
 async fn verify_visibility_geometry(
@@ -775,7 +775,7 @@ async fn verify_visibility_geometry(
     Ok(())
 }
 
-/// 只读取当前帧的生产元素，并拒绝缺失或空尺寸，避免缺少观测点时误报通过。
+/// Read only current-frame production elements and reject missing or zero-size ones, avoiding false passes from missing observation points.
 ///
 /// @author kongweiguang
 fn customizer_row_geometry(
@@ -818,7 +818,7 @@ async fn edit_placements(
     wait_settings(cx, root, window, target).await
 }
 
-/// 按生产菜单项的稳定索引和无障碍语义点击真实选项，不猜测鼠标悬停后的键盘高亮。
+/// Click real options by stable production menu item index and accessibility semantics, without guessing keyboard highlight after mouse hover.
 ///
 /// @author kongweiguang
 async fn choose_placement(
@@ -926,7 +926,7 @@ async fn close_tool(
     Ok(())
 }
 
-/// 右击本帧真实 rail，使事件经过生产冒泡入口；随后等待 owner，不把成功投递鼠标事件当成打开成功。
+/// Right-click the real rail this frame so the event goes through the production bubbling entry; then wait for owner, not treating mouse delivery as open success.
 ///
 /// @author kongweiguang
 async fn open_customizer(
@@ -1012,7 +1012,7 @@ async fn wait_settings(
     }
 }
 
-/// 用真实 Tab 验证打开集合隔离；缺少第二个 Tab 时只在已核实的 SSH fixture 中创建受控本地会话。
+/// Verify open-set isolation with real Tabs; when a second Tab is missing, create a controlled local session only in the verified SSH fixture.
 ///
 /// @author kongweiguang
 async fn exercise_tab_isolation(
@@ -1156,14 +1156,14 @@ async fn exercise_tab_isolation(
     }
 }
 
-/// 保留本轮实际创建的 Tab、pane 和 session，清理时不能按当前选择推断资源归属。
+/// Keep Tabs, panes, and sessions actually created this round; cleanup cannot infer resource ownership from the current selection.
 struct CreatedFixtureTab {
     tab_id: TabId,
     pane_id: String,
     session_id: String,
 }
 
-/// 单击生产加号并等待新增的本地 pane 进入 Ready，拒绝把创建受理或失败占位当作可用 Tab。
+/// Click the production plus and wait for the new local pane to reach Ready, rejecting creation acceptance or failure placeholders as usable Tabs.
 ///
 /// @author kongweiguang
 async fn create_fixture_local_tab(
@@ -1231,7 +1231,7 @@ async fn create_fixture_local_tab(
     }
 }
 
-/// 通过同一生产关闭按钮回收本轮本地 Tab，并以真实 pane/session 消失作为完成条件。
+/// Reclaim this round's local Tab through the same production close button, requiring real pane/session disappearance as completion.
 ///
 /// @author kongweiguang
 async fn close_fixture_local_tab(
@@ -1295,7 +1295,7 @@ async fn close_fixture_local_tab(
     }
 }
 
-/// 只点击当前确认框内唯一可操作的 Kit 确认按钮，避免把同名背景节点当成关闭回执。
+/// Click only the sole operable Kit confirm button in the current dialog, avoiding same-named background nodes as close receipts.
 ///
 /// @author kongweiguang
 fn click_fixture_close_confirmation(
@@ -1349,7 +1349,7 @@ fn click_fixture_close_confirmation(
     })??)
 }
 
-/// 按精确 Tab 身份触发生产切换并等待投影，超时时保留创建与持久化门禁供排查。
+/// Trigger production switch by exact Tab identity and wait for projection; on timeout keep creation and persistence gates for diagnosis.
 ///
 /// @author kongweiguang
 async fn activate_tab(
@@ -1538,8 +1538,8 @@ fn assert_slots(
     Ok(())
 }
 
-/// 只接受列表裁剪区内的控件；小数 DPI 使用位置容差，避免 intersect 的浮点差异引起多余滚动。
-/// 双向滚动可恢复先前滚到标题下的行；不能把仍在窗口内的被裁剪控件当作可点击。
+/// Accept only controls inside the list clip area; fractional DPI uses position tolerance, avoiding extra scroll from intersect float differences.
+/// Bidirectional scroll can recover rows previously scrolled under the header; clipped controls still inside the window are not clickable.
 ///
 /// @author kongweiguang
 async fn scroll_selector_into_view(
@@ -1588,7 +1588,7 @@ async fn scroll_selector_into_view(
     .into())
 }
 
-/// 仅容纳 1.5 倍 DPI 的亚像素舍入；用四边不等式避免相交宽高相减后的浮点精度损失。
+/// Accommodate only 1.5x DPI subpixel rounding; use four-edge inequalities to avoid float precision loss from subtracting intersection width/height.
 ///
 /// @author kongweiguang
 fn bounds_inside_clip(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {

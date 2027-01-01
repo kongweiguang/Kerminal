@@ -1,4 +1,4 @@
-//! 隔离窗口中通过实际键盘事件验证录制、取消和运行态快捷键替换。
+//! Verify recording, cancel, and runtime shortcut replacement via actual keyboard events in an isolated window.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ const ACTION: &str = "settings.open";
 const RECORD: &str = "shortcut-record-settings.open-windows";
 const CONFIRM: &str = "shortcut-confirm-settings.open-windows";
 
-/// 验证录制期间动作不穿透、取消不写入以及确认后新旧快捷键的真实行为。
+/// Verify actions do not pass through during recording, cancel writes nothing, and real behavior of new/old shortcuts after confirmation.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(
@@ -181,7 +181,7 @@ pub(super) async fn verify(
         },
     ];
 
-    // 非当前系统平台必须暴露与 Windows 相同的录制入口，而不是退回手输框。
+    // Non-current platforms must expose the same recording entry as Windows, not falling back to manual input boxes.
     for (platform, action, file) in [
         (
             "linux",
@@ -213,7 +213,7 @@ pub(super) async fn verify(
     Ok(checks)
 }
 
-/// 通过隐藏窗口的生产焦点和真实 PTY 输入代次检查分流，避免 Shell 吞掉控制序列后误判通过。
+/// Check routing via the hidden window's production focus and real PTY input generation, avoiding a false pass when the Shell swallows control sequences.
 ///
 /// @author kongweiguang
 pub(super) async fn verify_terminal_input(
@@ -286,7 +286,7 @@ pub(super) async fn verify_terminal_input(
         state.binding != initial.binding && state.focused && state.input_idle && !state.ssh_fixture
     })
     .await?;
-    // 切换会改变窗口布局，Shell 可以重绘提示符；只比较两个 PTY 的输入代次。
+    // Switching changes window layout and the Shell may redraw the prompt; compare only the two PTYs' input generations.
     let first_before_switch = read_version(&initial.binding.session_id).await?;
     let second_before_switch = read_version(&second.binding.session_id).await?;
     for (key, target) in [
@@ -313,7 +313,7 @@ pub(super) async fn verify_terminal_input(
     for key in ["ctrl-p", "ctrl-shift-p"] {
         press_key(cx, window, key)?;
         let deadline = Instant::now() + ACTION_TIMEOUT;
-        // 等焦点陷阱落在实际窗口，避免仅凭快捷键被消费就判定面板已打开。
+        // Wait for the focus trap to land in the real window, avoiding judging the panel open just because the shortcut was consumed.
         loop {
             let opened = window.update(cx, |_, window, app| {
                 draw_acceptance_frame(window, app);
@@ -361,7 +361,7 @@ pub(super) async fn verify_terminal_input(
     Ok(())
 }
 
-/// 等待录制专用焦点真正挂载，避免隐藏窗口将组合键发送给旧焦点。
+/// Wait for the recording-specific focus to truly mount, avoiding the hidden window sending combos to old focus.
 ///
 /// @author kongweiguang
 async fn begin_capture(
@@ -382,7 +382,7 @@ async fn begin_capture(
     wait_for_window_focus(cx, window, &focus, Instant::now() + ACTION_TIMEOUT).await
 }
 
-/// 从完整设置快照查找 Windows 主绑定，其它动作不参与测试。
+/// Look up the Windows primary binding from the full settings snapshot; other actions do not participate in the test.
 ///
 /// @author kongweiguang
 fn binding(

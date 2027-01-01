@@ -1,4 +1,4 @@
-//! 桌面组合根的可选能力降级与外部 MCP 有效根传递回归。
+//! Regressions for optional capability degradation and effective external MCP root passing in the desktop composition root.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
     mcp_stdio_launch_info, normalized_absolute_path, shutdown_rdp,
 };
 
-/// 默认根不变时不增加环境变量，独立根即使没有进程环境覆盖也必须导出实际根。
+/// Add no env var when the default root is unchanged; a standalone root must export the actual root even without process env overrides.
 ///
 /// @author kongweiguang
 #[test]
@@ -47,7 +47,7 @@ fn mcp_root_override_follows_effective_root_without_environment_override() {
     );
 }
 
-/// 实际启动信息直接携带独立根，UI 的 Claude/Codex/Pi 导出器共用这一字段。
+/// Actual launch info carries the standalone root directly; UI Claude/Codex/Pi exporters share this field.
 ///
 /// @author kongweiguang
 #[test]
@@ -63,7 +63,7 @@ fn mcp_stdio_launch_info_carries_isolated_root() {
     );
 }
 
-/// 可选平台构造失败不会留下需要关闭的 owner，也不应重新变成启动错误。
+/// Optional platform construction failure leaves no owner to close and should not become a startup error again.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -79,7 +79,7 @@ async fn optional_platform_failures_have_no_shutdown_owner() {
         .expect("an unavailable RDP platform has no resource to reclaim");
 }
 
-/// 写入一个合法的无进程主机插件，供候选装配失败测试使用。
+/// Write one valid processless host plugin for candidate assembly failure tests.
 ///
 /// @author kongweiguang
 fn write_host_plugin(directory: &Path) {
@@ -108,7 +108,7 @@ fn write_host_plugin(directory: &Path) {
     .expect("write host plugin schema");
 }
 
-/// 为外部候选失败用例构造仅含内置能力的核心组合根。
+/// Build a core composition root with only built-in capabilities for external candidate failure cases.
 ///
 /// @author kongweiguang
 async fn builtin_composition(storage: StorageCoordinator) -> DesktopComposition {
@@ -125,7 +125,7 @@ async fn builtin_composition(storage: StorageCoordinator) -> DesktopComposition 
     .expect("build builtin composition")
 }
 
-/// 候选 Runtime 创建后的原生装配失败不能污染内置组合根或共享主机目录。
+/// Native assembly failure after candidate Runtime creation must not pollute the built-in composition root or shared host directory.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -144,7 +144,7 @@ async fn desktop_external_candidate_failure_preserves_builtin_composition() {
     .expect("load valid external candidate");
     let mut composition = builtin_composition(storage).await;
 
-    // 内置目录没有此外部主机类型，原生表单阶段会在候选 Runtime 已创建后失败。
+    // The built-in catalog has no such external host type, so the native form phase fails after the candidate Runtime was created.
     composition
         .install_external_plugins(Arc::new(startup))
         .await
@@ -176,7 +176,7 @@ async fn desktop_external_candidate_failure_preserves_builtin_composition() {
         .expect("builtin composition shuts down after candidate rollback");
 }
 
-/// Runtime 已创建但 reloader 快照不匹配时，构造内清理同样不能污染核心组合根。
+/// Construction cleanup must likewise not pollute the core composition root when Runtime was created but the reloader snapshot mismatches.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -218,7 +218,7 @@ async fn desktop_external_constructor_failure_preserves_builtin_composition() {
         .expect("builtin composition shuts down after constructor rollback");
 }
 
-/// logs 或 logs/sessions 是普通文件时，桌面仍装配核心服务，只有录制读写明确不可用。
+/// When logs or logs/sessions are regular files, desktop still assembles core services with only recording read/write explicitly unavailable.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -273,7 +273,7 @@ async fn desktop_composition_survives_session_log_path_obstructions() {
     }
 }
 
-/// 更新恢复目录是可选能力，普通文件同样不能把桌面送进恢复窗口。
+/// The update recovery directory is optional; a regular file likewise must not push desktop into the recovery window.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

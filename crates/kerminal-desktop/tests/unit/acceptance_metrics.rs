@@ -1,4 +1,4 @@
-//! 桌面原生帧采样配置与结果状态的外置单元测试。
+//! External unit tests for desktop native frame sampling config and result states.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use super::{
     parse_warmup_duration, summarize_terminal_echo_measurement, summarize_timing_distribution,
 };
 
-/// 验证未显式启用采样时，其他变量不会触发后台任务或配置错误。
+/// Verify other vars trigger no background task or config error when sampling is not explicitly enabled.
 ///
 /// @author kongweiguang
 #[test]
@@ -48,7 +48,7 @@ fn disabled_sampling_ignores_measurement_arguments() {
     ));
 }
 
-/// 验证显式启用必须提供有限时长和绝对输出文件路径。
+/// Verify explicit enablement requires a finite duration and absolute output file path.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn enabled_sampling_validates_duration_and_output() {
     ));
 }
 
-/// 验证 warmup 缺省兼容旧五秒，且只接受包含两端的有限毫秒范围。
+/// Verify warmup defaults compatibly to five seconds and accepts only a finite millisecond range inclusive of both ends.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn warmup_duration_defaults_and_rejects_invalid_or_out_of_range_values() {
     assert_eq!(MAX_WARMUP_DURATION_MS, 300_000);
 }
 
-/// 验证 echo probe 单独 opt-in，缺省关闭且拒绝含糊值，避免普通 metrics 启动时向终端注入输入。
+/// Verify echo probe is separately opt-in, off by default, and rejects ambiguous values, avoiding ordinary metrics startup injecting terminal input.
 ///
 /// @author kongweiguang
 #[test]
@@ -163,7 +163,7 @@ fn terminal_echo_requires_an_exact_opt_in() {
     assert_eq!(config.terminal_echo_expected_total, None);
 }
 
-/// 验证报告标签使用明确缺省值且拒绝控制字符，避免环境信息被静默改写。
+/// Verify report labels use explicit defaults and reject control characters, avoiding silent rewriting of environment info.
 ///
 /// @author kongweiguang
 #[test]
@@ -189,7 +189,7 @@ fn labels_are_bounded_and_default_to_unknown_and_manual() {
     ));
 }
 
-/// 验证采样结果只表示样本是否存在，不会把采集动作冒充为性能通过。
+/// Verify sampling results only indicate sample presence, not passing off collection as performance pass.
 ///
 /// @author kongweiguang
 #[test]
@@ -204,7 +204,7 @@ fn zero_frame_samples_remain_insufficient() {
     );
 }
 
-/// 验证提交临时文件保留目标目录并使用与原文件不同的唯一名称。
+/// Verify commit temp files keep the target directory and use a unique name different from the original file.
 ///
 /// @author kongweiguang
 #[test]
@@ -215,7 +215,7 @@ fn temporary_report_stays_next_to_target() {
     assert_ne!(temporary, output);
 }
 
-/// 验证完整报告保留起止窗口观测且将 GPUI 未提供的刷新间隔编码为空值。
+/// Verify the full report keeps start/end window observations and encodes GPUI-missing refresh interval as null.
 ///
 /// @author kongweiguang
 #[test]
@@ -369,7 +369,7 @@ fn window_metadata_serialization_preserves_boundary_samples_and_unknown_refresh(
     );
 }
 
-/// 验证 journal 摘要按窗口过滤并保留各阶段的单调时间差；刷新间隔不充当 VSync 实测。
+/// Verify journal summaries filter by window and keep monotonic time deltas per phase; refresh interval does not stand for measured VSync.
 ///
 /// @author kongweiguang
 #[test]
@@ -462,7 +462,7 @@ fn frame_phase_diagnostics_separate_callback_draw_and_platform_submission() {
     assert!(!summary.actual_dwm_vsync_interarrival_measured);
 }
 
-/// 验证各分段合并后只保留首个固定样本前缀，超额样本仍计数且不伪装成全程分位数。
+/// Verify merged segments keep only the first fixed sample prefix, with excess samples still counted and not faked as whole-run quantiles.
 ///
 /// @author kongweiguang
 #[test]
@@ -484,7 +484,7 @@ fn frame_phase_samples_keep_a_bounded_prefix_and_report_dropped_samples() {
     assert_eq!(summary.max_ns, Some(9_999));
 }
 
-/// 验证没有匹配的 Canvas 绘制时报告不足样本，且关闭状态不能残留伪造 p95。
+/// Verify missing matching Canvas draws report insufficient samples, and closed state leaves no fake p95.
 ///
 /// @author kongweiguang
 #[test]
@@ -518,7 +518,7 @@ fn terminal_echo_report_distinguishes_disabled_and_missing_samples() {
     assert_eq!(missing.p95_latency_ns, None);
 }
 
-/// 验证终端子报告标记单字符 v2 语义，并保留 admission 与输入/绘制阶段诊断。
+/// Verify terminal sub-report marks single-character v2 semantics and keeps admission and input/draw phase diagnostics.
 ///
 /// @author kongweiguang
 #[test]
@@ -576,7 +576,7 @@ fn terminal_echo_report_serializes_probe_admission_and_lifecycle_counts() {
     );
 }
 
-/// 原始时间必须来自同一个 PresentedFrame；非法顺序仍保留诊断，不能被识别为有效采样。
+/// Raw times must come from the same PresentedFrame; invalid order keeps diagnostics but cannot count as valid samples.
 ///
 /// @author kongweiguang
 #[test]
@@ -622,7 +622,7 @@ fn raw_frame_samples_preserve_same_frame_and_report_invalid_timestamps() {
     assert_eq!(report["samples"].as_array().unwrap().len(), 4);
 }
 
-/// journal 尾部必须由截止后的同窗帧形成 fence，迟到的截止前帧仍计入原始数据。
+/// Journal tails must form a fence from same-window frames after the deadline; late pre-deadline frames still count in raw data.
 ///
 /// @author kongweiguang
 #[test]
@@ -684,7 +684,7 @@ fn raw_frame_fence_includes_delayed_pre_boundary_frames_without_post_boundary_fr
     assert_eq!(raw.samples[0].present_end_ns, 5_000_000);
 }
 
-/// 电源事件的察觉时间不等于中断时间；截止后、fence 前后观察到的事件都须保守计入。
+/// Power event detection time is not interruption time; events observed after deadline and around the fence are conservatively counted.
 ///
 /// @author kongweiguang
 #[test]
@@ -730,7 +730,7 @@ fn raw_frame_fence_counts_power_interruptions_observed_after_cutoff() {
     assert!(!accumulator.journal_fence_observed);
     assert_eq!(accumulator.power_transitions, 2);
 
-    // 同一批次中 fence 前后均已被观察，保守统计不能依赖事件在批次内的位置。
+    // Both before and after the fence in the same batch were observed; conservative counting cannot depend on event position in the batch.
     accumulator.merge_fence_drained(
         DrainedEntries {
             entries: vec![power_transition(22), fence, power_transition(26)],
@@ -750,7 +750,7 @@ fn raw_frame_fence_counts_power_interruptions_observed_after_cutoff() {
     );
 }
 
-/// 不能假设采样回调绝不与同窗绘制跨界；延迟完成帧必须连同原始时间保留为不完整证据。
+/// Do not assume sampling callbacks never cross window drawing; late-finishing frames must be kept as incomplete evidence with raw times.
 ///
 /// @author kongweiguang
 #[test]
@@ -802,7 +802,7 @@ fn raw_frame_crossing_measurement_end_is_retained_even_with_later_fence() {
     assert_eq!(raw.samples[0].present_end_ns, 21_000_000_000);
 }
 
-/// 容量达到上限后必须显式累计丢帧，不能让保留前缀冒充整个测量窗口。
+/// After capacity reaches its limit, dropped frames must be explicitly counted; the retained prefix cannot stand for the whole measurement window.
 ///
 /// @author kongweiguang
 #[test]
@@ -836,7 +836,7 @@ fn raw_frame_capacity_reports_every_unretained_frame() {
     assert_eq!(report.dropped, 1);
 }
 
-/// 原始 invalidation 可早于测量起点；负偏移及时钟缺口必须保留供后续门禁判断。
+/// Raw invalidations may precede the measurement start; negative offsets and clock gaps must be kept for later gate decisions.
 ///
 /// @author kongweiguang
 #[test]

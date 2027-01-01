@@ -1,4 +1,4 @@
-//! 内容和工具工厂的组合校验，不创建第二套运行服务。
+//! Composition validation of content and tool factories; creates no second runtime service.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::{
 };
 use kerminal_ui::plugins::{content::ContentFactory, tools::ToolFactory};
 
-/// 工厂身份必须有声明且不能重复，以免不同实现覆盖同一内容。
+/// Factory identities must be declared and unique so different implementations cannot overwrite the same content.
 ///
 /// @author kongweiguang
 pub(crate) fn validate_content_factories(
@@ -29,7 +29,7 @@ pub(crate) fn validate_content_factories(
     Ok(())
 }
 
-/// 工具必须对应唯一的扩展贡献，不能覆盖由宿主直接管理的内置工具。
+/// Tools must map to a unique extension contribution and cannot override built-in tools managed directly by the host.
 ///
 /// @author kongweiguang
 pub(super) fn validate_tool_factories(

@@ -1,4 +1,4 @@
-//! 启动协调器的路径、身份与恢复展示回归。
+//! Path, identity, and recovery display regressions for the startup coordinator.
 //!
 //! @author kongweiguang
 
@@ -61,7 +61,7 @@ impl DataMigrationRepository for StubMigration {
     }
 }
 
-/// 单实例身份计算对尚不存在的根只能读取父前缀，绝不能提前创建目录。
+/// Single-instance identity computation reads only parent prefixes for nonexistent roots and must never create directories early.
 ///
 /// @author kongweiguang
 #[test]
@@ -73,7 +73,7 @@ fn single_instance_id_never_creates_a_missing_root() {
     assert!(!fixture.path().join("missing").exists());
 }
 
-/// 恢复展示保留完整预检、公开错误和诊断 JSON，并把备份策略绑定到同一根。
+/// Recovery display keeps the full precheck, public error, and diagnostic JSON, binding backup policy to the same root.
 ///
 /// @author kongweiguang
 #[test]
@@ -112,7 +112,7 @@ fn recovery_presentation_preserves_inspection_and_error_context() {
     assert!(presentation.diagnostic_json.contains("dataFormat"));
 }
 
-/// 偏好读取有界且只读，明确英语偏好同时驱动恢复标题本地化。
+/// Preference reads are bounded and read-only; explicit English preference also drives recovery title localization.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,7 +156,7 @@ fn recovery_preferences_are_read_only_and_drive_localized_copy() {
     );
 }
 
-/// pending 事务和 recovery artifact 必须显示部分变更，不能宣称原文件未修改。
+/// Pending transactions and recovery artifacts must show partial changes, not claim original files unmodified.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ fn recovery_data_state_marks_pending_transaction_as_partial_mutation() {
     }
 }
 
-/// pending 整根备份回执优先于普通部分变更，并保留准确的兄弟目录名。
+/// Pending whole-root backup receipts take precedence over ordinary partial changes and keep the exact sibling directory name.
 ///
 /// @author kongweiguang
 #[test]
@@ -205,7 +205,7 @@ fn recovery_data_state_reads_pending_previous_root_backup_receipt() {
     }
 }
 
-/// 即使.pending 回执已清除，context 中的备份名仍可供后续恢复窗口展示。
+/// Even after .pending receipts are cleared, the backup name in context is still available for later recovery window display.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,7 +231,7 @@ fn previous_backup_name_survives_retry_for_recovery_presentation() {
     ));
 }
 
-/// 已提交的历史 journal 不能单独把后续只读阻断包装成中途变更。
+/// Committed historical journals alone cannot wrap later read-only blocking as mid-run changes.
 ///
 /// @author kongweiguang
 #[test]
@@ -250,7 +250,7 @@ fn committed_history_does_not_force_partial_mutation() {
     assert_eq!(presentation.data_state, StartupRecoveryDataState::Untouched);
 }
 
-/// 幂等 AlreadyCurrent 回执不能给健康根制造不存在的变更状态。
+/// Idempotent AlreadyCurrent receipts cannot invent a nonexistent changed state for a healthy root.
 ///
 /// @author kongweiguang
 #[test]

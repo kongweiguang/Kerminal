@@ -1,9 +1,9 @@
-//! 两次真实进程共用的原生交互序列，成功条件来自外部运行实例而非验收 fixture。
+//! Native interaction sequence shared by two real processes; success conditions come from the external running instance, not acceptance fixtures.
 //! @author kongweiguang
 
 use super::*;
 
-/// 原生窗口只运行在已证明隔离的桌面；失败截图和最终退出沿用同一个窗口句柄。
+/// The native window runs only on a proven isolated desktop; failure screenshots and final exit reuse the same window handle.
 pub(super) fn run_window(
     services: AppServices,
     startup: Arc<StartupPlugins>,
@@ -109,8 +109,8 @@ pub(super) fn run_window(
     Ok(UiResult { report, deadline })
 }
 
-/// 先证明真实窗口和生产服务就绪，再验证实例隔离、草稿、保存、设置及跨进程恢复。
-/// 重启只恢复插件声明版本与透传状态快照；侧栏工具沿正式导航按需挂载，不把可用性误当作自动打开承诺。
+/// First prove the real window and production services are ready, then verify instance isolation, drafts, saving, settings, and cross-process recovery.
+/// Restart restores only the plugin-declared version and passthrough state snapshot; sidebar tools mount on demand via formal navigation, without treating availability as auto-open.
 /// @author kongweiguang
 async fn exercise(
     cx: &mut AsyncApp,
@@ -160,7 +160,7 @@ async fn exercise(
             )
         })
     })?;
-    // 首帧已经在 wait 中真实 draw，健康提交与普通启动使用同一存储方法和共享执行器。
+    // The first frame has truly drawn in wait; health commit and normal startup use the same storage method and shared executor.
     services
         .executor
         .run(move |_| async move {
@@ -366,7 +366,7 @@ async fn exercise(
     )
 }
 
-/// 等待的每轮都推进原生绘制并核对桌面身份，超时保留末次真实快照帮助定位。
+/// Each wait round advances native drawing and checks desktop identity; on timeout keep the last real snapshot to help locate issues.
 async fn wait(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -393,7 +393,7 @@ async fn wait(
     }
 }
 
-/// 只读取活动的正式笔记标签，避免另一个隐藏实例的值满足当前操作等待。
+/// Read only the active formal note tab so a value from another hidden instance cannot satisfy the current operation wait.
 fn active(snapshot: &Value) -> Option<&Value> {
     snapshot["tabs"]
         .as_array()?
@@ -401,7 +401,7 @@ fn active(snapshot: &Value) -> Option<&Value> {
         .find(|tab| tab["tabId"] == snapshot["activeTabId"] && tab["contentId"] == CONTENT)
 }
 
-/// 合并状态与真实输入实体必须一致，避免投影更新却没有同步到屏幕控件仍被判为成功。
+/// Merged state and the real input entity must agree so a projection update not synced to on-screen controls is not judged success.
 fn active_text(snapshot: &Value) -> Option<&str> {
     let tab = active(snapshot)?;
     let renderer = &tab["renderer"];
@@ -413,7 +413,7 @@ fn active_text(snapshot: &Value) -> Option<&str> {
     (renderer["status"] == "Ready" && field["value"] == text).then_some(text)
 }
 
-/// 保存按钮的成功以独立应用端口回读为准，不能只凭 toast、忙碌图标或RPC受理回执。
+/// Save button success is judged by independent application-port read-back, not by toast, busy icon, or RPC acceptance receipts alone.
 async fn wait_note_state(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,

@@ -1,4 +1,4 @@
-//! 覆盖无窗口 `HeadlessCoreComposition` 插件运行时装配、无头 UI 降级与关闭回收。
+//! Cover headless `HeadlessCoreComposition` plugin runtime assembly, headless UI degradation, and shutdown reclamation.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ fn prepared_plugin(id: &str, runtime: serde_json::Value) -> Arc<PreparedPlugin> 
     prepared_plugin_in(PathBuf::from("plugin-pkg"), id, runtime)
 }
 
-/// 构造指定目录的已准备外部插件；集成组合测试需传入绝对包目录以匹配生产 `PluginStore` 契约。
+/// Build a prepared external plugin for the specified directory; integration composition tests must pass an absolute package directory matching the production `PluginStore` contract.
 ///
 /// @author kongweiguang
 fn prepared_plugin_in(
@@ -81,7 +81,7 @@ fn prepared_plugin_in(
     })
 }
 
-/// 验证无头 UI 端口对窗口交互请求立即返回受控不可用或取消错误，绝不阻塞插件进程。
+/// Verify the headless UI port immediately returns controlled unavailable or cancelled errors for window interaction requests, never blocking plugin processes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn headless_plugin_ui_port_rejects_modal_calls_without_blocking() {
     assert_eq!(cancel_err.code, error_code::CANCELLED);
 }
 
-/// 验证无头进程规格构造按 Sidecar / Oneshot / None 分类并保留 Oneshot 超时与默认超时。
+/// Verify headless process spec construction classifies Sidecar / Oneshot / None and keeps Oneshot timeout and default timeout.
 ///
 /// @author kongweiguang
 #[test]
@@ -186,7 +186,7 @@ fn headless_process_specs_distinguish_sidecar_and_oneshot() {
     );
 }
 
-/// 验证 `HeadlessCoreComposition::build_with_plugins` 可在无 GPUI 下装配外部插件并正常退出回收。
+/// Verify `HeadlessCoreComposition::build_with_plugins` can assemble external plugins without GPUI and exit with normal reclamation.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -269,7 +269,7 @@ async fn headless_core_composition_builds_with_plugins_and_shuts_down() {
         .expect("HeadlessCoreComposition shuts down cleanly");
 }
 
-/// 外部候选失败后，无头 MCP 必须用全新内置目录重建，不能残留外部工具或 Runtime。
+/// After external candidate failure, headless MCP must rebuild with a fresh built-in catalog, leaving no external tools or Runtime.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -291,7 +291,7 @@ async fn headless_external_candidate_failure_recovers_with_builtin_mcp() {
         Handle::current(),
         plugins,
         host_types,
-        // Host API 会在候选 process 已创建后拒绝重复身份，外层必须切换内置目录。
+        // Host API rejects duplicate identity after the candidate process was created; the outer layer must switch to the built-in catalog.
         vec![plugin.clone(), plugin],
         "en".to_owned(),
         StorageCoordinator::new(temp.path()),
@@ -342,7 +342,7 @@ async fn headless_external_candidate_failure_recovers_with_builtin_mcp() {
         .expect("builtin headless composition shuts down after rollback");
 }
 
-/// 无头 MCP 同样只降级录制能力，logs 目录异常不能终止核心服务装配。
+/// Headless MCP likewise only degrades recording capability; a logs directory anomaly cannot stop core service assembly.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,11 +1,11 @@
-//! 插件启动选项与外部激活参数分离，避免把内部开关当作文件打开请求。
+//! Separate plugin startup options from external activation arguments to avoid treating internal switches as file-open requests.
 //! @author kongweiguang
 
 use std::{ffi::OsString, path::PathBuf};
 
 use kerminal_application::{AppError, AppResult};
 
-/// 开发模式必须使用独立数据根；正式安装变更仍然只在普通重启时应用。
+/// Dev mode must use an isolated data root; formal install changes still apply only on a normal restart.
 #[derive(Clone, Debug, Default)]
 pub struct PluginStartupOptions {
     pub safe_mode: bool,
@@ -13,7 +13,7 @@ pub struct PluginStartupOptions {
 }
 
 impl PluginStartupOptions {
-    /// 只消费已知插件参数；其余参数按原有外部激活契约保留顺序及原生编码。
+    /// Consume only known plugin arguments; remaining arguments keep order and native encoding per the existing external activation contract.
     pub fn parse(
         arguments: impl IntoIterator<Item = OsString>,
         isolated_root: bool,
@@ -49,7 +49,7 @@ impl PluginStartupOptions {
         Ok((options, activation))
     }
 
-    /// 环境只在组合根读取一次，避免异步任务在启动中途观察到不同的参数。
+    /// The environment is read once in the composition root so async tasks do not observe different arguments mid-startup.
     pub fn current() -> AppResult<(Self, Vec<OsString>)> {
         Self::parse(
             std::env::args_os(),

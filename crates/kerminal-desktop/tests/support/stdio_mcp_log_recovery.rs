@@ -1,4 +1,4 @@
-//! 真实 stdio 入口的可选录制目录故障回归。
+//! Optional recording directory failure regressions for the real stdio entry.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use super::StdioMcpProcess;
 
-/// 已初始化根上遇到日志路径故障时，仍可完成握手和核心查询。
+/// On an initialized root, a logs path failure still allows completing handshake and core queries.
 ///
 /// @author kongweiguang
 #[test]

@@ -2,13 +2,13 @@
 
 use std::env;
 
-/// 固定同一资源目标给 GPUI 与 Windows Shell，避免开发窗口失去图标；仅 MSVC 主窗口增加栈预算。
+/// Pin the same resource target for GPUI and Windows Shell so dev windows keep their icon; add stack budget only for the MSVC main window.
 fn main() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
     if target_os == "windows" {
-        // GPUI Windows 固定读取当前模块的图标资源 1；开发启动也必须携带此资源。
+        // GPUI on Windows always reads icon resource 1 from the current module; dev launches must also carry this resource.
         println!("cargo:rerun-if-changed=kerminal.rc");
         println!("cargo:rerun-if-changed=../../resources/icons/icon.ico");
         embed_resource::compile_for("kerminal.rc", ["kerminal"], embed_resource::NONE)
@@ -17,8 +17,8 @@ fn main() {
     }
 
     if target_os == "windows" && target_env == "msvc" {
-        // Windows 默认 reserve 为 1 MiB；复杂首屏 render tree 可能超过默认预算。
-        // Zed 的 Windows build 也采用 8 MiB：
+        // Windows default reserve is 1 MiB; a complex first-frame render tree may exceed that budget.
+        // Zed's Windows build also uses 8 MiB:
         // https://github.com/zed-industries/zed/blob/main/crates/zed/build.rs
         println!("cargo:rustc-link-arg-bin=kerminal=/STACK:8388608");
     }

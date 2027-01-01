@@ -1,4 +1,4 @@
-//! 正式版与开发版在同一入口选择数据根；预发布包不接管正式配置。
+//! Release and dev builds select the data root in the same entry; prerelease packages never take over the formal config.
 //!
 //! @author kongweiguang
 
@@ -15,12 +15,12 @@ use std::ffi::OsStr;
 
 pub(crate) const CONFIG_ROOT_ENV: &str = "KERMINAL_CONFIG_ROOT";
 
-/// 已解析的数据根；保留类型边界，避免调用方把工作目录误当成持久化目录。
+/// A resolved data root; keep the type boundary so callers cannot mistake the working directory for a persistent directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigRoot(PathBuf);
 
 impl ConfigRoot {
-    /// 桌面与维护工具共用发布身份和显式覆盖规则，避免预检与启动落入不同的根。
+    /// Desktop and maintenance tools share the release identity and explicit override rules so precheck and startup do not land on different roots.
     ///
     /// @author kongweiguang
     pub fn resolve() -> Result<Self, ConfigRootError> {
@@ -37,7 +37,7 @@ impl ConfigRoot {
         Ok(Self(path))
     }
 
-    /// 返回当前构建未受环境变量影响时的默认根，供导出配置比较实际生效根。
+    /// Return the default root for this build when unaffected by env vars, for exported config to compare the actual effective root.
     ///
     /// @author kongweiguang
     pub(crate) fn default_root() -> Result<PathBuf, ConfigRootError> {
@@ -50,25 +50,25 @@ impl ConfigRoot {
         resolve_from_inputs(None, home, formal_build)
     }
 
-    /// 普通开发构建和任何预发布包都不触碰旧版正式根；是否安装不依赖可执行文件路径猜测。
+    /// Ordinary dev builds and any prerelease package never touch the legacy formal root; installation status is not guessed from the executable path.
     pub(crate) const fn uses_formal_default() -> bool {
         !cfg!(debug_assertions) && env!("CARGO_PKG_VERSION_PRE").is_empty()
     }
 
-    /// 供配置、vault 与数据库 adapter 共用同一个已解析根目录。
+    /// Share one resolved root directory across config, vault, and database adapters.
     pub fn as_path(&self) -> &Path {
         &self.0
     }
 
-    /// 恢复成功后切换到隔离根时保留同一类型边界，不把任意路径隐式当成已验证配置。
+    /// Keep the same type boundary when switching to an isolated root after recovery succeeds; never implicitly treat an arbitrary path as a validated config.
     ///
     /// @author kongweiguang
     pub(crate) fn from_path(path: PathBuf) -> Self {
         Self(path)
     }
 
-    /// 备份策略使用严格身份匹配：无法解析或无法证明相等时返回 false，不为任意外部目录开放整根改名。
-    /// 正式与开发默认根都认可，且整个过程只读取现存路径元数据。
+    /// Backup policy uses strict identity matching: return false when unresolvable or unprovably equal, never opening whole-root renames for arbitrary external directories.
+    /// Both formal and dev default roots are recognized, and the whole process only reads existing path metadata.
     ///
     /// @author kongweiguang
     pub(crate) fn points_to_default(path: &Path) -> bool {
@@ -87,7 +87,7 @@ impl ConfigRoot {
     }
 }
 
-/// 显式覆盖优先；正式构建复用旧版根，以便迁移同一份数据而不是创建空工作区。
+/// Explicit override wins; the formal build reuses the legacy root so the same data is migrated instead of creating an empty workspace.
 ///
 /// @author kongweiguang
 fn resolve_from_inputs(
@@ -111,20 +111,20 @@ fn resolve_from_inputs(
     }
 }
 
-/// 使用与 0.3 相同的系统主目录拼接规则，不受 Windows `USERPROFILE` 自定义值影响。
+/// Use the same system home directory join rules as 0.3, unaffected by custom Windows `USERPROFILE` values.
 ///
 /// @author kongweiguang
-#[cfg_attr(not(test), allow(dead_code))] // 仅由 `points_to_formal_default_from_inputs` 与单元测试调用。
+#[cfg_attr(not(test), allow(dead_code))] // Called only by `points_to_formal_default_from_inputs` and unit tests.
 fn formal_default_root(home_dir: Option<PathBuf>) -> Result<PathBuf, ConfigRootError> {
     home_dir
         .map(|home| home.join(".kerminal"))
         .ok_or(ConfigRootError::HomeDirectoryUnavailable)
 }
 
-/// 只有能证明为不同目录才略过旧实例检查；home、cwd 或平台路径身份不明时保守启用检查。
+/// Skip the legacy instance check only when paths are provably distinct directories; conservatively enable it when home, cwd, or platform path identity is unclear.
 ///
 /// @author kongweiguang
-#[cfg_attr(not(test), allow(dead_code))] // 仅由单元测试调用，保留正式根路径身份边界回归。
+#[cfg_attr(not(test), allow(dead_code))] // Called only by unit tests, preserving regression coverage for the formal root path identity boundary.
 fn points_to_formal_default_from_inputs(
     path: &Path,
     home_dir: Option<PathBuf>,
@@ -133,7 +133,7 @@ fn points_to_formal_default_from_inputs(
     let Ok(formal_root) = formal_default_root(home_dir) else {
         return true;
     };
-    // 相对 home 无法证明与旧版使用的正式目录相同。
+    // A relative home cannot be proven identical to the formal directory used by legacy versions.
     if !formal_root.is_absolute() {
         return true;
     }
@@ -146,7 +146,7 @@ fn points_to_formal_default_from_inputs(
     paths_may_match_formal_root(&path, &formal_root)
 }
 
-/// 严格比较某个命名默认根；与旧实例检查的保守 true 分支不同，这里不确定就禁止高风险操作。
+/// Strictly compare a named default root; unlike the conservative true branch of the legacy instance check, uncertainty here forbids high-risk operations.
 ///
 /// @author kongweiguang
 fn points_to_named_default(
@@ -171,11 +171,11 @@ fn points_to_named_default(
     paths_strictly_match_default(&path, &default_root)
 }
 
-/// 按文件系统顺序解析正式根身份，避免把 symlink/junction 后面的 `..` 错当作纯词法路径。
+/// Resolve formal root identity in filesystem order to avoid treating `..` after a symlink/junction as a purely lexical path.
 ///
-/// 逐段 canonicalize 仍存在的前缀；缺失后缀被 `..` 抵消后，继续解析后续目录别名。
-/// 无法确定身份时调用方会保守启用旧实例探测；此函数只查元数据，不创建根目录或迁移文件。
-/// Component 的 Prefix 变体在所有平台都存在；匹配保持穷尽，平台专有的前缀检查单独限定为 Windows。
+/// Canonicalize the still-existing prefix segment by segment; after a missing suffix is cancelled by `..`, continue resolving later directory aliases.
+/// Callers conservatively enable legacy instance probing when identity is unknown; this function only reads metadata and creates no root directory or migration file.
+/// Component's Prefix variant exists on all platforms; matching stays exhaustive and platform-specific prefix checks are limited to Windows separately.
 ///
 /// @author kongweiguang
 pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
@@ -214,7 +214,7 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
             }
             Component::CurDir => {}
             Component::ParentDir => {
-                // 缺失后缀被 `..` 抵消后，后续组件必须重新尝试解析链接身份。
+                // After a missing suffix is cancelled by `..`, subsequent components must retry resolving link identity.
                 if !unresolved_suffix.pop() {
                     resolved.pop();
                 }
@@ -226,7 +226,7 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
                 let candidate = resolved.join(name);
                 match std::fs::symlink_metadata(&candidate) {
                     Ok(_) => {
-                        // 每个现存组件都先解析链接；后续 `..` 才能遵守文件系统路径语义。
+                        // Each existing component resolves links first so later `..` follows filesystem path semantics.
                         resolved = std::fs::canonicalize(candidate).ok()?;
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -241,12 +241,12 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
     if !unresolved_suffix.as_os_str().is_empty() {
         resolved.push(unresolved_suffix);
     }
-    // 此时 ParentDir 已按真实已解析前缀处理，normalization 仅统一 Windows verbatim 前缀。
+    // At this point ParentDir is handled against the truly resolved prefix; normalization only unifies the Windows verbatim prefix.
     Some(normalize_path(&resolved))
 }
 
-/// 单实例身份在普通路径解析之上保留文件系统的大小写语义。
-/// 已存在组件继续 canonicalize；缺失后缀按最近既有父目录的 case flag 归一，避免首次创建前后换身份。
+/// Single-instance identity preserves filesystem case semantics on top of normal path resolution.
+/// Existing components keep canonicalizing; missing suffixes normalize using the nearest existing parent's case flag to avoid identity changes before and after first creation.
 ///
 /// @author kongweiguang
 pub(crate) fn resolved_instance_identity(
@@ -262,7 +262,7 @@ pub(crate) fn resolved_instance_identity(
     Some(resolved)
 }
 
-/// 最终哈希前统一前缀；解析失败时也只做保守的词法归一，不猜测目录大小写。
+/// Unify the prefix before final hashing; on resolution failure only conservative lexical normalization is done, never guessing directory case.
 ///
 /// @author kongweiguang
 pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
@@ -276,8 +276,8 @@ pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
     }
 }
 
-/// 输入已经经过 `resolved_path_identity` 的逐段 canonicalize；这里只做大小写投影。
-/// 若文件系统在两次读取间改变了父目录，返回保守原文，不追赶不断变化的链接。
+/// The input has already been canonicalized segment by segment by `resolved_path_identity`; only case projection is done here.
+/// If the filesystem changes the parent directory between two reads, return the conservative original text instead of chasing a moving link.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -316,7 +316,7 @@ fn normalize_windows_instance_identity(path: &Path) -> Option<PathBuf> {
                         current = canonical;
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        // 缺失目录继承最近既有父目录的规则；查询失败宁可拆分也不误合并。
+                        // Missing directories inherit the nearest existing parent's rule; on query failure prefer splitting over wrongly merging.
                         let case_sensitive = directory_case_sensitive(&current).unwrap_or(true);
                         missing_case_sensitive = Some(case_sensitive);
                         identity.push(identity_component(name, case_sensitive));
@@ -329,7 +329,7 @@ fn normalize_windows_instance_identity(path: &Path) -> Option<PathBuf> {
     Some(normalize_instance_prefix(identity))
 }
 
-/// 以只读方式打开目录并读取 Windows 的逐目录大小写标志；不创建文件、不修改重解析点。
+/// Open the directory read-only and read Windows' per-directory case flag; creates no files and modifies no reparse points.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -349,7 +349,7 @@ fn directory_case_sensitive(path: &Path) -> Option<bool> {
         .open(path)
         .ok()?;
     let mut info = FILE_CASE_SENSITIVE_INFO::default();
-    // SAFETY: `info` 是可写且长度准确的输出缓冲，`file` 在调用期间保持有效句柄。
+    // SAFETY: `info` is a writable output buffer with exact length, and `file` stays a valid handle for the duration of the call.
     let result = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -358,12 +358,12 @@ fn directory_case_sensitive(path: &Path) -> Option<bool> {
             size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
         )
     };
-    // 未知 flag 也按保守的“区分大小写”处理，不假设未来位的含义。
+    // Unknown flags are also treated conservatively as case-sensitive; do not assume the meaning of future bits.
     (result != 0).then_some(info.Flags != 0)
 }
 
-/// 只折叠已证明不区分大小写的组件。Unicode 使用 Windows 不变量大写，并用 Ordinal 比较回查；
-/// 映射无法证明时保留原文，避免把 Windows 认为不同的名称合并。
+/// Fold only components proven case-insensitive. Unicode uses the Windows invariant uppercase and verifies back with Ordinal comparison;
+/// When the mapping cannot be proven, keep the original text so names Windows considers distinct are not merged.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -377,7 +377,7 @@ fn identity_component(component: &OsStr, case_sensitive: bool) -> OsString {
     windows_case_key(component).unwrap_or_else(|| component.to_os_string())
 }
 
-/// 生成大写候选后，只接受 Windows Ordinal 忽略大小写比较确认等价的映射。
+/// After generating an uppercase candidate, accept only mappings confirmed equivalent by Windows Ordinal case-insensitive comparison.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -397,7 +397,7 @@ fn windows_case_key(component: &OsStr) -> Option<OsString> {
     }
     let source_len = i32::try_from(source.len()).ok()?;
     let mapped_len = i32::try_from(mapped_wide.len()).ok()?;
-    // SAFETY: 两个 UTF-16 缓冲均在调用期间有效，显式长度不依赖 NUL 终止。
+    // SAFETY: Both UTF-16 buffers are valid during the call; explicit lengths do not rely on NUL termination.
     let comparison = unsafe {
         CompareStringOrdinal(
             source.as_ptr(),
@@ -410,7 +410,7 @@ fn windows_case_key(component: &OsStr) -> Option<OsString> {
     (comparison == CSTR_EQUAL).then(|| OsString::from(mapped))
 }
 
-/// 盘符和 UNC 服务器/共享名本身不随目录 case flag 变化，单独统一其 ASCII 大小写与前缀形式。
+/// Drive letters and UNC server/share names do not change with directory case flags; unify their ASCII case and prefix form separately.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -438,7 +438,7 @@ fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
     identity
 }
 
-/// 只在能够证明两个路径身份相同时返回 true；未知身份按不同路径处理，导出时保守携带实际根。
+/// Return true only when both path identities are provably identical; unknown identities are treated as different paths, and exports conservatively carry the actual root.
 ///
 /// @author kongweiguang
 pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
@@ -452,7 +452,7 @@ pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
     paths_strictly_match_default(&left, &right)
 }
 
-/// 单实例身份与迁移来源判断共用现有词法规则；Windows 只统一 disk/UNC 前缀，不访问或重开路径。
+/// Single-instance identity and migration source checks share existing lexical rules; Windows only unifies disk/UNC prefixes without accessing or reopening paths.
 ///
 /// @author kongweiguang
 pub(crate) fn normalize_path(path: &Path) -> PathBuf {
@@ -483,7 +483,7 @@ pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     normalized
 }
 
-/// Windows 的 ASCII 大小写按目录身份比较；不自行折叠 Unicode，不能证明相等或不等时交回保守门禁。
+/// Windows ASCII case is compared by directory identity; Unicode is not folded here, and when equality or inequality cannot be proven, defer to the conservative gate.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -506,7 +506,7 @@ fn paths_may_match_formal_root(left: &Path, right: &Path) -> bool {
     true
 }
 
-/// Unix 保留文件系统大小写语义，不为匹配 Windows 的默认根策略修改目录名称。
+/// Unix preserves filesystem case semantics and does not rename directories to match the Windows default-root policy.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -514,7 +514,7 @@ fn paths_may_match_formal_root(left: &Path, right: &Path) -> bool {
     left == right
 }
 
-/// 备份授权不复用旧实例检查的“不确定也算匹配”分支；非 ASCII 大小写无法证明时直接拒绝。
+/// Backup authorization does not reuse the legacy instance check's "uncertain counts as match" branch; non-ASCII case that cannot be proven is rejected outright.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -531,7 +531,7 @@ fn paths_strictly_match_default(left: &Path, right: &Path) -> bool {
     })
 }
 
-/// Unix 的严格比较与正式根比较相同，均按大小写敏感路径相等。
+/// Unix strict comparison matches formal root comparison, both using case-sensitive path equality.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -539,7 +539,7 @@ fn paths_strictly_match_default(left: &Path, right: &Path) -> bool {
     left == right
 }
 
-/// 开发构建保留环境选根，供隔离调试启动；正式根不从可改写的 Windows 环境值推断。
+/// Dev builds keep environment-based root selection for isolated debugging launches; the formal root is not inferred from mutable Windows env values.
 fn development_home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let key = "USERPROFILE";
@@ -549,7 +549,7 @@ fn development_home_dir() -> Option<PathBuf> {
     env::var_os(key).map(PathBuf::from)
 }
 
-/// 启动目录解析失败时保留错误原因，便于桌面启动器显示可操作的诊断。
+/// Preserve the error cause when startup directory resolution fails, so the desktop launcher can show actionable diagnostics.
 #[derive(Debug)]
 pub enum ConfigRootError {
     EmptyOverride,
@@ -557,7 +557,7 @@ pub enum ConfigRootError {
 }
 
 impl fmt::Display for ConfigRootError {
-    /// 只展示可操作的原因，不在目录解析失败时回显用户路径。
+    /// Show only actionable causes and never echo the user path when directory resolution fails.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

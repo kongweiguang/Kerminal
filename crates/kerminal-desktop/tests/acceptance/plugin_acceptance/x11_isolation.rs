@@ -1,4 +1,4 @@
-//! Linux 插件验收的私有 Xvfb 身份核对，仅在验收 feature 中使用。
+//! Private Xvfb identity checks for Linux plugin acceptance, used only in the acceptance feature.
 //!
 //! @author kongweiguang
 
@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 const MAX_PARENT_DEPTH: usize = 4;
 static SERVER: OnceLock<ServerIdentity> = OnceLock::new();
 
-/// 验收专用截图读取已核实的私有 X11 像素；Linux GPUI 尚未实现离屏截图。
-/// 使用有界子进程和 PNG 头部校验，工具缺失或显示身份变化都必须使验收失败。
+/// Acceptance-only screenshots read verified private X11 pixels; Linux GPUI does not yet implement offscreen capture.
+/// Use bounded subprocesses and PNG header validation; missing tools or changed display identity must fail acceptance.
 ///
 /// @author kongweiguang
 pub(super) fn save_frame(
@@ -82,7 +82,7 @@ struct ProcessStatus {
     uids: [u32; 4],
 }
 
-/// 每次采样都复核显示、进程身份和亲缘关系；缓存只避免反复全量枚举 `/proc`。
+/// Recheck display, process identity, and ancestry on every sample; caching only avoids repeated full `/proc` enumeration.
 ///
 /// @author kongweiguang
 pub(super) fn capture() -> Result<Value, io::Error> {
@@ -114,7 +114,7 @@ pub(super) fn capture() -> Result<Value, io::Error> {
     }))
 }
 
-/// 只接受无主机名的 `:n` 或 `:n.0`；其余屏幕和传输形式不能证明是专属显示。
+/// Accept only hostless `:n` or `:n.0`; other screen and transport forms cannot prove a dedicated display.
 ///
 /// @author kongweiguang
 fn normalize_display(display: &str) -> Option<&str> {
@@ -129,7 +129,7 @@ fn normalize_display(display: &str) -> Option<&str> {
     Some(display)
 }
 
-/// 解析完整 UID 四元组和唯一 PPid，避免缺失字段或格式错误伪装成同一用户。
+/// Parse the full UID quadruple and unique PPid so missing fields or malformed formats cannot impersonate the same user.
 ///
 /// @author kongweiguang
 fn parse_status(source: &str) -> Option<ProcessStatus> {
@@ -167,7 +167,7 @@ fn parse_status(source: &str) -> Option<ProcessStatus> {
     })
 }
 
-/// 精确匹配可执行名、第一个显示参数及相邻的 `-nolisten tcp`，拒绝重新启用 TCP。
+/// Exactly match executable name, first display argument, and adjacent `-nolisten tcp`, rejecting re-enabled TCP.
 ///
 /// @author kongweiguang
 fn matches_command(command: &[u8], display: &str) -> bool {
@@ -195,14 +195,14 @@ fn matches_command(command: &[u8], display: &str) -> bool {
             .any(|pair| pair == [b"-listen".as_slice(), b"tcp".as_slice()])
 }
 
-/// 父进程必须是本进程近四级祖先且不是 init；完整 UID 匹配避免跨用户误认。
+/// The parent must be within four ancestor levels and not init; full UID matching avoids cross-user misidentification.
 ///
 /// @author kongweiguang
 fn server_is_owned(server: &ProcessStatus, current: &ProcessStatus, parents: &[u32]) -> bool {
     server.uids == current.uids && server.parent_pid > 1 && parents.contains(&server.parent_pid)
 }
 
-/// 仅向上读取有限祖先，进程退出或状态损坏时停止验收而非猜测归属。
+/// Walk only a limited number of ancestors upward; on process exit or corrupted state stop acceptance rather than guess ownership.
 ///
 /// @author kongweiguang
 fn parent_chain(current: &ProcessStatus) -> Result<Vec<u32>, io::Error> {
@@ -221,7 +221,7 @@ fn parent_chain(current: &ProcessStatus) -> Result<Vec<u32>, io::Error> {
     Ok(parents)
 }
 
-/// 所有进程字段来自内核状态而不是可被单独设置的环境变量。
+/// All process fields come from kernel state, not individually settable env vars.
 ///
 /// @author kongweiguang
 fn read_status(pid: u32) -> Result<ProcessStatus, io::Error> {
@@ -229,7 +229,7 @@ fn read_status(pid: u32) -> Result<ProcessStatus, io::Error> {
     parse_status(&source).ok_or_else(|| io::Error::other("无法解析插件验收进程身份"))
 }
 
-/// 使用内核启动时间识别 PID 复用；进程名可含括号，因此从最后一个右括号定位字段。
+/// Use kernel start time to detect PID reuse; process names may contain parentheses, so locate fields from the last right parenthesis.
 ///
 /// @author kongweiguang
 fn read_start_time(pid: u32) -> Result<u64, io::Error> {
@@ -241,7 +241,7 @@ fn read_start_time(pid: u32) -> Result<u64, io::Error> {
         .ok_or_else(|| io::Error::other("无法解析 Xvfb 启动身份"))
 }
 
-/// 首次只接受唯一匹配的活进程；其他用户或不属于验收进程树的 Xvfb 一律忽略。
+/// Initially accept only a unique matching live process; other users' or unrelated Xvfb processes are ignored.
 ///
 /// @author kongweiguang
 fn find_server(
@@ -293,7 +293,7 @@ fn find_server(
     found.ok_or_else(|| io::Error::other("未找到属于本次验收的 Xvfb 显示"))
 }
 
-/// 重读可执行文件、参数、UID 和启动时间，防止显示切换、进程退出或 PID 复用后沿用旧证据。
+/// Re-read executable, arguments, UID, and start time to prevent reusing stale evidence after display switch, process exit, or PID reuse.
 ///
 /// @author kongweiguang
 fn verify_server(

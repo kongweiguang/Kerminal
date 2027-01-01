@@ -1,4 +1,4 @@
-//! 隔离配置根上的 Profile 设置真实控件和持久化验收。
+//! Profile settings real-control and persistence acceptance on an isolated config root.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::*;
 use gpui_kit::component::WindowExt as _;
 use kerminal_application::preferences::ProfileDraft;
 
-/// 新建、修改和设置默认均经生产界面操作，再从同一 ProfileService 读回确认。
+/// New, edit, and set-default all go through the production UI, then read back from the same ProfileService to confirm.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(
@@ -30,7 +30,7 @@ pub(super) async fn verify(
     result
 }
 
-/// 失败阶段单独标记，避免将控件输入、保存回执和默认事务的超时混为同一个问题。
+/// Mark failure phases separately, avoiding conflating control input, save receipt, and default transaction timeouts as one issue.
 ///
 /// @author kongweiguang
 async fn verify_flow(
@@ -185,7 +185,7 @@ async fn verify_flow(
     .collect())
 }
 
-/// 用隔离仓储模拟新增 Shell 和本地自定义参数，验证扫描、取消确认和显式覆盖。
+/// Simulate adding a Shell and local custom args with an isolated repository, verifying scan, cancel confirmation, and explicit override.
 /// @author kongweiguang
 async fn verify_rescan(
     cx: &mut AsyncApp,
@@ -310,7 +310,7 @@ async fn verify_rescan(
         window.notifications(app).last().map(Entity::entity_id)
     })?;
     click_selector(cx, window, "profile-rescan")?;
-    // 用新的完成通知确认扫描确实执行；短任务不保证绘制出禁用态。
+    // Use a fresh completion notification to confirm the scan truly ran; short tasks do not guarantee a drawn disabled state.
     let deadline = Instant::now() + ACTION_TIMEOUT;
     loop {
         let notice = window.update(cx, |_, window, app| {
@@ -336,7 +336,7 @@ async fn verify_rescan(
     Ok(())
 }
 
-/// 在扫描、重载和对话框都完成绘制后才发送点击，避免重复启动真实写入。
+/// Send clicks only after scan, reload, and dialog all finish drawing, avoiding duplicate real writes.
 /// @author kongweiguang
 async fn wait_for_profile_scan_control(
     cx: &mut AsyncApp,
@@ -364,8 +364,8 @@ async fn wait_for_profile_scan_control(
     .into())
 }
 
-/// 文件 watcher 的保存回声可能在持久化读回之后暂时禁用字段；等待真实控件可编辑再输入，
-/// 不向禁用控件盲发按键，也不重放任何保存或默认切换请求。
+/// The file watcher's save echo may temporarily disable fields after persistence read-back; wait for real controls to be editable before typing,
+/// never blindly sending keys to disabled controls or replaying save or default-switch requests.
 ///
 /// @author kongweiguang
 pub(super) async fn fill_profile_field(
@@ -407,7 +407,7 @@ pub(super) async fn fill_profile_field(
     }
 }
 
-/// 读回使用应用执行器和同一配置根；不从 UI 草稿推断磁盘状态。
+/// Read-back uses the application executor and the same config root; never infer disk state from UI drafts.
 ///
 /// @author kongweiguang
 pub(super) async fn read_profile(

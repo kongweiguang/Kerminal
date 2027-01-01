@@ -1,4 +1,4 @@
-//! Host 队列背压与安装未知结果的宿主策略回归。
+//! Host queue backpressure and host policy regressions for unknown install results.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::external_activation::{ActivationRequest, activation_queue, encode_message};
 
-/// 验证队列满时发送方会等待容量，因此通过 Root 的退出门禁不会静默丢失请求。
+/// Verify senders wait for capacity when the queue is full, so Root's exit gate never silently drops requests.
 #[tokio::test]
 async fn bounded_host_sender_waits_for_queue_capacity() {
     let (sender, mut receiver) = mpsc::channel(1);
@@ -71,7 +71,7 @@ async fn bounded_host_sender_waits_for_queue_capacity() {
     ));
 }
 
-/// 结果未知必须留在 Root 可见的人工核实状态，避免宿主提前退出隐藏恢复信息。
+/// Unknown results must stay in Root's visible manual-verification state, preventing the host from exiting early and hiding recovery info.
 #[test]
 fn unknown_install_result_keeps_the_window_open() {
     let result = UpdateInstallResult::OutcomeUnknown(AppError::outcome_unknown(
@@ -83,7 +83,7 @@ fn unknown_install_result_keeps_the_window_open() {
     );
 }
 
-/// 资源回收耗尽预算后不得启动下一进程；此测试只走拒绝分支，不创建桌面或读取用户配置。
+/// Do not start the next process after resource reclaim exhausts the budget; this test only takes the reject branch, creating no desktop or reading user config.
 #[test]
 fn extensions_restart_rejects_an_expired_shutdown_deadline() {
     let error = restart_extensions_until(
@@ -96,7 +96,7 @@ fn extensions_restart_rejects_an_expired_shutdown_deadline() {
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
 }
 
-/// 重启只保留插件开关，尤其安全模式不能恢复原开发目标；测试不修改 argv 或启动真实桌面。
+/// Restart keeps only plugin switches, especially safe mode cannot restore original dev targets; tests modify no argv or start a real desktop.
 #[test]
 fn restart_arguments_preserve_only_valid_plugin_startup_options() {
     use crate::plugins::arguments::PluginStartupOptions;
@@ -136,7 +136,7 @@ fn restart_arguments_preserve_only_valid_plugin_startup_options() {
     );
 }
 
-/// 核对 AppImage 重启命令的入口和环境，避免在并行单实例测试期间 fork 继承监听器。
+/// Check AppImage restart command entry and env, avoiding fork inheriting the listener during parallel single-instance tests.
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_restart_targets_the_replaced_outer_file() {
@@ -186,7 +186,7 @@ fn appimage_restart_targets_the_replaced_outer_file() {
     );
 }
 
-/// 成功安装后的重启必须先释放单实例入口，避免新版被误判成第二实例后立即退出。
+/// Restart after successful install must first release the single-instance entry, avoiding the new version exiting immediately as a second instance.
 #[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn update_restart_releases_the_listener_before_spawning() {
@@ -217,7 +217,7 @@ async fn update_restart_releases_the_listener_before_spawning() {
     assert!(matches!(action, UpdateHostAction::Quit));
 }
 
-/// 验证恢复超时保留其错误分类，并在原 instance ID 上恢复投递队列而不并行留旧 listener。
+/// Verify recovery timeout keeps its error category and recovers the delivery queue on the original instance ID without leaving an old listener in parallel.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -303,7 +303,7 @@ async fn primary_listener_restores_same_instance_and_activation_queue() {
         .expect("restored listener should join cleanly");
 }
 
-/// 其他主进程抢占旧 ID 时必须返回 Occupied，不保留“已恢复”或并行 accept-loop。
+/// When another primary preempts the old ID it must return Occupied, keeping no "recovered" state or parallel accept-loop.
 #[tokio::test]
 async fn primary_listener_reports_occupied_instance_without_claiming_recovery() {
     let instance_id = format!(
@@ -353,7 +353,7 @@ async fn primary_listener_reports_occupied_instance_without_claiming_recovery() 
         .expect("competing test listener should stop");
 }
 
-/// 识别标准 macOS `.app` 包布局并排除裸二进制路径，避免误把普通开发构建交给 `open`。
+/// Recognize standard macOS `.app` bundle layout and exclude bare binary paths, avoiding handing ordinary dev builds to `open`.
 ///
 /// @author kongweiguang
 #[test]
@@ -376,7 +376,7 @@ fn macos_app_bundle_path_matches_only_standard_app_bundles() {
     );
 }
 
-/// macOS `.app` 重启命令须经 `/usr/bin/open -n` 启动包根，并将相对配置根绝对化后通过 `--env` 透传。
+/// macOS `.app` restart commands must launch the bundle root via `/usr/bin/open -n` and pass the absolutized relative config root via `--env`.
 ///
 /// @author kongweiguang
 #[test]
@@ -412,7 +412,7 @@ fn macos_bundle_restart_command_preserves_env_and_args() {
     );
 }
 
-/// 隔离工作台重启必须显式携带活动根，不能继承原保护根或默认根。
+/// Isolated workbench restart must explicitly carry the active root and not inherit the original protected or default root.
 ///
 /// @author kongweiguang
 #[test]

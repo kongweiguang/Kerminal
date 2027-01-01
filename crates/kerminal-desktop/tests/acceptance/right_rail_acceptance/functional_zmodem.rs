@@ -1,4 +1,4 @@
-//! 私有桌面与隔离 SSH fixture 的 ZMODEM 原生验收。
+//! ZMODEM native acceptance on a private desktop with an isolated SSH fixture.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
     functional_transfer_workspace::click_visible_element,
 };
 
-/// 只使用本轮 fixture 的 SSH 会话与路径，取消和恢复后的回车都走窗口输入路径。
+/// Use only this round's fixture SSH session and paths; Enter after cancel and restore both go through window input.
 pub(super) async fn run(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -304,7 +304,7 @@ pub(super) async fn run(
     Ok(records)
 }
 
-/// 用仍在执行的前台命令阻止新提示符，验证取消超时后可经生产按钮重连到同一个分屏。
+/// Block a new prompt with a still-running foreground command, verifying that after cancel timeout the production button can reconnect to the same split.
 #[expect(
     clippy::too_many_arguments,
     reason = "隔离验收需要同一窗口、fixture、会话和结果"
@@ -441,7 +441,7 @@ async fn verify_reconnect(
     .await
 }
 
-/// 默认使用远端 PATH；自定义路径仅接受安全绝对目录，避免拼接出 shell 语法。
+/// Use remote PATH by default; custom paths accept only safe absolute directories, avoiding shell syntax injection.
 fn fixture_commands() -> Result<(String, String), Box<dyn Error>> {
     let Some(directory) = std::env::var_os("KERMINAL_ZMODEM_TEST_LRZSZ_DIR") else {
         return Ok(("rz".into(), "sz".into()));
@@ -460,7 +460,7 @@ fn fixture_commands() -> Result<(String, String), Box<dyn Error>> {
     Ok((format!("{directory}/rz"), format!("{directory}/sz")))
 }
 
-/// 读取 Kit 的实际可见按钮，防止只凭后台状态误认浮层已显示。
+/// Read Kit's actual visible buttons, preventing background state alone from mistaking the overlay as shown.
 fn assert_prompt(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -478,7 +478,7 @@ fn assert_prompt(
     Ok(())
 }
 
-/// 命令只写入已核对的 fixture 会话，等待真实终端和协议结果作为验收依据。
+/// Write commands only to the verified fixture session, waiting for real terminal and protocol results as acceptance evidence.
 async fn send(
     services: &AppServices,
     binding: &UiSessionBinding,
@@ -495,7 +495,7 @@ async fn send(
     Ok(())
 }
 
-/// 向私有窗口分发完整按键事件，由生产焦点和键盘处理决定按键去向。
+/// Dispatch complete key events to the private window; production focus and keyboard handling decide where keys go.
 fn press_terminal_key(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,

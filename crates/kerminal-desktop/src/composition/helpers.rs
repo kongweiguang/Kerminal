@@ -1,4 +1,4 @@
-//! 桌面组合根的平台与路径辅助函数，以及插件工作区上下文只读适配器。
+//! Platform and path helpers for the desktop composition root, plus the read-only adapter for plugin workspace context.
 //!
 //! @author kongweiguang
 
@@ -24,14 +24,14 @@ use kerminal_infrastructure::{
 use kerminal_ui::McpStdioLaunchInfo;
 use tokio_util::sync::CancellationToken;
 
-/// PowerShell 单引号字面量以重复单引号转义，路径中的空格和元字符不会改变命令结构。
+/// PowerShell single-quoted literals escape by doubling single quotes; spaces and metacharacters in paths cannot alter command structure.
 ///
 /// @author kongweiguang
 pub(super) fn powershell_literal_argument(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// 组合根无法解析当前可执行文件时隐藏 validator 复制入口，不生成可能运行错误程序的命令。
+/// If the composition root cannot resolve the current executable, hide the validator copy entry so no command can run the wrong program.
 ///
 /// @author kongweiguang
 pub(super) fn configuration_validator_command(
@@ -47,7 +47,7 @@ pub(super) fn configuration_validator_command(
     ))
 }
 
-/// 将词法路径转为绝对路径，避免外部 MCP 子进程因工作目录不同而回落到原配置根。
+/// Turn a lexical path into an absolute path so external MCP subprocesses do not fall back to the original config root due to a different working directory.
 ///
 /// @author kongweiguang
 pub(super) fn normalized_absolute_path(path: &Path) -> Option<PathBuf> {
@@ -59,7 +59,7 @@ pub(super) fn normalized_absolute_path(path: &Path) -> Option<PathBuf> {
     Some(crate::config_root::normalize_path(&absolute))
 }
 
-/// 默认根且没有显式环境覆盖时省略环境变量；独立根或显式覆盖一律携带当前实际根。
+/// Omit the env var for the default root with no explicit env override; a standalone root or explicit override always carries the current actual root.
 ///
 /// @author kongweiguang
 pub(super) fn mcp_config_root_override(
@@ -78,9 +78,9 @@ pub(super) fn mcp_config_root_override(
         .map(str::to_owned)
 }
 
-/// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，并闭环传递当前实际配置根。
+/// Derive the bundled `kerminal-mcp` absolute path from the main executable's directory and close the loop by passing the current actual config root.
 ///
-/// 统一移除 Windows `\\?\` verbatim 前缀，避免外部 AI 客户端把 verbatim 路径直接传给子进程失败。
+/// Strip the Windows `\\?\` verbatim prefix uniformly so external AI clients do not fail by passing verbatim paths directly to subprocesses.
 ///
 /// @author kongweiguang
 pub(super) fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo> {
@@ -108,7 +108,7 @@ pub(super) fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdi
     })
 }
 
-/// RDP 外部启动器失败时返回 None，调用方保留内置 RDP 会话并跳过对应关闭资源。
+/// Return None when the RDP external launcher fails; the caller keeps the built-in RDP session and skips the corresponding close resource.
 ///
 /// @author kongweiguang
 pub(super) fn build_rdp_platform(
@@ -133,7 +133,7 @@ pub(super) fn build_rdp_platform(
     }
 }
 
-/// 文件剪贴板构造失败只撤销该可选适配器，错误码保留在脱敏日志中。
+/// A file clipboard construction failure only revokes that optional adapter; the error code stays in sanitized logs.
 ///
 /// @author kongweiguang
 pub(super) fn available_file_clipboard(
@@ -151,7 +151,7 @@ pub(super) fn available_file_clipboard(
     }
 }
 
-/// 更新源或恢复目录不可用时只关闭更新能力，不把可选目录故障升级为整窗恢复。
+/// An unavailable update source or recovery directory only disables update capability without escalating an optional directory failure to full-window recovery.
 ///
 /// @author kongweiguang
 pub(super) fn default_update_service(config_root: &Path) -> Option<UpdateService> {
@@ -177,7 +177,7 @@ pub(super) fn default_update_service(config_root: &Path) -> Option<UpdateService
     }
 }
 
-/// 串口枚举复用唯一成熟平台 adapter，service 本身不创建 runtime 或线程池。
+/// Serial port enumeration reuses the sole mature platform adapter; the service itself creates no runtime or thread pool.
 ///
 /// @author kongweiguang
 pub(super) fn create_serial_port_service() -> Arc<SerialPortService> {
@@ -185,7 +185,7 @@ pub(super) fn create_serial_port_service() -> Arc<SerialPortService> {
     Arc::new(SerialPortService::new(repository))
 }
 
-/// 启动时在桥接订阅前注入已验证的终端策略，避免首批事件使用缺省策略。
+/// Inject the validated terminal policy before bridge subscription at startup so the first events do not use defaults.
 ///
 /// @author kongweiguang
 pub(super) fn build_notification_service(
@@ -200,7 +200,7 @@ pub(super) fn build_notification_service(
     Ok(notifications)
 }
 
-/// 聚合桌面持久工作区文档与共享会话计数，为插件 `workspace.context` 提供脱敏只读摘要。
+/// Aggregate the desktop persistent workspace document and shared session counts to provide a sanitized read-only summary for plugin `workspace.context`.
 ///
 /// @author kongweiguang
 pub(super) struct DesktopWorkspaceContextAdapter {
@@ -211,7 +211,7 @@ pub(super) struct DesktopWorkspaceContextAdapter {
 impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
     for DesktopWorkspaceContextAdapter
 {
-    /// 按需读取当前工作区与活跃会话计数；严格排除凭据、环境变量或命令行正文。
+    /// Read the current workspace and active session counts on demand; strictly exclude credentials, environment variables, or command-line text.
     ///
     /// @author kongweiguang
     fn snapshot<'life0, 'life1, 'life2, 'async_trait>(

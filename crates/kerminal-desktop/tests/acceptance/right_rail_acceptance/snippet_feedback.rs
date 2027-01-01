@@ -1,4 +1,4 @@
-//! 三主题重复验证片段刷新、详情读取及取消期间的实际布局，不发送终端命令。
+//! Repeatedly verify snippet refresh, detail read, and actual layout during cancel under three themes, sending no terminal commands.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
 const FIRST: &str = "snippet.builtin.core.docker_resources";
 const SECOND: &str = "snippet.builtin.core.docker_disk";
 
-/// 保存加载帧和最终展开帧，几何来自相同原生窗口内实际按钮的渲染边界。
+/// Save loading frame and final expanded frame; geometry comes from real button render bounds in the same native window.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SnippetFeedbackRecord {
@@ -32,7 +32,7 @@ pub(super) struct SnippetFeedbackRecord {
     expanded: CaptureRecord,
 }
 
-/// 使用 Kit 注册的稳定 ElementId 查找生产控件，不用固定屏幕坐标或伪造行内容。
+/// Locate production controls by Kit-registered stable ElementId, not fixed screen coordinates or fabricated row content.
 fn bounds(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -51,7 +51,7 @@ fn bounds(
         .map_err(Into::into)
 }
 
-/// 点击当前已绘制按钮的中心，只向所属窗口派发输入，避免移动系统鼠标或抢占桌面。
+/// Click the center of the currently drawn button, dispatching input only to its owning window, avoiding moving system mouse or stealing the desktop.
 fn click(cx: &mut AsyncApp, window: AnyWindowHandle, id: &str) -> Result<(), Box<dyn Error>> {
     let position = bounds(cx, window, id)?.center();
     window.update(cx, |_, window, app| {
@@ -83,7 +83,7 @@ fn click(cx: &mut AsyncApp, window: AnyWindowHandle, id: &str) -> Result<(), Box
     Ok(())
 }
 
-/// 同一主题同一控件的几何应完全稳定，只容纳浮点计算舍入，不放宽到可见布局跳动。
+/// Geometry of the same control in the same theme should be fully stable, allowing only float rounding and not visible layout jitter.
 fn same_y(before: f32, after: f32, operation: &str) -> Result<(), Box<dyn Error>> {
     if (before - after).abs() > 0.01 {
         return Err(
@@ -93,7 +93,7 @@ fn same_y(before: f32, after: f32, operation: &str) -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// 状态读回仍绑定原 fixture host，避免把其它目标或已选但未展开的详情当作成功。
+/// State read-back still binds the original fixture host, avoiding treating other targets or selected-but-unexpanded details as success.
 fn phase(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -109,8 +109,8 @@ fn phase(
         .map_err(|message| io::Error::other(message).into())
 }
 
-/// 真实点击后的首帧必须仍保留列表位置；等待回执后再次检查，区分暂态和最终展开的正常位移。
-/// 只读取内置模板，不触发 Fill、Run、收藏或用户目录写入。
+/// The first frame after a real click must still keep list position; recheck after waiting for the receipt to separate transient and normal expansion shifts.
+/// Read only built-in templates; trigger no Fill, Run, favorite, or user directory writes.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -157,7 +157,7 @@ pub(super) async fn run(
     let _ = frame_signature(cx, window)?;
     let first = format!("snippet-open-builtin-{FIRST}");
     let second = format!("snippet-open-builtin-{SECOND}");
-    // 主题切换保留真实详情缓存；先选另一条再收起，保证每轮首击确实读取 FIRST。
+    // Theme switch keeps real detail cache; select another row then collapse first so each round's first click truly reads FIRST.
     click(cx, window, &second)?;
     poll_root(
         cx,

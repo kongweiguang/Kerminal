@@ -1,4 +1,4 @@
-//! 独立的应用配色原生验收；所有输入、设置保存和终端均走生产路径。
+//! Native acceptance for independent app color palettes; all input, settings save, and terminal go through production paths.
 //!
 //! @author kongweiguang
 
@@ -79,14 +79,14 @@ struct NarrowCheck {
     screenshot: String,
 }
 
-/// 仅显式选择主题专项时进入该验收，普通设置验收保持既有完整流程。
+/// Enter this acceptance only when the theme specialty is explicitly selected; ordinary settings acceptance keeps its existing full flow.
 ///
 /// @author kongweiguang
 pub(super) fn requested() -> bool {
     std::env::var_os(APP_THEME_ENV).as_deref() == Some(OsStr::new("1"))
 }
 
-/// 使用全新配置根和真实服务组合；窗口退出后仍等待相同的资源回收流程。
+/// Use a fresh config root and real service composition; after window exit still wait for the same resource reclamation flow.
 ///
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
@@ -138,8 +138,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 为真实本地 PTY 建立唯一默认 Profile，并预设不同的浅深终端色盘以检测误联动。
-/// 可选壁纸只写入本轮新建的隔离配置，让同一主题验收覆盖透明材质而不读取用户配置。
+/// Create a unique default Profile for a real local PTY and preset distinct light/dark terminal palettes to detect accidental coupling.
+/// Optional wallpapers write only into this round's new isolated config, letting the same theme acceptance cover transparent material without reading user config.
 ///
 /// @author kongweiguang
 async fn prepare_fixture(
@@ -210,7 +210,7 @@ async fn prepare_fixture(
         .await
 }
 
-/// 在隔离桌面创建隐藏的生产 Root；最小尺寸允许后续窄窗验收。
+/// Create a hidden production Root on the isolated desktop; the minimum size allows later narrow-window acceptance.
 ///
 /// @author kongweiguang
 fn run_hidden_window(
@@ -294,7 +294,7 @@ fn run_hidden_window(
     Ok(())
 }
 
-/// 验证每种应用色板的生产单选、Kit 投影、磁盘回读及终端身份；先等待隐藏窗口原生目标就绪。
+/// Verify production radio, Kit projection, disk read-back, and terminal identity for each app palette; first wait for the hidden window's native target.
 ///
 /// @author kongweiguang
 async fn capture_theme(
@@ -575,8 +575,8 @@ async fn capture_theme(
     Ok(())
 }
 
-/// 原生窗口通过实际快捷键打开两种命令面板，覆盖焦点陷阱、取消和原控件恢复。
-/// 保留打开截图，Tab 双向检查不依赖查询结果数量或后台服务速度。
+/// The native window opens both command palettes via actual shortcuts, covering focus traps, cancel, and original control restoration.
+/// Keep the open screenshot; bidirectional Tab checks do not depend on query result count or background service speed.
 ///
 /// @author kongweiguang
 async fn verify_quick_open_focus(
@@ -637,7 +637,7 @@ async fn verify_quick_open_focus(
     Ok(())
 }
 
-/// 在单个防抖周期内连续请求不同色板，只有末次意图允许成为持久结果。
+/// Request different palettes consecutively within one debounce period; only the last intent may become the persisted result.
 ///
 /// @author kongweiguang
 async fn verify_rapid_selection(
@@ -699,7 +699,7 @@ async fn verify_rapid_selection(
     })
 }
 
-/// 通过可访问名称查询真实 Radio，选中和焦点都来自最近一次生产渲染。
+/// Query real Radio by accessible name; selection and focus both come from the latest production render.
 ///
 /// @author kongweiguang
 fn choice_observation(
@@ -736,7 +736,7 @@ fn choice_observation(
     })??)
 }
 
-/// 选中态必须能由无障碍观察读出，不能仅以颜色或设置草稿推断。
+/// Selected state must be observable via accessibility, not inferred only from color or settings draft.
 ///
 /// @author kongweiguang
 fn assert_choice_checked(
@@ -750,9 +750,9 @@ fn assert_choice_checked(
     Ok(())
 }
 
-/// 用真实 Rail 按钮覆盖不同内容实体；每次回读活动 owner，最后恢复片段以维持主题验收前置条件。
-/// 系统面板必须等真实快照出现后取图，避免空面板掩盖卡片材质错误。
-/// 本地终端下不可用的远程功能只覆盖空态与切换，不声称已经联调。
+/// Cover different content entities with real Rail buttons; read back the active owner each time and restore snippets at the end to keep theme acceptance preconditions.
+/// The system panel must wait for the real snapshot before capturing, avoiding an empty panel masking card material errors.
+/// Remote features unavailable under local terminal only cover empty state and switching, not claiming integration was tested.
 ///
 /// @author kongweiguang
 async fn capture_material_tools(
@@ -765,7 +765,7 @@ async fn capture_material_tools(
 ) -> Result<(), Box<dyn Error>> {
     use kerminal_application::preferences::settings::ToolRailToolId;
 
-    // 配置序列化标识与 UI 元素标识不是同一契约，显式使用生产按钮 ID。
+    // Config serialization identifiers and UI element identifiers are different contracts; explicitly use production button IDs.
     for (tool, selector) in [
         (ToolRailToolId::System, "workbench-tool-system"),
         (ToolRailToolId::Logs, "workbench-tool-logs"),
@@ -813,7 +813,7 @@ async fn capture_material_tools(
                 cx.background_executor().timer(POLL_INTERVAL).await;
             }
         }
-        // 切换即时改变布局；等待既有 140ms 视觉过渡结束再取图，避免把中间帧当成最终材质。
+        // Switching changes layout immediately; wait for the existing 140ms visual transition to end before capturing, avoiding treating intermediate frames as final material.
         cx.background_executor()
             .timer(Duration::from_millis(180))
             .await;
@@ -828,7 +828,7 @@ async fn capture_material_tools(
     Ok(())
 }
 
-/// 通过真正的语言选择浮层检查深浅色板下的覆盖层渲染与 Escape 焦点恢复。
+/// Verify overlay rendering and Escape focus recovery under light/dark palettes via the real language selection overlay.
 ///
 /// @author kongweiguang
 async fn capture_popup(
@@ -866,7 +866,7 @@ async fn capture_popup(
     Ok(())
 }
 
-/// 真实键盘事件逐项验证单选组导航、确认、退出以及弹框再次打开后的持久选择。
+/// Real keyboard events verify radio group navigation, confirm, exit, and persisted selection after reopening the popup item by item.
 ///
 /// @author kongweiguang
 async fn verify_keyboard(
@@ -970,7 +970,7 @@ async fn verify_keyboard(
     })
 }
 
-/// 在原生目标完成重设的窄窗口中检查正文裁切与相邻单选项几何。
+/// In the narrow window with reset native target, check body clipping and adjacent radio geometry.
 ///
 /// @author kongweiguang
 async fn verify_narrow_window(
@@ -1042,7 +1042,7 @@ async fn verify_narrow_window(
     })
 }
 
-/// 仅将正面积交叠视为错误，共边或正常行间距不算碰撞。
+/// Treat only positive-area overlap as an error; shared edges or normal line spacing are not collisions.
 ///
 /// @author kongweiguang
 fn bounds_overlap(a: Bounds<gpui::Pixels>, b: Bounds<gpui::Pixels>) -> bool {
@@ -1052,7 +1052,7 @@ fn bounds_overlap(a: Bounds<gpui::Pixels>, b: Bounds<gpui::Pixels>) -> bool {
         && b.origin.y < a.origin.y + a.size.height
 }
 
-/// Kit 的单选点击在按键释放时提交，验收必须派发完整按下与释放序列。
+/// Kit radio clicks commit on key release; acceptance must dispatch complete press and release sequences.
 ///
 /// @author kongweiguang
 fn press_activation_key(

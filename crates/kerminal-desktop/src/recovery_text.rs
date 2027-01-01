@@ -1,4 +1,4 @@
-//! 恢复窗口的只读偏好与双语文本投影。
+//! Read-only preferences and bilingual text projection for the recovery window.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ pub(crate) struct RecoveryPreferences {
     pub(crate) language: Option<InterfaceLanguage>,
 }
 
-/// 恢复窗口只读取有界 settings.toml；根不可读、文件异常或未来格式都回退系统偏好。
+/// The recovery window reads only bounded settings.toml; unreadable roots, abnormal files, or future formats all fall back to system preferences.
 ///
 /// @author kongweiguang
 pub(crate) fn read_recovery_preferences(root: &Path) -> RecoveryPreferences {
@@ -37,7 +37,7 @@ pub(crate) fn read_recovery_preferences(root: &Path) -> RecoveryPreferences {
     parse_recovery_preferences(&source)
 }
 
-/// 只提取已知枚举字段，Unknown keys、错误值和不支持的 TOML 形状均不阻断恢复。
+/// Extract only known enum fields; unknown keys, invalid values, and unsupported TOML shapes do not block recovery.
 ///
 /// @author kongweiguang
 fn parse_recovery_preferences(source: &str) -> RecoveryPreferences {
@@ -85,7 +85,7 @@ fn normalize_preference_key(key: &str) -> String {
         .replace(['_', '-'], "")
 }
 
-/// 只接受 TOML 基本或字面字符串，避免把未来格式的数字、数组和裸值误当偏好。
+/// Accept only TOML basic or literal strings, avoiding mistaking future-format numbers, arrays, and bare values for preferences.
 ///
 /// @author kongweiguang
 fn parse_preference_string(raw: &str) -> Option<String> {
@@ -118,7 +118,7 @@ fn parse_interface_language(value: &str) -> Option<InterfaceLanguage> {
     }
 }
 
-/// 同字段冲突时宁可回退系统，也不猜测用户究竟选择了哪一种偏好。
+/// On conflicting fields, prefer falling back to system rather than guessing which preference the user chose.
 ///
 /// @author kongweiguang
 fn merge_preference<T: PartialEq>(slot: &mut Option<T>, conflict: &mut bool, candidate: Option<T>) {
@@ -138,7 +138,7 @@ fn merge_preference<T: PartialEq>(slot: &mut Option<T>, conflict: &mut bool, can
     }
 }
 
-/// 偏好明确时直接选择对应语言；System/缺失时复用 UI locale 和系统 locale。
+/// When the preference is explicit, select the matching language directly; for System/missing, reuse UI locale and system locale.
 ///
 /// @author kongweiguang
 pub(crate) fn localized_recovery_text(
@@ -153,7 +153,7 @@ pub(crate) fn localized_recovery_text(
         None => {
             let current_locale = gpui_kit::component::locale();
             if &*current_locale == "en" {
-                // rust-i18n 的初始值是 en；尚未进入 UI 时改用系统语言，避免首屏错误地显示英文。
+                // rust-i18n starts as en; before entering the UI use the system language so the first screen does not wrongly show English.
                 system_recovery_text(zh_cn, en_us)
             } else {
                 kerminal_ui::locale::text(zh_cn, en_us).to_string()
@@ -171,7 +171,7 @@ fn system_recovery_text(zh_cn: &str, en_us: &str) -> String {
     }
 }
 
-/// AppError 的公开中文保留给中文界面，英文界面使用同错误码的受控英文文案。
+/// Keep AppError's public Chinese for the Chinese UI; the English UI uses controlled English copy for the same error code.
 ///
 /// @author kongweiguang
 pub(crate) fn localized_app_error(error: &AppError, language: Option<InterfaceLanguage>) -> String {

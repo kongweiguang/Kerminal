@@ -1,10 +1,10 @@
-//! 冷重启验收回执与隔离输入边界回归。
+//! Cold-restart acceptance receipts and isolated input boundary regressions.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 收尾成功前的临时回执不能被误认为可用于第二进程的完成回执。
+/// Temporary receipts before cleanup success cannot be mistaken for completion receipts usable by the second process.
 ///
 /// @author kongweiguang
 #[test]
@@ -20,7 +20,7 @@ fn prepared_receipt_is_published_only_by_finish() {
     );
 }
 
-/// 输出和来源必须显式指定；相对路径或缺失清单在任何文件创建之前拒绝。
+/// Output and source must be explicit; relative paths or missing manifests are rejected before any file creation.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +38,7 @@ fn restart_output_rejects_unbound_or_relative_paths() {
     );
 }
 
-/// 配置复用只接受普通文件和目录，避免把特殊文件误认成隔离配置。
+/// Config reuse accepts only regular files and directories, avoiding special files mistaken for isolated config.
 ///
 /// @author kongweiguang
 #[test]

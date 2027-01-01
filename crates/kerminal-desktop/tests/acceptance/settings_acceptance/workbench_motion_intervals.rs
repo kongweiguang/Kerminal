@@ -1,4 +1,4 @@
-//! 工作台动效验收的原始呈现时间线与可证明的保守区间。
+//! Raw presentation timeline and provable conservative interval for workbench motion acceptance.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use serde::Serialize;
 
 pub(super) const MOTION_DURATION: Duration = Duration::from_millis(140);
 
-/// 观察视口和系统偏好，避免将布局变化或禁用动效误认作侧栏动画。
+/// Observe viewport and system preference, avoiding mistaking layout changes or disabled motion for sidebar animation.
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MotionEnvironment {
@@ -29,7 +29,7 @@ pub(super) struct MotionEnvironment {
 }
 
 impl MotionEnvironment {
-    /// 只读现有窗口和系统偏好；无法读取系统配置时保留未知值而非假定动画开启。
+    /// Read-only existing window and system preference; when system config cannot be read keep unknown instead of assuming animation is on.
     ///
     /// @author kongweiguang
     pub(super) fn capture(window: &Window, app: &App) -> Self {
@@ -43,7 +43,7 @@ impl MotionEnvironment {
         }
     }
 
-    /// 仅当观察到的窗口环境与基线一致且动效明确开启，才允许归属侧栏动画样本。
+    /// Attribute sidebar animation samples only when the observed window environment matches baseline and motion is explicitly enabled.
     ///
     /// @author kongweiguang
     fn supports_motion(self, baseline: Self) -> bool {
@@ -55,7 +55,7 @@ impl MotionEnvironment {
     }
 }
 
-/// 测量 Windows 的同一系统偏好；此调用只读取一个 BOOL，不更改用户设置。
+/// Measure the same Windows system preference; this call only reads one BOOL without changing user settings.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -65,7 +65,7 @@ fn system_allows_motion() -> Option<bool> {
     };
 
     let mut enabled = 0_i32;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION 只向有效的 BOOL 槽写入结果，不保留指针。
+    // SAFETY: SPI_GETCLIENTAREAANIMATION only writes the result to a valid BOOL slot and retains no pointer.
     let success = unsafe {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
@@ -77,7 +77,7 @@ fn system_allows_motion() -> Option<bool> {
     (success != 0).then_some(enabled != 0)
 }
 
-/// 没有平台偏好证据时保留未知状态，不把其他平台当作已启用。
+/// Without platform preference evidence keep unknown state, not treating other platforms as enabled.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -85,7 +85,7 @@ fn system_allows_motion() -> Option<bool> {
     None
 }
 
-/// 记录一次真实点击及目标渲染树的首次只读观察，不要求或制造新的帧。
+/// Record one real click and the first read-only observation of the target render tree, without requiring or manufacturing new frames.
 pub(super) struct ToggleObservation {
     requested_at: Instant,
     expected_visible: bool,
@@ -97,7 +97,7 @@ pub(super) struct ToggleObservation {
 }
 
 impl ToggleObservation {
-    /// 点击时刻早于目标状态进入渲染树，用作真实动画开始时间的下界。
+    /// Click time precedes target state entering the render tree and serves as the lower bound of real animation start.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -116,7 +116,7 @@ impl ToggleObservation {
         }
     }
 
-    /// 首次目标帧观察时刻是动画起点的保守上界，重复观察不会缩短已有证据。
+    /// The first target-frame observation time is a conservative upper bound on animation start; repeated observation never shortens existing evidence.
     ///
     /// @author kongweiguang
     pub(super) fn observe(&mut self, at: Instant, environment: MotionEnvironment) {
@@ -126,7 +126,7 @@ impl ToggleObservation {
         }
     }
 
-    /// 记录等待结束时的环境，供本次动画与下一次点击之间的边界核验。
+    /// Record the environment at wait end for boundary checks between this animation and the next click.
     ///
     /// @author kongweiguang
     pub(super) fn settle(&mut self, at: Instant, environment: MotionEnvironment) {
@@ -134,7 +134,7 @@ impl ToggleObservation {
         self.settled = Some(environment);
     }
 
-    /// 观察成功后不再继续短轮询，减少对被测窗口前台线程的扰动。
+    /// After a successful observation stop short polling to reduce disturbance to the foreground thread under test.
     ///
     /// @author kongweiguang
     pub(super) fn observed(&self) -> bool {
@@ -142,14 +142,14 @@ impl ToggleObservation {
     }
 }
 
-/// 保留原始呈现时间，而不是只保留筛选后的分布。
+/// Keep raw presentation times rather than only the filtered distribution.
 struct RawPresent {
     timing: PresentTiming,
     draw_start: Option<Instant>,
     draw_end: Option<Instant>,
 }
 
-/// 独立游标只读取本轮采样，不改变其他验收采集器或平台调度。
+/// The independent cursor reads only this round's samples and changes no other acceptance collector or platform scheduling.
 pub(super) struct MotionTimeline {
     collector: ForegroundJournalCollector,
     window_id: WindowId,
@@ -162,7 +162,7 @@ pub(super) struct MotionTimeline {
 }
 
 impl MotionTimeline {
-    /// 在帧和输入基线所在的窗口更新中创建游标，避免把预热结果混入本轮。
+    /// Create the cursor in the window update where frame and input baselines live, avoiding mixing warmup results into this round.
     ///
     /// @author kongweiguang
     pub(super) fn new(window: &Window, app: &App, origin: Instant) -> Self {
@@ -178,7 +178,7 @@ impl MotionTimeline {
         }
     }
 
-    /// 分段排空有界 journal；有丢失或电源中断时保留其证据并拒绝完整性结论。
+    /// Drain bounded journal segments; on loss or power interruption keep the evidence and refuse an integrity conclusion.
     ///
     /// @author kongweiguang
     pub(super) fn drain(&mut self) {
@@ -223,7 +223,7 @@ impl MotionTimeline {
         }
     }
 
-    /// 已见到点击后的新绘制呈现，才能用当前渲染树为本次目标状态提供上界。
+    /// Only after seeing a new drawn presentation after the click can the current render tree bound this target state.
     ///
     /// @author kongweiguang
     pub(super) fn has_drawn_present_since(&self, requested_at: Instant) -> bool {
@@ -233,7 +233,7 @@ impl MotionTimeline {
             })
     }
 
-    /// 同时输出原始时间线和保守样本；任何缺失证据都只能得到 indeterminate。
+    /// Output both raw timeline and conservative samples; any missing evidence yields only indeterminate.
     ///
     /// @author kongweiguang
     pub(super) fn finish(
@@ -423,7 +423,7 @@ impl MotionTimeline {
     }
 }
 
-/// 所有时间均为相对同一单调基线的纳秒；负值表示前一呈现早于基线。
+/// All times are nanoseconds relative to the same monotonic baseline; negative values mean the earlier presentation preceded the baseline.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RawPresentation {
@@ -436,7 +436,7 @@ struct RawPresentation {
     eligible_toggle: Option<usize>,
 }
 
-/// 同时保留请求、观察和稳定后的环境，便于解释被排除的区间。
+/// Keep request, observation, and stabilized environment together to explain excluded intervals.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ToggleReport {
@@ -453,7 +453,7 @@ struct ToggleReport {
     eligible_interval_count: u64,
 }
 
-/// 不覆盖原始 profiler 状态；保守子区间的状态独立报告。
+/// Do not overwrite raw profiler state; the conservative sub-interval state is reported separately.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MotionIntervalReport {
@@ -479,7 +479,7 @@ pub(super) struct MotionIntervalReport {
     raw_timeline: Vec<RawPresentation>,
 }
 
-/// 保留基线前时间的负偏移；不可表示时返回未知而不是截断。
+/// Keep negative offsets for pre-baseline times; return unknown when unrepresentable rather than truncating.
 ///
 /// @author kongweiguang
 fn offset_ns(origin: Instant, at: Instant) -> Option<i64> {
@@ -492,14 +492,14 @@ fn offset_ns(origin: Instant, at: Instant) -> Option<i64> {
     }
 }
 
-/// 时间跨度超出报告整数范围时标记未知，不能把饱和值当作原始测量。
+/// Mark unknown when the time span exceeds the report integer range; saturated values cannot stand for raw measurements.
 ///
 /// @author kongweiguang
 fn duration_ns(duration: Duration) -> Option<u64> {
     u64::try_from(duration.as_nanos()).ok()
 }
 
-/// 精确的 nearest-rank 分位数基于全部保留样本，不对各次切换的分位数再次平均。
+/// Exact nearest-rank quantiles use all retained samples, never averaging quantiles across switches.
 ///
 /// @author kongweiguang
 fn nearest_rank_p95(sorted: &[u64]) -> Option<u64> {

@@ -1,4 +1,4 @@
-//! 原生验收专用的静态插件；生产默认构建不注册或加载这些实现。
+//! Static plugins dedicated to native acceptance; production default builds do not register or load these implementations.
 //!
 //! @author kongweiguang
 
@@ -81,7 +81,7 @@ struct FixtureObservation {
     rendered_text: Arc<Mutex<Option<String>>>,
 }
 
-/// 声明与实现一次性冻结，确保配置首次扫描已经能识别同一个验收插件。
+/// Declarations and implementations freeze together so the first config scan already recognizes the same acceptance plugins.
 ///
 /// @author kongweiguang
 fn catalogs() -> Result<(Arc<PluginRegistry>, Arc<HostConfigurationCatalog>), Box<dyn Error>> {
@@ -122,7 +122,7 @@ fn catalogs() -> Result<(Arc<PluginRegistry>, Arc<HostConfigurationCatalog>), Bo
 struct FixtureCodec;
 
 impl HostConfigurationCodec for FixtureCodec {
-    /// 验收配置只接受有界文本和首版格式，确保读取不是无条件放行的占位 codec。
+    /// Acceptance config accepts only bounded text and the first format, ensuring reads are not a placeholder codec that unconditionally passes.
     ///
     /// @author kongweiguang
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
@@ -137,7 +137,7 @@ impl HostConfigurationCodec for FixtureCodec {
         Ok(configuration.clone())
     }
 
-    /// 编码和解码采用同一约束，避免测试数据绕过正式保存门禁。
+    /// Encode and decode use the same constraints, avoiding test data bypassing formal save gates.
     ///
     /// @author kongweiguang
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
@@ -149,7 +149,7 @@ struct FixtureProvider;
 
 #[async_trait]
 impl HostTypeProvider for FixtureProvider {
-    /// 验收提供方不创建外部连接，但仍核对取消及已验证配置。
+    /// Acceptance providers create no external connections but still verify cancellation and validated config.
     ///
     /// @author kongweiguang
     async fn test(&self, host: &PluginHost, cancel: CancellationToken) -> AppResult<()> {
@@ -164,7 +164,7 @@ impl HostTypeProvider for FixtureProvider {
         Ok(())
     }
 
-    /// 打开意图只携带无秘密的已验证状态，真正的标签仍由宿主创建和保存。
+    /// Open intents carry only secret-free validated state; real tabs are still created and saved by the host.
     ///
     /// @author kongweiguang
     async fn open(
@@ -192,22 +192,22 @@ impl HostTypeProvider for FixtureProvider {
 struct FixtureHostFormFactory;
 
 impl HostFormFactory for FixtureHostFormFactory {
-    /// 表单身份与冻结的 codec 归属一致，避免编辑器接管别的提供方。
+    /// Form identity matches frozen codec ownership, avoiding an editor taking over another provider.
     fn provider_id(&self) -> &str {
         PROVIDER_ID
     }
 
-    /// 类型身份始终使用配置中的稳定标识，不依赖可见名称。
+    /// Type identity always uses the stable identifier in config, never the visible name.
     fn type_id(&self) -> &str {
         HOST_TYPE_ID
     }
 
-    /// 此名称只出现在显式开启的验收插件协议栏。
+    /// This name appears only in the explicitly enabled acceptance plugin protocol column.
     fn display_name(&self) -> SharedString {
         "Test host".into()
     }
 
-    /// 新建与编辑分别使用空草稿和真实存储投影，并在窗口内保留输入实体。
+    /// New and edit use an empty draft and a real storage projection respectively, keeping the input entity in the window.
     fn create(
         &self,
         seed: &HostFormSeed,
@@ -255,7 +255,7 @@ struct FixtureHostFormView {
 }
 
 impl Render for FixtureHostFormView {
-    /// 始终复用同一 Kit 输入实体，让冻结和异步保存不会替换用户草稿。
+    /// Always reuse the same Kit input entity so freezing and async saves do not replace the user's draft.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().w_full().p_4().child(
             Input::new(&self.input)
@@ -274,12 +274,12 @@ struct FixtureHostForm {
 }
 
 impl HostFormInstance for FixtureHostForm {
-    /// 宿主只持有可复用的视图句柄，不直接操作插件字段。
+    /// The host holds only reusable view handles and never manipulates plugin fields directly.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 编辑时保留原主机身份与公共字段，最终修订号仍由宿主负责比较。
+    /// Editing keeps the original host identity and public fields; final revision comparison is still owned by the host.
     fn snapshot(&self, cx: &App) -> AppResult<PluginHostDraft> {
         let mut configuration = toml::map::Map::new();
         configuration.insert(
@@ -304,12 +304,12 @@ impl HostFormInstance for FixtureHostForm {
         })
     }
 
-    /// 与进入表单时的快照比较，确保未保存编辑参加宿主的关闭门禁。
+    /// Compare with the snapshot on form entry so unsaved edits participate in the host's close gate.
     fn is_dirty(&self, cx: &App) -> bool {
         self.view.read(cx).input.read(cx).value().as_ref() != self.initial.as_str()
     }
 
-    /// 保存期间通过控件禁用状态冻结输入，避免回执覆盖新的键盘编辑。
+    /// Freeze input via control disabled state during save so receipts do not overwrite new keyboard edits.
     fn set_enabled(&mut self, enabled: bool, _: &mut Window, cx: &mut App) {
         self.view.update(cx, |view, cx| {
             view.enabled = enabled;
@@ -317,7 +317,7 @@ impl HostFormInstance for FixtureHostForm {
         });
     }
 
-    /// 仅在宿主显式请求时恢复焦点，普通重绘不会干扰其他控件。
+    /// Restore focus only when the host explicitly requests it; ordinary redraws do not disturb other controls.
     fn focus(&mut self, window: &mut Window, cx: &mut App) {
         let focus = self.view.read(cx).input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -329,21 +329,21 @@ struct FixtureContentFactory {
 }
 
 impl ContentFactory for FixtureContentFactory {
-    /// 身份与冻结声明一致，使冷启动恢复走正常工厂查找。
+    /// Identity matches the frozen declaration so cold-start recovery uses normal factory lookup.
     ///
     /// @author kongweiguang
     fn content_id(&self) -> &str {
         CONTENT_ID
     }
 
-    /// 样例只用于工作区标签，避免把可恢复状态误当成单例页面。
+    /// The sample is only for workspace tabs, avoiding treating recoverable state as a singleton page.
     ///
     /// @author kongweiguang
     fn supports(&self, kind: ContentKind) -> bool {
         kind == ContentKind::Tab
     }
 
-    /// 新建真实输入实体并隔离渲染证据；恢复时拒绝不支持的状态版本。
+    /// Create a real input entity and isolate render evidence; reject unsupported state versions on recovery.
     ///
     /// @author kongweiguang
     fn create(
@@ -393,7 +393,7 @@ impl ContentFactory for FixtureContentFactory {
         Ok(Box::new(FixtureContent { view }))
     }
 
-    /// 使用宿主分配的代次上报变更，避免已关闭实例的事件覆盖后续标签。
+    /// Report changes with the host-assigned generation so events from closed instances cannot overwrite later tabs.
     ///
     /// @author kongweiguang
     fn create_with_identity(
@@ -421,7 +421,7 @@ struct FixtureContentView {
 }
 
 impl Render for FixtureContentView {
-    /// 使用 Kit 输入组件，以实际键盘编辑覆盖内容实体的状态快照。
+    /// Use Kit input components so real keyboard edits cover the content entity's state snapshot.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -448,14 +448,14 @@ struct FixtureContent {
 }
 
 impl ContentInstance for FixtureContent {
-    /// 保存稳定实体身份，避免切换标签时重建输入草稿。
+    /// Keep a stable entity identity so switching tabs does not rebuild the input draft.
     ///
     /// @author kongweiguang
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 状态由真实输入实体提供，宿主的工作区 CAS 负责持久化。
+    /// State is provided by the real input entity; host workspace CAS handles persistence.
     ///
     /// @author kongweiguang
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState> {
@@ -466,7 +466,7 @@ impl ContentInstance for FixtureContent {
         })
     }
 
-    /// 样例不拥有后台资源；关闭回执仍经过宿主生命周期门禁。
+    /// Samples own no background resources; close receipts still pass the host lifecycle gate.
     ///
     /// @author kongweiguang
     fn begin_close(&mut self, _: Instant, _: &mut App) -> AppResult<ContentCloseFuture> {
@@ -477,14 +477,14 @@ impl ContentInstance for FixtureContent {
 struct FixtureToolFactory;
 
 impl ToolFactory for FixtureToolFactory {
-    /// 工具身份与静态声明对应，供宿主按用户配置定位。
+    /// Tool identity matches the static declaration for host lookup by user config.
     ///
     /// @author kongweiguang
     fn tool_id(&self) -> &str {
         TOOL_ID
     }
 
-    /// 使用已安装的 Kit 图标和固定文案，不引入外部资源。
+    /// Use installed Kit icons and fixed copy, introducing no external resources.
     ///
     /// @author kongweiguang
     fn presentation(&self) -> ToolPresentation {
@@ -495,14 +495,14 @@ impl ToolFactory for FixtureToolFactory {
         )
     }
 
-    /// 工具实例归属于窗口，切换标签时继续保持同一实体。
+    /// Tool instances belong to the window and keep the same entity across tab switches.
     ///
     /// @author kongweiguang
     fn scope(&self) -> ToolScope {
         ToolScope::Window
     }
 
-    /// 构造实际可渲染视图，避免以元数据冒充已装配的工具。
+    /// Construct an actually renderable view, avoiding passing metadata off as an assembled tool.
     ///
     /// @author kongweiguang
     fn create(
@@ -520,7 +520,7 @@ impl ToolFactory for FixtureToolFactory {
 struct FixtureToolView;
 
 impl Render for FixtureToolView {
-    /// 可观察的真实内容使工具装配验收能够区分工厂与空白占位。
+    /// Observable real content lets tool assembly acceptance distinguish factories from blank placeholders.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -537,14 +537,14 @@ struct FixtureTool {
 }
 
 impl ToolInstance for FixtureTool {
-    /// 同一窗口复用视图实体，生命周期由工具宿主管理。
+    /// The same window reuses the view entity; lifecycle is managed by the tool host.
     ///
     /// @author kongweiguang
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 样例没有外部资源，但仍以正式异步回执完成关闭。
+    /// Samples have no external resources but still close with a formal async receipt.
     ///
     /// @author kongweiguang
     fn begin_close(&mut self, _: Instant, _: &mut App) -> AppResult<ToolCloseFuture> {
@@ -595,7 +595,7 @@ struct PhaseReport {
     scale_factor: f32,
 }
 
-/// 验收只接受显式阶段和全新输出根，恢复阶段必须读取前一进程的已完成回执。
+/// Acceptance accepts only an explicit phase and fresh output root; the recovery phase must read the previous process's completion receipt.
 ///
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
@@ -699,7 +699,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 对重复、缺失和未知参数直接报错，避免拼错阶段时误用其它数据目录。
+/// Error directly on duplicate, missing, and unknown arguments, avoiding using another data directory on a phase typo.
 ///
 /// @author kongweiguang
 fn parse_options(
@@ -750,7 +750,7 @@ fn parse_options(
     })
 }
 
-/// 数据只允许放在仓库专用验收目录；prepare 不覆盖已有结果，verify 检查真实路径。
+/// Data may live only in the repository's dedicated acceptance directory; prepare does not overwrite existing results, and verify checks real paths.
 ///
 /// @author kongweiguang
 fn resolve_output(requested: &Path, phase: Phase) -> Result<PathBuf, io::Error> {
@@ -790,7 +790,7 @@ fn resolve_output(requested: &Path, phase: Phase) -> Result<PathBuf, io::Error> 
     }
 }
 
-/// 恢复阶段按上一进程回执只读验证主机与运行提供方，不创建或修改配置。
+/// The recovery phase read-only verifies the host and runtime provider from the previous process receipt without creating or modifying config.
 ///
 /// @author kongweiguang
 async fn verify_persisted_host(services: &AppServices, id: &HostId) -> Result<(), Box<dyn Error>> {
@@ -824,7 +824,7 @@ async fn verify_persisted_host(services: &AppServices, id: &HostId) -> Result<()
     Ok(())
 }
 
-/// 原生窗口的操作与回读共用 UI 线程，退出时返回 Root 分配的同一截止时间。
+/// Native window operations and read-back share the UI thread and return the same deadline allocated by Root on exit.
 ///
 /// @author kongweiguang
 fn run_hidden_window(
@@ -932,9 +932,9 @@ fn run_hidden_window(
     }
 }
 
-/// 使用真实控件打开、编辑、保存和关闭一次，再保留第二个标签验证冷启动恢复。
-/// 先证明桌面隔离再投影活动态；私有桌面没有 OS 激活事件，其他生产门禁仍保持有效。
-/// 工作区恢复后按请求尺寸初始化原生表面，不能把启动时恢复的最大化尺寸当作窄窗验收。
+/// Open, edit, save, and close once with real controls, then keep a second tab to verify cold-start recovery.
+/// Prove desktop isolation before projecting active state; the private desktop has no OS activation events, while other production gates remain effective.
+/// After workspace recovery initialize the native surface at the requested size; do not treat the maximized size restored at startup as narrow-window acceptance.
 ///
 /// @author kongweiguang
 async fn exercise_window(
@@ -1086,7 +1086,7 @@ async fn exercise_window(
     Ok(())
 }
 
-/// 几何证据必须对应请求的逻辑视口；DPI 单列记录，拒绝以屏幕或最大化窗口代替窄窗口。
+/// Geometry evidence must match the requested logical viewport; record DPI separately and reject substituting the screen or maximized window for a narrow window.
 pub(super) fn viewport_evidence(
     window: &Window,
     expected: [u32; 2],
@@ -1108,8 +1108,8 @@ pub(super) fn viewport_evidence(
     Ok((actual, scale))
 }
 
-/// 使用真实移动按钮验证同一片段实体的宿主切换，再回到原标签，避免验收专用路由掩盖交互遗漏。
-/// 窄窗口抽屉遮住原工具轨道时使用抽屉自己的关闭按钮，不向被遮挡的背景控件发送点击。
+/// Use the real move button to verify host switching for the same snippet entity and then return to the original tab, avoiding acceptance-only routes masking missed interaction.
+/// When the narrow-window drawer covers the original tool rail, use the drawer's own close button instead of clicking obscured background controls.
 ///
 /// @author kongweiguang
 async fn exercise_commands_mounting(
@@ -1198,8 +1198,8 @@ async fn exercise_commands_mounting(
     Ok(states)
 }
 
-/// 绘制后的实体、宿主、布局、输入焦点和可见节点必须同时一致，避免抽屉换挂后焦点回落到 Root。
-/// 双挂载或空白不能由快照字段单独掩盖；真实帧完成后才确认移动操作已交接输入。
+/// After drawing, entity, host, layout, input focus, and visible nodes must all agree so focus does not fall back to Root after drawer re-mounting.
+/// Double mounting or blank content cannot be hidden by snapshot fields alone; confirm input handoff only after a real frame completes.
 ///
 /// @author kongweiguang
 async fn wait_commands_mount(
@@ -1243,8 +1243,8 @@ async fn wait_commands_mount(
     }
 }
 
-/// 通过当前布局可见的新建入口创建并编辑，再比较同一主机的真实仓储回执。
-/// 窄窗口空工作区使用“新连接”按钮，编辑已有主机再展开列表抽屉。
+/// Create and edit through the new entry visible in the current layout, then compare the real repository receipt for the same host.
+/// In a narrow-window empty workspace use the "New Connection" button, edit an existing host, then expand the list drawer.
 async fn exercise_host_forms(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -1292,7 +1292,7 @@ async fn exercise_host_forms(
     Ok(edited)
 }
 
-/// 只通过共享执行器读取真实主机仓储，等待指定配置完成提交。
+/// Read the real host repository only through the shared executor, waiting for the specified config commit.
 async fn wait_fixture_host(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -1341,7 +1341,7 @@ async fn wait_fixture_host(
     }
 }
 
-/// 真实视图的活动标签和运行态快照必须同时达到预期，不能仅靠声明或截图通过。
+/// Active tabs and runtime snapshots of the real view must both reach expectations; declarations or screenshots alone cannot pass.
 ///
 /// @author kongweiguang
 async fn wait_content(
@@ -1368,7 +1368,7 @@ async fn wait_content(
         .ok_or_else(|| io::Error::other("插件标签缺少活动身份").into())
 }
 
-/// 只读回自动保存结果，不通过验收桥主动触发工作区写入。
+/// Only read back autosave results; never trigger workspace writes actively through the acceptance bridge.
 ///
 /// @author kongweiguang
 async fn wait_persisted_content(
@@ -1406,8 +1406,8 @@ async fn wait_persisted_content(
     }
 }
 
-/// 复用产品主机行的双击手势，保证打开路径包含列表事件及异步提供方。
-/// 窄窗口先通过标题栏展开主机抽屉，不能要求折叠内容仍然可点击。
+/// Reuse the production host row double-click gesture so the open path includes list events and the async provider.
+/// In narrow windows expand the host drawer via the title bar first; collapsed content cannot be required to be clickable.
 ///
 /// @author kongweiguang
 async fn open_fixture_host(
@@ -1421,7 +1421,7 @@ async fn open_fixture_host(
     click_selector(cx, window, &selector, true)
 }
 
-/// 主机栏默认随窗口预算折叠；验收也走真实展开按钮，不改生产响应式布局。
+/// The host bar collapses by default with the window budget; acceptance also uses the real expand button without changing production responsive layout.
 ///
 /// @author kongweiguang
 async fn ensure_host_sidebar(
@@ -1441,7 +1441,7 @@ async fn ensure_host_sidebar(
     Ok(())
 }
 
-/// 鼠标聚焦后发送实际按键，文本变化只能来自输入组件自身的编辑路径。
+/// After mouse focus send real key presses; text changes can only come from the input component's own edit path.
 ///
 /// @author kongweiguang
 pub(super) fn edit_input(
@@ -1473,7 +1473,7 @@ pub(super) fn edit_input(
     Ok(())
 }
 
-/// Windows 核对私有桌面；Linux 核对专属 Xvfb 进程，避免 X11 的可见标记误报或影响用户显示。
+/// Windows checks the private desktop; Linux checks a dedicated Xvfb process, avoiding false positives from X11 markers or affecting the user's display.
 ///
 /// @author kongweiguang
 pub(super) fn checked_isolation(window: &Window) -> Result<serde_json::Value, io::Error> {
@@ -1501,7 +1501,7 @@ pub(super) fn checked_isolation(window: &Window) -> Result<serde_json::Value, io
     }
 }
 
-/// 下一帧回调和绘制一起推进，避免读取尚未挂载的控件或恢复状态。
+/// Advance the next-frame callback and drawing together, avoiding reading unmounted controls or recovery state.
 ///
 /// @author kongweiguang
 pub(super) fn draw(window: &mut Window, app: &mut App) {
@@ -1513,7 +1513,7 @@ pub(super) fn draw(window: &mut Window, app: &mut App) {
     }
 }
 
-/// 等待生产 Root 的只读状态，并在失败时附上末次状态而非伪报通过。
+/// Wait for the production Root's read-only state and attach the last state on failure instead of falsely reporting pass.
 ///
 /// @author kongweiguang
 async fn wait_snapshot(
@@ -1540,7 +1540,7 @@ async fn wait_snapshot(
     }
 }
 
-/// 只接受已布局且在当前窗口可见视口内的控件，防止屏外坐标冒充真实操作。
+/// Accept only laid-out controls visible within the current window viewport, preventing off-screen coordinates from masquerading as real operations.
 ///
 /// @author kongweiguang
 fn selector_bounds(window: &Window, selector: &str) -> Option<Bounds<gpui::Pixels>> {
@@ -1575,7 +1575,7 @@ fn selector_bounds(window: &Window, selector: &str) -> Option<Bounds<gpui::Pixel
         .then_some(bounds)
 }
 
-/// 主机列表和工具面板异步加载，等待时持续绘制并保持隔离检查。
+/// Host list and tool panel load asynchronously; keep drawing while waiting and maintain isolation checks.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_selector(
@@ -1600,7 +1600,7 @@ pub(super) async fn wait_selector(
     }
 }
 
-/// 持久化完成后仍需等待编辑器处理回执并关闭，避免菜单操作落在模态层后方。
+/// After persistence completes, still wait for the editor to handle receipts and close, avoiding menu operations landing behind a modal layer.
 async fn wait_selector_absent(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -1623,7 +1623,7 @@ async fn wait_selector_absent(
     }
 }
 
-/// 将真实布局中心交给 GPUI 鼠标分发；双击依次发送一次和两次点击计数。
+/// Pass the real layout center to GPUI mouse dispatch; double-click sends click count one then two.
 ///
 /// @author kongweiguang
 pub(super) fn click_selector(
@@ -1635,7 +1635,7 @@ pub(super) fn click_selector(
     click_selector_with_button(cx, window, selector, MouseButton::Left, double)
 }
 
-/// 导航右键与普通点击都从相同的可见布局位置进入 GPUI 分发路径。
+/// Navigation right-click and ordinary clicks enter GPUI dispatch from the same visible layout position.
 fn click_selector_with_button(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -1654,7 +1654,7 @@ fn click_selector_with_button(
     Ok(())
 }
 
-/// 菜单项使用无障碍名称定位，限定当前弹出菜单并拒绝重复匹配。
+/// Locate menu items by accessibility name, scoped to the current popup menu and rejecting duplicate matches.
 async fn click_menu_label(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
@@ -1699,7 +1699,7 @@ async fn click_menu_label(
     }
 }
 
-/// 与实际命中区域交互；双击按 GPUI 要求依次发送两种点击计数。
+/// Interact with the actual hit area; double-click sends both click counts in order as GPUI requires.
 fn dispatch_pointer_click(
     window: &mut Window,
     app: &mut App,
@@ -1739,8 +1739,8 @@ fn dispatch_pointer_click(
     }
 }
 
-/// Windows 核对 renderer 的非透明图像；Linux 从隔离 X11 的实际窗口读取像素。
-/// 平台不支持离屏截图时不能将该错误误判为业务失败或跳过图像证据。
+/// Windows checks the renderer's non-transparent image; Linux reads pixels from the isolated X11 window.
+/// When the platform lacks offscreen capture, do not misjudge that error as business failure or skip image evidence.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_frame(
@@ -1748,7 +1748,7 @@ pub(super) async fn capture_frame(
     window: AnyWindowHandle,
     path: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    // X11 提交 GPU 帧后需要让事件循环推进，避免截图拿到前一个页面的像素。
+    // After X11 submits GPU frames, advance the event loop to avoid screenshots capturing the previous page's pixels.
     window.update(cx, |_, window, app| draw(window, app))?;
     cx.background_executor().timer(POLL_INTERVAL).await;
     window.update(cx, |_, window, app| {

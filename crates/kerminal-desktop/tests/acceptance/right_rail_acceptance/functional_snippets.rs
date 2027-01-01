@@ -1,4 +1,4 @@
-//! 验证隔离 fixture 中片段导入持久化、生产确认、运行输出与未提交 Fill 回读。
+//! Verify snippet import persistence, production confirmation, run output, and uncommitted Fill read-back in an isolated fixture.
 //!
 //! @author kongweiguang
 
@@ -19,8 +19,8 @@ const PING_HOST: &str = "127.0.0.1";
 const PING_OUTPUT_MARKER: &str = "packets transmitted";
 const PING_COMMAND: &str = "ping -c 4 127.0.0.1";
 
-/// 只对隔离 SSH fixture 操作 built-in；取消高风险确认后再运行只读 ping 并回读真实 PTY grid。
-/// Fill 回读后调用生产关闭入口并等待 owner 释放；程序化选片段不承诺键盘焦点，键盘路径由专门的弹层捕获验收。
+/// Operate built-in only on the isolated SSH fixture; cancel the high-risk confirmation, then run read-only ping and read back the real PTY grid.
+/// After Fill read-back, invoke the production close entry and wait for owner release; programmatic snippet selection promises no keyboard focus, and the keyboard path is covered by dedicated popup-capture acceptance.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -259,7 +259,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// 预览使用真实文件读取路径，确认只提交一次，再分别等待 UI 刷新与版本化存储回读。
+/// Preview uses the real file read path; confirmation submits only once, then waits separately for UI refresh and versioned storage read-back.
 ///
 /// @author kongweiguang
 async fn import_snippet(
@@ -334,7 +334,7 @@ async fn import_snippet(
     Ok(())
 }
 
-/// Library 查询、精确目录回读与详情读取分成独立等待点；已取消样例切到 ping 时按生产决策显式放弃变量。
+/// Library query, exact catalog read-back, and detail reads are separate wait points; when a cancelled sample switches to ping, explicitly abandon variables per production decisions.
 ///
 /// @author kongweiguang
 async fn select_snippet(

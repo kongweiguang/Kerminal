@@ -1,4 +1,4 @@
-//! 验证桌面组合根对终端通知设置的启动、外部刷新和恢复接线。
+//! Verify desktop composition root wiring for terminal notification settings on startup, external refresh, and recovery.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use super::{
     load_initial_runtime_settings, refresh_runtime_settings_on_changes, reload_runtime_settings,
 };
 
-/// 兼容既有通知接线测试签名，直接复用生产 `load_initial_runtime_settings` 读取逻辑。
+/// Keep the existing notification wiring test signature and directly reuse production `load_initial_runtime_settings` read logic.
 ///
 /// @author kongweiguang
 async fn initial_runtime_settings(
@@ -54,7 +54,7 @@ struct TestNotificationPort;
 
 #[async_trait]
 impl NotificationPort for TestNotificationPort {
-    /// 直接确认已受理，避免接线测试打开真实系统通知。
+    /// Confirm acceptance directly, avoiding wiring tests opening real system notifications.
     ///
     /// @author kongweiguang
     async fn send(&self, _payload: NotificationPayload) -> AppResult<()> {
@@ -68,7 +68,7 @@ struct ObservedChanges {
 }
 
 impl ConfigurationChangeRepository for ObservedChanges {
-    /// 提供生产仓储的真实订阅，并让测试知道消费任务已经跨过订阅空窗。
+    /// Provide a real subscription to the production repository so tests know the consumer task passed the subscription gap.
     ///
     /// @author kongweiguang
     fn subscribe_changes(&self) -> broadcast::Receiver<ConfigurationChangeEvent> {
@@ -77,7 +77,7 @@ impl ConfigurationChangeRepository for ObservedChanges {
         receiver
     }
 
-    /// 重扫时返回实际配置恢复态，避免测试伪造修复结果。
+    /// Return the actual config recovery state on rescan, avoiding tests faking repaired results.
     ///
     /// @author kongweiguang
     fn recovery_state(&self) -> ConfigurationRecoveryState {
@@ -85,7 +85,7 @@ impl ConfigurationChangeRepository for ObservedChanges {
     }
 }
 
-/// 构造唯一会话 ID，避免同一通知冷却影响设置阈值断言。
+/// Build unique session IDs so shared notification cooldown does not affect settings threshold assertions.
 ///
 /// @author kongweiguang
 async fn command_disposition(
@@ -105,7 +105,7 @@ async fn command_disposition(
         .expect("notification result")
 }
 
-/// 响铃使用新会话，确保观察到的是当前设置而不是已有会话的冷却记录。
+/// Bell uses new sessions to ensure observing current settings rather than cooldown records of existing sessions.
 ///
 /// @author kongweiguang
 async fn bell_disposition(service: &DesktopNotificationService) -> NotificationDisposition {
@@ -120,7 +120,7 @@ async fn bell_disposition(service: &DesktopNotificationService) -> NotificationD
         .expect("bell result")
 }
 
-/// 等待真实变更订阅应用新的响铃设置；每次检查都使用独立 session。
+/// Wait for the real change subscription to apply new bell settings; each check uses an independent session.
 ///
 /// @author kongweiguang
 async fn wait_for_bell(service: &DesktopNotificationService, expected: NotificationDisposition) {
@@ -136,7 +136,7 @@ async fn wait_for_bell(service: &DesktopNotificationService, expected: Notificat
     .expect("settings refresh deadline");
 }
 
-/// 等待修复后的完整快照恢复后台命令提醒，不把只读态退出本身当作设置已应用。
+/// Wait for the repaired full snapshot to restore background command reminders, not treating read-only exit itself as applied settings.
 ///
 /// @author kongweiguang
 async fn wait_for_command(
@@ -156,7 +156,7 @@ async fn wait_for_command(
     .expect("settings recovery deadline");
 }
 
-/// 启动时使用已保存的终端设置；只读恢复不注入旧策略。
+/// Startup uses saved terminal settings; read-only recovery injects no old policy.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -206,7 +206,7 @@ async fn notification_startup_uses_persisted_terminal_settings() {
     );
 }
 
-/// 真实配置变更通知更新同一服务；损坏关闭策略，修复重扫后重新启用最新值。
+/// Real config change notifications update the same service; corruption disables policy, and repair rescan re-enables the latest value.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

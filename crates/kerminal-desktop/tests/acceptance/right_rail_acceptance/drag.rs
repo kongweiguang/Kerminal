@@ -1,10 +1,10 @@
-//! 仅在私有 Windows 桌面运行的真实系统拖出验收入口。
+//! Real system drag-out acceptance entry running only on a private Windows desktop.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 创建一次性配置根并要求 Win32 先证明当前线程属于非输入私有桌面。
+/// Create a one-off config root and require Win32 to first prove the current thread is on a non-input private desktop.
 ///
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
@@ -67,7 +67,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 普通应用窗口不受影响；仅此入口在已验证的私有桌面创建可见窗口供系统拖放使用。
+/// Regular app windows are unaffected; only this entry creates a visible window on a verified private desktop for system drag-and-drop.
 ///
 /// @author kongweiguang
 fn run_window(
@@ -151,7 +151,7 @@ fn run_window(
     Ok(())
 }
 
-/// 通过生产 Root 建立 fixture 连接并暴露本轮文件行实际几何，驱动器据此发送系统输入。
+/// Establish a fixture connection through production Root and expose this round's actual file-row geometry so the driver sends system input accordingly.
 ///
 /// @author kongweiguang
 async fn run_ready_loop(
@@ -168,7 +168,7 @@ async fn run_ready_loop(
         root.update(app, |root, root_cx| {
             root.activate_right_rail_tool_for_acceptance(ToolRailToolId::Sftp, window, root_cx)
         });
-        // 先绘制一次，SFTP 面板由生产 Root 在本帧惰性装配。
+        // Draw once first; the SFTP panel is lazily assembled by production Root in this frame.
         let clear = window.draw(app);
         clear.clear(app);
     })?;

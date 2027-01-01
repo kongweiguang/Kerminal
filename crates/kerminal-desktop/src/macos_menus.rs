@@ -4,21 +4,21 @@
 
 use super::*;
 
-/// macOS 菜单退出动作只桥接到 Root 关闭门禁，不直接结束 GPUI 应用。
+/// The macOS menu quit action only bridges to the Root shutdown gate and does not end the GPUI app directly.
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.requestQuit", no_json, no_register)]
 pub(super) struct MacApplicationQuit;
 
-/// macOS 应用菜单“设置”动作，激活当前或主窗口并打开单例设置标签。
+/// macOS app menu "Settings" action: activate the current or main window and open the singleton settings tab.
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.openSettings", no_json, no_register)]
 pub(super) struct MacOpenSettings;
 
-/// macOS 标准应用与窗口菜单动作，补齐系统级隐藏、最小化、缩放与全屏交互。
+/// macOS standard app and window menu actions, completing system-level hide, minimize, zoom, and full-screen interaction.
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
@@ -50,8 +50,8 @@ pub(super) struct MacZoomWindow;
 #[action(name = "kerminal.toggleFullScreen", no_json, no_register)]
 pub(super) struct MacToggleFullScreen;
 
-/// macOS 从 Finder/Dock 启动 GUI 进程时默认软文件描述符上限仅 256；
-/// 启动早期按系统硬上限夹紧提升到 8192，避免多标签 PTY/SSH/MCP/监听触发 EMFILE。
+/// When macOS launches a GUI process from Finder/Dock, the default soft file descriptor limit is only 256;
+/// early in startup raise it clamped to the system hard limit up to 8192, avoiding EMFILE from multi-tab PTY/SSH/MCP/listener load.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -73,7 +73,7 @@ pub(super) fn configure_macos_file_descriptor_limit() {
         rlim_cur: 0,
         rlim_max: 0,
     };
-    // SAFETY: `getrlimit`/`setrlimit` 为 POSIX 系统调用，`limit` 在调用期间有效对齐且仅在启动早期单线程执行。
+    // SAFETY: `getrlimit`/`setrlimit` are POSIX syscalls, `limit` stays properly aligned during the call, and this runs single-threaded early in startup.
     unsafe {
         if getrlimit(RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < TARGET_NOFILE {
             let desired = TARGET_NOFILE.min(limit.rlim_max);
@@ -85,8 +85,8 @@ pub(super) fn configure_macos_file_descriptor_limit() {
     }
 }
 
-/// 安装 macOS 原生菜单栏（应用 / 编辑 / 窗口）；其中 `Edit` 菜单注册 `OsAction` 选择器以保证
-/// `NSOpenPanel`/`NSSavePanel` 等系统文件对话框支持标准 `Cmd+C/V/X/A`，同时不干扰终端快捷键。
+/// Install the macOS native menu bar (App / Edit / Window); the `Edit` menu registers `OsAction` selectors to ensure
+/// system file dialogs like `NSOpenPanel`/`NSSavePanel` support standard `Cmd+C/V/X/A` without interfering with terminal shortcuts.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -127,8 +127,8 @@ pub(super) fn install_macos_menus(
         if let Some((root, handle)) = target
             && let Some(root) = root.upgrade()
         {
-            // GPUI 在 `App::dispatch_action` 内先借出当前活动窗口再触发全局 action 监听；
-            // 延后一个微任务再 `handle.update`，确保活动窗口已归还 `App`，避免静默更新失败。
+            // GPUI borrows the current active window inside `App::dispatch_action` before firing global action listeners;
+            // defer one microtask before `handle.update` so the active window has returned to `App`, avoiding silent update failure.
             app.spawn(async move |cx| {
                 let _ = handle.update(cx, |_, window, app| {
                     let _ = show_and_activate_window(window, app);
@@ -176,9 +176,9 @@ pub(super) fn install_macos_menus(
         KeyBinding::new("ctrl-cmd-f", MacToggleFullScreen, None),
     ]);
 
-    // 根据用户真实生效的 `settings.open` / `application.quit` 动态同步原生菜单栏快捷键与
-    // `!KerminalApp` 无窗口回退绑定：窗口聚焦时交由 `RootKeybindingRuntime`，用户清空或改键后
-    // AppKit 菜单不再通过 `performKeyEquivalent:` 拦截旧的 `Cmd+Q` / `Cmd+,`。
+    // Dynamically sync native menu bar shortcuts and the `!KerminalApp` windowless fallback binding from the user's effective
+    // `settings.open` / `application.quit`: when a window is focused, `RootKeybindingRuntime` handles them; after the user clears or remaps keys,
+    // the AppKit menu no longer intercepts old `Cmd+Q` / `Cmd+,` via `performKeyEquivalent:`.
     let applied_menu_bindings: Rc<RefCell<(Option<String>, Option<String>)>> =
         Rc::new(RefCell::new((None, None)));
     let fallback_predicate = KeyBindingContextPredicate::parse("!KerminalApp")
@@ -261,7 +261,7 @@ pub(super) fn install_macos_menus(
     .detach();
 }
 
-/// 构造 macOS 原生菜单栏树；每次动态快捷键变更后复用同一声明重新同步给 AppKit。
+/// Build the macOS native menu bar tree; after each dynamic shortcut change, resync the same declaration to AppKit.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -298,7 +298,7 @@ pub(super) fn build_macos_menus() -> [Menu; 3] {
     ]
 }
 
-/// 注册 macOS URL 打开回调；只把原生 URL 封装为参数，业务解析仍由 Root 的同一 service 执行。
+/// Register the macOS URL open callback; it only wraps the native URL as an argument, and business parsing still runs in Root's same service.
 #[cfg(target_os = "macos")]
 pub(super) fn install_open_url_listener(
     application: &gpui::Application,

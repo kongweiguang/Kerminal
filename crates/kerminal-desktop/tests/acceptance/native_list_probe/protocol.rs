@@ -1,4 +1,4 @@
-//! P0.4 夹具进程的最小 JSON-RPC 处理，不依赖图形或插件运行时。
+//! Minimal JSON-RPC handling for the P0.4 fixture process, independent of graphics or plugin runtime.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const ROW_COUNT: usize = 100_000;
 const MAX_PAGE_ROWS: usize = 512;
 
-/// 严格限制方法和半开区间，使错误请求不能伪装成有效的大集合页面。
+/// Strictly limit methods and half-open ranges so bad requests cannot masquerade as valid large-collection pages.
 pub fn handle(request: &Value) -> Result<Value, &'static str> {
     if request["jsonrpc"] != "2.0" || request["method"] != "view.fetch" {
         return Err("unsupported JSON-RPC request");

@@ -1,4 +1,4 @@
-//! 对固定 HTTP fixture 验证生产容器状态、确认交互和日志入口。
+//! Verify production container state, confirmation interaction, and log entry against a fixed HTTP fixture.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
     functional::{FunctionalRecord, checkpoint, poll_root},
 };
 
-/// 只允许本轮固定 fixture 容器通过生产入口改变状态；无论验收在哪步失败，都尝试恢复运行态。
+/// Allow only this round's fixed fixture container to change state through production entries; attempt to restore runtime state regardless of where acceptance fails.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -87,7 +87,7 @@ pub(super) async fn run(
     run_compose_fixture(cx, root, window, capture, records, &fixture_terminal_tab_id).await
 }
 
-/// 只对本轮标签、路径和主机均匹配的 Compose fixture 执行菜单验收，并在失败后尝试恢复。
+/// Run menu acceptance only on the Compose fixture matching this round's tab, path, and host, and attempt recovery after failure.
 ///
 /// @author kongweiguang
 async fn run_compose_fixture(
@@ -136,7 +136,7 @@ async fn run_compose_fixture(
     }
 }
 
-/// 每个动作都从真实更多菜单触发，再读取同一项目的生产列表与 inspect 回执。
+/// Each action triggers from the real more menu, then reads back the same project's production list and inspect receipts.
 ///
 /// @author kongweiguang
 async fn run_compose_flow(
@@ -360,7 +360,7 @@ async fn run_compose_flow(
     Ok(())
 }
 
-/// 两种入口依次打开同一远端文件，回读真实内容、唯一标签和只读收紧，避免仅验证事件受理。
+/// Both entries open the same remote file in turn, reading back real content, unique tab, and read-only tightening, avoiding verifying only event acceptance.
 ///
 /// @author kongweiguang
 async fn verify_compose_file_identity(
@@ -382,7 +382,7 @@ async fn verify_compose_file_identity(
         .map_err(io::Error::other)?;
     let expected = content_future.await.map_err(io::Error::other)?;
 
-    // 前一轮 Compose 验收可能保留标签；先通过生产入口激活并关闭，保证两个顺序从空状态开始。
+    // The previous Compose acceptance round may leave tabs; activate and close them via production entries first so both orders start from empty state.
     open_fixture_as_file(cx, root, window, host, terminal_tab_id, target).await?;
     let (_, initial_readonly) = poll_root(
         cx,
@@ -454,7 +454,7 @@ async fn verify_compose_file_identity(
     return_to_compose_terminal(cx, root, window, host, terminal_tab_id, target).await
 }
 
-/// 只发起一次经过上下文核对的普通文件打开，完成状态由独立回读判断。
+/// Issue only one context-verified ordinary file open; completion is judged by independent read-back.
 ///
 /// @author kongweiguang
 async fn open_fixture_as_file(
@@ -484,7 +484,7 @@ async fn open_fixture_as_file(
     .await
 }
 
-/// Compose 请求仍经当前生产 Operations 视图和 Root 目标门禁，不直接创建标签。
+/// Compose requests still go through the current production Operations view and Root target gate, never creating tabs directly.
 ///
 /// @author kongweiguang
 async fn request_fixture_compose_config(
@@ -513,7 +513,7 @@ async fn request_fixture_compose_config(
     .await
 }
 
-/// 等待导航和编辑器同时回读唯一身份与正文，权限不符时不能提前通过。
+/// Wait for navigation and editor to read back unique identity and body together; mismatched permissions cannot pass early.
 ///
 /// @author kongweiguang
 async fn wait_fixture_file(
@@ -539,7 +539,7 @@ async fn wait_fixture_file(
     .await
 }
 
-/// 先确认目标无脏稿，再执行生产关闭并等待导航和编辑缓冲都消失。
+/// First confirm the target has no dirty draft, then run production close and wait for navigation and edit buffers to disappear.
 ///
 /// @author kongweiguang
 async fn close_fixture_file(
@@ -577,7 +577,7 @@ async fn close_fixture_file(
     .await
 }
 
-/// 验收流程切回原 fixture 终端后重新选择项目，确保后续请求使用当前上下文。
+/// After the acceptance flow switches back to the original fixture terminal, reselect the project to ensure later requests use the current context.
 ///
 /// @author kongweiguang
 async fn return_to_compose_terminal(
@@ -608,7 +608,7 @@ async fn return_to_compose_terminal(
     .await
 }
 
-/// 失败恢复先回到原终端，保留待处理确认供原清理流程取消，避免选择项目时绕过确认。
+/// Failure recovery first returns to the original terminal, keeping pending confirmation for the original cleanup to cancel, avoiding bypassing confirmation when selecting a project.
 ///
 /// @author kongweiguang
 async fn activate_compose_terminal(
@@ -636,7 +636,7 @@ async fn activate_compose_terminal(
     .await
 }
 
-/// 错误主机和错误配置路径都走既有 Root 校验，拒绝请求且不得创建任何文件标签。
+/// Wrong hosts and wrong config paths both go through existing Root validation, rejecting requests and creating no file tabs.
 ///
 /// @author kongweiguang
 async fn verify_compose_yaml_rejections(
@@ -703,7 +703,7 @@ async fn verify_compose_yaml_rejections(
     Ok(())
 }
 
-/// 页面选择始终基于已验证的完整 fixture 目标，拆除后允许选择保留的项目。
+/// Page selection is always based on the verified full fixture target; after teardown selecting the preserved project is allowed.
 ///
 /// @author kongweiguang
 async fn select_compose_fixture(
@@ -720,7 +720,7 @@ async fn select_compose_fixture(
     .await
 }
 
-/// 点击真实项目详情菜单并等待 Kit 弹层出现在当前帧。
+/// Click the real project detail menu and wait for the Kit popup to appear in the current frame.
 ///
 /// @author kongweiguang
 async fn open_compose_menu(
@@ -747,7 +747,7 @@ async fn open_compose_menu(
     wait_compose_popup(cx, root, window, true).await
 }
 
-/// 菜单必须在当前真实窗口内出现或关闭，不以请求成功代替呈现状态。
+/// The menu must appear or close within the real current window; request success does not replace presentation state.
 ///
 /// @author kongweiguang
 async fn wait_compose_popup(
@@ -782,7 +782,7 @@ async fn wait_compose_popup(
     .await
 }
 
-/// 向隔离 GPUI 窗口发送键盘事件，不注入系统级输入或触碰用户正在使用的应用。
+/// Send keyboard events to the isolated GPUI window, never injecting system-level input or touching the user's active apps.
 ///
 /// @author kongweiguang
 fn send_compose_menu_key(
@@ -811,7 +811,7 @@ fn send_compose_menu_key(
     Ok(())
 }
 
-/// PopupMenu 的首个 Down 选择第一项，后续方向键与 Enter 经真实菜单执行生产回调。
+/// PopupMenu's first Down selects the first item; later arrow keys and Enter execute production callbacks via the real menu.
 ///
 /// @author kongweiguang
 async fn choose_compose_menu_action(
@@ -833,7 +833,7 @@ async fn choose_compose_menu_action(
     wait_compose_popup(cx, root, window, false).await
 }
 
-/// 列表只接受原完整项目的真实容器；Down 用空集合证明，重建允许产生新的 ID。
+/// The list accepts only the original full project's real containers; Down proves with an empty set, and rebuild may produce new IDs.
 ///
 /// @author kongweiguang
 async fn wait_compose_container(
@@ -877,7 +877,7 @@ async fn wait_compose_container(
     .await
 }
 
-/// 只把绑定完整项目的生产 Down 模态视为确认准备完成。
+/// Treat as confirmation readiness only the production Down modal bound to the full project.
 ///
 /// @author kongweiguang
 async fn wait_compose_confirmation(
@@ -894,7 +894,7 @@ async fn wait_compose_confirmation(
     .await
 }
 
-/// 失败后只恢复同一已验证项目；未知回执或无法确认所有权时停止并报告，不盲目重试。
+/// After failure restore only the same verified project; stop and report on unknown receipts or unconfirmable ownership, never retrying blindly.
 ///
 /// @author kongweiguang
 async fn restore_compose_fixture(
@@ -958,8 +958,8 @@ async fn restore_compose_fixture(
     }
 }
 
-/// 通过实际详情、确认、状态刷新和 StartedAt 回读，区分取消、停止、启动与重启结果。
-/// 日志必须来自精确容器并含 nginx 启动标记或本轮 HTTP fixture 的唯一标记，不能用任意非空输出冒充成功。
+/// Distinguish cancel, stop, start, and restart results via actual details, confirmation, status refresh, and StartedAt read-back.
+/// Logs must come from the exact container and contain the nginx startup marker or this round's unique HTTP fixture marker; arbitrary non-empty output cannot pass.
 ///
 /// @author kongweiguang
 async fn run_container_flow(
@@ -1244,7 +1244,7 @@ async fn run_container_flow(
     }
 }
 
-/// 打开目标容器的正式 Details 页并等待 StartedAt 回执，保持相同 ID 贯穿状态变更。
+/// Open the target container's formal Details page and wait for the StartedAt receipt, keeping the same ID across state changes.
 ///
 /// @author kongweiguang
 async fn read_started_at(
@@ -1270,7 +1270,7 @@ async fn read_started_at(
     .await
 }
 
-/// 容器日志会切换到临时 PTY；无论日志回读或截图失败都重新激活原 fixture tab。
+/// Container logs switch to a temporary PTY; reactivate the original fixture tab regardless of log read-back or screenshot failure.
 ///
 /// @author kongweiguang
 async fn restore_fixture_terminal_tab(
@@ -1299,7 +1299,7 @@ async fn restore_fixture_terminal_tab(
     Ok(())
 }
 
-/// 只经现有 Root 确认入口打开 Stop/Restart 对话框，随后独立等待实际确认状态。
+/// Open the Stop/Restart dialog only via the existing Root confirmation entry, then independently wait for the actual confirmation state.
 ///
 /// @author kongweiguang
 fn open_lifecycle_confirmation(
@@ -1321,7 +1321,7 @@ fn open_lifecycle_confirmation(
     Ok(())
 }
 
-/// 对话框打开事件与可见确认状态分开读取，失败时保留 Root 的真实目标校验错误。
+/// Read dialog open events and visible confirmation state separately; on failure keep Root's real target validation error.
 ///
 /// @author kongweiguang
 async fn wait_for_confirmation(
@@ -1340,7 +1340,7 @@ async fn wait_for_confirmation(
     Ok(())
 }
 
-/// 允许有限的运行态过渡，但仅在同一容器 ID 到达预期状态后完成操作。
+/// Allow limited runtime transitions, completing the operation only when the same container ID reaches the expected state.
 ///
 /// @author kongweiguang
 async fn wait_for_container_status(
@@ -1376,7 +1376,7 @@ async fn wait_for_container_status(
     Ok(())
 }
 
-/// 功能流程失败时只把同 ID 的 Exited fixture 启动回运行态，绝不删除或替换共享容器。
+/// On functional flow failure, only start the same-ID Exited fixture back to running; never delete or replace the shared container.
 ///
 /// @author kongweiguang
 async fn restore_fixture_running(
@@ -1471,7 +1471,7 @@ async fn restore_fixture_running(
     .await
 }
 
-/// 拒绝 manifest 将 driver 指向 fixture 命名空间之外的用户容器。
+/// Reject manifests that point the driver at user containers outside the fixture namespace.
 ///
 /// @author kongweiguang
 fn validate_fixture_container_name(name: &str) -> Result<(), io::Error> {

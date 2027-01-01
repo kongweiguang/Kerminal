@@ -1,4 +1,4 @@
-//! 左栏折叠与 SFTP 生命周期的原生验收；使用生产鼠标事件、真实 SSH 和隔离数据根。
+//! Native acceptance for left-sidebar collapse and SFTP lifecycle; uses production mouse events, real SSH, and an isolated data root.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
     save_frame,
 };
 
-/// 每帧比较目录请求代次、现存实体和会话身份；同时等待网格与保存收据，避免忽略短暂刷新。
+/// Compare directory request generation, live entities, and session identity per frame; wait for both grid and save receipts, avoiding ignoring brief refresh.
 ///
 /// @author kongweiguang
 pub(super) async fn run_for_theme(
@@ -136,7 +136,7 @@ pub(super) async fn run_for_theme(
     Ok(())
 }
 
-/// 其它工具逐帧保留同一实体与目标；System 允许自然采样，但必须保留快照和监控世代。
+/// Other tools keep the same entity and target per frame; System allows natural sampling but must preserve snapshot and monitoring generation.
 ///
 /// @author kongweiguang
 pub(super) async fn run_other_panels(

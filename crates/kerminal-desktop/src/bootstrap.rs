@@ -1,4 +1,4 @@
-//! 桌面与无窗口维护入口共享的迁移门禁，不装配任何运行态业务资源。
+//! Migration gate shared by the desktop and headless maintenance entries; assembles no runtime business resources.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
 use crate::config_root::ConfigRoot;
 
-/// 注入已冻结的 host codec 目录；仅对当前格式根执行初始化、只读预检与隔离恢复。
+/// Injects the frozen host codec catalog; only performs initialization, read-only precheck, and isolated recovery for roots in the current format.
 ///
 /// @author kongweiguang
 pub(crate) fn migration_service(
@@ -27,18 +27,18 @@ pub(crate) fn migration_service(
     DataMigrationService::new(Arc::new(repository))
 }
 
-/// 迁移服务及其最终 host codec；外部插件目录只有根与 marker 通过门禁后才允许读取。
+/// Migration service and its final host codec; external plugin directories are only read after the root and marker pass the gate.
 pub(crate) struct PreparedMigrationService {
     pub service: DataMigrationService,
-    // 主程序读取这些字段；MCP/migrate 通过 `#[path]` 共享模块并在各自 mod 声明处标注 dead_code。
+    // The main binary reads these fields; MCP/migrate share the module via `#[path]` and mark dead_code in their own mod declarations.
     pub host_types: Arc<HostConfigurationCatalog>,
     pub inspection: Option<DataMigrationInspection>,
     pub inspection_error: Option<AppError>,
 }
 
-/// 先用内置 codec 做只读根/标记预检，再决定是否允许枚举外部插件目录。
-/// 仓储的 inspect 自身也按根、marker、插件的顺序执行；失败时保守保留内置目录，
-/// 让后续正式迁移屏障返回原始、丰富的错误而不是插件枚举错误掩盖根原因。
+/// First run a read-only root/marker precheck with the built-in codec, then decide whether external plugin directories may be enumerated.
+/// The repository's own inspect also follows root, marker, then plugin order; on failure, conservatively keep the built-in catalog,
+/// so the subsequent formal migration barrier returns the original, richer error instead of masking the root cause with a plugin enumeration error.
 ///
 /// @author kongweiguang
 pub(crate) fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrationService> {
@@ -76,8 +76,8 @@ pub(crate) fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrat
     })
 }
 
-/// 启动迁移失败同时保留原错误和最近一次只读预检，恢复窗口因此不必猜测根目录状态。
-/// 预检本身失败时保留 `None`，原始迁移错误仍是唯一失败原因，不能被二次读取错误覆盖。
+/// On startup migration failure, keep both the original error and the latest read-only precheck so the recovery window need not guess the root state.
+/// If the precheck itself fails, keep `None`; the original migration error remains the sole failure cause and must not be overridden by a secondary read error.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -87,7 +87,7 @@ pub(crate) struct StartupMigrationError {
 }
 
 impl StartupMigrationError {
-    /// 返回可直接展示的脱敏错误，不展开可能包含路径或凭据的底层 source。
+    /// Return a display-ready sanitized error without expanding the underlying source that may contain paths or credentials.
     ///
     /// @author kongweiguang
     pub fn public_message(&self) -> &'static str {
@@ -96,7 +96,7 @@ impl StartupMigrationError {
 }
 
 impl fmt::Display for StartupMigrationError {
-    /// 只显示安全业务文案；结构化预检由调用方显式序列化到诊断字段。
+    /// Show only safe business copy; the caller explicitly serializes the structured precheck into diagnostic fields.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -106,7 +106,7 @@ impl fmt::Display for StartupMigrationError {
 
 impl Error for StartupMigrationError {}
 
-/// 执行唯一的自动迁移屏障；任何失败都附带尽力取得的丰富预检，绝不把瞬时锁或 IO 错误豁免成成功。
+/// Execute the single automatic migration barrier; any failure carries a best-effort rich precheck, and transient lock or IO errors are never waived as success.
 ///
 /// @author kongweiguang
 pub(crate) fn run_startup_migration(
@@ -120,8 +120,8 @@ pub(crate) fn run_startup_migration(
     })
 }
 
-/// 旧验收入口保留参数形状以避免无关特性改动，但第二个参数不再具有任何豁免语义。
-/// 新桌面与维护代码应使用 `run_startup_migration` 以保留完整失败预检。
+/// The legacy acceptance entry keeps its parameter shape to avoid unrelated feature changes, but the second parameter no longer has any waiver semantics.
+/// New desktop and maintenance code should use `run_startup_migration` to preserve the full failure precheck.
 ///
 /// @author kongweiguang
 #[cfg(feature = "right-rail-acceptance")]
@@ -135,21 +135,21 @@ pub(crate) fn run_after_migration<T>(
         .map_err(|failure| failure.error)
 }
 
-/// 无窗口 MCP 允许已确认当前根的局部非阻断异常，并可由调用方退回内置插件；
-/// 旧格式、未来/未知根和无法确认的活动事务仍拒绝写入。Current 根有结构化局部维护证据时，
-/// 先由仓储在锁内归档或前滚再重检；Fresh 在写入前再次读取状态，避免把并发旧数据当成全新初始化。
+/// Headless MCP permits confirmed local non-blocking anomalies on a current root and may fall back to built-in plugins;
+/// Legacy formats, future/unknown roots, and unconfirmed active transactions are still rejected for writes. When a Current root has structured local maintenance evidence,
+/// the repository first archives or rolls forward under the lock and rechecks; Fresh re-reads state before writing so concurrent stale data is not treated as a fresh init.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 桌面主程序不使用无头门禁，由 kerminal-mcp 二进制与单元测试调用。
+#[allow(dead_code)] // The desktop main binary does not use the headless gate; it is called by the kerminal-mcp binary and unit tests.
 pub(crate) fn ensure_headless_ready(service: &DataMigrationService) -> AppResult<()> {
     let inspection = service.inspect()?;
     ensure_headless_inspection(service, inspection)
 }
 
-/// 对单次预检结果执行无头门禁，重新检查分支只接受仍可证明安全的状态。
+/// Apply the headless gate to a single precheck result; the recheck branch only accepts states still provably safe.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅供 kerminal-mcp 无头门禁使用。
+#[allow(dead_code)] // Used only by the kerminal-mcp headless gate.
 fn ensure_headless_inspection(
     service: &DataMigrationService,
     inspection: DataMigrationInspection,
@@ -160,8 +160,8 @@ fn ensure_headless_inspection(
     match inspection.readiness {
         DataMigrationReadiness::Current => {
             if inspection.recovery_pending {
-                // 有局部维护证据的 pending 交给仓储在锁内确认和收敛；裸 pending 仍在入口门禁拒绝。
-                // 迁移失败保留原始 cause，公开错误统一指向显式维护入口，不伪装成已恢复。
+                // Pending with local maintenance evidence is handed to the repository to confirm and converge under the lock; bare pending is still rejected at the entry gate.
+                // Migration failure keeps the original cause; public errors uniformly point to the explicit maintenance entry without pretending recovery succeeded.
                 service
                     .migrate()
                     .map_err(|error| headless_recovery_conflict().with_source(error))?;
@@ -176,7 +176,7 @@ fn ensure_headless_inspection(
             Ok(())
         }
         DataMigrationReadiness::Fresh => {
-            // 第二次预检若已变为无 pending 的 Current，说明另一个入口完成了无害初始化，直接复用即可。
+            // If the second precheck is now Current with no pending, another entry completed a harmless initialization; reuse it directly.
             let recheck = service.inspect()?;
             if recheck.readiness == DataMigrationReadiness::Current
                 && !recheck.recovery_pending
@@ -189,7 +189,7 @@ fn ensure_headless_inspection(
             {
                 return Err(headless_recovery_conflict());
             }
-            // 仅在两次均证明 Fresh 后才允许初始化；仓储会在锁内再次重扫，失败原样返回。
+            // Allow initialization only after both prechecks prove Fresh; the repository rescans under the lock and returns failures as-is.
             let report = service.migrate()?;
             match report.outcome {
                 DataMigrationOutcome::Initialized | DataMigrationOutcome::AlreadyCurrent => Ok(()),
@@ -199,9 +199,9 @@ fn ensure_headless_inspection(
     }
 }
 
-/// 无头写入只信任根安全底线，不把插件或单文件 issue 重新升级为整根阻断。
-/// 当前根的局部 issue/blocker 由仓储的只读、默认配置和内置插件策略吸收；
-/// 没有任何结构化维护证据的裸 pending 无法区分插件残留与活动事务，必须保守拒绝。
+/// Headless writes trust only the root safety baseline and do not re-escalate plugin or single-file issues into whole-root blocking.
+/// Local issue/blocker on the current root are absorbed by the repository's read-only, default-config, and built-in plugin policies;
+/// Bare pending without any structured maintenance evidence cannot distinguish plugin residue from an active transaction and must be conservatively rejected.
 ///
 /// @author kongweiguang
 fn headless_inspection_is_readable(inspection: &DataMigrationInspection) -> bool {
@@ -217,16 +217,16 @@ fn headless_inspection_is_readable(inspection: &DataMigrationInspection) -> bool
         .any(headless_blocker_requires_recovery)
 }
 
-/// 只把“没有 issue 也没有 blocker 的 pending”视为无法确认；有结构化证据时才允许仓储进一步核实。
-/// 该判断不替代迁移锁内重扫，也不会自行放行活动事务。
+/// Treat only "pending with no issue and no blocker" as unconfirmable; with structured evidence, the repository may verify further.
+/// This judgment does not replace the rescan under the migration lock and never waives an active transaction on its own.
 ///
 /// @author kongweiguang
 fn headless_pending_lacks_maintenance_evidence(inspection: &DataMigrationInspection) -> bool {
     inspection.recovery_pending && inspection.issues.is_empty() && inspection.blockers.is_empty()
 }
 
-/// 旧字段中只有根格式、归属和事务类阻断仍适用于无头写门禁；
-/// 插件布局及单文件冲突交给内置模式、安全默认和仓储保护处理。
+/// Among legacy fields, only root format, ownership, and transaction blockers still apply to the headless write gate;
+/// Plugin layout and single-file conflicts are handled by built-in mode, safe defaults, and repository protection.
 ///
 /// @author kongweiguang
 fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
@@ -239,18 +239,18 @@ fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
     )
 }
 
-/// 受保护根或无法确认事务的无头错误统一指向显式维护命令，stdout 仍留给 JSON-RPC。
+/// Headless errors for protected roots or unconfirmable transactions uniformly point to the explicit maintenance command, leaving stdout for JSON-RPC.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅供 kerminal-mcp 无头门禁使用。
+#[allow(dead_code)] // Used only by the kerminal-mcp headless gate.
 fn headless_recovery_conflict() -> AppError {
     AppError::conflict(
         "数据目录存在受保护、未来格式或无法确认的活动事务，请启动 Kerminal 桌面并通过恢复窗口处理（备份到 .kerminal-recovery/ 后初始化或使用隔离工作区）",
     )
 }
 
-/// 只有可证明属于 Kerminal 的普通目录才允许整根备份，避免把误配置的 Documents 等目录改名。
-/// 默认根与已有格式/Kerminal 文件证据二选一；符号链接、文件系统根和非目录一律拒绝。
+/// Allow whole-root backup only for ordinary directories provably owned by Kerminal, avoiding renaming misconfigured directories such as Documents.
+/// Either the default root or existing format/Kerminal file evidence is required; symlinks, filesystem roots, and non-directories are rejected.
 ///
 /// @author kongweiguang
 pub(crate) fn allow_backup_and_initialize(
@@ -284,7 +284,7 @@ pub(crate) fn allow_backup_and_initialize(
     has_kerminal_ownership_evidence(&absolute)
 }
 
-/// 仅识别 Kerminal 特有的文件与目录结构，通用文件名或任意非空目录不构成所有权证据。
+/// Recognize only Kerminal-specific file and directory structures; generic file names or arbitrary non-empty directories are not ownership evidence.
 ///
 /// @author kongweiguang
 fn has_kerminal_ownership_evidence(root: &Path) -> bool {

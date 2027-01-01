@@ -1,4 +1,4 @@
-//! 重启验收的纯判据测试使用合成快照，不伪造真实窗口或插件运行证据。
+//! Pure predicate tests for restart acceptance use synthetic snapshots and do not fake real window or plugin runtime evidence.
 //! @author kongweiguang
 
 use super::{
@@ -7,7 +7,7 @@ use super::{
 };
 use serde_json::{Value, json};
 
-/// 使用完整的合成控件事实，防止缺少禁用标记或有效布局时被测试辅助值掩盖。
+/// Use complete synthetic control facts, preventing missing disabled markers or invalid layout from being masked by test helpers.
 fn button(name: &str) -> Value {
     json!({
         "isButton": true, "layoutVisible": true, "supportsClick": true, "accessibleName": name,
@@ -15,7 +15,7 @@ fn button(name: &str) -> Value {
     })
 }
 
-/// 基础按钮必须同时存在，才能把新版控件缺失解释为旧版行为而不是空白界面。
+/// Base buttons must exist together to interpret missing new-version controls as old behavior rather than a blank UI.
 fn controls() -> Value {
     json!({
         "save": button("Save"), "check": button("Check example.com"),
@@ -23,7 +23,7 @@ fn controls() -> Value {
     })
 }
 
-/// 身份从活动标签读取，避免测试仅比较固定版本标记而漏掉实例或进程串线。
+/// Read identity from the active tab, avoiding tests comparing only fixed version markers and missing instance or process mix-ups.
 fn snapshot() -> Value {
     json!({
         "activeTabId": "active-tab",
@@ -34,8 +34,8 @@ fn snapshot() -> Value {
     })
 }
 
-/// 三个普通进程必须按空根、初装、更新排序；第四代必须报错，
-/// 因为主线单版本目录已移除回退，旧四代脚本不能继续把回退阶段当作成功路径。
+/// Three ordinary processes must be ordered empty root, initial install, update; a fourth generation must error,
+/// because the mainline single-version catalog removed rollback and old four-generation scripts cannot keep treating rollback as a success path.
 #[test]
 fn phases_keep_bootstrap_and_new_version_distinct_and_reject_rollback() {
     assert_eq!(expected_version(0).expect("bootstrap phase"), None);
@@ -45,7 +45,7 @@ fn phases_keep_bootstrap_and_new_version_distinct_and_reject_rollback() {
     assert!(expected_version(u8::MAX).is_err());
 }
 
-/// 初装与回退的旧版判据和新版判据互斥，并覆盖缺少真实基础控件的假阴性。
+/// Old and new version predicates for initial install and rollback are mutually exclusive and cover false negatives from missing real base controls.
 #[test]
 fn semantics_require_real_baseline_and_exact_new_controls() {
     let mut observed = controls();
@@ -62,7 +62,7 @@ fn semantics_require_real_baseline_and_exact_new_controls() {
     assert!(validate_view_semantics(&observed, false).is_err());
 }
 
-/// 单靠存在元素或声明名称不足以证明可交互的 GPUI 按钮已进入当前绘制。
+/// Element existence or declared name alone cannot prove an interactive GPUI button entered the current drawing.
 #[test]
 fn semantics_reject_wrong_role_name_visibility_and_click() {
     for (field, value) in [
@@ -81,7 +81,7 @@ fn semantics_reject_wrong_role_name_visibility_and_click() {
     }
 }
 
-/// 无障碍禁用状态与 Click 是独立事实，布局必须提供有限的正尺寸，不能只相信 visible。
+/// Accessibility disabled state and Click are independent facts; layout must provide finite positive size, not trusting visible alone.
 #[test]
 fn semantics_reject_disabled_or_invalid_bounds() {
     let mut observed = controls();
@@ -109,7 +109,7 @@ fn semantics_reject_disabled_or_invalid_bounds() {
     }
 }
 
-/// 点击前不能已有期望结果；完成必须结合本次输入、插件数据和重新声明 Click 的控件事实。
+/// The expected result cannot already exist before the click; completion must combine this input, plugin data, and controls redeclaring Click.
 #[test]
 fn count_completion_rejects_stale_or_busy_results() {
     assert!(valid_count_before_click(&json!(""), &json!(""), 4));
@@ -133,7 +133,7 @@ fn count_completion_rejects_stale_or_busy_results() {
     assert!(!count_result_ready(&renderer, &count, "note", 4));
 }
 
-/// 运行代次与 renderer 错误参与门禁，旧实例或假静态渲染不能生成成功回执。
+/// Runtime generation and renderer errors participate in the gate; old instances or fake static renders cannot produce success receipts.
 #[test]
 fn active_renderer_and_process_identity_are_checked() {
     let mut observed = snapshot();

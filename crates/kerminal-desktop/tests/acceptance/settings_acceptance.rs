@@ -62,7 +62,7 @@ const MAX_WIDTH: u32 = 3840;
 const MIN_HEIGHT: u32 = 600;
 const MAX_HEIGHT: u32 = 2160;
 const REPORT_FILE: &str = "report.json";
-/// 验收打开设置与新建标签的平台默认快捷键，与 `preferences/settings/keybindings.rs` 保持一致。
+/// Verify platform default shortcuts for opening settings and a new tab, consistent with `preferences/settings/keybindings.rs`.
 #[cfg(target_os = "macos")]
 const OPEN_SETTINGS_SHORTCUT: &str = "cmd-,";
 #[cfg(not(target_os = "macos"))]
@@ -212,7 +212,7 @@ pub fn requested() -> bool {
         .is_some_and(|argument| argument == OsStr::new("--settings-acceptance"))
 }
 
-/// 专项入口复用真实组合根；建议验收预建子进程重定向的 KnownFolder，隔离 Shell 历史且保留正常关闭。
+/// Specialty entries reuse the real composition root; suggestion acceptance pre-creates a subprocess-redirected KnownFolder, isolating Shell history while keeping normal shutdown.
 ///
 /// @author kongweiguang
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -281,8 +281,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 在新建的隔离配置根预留唯一回环端口，直到验收点击启动前才交还给 MCP。
-/// 同一逻辑也供 Agent 连续性验收复用，避免与正在运行的用户 Kerminal 抢占固定端口。
+/// Reserve a unique loopback port in the fresh isolated config root until just before the acceptance click starts, then hand it back to MCP.
+/// The same logic is reused by Agent continuity acceptance, avoiding contention with the running user Kerminal for the fixed port.
 ///
 /// @author kongweiguang
 pub(super) fn seed_isolated_mcp_port(
@@ -417,8 +417,8 @@ fn create_unique_output_directory(base: PathBuf) -> Result<PathBuf, io::Error> {
     ))
 }
 
-/// 打开固定验收尺寸的隐藏窗口；最小尺寸与请求一致，避免隔离桌面的屏幕跟踪限制夹紧截图。
-/// 窗口不显示或切换桌面，绘制和回读结束后统一退出。
+/// Open a hidden window at the fixed acceptance size; minimum size matches the request, avoiding isolated-desktop screen tracking limits clamping screenshots.
+/// The window neither shows nor switches desktops; exit uniformly after drawing and read-back.
 fn run_hidden_window(
     services: kerminal_ui::AppServices,
     context: AcceptanceContext,
@@ -526,7 +526,7 @@ fn acceptance_bounds(cx: &App, width: u32, height: u32) -> Result<Bounds<gpui::P
     ))
 }
 
-/// 首次 settings 加载可能异步恢复旧窗口几何；重设尺寸后等待 Win32 异步调整确认，避免以默认 bounds 截图。
+/// The first settings load may async-restore old window geometry; after resetting size wait for Win32 async resize confirmation, avoiding screenshots at default bounds.
 ///
 /// @author kongweiguang
 async fn resize_acceptance_window(
@@ -579,10 +579,10 @@ async fn resize_acceptance_window(
     }
 }
 
-/// 在隔离生产 Root 上使用真实快捷键和滚轮；先保存 Profile，使三主题截图覆盖真实记录。
-/// 紧凑窗口中入口及字段必须先进入可见区域。
-/// 专项只缩小场景，仍使用相同的生产入口、私有桌面和资源收尾边界。
-/// 隐藏窗口等待原生 GPU 目标与视口一致后才允许截图，避免逻辑尺寸就绪掩盖 1×1 目标。
+/// Use real shortcuts and wheel on the isolated production Root; save the Profile first so three-theme screenshots cover real records.
+/// In compact windows entries and fields must first enter the visible area.
+/// Specialty only narrows scenarios, still using the same production entries, private desktop, and resource cleanup boundary.
+/// A hidden window may screenshot only after the native GPU target matches the viewport, avoiding logical size readiness masking a 1x1 target.
 ///
 /// @author kongweiguang
 async fn capture_settings(
@@ -630,7 +630,7 @@ async fn capture_settings(
         .is_ok_and(|scope| scope == "terminal-shortcuts")
     {
         shortcuts::verify_terminal_input(cx, &root, window, &services, &context).await?;
-        // 复用实窗录制流程，快捷键专项无需先跑完与键位无关的设置页面和截图。
+        // Reuse the real-window recording flow; shortcut specialty need not first run settings pages and screenshots unrelated to keybindings.
         press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
         wait_for_state(
             cx,
@@ -936,7 +936,7 @@ async fn capture_settings(
     Ok(())
 }
 
-/// 配置仓储使用 Tokio 阻塞池，验收回读也必须经过生产执行器，避免 GPUI 线程缺少 reactor。
+/// The config repository uses the Tokio blocking pool; acceptance read-back must also go through the production executor, avoiding missing reactor on the GPUI thread.
 ///
 /// @author kongweiguang
 async fn load_persisted_settings(
@@ -949,8 +949,8 @@ async fn load_persisted_settings(
         .await
 }
 
-/// 在生产 Tokio 执行器内创建超时计时器；GPUI future 所在线程没有 Tokio reactor。
-/// 撤销窗口使用剩余时限，避免配置回读耗尽用户实际可用的 15 秒撤销时间。
+/// Create timeout timers inside the production Tokio executor; the GPUI future's thread has no Tokio reactor.
+/// Undo windows use the remaining time limit, avoiding config read-back exhausting the user's actual 15-second undo time.
 ///
 /// @author kongweiguang
 async fn load_persisted_settings_with_timeout(
@@ -972,7 +972,7 @@ async fn load_persisted_settings_with_timeout(
         })
         .await
 }
-/// 通过生产弹层栈和真实焦点句柄区分 Select 关闭与设置弹框关闭。
+/// Distinguish Select close from settings popup close via the production popup stack and real focus handle.
 ///
 /// @author kongweiguang
 async fn verify_language_select_escape(
@@ -1110,7 +1110,7 @@ async fn verify_language_select_escape(
     })
 }
 
-/// 只捕获仍存在的生产展开项，并在截图后恢复初始状态，避免后续操作受影响。
+/// Capture only still-existing production expanded items and restore initial state after screenshots, avoiding affecting later actions.
 ///
 /// @author kongweiguang
 async fn capture_expanded_disclosures(
@@ -1183,10 +1183,10 @@ async fn capture_expanded_disclosures(
     Ok(checks)
 }
 
-/// 长页面仅用真实滚轮定位；嵌套区域按实际可见高度翻页，对部分露出的目标精确调整。
-/// 目标必须完整进入正文与子滚动区的交集，最后一次滚动也要检查，有限预算覆盖密集规则列表。
-/// 长列表保留较宽时间预算并在失败时报告几何，避免逐页绘制被误报为布局卡死。
-/// 已完整可见的目标保留当前滚动位置，避免连续操作末行时反复从列表顶部遍历。
+/// Locate long pages only with the real wheel; nested areas page by actual visible height and precisely adjust partially exposed targets.
+/// The target must fully enter the intersection of body and sub-scroll area, including the final scroll, with a bounded budget covering dense rule lists.
+/// Long lists keep a wider time budget and report geometry on failure, avoiding page-by-page drawing being misreported as layout hang.
+/// Fully visible targets keep the current scroll position, avoiding repeatedly traversing from the top when operating on the last row.
 ///
 /// @author kongweiguang
 async fn reveal_settings_selector(
@@ -1304,7 +1304,7 @@ async fn reveal_settings_selector(
     .into())
 }
 
-/// 规则列表和详情各自接收滚轮；固定页脚及页面标题仍由外层页面定位。
+/// Rule list and detail each receive the wheel; fixed footer and page title are still located by the outer page.
 ///
 /// @author kongweiguang
 fn keyword_scroll_region(page_id: &str, selector: &str) -> Option<&'static str> {
@@ -1330,7 +1330,7 @@ fn keyword_scroll_region(page_id: &str, selector: &str) -> Option<&'static str> 
     None
 }
 
-/// 只在嵌套区域与实际正文裁切区相交的位置发滚轮，防止误滚另一栏或当前桌面。
+/// Send wheel only where the nested area intersects the actual body clip area, preventing scrolling another column or the current desktop.
 ///
 /// @author kongweiguang
 fn scroll_keyword_region(
@@ -1394,7 +1394,7 @@ async fn wait_for_deferred_context(
     }
 }
 
-/// 每次轮询驱动隐藏窗口的下一帧回调，再比较原始 GPUI 焦点句柄身份。
+/// Each poll drives the hidden window's next-frame callback, then compares the raw GPUI focus handle identity.
 ///
 /// @author kongweiguang
 async fn wait_for_window_focus(
@@ -1422,7 +1422,7 @@ async fn wait_for_window_focus(
     }
 }
 
-/// 比较关键词规则的持久化验收字段，避免把界面回显误作保存证据。
+/// Compare persisted acceptance fields of keyword rules, avoiding treating UI echo as save evidence.
 ///
 /// @author kongweiguang
 fn acceptance_keyword_rule_matches(rule: &TerminalKeywordHighlightRule, enabled: bool) -> bool {
@@ -1436,7 +1436,7 @@ fn acceptance_keyword_rule_matches(rule: &TerminalKeywordHighlightRule, enabled:
             .is_some_and(|colors| colors.light.foreground.as_deref() == Some("#2F80ED"))
 }
 
-/// 用真实控件和滚轮验证窄窗规则生命周期；字段回显与持久化回读分别断言。
+/// Verify narrow-window rule lifecycle with real controls and wheel; field echo and persistence read-back are asserted separately.
 ///
 /// @author kongweiguang
 async fn add_keyword_rule(
@@ -1979,7 +1979,7 @@ async fn ensure_page(
     .await
 }
 
-/// 紧凑窗口会裁切侧栏下方项目；按真实裁切边界滚动，不能仅凭窗口内坐标判断可点击。
+/// Compact windows clip items below the sidebar; scroll per real clip bounds, never judging clickability by in-window coordinates alone.
 ///
 /// @author kongweiguang
 async fn reveal_navigation_selector(
@@ -2024,7 +2024,7 @@ async fn reveal_navigation_selector(
     .into())
 }
 
-/// 等待受限状态并在超时时输出安全运行态和设置事务阶段，便于区分保存错误、主题投影和终端快照问题。
+/// Wait for the restricted state and on timeout output safe runtime state and settings transaction phase, distinguishing save errors, theme projection, and terminal snapshot issues.
 ///
 /// @author kongweiguang
 async fn wait_for_state<F>(
@@ -2075,7 +2075,7 @@ where
     }
 }
 
-/// 为有明确目标的状态等待附加阶段，避免超时只能从最终 Root 快照猜测失败步骤。
+/// Attach a phase to waits with explicit targets, avoiding timeouts only guessing the failed step from the final Root snapshot.
 ///
 /// @author kongweiguang
 async fn wait_for_state_with_stage<F>(
@@ -2095,7 +2095,7 @@ where
     }
 }
 
-/// 先驱动隐藏窗口绘制生产 Root 帧，再读取状态，保证 render 派生选择值已经同步。
+/// First drive the hidden window to draw a production Root frame, then read state, ensuring render-derived selection values are synced.
 ///
 /// @author kongweiguang
 fn root_state(
@@ -2110,7 +2110,7 @@ fn root_state(
     })?)
 }
 
-/// 在隐藏验收窗口中显式执行 GPUI 下一帧回调，并在回调更新状态时补绘一帧。
+/// Explicitly run the GPUI next-frame callback in the hidden acceptance window and draw an extra frame when the callback updates state.
 ///
 /// @author kongweiguang
 fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
@@ -2122,7 +2122,7 @@ fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
     }
 }
 
-/// 校验 Root 的逻辑尺寸符合请求，并确认每张 PNG 使用当前显示缩放对应的栅格尺寸。
+/// Verify Root's logical size matches the request and that each PNG uses raster size matching the current display scale.
 ///
 /// @author kongweiguang
 fn verify_capture_dimensions(
@@ -2167,7 +2167,7 @@ fn verify_capture_dimensions(
     Ok(())
 }
 
-/// 使用真实控件的布局边界发送点击，普通容器仅作为作用域而不假装自己是可交互控件。
+/// Send clicks using real control layout bounds; plain containers only serve as scopes and do not pretend to be interactive controls.
 ///
 /// @author kongweiguang
 fn click_selector(
@@ -2186,7 +2186,7 @@ fn click_selector(
     Ok(())
 }
 
-/// 根据父容器身份区分 Kit 数值控件共用的 increment/decrement 子按钮。
+/// Distinguish Kit numeric controls' shared increment/decrement child buttons by parent container identity.
 ///
 /// @author kongweiguang
 fn click_scoped_selector(
@@ -2219,7 +2219,7 @@ fn click_scoped_selector(
     Ok(())
 }
 
-/// 所有原生点击共用同一窗口边界和输入顺序，避免把屏外几何当成有效操作。
+/// All native clicks share the same window bounds and input order, avoiding treating off-screen geometry as valid operations.
 ///
 /// @author kongweiguang
 fn click_bounds(
@@ -2287,8 +2287,8 @@ fn scroll_settings_content(
     Ok(())
 }
 
-/// 按完整 GPUI 身份路径定位容器内输入，再回退到普通布局的调试选择器。
-/// Kit 的数值输入使用带实体编号的 input ID，必须与普通字符串输入同时支持。
+/// Locate inputs inside containers by full GPUI identity path, then fall back to debug selectors for ordinary layout.
+/// Kit numeric inputs use input IDs with entity numbers, which must be supported alongside plain string inputs.
 ///
 /// @author kongweiguang
 fn selector_bounds(
@@ -2321,7 +2321,7 @@ fn selector_bounds(
         })
 }
 
-/// 只识别指定容器下的 input 叶子，实体编号区分同页多个 Kit 数值输入。
+/// Recognize only input leaves under the specified container; entity numbers distinguish multiple Kit numeric inputs on the same page.
 ///
 /// @author kongweiguang
 fn is_scoped_input_path(path: &[ElementId], selector: &ElementId) -> bool {
@@ -2352,7 +2352,7 @@ fn settings_scroll_root(page_id: &str) -> Option<&'static str> {
     }
 }
 
-/// 外层滚轮避开 MCP 预览及关键词子滚动区，确保页面本身接收定位事件。
+/// Outer wheel avoids MCP preview and keyword sub-scroll areas, ensuring the page itself receives locating events.
 ///
 /// @author kongweiguang
 fn observed_settings_scroll_position(
@@ -2404,8 +2404,8 @@ fn observed_settings_scroll_position(
     })
 }
 
-/// 点击后先绘制焦点交接帧，再通过真实按键清空和输入；隐藏窗口没有系统自动补帧，
-/// 不显式绘制会把文字送给上一帧的输入处理器，造成原生验收伪失败。
+/// After clicking, draw the focus handoff frame first, then clear and type via real keys; hidden windows have no automatic system frames,
+/// so not drawing explicitly sends text to the previous frame's input handler, causing false native acceptance failures.
 ///
 /// @author kongweiguang
 fn click_and_type(
@@ -2452,7 +2452,7 @@ fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<()
     Ok(())
 }
 
-/// 补发程序模拟的长按和释放，专门覆盖首次按下已经改变焦点或关闭浮层的情况。
+/// Re-send program-simulated long press and release, specifically covering cases where the first press already changed focus or closed the overlay.
 ///
 /// @author kongweiguang
 fn repeat_then_release_key(
@@ -2480,7 +2480,7 @@ fn repeat_then_release_key(
     Ok(())
 }
 
-/// 隐藏窗口先推进布局，再拒绝与当前物理视口不符的截图，避免初始 1×1 目标被记为视觉验收成功。
+/// Advance layout in the hidden window first, then reject screenshots not matching the current physical viewport, avoiding recording the initial 1x1 target as visual acceptance success.
 ///
 /// @author kongweiguang
 fn save_frame(
@@ -2539,8 +2539,8 @@ fn save_frame(
     })
 }
 
-/// 只容忍分数缩放布局的浮点舍入，仍拒绝实际被裁切的控件和空视口。
-/// 定位滚轮另保留一个逻辑像素的最小步幅，避免无效微量滚动反复占用验收预算。
+/// Tolerate only float rounding of fractional-scale layout, still rejecting actually clipped controls and empty viewports.
+/// Locating wheel keeps a one-logical-pixel minimum step, avoiding ineffective micro-scrolls repeatedly consuming the acceptance budget.
 ///
 /// @author kongweiguang
 fn bounds_inside_viewport(bounds: Bounds<gpui::Pixels>, viewport: Bounds<gpui::Pixels>) -> bool {

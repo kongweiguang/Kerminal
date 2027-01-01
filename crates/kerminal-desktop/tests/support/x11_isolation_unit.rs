@@ -1,10 +1,10 @@
-//! 插件验收 X11 进程证据的纯解析回归。
+//! Pure parsing regressions for plugin acceptance X11 process evidence.
 //!
 //! @author kongweiguang
 
 use super::{ProcessStatus, matches_command, normalize_display, parse_status, server_is_owned};
 
-/// 不接受远程显示、其他屏幕或前后缀混淆，避免把普通桌面识别为私有 Xvfb。
+/// Reject remote displays, other screens, or prefix/suffix confusion, avoiding identifying ordinary desktops as private Xvfb.
 ///
 /// @author kongweiguang
 #[test]
@@ -26,7 +26,7 @@ fn local_display_is_normalized_without_accepting_remote_forms() {
     }
 }
 
-/// 参数按 NUL 分隔逐项比较，不能把其他显示或 TCP 选项中的子串误认成有效证据。
+/// Compare NUL-separated arguments item by item; substrings in other display or TCP options cannot count as valid evidence.
 ///
 /// @author kongweiguang
 #[test]
@@ -47,7 +47,7 @@ fn command_requires_exact_xvfb_display_and_tcp_disable() {
     }
 }
 
-/// 完整四项 UID 和单个 PPid 都是归属判断的必要输入，损坏时不能退回默认值。
+/// The full four-field UID and single PPid are required ownership inputs; on corruption never fall back to defaults.
 ///
 /// @author kongweiguang
 #[test]
@@ -64,7 +64,7 @@ fn status_requires_unique_parent_and_all_uid_fields() {
     assert!(parse_status("PPid: 12\nUid: 1000 1000 1000 1000 1000\n").is_none());
 }
 
-/// 即使显示与参数匹配，也不能接受其他用户、PID 1 或祖先链之外的服务。
+/// Even when display and arguments match, reject other users, PID 1, or services outside the ancestor chain.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 两个后台原生进程共享专用配置，验证独立传输标签冷重启恢复。
+//! Two background native processes share dedicated config, verifying independent transfer tab cold-restart recovery.
 //!
 //! @author kongweiguang
 
@@ -35,7 +35,7 @@ const SOURCE_HOST: &str = "transfer-source-fixture";
 const PENDING_RECEIPT: &str = "transfer-restart-pending.json";
 const PREPARED_RECEIPT: &str = "transfer-restart-prepared.json";
 
-/// 只有成功退出并完成资源关闭的准备回执才能作为第二进程的输入。
+/// Only a preparation receipt with successful exit and resource shutdown can serve as input for the second process.
 pub(super) enum Phase {
     Prepare,
     Verify(Box<Receipt>),
@@ -67,7 +67,7 @@ struct RemoteTarget {
     path: String,
 }
 
-/// 重启模式只允许在本工作树验收根目录下创建全新直接子目录，并显式绑定 fixture 清单。
+/// Restart mode may only create fresh direct subdirectories under this worktree's acceptance root and explicitly binds the fixture manifest.
 ///
 /// @author kongweiguang
 pub(super) fn validate_output_request(
@@ -105,7 +105,7 @@ pub(super) fn validate_output_request(
     Ok(())
 }
 
-/// 不跟随重解析点复用配置，避免验收输入通过目录链接转向用户文件。
+/// Do not follow reparse points to reuse config, avoiding acceptance input turning to user files through directory links.
 ///
 /// @author kongweiguang
 fn require_plain_entry(path: &Path, directory: bool) -> Result<(), io::Error> {
@@ -132,7 +132,7 @@ fn require_plain_entry(path: &Path, directory: bool) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 逐项检查配置树，不能只检查根目录而跟随内部链接写入其他目录。
+/// Check the config tree item by item; cannot check only the root and follow internal links into other directories.
 ///
 /// @author kongweiguang
 fn require_plain_tree(directory: &Path) -> Result<(), io::Error> {
@@ -149,7 +149,7 @@ fn require_plain_tree(directory: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 核验准备回执及目录身份，拒绝用户配置、不同 fixture、未完成退出或同一进程。
+/// Verify the preparation receipt and catalog identity, rejecting user config, a different fixture, unfinished exit, or the same process.
 ///
 /// @author kongweiguang
 pub(super) fn resolve_previous_run(
@@ -187,7 +187,7 @@ pub(super) fn resolve_previous_run(
     Ok((config, receipt))
 }
 
-/// 只有 Root 保存门禁和 Composition 收尾都成功后才发布回执，失败结果不可供重启阶段复用。
+/// Publish the receipt only after both the Root save gate and Composition cleanup succeed; failed results must not be reused by the restart phase.
 ///
 /// @author kongweiguang
 pub(super) fn finish_prepare(output: &Path) -> Result<(), io::Error> {
@@ -203,7 +203,7 @@ pub(super) fn finish_prepare(output: &Path) -> Result<(), io::Error> {
     fs::rename(pending, completed)
 }
 
-/// 等待生产退出门禁确认，包括工作区保存；实际资源关闭由外层 Composition 执行。
+/// Wait for production exit gate confirmation, including workspace save; actual resource shutdown is performed by outer Composition.
 ///
 /// @author kongweiguang
 pub(super) async fn request_graceful_exit(
@@ -229,7 +229,7 @@ pub(super) async fn request_graceful_exit(
     .await
 }
 
-/// 准备与验证共用窗口、队列服务和证据格式，但冷启动不新建 fixture 终端或覆盖活动标签。
+/// Preparation and verification share window, queue service, and evidence format, but cold start creates no fixture terminals or overwrites active tabs.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -250,7 +250,7 @@ pub(super) async fn run(
     }
 }
 
-/// 基于当前 fixture 和运行名重建唯一允许的两个目标，拒绝回执扩大远端操作范围。
+/// Rebuild the only two allowed targets from the current fixture and run name, rejecting receipts that broaden remote operation scope.
 ///
 /// @author kongweiguang
 fn expected_targets(
@@ -307,7 +307,7 @@ fn expected_targets(
     ])
 }
 
-/// 先建立彼此不同的目录，再经主机菜单与文件行输入建立两个真实独立标签。
+/// First create distinct directories, then create two truly independent tabs via the host menu and file-row input.
 ///
 /// @author kongweiguang
 async fn prepare(
@@ -436,7 +436,7 @@ async fn prepare(
     Ok(())
 }
 
-/// 第二进程按回执激活两个真实标签并再次切回，读取面板目录而不是以磁盘快照冒充恢复。
+/// The second process activates both real tabs per the receipt and switches back again, reading the panel catalog instead of faking recovery with disk snapshots.
 ///
 /// @author kongweiguang
 async fn verify(
@@ -504,7 +504,7 @@ async fn verify(
     Ok(())
 }
 
-/// 每次等待真实标签处于活动状态且两侧目录均完成读取，区分加载态和恢复成功。
+/// Each wait requires the real tab active and both directory reads complete, distinguishing loading state from recovery success.
 ///
 /// @author kongweiguang
 async fn assert_tab(
@@ -527,7 +527,7 @@ async fn assert_tab(
     Ok(())
 }
 
-/// 仓储回读只作为准备阶段保存门禁，恢复结论仍来自第二进程的真实面板。
+/// Repository read-back serves only as preparation-phase save gate; recovery conclusions still come from the second process's real panel.
 ///
 /// @author kongweiguang
 async fn wait_persisted(
@@ -564,7 +564,7 @@ async fn wait_persisted(
     }
 }
 
-/// 标记名称按端点固定，显示行和磁盘回读必须指向同一个目录项。
+/// Marker names are fixed per endpoint; display rows and disk read-back must point to the same directory entry.
 ///
 /// @author kongweiguang
 fn marker_name(index: usize) -> &'static str {
@@ -575,14 +575,14 @@ fn marker_name(index: usize) -> &'static str {
     }
 }
 
-/// 每个目录的正文绑定本轮运行身份与标签次序，排除读取到另一轮或另一标签的结果。
+/// Each directory's body binds this round's run identity and tab order, excluding results from another round or tab.
 ///
 /// @author kongweiguang
 fn marker_content(run_id: &str, index: usize) -> String {
     format!("kerminal-restart-{run_id}-{index}\n")
 }
 
-/// 路径拼接采用远端路径 API，避免把标记名称作为操作系统路径重新解释。
+/// Join paths with the remote path API, avoiding reinterpreting marker names as OS paths.
 ///
 /// @author kongweiguang
 fn marker_endpoint(target: &RemoteTarget, name: &str) -> Result<FileEndpoint, io::Error> {
@@ -599,7 +599,7 @@ fn marker_endpoint(target: &RemoteTarget, name: &str) -> Result<FileEndpoint, io
     })
 }
 
-/// 仅创建本轮唯一名称的目录和标记；目标已存在时停止，避免触碰未知 fixture 数据。
+/// Create only this round's uniquely named directory and marker; stop when the target exists, avoiding touching unknown fixture data.
 ///
 /// @author kongweiguang
 async fn create_directories(
@@ -645,7 +645,7 @@ async fn create_directories(
     Ok(())
 }
 
-/// 仅清理由本轮运行名推导的标记和目录，遇到额外内容时保留整个目录。
+/// Clean only markers and directories derived from this round's run name; keep the whole directory when extra content appears.
 ///
 /// @author kongweiguang
 async fn remove_directories(
@@ -691,7 +691,7 @@ async fn remove_directories(
     Ok(())
 }
 
-/// 主机行右键后按无障碍标签点击菜单，覆盖真实窗口事件和生产预检链路。
+/// Right-click the host row then click the menu by accessibility label, covering real window events and the production precheck chain.
 ///
 /// @author kongweiguang
 async fn create_tab_from_host_menu(

@@ -1,4 +1,4 @@
-//! 覆盖 composition 在 PTY 解除阻塞前不串行等待 tracked application tasks。
+//! Cover composition not serially waiting for tracked application tasks before the PTY unblocks.
 //!
 //! @author kongweiguang
 
@@ -40,7 +40,7 @@ struct TestSessionControl {
 }
 
 impl SessionTransportControl for TestSessionControl {
-    /// 测试 transport 没有窗口管理器，保留接口但不引入额外异步工作。
+    /// The test transport has no window manager and keeps the interface without introducing extra async work.
     fn resize<'life0, 'async_trait>(
         &'life0 self,
         _size: TerminalSize,
@@ -52,7 +52,7 @@ impl SessionTransportControl for TestSessionControl {
         Box::pin(async { Ok(()) })
     }
 
-    /// 模拟关闭 PTY 后解除等待该 I/O 的 tracked application task。
+    /// Simulate unblocking a tracked application task waiting on I/O after closing the PTY.
     fn close_until<'life0, 'async_trait>(
         &'life0 self,
         _deadline: Instant,
@@ -68,7 +68,7 @@ impl SessionTransportControl for TestSessionControl {
         })
     }
 
-    /// 测试进程在控制通道关闭后立即报告退出，避免把回归用例变成真实 shell 测试。
+    /// The test process reports exit immediately after the control channel closes, avoiding turning the regression into a real shell test.
     fn wait_exit<'life0, 'async_trait>(
         &'life0 self,
     ) -> Pin<Box<dyn Future<Output = AppResult<SessionExitStatus>> + Send + 'async_trait>>
@@ -91,7 +91,7 @@ struct TestSessionFactory {
 }
 
 impl SessionTransportFactory for TestSessionFactory {
-    /// 提供真实 SessionManager 所拥有的异步双向 transport，不启动外部进程。
+    /// Provide an async bidirectional transport owned by the real SessionManager without starting external processes.
     fn open<'life0, 'life1, 'async_trait>(
         &'life0 self,
         _target: &'life1 SessionTarget,
@@ -126,7 +126,7 @@ impl SessionTransportFactory for TestSessionFactory {
     }
 }
 
-/// 让真实 executor tracker 中的任务等待 session-close 信号，固定两类资源必须并行关闭。
+/// Make tasks in the real executor tracker wait for a session-close signal, pinning that both resource types must close in parallel.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -195,7 +195,7 @@ async fn session_close_unblocks_tracked_task_during_shared_shutdown_join() {
     assert!(tracked_task.await.expect("task waiter should join").is_ok());
 }
 
-/// MCP endpoint 同步未完成时不关闭 Agent 写入口，保留同一 controller 的重试路径。
+/// When MCP endpoint sync is incomplete do not close the Agent write entry, keeping the same controller's retry path.
 #[tokio::test]
 async fn mcp_shutdown_failure_keeps_agent_endpoint_cleanup_retryable() {
     let agent_shutdown_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -211,7 +211,7 @@ async fn mcp_shutdown_failure_keeps_agent_endpoint_cleanup_retryable() {
     assert!(!agent_shutdown_started.load(std::sync::atomic::Ordering::Acquire));
 }
 
-/// 等待真实 MCP shutdown 完成后才关闭 Agent，确保 workspace endpoint clear 排在写门禁关闭前。
+/// Close Agent only after real MCP shutdown completes, ensuring workspace endpoint clear precedes write gate close.
 #[tokio::test]
 async fn agent_shutdown_begins_only_after_mcp_shutdown_completes() {
     let (started_sender, started_receiver) = oneshot::channel();
@@ -242,7 +242,7 @@ async fn agent_shutdown_begins_only_after_mcp_shutdown_completes() {
     assert!(agent_shutdown_started.load(std::sync::atomic::Ordering::Acquire));
 }
 
-/// 严格按「1. MCP -> 2. Plugins -> 3. Core Services」三段顺序串行推进关闭。
+/// Advance shutdown serially strictly in the order "1. MCP -> 2. Plugins -> 3. Core Services".
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -288,7 +288,7 @@ async fn ordered_shutdown_runs_mcp_then_plugins_then_core() {
     );
 }
 
-/// 第 1 阶段 MCP 关闭未完成时提前返回，禁止在在途请求结束前停止插件或核心服务。
+/// Return early when Phase 1 MCP close is incomplete; never stop plugins or core services before in-flight requests end.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -317,7 +317,7 @@ async fn ordered_shutdown_stops_at_mcp_failure_without_stopping_plugins_or_core(
     );
 }
 
-/// 第 2 阶段插件关闭失败或超时时必须保留错误并继续回收核心服务，严禁假装退出成功。
+/// On Phase 2 plugin close failure or timeout, keep the error and continue reclaiming core services; never fake exit success.
 ///
 /// @author kongweiguang
 #[tokio::test]

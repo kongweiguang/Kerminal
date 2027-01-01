@@ -1,4 +1,4 @@
-//! 隔离原生窗口中的本机分屏目录验收。
+//! Local split-directory acceptance in isolated native windows.
 //!
 //! @author kongweiguang
 
@@ -43,14 +43,14 @@ struct SplitDirectoryCheck {
     capture: CaptureRecord,
 }
 
-/// 专项入口必须由验收启动器显式开启，普通工作台验收不执行额外的 shell 命令。
+/// Specialty entries must be explicitly enabled by the acceptance launcher; ordinary workbench acceptance runs no extra shell commands.
 ///
 /// @author kongweiguang
 pub(super) fn requested() -> bool {
     std::env::var_os(SPLIT_DIRECTORY_ENV).as_deref() == Some(OsStr::new("1"))
 }
 
-/// Shell 历史和临时文件须指向本轮配置根；启动前验证启动器设置并创建其 KnownFolder 目录。
+/// Shell history and temp files must point to this round's config root; verify launcher settings before startup and create its KnownFolder directories.
 ///
 /// @author kongweiguang
 pub(super) fn prepare_isolated_profile(config_directory: &Path) -> Result<(), Box<dyn Error>> {
@@ -74,8 +74,8 @@ pub(super) fn prepare_isolated_profile(config_directory: &Path) -> Result<(), Bo
     Ok(())
 }
 
-/// 使用真实 PowerShell、生产分屏按钮和独立会话回读核对目录，关闭后再核对注册表回收。
-/// 验收只访问本次输出目录和隔离配置，窗口与进程回收仍由工作台验收的组合根负责。
+/// Verify directories via real PowerShell, production split button, and independent session read-back, then verify registry reclaim after closing.
+/// Acceptance accesses only this output directory and isolated config; window and process reclamation remain the workbench acceptance composition root's responsibility.
 ///
 /// @author kongweiguang
 pub(super) async fn capture(
@@ -271,7 +271,7 @@ pub(super) async fn capture(
     Ok(())
 }
 
-/// 隐藏窗口不会自然收到绘制事件；真实改变尺寸并投递原生绘制，等待 GPU 目标同步后才开始验收。
+/// Hidden windows do not receive draw events naturally; really change size and deliver native paint, waiting for GPU target sync before acceptance.
 ///
 /// @author kongweiguang
 pub(super) async fn prepare_capture_surface(
@@ -284,7 +284,7 @@ pub(super) async fn prepare_capture_surface(
         .await
 }
 
-/// 不同隐藏验收窗口共享同一原生初始化门禁；标题只用于定位后再核对当前进程和 UI 线程。
+/// Different hidden acceptance windows share one native init gate; titles only locate them before verifying current process and UI thread.
 ///
 /// @author kongweiguang
 pub(crate) async fn prepare_capture_surface_for_title(
@@ -330,7 +330,7 @@ pub(crate) async fn prepare_capture_surface_for_title(
     Ok(())
 }
 
-/// 异步触发自身验收窗口的正常 WM_PAINT；线程与进程校验避免误操作其他窗口或重入 GPUI。
+/// Asynchronously trigger the acceptance window's own normal WM_PAINT; thread and process checks avoid affecting other windows or reentering GPUI.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -344,7 +344,7 @@ fn request_hidden_native_paint(window_title: &str) -> Result<(), Box<dyn Error>>
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // SAFETY: 标题以 NUL 结尾；只向核验过的当前进程和 UI 线程窗口排队无参数绘制消息。
+    // SAFETY: The title is NUL-terminated; a parameterless paint message is queued only to the verified window of this process and UI thread.
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if hwnd.is_null() {
@@ -364,7 +364,7 @@ fn request_hidden_native_paint(window_title: &str) -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// 非 Windows 平台沿用原生窗口自己的绘制调度；尺寸门禁仍会拒绝无效截图。
+/// Non-Windows platforms keep native window draw scheduling; the size gate still rejects invalid screenshots.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -372,7 +372,7 @@ fn request_hidden_native_paint(_window_title: &str) -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// 从设置窗口切换并回读主题，保证截图和交互使用真正保存的用户主题状态。
+/// Switch and read back the theme from the settings window, ensuring screenshots and interactions use the truly saved user theme state.
 ///
 /// @author kongweiguang
 pub(super) async fn change_theme(
@@ -416,14 +416,14 @@ pub(super) async fn change_theme(
     Ok(effective.to_owned())
 }
 
-/// Windows 的绝对路径比较保留 Unicode 并统一分隔符和盘符大小写，不读取磁盘推测终端目录。
+/// Windows absolute path comparison preserves Unicode and unifies separators and drive-letter case, without reading disk to guess terminal directories.
 ///
 /// @author kongweiguang
 fn directory_matches(observed: Option<&str>, expected: &str) -> bool {
     observed.is_some_and(|path| path.replace('\\', "/").eq_ignore_ascii_case(expected))
 }
 
-/// 等待生产 Root 接收 OSC7 并完成布局，超时给出真实 pane 投影而非伪造成功。
+/// Wait for production Root to receive OSC7 and finish layout; on timeout return real pane projections instead of faking success.
 ///
 /// @author kongweiguang
 async fn wait_for_panes<F>(
@@ -457,7 +457,7 @@ where
     }
 }
 
-/// 只在会话注册表确认新会话已移除且来源仍运行后记录回收，避免将 UI 消失当作关闭成功。
+/// Record reclaim only after the session registry confirms the new session removed and the source still running, avoiding treating UI disappearance as close success.
 ///
 /// @author kongweiguang
 async fn wait_for_session_cleanup(

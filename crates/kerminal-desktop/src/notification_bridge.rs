@@ -1,4 +1,4 @@
-//! 把真实传输终态与 Agent 自然退出投影为系统通知，并保留可重试的关闭 owner。
+//! Project real transfer terminal states and natural Agent exits as system notifications, retaining a retryable shutdown owner.
 //!
 //! @author kongweiguang
 
@@ -32,14 +32,14 @@ use tokio_util::sync::CancellationToken;
 const AGENT_SESSION_SCAN_INTERVAL: Duration = Duration::from_millis(500);
 const MAX_NOTIFICATION_RETRY_DELAY: Duration = Duration::from_secs(30);
 
-/// 唯一传输监听器；超时后保留 join handle，可用新绝对 deadline 重试关闭。
+/// Sole transfer listener; on timeout keep the join handle to retry closing with a new absolute deadline.
 pub(crate) struct NotificationBridge {
     cancellation: CancellationToken,
     worker: Option<JoinHandle<()>>,
 }
 
 impl NotificationBridge {
-    /// 在读取初始快照前订阅传输和终端信号，避免启动期间遗漏新事件。
+    /// Subscribe to transfer and terminal signals before reading the initial snapshot so new events during startup are not missed.
     ///
     /// @author kongweiguang
     pub(crate) async fn start(
@@ -83,12 +83,12 @@ impl NotificationBridge {
         }
     }
 
-    /// 停止等待新的 transfer wakeup；当前系统通知发送完成后 worker 会正常退出。
+    /// Stop waiting for new transfer wakeups; the worker exits normally after the current system notification is sent.
     pub(crate) fn begin_shutdown(&self) {
         self.cancellation.cancel();
     }
 
-    /// 在调用方的绝对 deadline 内 join 同一 worker，超时不丢弃尚未完成的 owner。
+    /// Join the same worker within the caller's absolute deadline; on timeout do not drop the unfinished owner.
     pub(crate) async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.begin_shutdown();
         let Some(worker) = self.worker.as_mut() else {
@@ -111,7 +111,7 @@ impl NotificationBridge {
     }
 }
 
-/// 将通知桥接所需的服务放入私有上下文，避免 worker 签名暴露过多独立依赖。
+/// Put the services needed by the notification bridge into a private context to avoid exposing too many independent dependencies in the worker signature.
 /// @author kongweiguang
 struct NotificationBridgeServices {
     transfers: TransferService,
@@ -121,7 +121,7 @@ struct NotificationBridgeServices {
     notifications: Arc<DesktopNotificationService>,
 }
 
-/// 消费有界终端信号，并从传输权威快照重建终态；取消和关闭共用同一 worker。
+/// Consume bounded terminal signals and rebuild terminal states from the authoritative transfer snapshot; cancel and shutdown share the same worker.
 ///
 /// @author kongweiguang
 async fn run_notification_bridge(
@@ -156,12 +156,12 @@ async fn run_notification_bridge(
 
     let mut agent_scan = interval(AGENT_SESSION_SCAN_INTERVAL);
     agent_scan.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    // interval 的首个 tick 立即触发；消费它后再按固定周期扫描，启动快照已先作为历史基线。
+    // interval fires its first tick immediately; consume it then scan at a fixed period, with the startup snapshot already as the historical baseline.
     agent_scan.tick().await;
     let mut transfer_subscription_open = true;
     let mut host_subscription_open = true;
     loop {
-        // 每轮先确认关闭，普通事件使用公平选择，防止持续传输唤醒饿死终端宿主信号。
+        // Each round checks for shutdown first; normal events use fair selection so continuous transfer wakeups cannot starve terminal host signals.
         if cancellation.is_cancelled() {
             return;
         }
@@ -238,7 +238,7 @@ async fn run_notification_bridge(
     }
 }
 
-/// 将终端请求投影为已有通知服务事件；剪贴板信号留给遵守设置的 UI 消费者。
+/// Project terminal requests into existing notification service events; clipboard signals are left to UI consumers that respect settings.
 ///
 /// @author kongweiguang
 async fn deliver_terminal_notification(
@@ -293,7 +293,7 @@ async fn deliver_terminal_notification(
     }
 }
 
-/// 以启动快照排除旧退出记录，只为运行期间观察到的 Agent 自然退出安排通知。
+/// Exclude old exit records with the startup snapshot and schedule notifications only for Agent natural exits observed during the run.
 #[derive(Default)]
 struct AgentNotificationTracker {
     observations: HashMap<SessionId, AgentObservation>,
@@ -301,14 +301,14 @@ struct AgentNotificationTracker {
     initialized: bool,
 }
 
-/// 一次 Agent CLI 运行的身份；稳定 SessionId 与 Agent owner 联合去重。
+/// Identity of one Agent CLI run; stable SessionId combined with Agent owner for deduplication.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct AgentCompletionIdentity {
     agent_session_id: AgentSessionId,
     session_id: SessionId,
 }
 
-/// 保存开始时间、重试退避和是否已完成，不修改 Agent 自身的生命周期状态。
+/// Store start time, retry backoff, and completion flag without modifying the Agent's own lifecycle state.
 struct AgentObservation {
     identity: AgentCompletionIdentity,
     started_at: Option<Instant>,
@@ -317,14 +317,14 @@ struct AgentObservation {
     suppressed: bool,
 }
 
-/// 单次真实 Exited 状态及其运行时观测时长。
+/// A single real Exited state and its observed runtime duration.
 struct AgentCompletionCandidate {
     identity: AgentCompletionIdentity,
     duration: Duration,
 }
 
 impl AgentNotificationTracker {
-    /// 把 composition 启动前已经退出的会话设为历史，绝不在启动时补发旧通知。
+    /// Mark sessions already exited before composition startup as historical and never send old notifications at startup.
     ///
     /// @author kongweiguang
     fn establish_baseline(&mut self, sessions: &[SessionInfo], now: Instant) {
@@ -358,7 +358,7 @@ impl AgentNotificationTracker {
         }
     }
 
-    /// 记录本轮会话快照；历史快照只建基线，运行期 Exited 才产生一次候选。
+    /// Record the current session snapshot; historical snapshots only build the baseline, and only runtime Exited produces one candidate.
     ///
     /// @author kongweiguang
     fn observe_snapshot(
@@ -452,7 +452,7 @@ impl AgentNotificationTracker {
         candidates
     }
 
-    /// 只在一次通知 API 返回错误时安排带上限的重试，避免 OS 通知故障导致 500ms 重试风暴。
+    /// Schedule bounded retries only when a notification API returns an error, avoiding a 500ms retry storm from OS notification failures.
     ///
     /// @author kongweiguang
     fn back_off_after_failure(&mut self, identity: &AgentCompletionIdentity, now: Instant) {
@@ -468,7 +468,7 @@ impl AgentNotificationTracker {
             now + Duration::from_secs(delay_seconds).min(MAX_NOTIFICATION_RETRY_DELAY);
     }
 
-    /// 已提交或按策略抑制的通知都不再补发；只有系统发送错误保留同一候选重试。
+    /// Notifications already committed or suppressed by policy are not resent; only system send errors keep retrying the same candidate.
     ///
     /// @author kongweiguang
     fn mark_processed(&mut self, identity: &AgentCompletionIdentity) {
@@ -481,7 +481,7 @@ impl AgentNotificationTracker {
     }
 }
 
-/// 从 runtime owner 读取 Agent 身份，忽略 UI、MCP 与其它后台会话。
+/// Read Agent identity from the runtime owner, ignoring UI, MCP, and other background sessions.
 ///
 /// @author kongweiguang
 fn agent_owner_id(session: &SessionInfo) -> Option<&AgentSessionId> {
@@ -491,7 +491,7 @@ fn agent_owner_id(session: &SessionInfo) -> Option<&AgentSessionId> {
     }
 }
 
-/// 仅把仍 Active、仍指向同一个 Exited CLI 的 Agent 映射为旧版 AgentFinished 通知。
+/// Map only Agents still Active and still pointing to the same Exited CLI to the legacy AgentFinished notification.
 ///
 /// @author kongweiguang
 fn agent_notification_for(
@@ -500,8 +500,8 @@ fn agent_notification_for(
     observed: &SessionInfo,
     duration: Duration,
 ) -> Option<DesktopNotificationEvent> {
-    // AgentSessionService 会把自然退出的 Active 记录推进到 Stale；只有 view 仍指向
-    // 该自然退出的同一个 runtime，才允许 Stale 进入通知，避免旧进程影响新运行。
+    // AgentSessionService advances naturally exited Active records to Stale; only when the view still points to
+    // the same naturally exited runtime may Stale enter notifications, so old processes do not affect new runs.
     let view_terminal = view.terminal.as_ref()?;
     if !matches!(
         view.session.status,
@@ -534,7 +534,7 @@ fn agent_notification_for(
     })
 }
 
-/// 限制用户会话标题的控制字符和长度；凭据与路径正文仍交由统一通知服务脱敏。
+/// Limit control characters and length of user session titles; credentials and path text are still sanitized by the unified notification service.
 ///
 /// @author kongweiguang
 fn notification_agent_name(title: &str) -> String {
@@ -551,7 +551,7 @@ fn notification_agent_name(title: &str) -> String {
     }
 }
 
-/// 查询 Agent 的权威会话视图并发送真实退出通知；系统故障仅保留重试状态，不改 Agent 结果。
+/// Query the Agent's authoritative session view and send a real exit notification; system failures only keep retry state without changing the Agent result.
 ///
 /// @author kongweiguang
 async fn deliver_agent_notifications(
@@ -629,7 +629,7 @@ async fn deliver_agent_notifications(
         let Some(event) =
             agent_notification_for(&candidate.identity, &current, &observed, candidate.duration)
         else {
-            // 归档、关闭、owner 变化或待确认恢复不是自然完成通知的合法来源。
+            // Archive, close, owner change, or pending-confirmation recovery are not valid sources for natural-completion notifications.
             tracker.mark_processed(&candidate.identity);
             continue;
         };
@@ -659,7 +659,7 @@ async fn deliver_agent_notifications(
     }
 }
 
-/// 从队列权威快照重建 SFTP 终态，广播丢事件时仍不补发历史完成项。
+/// Rebuild SFTP terminal states from the authoritative queue snapshot, never resending historical completions when broadcast events are dropped.
 ///
 /// @author kongweiguang
 async fn deliver_transfer_notifications(
@@ -730,7 +730,7 @@ async fn deliver_transfer_notifications(
     }
 }
 
-/// 队列只以终态通知；取消、跳过和无变化是用户选择或正常结果，不冒充失败。
+/// The queue notifies only terminal states; cancel, skip, and unchanged are user choices or normal outcomes, not failures.
 fn is_terminal(status: TransferStatus) -> bool {
     matches!(
         status,
@@ -742,7 +742,7 @@ fn is_terminal(status: TransferStatus) -> bool {
     )
 }
 
-/// 只有包含 SSH/SFTP Remote endpoint 且不涉及容器的文件任务才属于旧 SFTP 通知族。
+/// Only file tasks with an SSH/SFTP Remote endpoint and not involving containers belong to the legacy SFTP notification family.
 fn sftp_host_ids(summary: &TransferSummary) -> Option<Vec<HostId>> {
     let mut host_ids = Vec::with_capacity(2);
     for endpoint in [&summary.request.source, &summary.request.destination] {
@@ -759,7 +759,7 @@ fn sftp_host_ids(summary: &TransferSummary) -> Option<Vec<HostId>> {
     (!host_ids.is_empty()).then_some(host_ids)
 }
 
-/// 用 host 配置的显示名组织提示；缺失或损坏的主机配置不阻断结果通知，也不暴露路径。
+/// Organize prompts with host config display names; missing or corrupted host config does not block result notifications and exposes no paths.
 async fn resolve_host_label(hosts: &HostManagementService, host_ids: &[HostId]) -> Option<String> {
     let mut labels = Vec::with_capacity(host_ids.len());
     for host_id in host_ids {
@@ -775,7 +775,7 @@ async fn resolve_host_label(hosts: &HostManagementService, host_ids: &[HostId]) 
     (!labels.is_empty()).then(|| labels.join(" → "))
 }
 
-/// 把可通知的终态映射到应用层已有事件，单项任务按一个 SFTP batch 呈现。
+/// Map notifiable terminal states to existing application events, presenting a single-item task as one SFTP batch.
 fn notification_for(
     summary: &TransferSummary,
     duration: Duration,

@@ -1,6 +1,6 @@
-//! 桌面单生命周期启动协调器的原生恢复窗口与纯路径策略。
+//! Native recovery window and pure path policy for the desktop single-lifecycle startup coordinator.
 //!
-//! 恢复视图只接收脱敏 DTO；磁盘检查、迁移和服务装配由桌面宿主放到共享 runtime。
+//! The recovery view receives only sanitized DTOs; disk checks, migration, and service assembly run on the shared runtime in the desktop host.
 //!
 //! @author kongweiguang
 
@@ -30,9 +30,9 @@ pub(crate) use crate::recovery_directory::{RecoveryOpenError, open_directory_in_
 pub(crate) use crate::recovery_support::{RecoveryContextState, presentation_for_parts_with_state};
 pub(crate) use crate::recovery_text::{localized_app_error, localized_recovery_text};
 
-// 恢复测试沿用统一的 super::* 入口，正式二进制不引入仅测试使用的重导出。
+// Recovery tests reuse the unified super::* entry; the formal binary introduces no test-only re-exports.
 #[cfg(test)]
-#[allow(unused_imports)] // 保留给共享恢复测试的既有 super::* 契约。
+#[allow(unused_imports)] // Preserve the existing super::* contract for shared recovery tests.
 pub(crate) use crate::recovery_support::{
     MIGRATION_DIRECTORY_NAME, PENDING_BACKUP_RECEIPT_NAME, RECOVERY_DIRECTORY_NAME,
     data_root_display, is_plain_directory, normalized_active_root,
@@ -40,7 +40,7 @@ pub(crate) use crate::recovery_support::{
 #[cfg(test)]
 pub(crate) use kerminal_ui::StartupRecoveryDataState;
 
-/// 启动协调器的显式生命周期；恢复重试可以回到 Maintaining，但不会创建第二个 GPUI application。
+/// Explicit lifecycle of the startup coordinator; recovery retry can return to Maintaining but never creates a second GPUI application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DesktopStartupPhase {
     Inspecting,
@@ -51,7 +51,7 @@ pub(crate) enum DesktopStartupPhase {
     Closing,
 }
 
-/// 保存当前阶段，方便宿主在异步回执中拒绝过期状态，而不是靠窗口数量推断启动状态。
+/// Store the current phase so the host can reject stale states in async receipts instead of inferring startup state from window count.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -60,7 +60,7 @@ pub(crate) struct DesktopStartupCoordinator {
 }
 
 impl DesktopStartupCoordinator {
-    /// 所有入口都从只读检查开始；健康根可在 Maintaining 后直接进入 Composing。
+    /// All entries start with a read-only check; a healthy root can go directly to Composing after Maintaining.
     ///
     /// @author kongweiguang
     pub fn new() -> Self {
@@ -69,14 +69,14 @@ impl DesktopStartupCoordinator {
         }
     }
 
-    /// 返回当前阶段供诊断和测试核对，不暴露可变状态给视图。
+    /// Return the current phase for diagnostics and tests without exposing mutable state to views.
     ///
     /// @author kongweiguang
     pub fn phase(&self) -> DesktopStartupPhase {
         self.phase
     }
 
-    /// 切换生命周期；恢复动作允许 Recovering -> Maintaining -> Composing 的受控回环。
+    /// Transition the lifecycle; recovery actions allow the controlled loop Recovering -> Maintaining -> Composing.
     ///
     /// @author kongweiguang
     pub fn transition(&mut self, phase: DesktopStartupPhase) {
@@ -85,7 +85,7 @@ impl DesktopStartupCoordinator {
 }
 
 impl Default for DesktopStartupCoordinator {
-    /// 默认与 `new` 保持同一初始状态，避免测试和正式入口出现两种启动语义。
+    /// Default and `new` keep the same initial state so tests and formal entries do not diverge in startup semantics.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -93,7 +93,7 @@ impl Default for DesktopStartupCoordinator {
     }
 }
 
-/// 一次恢复会话绑定的根、迁移用例和冻结主机 codec；隔离根成功后整组替换，避免旧根回执污染新根。
+/// Root, migration case, and frozen host codec bound to one recovery session; on isolated root success the whole group is replaced so old root receipts cannot pollute the new root.
 #[derive(Clone)]
 pub(crate) struct StartupContext {
     pub root: ConfigRoot,
@@ -103,7 +103,7 @@ pub(crate) struct StartupContext {
 }
 
 impl StartupContext {
-    /// 构造绑定上下文；调用方必须保证 service 与 root 是同一份数据目录。
+    /// Construct the bound context; the caller must ensure service and root refer to the same data directory.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -119,7 +119,7 @@ impl StartupContext {
         }
     }
 
-    /// 将成功回执中的变更和备份名并入跨重试状态，供后续恢复窗口失败展示复用。
+    /// Merge changes and backup names from successful receipts into cross-retry state for reuse in later recovery window failure display.
     ///
     /// @author kongweiguang
     pub fn observe_report(&mut self, report: &DataMigrationReport) {
@@ -127,7 +127,7 @@ impl StartupContext {
     }
 }
 
-/// 原生恢复窗口的可克隆句柄；Entity 和窗口句柄都只在 GPUI 线程使用。
+/// Cloneable handle to the native recovery window; both Entity and window handles are used only on the GPUI thread.
 #[derive(Clone)]
 pub(crate) struct RecoveryWindow {
     handle: AnyWindowHandle,
@@ -136,7 +136,7 @@ pub(crate) struct RecoveryWindow {
 }
 
 impl RecoveryWindow {
-    /// 用最新预检替换展示内容，旧备份确认会由视图内部失效。
+    /// Replace displayed content with the latest precheck; stale backup confirmations are invalidated inside the view.
     ///
     /// @author kongweiguang
     pub fn update_presentation(
@@ -149,14 +149,14 @@ impl RecoveryWindow {
         true
     }
 
-    /// 读取当前忙态供宿主再检查一次，防止 forged 或重入事件绕过视图按钮禁用。
+    /// Read the current busy state for a host recheck so forged or reentrant events cannot bypass disabled view buttons.
     ///
     /// @author kongweiguang
     pub fn busy_state(&self, cx: &App) -> Option<StartupRecoveryBusyState> {
         Some(self.view.read(cx).busy_state())
     }
 
-    /// 同步后台操作的真实忙态，非空闲时视图自行禁止重入。
+    /// Sync the real busy state of background operations; the view itself forbids reentry when not idle.
     ///
     /// @author kongweiguang
     pub fn set_busy(&self, busy: StartupRecoveryBusyState, cx: &mut App) -> bool {
@@ -164,7 +164,7 @@ impl RecoveryWindow {
         true
     }
 
-    /// 在固定反馈槽展示失败或目录打开结果，不插入会挤动布局的占位元素。
+    /// Show failures or directory-open results in a fixed feedback slot without inserting placeholder elements that shift the layout.
     ///
     /// @author kongweiguang
     pub fn set_feedback(&self, feedback: Option<StartupRecoveryFeedback>, cx: &mut App) -> bool {
@@ -173,7 +173,7 @@ impl RecoveryWindow {
         true
     }
 
-    /// 恢复成功进入工作台后才关闭恢复窗口；失败路径保留原窗口和内联错误。
+    /// Close the recovery window only after recovery succeeds and the workbench is entered; failure paths keep the original window and inline error.
     ///
     /// @author kongweiguang
     pub fn close(&self, cx: &mut App) -> bool {
@@ -183,7 +183,7 @@ impl RecoveryWindow {
     }
 }
 
-/// 在当前 GPUI loop 中异步打开紧凑、可调整大小的恢复窗口，并把事件转交给桌面协调器。
+/// Open a compact, resizable recovery window asynchronously in the current GPUI loop and hand events to the desktop coordinator.
 ///
 /// @author kongweiguang
 pub(crate) fn open_recovery_window(
@@ -218,7 +218,7 @@ pub(crate) fn open_recovery_window(
     })
 }
 
-/// 恢复窗口使用独立的物理窗口预算；内容尺寸和间距仍全部由 kerminal-ui 主题令牌决定。
+/// The recovery window uses an independent physical window budget; content sizes and spacing are still all defined by kerminal-ui theme tokens.
 ///
 /// @author kongweiguang
 fn recovery_window_options(cx: &App) -> WindowOptions {
@@ -244,7 +244,7 @@ fn recovery_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// 把结构化失败转换为恢复视图输入，并把备份事实写回可重试的 context。
+/// Convert structured failures into recovery view input and write backup facts back to the retryable context.
 ///
 /// @author kongweiguang
 pub(crate) fn presentation_for_failure(
@@ -260,7 +260,7 @@ pub(crate) fn presentation_for_failure(
     presentation_for_context(context, failure.inspection.clone(), failure.error.clone())
 }
 
-/// 使用跨重试恢复事实构造展示，备份名和部分变更不会因一次新错误而丢失。
+/// Build display from cross-retry recovery facts so backup names and partial changes are not lost after one new error.
 ///
 /// @author kongweiguang
 pub(crate) fn presentation_for_context(
@@ -276,10 +276,10 @@ pub(crate) fn presentation_for_context(
     )
 }
 
-/// 组装恢复展示的统一入口；无上下文时也只根据只读证据保守推导数据状态。
+/// Unified entry to assemble recovery display; without context it still conservatively derives data state from read-only evidence only.
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 桌面测试及无上下文投影共用此入口。
+#[allow(dead_code)] // Shared by desktop tests and context-free projection.
 pub(crate) fn presentation_for_parts(
     root: &Path,
     inspection: Option<DataMigrationInspection>,
@@ -288,7 +288,7 @@ pub(crate) fn presentation_for_parts(
     presentation_for_parts_with_state(root, inspection, error, None)
 }
 
-/// 在 GPUI 线程只投影已有展示状态，不重新检查目录或迁移仓储。
+/// On the GPUI thread only project existing display state; do not recheck directories or the migration repository.
 ///
 /// @author kongweiguang
 pub(crate) fn presentation_with_error(
@@ -308,7 +308,7 @@ pub(crate) fn presentation_with_error(
     projected
 }
 
-/// 将动作映射到视图忙态，目录、复制和退出不占用迁移事务状态。
+/// Map actions to view busy state; directory, copy, and quit do not occupy migration transaction state.
 ///
 /// @author kongweiguang
 pub(crate) fn busy_state_for(action: RecoveryAction) -> StartupRecoveryBusyState {

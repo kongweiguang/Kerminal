@@ -49,7 +49,7 @@ impl<'a> TransferEndpoints<'a> {
     }
 }
 
-/// 使用隔离 fixture 验证真实传输、权限保留、正文隐藏和菜单行为；无论成功或失败均按本轮身份清理。
+/// Verify real transfer, permission preservation, body hiding, and menu behavior on an isolated fixture; clean up by this round's identity on success or failure.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -486,7 +486,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// 在实际窗口校验输入框与书签菜单同一行且互不遮挡，避免只依赖声明式布局配置。
+/// In the real window check that input box and bookmark menu share a row without occlusion, avoiding relying only on declarative layout config.
 ///
 /// @author kongweiguang
 pub(super) fn assert_compact_path_controls(
@@ -517,7 +517,7 @@ pub(super) fn assert_compact_path_controls(
     Ok(())
 }
 
-/// 先在右栏真实滚动区显露上传行，再选中并确认未绘制正文框。
+/// First reveal the upload row in the right-rail real scroll area, then select it and confirm the undrawn body box.
 ///
 /// @author kongweiguang
 async fn verify_selected_upload_without_preview_panel(
@@ -569,7 +569,7 @@ async fn verify_selected_upload_without_preview_panel(
     Ok(())
 }
 
-/// 记录真实活动标签、编辑器就绪、抽屉边界和当前帧；不通过磁盘快照推断窗口状态。
+/// Record real active tab, editor readiness, drawer bounds, and current frame; never infer window state from disk snapshots.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -618,8 +618,8 @@ fn capture_file_tabs_diagnostic(
     Ok(())
 }
 
-/// 在文件标签激活期间继续使用同一右栏浏览目标，核对连续打开、去重及关闭后继。
-/// 真实打开入口校验普通文件和正文，并覆盖双向激活、取消脏关闭与文件版本闭环。
+/// Keep using the same right-rail browse target while the file tab is active, checking consecutive opens, deduplication, and close successors.
+/// The real open entry verifies ordinary files and bodies, covering bidirectional activation, cancel-dirty close, and the file version loop.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -984,7 +984,7 @@ async fn verify_workspace_file_tabs(
     Ok(())
 }
 
-/// 通过真实按钮验证 CAS 保存、外部冲突和重载；仅允许写本轮专属 fixture 并恢复原文。
+/// Verify CAS save, external conflict, and reload via real buttons; allow writes only to this round's dedicated fixture and restore original text.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -1182,7 +1182,7 @@ async fn verify_fixture_file_save_conflict(
     Ok(())
 }
 
-/// 修改只投递到活动 fixture 的编辑器，等待真实订阅发布脏状态后再执行下一动作。
+/// Deliver edits only to the active fixture's editor, waiting for real subscription to publish dirty state before the next action.
 ///
 /// @author kongweiguang
 async fn replace_fixture_buffer(
@@ -1216,7 +1216,7 @@ async fn replace_fixture_buffer(
     Ok(())
 }
 
-/// 读取完整且可写的精确远端文档，只有正文符合当前步骤才返回可用于比较的 revision。
+/// Read the full writable exact remote document; return a comparable revision only when the body matches the current step.
 ///
 /// @author kongweiguang
 async fn read_fixture_revision(
@@ -1248,7 +1248,7 @@ async fn read_fixture_revision(
     Ok(document.revision)
 }
 
-/// 编辑器的已确认 revision 与远端读回必须一致，防止仅凭内容或脏标记判断保存完成。
+/// The editor's confirmed revision and remote read-back must agree, preventing judging save completion by content or dirty flag alone.
 ///
 /// @author kongweiguang
 async fn wait_fixture_revision(
@@ -1273,7 +1273,7 @@ async fn wait_fixture_revision(
     .await
 }
 
-/// 确认冲突、草稿与重载确认共同绑定同一活动 endpoint，取消动作不能丢失任何状态。
+/// Conflict confirmation, draft, and reload confirmation bind the same active endpoint together; cancel actions must not lose any state.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -1307,7 +1307,7 @@ async fn wait_fixture_conflict(
     .await
 }
 
-/// 内部文档只通过真实控件激活或关闭，不能用宿主 Close 代替单文件事件。
+/// Activate or close internal documents only through real controls; never replace single-file events with host Close.
 /// @author kongweiguang
 fn click_fixture_file_item(
     cx: &mut AsyncApp,
@@ -1319,8 +1319,8 @@ fn click_fixture_file_item(
     super::menus::click_selector(cx, window, &format!("host-file-{control}-{item_id}"))
 }
 
-/// 尊重标签栏自身的裁切区域；活动的重开文件必须自动显露，其余标签可用真实横滚显露。
-/// 几何和截图在输入前留证，避免把窗口内但滚动区域外的旧坐标当作命中。
+/// Respect the tab bar's own clip area; the active reopened file must reveal automatically, while other tabs can be revealed by real horizontal scroll.
+/// Keep geometry and screenshots before input, avoiding treating old in-window but out-of-scroll coordinates as hits.
 ///
 /// @author kongweiguang
 pub(super) async fn click_visible_workspace_tab(
@@ -1426,7 +1426,7 @@ pub(super) async fn click_visible_workspace_tab(
     Err(io::Error::other(format!("标签控件未进入滚动区域: {tab_id} {control}")).into())
 }
 
-/// 窄窗打开编辑器后抽屉会收起；每次经真实按钮恢复后才从已绑定列表发起打开。
+/// Opening the editor in narrow windows collapses the drawer; each time restore via real button before opening from the bound list.
 ///
 /// @author kongweiguang
 async fn open_fixture_file(
@@ -1445,7 +1445,7 @@ async fn open_fixture_file(
     .await
 }
 
-/// 等待精确 endpoint 的唯一内部文档和编辑缓冲稳定，宿主与文档均返回稳定 ID。
+/// Wait for the exact endpoint's sole internal document and edit buffer to stabilize, with host and document both returning stable IDs.
 ///
 /// @author kongweiguang
 async fn wait_fixture_file(
@@ -1492,7 +1492,7 @@ async fn wait_fixture_file(
     .await
 }
 
-/// 关闭后检查快照与编辑投影均不再含该 fixture endpoint。
+/// After close check that snapshots and edit projections no longer contain this fixture endpoint.
 ///
 /// @author kongweiguang
 async fn wait_fixture_file_closed(
@@ -1516,7 +1516,7 @@ async fn wait_fixture_file_closed(
     .await
 }
 
-/// 回到原 fixture 终端并重新核对当前文件面板，避免后续测试沿用失效目标。
+/// Return to the original fixture terminal and recheck the current file panel, avoiding later tests using a stale target.
 ///
 /// @author kongweiguang
 async fn restore_fixture_terminal(
@@ -1554,7 +1554,7 @@ async fn restore_fixture_terminal(
     .await
 }
 
-/// 已关闭的窄窗抽屉通过真实右栏按钮重新打开；等待活动工具后才允许导航原 fixture。
+/// Reopen the closed narrow-window drawer via the real right-rail button; only navigate the original fixture after waiting for the active tool.
 ///
 /// @author kongweiguang
 async fn ensure_fixture_rail_open(
@@ -1587,7 +1587,7 @@ async fn ensure_fixture_rail_open(
     .await
 }
 
-/// 通过原生窗口按键取消最上层确认，并在读回状态前绘制新帧。
+/// Cancel the topmost confirmation with a native window key press and draw a new frame before reading back state.
 ///
 /// @author kongweiguang
 fn press_escape(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
@@ -1608,7 +1608,7 @@ fn press_escape(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dy
     Ok(())
 }
 
-/// 验证标题完整控制队列显隐；仅在队列全由本次隔离 fixture 创建且均完成时清理。
+/// Verify the title fully controls queue visibility; clean up only when the queue was entirely created by this isolated fixture and all completed.
 ///
 /// @author kongweiguang
 async fn verify_transfer_history_controls(
@@ -1765,7 +1765,7 @@ async fn verify_transfer_history_controls(
     Ok(())
 }
 
-/// 检查真实绘制元素的身份，确保归档证据入口已移除，而不是被压缩或滚动裁剪。
+/// Check identities of real drawn elements, ensuring the archive evidence entry was removed rather than compressed or clipped by scroll.
 ///
 /// @author kongweiguang
 fn assert_archive_control_absent(
@@ -1785,7 +1785,7 @@ fn assert_archive_control_absent(
     Ok(())
 }
 
-/// 折叠后列表和各任务均不应挂载，避免用裁剪或减少行数冒充关闭。
+/// After collapse, list and tasks must all be unmounted, avoiding disguising closure by clipping or fewer rows.
 ///
 /// @author kongweiguang
 fn assert_collapsed_transfer_rows(
@@ -1812,7 +1812,7 @@ fn assert_collapsed_transfer_rows(
     Ok(())
 }
 
-/// 百分比要在任务行和滚动视口内完整绘制；真实数值仍由传输摘要和投影测试负责。
+/// Percentages must draw fully within task rows and the scroll viewport; real values are still owned by transfer summaries and projection tests.
 ///
 /// @author kongweiguang
 fn assert_transfer_percentage_visible(
@@ -1841,7 +1841,7 @@ fn assert_transfer_percentage_visible(
     Ok(())
 }
 
-/// 复用逐帧几何驱动的真实滚轮扫描，避免窄队列的固定步长跨过整行并保留诊断证据。
+/// Reuse the per-frame geometry-driven real wheel scan, avoiding fixed steps in a narrow queue skipping whole rows and retaining diagnostic evidence.
 ///
 /// @author kongweiguang
 async fn scroll_queue_to_selector(
@@ -1862,7 +1862,7 @@ async fn scroll_queue_to_selector(
     .await
 }
 
-/// 容忍设备像素舍入，同时要求整行处于滚动区和窗口的共同可视范围。
+/// Tolerate device pixel rounding while requiring the whole row within the shared scroll and window visible range.
 ///
 /// @author kongweiguang
 fn bounds_inside_clip(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
@@ -1955,7 +1955,7 @@ async fn wait_for_conflict(
     .await
 }
 
-/// 先核对精确 fixture 冲突，再点击生产取消按钮，真实事件不能被 owner 方法调用代替。
+/// First check the exact fixture conflict, then click the production cancel button; real events cannot be replaced by owner method calls.
 ///
 /// @author kongweiguang
 async fn cancel_conflict(
@@ -1973,7 +1973,7 @@ async fn cancel_conflict(
     )
 }
 
-/// 精确冲突计划就绪后点击对应策略；后续队列回读证明受理和结果，按钮回调自身也必须可靠。
+/// Click the matching policy once the exact conflict plan is ready; later queue read-back proves acceptance and result, and the button callback itself must be reliable.
 ///
 /// @author kongweiguang
 async fn resolve_conflict(
@@ -2078,7 +2078,7 @@ async fn assert_no_new_transfer(
     Ok(())
 }
 
-/// 在共享执行器回读真实目录属性，防止覆盖权限策略虽有单测却未接入实际远端发布路径。
+/// Read back real directory attributes on the shared executor, preventing overwrite permission policy having unit tests but not wired into the actual remote publish path.
 ///
 /// @author kongweiguang
 async fn assert_remote_mode(

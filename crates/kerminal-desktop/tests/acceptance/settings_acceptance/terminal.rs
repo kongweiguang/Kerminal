@@ -1,4 +1,4 @@
-//! 终端设置通过真实控件、持久化与活动 PTY 投影进行隔离验收。
+//! Terminal settings acceptance via real controls, persistence, and active PTY projection.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::preferences::TerminalColorScheme;
 
 use super::*;
 
-/// 验证主题随应用明暗切换，并逐项核对系统字体和数值控件的实际结果。
+/// Verify theme follows app light/dark switching and check actual system font and numeric control results item by item.
 ///
 /// @author kongweiguang
 pub(super) async fn verify(
@@ -26,7 +26,7 @@ pub(super) async fn verify(
     Ok(checks)
 }
 
-/// 从真实设置控件往返切换并读取磁盘，避免仅更新草稿也被误判为执行位置已保存。
+/// Round-trip via real settings controls and read disk, avoiding judging saved execution location from draft updates alone.
 async fn verify_assistant_routing(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -74,7 +74,7 @@ async fn verify_assistant_routing(
     })
 }
 
-/// 选定一个与初始值不同的终端主题，再核对深浅应用主题下的 PTY 实际色盘。
+/// Select a terminal theme different from the initial value, then check the actual PTY palette under light/dark app themes.
 ///
 /// @author kongweiguang
 async fn verify_theme(
@@ -170,7 +170,7 @@ async fn verify_theme(
     })
 }
 
-/// 从系统清单选择唯一可搜索字体，避免预置字体列表或回退值掩盖持久化错误。
+/// Choose the sole searchable font from the system list, avoiding preset font lists or fallbacks masking persistence errors.
 ///
 /// @author kongweiguang
 async fn verify_font(
@@ -249,7 +249,7 @@ async fn verify_font(
     })
 }
 
-/// 真实点击字号步进按钮并测试上下界，再将实际终端投影与持久化值比较。
+/// Really click font size stepper buttons and test upper/lower bounds, then compare actual terminal projection with persisted value.
 ///
 /// @author kongweiguang
 async fn verify_font_size(
@@ -315,7 +315,7 @@ async fn verify_font_size(
     })
 }
 
-/// 将行高比率投影为千分数，验证 0.05 步进和 1.0–1.8 两端的真实行为。
+/// Project line height ratio as per-mille and verify the 0.05 step and both 1.0-1.8 ends.
 ///
 /// @author kongweiguang
 async fn verify_line_height(
@@ -379,7 +379,7 @@ async fn verify_line_height(
     })
 }
 
-/// 等待输入、实际终端字体度量和 CAS 保存同时收敛，避免用输入回显代替生效。
+/// Wait for input, actual terminal font metrics, and CAS save to converge together, avoiding input echo substituting for effect.
 ///
 /// @author kongweiguang
 async fn wait_for_font_size(
@@ -395,7 +395,7 @@ async fn wait_for_font_size(
     Ok(())
 }
 
-/// 用舍入后的真实渲染比例等待行高生效，浮点误差不影响上下界判断。
+/// Wait for line height effect using the rounded real render ratio; float error does not affect bound checks.
 ///
 /// @author kongweiguang
 async fn wait_for_line_height(

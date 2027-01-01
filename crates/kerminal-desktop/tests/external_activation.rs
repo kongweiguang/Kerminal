@@ -1,4 +1,4 @@
-//! 单实例协议和 CLI 参数边界测试。
+//! Single-instance protocol and CLI argument boundary tests.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use external_activation::{
 };
 use kerminal_application::platform::ExternalActivation;
 
-/// 确认版本化 envelope 往返保留 Unicode 参数与工作目录，调试输出不展开原始参数。
+/// Confirm versioned envelope round trip preserves Unicode arguments and working directory; debug output does not expand raw arguments.
 #[test]
 fn versioned_external_payload_round_trips_without_debugging_arguments() {
     let request = ActivationRequest::External(ExternalActivation {
@@ -27,7 +27,7 @@ fn versioned_external_payload_round_trips_without_debugging_arguments() {
     assert!(!format!("{request:?}").contains("用户@example.com"));
 }
 
-/// 首次启动和单实例转发使用同一 argv 契约，JSON 与第三方参数不能在传输中改写。
+/// First launch and single-instance forwarding use the same argv contract; JSON and third-party arguments cannot be rewritten in transit.
 ///
 /// @author kongweiguang
 #[test]
@@ -55,7 +55,7 @@ fn real_executable_external_arguments_survive_cold_and_forwarded_activation() {
     }
 }
 
-/// 保留现有简单二次启动消息，同时拒绝未知版本、未知字段和不完整外部请求。
+/// Keep existing simple second-launch messages while rejecting unknown versions, unknown fields, and incomplete external requests.
 #[test]
 fn decoder_accepts_legacy_focus_but_fails_closed_on_unknown_contracts() {
     assert_eq!(
@@ -78,7 +78,7 @@ fn decoder_accepts_legacy_focus_but_fails_closed_on_unknown_contracts() {
     }
 }
 
-/// 证明外层 serde JSON string frame 也受限，避免内部 JSON 转义后突破 IPC 出站上限。
+/// Prove the outer serde JSON string frame is also limited, avoiding internal JSON escaping exceeding the IPC outbound limit.
 #[test]
 fn encoder_rejects_payloads_larger_than_transport_frame_limit() {
     let request = ActivationRequest::External(ExternalActivation {
@@ -94,7 +94,7 @@ fn encoder_rejects_payloads_larger_than_transport_frame_limit() {
     assert!(encode_message(&request).is_err());
 }
 
-/// 首次进程和二次进程的 OS 参数都拒绝 lossy UTF-8 转换，避免改变目标身份。
+/// OS arguments of both first and second processes reject lossy UTF-8 conversion, avoiding changing target identity.
 #[test]
 fn native_non_unicode_arguments_and_working_directory_are_rejected() {
     let invalid = non_unicode_os_string();
@@ -114,7 +114,7 @@ fn native_non_unicode_arguments_and_working_directory_are_rejected() {
     );
 }
 
-/// 无外部参数时返回 None，让主实例正常启动而二次实例单独编码为聚焦请求。
+/// Return None without external arguments so the primary starts normally while secondary encodes a focus request separately.
 #[test]
 fn ordinary_process_start_has_no_external_activation() {
     assert!(
@@ -129,7 +129,7 @@ fn ordinary_process_start_has_no_external_activation() {
     );
 }
 
-/// 请求队列固定为 16 项，满载时拒绝额外同步提交而不悄悄丢失旧请求。
+/// The request queue is fixed at 16 items; when full, reject extra sync submissions without silently dropping old requests.
 #[test]
 fn activation_queue_has_a_hard_capacity() {
     let (sender, mut receiver) = activation_queue();
@@ -147,7 +147,7 @@ fn activation_queue_has_a_hard_capacity() {
     }
 }
 
-/// 确认异步 IPC 转发在队列满时等待空位，并在容量释放后保留原请求。
+/// Confirm async IPC forwarding waits for a slot when full and keeps the original request after capacity frees.
 #[tokio::test]
 async fn async_submit_waits_for_capacity_without_losing_request() {
     let (sender, mut receiver) = activation_queue();
@@ -191,7 +191,7 @@ async fn async_submit_waits_for_capacity_without_losing_request() {
     assert_eq!(receiver.recv().await, Some(expected));
 }
 
-/// 在平台原生扩展上构造不能表示为 UTF-8 的 OsString，不把字符替换成错误主机名。
+/// Build an OsString not representable as UTF-8 on the platform-native extension, not replacing characters into a wrong host name.
 fn non_unicode_os_string() -> OsString {
     #[cfg(unix)]
     {

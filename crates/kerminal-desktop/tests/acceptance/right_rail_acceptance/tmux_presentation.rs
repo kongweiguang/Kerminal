@@ -1,4 +1,4 @@
-//! tmux 固定栏的真实鼠标、请求代次与刷新几何验收；仅操作隔离夹具。
+//! Real mouse, request generation, and refresh geometry acceptance for the tmux fixed bar; operates only on the isolated fixture.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use super::{
     menus, wait_for_stable_frame,
 };
 
-/// 聚焦 tmux 的只读三主题验收，避免其它工具的完整流程遮蔽当前交互的证据。
+/// Focused read-only three-theme acceptance for tmux, avoiding full flows of other tools masking current interaction evidence.
 /// @author kongweiguang
 pub(super) async fn capture_themes(
     cx: &mut AsyncApp,
@@ -74,7 +74,7 @@ pub(super) async fn capture_themes(
     Ok(states)
 }
 
-/// 同步回读生产状态，保证 Loading 检查发生在异步网络回执被调度之前。
+/// Synchronously read back production state so the Loading check happens before async network receipts are scheduled.
 /// @author kongweiguang
 fn presentation(
     cx: &mut AsyncApp,
@@ -92,7 +92,7 @@ fn presentation(
         .ok_or_else(|| io::Error::other("tmux 验收目标或面板失效").into())
 }
 
-/// 实际元素消失即失败，不允许用可选坐标跳过列表被 loading 卡替换的回归。
+/// Actual element disappearance is failure; never skip the list-replaced-by-loading regression via optional coordinates.
 /// @author kongweiguang
 fn list_y(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<f32, Box<dyn Error>> {
     window
@@ -105,7 +105,7 @@ fn list_y(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<f32, Box<dyn Err
         .map_err(Into::into)
 }
 
-/// 每个主题均点击真实标题与刷新按钮，验证静态折叠、单次读取、防重复提交和列表稳定。
+/// Each theme clicks real title and refresh buttons, verifying static collapse, single read, duplicate submission prevention, and list stability.
 /// @author kongweiguang
 pub(super) async fn check_refresh_and_quickref(
     cx: &mut AsyncApp,
@@ -152,7 +152,7 @@ pub(super) async fn check_refresh_and_quickref(
         )
         .await?,
     );
-    // 等待稳定截图也给异步事件充分调度机会，避免只检查点击瞬间漏掉迟发读取。
+    // Waiting for a stable screenshot also gives async events scheduling chances, avoiding missing late reads by checking only the click instant.
     if presentation(cx, root, window, host)? != expanded {
         return Err(io::Error::other("快捷命令展开后发生迟发刷新").into());
     }
@@ -215,7 +215,7 @@ pub(super) async fn check_refresh_and_quickref(
         )
         .await?,
     );
-    // 恢复中性悬停状态，不能让测试自身遗留的按钮高亮污染后续折叠基线比对。
+    // Restore neutral hover state so test-leftover button highlight does not pollute later collapse baseline comparisons.
     window.update(cx, |_, window, app| {
         let _ = window.dispatch_event(MouseMoveEvent::default().to_platform_input(), app);
     })?;

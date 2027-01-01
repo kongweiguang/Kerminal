@@ -1,4 +1,4 @@
-//! 正式外部插件的两进程原生验收；平台输入与截图复用已有隔离工具，不注册静态测试插件。
+//! Two-process native acceptance for formal external plugins; platform input and screenshots reuse existing isolation tools without registering static test plugins.
 //! @author kongweiguang
 
 use crate::{
@@ -62,8 +62,8 @@ struct UiResult {
     deadline: Instant,
 }
 
-/// 先取得独立根的真实单实例身份，再走启动快照、冻结目录和正式运行服务装配。
-/// 成功报告只在界面退出、运行服务关闭和磁盘回读全部完成后提交；直接核对插件声明的 `state_version` 与透传状态快照。
+/// First acquire the real single-instance identity of an isolated root, then run startup snapshot, frozen catalog, and formal runtime service assembly.
+/// The success report commits only after UI exit, runtime service shutdown, and disk read-back complete; directly check the plugin-declared `state_version` and passthrough state snapshot.
 /// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let options = parse_options(std::env::args_os().skip(2))?;
@@ -173,8 +173,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 启动迁移早于日志初始化，仅在验收 stderr 输出错误链中的系统分类和错误码。
-/// 不展开路径或数据，遍历设上限避免异常错误链拖住验收；原错误与恢复语义保持不变。
+/// Startup migration precedes log initialization; write only the system category and error code from the error chain to acceptance stderr.
+/// Never expand paths or data; bound traversal so abnormal error chains do not stall acceptance; original error and recovery semantics stay unchanged.
 fn report_migration_io_error(error: &kerminal_application::AppError) {
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
     for depth in 0..16 {
@@ -190,7 +190,7 @@ fn report_migration_io_error(error: &kerminal_application::AppError) {
     }
 }
 
-/// 只接受已知且不重复的参数，输出根必须由调用方明确给出，不能回退用户目录。
+/// Accept only known, non-duplicate arguments; the output root must be explicitly provided by the caller and never falls back to the user directory.
 fn parse_options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io::Error> {
     let mut values = std::collections::BTreeMap::new();
     let mut arguments = arguments.into_iter();
@@ -252,7 +252,7 @@ fn parse_options(arguments: impl IntoIterator<Item = OsString>) -> Result<Option
     })
 }
 
-/// 尺寸使用与私有桌面启动器一致的逻辑像素范围，拒绝无效值而不静默截断。
+/// Sizes use the same logical pixel range as the private desktop launcher, rejecting invalid values instead of silently truncating.
 fn dimension(value: Option<OsString>, default: u32, min: u32, max: u32) -> Result<u32, io::Error> {
     let value = match value {
         Some(value) => value
@@ -268,12 +268,12 @@ fn dimension(value: Option<OsString>, default: u32, min: u32, max: u32) -> Resul
     }
 }
 
-/// 摘要绑定真实字节，使两个进程使用同一候选的证明不依赖文件名或版本文案。
+/// The digest binds real bytes so proof that two processes use the same candidate does not rely on file names or version text.
 fn digest(bytes: &[u8]) -> String {
     kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
-/// 冻结资源与实际可执行入口一起绑定，源码变化不能让重启验收跨过不同插件候选。
+/// Frozen resources are bound together with the actual executable entry so source changes cannot let restart acceptance cross different plugin candidates.
 ///
 /// @author kongweiguang
 fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
@@ -293,7 +293,7 @@ fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
                 .ok_or_else(|| io::Error::other("验收插件未声明当前平台可执行入口"))?;
             digest.update(fs::read(prepared.directory.join(main))?);
         }
-        // 无进程插件没有可执行入口，摘要只绑定冻结清单和资源，不能伪造进程字节。
+        // Processless plugins have no executable entry; the digest binds only frozen manifests and resources and cannot fake process bytes.
         PluginRuntime::None { .. } => {}
     }
     Ok(kerminal_infrastructure::encode_lower_hex(
@@ -301,8 +301,8 @@ fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
     ))
 }
 
-/// 读取真实应用端口，并与生产设置页共用已校验 schema；schema 不属于网页资源表。
-/// 不从插件界面或验收期望值构造落盘结果，原保存、设置和草稿断言保持独立回读。
+/// Read the real application port and share the validated schema with the production settings page; the schema is not part of the web resource table.
+/// Do not construct persisted results from plugin UI or acceptance expectations; original save, settings, and draft assertions keep independent read-back.
 async fn read_disk(
     services: &AppServices,
     prepared: &PreparedPlugin,

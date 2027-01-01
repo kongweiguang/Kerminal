@@ -1,4 +1,4 @@
-//! 原生视图仅依赖应用端口；桌面在此把 UI 异步契约接到唯一运行服务与 Vault。
+//! Native views depend only on application ports; desktop connects the UI async contract to the sole runtime service and Vault here.
 //! @author kongweiguang
 
 use std::{
@@ -26,7 +26,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// UI 工厂共享同一适配器，实例之间只交换带完整身份的消息。
+/// UI factories share the same adapter; instances exchange only messages carrying full identity.
 pub struct DesktopViewRuntime {
     runtime: Arc<PluginRuntimeService>,
     process: Arc<dyn PluginProcessPort>,
@@ -35,7 +35,7 @@ pub struct DesktopViewRuntime {
 }
 
 impl DesktopViewRuntime {
-    /// 所有 owner 由组合根注入，适配器不创建进程、线程池或存储根。
+    /// All owners are injected by the composition root; adapters create no process, thread pool, or storage root.
     pub fn new(
         runtime: Arc<PluginRuntimeService>,
         process: Arc<dyn PluginProcessPort>,
@@ -50,7 +50,7 @@ impl DesktopViewRuntime {
     }
 }
 
-/// 静态插件与 Oneshot 插件以零代次表示无常驻进程；Sidecar 未就绪不能被视为已准备好。
+/// Static and Oneshot plugins use generation zero to mean no resident process; an unready Sidecar cannot be treated as ready.
 ///
 /// @author kongweiguang
 fn generation(
@@ -71,7 +71,7 @@ fn generation(
     }
 }
 
-/// 统一解析 `view.open` 请求里的可选持久化恢复状态，禁止只提供版本号或状态体其一。
+/// Uniformly parse the optional persisted recovery state in `view.open` requests; never supply only the version or only the state body.
 ///
 /// @author kongweiguang
 fn parse_open_saved_state(params: &Value) -> AppResult<Option<PluginViewSavedState>> {
@@ -89,7 +89,7 @@ fn parse_open_saved_state(params: &Value) -> AppResult<Option<PluginViewSavedSta
 }
 
 impl AsyncViewRuntime for DesktopViewRuntime {
-    /// 指定实例重试沿用应用层登记身份及同一截止时间，绝不重放此前动作。
+    /// Retrying a specified instance reuses the application-layer registered identity and the same deadline; never replays prior actions.
     fn retry_reopen(
         &self,
         identity: PluginViewIdentity,
@@ -100,7 +100,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         Box::pin(async move { runtime.retry_reopen(identity, deadline, cancellation).await })
     }
 
-    /// 首次打开失败后的显式重试走 `retry_open`，先解除监督器失败状态再重新握手打开视图。
+    /// Explicit retry after an initial open failure goes through `retry_open`, clearing the supervisor failure state before re-handshaking to open the view.
     ///
     /// @author kongweiguang
     fn retry_open(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply> {
@@ -136,7 +136,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         })
     }
 
-    /// 新建视图使用开发重载后已经确认的资源，不重新访问插件目录。
+    /// New views use resources already confirmed after dev reload and do not revisit the plugin directory.
     fn prepared_plugin(
         &self,
         plugin: &PluginId,
@@ -144,7 +144,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         self.runtime.prepared_plugin(plugin).map(Some)
     }
 
-    /// 显式映射生命周期方法，不能让任意 UI 方法旁路应用层的实例和权限门禁。
+    /// Explicitly map lifecycle methods so arbitrary UI methods cannot bypass application-layer instance and permission gates.
     fn request(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply> {
         let runtime = self.runtime.clone();
         let process = self.process.clone();
@@ -202,7 +202,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
                 _ => return Err(AppError::invalid("原生视图请求方法无效")),
             };
             Ok(RuntimeReply {
-                // 关闭只确认实例已回收；进程崩溃后没有可查询的就绪代次。
+                // Close only confirms the instance is reclaimed; after a process crash there is no ready generation to query.
                 process_generation: if closing {
                     expected_generation.unwrap_or(0)
                 } else {
@@ -213,7 +213,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         })
     }
 
-    /// 显隐不会销毁进程或重建视图；所有参数都绑定原实例。
+    /// Show/hide neither destroys the process nor rebuilds the view; all parameters bind to the original instance.
     fn notify(&self, request: RuntimeRequest) -> RuntimeFuture<()> {
         let runtime = self.runtime.clone();
         Box::pin(async move {
@@ -236,7 +236,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         })
     }
 
-    /// 先建立监听再打开视图，首个补丁不会因异步激活而丢失。
+    /// Subscribe before opening the view so the first patch is not lost to async activation.
     fn subscribe(&self, identity: &PluginViewIdentity) -> AppResult<Box<dyn RuntimeSubscription>> {
         Ok(Box::new(DesktopViewSubscription {
             receiver: self.runtime.subscribe(),
@@ -245,7 +245,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         }))
     }
 
-    /// 同步快照仅访问应用内存，不能在 GPUI 保存工作区时阻塞等待进程。
+    /// Synchronous snapshots only access application memory and must not block waiting for processes while GPUI saves the workspace.
     fn cached_state(
         &self,
         identity: &PluginViewIdentity,
@@ -253,7 +253,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         self.runtime.cached_state(identity)
     }
 
-    /// 订阅落后后读取应用层权威数据；UI 仍由自身状态保留未提交草稿。
+    /// After the subscription falls behind, read authoritative application data; the UI still keeps uncommitted drafts in its own state.
     fn cached_data(&self, identity: &PluginViewIdentity) -> AppResult<Option<Value>> {
         let mut revisions = self
             .revisions
@@ -269,7 +269,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
         Ok(snapshot.map(|snapshot| snapshot.data))
     }
 
-    /// 原生秘密字段只创建 Vault 引用；明文从不进入插件数据快照或 RPC。
+    /// Native secret fields create only Vault references; plaintext never enters plugin data snapshots or RPC.
     fn store_secret(
         &self,
         identity: PluginViewIdentity,
@@ -299,7 +299,7 @@ struct DesktopViewSubscription {
 }
 
 impl Drop for DesktopViewSubscription {
-    /// 订阅随所属实例结束时释放修订游标，长期反复开关标签不会积累身份条目。
+    /// Release the revision cursor when the owning instance ends, so repeated tab open/close does not accumulate identity entries.
     fn drop(&mut self) {
         if let Ok(mut revisions) = self.revisions.lock() {
             revisions.remove(&self.identity);
@@ -308,7 +308,7 @@ impl Drop for DesktopViewSubscription {
 }
 
 impl RuntimeSubscription for DesktopViewSubscription {
-    /// 单个实例消费自己的事件；取消和发送端关闭分别结束等待，不借用当前选中的 Tab。
+    /// Each instance consumes its own events; cancellation and sender closure end the wait separately without borrowing the currently selected Tab.
     fn recv(&mut self, cancellation: CancellationToken) -> RuntimeEventFuture<'_> {
         Box::pin(async move {
             loop {

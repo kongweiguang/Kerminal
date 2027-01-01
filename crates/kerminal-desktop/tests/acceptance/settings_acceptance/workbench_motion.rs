@@ -1,4 +1,4 @@
-//! 工作台侧栏短过渡的原生 present 采样，不将离屏绘制或 PTY 耗时称为帧延迟。
+//! Native present sampling for short workbench sidebar transitions; offscreen drawing or PTY time is not frame latency.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ mod intervals;
 
 const MOTION_ACCEPTANCE_ENV: &str = "KERMINAL_WORKBENCH_MOTION_ACCEPTANCE";
 
-/// 仅在显式启用时运行耗时的动效专项，普通工作台验收不改变采样条件。
+/// Run the time-consuming motion specialty only when explicitly enabled; ordinary workbench acceptance changes no sampling conditions.
 ///
 /// @author kongweiguang
 pub(super) fn requested() -> bool {
@@ -66,7 +66,7 @@ struct MotionReport {
     frame: kerminal_ui::acceptance_metrics::WindowFrameMetrics,
 }
 
-/// 同时记录 HWND 的显示标志和 UI 线程焦点，避免仅用 GPUI 缓存状态推断原生窗口可见。
+/// Record both the HWND show flag and UI-thread focus, avoiding inferring native window visibility from GPUI cache alone.
 #[cfg(feature = "acceptance-metrics")]
 #[cfg_attr(not(windows), allow(dead_code))]
 struct MotionNativeWindowState {
@@ -77,8 +77,8 @@ struct MotionNativeWindowState {
     owner_thread_id: Option<u32>,
 }
 
-/// 复用生产按钮和真实平台帧回调；输入与帧共用预热后的区间，不把程序分发事件称为物理输入。
-/// 自动采样不切换用户桌面，也不强行制造待测帧。
+/// Reuse production buttons and real platform frame callbacks; input and frames share the warmed interval, not calling program dispatch physical input.
+/// Automatic sampling never switches the user desktop or forces frames under test.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -310,7 +310,7 @@ pub(super) async fn capture(
     Ok(())
 }
 
-/// 在已有生产帧中分发点击并记录其前置时间，保留真实动画起点的保守下界。
+/// Dispatch clicks in existing production frames and record their lead time, keeping a conservative lower bound for real animation start.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -329,7 +329,7 @@ fn toggle_sidebar(
     })??)
 }
 
-/// 从最后一个真实呈现的界面读取侧栏归属，并拒绝把失焦窗口的稀疏帧混入性能样本。
+/// Read sidebar ownership from the last really presented UI and reject mixing sparse frames of unfocused windows into performance samples.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -344,7 +344,7 @@ fn sidebar_visible(
     })??)
 }
 
-/// 必须先观察到真实侧栏内的已注册按钮，再把其卸载视作关闭，避免未注册的容器 ID 始终返回假值。
+/// Must first observe a registered button inside the real sidebar before treating its unmount as close, avoiding unregistered container IDs always returning fake values.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -365,8 +365,8 @@ async fn wait_initial_sidebar(
     }
 }
 
-/// 仅对已证明归属的私有窗口执行真实显示，让 GPUI 通过系统可见性事件更新缓存。
-/// 平台的 SetWindowPos 显示路径在此验收环境中未同步缓存，不能把原生标志冒充 GPUI 状态。
+/// Only perform real show on a private window with proven ownership, letting GPUI update cache via system visibility events.
+/// The platform SetWindowPos show path does not sync cache in this acceptance environment; native flags cannot impersonate GPUI state.
 ///
 /// @author kongweiguang
 #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -392,9 +392,9 @@ async fn show_private_motion_window(
                 "motion window was visible or minimized before explicit private-window show",
             ));
         }
-        // SAFETY: HWND 已核对本进程、当前 UI 线程和非输入桌面；显示不会切换用户桌面或注入输入。
+        // SAFETY: HWND was verified for this process, current UI thread, and non-input desktop; showing does not switch the user desktop or inject input.
         let activation_attempt = unsafe {
-            // ShowWindow 的返回值是之前的可见状态，实际显示结果由后续双重门禁核对。
+            // ShowWindow's return value is the previous visibility state; actual show result is verified by the later double gate.
             let previously_visible = ShowWindow(hwnd as _, SW_SHOWNA) != 0;
             SetLastError(0);
             let previous_active = SetActiveWindow(hwnd as _);
@@ -457,7 +457,7 @@ async fn show_private_motion_window(
     }
 }
 
-/// 只查询 HWND 的显示、最小化、归属和调用线程焦点，区分原生状态与 GPUI 延迟更新。
+/// Query only HWND show, minimized, ownership, and calling-thread focus, distinguishing native state from delayed GPUI updates.
 ///
 /// @author kongweiguang
 #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -467,7 +467,7 @@ fn native_motion_window_state(hwnd: usize) -> MotionNativeWindowState {
         WindowsAndMessaging::{GetWindowThreadProcessId, IsIconic, IsWindowVisible},
     };
 
-    // SAFETY: HWND 已由调用方核对归属；API 只读取状态并写入本地 PID 槽。
+    // SAFETY: HWND ownership was verified by the caller; the API only reads state and writes the local PID slot.
     let mut process_id = 0;
     let (visible, iconic, focus, thread_id) = unsafe {
         (
@@ -486,7 +486,7 @@ fn native_motion_window_state(hwnd: usize) -> MotionNativeWindowState {
     }
 }
 
-/// 对固定标题反查 HWND，并逐次核对当前进程与 GPUI UI 线程，不能对其他窗口设置焦点。
+/// Look up HWND by fixed title and verify current process and GPUI UI thread each time; never set focus on other windows.
 ///
 /// @author kongweiguang
 #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -499,7 +499,7 @@ fn owned_motion_window(
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // SAFETY: 标题以 NUL 结尾，Win32 只读取调用期间有效的字符串与 PID 输出指针。
+    // SAFETY: The title is NUL-terminated; Win32 reads only strings valid during the call and the PID output pointer.
     let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
     if hwnd.is_null() {
         return Err(io::Error::other("private motion window was not found"));
@@ -516,7 +516,7 @@ fn owned_motion_window(
     Ok(hwnd as usize)
 }
 
-/// 每次输入和读帧都重新核对桌面、窗口归属与焦点，失去隔离后立即终止采样。
+/// Recheck desktop, window ownership, and focus on every input and frame read; stop sampling immediately when isolation is lost.
 ///
 /// @author kongweiguang
 #[cfg(all(windows, feature = "acceptance-metrics"))]
@@ -548,7 +548,7 @@ fn ensure_motion_window(
     Ok((evidence, native_window))
 }
 
-/// 其它平台没有本专项所需的 Win32 私有桌面证据，不能把可见窗口误认为已隔离。
+/// Other platforms lack the Win32 private desktop evidence needed here; visible windows cannot be mistaken for isolated.
 ///
 /// @author kongweiguang
 #[cfg(all(not(windows), feature = "acceptance-metrics"))]
@@ -559,7 +559,7 @@ async fn show_private_motion_window(
     Err(io::Error::other("motion acceptance requires a Windows private desktop").into())
 }
 
-/// 非 Windows 平台保持失败关闭，防止缺失原生隔离实现时继续采集。
+/// Non-Windows platforms fail closed, preventing collection continuing without a native isolation implementation.
 ///
 /// @author kongweiguang
 #[cfg(all(not(windows), feature = "acceptance-metrics"))]
@@ -578,7 +578,7 @@ fn ensure_motion_window(
     ))
 }
 
-/// 专项被请求但 profiler 未编译时明确失败，避免零样本被误记为通过。
+/// Fail explicitly when the specialty is requested but the profiler is not compiled, avoiding zero samples being recorded as pass.
 ///
 /// @author kongweiguang
 #[cfg(not(feature = "acceptance-metrics"))]

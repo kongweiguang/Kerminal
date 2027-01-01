@@ -1,4 +1,4 @@
-//! 离线配置校验 CLI；不启动桌面 runtime 或配置仓储恢复流程。
+//! Offline config validation CLI; starts neither the desktop runtime nor the config repository recovery flow.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ const VALIDATE_CONFIG_ARGUMENT: &str = "--validate-config";
 const INVALID_REPORT_EXIT_CODE: i32 = 1;
 const COMMAND_ERROR_EXIT_CODE: i32 = 2;
 
-/// 仅在命令行首参匹配时接管启动；保留原生参数以兼容 Windows 非 UTF-8 路径。
+/// Take over startup only when the first CLI argument matches; keep native arguments to support non-UTF-8 Windows paths.
 ///
 /// @author kongweiguang
 pub(crate) fn run_from_args<I>(arguments: I) -> Option<i32>
@@ -40,7 +40,7 @@ where
     }
 }
 
-/// 接受一个显式根路径，避免 validator 静默改用默认用户目录或吞掉额外参数。
+/// Accept one explicit root path so the validator neither silently falls back to the default user directory nor swallows extra arguments.
 ///
 /// @author kongweiguang
 fn parse_root_argument<I>(arguments: I) -> Option<Result<PathBuf, ()>>
@@ -62,7 +62,7 @@ where
     Some(Ok(PathBuf::from(root)))
 }
 
-/// 用冻结目录校验并输出 JSON；无效配置与执行失败保持不同退出码。
+/// Validate with the frozen catalog and output JSON; invalid config and execution failure keep distinct exit codes.
 ///
 /// @author kongweiguang
 fn run_validation(root: &Path, host_types: &HostConfigurationCatalog) -> i32 {

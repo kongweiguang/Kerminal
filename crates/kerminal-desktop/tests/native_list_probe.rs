@@ -1,4 +1,4 @@
-//! RPC 夹具边界测试，不打开桌面窗口。
+//! RPC fixture boundary tests without opening desktop windows.
 //!
 //! @author kongweiguang
 
@@ -7,14 +7,14 @@ mod protocol;
 
 use serde_json::{Value, json};
 
-/// 请求固定视图身份，避免测试通过错误的协议路径。
+/// Requests pin the view identity, avoiding tests using the wrong protocol path.
 fn request(start: usize, end: usize) -> Value {
     json!({"jsonrpc":"2.0", "id":7, "method":"view.fetch", "params": {
         "view":"native-probe", "instance":"native-probe-instance", "node":"rows", "range":[start,end]
     }})
 }
 
-/// 末页仍使用半开区间，不能越过十万行或预生成整份数据。
+/// The last page still uses a half-open range and cannot exceed 100k rows or pre-generate all data.
 #[test]
 fn fetches_only_the_requested_final_range() {
     let response = protocol::handle(&request(99_998, 100_000)).unwrap();
@@ -24,7 +24,7 @@ fn fetches_only_the_requested_final_range() {
     assert_eq!(response["result"]["rows"][1]["index"], 99_999);
 }
 
-/// 空、过宽、越界和目标身份错误都不得产生成功回执。
+/// Empty, over-wide, out-of-range, and wrong target identity must not produce success receipts.
 #[test]
 fn rejects_out_of_bounds_and_wrong_view() {
     assert!(protocol::handle(&request(2, 2)).is_err());

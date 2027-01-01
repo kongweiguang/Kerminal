@@ -1,4 +1,4 @@
-//! 将冻结的原生视图贡献装配到现有窗口宿主。
+//! Assemble frozen native view contributions into the existing window host.
 //! @author kongweiguang
 
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use kerminal_ui::{
 
 use super::assembly::DesktopPlugins;
 
-/// 先构造全部工厂再一次性交给 UI；失败时不能留下半套注册。
+/// Build all factories first, then hand them to the UI at once; failure must not leave a half-registered set.
 pub fn install(
     services: &mut AppServices,
     plugins: &DesktopPlugins,

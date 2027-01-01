@@ -1,4 +1,4 @@
-//! 桌面组合根的外部插件与扩展市场原子装配逻辑。
+//! Atomic assembly logic for external plugins and the extension marketplace in the desktop composition root.
 //!
 //! @author kongweiguang
 
@@ -16,9 +16,9 @@ use super::{
 };
 
 impl DesktopComposition {
-    /// 基础服务就绪后装配插件与扩展市场，二者共享状态仓储、设置事务和信任目录；
-    /// 优先消费启动构建时已读取的设置快照，避免冷启动重复读盘解析 `settings.toml`。
-    /// 可失败的目录准备先于后台任务，任务启动后立即保留 owner，后续失败仍可统一收尾。
+    /// Assemble plugins and the extension marketplace after base services are ready; both share the state repository, settings transaction, and trust catalog;
+    /// Prefer the settings snapshot already read during startup build to avoid re-reading and parsing `settings.toml` on cold start.
+    /// Fallible directory preparation precedes background tasks; once a task starts its owner is retained immediately so later failures can still be cleaned up uniformly.
     ///
     /// @author kongweiguang
     pub async fn install_external_plugins(
@@ -38,7 +38,7 @@ impl DesktopComposition {
             .system_locale
             .clone()
             .unwrap_or_else(|| "en".into());
-        // 复用启动阶段读取的一次性设置快照；后续重复或测试调用仍回源读取以保持一致性。
+        // Reuse the one-shot settings snapshot read during startup; later repeated or test calls still read from source for consistency.
         let plugin_defaults = match self.startup_plugin_settings.take() {
             Some(cached) => cached,
             None => match self.preferences.load_settings().await {
@@ -47,8 +47,8 @@ impl DesktopComposition {
                     plugin_catalog_url: loaded.settings.plugin_catalog_url,
                 },
                 Err(error) => {
-                    // 设置读取失败不能让已经打开的主工作台回退到恢复窗口；不装配外部插件，
-                    // 比用默认目录地址误启动外置代码更安全，原文件仍由仓储 CAS/恢复门禁保护。
+                    // A settings read failure must not push an already open main workbench back to the recovery window; do not assemble external plugins,
+                    // which is safer than mistakenly launching external code from a default directory address; original files remain protected by repository CAS/recovery gates.
                     tracing::warn!(
                         event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
                         code = error.public_code().as_str(),
@@ -120,11 +120,11 @@ impl DesktopComposition {
                 crate::plugins::startup::HOST_API.into(),
                 platform,
             )
-            // 显式绑定受监督进程端口，确保删除插件数据前可核查 Sidecar/Oneshot 活跃进程状态。
+            // Explicitly bind the supervised process port so Sidecar/Oneshot active process state can be checked before deleting plugin data.
             .with_process_port(plugins.process_port()),
         );
         use kerminal_application::extensions::ExternalPluginStartupMode;
-        // 安装偏好不会随安全模式改变，界面需要本次冻结的实际加载状态。
+        // Install preference does not change with safe mode; the UI needs the actual loaded state frozen for this run.
         let startup_mode = match (
             startup.snapshot.safe_mode,
             startup.restart_options().safe_mode,
@@ -133,7 +133,7 @@ impl DesktopComposition {
             (true, false) => ExternalPluginStartupMode::AutomaticSafeMode,
             (true, true) => ExternalPluginStartupMode::ExplicitSafeMode,
         };
-        // 候选服务只在局部克隆上累积外部字段；任何失败都不会污染正在运行的内置组合根。
+        // Candidate services accumulate external fields only on a local clone; any failure leaves the running built-in composition root unpolluted.
         let mut candidate_services = self.app_services.clone();
         candidate_services.extensions = Some(Arc::new(
             ExtensionsService::new(catalog, installer).with_startup_mode(startup_mode),
@@ -159,7 +159,7 @@ impl DesktopComposition {
             }
             return Err(error);
         }
-        // 所有可失败步骤均已完成，最后才发布共享 runtime 和候选服务，形成单一提交点。
+        // All fallible steps have completed; publish the shared runtime and candidate services last, forming a single commit point.
         self.mcp_controller
             .set_plugin_runtime(plugins.runtime.clone(), locale.clone());
         self.app_services = candidate_services;

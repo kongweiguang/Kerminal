@@ -1,6 +1,6 @@
-//! 恢复展示所需的纯状态、只读证据、偏好与双语文本。
+//! Pure state, read-only evidence, preferences, and bilingual text needed for recovery display.
 //!
-//! 不持有窗口或运行时服务；调用方必须在共享后台执行器中完成磁盘读取。
+//! Holds no window or runtime services; callers must perform disk reads on the shared background executor.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_application::{
 };
 use kerminal_ui::{StartupRecoveryDataState, StartupRecoveryPresentation};
 
-/// 跨重试保留的桌面恢复事实；恢复窗口展示状态由这些证据推导，不把未知失败伪装成未修改。
+/// Desktop recovery facts retained across retries; recovery window display state derives from this evidence, never disguising unknown failures as unmodified.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default)]
@@ -30,7 +30,7 @@ pub(crate) struct RecoveryContextState {
 }
 
 impl RecoveryContextState {
-    /// 只读预检发现待恢复事务时，事务本身已经证明可能存在中间变更。
+    /// When the read-only precheck finds a pending recovery transaction, the transaction itself already proves intermediate changes may exist.
     ///
     /// @author kongweiguang
     pub fn observe_inspection(&mut self, inspection: &DataMigrationInspection) {
@@ -39,7 +39,7 @@ impl RecoveryContextState {
         }
     }
 
-    /// 从成功回执保留变更位置和旧根备份名；空回执不能清除已有恢复事实。
+    /// Retain change location and old root backup name from successful receipts; empty receipts cannot clear existing recovery facts.
     ///
     /// @author kongweiguang
     pub fn observe_report(&mut self, report: &DataMigrationReport) {
@@ -66,7 +66,7 @@ impl RecoveryContextState {
         }
     }
 
-    /// 从受控错误详情和待恢复预检补充备份事实，绝不把底层错误正文直接交给界面。
+    /// Supplement backup facts from controlled error details and pending recovery prechecks; never hand underlying error text directly to the UI.
     ///
     /// @author kongweiguang
     pub fn observe_error(
@@ -128,7 +128,7 @@ struct RecoveryDiskEvidence {
     invalid_root: bool,
 }
 
-/// 综合跨重试状态、待恢复回执和目录证据，避免把未知或部分变更标成 Untouched。
+/// Combine cross-retry state, pending recovery receipts, and directory evidence to avoid labeling unknown or partial changes as Untouched.
 ///
 /// @author kongweiguang
 fn recovery_data_state(
@@ -193,7 +193,7 @@ fn recovery_data_state(
     StartupRecoveryDataState::Untouched
 }
 
-/// 结构化 journal/staging/orphan 问题也是部分变更证据；普通未来格式阻断不在此列。
+/// Structured journal/staging/orphan issues are also partial-change evidence; ordinary future-format blocking does not belong here.
 ///
 /// @author kongweiguang
 fn inspection_has_mutation_evidence(inspection: &DataMigrationInspection) -> bool {
@@ -208,7 +208,7 @@ fn inspection_has_mutation_evidence(inspection: &DataMigrationInspection) -> boo
         })
 }
 
-/// 只读扫描已知恢复目录和.pending 备份回执，不创建、修改或递归读取用户数据。
+/// Read-only scans known recovery directories and .pending backup receipts without creating, modifying, or recursively reading user data.
 ///
 /// @author kongweiguang
 fn read_recovery_disk_evidence(root: &Path) -> RecoveryDiskEvidence {
@@ -240,7 +240,7 @@ fn read_recovery_disk_evidence(root: &Path) -> RecoveryDiskEvidence {
     }
 }
 
-/// 只把未完成 active/staging 材料视为中断证据，已提交 journal 不再误报部分变更。
+/// Only unfinished active/staging material counts as interruption evidence; committed journals are no longer misreported as partial changes.
 ///
 /// @author kongweiguang
 fn migration_has_pending_material(root: &Path) -> bool {
@@ -277,7 +277,7 @@ fn migration_has_pending_material(root: &Path) -> bool {
     false
 }
 
-/// 恢复目录中的 staging intent 或缺少完成回执的操作目录都属于待确认现场。
+/// A staging intent in the recovery directory or an operation directory missing a completion receipt is an unconfirmed scene.
 ///
 /// @author kongweiguang
 fn recovery_has_pending_material(root: &Path) -> bool {
@@ -313,7 +313,7 @@ fn recovery_has_pending_material(root: &Path) -> bool {
     false
 }
 
-/// 读取有界、普通、非链接的.pending 备份回执；损坏或未来格式只返回保守未知。
+/// Read bounded, regular, non-link .pending backup receipts; corruption or future formats return only a conservative unknown.
 ///
 /// @author kongweiguang
 fn read_pending_backup_receipt(root: &Path) -> Option<String> {
@@ -333,7 +333,7 @@ fn read_pending_backup_receipt(root: &Path) -> Option<String> {
     valid_backup_directory_name(name).then(|| name.to_owned())
 }
 
-/// 从受控 detail 或错误源链提取备份名，底层路径和其它 source 文本绝不进入展示。
+/// Extract backup names from controlled details or the error source chain; underlying paths and other source text never reach display.
 ///
 /// @author kongweiguang
 fn backup_name_from_error(error: &AppError) -> Option<String> {
@@ -366,7 +366,7 @@ pub(crate) fn valid_backup_directory_name(name: &str) -> bool {
         && components.next().is_none()
 }
 
-/// 父目录存在、可读且非只读时始终保留独立目录逃生入口；此检查不创建测试文件。
+/// Keep the standalone directory escape entry whenever the parent exists, is readable, and is not read-only; this check creates no test files.
 ///
 /// @author kongweiguang
 fn writable_parent_directory(root: &Path) -> bool {
@@ -383,7 +383,7 @@ fn writable_parent_directory(root: &Path) -> bool {
     })
 }
 
-/// 读取有界普通文件；大小超限、链接、非文件和读取失败统统按不可用处理。
+/// Read bounded regular files; oversized, links, non-files, and read failures all count as unavailable.
 ///
 /// @author kongweiguang
 pub(crate) fn read_bounded_regular_file(path: &Path, maximum_bytes: u64) -> Option<Vec<u8>> {
@@ -399,7 +399,7 @@ pub(crate) fn read_bounded_regular_file(path: &Path, maximum_bytes: u64) -> Opti
     (bytes.len() as u64 <= maximum_bytes).then_some(bytes)
 }
 
-/// 优先展示 `~` 的根目录文本；无法 strip 的路径原样显示，不为了美化而访问磁盘。
+/// Prefer root text with `~`; display paths that cannot be stripped as-is without touching disk for cosmetics.
 ///
 /// @author kongweiguang
 pub(crate) fn data_root_display(root: &Path) -> String {
@@ -411,7 +411,7 @@ pub(crate) fn data_root_display(root: &Path) -> String {
     root.to_string_lossy().into_owned()
 }
 
-/// 将配置根转为词法绝对路径后再做 containment 检查；该过程不创建目录，也不解析用户摘要中的链接。
+/// Convert the config root to a lexical absolute path before the containment check; this creates no directory and resolves no links in user summaries.
 ///
 /// @author kongweiguang
 pub(crate) fn normalized_active_root(root: &Path) -> Result<PathBuf, String> {
@@ -425,7 +425,7 @@ pub(crate) fn normalized_active_root(root: &Path) -> Result<PathBuf, String> {
     Ok(crate::config_root::normalize_path(&absolute))
 }
 
-/// 目录打开策略只接受普通目录，防止摘要中的链接把操作带到数据根之外。
+/// The directory open policy accepts only ordinary directories, preventing links in summaries from taking the action outside the data root.
 ///
 /// @author kongweiguang
 pub(crate) fn is_plain_directory(path: &Path) -> bool {

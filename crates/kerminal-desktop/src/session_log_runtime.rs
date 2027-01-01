@@ -1,6 +1,6 @@
-//! 桌面与无头入口共享的终端录制端口装配。
+//! Terminal recording port assembly shared by desktop and headless entries.
 //!
-//! 录制目录是可选运行态能力；目录异常只关闭录制，不把核心终端或 MCP 启动一并失败。
+//! The recording directory is an optional runtime capability; directory anomalies only disable recording without failing core terminal or MCP startup.
 //!
 //! @author kongweiguang
 
@@ -17,14 +17,14 @@ use kerminal_domain::identity::SessionId;
 use kerminal_infrastructure::{session_logs::SessionLogStore, storage::StorageCoordinator};
 use tokio_util::sync::CancellationToken;
 
-/// 同时持有录制读写端口与原始输出端口，确保二者始终指向同一个后端。
+/// Hold both the recording read/write port and the raw output port so both always point to the same backend.
 pub(crate) struct SessionLogRuntime {
     recorder: Arc<dyn SessionOutputRecorder>,
     repository: Arc<dyn SessionLogRepository>,
 }
 
 impl SessionLogRuntime {
-    /// 优先打开真实目录；失败时仅降级录制能力，并用固定事件码保留脱敏诊断。
+    /// Prefer opening the real directory; on failure only degrade recording capability and keep sanitized diagnostics via fixed event codes.
     ///
     /// @author kongweiguang
     pub(crate) fn open(storage: StorageCoordinator) -> Self {
@@ -50,21 +50,21 @@ impl SessionLogRuntime {
         }
     }
 
-    /// 返回给 SessionManager 的原始输出端口；克隆不会创建新的 writer 或目录。
+    /// Raw output port returned to SessionManager; cloning creates no new writer or directory.
     ///
     /// @author kongweiguang
     pub(crate) fn recorder(&self) -> Arc<dyn SessionOutputRecorder> {
         self.recorder.clone()
     }
 
-    /// 返回给桌面录制用例的读写端口；无头入口不需要该端口。
+    /// Read/write port returned to desktop recording use cases; headless entries do not need it.
     ///
     /// @author kongweiguang
     pub(crate) fn repository(&self) -> Arc<dyn SessionLogRepository> {
         self.repository.clone()
     }
 
-    /// 按原端口回收 writer；不可用后端没有资源，安全无操作不冒充写入成功。
+    /// Reclaim the writer through the original port; an unavailable backend has no resources and safely no-ops without faking write success.
     ///
     /// @author kongweiguang
     pub(crate) async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
@@ -72,11 +72,11 @@ impl SessionLogRuntime {
     }
 }
 
-/// 录制目录不可用时的轻量端口实现；业务读写明确失败，原始输出生命周期按无资源契约降级。
+/// Lightweight port implementation when the recording directory is unavailable; business read/write explicitly fails, and raw output lifecycle degrades per the no-resource contract.
 #[derive(Debug, Default)]
 pub(crate) struct UnavailableSessionLogRepository;
 
-/// 构造不含路径、系统错误正文或用户数据的稳定不可用错误。
+/// Build stable unavailable errors containing no paths, system error text, or user data.
 ///
 /// @author kongweiguang
 fn unavailable<T>() -> AppResult<T> {
@@ -86,7 +86,7 @@ fn unavailable<T>() -> AppResult<T> {
 }
 
 impl SessionLogRepository for UnavailableSessionLogRepository {
-    /// 没有可用目录时拒绝启动录制，绝不返回看似已创建的日志状态。
+    /// Refuse to start recording without a usable directory; never return a log state that looks created.
     fn start<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -99,7 +99,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
         Box::pin(async { unavailable() })
     }
 
-    /// 没有活动 writer 时停止请求也明确报告能力不可用。
+    /// With no active writer, stop requests also explicitly report capability unavailable.
     fn stop<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -112,7 +112,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
         Box::pin(async { unavailable() })
     }
 
-    /// 状态查询不伪造“未录制”空状态，让调用方识别目录故障。
+    /// Status queries do not fake an empty "not recording" state so callers can detect directory failures.
     fn state<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -125,7 +125,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
         Box::pin(async { unavailable() })
     }
 
-    /// 历史列表不可用时返回类型化错误，不伪装成空目录。
+    /// Return typed errors when the history list is unavailable instead of disguising an empty directory.
     fn list_records<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -137,7 +137,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
         Box::pin(async { unavailable() })
     }
 
-    /// 删除请求不会在不可用后端上报告成功。
+    /// Delete requests never report success on an unavailable backend.
     fn delete_record<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -150,7 +150,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
         Box::pin(async { unavailable() })
     }
 
-    /// 导出请求不会创建替代文件或返回虚假记录。
+    /// Export requests create no substitute file and return no fake record.
     fn export_snapshot<'life0, 'async_trait>(
         &'life0 self,
         _cancellation: CancellationToken,
@@ -165,7 +165,7 @@ impl SessionLogRepository for UnavailableSessionLogRepository {
 }
 
 impl SessionOutputRecorder for UnavailableSessionLogRepository {
-    /// 没有活动录制时按端口契约忽略输出，不阻塞 PTY 读取，也不声称已入队。
+    /// With no active recording, ignore output per the port contract without blocking PTY reads or claiming it was enqueued.
     fn try_record_output(
         &self,
         _session_id: &SessionId,
@@ -175,7 +175,7 @@ impl SessionOutputRecorder for UnavailableSessionLogRepository {
         OutputRecordResult::Ignored
     }
 
-    /// 后端从未创建 writer，会话关闭只需返回真实的 inactive 状态。
+    /// The backend never created a writer, so session close only returns the true inactive state.
     fn finish_session<'life0, 'life1, 'async_trait>(
         &'life0 self,
         _session_id: &'life1 SessionId,
@@ -189,7 +189,7 @@ impl SessionOutputRecorder for UnavailableSessionLogRepository {
         Box::pin(async { Ok(SessionLogState::inactive()) })
     }
 
-    /// 不可用后端没有后台任务或文件句柄，关闭时无需等待且不会伪造写入回执。
+    /// An unavailable backend has no background tasks or file handles; close needs no waiting and never fakes write receipts.
     fn shutdown_until<'life0, 'async_trait>(
         &'life0 self,
         _deadline: Instant,

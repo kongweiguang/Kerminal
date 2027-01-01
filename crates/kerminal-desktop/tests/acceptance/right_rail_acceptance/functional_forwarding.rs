@@ -1,4 +1,4 @@
-//! 验证生产 SSH 隧道四种方向的新增、取消、真实数据面、停止和删除闭环。
+//! Verify create, cancel, real data plane, stop, and delete loops for all four production SSH tunnel directions.
 //!
 //! @author kongweiguang
 
@@ -94,7 +94,7 @@ enum CleanupReadback {
     State(ForwardState),
 }
 
-/// 通过生产新增表单依次验证四种隧道，远端 SOCKS 还须在同一 fixture shell 回读代理变量。
+/// Verify all four tunnel types through the production add form in turn; remote SOCKS must also read back proxy variables in the same fixture shell.
 ///
 /// @author kongweiguang
 pub(super) async fn run(
@@ -231,7 +231,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// 记录正式表单实际打开和取消回读，后续各方向仍各自走同一生产 Add 保存路径。
+/// Record the formal form actually opening and cancel read-back; later directions still each go through the same production Add save path.
 ///
 /// @author kongweiguang
 async fn verify_add_form_cancel(
@@ -294,7 +294,7 @@ async fn verify_add_form_cancel(
     .await
 }
 
-/// 三主题都通过真实提交按钮触发端口错误，表单保留且 toast 不遮挡底部操作。
+/// All three themes trigger port errors via real submit buttons; the form remains and toast does not cover bottom actions.
 ///
 /// @author kongweiguang
 async fn verify_forward_form_feedback(
@@ -380,7 +380,7 @@ async fn verify_forward_form_feedback(
     Ok(())
 }
 
-/// 使用 Kit 的当前帧节点识别真实输入或按钮；不可见节点不能作为布局证据。
+/// Identify real inputs or buttons via Kit's current-frame nodes; invisible nodes cannot be layout evidence.
 ///
 /// @author kongweiguang
 fn observed_bounds(
@@ -400,7 +400,7 @@ fn observed_bounds(
         .map_err(Into::into)
 }
 
-/// 只向私有窗口发送控件中心点击，确保校验经过真实按钮事件。
+/// Click control centers only into the private window, ensuring validation passes through real button events.
 ///
 /// @author kongweiguang
 fn click_observed_control(
@@ -437,7 +437,7 @@ fn click_observed_control(
     Ok(())
 }
 
-/// 仅容忍浮点绘制舍入，避免把可见布局跳动当作稳定。
+/// Tolerate only floating-point drawing rounding, avoiding treating visible layout jitter as stable.
 ///
 /// @author kongweiguang
 fn same_bounds(first: Bounds<Pixels>, second: Bounds<Pixels>) -> bool {
@@ -447,7 +447,7 @@ fn same_bounds(first: Bounds<Pixels>, second: Bounds<Pixels>) -> bool {
         && (first.size.height.as_f32() - second.size.height.as_f32()).abs() < 0.05
 }
 
-/// 直接比较两矩形交叉，避免通过 toast 所在层级猜测底层按钮是否被遮挡。
+/// Compare rectangle intersection directly, avoiding guessing from toast stacking whether underlying buttons are covered.
 ///
 /// @author kongweiguang
 fn overlaps(first: Bounds<Pixels>, second: Bounds<Pixels>) -> bool {
@@ -457,7 +457,7 @@ fn overlaps(first: Bounds<Pixels>, second: Bounds<Pixels>) -> bool {
         && second.origin.y < first.origin.y + first.size.height
 }
 
-/// 为每种类型使用独立名称与配置，并在任何生命周期失败后按同一 ID 清理资源。
+/// Use independent names and config per type, cleaning up resources by the same ID after any lifecycle failure.
 ///
 /// @author kongweiguang
 async fn run_forward_case(
@@ -514,7 +514,7 @@ async fn run_forward_case(
     Ok(())
 }
 
-/// 保存后验证真实协议、停止及确认删除；远端代理恢复验证必须跨越原定义删除。
+/// After saving verify the real protocol, stop, and confirmed delete; remote proxy restore verification must span deletion of the original definition.
 ///
 /// @author kongweiguang
 async fn run_forward_lifecycle(
@@ -725,7 +725,7 @@ async fn run_forward_lifecycle(
     Ok(())
 }
 
-/// 停止态的明确拒绝必须产生一次新的工作区提示，不能由旧状态或卡片文案冒充。
+/// Explicit rejection in stopped state must produce one new workspace notice, not impersonated by old state or card copy.
 ///
 /// @author kongweiguang
 async fn verify_proxy_unavailable_notice(
@@ -776,7 +776,7 @@ async fn verify_proxy_unavailable_notice(
     Ok(())
 }
 
-/// 在相同 SSH pane 设置互不相同的原值，再由生产菜单应用并用真实 shell 环境验证。
+/// Set distinct original values in the same SSH pane, then apply via the production menu and verify with the real shell environment.
 ///
 /// @author kongweiguang
 async fn verify_proxy_application(
@@ -932,7 +932,7 @@ async fn verify_proxy_application(
     Ok(binding)
 }
 
-/// 隧道删除后仍需在原 pane 显式恢复，并用子进程环境验证大小写两项原值均已恢复。
+/// After tunnel deletion, explicitly restore in the original pane and verify both original values (including case) via a child process environment.
 ///
 /// @author kongweiguang
 async fn verify_proxy_restoration(
@@ -1004,7 +1004,7 @@ async fn verify_proxy_restoration(
     Ok(())
 }
 
-/// 同一终端和同一转发状态逐个切换主题；恢复后的原行已删除，故不伪造菜单截图。
+/// Switch themes one by one for the same terminal and forwarding state; the restored original row is deleted, so no fake menu screenshot.
 ///
 /// @author kongweiguang
 async fn capture_proxy_result_themes(
@@ -1069,7 +1069,7 @@ async fn capture_proxy_result_themes(
     Ok(())
 }
 
-/// 点击真实刷新并立即重读代理门禁；原恢复动作在读取中只禁用，不丢失绑定或移动位置。
+/// Click real refresh and immediately re-read the proxy gate; the original restore action is only disabled while reading, without losing binding or moving position.
 ///
 /// @author kongweiguang
 async fn verify_refresh_stability(
@@ -1272,7 +1272,7 @@ async fn verify_refresh_stability(
     Ok(())
 }
 
-/// 只读状态必须同时满足提示符就绪、指定应用态和原转发身份；超时保留最近快照以区分执行与提示符问题。
+/// Read-only state must satisfy prompt readiness, specified app state, and original forwarding identity together; timeout keeps the latest snapshot to separate execution from prompt issues.
 ///
 /// @author kongweiguang
 async fn wait_proxy_state(
@@ -1308,7 +1308,7 @@ async fn wait_proxy_state(
     })
 }
 
-/// 主动更新当前 panel 后等待权威快照，避免测试自身的只读 shell 命令留下旧提示符投影。
+/// After actively updating the current panel, wait for the authoritative snapshot, avoiding the test's own read-only shell command leaving a stale prompt projection.
 ///
 /// @author kongweiguang
 fn refresh_proxy_projection(
@@ -1325,7 +1325,7 @@ fn refresh_proxy_projection(
     Ok(())
 }
 
-/// 在精确 UI binding 上执行 fixture 命令并等待新提示符；只重试注入前的明确拒绝，未知结果绝不重放。
+/// Run fixture commands on the exact UI binding and wait for a new prompt; retry only explicit rejections before injection, never replaying unknown outcomes.
 ///
 /// @author kongweiguang
 async fn run_fixture_shell(
@@ -1390,7 +1390,7 @@ async fn run_fixture_shell(
     Ok(())
 }
 
-/// 完成回执早于下个 OSC 133 提示符时等待新 epoch，期间始终验证原会话身份和截止时间。
+/// When completion receipts precede the next OSC 133 prompt, wait for a new epoch while always verifying original session identity and deadline.
 ///
 /// @author kongweiguang
 async fn wait_fixture_prompt(
@@ -1434,7 +1434,7 @@ async fn wait_fixture_prompt(
     }
 }
 
-/// 通过真实菜单项的无障碍标签和窗口内鼠标事件触发，防止测试绕过产品菜单接线。
+/// Trigger through the real menu item's accessibility label and in-window mouse events, preventing tests bypassing product menu wiring.
 ///
 /// @author kongweiguang
 async fn click_proxy_menu_item(
@@ -1515,7 +1515,7 @@ async fn click_proxy_menu_item(
     }
 }
 
-/// 打开或复用原 fixture 的生产删除确认，并等待对应 Root 弹层挂载。
+/// Open or reuse the original fixture's production delete confirmation and wait for the matching Root popup to mount.
 ///
 /// @author kongweiguang
 async fn open_forward_delete_confirmation(
@@ -1569,7 +1569,7 @@ async fn open_forward_delete_confirmation(
     .await
 }
 
-/// 异常后先回读删除/运行状态，再按原 ID 停止失败或活动资源并确认删除，避免重放未知请求。
+/// After an exception, first read back delete/running state, then stop failed or active resources by original ID and confirm delete, avoiding replaying unknown requests.
 ///
 /// @author kongweiguang
 async fn cleanup_forward(
@@ -1679,7 +1679,7 @@ async fn cleanup_forward(
 }
 
 impl CleanupReadback {
-    /// 删除已确认或状态已收敛后才继续清理；仍缺少回读时不猜测并继续写入。
+    /// Continue cleanup only after delete is confirmed or state converged; when read-back is still missing, do not guess and keep writing.
     ///
     /// @author kongweiguang
     fn into_state(self) -> Result<ForwardState, io::Error> {
@@ -1690,7 +1690,7 @@ impl CleanupReadback {
     }
 }
 
-/// 按转发方向执行实际 HTTP 或 SOCKS5 CONNECT，不以管理快照状态代替数据面成功。
+/// Execute actual HTTP or SOCKS5 CONNECT per forwarding direction; management snapshot state cannot substitute for data-plane success.
 ///
 /// @author kongweiguang
 async fn verify_active_data_plane(
@@ -1720,7 +1720,7 @@ async fn verify_active_data_plane(
     }
 }
 
-/// 先证明本机 fixture 正常且 WSL 不能直接连接同一回环端口，避免共享 localhost 掩盖错误出口。
+/// First prove the local fixture works and WSL cannot directly connect to the same loopback port, avoiding shared localhost masking a wrong exit.
 ///
 /// @author kongweiguang
 async fn verify_client_only_fixture(cx: &mut AsyncApp, port: u16) -> Result<(), Box<dyn Error>> {
@@ -1735,7 +1735,7 @@ async fn verify_client_only_fixture(cx: &mut AsyncApp, port: u16) -> Result<(), 
     Ok(())
 }
 
-/// 停止后本机 listener 必须拒绝 TCP；远端 listener 必须从 fixture WSL 清单和 loopback 消失。
+/// After stop the local listener must reject TCP; the remote listener must disappear from the fixture WSL list and loopback.
 ///
 /// @author kongweiguang
 async fn verify_stopped_data_plane(
@@ -1753,7 +1753,7 @@ async fn verify_stopped_data_plane(
     }
 }
 
-/// 在 GPUI background executor 中有限重试本机固定目标，并核对 HTTP 200 和 fixture 正文。
+/// On the GPUI background executor, retry the local fixed target a bounded number of times and verify HTTP 200 and fixture body.
 ///
 /// @author kongweiguang
 async fn verify_local_http(
@@ -1769,7 +1769,7 @@ async fn verify_local_http(
     Ok(())
 }
 
-/// 通过 Windows loopback 进入已由 WSL `ss` 确认的远端 SOCKS listener，再建立真实 SOCKS5 CONNECT。
+/// Enter the remote SOCKS listener already confirmed by WSL `ss` via Windows loopback, then establish a real SOCKS5 CONNECT.
 ///
 /// @author kongweiguang
 async fn verify_socks_http(
@@ -1791,7 +1791,7 @@ async fn verify_socks_http(
     Ok(())
 }
 
-/// 从 SSH fixture 一侧发起 SOCKS CONNECT，确保数据真正经过远端监听器返回本机目标。
+/// Initiate SOCKS CONNECT from the SSH fixture side, ensuring data truly returns to the local target through the remote listener.
 ///
 /// @author kongweiguang
 async fn verify_wsl_socks_http(
@@ -1810,7 +1810,7 @@ async fn verify_wsl_socks_http(
     Ok(())
 }
 
-/// 在隔离 fixture WSL 内读取远端 HTTP 监听的实际响应，验证 -R 的回程目标也能提供正文。
+/// Read the actual response of the remote HTTP listener inside the isolated fixture WSL, verifying -R return targets also serve the body.
 ///
 /// @author kongweiguang
 async fn verify_wsl_http(
@@ -1826,7 +1826,7 @@ async fn verify_wsl_http(
     Ok(())
 }
 
-/// 在 fixture WSL 清单和 loopback 均确认远端 SOCKS listener 已开放后才开始协议探测。
+/// Start protocol probing only after the fixture WSL list and loopback both confirm the remote SOCKS listener is open.
 ///
 /// @author kongweiguang
 async fn verify_wsl_listener_open(cx: &mut AsyncApp, bind_port: u16) -> Result<(), Box<dyn Error>> {
@@ -1836,7 +1836,7 @@ async fn verify_wsl_listener_open(cx: &mut AsyncApp, bind_port: u16) -> Result<(
     Ok(())
 }
 
-/// 用同一 loopback 连接路径确认停止的本机固定或 SOCKS listener 不再接受连接。
+/// Use the same loopback path to confirm stopped local fixed or SOCKS listeners no longer accept connections.
 ///
 /// @author kongweiguang
 async fn verify_local_port_refused(
@@ -1849,7 +1849,7 @@ async fn verify_local_port_refused(
     Ok(())
 }
 
-/// 通过 fixture WSL `ss` 和实际 /dev/tcp 尝试，确认停止的 -R listener 不可连接。
+/// Confirm the stopped -R listener is unreachable via fixture WSL `ss` and an actual /dev/tcp attempt.
 ///
 /// @author kongweiguang
 async fn verify_wsl_listener_closed(
@@ -1862,7 +1862,7 @@ async fn verify_wsl_listener_closed(
     Ok(())
 }
 
-/// 每次保存独立临时端口候选，并让 fixture WSL `ss` 确认没有远端 listener 占用。
+/// Save an independent temporary port candidate each time and have fixture WSL `ss` confirm no remote listener occupies it.
 ///
 /// @author kongweiguang
 async fn unused_remote_loopback_port(cx: &mut AsyncApp) -> Result<u16, Box<dyn Error>> {
@@ -1879,7 +1879,7 @@ async fn unused_remote_loopback_port(cx: &mut AsyncApp) -> Result<u16, Box<dyn E
     Err(io::Error::other("无法在 fixture WSL 找到未占用的远端 loopback 端口").into())
 }
 
-/// 使用操作系统临时 loopback 端口，关闭探测 socket 后由生产隧道或本地 fixture 接管。
+/// Use OS temporary loopback ports; after closing the probe socket, the production tunnel or local fixture takes over.
 ///
 /// @author kongweiguang
 fn unused_loopback_port() -> Result<u16, io::Error> {
@@ -1887,7 +1887,7 @@ fn unused_loopback_port() -> Result<u16, io::Error> {
     Ok(listener.local_addr()?.port())
 }
 
-/// 将四种类型的 fixture 端点规范为产品领域配置，动态模式不携带固定 destination。
+/// Normalize fixture endpoints for all four types into product domain config; dynamic mode carries no fixed destination.
 ///
 /// @author kongweiguang
 fn acceptance_config(
@@ -1926,7 +1926,7 @@ fn acceptance_config(
     Ok(config)
 }
 
-/// 把输出目录 run ID 和方向名压成稳定、唯一且不超过产品长度限制的验收名称。
+/// Squash output directory run ID and direction name into a stable, unique acceptance name within the product length limit.
 ///
 /// @author kongweiguang
 fn fixture_forward_name(run_id: &str, label: &str) -> Result<String, io::Error> {
@@ -1957,7 +1957,7 @@ fn fixture_forward_name(run_id: &str, label: &str) -> Result<String, io::Error> 
     Ok(name)
 }
 
-/// 方向和阶段都使用固定文件名，保持 JSON evidence 可稳定追溯到具体生命周期步骤。
+/// Use fixed file names for directions and phases so JSON evidence traces stably to specific lifecycle steps.
 ///
 /// @author kongweiguang
 fn operation_name(label: &'static str, stage: &'static str) -> &'static str {
@@ -1982,7 +1982,7 @@ fn operation_name(label: &'static str, stage: &'static str) -> &'static str {
     }
 }
 
-/// 只连接本机 IPv4 loopback，连接错误不改投其它地址或已关闭的端口。
+/// Connect only to local IPv4 loopback; on connection error do not redirect to another address or a closed port.
 ///
 /// @author kongweiguang
 fn connect_loopback(port: u16) -> Result<TcpStream, io::Error> {
@@ -1993,7 +1993,7 @@ fn connect_loopback(port: u16) -> Result<TcpStream, io::Error> {
     Ok(stream)
 }
 
-/// 在所选 loopback listener 上读取完整 HTTP/1.x 响应并要求固定 fixture 正文完全匹配。
+/// Read a full HTTP/1.x response on the chosen loopback listener and require exact fixture body match.
 ///
 /// @author kongweiguang
 fn read_http_at(port: u16, expected_body: &str) -> Result<(), io::Error> {
@@ -2002,14 +2002,14 @@ fn read_http_at(port: u16, expected_body: &str) -> Result<(), io::Error> {
     verify_http_response(&mut stream, expected_body)
 }
 
-/// 发送关闭连接的 HTTP/1.0 请求，使固定 fixture 服务在读完正文后释放整个 channel。
+/// Send an HTTP/1.0 connection-close request so the fixed fixture service releases the whole channel after reading the body.
 ///
 /// @author kongweiguang
 fn write_http_request(stream: &mut TcpStream) -> Result<(), io::Error> {
     stream.write_all(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
 }
 
-/// 检查真实 HTTP 状态行、头体分隔和固定正文，不把 TCP 建连成功当作隧道成功。
+/// Check the real HTTP status line, header/body separator, and fixed body; TCP connect success is not tunnel success.
 ///
 /// @author kongweiguang
 fn verify_http_response(stream: &mut TcpStream, expected_body: &str) -> Result<(), io::Error> {
@@ -2031,7 +2031,7 @@ fn verify_http_response(stream: &mut TcpStream, expected_body: &str) -> Result<(
     Ok(())
 }
 
-/// 执行无认证 SOCKS5 greeting 与 IPv4 CONNECT，再请求唯一 fixture HTTP 端点。
+/// Perform an unauthenticated SOCKS5 greeting and IPv4 CONNECT, then request the unique fixture HTTP endpoint.
 ///
 /// @author kongweiguang
 fn socks5_connect(stream: &mut TcpStream, destination_port: u16) -> Result<(), io::Error> {
@@ -2080,7 +2080,7 @@ fn socks5_connect(stream: &mut TcpStream, destination_port: u16) -> Result<(), i
     Ok(())
 }
 
-/// 对瞬时启动延迟进行有界重试；协议错误、HTTP 错误和 fixture 正文不匹配仍会最终失败。
+/// Bounded retries for transient startup delays; protocol errors, HTTP errors, and fixture body mismatch still fail eventually.
 ///
 /// @author kongweiguang
 fn retry_until_fixture_response(
@@ -2099,8 +2099,8 @@ fn retry_until_fixture_response(
     }
 }
 
-/// 本机 listener 停止后必须明确拒绝 loopback 连接，超时或仍可连通均不作为关闭证据。
-/// Windows 对空 loopback 端口可能约两秒才报告拒连，关闭探测单独保留三秒预算。
+/// After local listener stop, loopback connections must be explicitly refused; timeout or still connectable is not close evidence.
+/// Windows may take about two seconds to report refusal for an empty loopback port; close probing keeps a separate three-second budget.
 ///
 /// @author kongweiguang
 fn expect_local_connection_refused(port: u16) -> Result<(), io::Error> {
@@ -2122,7 +2122,7 @@ fn expect_local_connection_refused(port: u16) -> Result<(), io::Error> {
     }
 }
 
-/// 在隔离 fixture WSL 上以 `ss` 检查唯一端口 listener，不扫描或返回其它端口信息。
+/// Check the unique port listener with `ss` on the isolated fixture WSL, without scanning or returning other port info.
 ///
 /// @author kongweiguang
 fn wsl_listener_is_open(port: u16) -> Result<bool, io::Error> {
@@ -2143,7 +2143,7 @@ fi"#
     }
 }
 
-/// 在 fixture WSL loopback 上确认远端 listener 能接收连接，随后关闭探针 socket。
+/// Confirm the remote listener accepts connections on fixture WSL loopback, then close the probe socket.
 ///
 /// @author kongweiguang
 fn wsl_listener_probe(port: u16, should_be_open: bool) -> Result<(), io::Error> {
@@ -2162,7 +2162,7 @@ fn wsl_listener_probe(port: u16, should_be_open: bool) -> Result<(), io::Error> 
     }
 }
 
-/// 在 WSL `ss` 和实际 /dev/tcp 两层都确认停止后的远端监听已释放并拒绝连接。
+/// Confirm at both WSL `ss` and actual /dev/tcp layers that the stopped remote listener is released and refuses connections.
 ///
 /// @author kongweiguang
 fn retry_until_listener_closed(port: u16) -> Result<(), io::Error> {
@@ -2187,7 +2187,7 @@ fn retry_until_listener_closed(port: u16) -> Result<(), io::Error> {
     }
 }
 
-/// 从 fixture WSL loopback 请求远端 listener，检查端到端 HTTP 正文并区分 listener 存在与转发成功。
+/// Request the remote listener from fixture WSL loopback, check end-to-end HTTP body, and distinguish listener existence from forwarding success.
 ///
 /// @author kongweiguang
 fn wsl_http_probe(port: u16, expected_body: &str) -> Result<(), io::Error> {
@@ -2217,7 +2217,7 @@ printf RR_HTTP_OK"#
     }
 }
 
-/// 通过 WSL 内的标准库完成 SOCKS5 协商和 HTTP 正文核对，不借用 Windows 的端口映射。
+/// Complete SOCKS5 negotiation and HTTP body verification via WSL standard libraries, without borrowing Windows port mapping.
 ///
 /// @author kongweiguang
 fn wsl_socks_http_probe(
@@ -2277,7 +2277,7 @@ PY"#
     }
 }
 
-/// 通过固定 fixture distro 执行只读 Bash 探针，禁止新控制台并为连接和响应设置硬超时。
+/// Run read-only Bash probes through the fixed fixture distro, forbidding new consoles and setting hard timeouts for connect and response.
 ///
 /// @author kongweiguang
 fn run_fixture_wsl(script: &str) -> Result<String, io::Error> {
@@ -2326,7 +2326,7 @@ fn run_fixture_wsl(script: &str) -> Result<String, io::Error> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// 创建本机一次性 HTTP 目标，让 Remote 转发从 fixture WSL 返回独有正文。
+/// Create a local one-off HTTP target so Remote forwarding returns unique body from fixture WSL.
 ///
 /// @author kongweiguang
 impl LocalHttpFixture {
@@ -2350,7 +2350,7 @@ impl LocalHttpFixture {
     }
 }
 
-/// 服务每个有效 GET 并保持 listener 存活到 Remote 隧道确认释放后，避免测试时序竞争。
+/// Serve every valid GET and keep the listener alive until Remote tunnel release is confirmed, avoiding test timing races.
 ///
 /// @author kongweiguang
 fn serve_local_http_fixture(
@@ -2377,7 +2377,7 @@ fn serve_local_http_fixture(
     Ok(())
 }
 
-/// 只接受有限长度内的完整 HTTP 请求头，防止任意客户端占用 fixture 线程。
+/// Accept only complete HTTP request headers within a bounded length, preventing arbitrary clients from occupying fixture threads.
 ///
 /// @author kongweiguang
 fn read_http_request(stream: &mut TcpStream) -> Result<bool, io::Error> {
@@ -2395,7 +2395,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<bool, io::Error> {
         .any(|window| window == b"GET / HTTP/"))
 }
 
-/// Drop 先发停止信号再等待唯一 worker 退出，避免 fixture server 留在进程外继续监听。
+/// Drop sends a stop signal first then waits for the sole worker to exit, avoiding the fixture server staying outside the process listening.
 ///
 /// @author kongweiguang
 impl Drop for LocalHttpFixture {

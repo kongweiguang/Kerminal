@@ -1,4 +1,4 @@
-//! 外部插件的桌面组合：冻结资源、持久端口与进程 owner 在这里接到同一应用执行器。
+//! Desktop composition of external plugins: frozen resources, persistent ports, and process owners connect to the same application executor here.
 //! @author kongweiguang
 
 use std::{
@@ -40,10 +40,10 @@ use super::{
     view_runtime::DesktopViewRuntime,
 };
 
-/// 构造失败时临时进程与 Host API 的独立清理预算。
+/// Independent cleanup budget for temporary processes and Host API on construction failure.
 const CONSTRUCTION_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
 
-/// 进程与订阅任务必须由组合根持有到实际回收，不能随着 UI 工厂被释放而脱管。
+/// Processes and subscription tasks must be held by the composition root until actually reclaimed and cannot be orphaned when the UI factory drops.
 pub struct DesktopPlugins {
     pub runtime: Arc<PluginRuntimeService>,
     pub views: Arc<DesktopViewRuntime>,
@@ -54,7 +54,7 @@ pub struct DesktopPlugins {
     pub startup: Arc<StartupPlugins>,
     pub host_types: Arc<HostConfigurationCatalog>,
     pub vault: Arc<VaultStore>,
-    /// 主机 provider 先保留为候选规格，提交前才写入共享配置目录。
+    /// Host providers are kept as candidate specs first and written to the shared config directory only before commit.
     host_provider_specs: Vec<(Arc<PreparedPlugin>, String)>,
     locale: String,
     process: Arc<dyn PluginProcessPort>,
@@ -64,8 +64,8 @@ pub struct DesktopPlugins {
 }
 
 impl DesktopPlugins {
-    /// 在冻结组合阶段允许调用方通过构建器注入完整宿主端口（会话、SSH、SFTP、端口转发、浏览器等）。
-    /// 自动挂载受控进程端口与共享执行器，并启动插件崩溃/停止时的会话级联清理监听。
+    /// During the frozen composition phase, allow callers to inject full host ports via the builder (session, SSH, SFTP, port forwarding, browser, etc.).
+    /// Auto-mount supervised process ports and the shared executor, and start the session cascade cleanup listener on plugin crash/stop.
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -128,7 +128,7 @@ impl DesktopPlugins {
             Ok(runtime) => runtime,
             Err(error) => return fail_construction(error, &process, Some(&api)).await,
         };
-        // 只收集不可变规格；共享目录绑定延迟到组合根确认整个候选成功后执行。
+        // Only collect immutable specs; shared directory binding is deferred until the composition root confirms the whole candidate succeeds.
         let mut host_provider_specs = Vec::new();
         for plugin in &startup.enabled {
             for host in &plugin.package.manifest.contributes.host_types {
@@ -146,7 +146,7 @@ impl DesktopPlugins {
             vault.clone(),
         ));
         let cancellation = CancellationToken::new();
-        // 保存成功事件只传脱敏投影；没有运行的插件等下次激活读取 settings.get。
+        // Save success events pass only sanitized projections; plugins that are not running wait for the next activation to read settings.get.
         let mut changes = settings.subscribe();
         let worker_process = process.clone();
         let worker_runtime = runtime.clone();
@@ -180,7 +180,7 @@ impl DesktopPlugins {
                         }
                     };
                     for (plugin, values) in updates {
-                        // 未启用、待重启或安全模式下插件不在运行时表内，NotFound 属正常跳过，绝不能中断全局订阅循环。
+                        // Disabled, pending-restart, or safe-mode plugins are not in the runtime table; NotFound is a normal skip and must never interrupt the global subscription loop.
                         match worker_runtime.process_generation(&plugin) {
                             Ok(Some(generation)) if generation > 0 => {
                                 if let Err(error) = worker_process
@@ -208,7 +208,7 @@ impl DesktopPlugins {
                 }
             }).await
         });
-        // 监听器放在所有可失败步骤之后；此前失败只需回收 process/API，不会遗漏后台 task。
+        // Listeners go after all fallible steps; earlier failures only reclaim process/API and never miss background tasks.
         api.start_process_cleanup_monitor();
         Ok(Self {
             runtime,
@@ -229,14 +229,14 @@ impl DesktopPlugins {
         })
     }
 
-    /// 返回共享受监督进程端口句柄，供安装器等组合根组件显式绑定运行态进程核查。
+    /// Return the shared supervised process port handle for explicit runtime process checks by composition root components such as installers.
     ///
     /// @author kongweiguang
     pub fn process_port(&self) -> Arc<dyn PluginProcessPort> {
         self.process.clone()
     }
 
-    /// 先构造并预检全部主机 provider，再写入共享目录；候选失败不会留下已绑定 provider。
+    /// Build and precheck all host providers before writing to the shared directory; a candidate failure leaves no bound providers behind.
     ///
     /// @author kongweiguang
     pub fn bind_host_providers(&self) -> AppResult<()> {
@@ -259,7 +259,7 @@ impl DesktopPlugins {
                 ))
             })
             .collect::<AppResult<Vec<_>>>()?;
-        // 所有身份和重复项先统一检查，确定性失败发生在任何共享写入之前。
+        // Check all identities and duplicates uniformly first so deterministic failures occur before any shared writes.
         for (provider_id, type_id, _) in &providers {
             if self.host_types.get(provider_id, type_id).is_none() {
                 return Err(AppError::not_found("主机类型未注册"));
@@ -279,8 +279,8 @@ impl DesktopPlugins {
         Ok(())
     }
 
-    /// 声明为 startup 的进程在所有宿主服务可用后启动；全部尝试后返回首个失败，
-    /// 调用方据此回收候选运行时，而不是把失败插件误提交为健康首帧。
+    /// Processes declared startup launch after all host services are available; after all attempts return the first failure,
+    /// so the caller reclaims the candidate runtime instead of mistakenly committing a failed plugin as a healthy first frame.
     ///
     /// @author kongweiguang
     pub async fn activate_startup(&self) -> AppResult<()> {
@@ -307,10 +307,10 @@ impl DesktopPlugins {
         }
     }
 
-    /// 与桌面共享绝对截止时间；任务、进程或插件后台会话未回收时保留 owner 以便退出重试。
+    /// Share the absolute deadline with desktop; keep the owner for exit retry while tasks, processes, or plugin background sessions are unreclaimed.
     ///
-    /// 停服前先取消后台进程状态清理监听，避免 `process.shutdown_until` 广播再拉起独立的 5 秒后台清理协程，
-    /// 再由 `cleanup_all_plugin_sessions_until` 使用同一共享 `deadline` 统一回收全部插件会话与端口转发。
+    /// Cancel the background process state cleanup listener before shutdown to avoid the `process.shutdown_until` broadcast starting an independent 5-second background cleanup coroutine,
+    /// and then let `cleanup_all_plugin_sessions_until` reclaim all plugin sessions and port forwarding uniformly against the same shared `deadline`.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
@@ -322,9 +322,9 @@ impl DesktopPlugins {
                 Err(error) => first_error = Some(error),
             }
         }
-        // 先停掉后台进程状态清理监听，避免 process.shutdown_until 广播触发独立的 5 秒后台清理竞态。
+        // Stop the background process state cleanup listener first to avoid the process.shutdown_until broadcast triggering an independent 5-second background cleanup race.
         self.api.cancel_process_cleanup_monitor();
-        // 监听器失败也必须向进程监督器与插件后台会话传递同一截止时间，不能跳过资源回收。
+        // Listener failure must still pass the same deadline to the process supervisor and plugin background sessions; resource reclamation cannot be skipped.
         if let Err(error) = self.process.shutdown_until(deadline).await {
             first_error.get_or_insert(error);
         }
@@ -360,7 +360,7 @@ impl DesktopPlugins {
     }
 }
 
-/// 构造失败时显式回收已创建的进程与 Host API，并保留原始错误码供调用方做内置降级。
+/// On construction failure, explicitly reclaim created processes and Host API, preserving the original error code for the caller's built-in fallback.
 ///
 /// @author kongweiguang
 async fn fail_construction<T>(
@@ -389,7 +389,7 @@ async fn fail_construction<T>(
     Err(error)
 }
 
-/// 只解析锁定版本内的入口，Sidecar 与 Oneshot 均不会意外回退到 PATH 或另一平台程序。
+/// Resolve only the entry within the locked version; neither Sidecar nor Oneshot unexpectedly falls back to PATH or a program for another platform.
 ///
 /// @author kongweiguang
 fn process_specs(

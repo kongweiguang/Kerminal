@@ -1,11 +1,11 @@
-//! 自动恢复必须禁用开发包和热重载，测试不读取真实配置或启动窗口。
+//! Automatic recovery must disable dev packages and hot reload; tests read no real config or start windows.
 //! @author kongweiguang
 
 use super::*;
 
-/// 启动侧 `HOST_API` 必须只是 application 权威常量的重导出，不再保留本地字面量：
-/// 启动校验与目录装配（后者由无头 MCP 共享）共用同一宿主契约版本，
-/// 防止两处字面量漂移后对同一插件给出不同兼容判定。
+/// Startup `HOST_API` must only re-export the application authoritative constant, keeping no local literal:
+/// startup validation and catalog assembly (the latter shared by headless MCP) use the same host contract version,
+/// preventing drifted literals from judging the same plugin differently.
 ///
 /// @author kongweiguang
 #[test]
@@ -16,7 +16,7 @@ fn startup_host_api_reexports_application_authority() {
     );
 }
 
-/// 模拟两次冻结后崩溃；第三次即使开发路径失效，也应先进入安全模式而不校验或加载它。
+/// Simulate crashes after two freezes; on the third, even with a broken dev path, enter safe mode first without validating or loading it.
 #[test]
 fn automatic_safe_mode_disables_development_package_and_reloader_target() {
     let root = tempfile::tempdir().expect("isolated plugin startup root");
@@ -42,8 +42,8 @@ fn automatic_safe_mode_disables_development_package_and_reloader_target() {
     assert!(startup.enabled.is_empty());
 }
 
-/// 自动安全模式只是本次恢复状态：受管重启不能把它固化成显式 `--safe-mode`，
-/// 否则首帧恢复后仍会以安全模式重启；恢复期间的开发插件也必须继续抑制。
+/// Automatic safe mode is only this run's recovery state: managed restart cannot bake it into explicit `--safe-mode`,
+/// or it would keep restarting in safe mode after first-frame recovery; dev plugins must also stay suppressed during recovery.
 #[test]
 fn automatic_safe_mode_is_not_persisted_as_explicit_restart_option() {
     let root = tempfile::tempdir().expect("isolated plugin startup root");
@@ -71,8 +71,8 @@ fn automatic_safe_mode_is_not_persisted_as_explicit_restart_option() {
     assert!(restart.dev_plugin.is_none());
 }
 
-/// 用户显式请求的安全模式与开发插件在普通启动中必须原样交给受管重启，
-/// 只有自动恢复状态需要区分。
+/// User-explicit safe mode and dev plugins must pass to managed restart as-is on normal startup,
+/// only automatic recovery state needs distinguishing.
 #[test]
 fn explicit_startup_request_is_preserved_for_restart() {
     let root = tempfile::tempdir().expect("isolated plugin startup root");
@@ -89,7 +89,7 @@ fn explicit_startup_request_is_preserved_for_restart() {
     assert!(restart.dev_plugin.is_none());
 }
 
-/// 递归快照插件根内的文件内容，确认内置模式与目录装配都不产生磁盘写入。
+/// Recursively snapshot file contents in the plugin root, confirming built-in mode and catalog assembly produce no disk writes.
 ///
 /// @author kongweiguang
 fn snapshot(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
@@ -123,8 +123,8 @@ fn snapshot(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// 真正内置模式必须完全绕过 `PluginStore::begin_startup()`：不写 `.boot.toml`、
-/// 不清理 staging、pending，不改状态文件，只装配内置目录。
+/// Truly built-in mode must fully bypass `PluginStore::begin_startup()`: write no `.boot.toml`,
+/// clean no staging/pending, modify no state file, and assemble only the built-in catalog.
 ///
 /// @author kongweiguang
 #[test]
@@ -163,7 +163,7 @@ fn builtin_only_startup_performs_zero_plugin_writes() {
     assert!(plugins.join(".staging/stale/tmp").exists());
     assert!(plugins.join(".pending/acme.notes.remove").exists());
 
-    // 正常入口遇到未来 schema 也自动进入同一条零写入内置路径。
+    // The normal entry also automatically enters the same zero-write built-in path on future schemas.
     let before = snapshot(root);
     let detected = StartupPlugins::load_with_storage(
         kerminal_infrastructure::storage::StorageCoordinator::new(root),
@@ -182,7 +182,7 @@ fn builtin_only_startup_performs_zero_plugin_writes() {
     assert!(!plugins.join(".boot.toml").exists());
 }
 
-/// 正常健康启动仍保留 `.boot.toml` 冻结标记行为，供首帧阶段推进。
+/// Normal healthy startup still keeps `.boot.toml` freeze marker behavior for first-frame advancement.
 ///
 /// @author kongweiguang
 #[test]

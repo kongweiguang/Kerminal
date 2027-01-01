@@ -1,10 +1,10 @@
-//! 退出诊断的静态源码裁剪与同一 poll 身份回归，不创建窗口或运行后台采样。
+//! Static source trimming of exit diagnostics and same-poll identity regressions; create no windows or background sampling.
 //!
 //! @author kongweiguang
 
 use super::{ActiveTiming, is_same_poll, source_basename};
 
-/// 构建机路径可以来自 Windows 或 Unix，诊断投影必须始终仅保留编译期文件名。
+/// Build machine paths may come from Windows or Unix; diagnostic projection must always keep only the compile-time file name.
 ///
 /// @author kongweiguang
 #[test]
@@ -20,7 +20,7 @@ fn source_basename_drops_both_build_path_families() {
     assert_eq!(source_basename("actions.rs"), "actions.rs");
 }
 
-/// 相同 spawn 位置不足以证明忙循环，只有同一活动 poll 的起点也保持不变才标记连续样本。
+/// Same spawn location is insufficient to prove a busy loop; only the same active poll start staying unchanged marks consecutive samples.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 通知桥只覆盖旧策略支持的 SFTP 终态，不把容器或用户取消误报为结果。
+//! The notification bridge covers only SFTP terminal states supported by the old policy; container or user cancel are not misreported as results.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use super::{
     sftp_host_ids,
 };
 
-/// 构造带真实运行时 owner 的 Agent 终端快照，供通知边界测试区分退出和关闭。
+/// Build an Agent terminal snapshot with a real runtime owner for notification boundary tests distinguishing exit and close.
 ///
 /// @author kongweiguang
 fn agent_terminal(
@@ -56,7 +56,7 @@ fn agent_terminal(
     }
 }
 
-/// 构造满足领域校验的 Agent view；通知测试不验证恢复元数据，因此使用保守的不可用投影。
+/// Build an Agent view satisfying domain validation; notification tests do not verify recovery metadata and use a conservative unavailable projection.
 ///
 /// @author kongweiguang
 fn agent_view(
@@ -95,7 +95,7 @@ fn agent_view(
     }
 }
 
-/// 为通知投影测试构造完整不可变任务摘要，避免直接构造内部 TransferTask。
+/// Build a complete immutable task summary for notification projection tests, avoiding constructing internal TransferTask directly.
 ///
 /// @author kongweiguang
 fn summary(
@@ -132,7 +132,7 @@ fn summary(
     }
 }
 
-/// Remote 与 local 文件端点属于 SFTP 通知族；容器和纯本机操作不属于该策略。
+/// Remote and local file endpoints belong to the SFTP notification family; containers and purely local operations do not.
 #[test]
 fn recognizes_only_remote_file_transfers_for_sftp_notifications() {
     let host_id = HostId::parse("saved-host").expect("valid host identifier");
@@ -155,7 +155,7 @@ fn recognizes_only_remote_file_transfers_for_sftp_notifications() {
     assert!(sftp_host_ids(&summary(TransferStatus::Succeeded, local.clone(), local)).is_none());
 }
 
-/// 成功/失败映射为已有通知类型，取消、跳过和无变化不会生成系统提示。
+/// Success/failure map to existing notification types; cancel, skip, and unchanged generate no system notice.
 #[test]
 fn maps_only_supported_final_outcomes() {
     let host_id = HostId::parse("saved-host").expect("valid host identifier");
@@ -193,7 +193,7 @@ fn maps_only_supported_final_outcomes() {
     assert!(notification_for(&cancelled, Duration::ZERO, None).is_none());
 }
 
-/// 仅匹配 Active Agent 拥有的自然 Exited runtime，且使用其真实退出码和脱控制字符标题。
+/// Match only natural Exited runtimes owned by an Active Agent, using its real exit code and control-stripped title.
 ///
 /// @author kongweiguang
 #[test]
@@ -290,7 +290,7 @@ fn maps_only_natural_agent_exit_to_agent_finished() {
     assert!(agent_notification_for(&identity, &pending_recovery, &terminal, duration).is_none());
 }
 
-/// 启动时已有的退出只作为历史基线；运行期失败按同一身份退避并成功后只发送一次。
+/// Exits already present at startup serve only as historical baseline; runtime failures back off on the same identity and send once on success.
 ///
 /// @author kongweiguang
 #[test]

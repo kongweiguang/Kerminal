@@ -1,4 +1,4 @@
-//! Desktop 对 vendored 单实例 listener 生命周期的窄集成回归。
+//! Narrow integration regression for desktop's vendored single-instance listener lifecycle.
 //!
 //! @author kongweiguang
 

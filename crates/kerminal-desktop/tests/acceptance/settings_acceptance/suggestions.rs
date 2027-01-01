@@ -1,4 +1,4 @@
-//! 在私有桌面验证真实 Shell、生产建议视图与键盘、鼠标接受及焦点闭环。
+//! Verify real Shell, production suggestion view, keyboard/mouse acceptance, and focus loop on a private desktop.
 //!
 //! @author kongweiguang
 
@@ -27,16 +27,16 @@ const SUFFIX: &str = "suggestionfixture";
 const SSH_FIXTURE_HOST_ID: &str = "suggestions-ssh-fixture";
 const SSH_FIXTURE_ENV: &str = "KERMINAL_SUGGESTIONS_ACCEPTANCE_SSH";
 
-/// 验收端点与两份凭据路径按名称关联，避免相同 PathBuf 类型在装配时交换含义。
+/// Acceptance endpoints and the two credential paths are associated by name, avoiding swapping meanings between same PathBuf types during assembly.
 struct SshFixtureInputs {
     endpoint: HostEndpoint,
     private_key: PathBuf,
     known_hosts: PathBuf,
 }
 
-/// 显式 fixture 输入只能指向仓库 target 下的专用目录，端点限定 IPv4 loopback。
-/// 不接受真实主机、用户 SSH 配置或验收目录外的密钥文件。
-/// PowerShell/.NET 可把关闭开关保留为空环境值；空值与未设置都保持本地验收。
+/// Explicit fixture input may point only to a dedicated directory under the repository target, with endpoints limited to IPv4 loopback.
+/// Accept no real hosts, user SSH config, or key files outside the acceptance directory.
+/// PowerShell/.NET may keep a closed switch as an empty env value; both empty and unset keep local acceptance.
 ///
 /// @author kongweiguang
 fn ssh_fixture_inputs() -> Result<Option<SshFixtureInputs>, Box<dyn Error>> {
@@ -105,8 +105,8 @@ fn ssh_fixture_inputs() -> Result<Option<SshFixtureInputs>, Box<dyn Error>> {
     }))
 }
 
-/// 使用应用的 vault 与主机用例登记一次性密钥，并固定本次 fixture 的 host key。
-/// 任何失败均停止验收，不尝试覆盖已有配置或回退到真实主机。
+/// Register one-off keys using the app's vault and host use cases, and pin this fixture's host key.
+/// Any failure stops acceptance, never attempting to overwrite existing config or fall back to a real host.
 ///
 /// @author kongweiguang
 async fn prepare_ssh_fixture(
@@ -192,7 +192,7 @@ async fn prepare_ssh_fixture(
     Ok(Some(host_id))
 }
 
-/// 仅在独立配置根写入历史样本；策略跳过不是有效的准备结果。
+/// Write history samples only in the isolated config root; policy skip is not a valid preparation result.
 ///
 /// @author kongweiguang
 async fn seed_history(
@@ -242,7 +242,7 @@ async fn seed_history(
     Ok(())
 }
 
-/// 先绘制真实帧再读取当前 pane，避免观察到上一次布局或失效的输入绑定。
+/// Draw a real frame before reading the current pane, avoiding observing the previous layout or a stale input binding.
 ///
 /// @author kongweiguang
 fn state(
@@ -259,7 +259,7 @@ fn state(
     })?)
 }
 
-/// 只等待真实生产状态，超时诊断不输出终端输入或用户路径。
+/// Wait only for real production state; timeout diagnostics output no terminal input or user paths.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_state(
@@ -298,7 +298,7 @@ pub(super) async fn wait_state(
     }
 }
 
-/// 通过真实 GPUI 文本提交逐字输入；返回首次派发时间，排除此前准备帧对输入延迟的干扰。
+/// Type character by character via real GPUI text commit; return the first dispatch time to exclude earlier prep frames from input latency.
 ///
 /// @author kongweiguang
 fn type_text(
@@ -326,7 +326,7 @@ fn type_text(
     Ok(started)
 }
 
-/// 一次窗口事件批次中退格，防止自动探测插入逐键操作之间而污染验收时序。
+/// Backspace within one window event batch, preventing auto-probe insertion between per-key operations polluting acceptance timing.
 ///
 /// @author kongweiguang
 fn erase_suffix(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dyn Error>> {
@@ -343,7 +343,7 @@ fn erase_suffix(cx: &mut AsyncApp, window: AnyWindowHandle) -> Result<(), Box<dy
     Ok(())
 }
 
-/// 菜单进入完成态证明该代生产快照已返回，避免验收读回与 UI 的探测在途竞争。
+/// The menu reaching its completed state proves that generation's production snapshot returned, avoiding in-flight races between read-back and UI probes.
 ///
 /// @author kongweiguang
 async fn open_menu(
@@ -370,7 +370,7 @@ async fn open_menu(
     Ok(state)
 }
 
-/// 只在生产菜单已完成快照请求且 FIFO 空闲时发起一次独立读回；任何竞争都显式失败。
+/// Issue one independent read-back only after the production menu finished its snapshot request and FIFO is idle; any race fails explicitly.
 ///
 /// @author kongweiguang
 async fn read_shell(
@@ -386,7 +386,7 @@ async fn read_shell(
     read_focused_shell(cx, root, window, services, before).await
 }
 
-/// 输入法验收不应依赖建议菜单能否打开，但回读仍须核对同一个空闲且聚焦的 pane。
+/// IME acceptance should not depend on the suggestion menu opening, but read-back must still verify the same idle, focused pane.
 async fn read_focused_shell(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -420,7 +420,7 @@ async fn read_focused_shell(
     Ok(snapshot)
 }
 
-/// 首次 handler 可先于 Shell prompt 安装；就绪等待读取服务状态，不等待尚未发生输入 ACK 的 UI 缓存。
+/// The first handler may install before the Shell prompt; readiness waits read service state rather than UI cache without an input ACK yet.
 async fn wait_initial_prompt(
     services: &kerminal_ui::AppServices,
     initial: &SuggestionsAcceptanceState,
@@ -452,8 +452,8 @@ async fn wait_initial_prompt(
     Ok(())
 }
 
-/// 三主题在同一个真实候选状态下截图，并对光标和 pane 几何进行断言。
-/// 同帧网格度量留给 PNG 墨迹检查，避免把节点位置误当成文字基线的验收证据。
+/// Three themes screenshot the same real candidate state and assert cursor and pane geometry.
+/// Leave same-frame grid metrics to PNG ink checks, avoiding treating node positions as text baseline acceptance evidence.
 ///
 /// @author kongweiguang
 async fn capture_themes(
@@ -539,7 +539,7 @@ async fn capture_themes(
                 .join(format!("suggestions-{kind}-{name}.png")),
         )?);
         if !menu {
-            // 保留同帧真实网格度量，供 PNG 字形墨迹回归使用；节点边框对齐不能证明文字基线对齐。
+            // Keep same-frame real grid metrics for PNG glyph ink regression; node border alignment cannot prove text baseline alignment.
             let scale = window.update(cx, |_, window, _| window.scale_factor())?;
             let geometry = serde_json::json!({
                 "cursorX": current.cursor_x,
@@ -562,7 +562,7 @@ async fn capture_themes(
     Ok(())
 }
 
-/// 从真实键盘派发到当前帧 ghost 布局采样；独立标明隐藏窗口与轮询边界，不冒充物理显示延迟。
+/// Sample from real keyboard dispatch to current-frame ghost layout; explicitly mark hidden-window and polling boundaries, not impersonating physical display latency.
 async fn measure_warm_latency(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -585,8 +585,8 @@ async fn measure_warm_latency(
     Ok(samples)
 }
 
-/// 原生 Tab 与左右移动必须经过生产按键路由；菜单只用于读回，不能替 Shell 修复光标或输入。
-/// 失败时先只读能力状态，再回读 Shell；诊断只比较绑定和输出安全元数据，不记录输入正文。
+/// Native Tab and left/right movement must pass through production key routing; menus are only for read-back and cannot fix Shell cursor or input.
+/// On failure read capability state read-only first, then read back Shell; diagnostics compare only binding and output-safe metadata, never input text.
 ///
 /// @author kongweiguang
 async fn verify_native_edit_recovery(
@@ -673,7 +673,7 @@ async fn verify_native_edit_recovery(
     Ok(())
 }
 
-/// 鼠标必须经过真实 hit-test 与事件传播；关闭和接受后继续输入可证明终端焦点没有被按钮偷走。
+/// Mouse must pass through real hit-test and event propagation; typing after close and accept proves terminal focus was not stolen by buttons.
 async fn verify_pointer_interactions(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -768,8 +768,8 @@ async fn verify_pointer_interactions(
     Ok(())
 }
 
-/// 固定复现用户的 Docker 前缀，先等自动 ghost 再查菜单，防止只覆盖主动触发而漏掉原始故障。
-/// 只查询内置规格、核对 Shell 输入，不执行任何 Docker 命令。
+/// Reproduce the user's Docker prefix exactly, wait for automatic ghost before checking the menu, preventing covering only active triggers and missing the original bug.
+/// Query only built-in specs and check Shell input, executing no Docker commands.
 ///
 /// @author kongweiguang
 async fn verify_ssh_docker_suggestions(
@@ -874,7 +874,7 @@ async fn verify_ssh_docker_suggestions(
     Ok(screenshots)
 }
 
-/// 只在隔离 Bash 中执行无副作用的 `:` 命令，等待真实历史落盘后验证下一提示符恢复。
+/// Run only the side-effect-free `:` command in isolated Bash, waiting for real history persistence then verifying next-prompt recovery.
 ///
 /// @author kongweiguang
 async fn verify_next_ssh_prompt(
@@ -978,8 +978,8 @@ async fn verify_next_ssh_prompt(
     Ok(())
 }
 
-/// 连接就绪使用启动预算而非输入交互预算，保留生产创建回执以区分拒绝、连接失败与尚未就绪。
-/// 只观察本轮隔离配置中的状态，不重试连接或切换为其它目标。
+/// Connection readiness uses the startup budget rather than input interaction budget, keeping production creation receipts to separate rejection, connect failure, and not ready.
+/// Observe only state in this round's isolated config; never retry connecting or switch to another target.
 ///
 /// @author kongweiguang
 async fn wait_fixture_pane(
@@ -1017,7 +1017,7 @@ async fn wait_fixture_pane(
     }
 }
 
-/// 在原生窗口注入平台输入法回调并核对 Shell 回读，防止预编辑键漏入 PTY 或中文重复提交。
+/// Inject platform IME callbacks into the native window and verify Shell read-back, preventing preedit keys leaking into the PTY or duplicate Chinese submission.
 async fn verify_chinese_composition(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -1060,7 +1060,7 @@ async fn verify_chinese_composition(
     ] {
         inject(cx, AcceptanceImeEvent::Mark("zhongwen"))?;
         for composing_key in ["up", "down", "ctrl-f", key] {
-            // 组合文本只由下方回调提交；dispatch_keystroke 会额外为 Enter 合成换行。
+            // Composed text commits only via the callback below; dispatch_keystroke additionally synthesizes a newline for Enter.
             let keystroke = Keystroke::parse(composing_key).map_err(io::Error::other)?;
             window.update(cx, |_, window, app| {
                 window.dispatch_event(
@@ -1115,8 +1115,8 @@ async fn verify_chinese_composition(
     Ok(())
 }
 
-/// 通过真实输入和 Shell 回读验证追加与未提交；任何阶段失败都不生成通过报告。
-/// 基线快照仅用于关联同一 prompt 和失败时的绑定诊断，不输出输入正文。
+/// Verify append and uncommitted via real input and Shell read-back; any phase failure produces no pass report.
+/// Baseline snapshots only associate the same prompt and binding diagnostics on failure, never outputting input text.
 ///
 /// @author kongweiguang
 pub(super) async fn capture_only(
@@ -1140,7 +1140,7 @@ pub(super) async fn capture_only(
     }
     let initial = wait_fixture_pane(cx, root, window, ssh_host_id.is_some()).await?;
     wait_initial_prompt(services, &initial).await?;
-    // 已聚焦的空 prompt 不再点击画布中心：该手势会合法创建选区，菜单必须为选区让位。
+    // A focused empty prompt does not click the canvas center again: that gesture legally creates a selection, and the menu must yield to selection.
     if !initial.focused {
         click_selector(
             cx,
@@ -1294,7 +1294,7 @@ pub(super) async fn capture_only(
         )
         .await?;
     }
-    // 中文留在本轮最后一个未执行的 prompt，避免用退格恢复后再跑依赖原编辑状态的用例。
+    // Leave Chinese in this round's last unexecuted prompt, avoiding restoring via backspace then running cases depending on original edit state.
     let ime_pane = wait_state(cx, root, window, "IME fixture focus", |state| {
         state.binding == initial.binding && state.focused && state.input_idle
     })

@@ -1,4 +1,4 @@
-//! 验收真实本地/SSH PTY 与绑定真实 UI owner 的 Agent scoped HTTP 上下文。
+//! Accept real local/SSH PTYs and Agent-scoped HTTP context bound to the real UI owner.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{DesktopComposition, Harness, text};
 
-/// 输出 marker 必须由 shell 拼接产生，避免只读到了终端输入回显也被判为执行成功。
+/// Output markers must be produced by shell concatenation, avoiding judging execution success from terminal input echo alone.
 pub(super) async fn run(h: &Harness, composition: &DesktopComposition, endpoint: &str) {
     let local = h
         .call(
@@ -91,7 +91,7 @@ pub(super) async fn run(h: &Harness, composition: &DesktopComposition, endpoint:
     scoped_agent_target(h, composition, endpoint).await;
 }
 
-/// 以有界快照轮询等待执行效果，不依赖固定 sleep 或等待用户窗口状态。
+/// Poll bounded snapshots for execution effects, without fixed sleeps or waiting on user window state.
 async fn wait_output(h: &Harness, id: &str, marker: &str) {
     timeout(Duration::from_secs(20), async {
         loop {
@@ -106,7 +106,7 @@ async fn wait_output(h: &Harness, id: &str, marker: &str) {
     .expect("real PTY must execute and return the marker");
 }
 
-/// 用同一 SSH 夹具和明确 UI owner 覆盖用户终端路径，避免后台 PTY 误当作回显通过。
+/// Cover the user terminal path with the same SSH fixture and explicit UI owner, avoiding background PTY mistaken as echo pass.
 ///
 /// @author kongweiguang
 async fn scoped_agent_target(h: &Harness, composition: &DesktopComposition, endpoint: &str) {
@@ -140,7 +140,7 @@ async fn scoped_agent_target(h: &Harness, composition: &DesktopComposition, endp
     agent_context(h, composition, endpoint, binding).await;
 }
 
-/// 从实际生成的端点连入，并在同一客户端验证开关实时生效、命令回读和目标失效。
+/// Connect via the actually generated endpoint and verify in the same client that switches take effect live, command read-back, and target invalidation.
 async fn agent_context(
     h: &Harness,
     composition: &DesktopComposition,

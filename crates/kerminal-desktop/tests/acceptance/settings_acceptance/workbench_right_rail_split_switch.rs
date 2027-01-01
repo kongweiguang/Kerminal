@@ -1,7 +1,7 @@
-//! 隔离原生窗口中的右栏分屏切换验收。
+//! Right-rail split-switch acceptance in isolated native windows.
 //!
-//! 只通过生产控件切换 pane 焦点和分屏目标，再用命令历史的精确条目 ID 证明
-//! 右栏数据跟随当前 pane；固定区域的几何和像素哈希独立记录，不用一次截图代替过渡证据。
+//! Switch pane focus and split targets only via production controls, then prove with exact command history entry IDs that
+//! right-rail data follows the current pane; fixed-area geometry and pixel hashes are recorded separately, with no single screenshot replacing transition evidence.
 //!
 //! @author kongweiguang
 
@@ -33,17 +33,17 @@ const RIGHT_RAIL_SPLIT_SWITCH_ENV: &str = "KERMINAL_RIGHT_RAIL_SPLIT_SWITCH_ACCE
 pub(super) const REPORT_FILE: &str = "right-rail-split-switch-report.json";
 pub(super) const CLEANUP_FILE: &str = "right-rail-split-switch-cleanup.json";
 const FIRST_SAMPLE_COVERAGE: &str = "single-draw-after-click-dispatch-in-same-window-update; renderer-first-present-and-first-gpui-draw-not-proven";
-// 计时起点在实际 click_bounds 之前，不包含点击前的 selector 查找/预绘制；首样本与过渡帧
-// 都从同一 click 时刻起算，但各自在截图、哈希和落盘完成后读取 elapsed。
+// The timing start precedes actual click_bounds and excludes pre-click selector lookup/pre-draw; first sample and transition frames
+// both count from the same click instant, but each reads elapsed after its own screenshot, hash, and persistence complete.
 const TIMING_ORIGIN: &str = "Instant::now immediately before synthetic click dispatch, after pre-click selector lookup and viewport validation; first-sample duration includes click dispatch, one explicit draw/clear, render_to_image, region hashing, PNG save, and row checks; transition/settled durations use the same click origin and include each frame's settle wait, capture work, and final copy";
 const TIMING_PRECISION: &str = "microseconds";
 const ROW_EVIDENCE_SCOPE: &str =
     "rendered-logs-page-selectors; not-a-full-history-or-backing-store-enumeration";
 const INTERMEDIATE_CLAIM: &str =
     "target-data-visible-old-data-absent-intermediate-sample-not-animation";
-// workbench_motion 的 show_private_motion_window 只编译在 acceptance-metrics 特性下，
-// 且按左栏侧栏动效窗口的标题/焦点语义校验；右栏当前构建不含该特性、也不允许把隐藏
-// 采样改成可见窗口，因此这里不借用它，继续明确标注 normal-window present 未验证。
+// workbench_motion's show_private_motion_window compiles only under the acceptance-metrics feature,
+// and validates by left-sidebar motion window title/focus semantics; the current right-rail build lacks that feature and does not allow turning hidden
+// sampling into a visible window, so it is not borrowed here and normal-window present remains explicitly marked unverified.
 const TARGET_DATA_BOUNDARY: &str = "hidden-window-manual-draw; window is hidden and may be OS-inactive; its active state is reported separately and is not a normal-window present proof; intermediate target-data samples only; normal-window present, opacity, running state, and 140ms fade are not instrumented or proven; hash difference is not an animation measurement";
 const FADE_LIMITATION: &str = "target-data intermediate samples only; normal-window present, opacity, running state, and 140ms fade duration are not instrumented or proven; hash difference is not an animation measurement";
 const NO_INTERMEDIATE_LIMITATION: &str = "no transition sample showed the active target pane with the new row visible/present and the old row absent; normal-window present, opacity, running state, and 140ms fade duration are also not instrumented or proven";
@@ -76,8 +76,8 @@ const FIXED_REGIONS: [(&str, &str); 5] = [
     ("logsList", "rr-logs-list"),
 ];
 
-/// 环境隔离证据只覆盖子进程环境变量白名单；Windows KnownFolder API 不保证服从这些值，
-/// 因此 known_folder_api_covered 固定为 false，避免把路径模拟说成系统级全局隔离。
+/// Environment isolation evidence only covers the child process env whitelist; Windows KnownFolder APIs do not guarantee honoring these values,
+/// so known_folder_api_covered is fixed false, avoiding describing path simulation as system-level global isolation.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EnvironmentIsolationEvidence {
@@ -99,8 +99,8 @@ pub(super) struct EnvironmentIsolationEvidence {
     known_folder_api_covered: bool,
 }
 
-/// KnownFolder API 不受进程环境变量重定向；这里只记录两个边界检查点，不声称
-/// 捕获期间从未短暂激活其他工具，也不声称其他组件没有访问 KnownFolder 路径。
+/// KnownFolder APIs are not redirected by process env vars; record only two boundary checkpoints here, without claiming
+/// no other tool was briefly activated during capture or that other components never accessed KnownFolder paths.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct KnownFolderEvidence {
@@ -155,8 +155,8 @@ struct RightRailSplitSwitchReport {
     status: &'static str,
 }
 
-/// 中间态只证明目标数据在切换过程中被真实渲染，不证明透明度、正常窗口 present 或 140ms 淡入；
-/// 这些未插桩项固定报告为 false，避免把“数据已经可见”夸大成“看到动画”。
+/// Intermediate state only proves target data was really rendered during switching, not transparency, normal-window present, or 140ms fade-in;
+/// these uninstrumented items are fixed reported false, avoiding exaggerating "data visible" into "animation seen".
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TargetDataObservation {
@@ -213,21 +213,21 @@ struct FrameEvidence {
     active_pane_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     sample_elapsed_ms: Option<u64>,
-    // 毫秒会被整除截断为 0；微秒字段保留真实测量并用于脚本的顺序校验。
+    // Milliseconds truncate to 0; microsecond fields keep real measurements and are used for script ordering checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     sample_elapsed_micros: Option<u64>,
     a_marker_row_visible_in_current_page: bool,
     b_marker_row_visible_in_current_page: bool,
     a_marker_row_present_in_current_page: bool,
     b_marker_row_present_in_current_page: bool,
-    // 统一门禁面积与日志列表的像素内容；全透明、纯黑或均匀空白帧不能只靠哈希不同冒充有效采样。
+    // Uniformly gate pixel content of the area and log list; fully transparent, pure black, or uniform blank frames cannot fake valid samples by differing hashes.
     pixel_content: Vec<PixelContentEvidence>,
     regions: Vec<RegionEvidence>,
     capture: CaptureRecord,
 }
 
-/// 逐像素统计只看采样区域的颜色数量和亮度跨度，不解释具体颜色语义；
-/// 阈值只用于拒绝全透明、纯黑或均匀空白，不把“内容存在”扩展成“目标数据正确”。
+/// Per-pixel stats only look at color count and brightness span of the sampled area, not interpreting color semantics;
+/// thresholds only reject fully transparent, pure black, or uniform blank, not extending "content exists" into "target data correct".
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PixelContentEvidence {
@@ -298,7 +298,7 @@ struct TransitionEvidence {
     intermediate_state_observed: bool,
     intermediate_frame_count: usize,
     first_intermediate_elapsed_ms: Option<u64>,
-    // 毫秒同样会被截断；中间帧的时间顺序以微秒为准，毫秒只保留为可读信息。
+    // Milliseconds also truncate; intermediate frame ordering uses microseconds, and milliseconds remain readable info only.
     first_intermediate_elapsed_micros: Option<u64>,
     intermediate_claim: &'static str,
     opacity_observed: bool,
@@ -309,8 +309,8 @@ struct TransitionEvidence {
     data_transition_passed: bool,
 }
 
-/// 一次渲染同时携带观察所需的行状态和可选落盘记录，避免 observe 与 capture
-/// 各自重复绘制并让“点击后首张采样”被等待循环提前消费。
+/// One render carries both row state for observation and optional persisted records, avoiding observe and capture
+/// drawing separately and the wait loop consuming the "first post-click sample" early.
 struct LogsSnapshot {
     active_pane_id: Option<String>,
     a_marker_row_visible_in_current_page: bool,
@@ -336,8 +336,8 @@ struct HistoryEvidence {
     profile_id: Option<String>,
 }
 
-/// 一次 A/B 切换所需的输入、身份和固定区域参考集中在一个请求里，
-/// 避免长参数列表让方向、行目标和来源帧在调用点错位。
+/// Inputs, identity, and fixed-area references for one A/B switch are grouped in one request,
+/// avoiding long parameter lists misaligning direction, row target, and source frame at call sites.
 struct SwitchRequest<'a> {
     output_directory: &'a Path,
     theme_name: &'a str,
@@ -352,7 +352,7 @@ struct SwitchRequest<'a> {
 }
 
 impl BoundsEvidence {
-    /// 固定区域只保存逻辑坐标，像素哈希另存，便于脚本用同一容差核对不同缩放。
+    /// Fixed areas store only logical coordinates with pixel hashes separate, so scripts can check different scales with the same tolerance.
     ///
     /// @author kongweiguang
     fn from_bounds(bounds: Bounds<Pixels>) -> Self {
@@ -365,16 +365,16 @@ impl BoundsEvidence {
     }
 }
 
-/// 专项入口必须由私有桌面试跑器显式开启，普通工作台验收不承担额外的分屏和命令输入。
+/// Specialty entries must be explicitly enabled by the private desktop runner; ordinary workbench acceptance bears no extra split or command input.
 ///
 /// @author kongweiguang
 pub(super) fn requested() -> bool {
     std::env::var_os(RIGHT_RAIL_SPLIT_SWITCH_ENV).as_deref() == Some(OsStr::new("1"))
 }
 
-/// kerminal 的 `--output-dir` 入口要求末级 run root 尚不存在，因此父进程不能预建
-/// HOME/TEMP 等子目录。这里在子进程创建 run root 后补建白名单目录，确保环境校验
-/// 看到的是真实可写目录，而不是只在环境变量里声明但文件系统并不存在的路径。
+/// Kerminal's `--output-dir` entry requires the leaf run root not to exist yet, so the parent must not pre-create
+/// HOME/TEMP and other subdirectories. Here whitelist directories are created after the child creates the run root, ensuring env checks
+/// see real writable directories rather than paths declared only in env vars but absent on the filesystem.
 ///
 /// @author kongweiguang
 pub(super) fn prepare_isolated_environment(output_directory: &Path) -> Result<(), Box<dyn Error>> {
@@ -396,9 +396,9 @@ pub(super) fn prepare_isolated_environment(output_directory: &Path) -> Result<()
     Ok(())
 }
 
-/// 子进程环境由 PowerShell 以白名单方式重建；这里在 DesktopComposition 和 PTY 启动前
-/// 逐项核对 HOME、KnownFolder 模拟目录、TEMP、PowerShell 模块目录、配置根和 GIT 隔离值。
-/// 只校验环境变量不能证明 Windows KnownFolder API 也服从这些值，因此不声称全局元数据隔离。
+/// Child env is rebuilt whitelist-style by PowerShell; here before DesktopComposition and PTY startup,
+/// verify HOME, KnownFolder simulated directories, TEMP, PowerShell module directory, config root, and GIT isolation values item by item.
+/// Checking only env vars cannot prove Windows KnownFolder APIs also honor them, so global metadata isolation is not claimed.
 ///
 /// @author kongweiguang
 pub(super) fn validate_isolated_environment(
@@ -417,8 +417,8 @@ pub(super) fn validate_isolated_environment(
     let temp = output_directory.join("temp");
     let program_data = output_directory.join("program-data");
     let public = output_directory.join("public");
-    // 模块目录不能指向空 run-local 目录：shell integration 依赖 pwsh 自带的
-    // PSReadLine/Utility/Management。这里只接受父进程探针给出的单一可信 PSHOME\Modules。
+    // The module directory cannot point to an empty run-local directory: shell integration depends on pwsh's bundled
+    // PSReadLine/Utility/Management. Here accept only the single trusted PSHOME\Modules given by the parent probe.
     let trusted_modules = PathBuf::from(required_environment_string(
         "KERMINAL_RIGHT_RAIL_TRUSTED_MODULES",
     )?);
@@ -469,7 +469,7 @@ pub(super) fn validate_isolated_environment(
     ] {
         require_same_environment_path(name, expected)?;
     }
-    // PSModulePath 必须是单一可信目录，不能追加用户模块路径或 run-local 空目录。
+    // PSModulePath must be a single trusted directory, without appending user module paths or run-local empty directories.
     let ps_module_path = required_environment_string("PSModulePath")?;
     if ps_module_path.contains(';') {
         return Err(io::Error::other(
@@ -530,9 +530,9 @@ pub(super) fn validate_isolated_environment(
         }
     }
 
-    // Profile Shell 是白名单中唯一允许位于 run root 之外的可执行文件；它必须由
-    // 私有桌面试跑器给出绝对路径并真实存在，否则子进程可能在隔离环境中找不到 shell
-    // 或回退到其他实现，后续 pane 行为就不再可归因于本轮验收。
+    // Profile Shell is the only executable in the whitelist allowed outside run root; it must be given as an absolute path
+    // by the private desktop runner and truly exist, otherwise the child may fail to find a shell in the isolated environment
+    // or fall back to another implementation, and later pane behavior is no longer attributable to this round's acceptance.
     let acceptance_shell = required_environment_string("KERMINAL_WORKBENCH_ACCEPTANCE_POWERSHELL")?;
     let acceptance_shell = Path::new(&acceptance_shell);
     if !acceptance_shell.is_absolute() || !acceptance_shell.is_file() {
@@ -558,8 +558,8 @@ pub(super) fn validate_isolated_environment(
     let system_root = system_root.canonicalize().map_err(|error| {
         io::Error::other(format!("SystemRoot cannot be canonicalized: {error}"))
     })?;
-    // WINDIR 是 Windows 程序常用的另一处系统目录别名；与 SystemRoot 不一致时，
-    // 白名单虽然只放行系统 PATH，子进程仍可能从另一套目录解析组件，因此直接拒绝。
+    // WINDIR is another common Windows system directory alias; when inconsistent with SystemRoot,
+    // although the whitelist only allows system PATH, the child may resolve components from the other directory, so reject directly.
     let windows_dir = PathBuf::from(required_environment_string("WINDIR")?);
     if !same_path(&windows_dir, &system_root) {
         return Err(io::Error::other("WINDIR does not resolve to SystemRoot").into());
@@ -587,8 +587,8 @@ pub(super) fn validate_isolated_environment(
         return Err(io::Error::other("isolated PATH is empty").into());
     }
     Ok(EnvironmentIsolationEvidence {
-        // 原生应用子进程是严格白名单；外层 pwsh 只重写受控值，其余继承变量未清除，
-        // 因此 scope 不能写成整条链路的完全隔离。
+        // The native app child uses a strict whitelist; outer pwsh only rewrites controlled values without clearing other inherited vars,
+        // so scope cannot be written as full isolation of the whole chain.
         scope: "native-child-process-environment-whitelist; outer-pwsh-rewrites-controlled-values-but-does-not-scrub-inherited-variables; known-folder-api-not-covered",
         validated_before_composition: true,
         home: home.to_string_lossy().into_owned(),
@@ -596,8 +596,8 @@ pub(super) fn validate_isolated_environment(
         localappdata: localappdata.to_string_lossy().into_owned(),
         temp: temp.to_string_lossy().into_owned(),
         ps_module_path: trusted_modules.to_string_lossy().into_owned(),
-        // 外层探针只证明 pwsh 版本、PSModulePath 和父进程历史路径；子 shell 的真实历史
-        // 文件由环境映射推断，当前没有在子 shell 内回读，因此不能把期望路径当作实测值。
+        // The outer probe only proves pwsh version, PSModulePath, and parent history paths; real child shell history
+        // files are inferred from the env mapping and not read back inside the child shell, so expected paths are not measured values.
         psreadline_history_expected_path: psreadline_history.to_string_lossy().into_owned(),
         psreadline_history_scope: PSREADLINE_HISTORY_SCOPE,
         psreadline_history_child_actual_verified: false,
@@ -610,7 +610,7 @@ pub(super) fn validate_isolated_environment(
     })
 }
 
-/// 环境变量必须指向调用方给定的独占目录，而不是依赖字符串前缀或用户默认目录。
+/// Env vars must point to the caller-given exclusive directory, not relying on string prefixes or user default directories.
 ///
 /// @author kongweiguang
 fn require_same_environment_path(name: &str, expected: &Path) -> Result<(), Box<dyn Error>> {
@@ -626,7 +626,7 @@ fn require_same_environment_path(name: &str, expected: &Path) -> Result<(), Box<
     Ok(())
 }
 
-/// 读取必填环境变量并把空值视为失败，避免空白值被当成已隔离。
+/// Read required env vars and treat empty as failure, avoiding blank values counted as isolated.
 ///
 /// @author kongweiguang
 fn required_environment_string(name: &str) -> Result<String, Box<dyn Error>> {
@@ -642,7 +642,7 @@ fn required_environment_string(name: &str) -> Result<String, Box<dyn Error>> {
     Ok(value.into_owned())
 }
 
-/// 路径已存在时用 canonicalize 消除 `..` 和大小写差异；失败时按不可信处理。
+/// When the path exists canonicalize removes `..` and case differences; on failure treat as untrusted.
 ///
 /// @author kongweiguang
 fn same_path(actual: &Path, expected: &Path) -> bool {
@@ -654,7 +654,7 @@ fn same_path(actual: &Path, expected: &Path) -> bool {
     }
 }
 
-/// 词法归一化只用于比较脚本写入的绝对路径，不替代实际文件系统隔离证明。
+/// Lexical normalization only compares script-written absolute paths and does not replace actual filesystem isolation proof.
 ///
 /// @author kongweiguang
 fn normalize_lexical_path(path: &Path) -> String {
@@ -664,10 +664,10 @@ fn normalize_lexical_path(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-/// 第二个本地 Profile 必须在默认 Profile 的 revision 列表生成前写入，
-/// 否则设置默认项时会漏掉它并使分屏目标目录与持久化修订不一致。
-/// 给 B 单独设置隔离配置根内的启动目录，运行时可从 pane 的 OSC7 目录回读，
-/// 从而区分“确实使用了 B Profile”和静默回退到默认 Profile。
+/// The second local Profile must be written before the default Profile's revision list is generated,
+/// otherwise setting default misses it and makes the split target catalog inconsistent with persisted revisions.
+/// Set B a separate starting directory inside the isolated config root, readable at runtime from the pane's OSC7 directory,
+/// distinguishing "B Profile truly used" from silent fallback to default Profile.
 ///
 /// @author kongweiguang
 pub(super) async fn prepare_profile(
@@ -708,8 +708,8 @@ pub(super) async fn prepare_profile(
     Ok(())
 }
 
-/// 两个本地 Profile 只在隔离配置根内存在；命令历史以 pane/session 精确区分，
-/// 右栏切换证据不依赖真实主机、凭据或用户当前窗口。
+/// Both local Profiles exist only in the isolated config root; command history distinguishes by exact pane/session,
+/// and right-rail switch evidence depends on no real hosts, credentials, or the user's current window.
 ///
 /// @author kongweiguang
 pub(super) async fn capture(
@@ -743,8 +743,8 @@ pub(super) async fn capture(
     let session_a = initial_panes[0].1.clone();
     let cwd_a = initial_panes[0].2.clone();
 
-    // 初始布局必须没有打开工具，或只打开 Logs；任何 Files/SFTP 挂载都可能消费
-    // KnownFolder 返回的真实用户目录，必须在首次数据采集前拒绝。
+    // Initial layout must have no open tool, or only Logs open; any mounted Files/SFTP may consume
+    // real user directories returned by KnownFolder and must be rejected before first data collection.
     let initial_tool = window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         window.refresh();
@@ -887,8 +887,8 @@ pub(super) async fn capture(
         themes.push(ThemeSwitchEvidence {
             theme: name,
             effective_theme,
-            // system 只证明设置模式已保存并实际渲染出浅/深色盘，不读取 OS 外观，
-            // 因此不能把 system 命名当成“跟随系统已通过”。
+            // system only proves the settings mode was saved and actually rendered light/dark palettes, without reading OS appearance,
+            // so the system name cannot be treated as "follow system passed".
             theme_claim: if name == "system" {
                 "mode-only"
             } else {
@@ -1014,8 +1014,8 @@ pub(super) async fn capture(
         "insufficient-target-data-intermediate-evidence"
     };
 
-    // KnownFolder API 不会被 HOME/APPDATA 重定向；这里只在初始与最终两个检查点
-    // 拒绝 Logs 之外的工具成为活动工具，不能证明期间没有短暂激活，也不是文件沙箱。
+    // KnownFolder APIs are not redirected by HOME/APPDATA; here only at initial and final checkpoints
+    // reject tools other than Logs becoming active, which cannot prove no brief activation in between and is not a file sandbox.
     let final_active_tool_is_logs = window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         window.refresh();
@@ -1043,8 +1043,8 @@ pub(super) async fn capture(
     let known_folder_evidence = KnownFolderEvidence {
         redirected: false,
         content_access_guard: KNOWN_FOLDER_GUARD,
-        // 能走到报告构造点说明 capture 开头的初始检查点已通过；这里只记录两个
-        // 检查点事实，不把期间从未短暂激活写成已验证结论。
+        // Reaching report construction means the initial checkpoint at capture start passed; here record only two
+        // checkpoint facts, not writing "never briefly activated in between" as a verified conclusion.
         initial_active_tool_checked: true,
         final_active_tool_is_logs,
         transient_activation_verified: false,
@@ -1105,7 +1105,7 @@ pub(super) async fn capture(
     Ok(())
 }
 
-/// 隐藏窗口中的点击必须先绘制再解析真实控件边界，右击沿用同一路径以打开生产分屏目标选择器。
+/// Clicks in hidden windows must draw first then resolve real control bounds; right-click follows the same path to open the production split target picker.
 ///
 /// @author kongweiguang
 fn right_click_selector(
@@ -1153,8 +1153,8 @@ fn right_click_selector(
     Ok(())
 }
 
-/// 生产分屏按钮右键只选择目标，不直接复用默认 Profile；显式点击 B 的稳定 option key，
-/// 才能让后续新 pane、session 与 A 的独立历史形成可核对的分屏目标。
+/// The production split button right-click only selects a target without reusing the default Profile; explicitly click B's stable option key
+/// so subsequent new pane, session, and A's independent history form a checkable split target.
 ///
 /// @author kongweiguang
 async fn split_to_profile_b(
@@ -1173,8 +1173,8 @@ async fn split_to_profile_b(
     Ok(())
 }
 
-/// 终端 Canvas 的调试选择器来自真实生产布局，点击中心既激活 pane 也把键盘焦点交给该终端，
-/// 不依赖标题栏文本或未导出的 pane 几何。
+/// The terminal Canvas debug selector comes from real production layout; clicking center both activates the pane and gives keyboard focus to that terminal,
+/// without relying on title bar text or unexported pane geometry.
 ///
 /// @author kongweiguang
 async fn focus_terminal_pane(
@@ -1195,7 +1195,7 @@ async fn focus_terminal_pane(
     Ok(())
 }
 
-/// 只有活动 pane 仍是目标时才允许进入下一步，避免右侧日志已经跟随到另一个分屏。
+/// Proceed only when the active pane is still the target, avoiding right-side logs already following another split.
 ///
 /// @author kongweiguang
 async fn wait_for_active_pane(
@@ -1226,8 +1226,8 @@ async fn wait_for_active_pane(
     }
 }
 
-/// 右栏必须由生产工具入口打开并保持活动；激活前开启验收活动门禁，
-/// 隐藏窗口中的日志读取才能像可见窗口一样推进。
+/// Right rail must be opened via the production tool entry and stay active; enable the acceptance activity gate before activation
+/// so log reads in hidden windows advance like visible windows.
 ///
 /// @author kongweiguang
 async fn activate_logs(
@@ -1266,8 +1266,8 @@ async fn activate_logs(
     }
 }
 
-/// 命令经真实键盘事件进入当前 pane 的终端输入处理器；字符被拒绝时立即失败，
-/// 不把未送达的按键当成历史写入成功。
+/// Commands enter the current pane's terminal input handler via real keyboard events; fail immediately when a character is rejected,
+/// not treating undelivered keys as history write success.
 ///
 /// @author kongweiguang
 fn type_terminal_command(
@@ -1305,8 +1305,8 @@ fn type_terminal_command(
     Ok(())
 }
 
-/// 历史仓储的 profile_id 当前不由 UI 提交填充，因此以 pane、session 和精确命令正文
-/// 三重匹配作为条目身份，避免把相近文本或其它 pane 的旧记录当成本轮证据。
+/// History repository profile_id is currently not filled by UI submission, so use pane, session, and exact command body
+/// three-way match as entry identity, avoiding similar text or old records from other panes as this round's evidence.
 ///
 /// @author kongweiguang
 async fn wait_for_history_entry(
@@ -1369,8 +1369,8 @@ async fn wait_for_history_entry(
     }
 }
 
-/// 分屏就绪必须同时具备两个 Ready local pane 和各自的 OSC7 目录，
-/// 否则命令可能送入尚未启动的 PowerShell，历史证据会被伪失败掩盖。
+/// Split readiness requires two Ready local panes and each one's OSC7 directory,
+/// otherwise commands may be sent to a PowerShell not yet started and history evidence is masked by false failures.
 ///
 /// @author kongweiguang
 async fn wait_for_panes<F>(
@@ -1404,8 +1404,8 @@ where
     }
 }
 
-/// 基线帧必须先看到目标行、看不到另一 pane 的行，并连续两次保持相同几何与数据哈希；
-/// 这样后续帧的差异来自真实的 pane 切换，而不是主题或面板入场动画尚未完成。
+/// The baseline frame must first see the target row, not the other pane's row, and keep identical geometry and data hash for two consecutive frames;
+/// thus later frame differences come from real pane switching rather than unfinished theme or panel entrance animation.
 ///
 /// @author kongweiguang
 async fn wait_for_logs_data(
@@ -1456,8 +1456,8 @@ async fn wait_for_logs_data(
     }
 }
 
-/// 观察与截图共用同一绘制和视口校验路径；可选保存让首张点击后采样和稳定轮询
-/// 使用完全相同的像素来源，避免两套绘制顺序把“首张采样”推迟到等待循环之后。
+/// Observation and screenshots share the same draw and viewport check path; optional persistence lets the first post-click sample and stability polling
+/// use exactly the same pixel source, avoiding two draw orders pushing the "first sample" after the wait loop.
 ///
 /// @author kongweiguang
 fn render_logs_snapshot(
@@ -1472,8 +1472,8 @@ fn render_logs_snapshot(
     ensure_hidden_window(window)?;
     window.refresh();
     if single_draw {
-        // 首张点击后采样只允许一次 draw/clear；共享路径的 simulate_next_frame 可能再绘制一帧，
-        // 那会把采样推后，因此这里单独收窄，避免把第二次 draw 冒充同一点击派发的首张采样。
+        // The first post-click sample allows only one draw/clear; the shared path's simulate_next_frame may draw another frame,
+        // pushing the sample later, so narrow it separately here to avoid passing a second draw off as the first sample dispatched by the same click.
         let frame = window.draw(app);
         frame.clear(app);
     } else {
@@ -1512,8 +1512,8 @@ fn render_logs_snapshot(
     }
     let list_bounds = selector_bounds(window, "rr-logs-list")?;
     let regions = collect_regions(image.as_raw(), width, height, window, scale)?;
-    // 全透明帧已经在上方拒绝；这里再对整帧和日志列表做颜色/亮度门禁，
-    // 防止纯黑或均匀空白渲染被当成“目标数据已经出现”的有效采样。
+    // Fully transparent frames are already rejected above; here additionally gate color/brightness of the whole frame and log list,
+    // preventing pure black or uniform blank renders from being valid samples of "target data appeared".
     let pixel_content = vec![
         pixel_content_evidence(
             image.as_raw(),
@@ -1571,7 +1571,7 @@ fn render_logs_snapshot(
     })
 }
 
-/// 只观察不截图的轮询仍走真实绘制和固定区域哈希，用极小额外产物判断动画是否落位。
+/// Polling without screenshots still uses real drawing and fixed-area hashes, with minimal extra artifacts to judge whether animation settled.
 ///
 /// @author kongweiguang
 fn observe_logs(
@@ -1603,9 +1603,9 @@ fn observe_logs(
     })
 }
 
-/// 一次截图同时保存整帧像素摘要、五个固定区域的逻辑边界与区域摘要；
-/// 两个 marker 行的存在性和视口可见性分别记录，后续可区分数据混入与单纯滚动裁切。
-/// 首张采样允许活动 pane 仍是来源或在同一事件内已切到目标，稳定帧才强制目标焦点。
+/// One screenshot saves whole-frame pixel digest, logical bounds of five fixed areas, and area digests together;
+/// existence and viewport visibility of the two marker rows are recorded separately, distinguishing data mixing from mere scroll clipping.
+/// The first sample allows the active pane to still be the source or switched to target within the same event; stable frames enforce target focus.
 ///
 /// @author kongweiguang
 fn capture_logs_frame(
@@ -1633,8 +1633,8 @@ fn capture_logs_frame(
         ))
         .into());
     }
-    // 计时在截图、哈希、像素门禁和焦点检查全部完成后取一次，毫秒与微秒来自同一个
-    // Duration，避免两次 elapsed 让两个字段描述不同区间。
+    // Timing is taken once after screenshot, hash, pixel gate, and focus check all finish; ms and us come from the same
+    // Duration, avoiding two elapsed calls describing different intervals.
     let sample_elapsed = started.elapsed();
     Ok(FrameEvidence {
         requested_focus_pane_id: requested_focus_pane_id.to_owned(),
@@ -1651,10 +1651,10 @@ fn capture_logs_frame(
     })
 }
 
-/// 切换证据把“点击派发后同一次 update 内的首张采样”和“聚焦生效后的过渡采样”分开。
-/// 首张采样只绘制一次，但不是 renderer 内部首个 present，也不是可证明的 first GPUI draw；
-/// 报告显式标记该覆盖边界。过渡帧还必须同时证明活动目标 pane、新目标行可见/存在且旧行不存在，
-/// 才允许声明观察到目标数据中间态；透明度、运行态和 140ms 淡入仍明确未证明。
+/// Switch evidence separates "first sample within the same update after click dispatch" from "transition samples after focus takes effect".
+/// The first sample draws only once but is not the renderer's first internal present nor a provable first GPUI draw;
+/// the report explicitly marks this coverage boundary. Transition frames must also prove the active target pane, new target row visible/present, and old row absent
+/// before claiming intermediate target data observed; transparency, runtime state, and 140ms fade-in remain explicitly unproven.
 ///
 /// @author kongweiguang
 async fn capture_switch(
@@ -1678,8 +1678,8 @@ async fn capture_switch(
     let first_path = output_directory.join(format!(
         "right-rail-{theme_name}-{direction}-first-sample.png"
     ));
-    // 计时起点移入首样本函数，紧贴 click 派发；调用前的路径拼接和文件名字符串
-    // 构造不属于点击后测量区间。
+    // Timing start moves into the first-sample function, adjacent to click dispatch; path joins and filename string
+    // construction before the call are not part of the post-click measurement interval.
     let (first_sample, started) =
         click_and_capture_first_sample(cx, root, window, first_path, to_pane, entry_a, entry_b)?;
     if !geometry_matches(reference, &first_sample.regions) {
@@ -1764,9 +1764,9 @@ async fn capture_switch(
                     ))
                     .into());
                 }
-                // `settled_frame` 随后会被移入 TransitionEvidence，而 settled_hash 借用它的
-                // 区域快照；必须在 move 前把比较结果固化成布尔值，否则构造结构体后再次比较
-                // 会因借用已失效而无法通过编译。
+                // `settled_frame` is later moved into TransitionEvidence, while settled_hash borrows its
+                // area snapshot; the comparison result must be frozen into a bool before the move, otherwise comparing again after
+                // constructing the struct fails to compile due to expired borrow.
                 let target_hash_changed = source_hash != settled_hash;
                 let first_hash = region_sha256(&first_sample.regions, "logsList")?;
                 let mut intermediate_frame_count = 0_usize;
@@ -1774,8 +1774,8 @@ async fn capture_switch(
                 let mut first_intermediate_elapsed_micros = None;
                 for sample in &transition_frames {
                     let sample_hash = region_sha256(&sample.regions, "logsList")?;
-                    // 空白加载态或布局变化也可能改变图像；只有活动目标 pane 已生效，
-                    // 且新目标行可见/存在、旧目标行不存在时，才把它算作数据中间态。
+                    // Blank loading state or layout changes may also alter the image; only when the active target pane took effect
+                    // and the new target row is visible/present while the old target row is absent does it count as intermediate data state.
                     if sample.active_pane_id == to_pane
                         && frame_row_visible(sample, expected_row)
                         && frame_row_present(sample, expected_row)
@@ -1843,9 +1843,9 @@ async fn capture_switch(
     }
 }
 
-/// 点击目标终端后不进入任何等待循环，在同一次 update 内、点击派发后只绘制一次并采样。
-/// 活动 pane 可能仍是来源或已切换到目标；requestedFocusPaneId 只是请求记录，
-/// 真实焦点只由 activePaneId 和随后的 wait_for_active_pane 证明。
+/// After clicking the target terminal no wait loop runs; within the same update, draw once after click dispatch and sample.
+/// The active pane may still be source or already switched to target; requestedFocusPaneId is only a request record,
+/// and real focus is proven only by activePaneId and the subsequent wait_for_active_pane.
 ///
 /// @author kongweiguang
 fn click_and_capture_first_sample(
@@ -1861,8 +1861,8 @@ fn click_and_capture_first_sample(
     let frame = window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         window.refresh();
-        // 点击前先绘制一次，确保 selector 边界来自真实布局；这次绘制发生在派发前，
-        // 不计入点击后的首张采样。
+        // Draw once before clicking to ensure selector bounds come from real layout; this draw occurs before dispatch
+        // and does not count toward the first post-click sample.
         draw_acceptance_frame(window, app);
         let bounds = selector_bounds(window, &selector)?;
         if !bounds_inside_viewport(bounds, window.visual_viewport_bounds()) {
@@ -1870,14 +1870,14 @@ fn click_and_capture_first_sample(
                 "selector {selector:?} is outside the visible viewport"
             )));
         }
-        // 起点紧贴派发：selector 查找、视口校验和点击前绘制都属于准备阶段，
-        // 不能算进“点击后首张采样”的耗时。
+        // Start is adjacent to dispatch: selector lookup, viewport check, and pre-click drawing all belong to preparation
+        // and cannot count toward the "first post-click sample" duration.
         let started = Instant::now();
         click_bounds(window, app, bounds, &selector)?;
         let snapshot = render_logs_snapshot(window, app, root, entry_a, entry_b, Some(path), true)?;
         require_pixel_content(&snapshot.pixel_content)?;
-        // 绘制、截图、区域哈希、PNG 保存和行检查全部完成后只取一次 Duration，
-        // 毫秒与微秒字段因此描述同一区间。
+        // After drawing, screenshot, area hash, PNG save, and row checks all complete, take Duration once,
+        // so ms and us fields describe the same interval.
         let sample_elapsed = started.elapsed();
         let capture = snapshot.capture.ok_or_else(|| {
             io::Error::other("right-rail first sample did not produce a frame record")
@@ -1910,7 +1910,7 @@ fn click_and_capture_first_sample(
     Ok(frame)
 }
 
-/// OSC7 与配置写入可能使用不同分隔符大小写；归一化后比较，避免把同一条隔离路径判成 B 启动失败。
+/// OSC7 and config writes may use different separators or case; compare after normalization, avoiding judging the same isolated path as B launch failure.
 ///
 /// @author kongweiguang
 fn directory_matches(observed: Option<&str>, expected: &Path) -> bool {
@@ -1922,14 +1922,14 @@ fn directory_matches(observed: Option<&str>, expected: &Path) -> bool {
     })
 }
 
-/// 方向决定目标和禁止出现的 pane；两个方向共用同一实现，避免 A/B 规则分叉。
+/// Direction decides target and forbidden pane; both directions share one implementation, avoiding A/B rule divergence.
 ///
 /// @author kongweiguang
 fn forbidden_row(expected_row: &str) -> &'static str {
     if expected_row == ROW_A { ROW_B } else { ROW_A }
 }
 
-/// 只读取已保存帧在当前渲染日志页中的两个精确历史条目可见性，不做文本模糊匹配。
+/// Read only visibility of two exact history entries on the current rendered log page from saved frames, with no fuzzy text matching.
 ///
 /// @author kongweiguang
 fn frame_row_visible(frame: &FrameEvidence, row: &str) -> bool {
@@ -1942,8 +1942,8 @@ fn frame_row_visible(frame: &FrameEvidence, row: &str) -> bool {
     }
 }
 
-/// 只读取当前日志页布局中是否存在该精确行；它不能证明完整历史仓储中没有旧数据，
-/// 因此报告字段和错误文案都限制为“current page”，避免把分页/虚拟化结果说成全局缺失。
+/// Only read whether the exact row exists in the current log page layout; it cannot prove old data absent from the full history repository,
+/// so report fields and error copy are limited to "current page", avoiding calling paging/virtualization results globally missing.
 ///
 /// @author kongweiguang
 fn frame_row_present(frame: &FrameEvidence, row: &str) -> bool {
@@ -1956,8 +1956,8 @@ fn frame_row_present(frame: &FrameEvidence, row: &str) -> bool {
     }
 }
 
-/// 固定区域必须完全落在日志列表和物理视口内；仅存在布局边界但被滚动裁切的
-/// 行不能当作目标数据已经显示。
+/// Fixed areas must fall fully inside the log list and physical viewport; rows with layout bounds but clipped by scroll
+/// cannot count as target data shown.
 ///
 /// @author kongweiguang
 fn row_visible(window: &gpui::Window, entry_id: &str, list_bounds: Bounds<Pixels>) -> bool {
@@ -1969,15 +1969,15 @@ fn row_visible(window: &gpui::Window, entry_id: &str, list_bounds: Bounds<Pixels
         })
 }
 
-/// 行是否进入当前日志页的布局；只用它证明当前页没有混入另一 pane 的条目，
-/// 不把它扩展成完整历史仓储或所有分页都缺失该行。
+/// Whether a row enters the current log page layout; only use it to prove no other pane's entries mixed into the current page,
+/// not extending to the full history repository or all pages missing the row.
 ///
 /// @author kongweiguang
 fn row_present(window: &gpui::Window, entry_id: &str) -> bool {
     selector_bounds(window, &format!("rr-logs-row-{entry_id}")).is_ok()
 }
 
-/// 目标行必须同时落在日志列表和可视视口内，不能只凭控件存在就判定数据已经显示。
+/// The target row must fall in both log list and visible viewport; control existence alone cannot judge data shown.
 ///
 /// @author kongweiguang
 fn bounds_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
@@ -1990,8 +1990,8 @@ fn bounds_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height + tolerance
 }
 
-/// 固定区域按逻辑坐标采集，再映射到当前缩放对应的物理像素并逐行哈希；
-/// 区域为空或越界时直接失败，避免以零像素摘要冒充固定区域证据。
+/// Fixed areas are collected in logical coordinates then mapped to physical pixels at the current scale and hashed per row;
+/// empty or out-of-bounds areas fail directly, avoiding zero-pixel digests as fixed-area evidence.
 ///
 /// @author kongweiguang
 fn collect_regions(
@@ -2020,8 +2020,8 @@ fn collect_regions(
     Ok(regions)
 }
 
-/// 每次采样都要求整帧和日志列表通过内容门禁；只在最终报告里检查会让
-/// 纯黑/均匀空白中间帧继续参与哈希比较，从而伪造“数据已切换”的采样序列。
+/// Every sample requires both whole frame and log list to pass the content gate; checking only in the final report would let
+/// pure black/uniform blank intermediate frames keep participating in hash comparison, faking a "data switched" sample sequence.
 ///
 /// @author kongweiguang
 fn require_pixel_content(content: &[PixelContentEvidence]) -> Result<(), io::Error> {
@@ -2042,8 +2042,8 @@ fn require_pixel_content(content: &[PixelContentEvidence]) -> Result<(), io::Err
     Ok(())
 }
 
-/// 逻辑边界到物理像素的映射只保留一份实现：区域哈希和像素内容门禁必须
-/// 采样同一块像素，否则“区域变化”和“内容有效”可能指向不同截图位置。
+/// The logical-to-physical pixel mapping keeps one implementation: area hash and pixel content gate must
+/// sample the same pixels, otherwise "area changed" and "content valid" may refer to different screenshot positions.
 ///
 /// @author kongweiguang
 fn physical_rect(
@@ -2084,8 +2084,8 @@ fn physical_rect(
     })
 }
 
-/// 统计采样区域的透明像素、不同 RGB 数和亮度跨度；颜色语义不参与判断，
-/// 只用最低门槛排除纯黑、全透明和均匀空白，避免把“有像素”当成“有目标数据”。
+/// Count transparent pixels, distinct RGB count, and brightness span of the sampled area; color semantics do not participate,
+/// using only minimal thresholds to exclude pure black, fully transparent, and uniform blank, avoiding treating "has pixels" as "has target data".
 ///
 /// @author kongweiguang
 fn pixel_content_evidence(
@@ -2116,10 +2116,10 @@ fn pixel_content_evidence(
             if pixel[3] == 0 {
                 continue;
             }
-            // 只对不透明像素计算颜色和亮度，避免透明背景的 RGB 残留伪造内容跨度。
+            // Compute color and brightness only for opaque pixels, avoiding transparent background RGB residue faking content span.
             fully_transparent = false;
-            // 门禁只需要“至少 N 种颜色”；达到阈值后停止记录，避免整帧数百万种颜色
-            // 在每次轮询时撑大集合。
+            // The gate only needs "at least N colors"; stop recording after reaching threshold, avoiding millions of colors per frame
+            // growing the set on every poll.
             if (colors.len() as u32) < required_min_distinct_rgb_colors {
                 colors.insert(
                     u32::from(pixel[0]) << 16 | u32::from(pixel[1]) << 8 | u32::from(pixel[2]),
@@ -2162,8 +2162,8 @@ fn pixel_content_evidence(
     })
 }
 
-/// 区域哈希直接读取渲染缓冲区的原始 RGBA，避免 PNG 编码差异掩盖像素变化；
-/// 逐行只取区域列宽，既不复制整帧也不把相邻区域的像素算进摘要。
+/// Area hashes read raw RGBA directly from the render buffer, avoiding PNG encoding differences masking pixel changes;
+/// per row take only the area column width, neither copying the whole frame nor counting adjacent area pixels in the digest.
 ///
 /// @author kongweiguang
 fn region_pixel_sha256(
@@ -2192,8 +2192,8 @@ fn region_pixel_sha256(
     ))
 }
 
-/// 固定区域先按顺序核对 key 和 selector，再要求所有逻辑边界有限且非空；
-/// 后续帧只允许在 0.6 逻辑像素内变化，主题和文字内容的变化不在此处放宽。
+/// Fixed areas first check key and selector in order, then require all logical bounds finite and non-empty;
+/// later frames may vary only within 0.6 logical pixels; theme and text content changes are not relaxed here.
 ///
 /// @author kongweiguang
 fn validate_frame_geometry(regions: &[RegionEvidence]) -> Result<(), Box<dyn Error>> {
@@ -2230,7 +2230,7 @@ fn validate_frame_geometry(regions: &[RegionEvidence]) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// 只允许固定区域几何在容差内变化；目标文字、悬停和日志内容不参与几何一致性判断。
+/// Only fixed-area geometry may vary within tolerance; target text, hover, and log content do not participate in geometry consistency.
 ///
 /// @author kongweiguang
 fn geometry_matches(reference: &[RegionEvidence], candidate: &[RegionEvidence]) -> bool {
@@ -2245,7 +2245,7 @@ fn geometry_matches(reference: &[RegionEvidence], candidate: &[RegionEvidence]) 
         })
 }
 
-/// 固定 key 必须唯一，缺失时返回类型化错误，避免把“没有区域”误判为内容稳定。
+/// Fixed keys must be unique; missing returns a typed error, avoiding mistaking "no areas" for stable content.
 ///
 /// @author kongweiguang
 fn region_sha256<'a>(regions: &'a [RegionEvidence], key: &str) -> Result<&'a str, io::Error> {

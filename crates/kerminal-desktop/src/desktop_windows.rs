@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 无可恢复的已保存位置时，按主显示器可用区域居中创建有边距的合理首窗。
+/// With no restorable saved position, center a reasonably sized first window with margins in the primary display's work area.
 ///
 /// @author kongweiguang
 pub(super) fn first_run_window_bounds(cx: &App) -> Option<WindowBounds> {
@@ -33,7 +33,7 @@ pub(super) fn first_run_window_bounds(cx: &App) -> Option<WindowBounds> {
     )))
 }
 
-/// GPUI 线程持有窗口实体与本轮退出意图；共享服务的真实关闭仍由原宿主协调器负责。
+/// The GPUI thread holds window entities and the current exit intent; real shutdown of shared services is still owned by the original host coordinator.
 pub(super) struct DesktopWindows {
     pub(super) coordinator: Rc<RefCell<WindowCoordinator>>,
     pub(super) primary: Option<(gpui_kit::WeakEntity<RootView>, gpui_kit::AnyWindowHandle)>,
@@ -42,7 +42,7 @@ pub(super) struct DesktopWindows {
     pub(super) pending_quit: Option<DesktopWindowQuit>,
 }
 
-/// 宿主只保存轮次与退出意图，窗口顺序由协调器的存活集合决定。
+/// The host stores only rounds and exit intents; window order is determined by the coordinator's live set.
 pub(super) struct DesktopWindowQuit {
     pub(super) round_id: u64,
     pub(super) intent: QuitIntent,
@@ -55,7 +55,7 @@ pub(super) enum WindowCloseStep {
 }
 
 impl DesktopWindows {
-    /// 每次应答后重查权威集合，确保等待期间独立关闭的窗口不会再被索取句柄。
+    /// Recheck the authoritative set after each reply so windows closed independently during the wait are not asked for handles again.
     ///
     /// @author kongweiguang
     pub(super) fn next_close_step(&self) -> Option<WindowCloseStep> {
@@ -74,7 +74,7 @@ impl DesktopWindows {
     }
 }
 
-/// 在原窗口上下文更新 Root，避免从另一个窗口重入焦点和弹层状态。
+/// Update Root in the original window context to avoid reentrant focus and popup state from another window.
 ///
 /// @author kongweiguang
 pub(super) fn update_window_root(
@@ -90,8 +90,8 @@ pub(super) fn update_window_root(
         .unwrap_or(false)
 }
 
-/// 副窗口不安装 window_state 绑定，尺寸由平台决定且不会覆盖主窗口位置；
-/// 初始窗口合成表面直接与主窗口当前设置对齐，避免首帧从 `Transparent` 翻转闪烁。
+/// Secondary windows install no window_state binding; their size is platform-determined and never overrides the main window position;
+/// The initial window compositing surface aligns directly with the main window's current settings to avoid a first-frame flip flicker from `Transparent`.
 ///
 /// @author kongweiguang
 pub(super) fn secondary_window_options(
@@ -108,7 +108,7 @@ pub(super) fn secondary_window_options(
     }
 }
 
-/// 窗口创建失败或目标拒绝时立即归还原载荷，保证真实会话始终有窗口 owner。
+/// On window creation failure or target rejection, return the payload immediately so the real session always has a window owner.
 ///
 /// @author kongweiguang
 pub(super) fn open_secondary_window(
@@ -222,7 +222,7 @@ pub(super) fn open_secondary_window(
                     return;
                 }
             };
-            // 异步建窗期间若全局退出已开始或预留已撤销，立即销毁新窗并回滚未落地的标签转移。
+            // If global exit has started or the reservation was revoked during async window creation, destroy the new window immediately and roll back uncommitted tab transfers.
             let stale_or_closing = windows.borrow().pending_quit.is_some()
                 || !coordinator.borrow().contains_secondary(window_id);
             if stale_or_closing {
@@ -288,7 +288,7 @@ pub(super) fn open_secondary_window(
     .detach();
 }
 
-/// 将副窗口事件路由到明确主窗口，不能借用当前活动窗口或停止全局服务。
+/// Route secondary window events to the explicit main window; never borrow the currently active window or stop global services.
 ///
 /// @author kongweiguang
 pub(super) fn route_secondary_window_event(
@@ -310,7 +310,7 @@ pub(super) fn route_secondary_window_event(
                     update_window_root(&root, *handle, app, |root, window, cx| {
                         let accepted = root.accept_window_transfer(&transfer, window, cx);
                         if accepted {
-                            // 若主窗口已隐藏至系统托盘，移回标签时必须唤醒并前置，避免副窗口关闭后会话不可见。
+                            // If the main window is hidden to the system tray, moving a tab back must wake and bring it to front so the session is not invisible after the secondary window closes.
                             show_and_activate_window(window, cx);
                         }
                         accepted
@@ -417,7 +417,7 @@ pub(super) fn route_secondary_window_event(
     }
 }
 
-/// 将任一窗口已提交的设置或主机目录变更同步广播到其余全部存活窗口，防止多窗口外观撕裂与 CAS revision 冲突。
+/// Broadcast committed settings or host directory changes from any window to all other live windows, preventing multi-window appearance tearing and CAS revision conflicts.
 ///
 /// @author kongweiguang
 pub(super) fn broadcast_peer_window_sync(
@@ -455,7 +455,7 @@ pub(super) fn broadcast_peer_window_sync(
     }
 }
 
-/// 仅在副窗口报告全部会话关闭后销毁原生窗口，并撤销协调器中的精确身份。
+/// Destroy the native window only after the secondary window reports all sessions closed, and revoke the exact identity from the coordinator.
 ///
 /// @author kongweiguang
 pub(super) fn close_secondary_window(
@@ -482,7 +482,7 @@ pub(super) fn close_secondary_window(
     true
 }
 
-/// 取消只撤销匹配轮次，不让迟到确认影响后续退出。
+/// Cancellation only revokes the matching round so late confirmations do not affect later exits.
 ///
 /// @author kongweiguang
 pub(super) fn cancel_global_window_close(
@@ -510,7 +510,7 @@ pub(super) fn cancel_global_window_close(
     }
 }
 
-/// 逐个等待副窗口选择和关闭回执；全部完成后主窗口才进入原来的退出/更新流程。
+/// Wait for each secondary window's choice and close receipt; only after all complete does the main window enter its original exit/update flow.
 ///
 /// @author kongweiguang
 pub(super) fn drive_global_window_close(windows: Rc<RefCell<DesktopWindows>>, app: &mut App) {
@@ -556,7 +556,7 @@ pub(super) fn drive_global_window_close(windows: Rc<RefCell<DesktopWindows>>, ap
     }
 }
 
-/// 在主窗口开始任何不可逆收尾前冻结副窗口，用户取消会终止整轮退出。
+/// Freeze secondary windows before the main window starts any irreversible cleanup; user cancellation aborts the whole exit round.
 ///
 /// @author kongweiguang
 pub(super) fn begin_global_window_close(

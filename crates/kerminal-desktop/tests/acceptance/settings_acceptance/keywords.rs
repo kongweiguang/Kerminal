@@ -1,4 +1,4 @@
-//! 关键词多规则滚动、草稿和固定保存区的隔离原生验收。
+//! Isolated native acceptance for keyword multi-rule scrolling, drafts, and the fixed save area.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ const NEW_PATTERN: &str = "settings-parity-keyword";
 const NEW_NOTE: &str = "isolated acceptance";
 const PARKED_NOTE: &str = "unsaved fixture note";
 
-/// 在私有配置根中一次性建立 63 条已保存规则，为最后一条真实新增留出空间。
+/// Create 63 saved rules at once in the private config root, leaving room for a real last addition.
 ///
 /// @author kongweiguang
 pub(super) async fn seed_rules(
@@ -46,8 +46,8 @@ pub(super) async fn seed_rules(
     Ok(ids)
 }
 
-/// 通过实际滚轮、输入和选择验证长列表可达及新建、已有规则的草稿互不覆盖。
-/// 三主题逐一核对摘要与按钮的真实几何，避免按钮可见却裁掉第二行内容。
+/// Verify long-list reachability and non-overlapping drafts for new and existing rules via real wheel, input, and selection.
+/// Check real geometry of summary and buttons under three themes, avoiding visible buttons clipping second-line content.
 ///
 /// @author kongweiguang
 pub(super) async fn verify_draft_switch(
@@ -275,7 +275,7 @@ pub(super) async fn verify_draft_switch(
     ])
 }
 
-/// 真实主题切换后重新定位末行，检查完整摘要并保留原生截图；使用隔离设置根避免改动用户配置。
+/// Re-locate the last row after a real theme switch, check the complete summary and keep native screenshots; use an isolated settings root to avoid changing user config.
 ///
 /// @author kongweiguang
 async fn verify_summary_layout(
@@ -323,7 +323,7 @@ async fn verify_summary_layout(
     Ok(())
 }
 
-/// 64 条规则时验证新增入口真正禁用，同时测量固定页脚及保存按钮的实际裁切关系。
+/// With 64 rules verify the add entry is truly disabled, and measure actual clipping of the fixed footer and save button.
 ///
 /// @author kongweiguang
 pub(super) async fn verify_rule_limit_and_footer(
@@ -411,7 +411,7 @@ pub(super) async fn verify_rule_limit_and_footer(
     })
 }
 
-/// 同时读取两个真实按钮的焦点；超时时保留窗口原始焦点及绑定路径供定位帧时序问题。
+/// Read focus of both real buttons together; on timeout keep original window focus and binding path to locate frame timing issues.
 ///
 /// @author kongweiguang
 async fn wait_close_button_focus(
@@ -477,7 +477,7 @@ async fn wait_close_button_focus(
     }
 }
 
-/// 只采样窗口焦点及上一帧观察结果，时间点明确标注且不触发绘制或焦点变更。
+/// Sample only window focus and the previous frame observation, with explicit timestamps and without triggering drawing or focus changes.
 ///
 /// @author kongweiguang
 fn capture_close_focus(
@@ -500,7 +500,7 @@ fn capture_close_focus(
     Ok(format!("{stage}: {diagnostic}"))
 }
 
-/// 仅在已注册快照中按身份查找焦点控件，缺失时明确标记而不推断控件身份。
+/// Look up the focused control by identity only in registered snapshots; mark explicitly when missing instead of inferring control identity.
 ///
 /// @author kongweiguang
 fn close_focus_diagnostic(window: &gpui::Window, app: &App) -> String {
@@ -537,7 +537,7 @@ fn close_focus_diagnostic(window: &gpui::Window, app: &App) -> String {
     )
 }
 
-/// 两个真实确认按钮必须同时出现或消失，避免把未绘制的确认框视作关闭成功。
+/// Both real confirm buttons must appear or disappear together, avoiding treating an undrawn dialog as close success.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_close_confirmation(
@@ -568,7 +568,7 @@ pub(super) async fn wait_close_confirmation(
     }
 }
 
-/// 对照真实按钮的 AccessKit Click 动作，找不到快照或控件不可见均不能视为禁用。
+/// Compare against the real button's AccessKit Click action; missing snapshot or invisible control cannot count as disabled.
 ///
 /// @author kongweiguang
 fn assert_keyword_new_click_capability(

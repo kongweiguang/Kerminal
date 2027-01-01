@@ -1,4 +1,4 @@
-//! 单实例与进程首次启动共用的版本化外部启动消息边界。
+//! Versioned external launch message boundary shared by single-instance and first-start flows.
 //!
 //! @author kongweiguang
 
@@ -11,27 +11,27 @@ const MESSAGE_VERSION: u64 = 1;
 const MAX_TRANSPORT_FRAME_BYTES: usize = 128 * 1024;
 const ACTIVATION_QUEUE_CAPACITY: usize = 16;
 
-/// Root 消费的类型化单实例动作；远程目标参数继续由 application 白名单解析。
+/// Typed single-instance actions consumed by Root; remote target arguments are still parsed by the application whitelist.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ActivationRequest {
     FocusWindow,
     External(ExternalActivation),
 }
 
-/// 向有界 Root 队列提交请求；发送成功只表示本地队列接收，不代表路由或连接成功。
+/// Submit a request to the bounded Root queue; a successful send only means the local queue accepted it, not that routing or connection succeeded.
 #[derive(Clone)]
 pub struct ActivationQueueSender {
     sender: mpsc::Sender<ActivationRequest>,
 }
 
-/// 创建固定容量队列；超出容量时调用方等待消费或明确报告请求未排队。
+/// Create a fixed-capacity queue; when full, callers wait for consumption or explicitly report the request as not queued.
 pub fn activation_queue() -> (ActivationQueueSender, mpsc::Receiver<ActivationRequest>) {
     let (sender, receiver) = mpsc::channel(ACTIVATION_QUEUE_CAPACITY);
     (ActivationQueueSender { sender }, receiver)
 }
 
 impl ActivationQueueSender {
-    /// 在不等待 UI 事件循环的路径中提交一个本地请求，满队列时返回明确错误。
+    /// Submit a local request from a path that does not wait for the UI event loop; return an explicit error when the queue is full.
     pub fn try_submit(&self, request: ActivationRequest) -> AppResult<()> {
         validate_request(&request)?;
         match self.sender.try_send(request) {
@@ -41,7 +41,7 @@ impl ActivationQueueSender {
         }
     }
 
-    /// 在单实例监听器中顺序等待有界队列空位，避免高频二次启动造成无界缓冲。
+    /// In the single-instance listener, wait in order for a bounded queue slot to avoid unbounded buffering from rapid second launches.
     pub async fn submit(&self, request: ActivationRequest) -> AppResult<()> {
         validate_request(&request)?;
         self.sender
@@ -51,7 +51,7 @@ impl ActivationQueueSender {
     }
 }
 
-/// 把平台原生参数无损转换为 UTF-8 契约，不能表示的 Windows/Unix 参数明确拒绝。
+/// Convert platform-native arguments losslessly into the UTF-8 contract; explicitly reject Windows/Unix arguments that cannot be represented.
 pub fn activation_from_os(
     arguments: impl IntoIterator<Item = OsString>,
     working_directory: Option<OsString>,
@@ -98,7 +98,7 @@ pub fn activation_from_os(
     Ok(Some(activation))
 }
 
-/// 编码带协议版本的消息，并按 single-application 实际 JSON string frame 大小硬限制。
+/// Encode a protocol-versioned message and enforce the exact single-application JSON string frame size limit.
 pub fn encode_message(request: &ActivationRequest) -> AppResult<String> {
     validate_request(request)?;
     let value = match request {
@@ -119,7 +119,7 @@ pub fn encode_message(request: &ActivationRequest) -> AppResult<String> {
     Ok(wire)
 }
 
-/// 解析版本化消息并拒绝未知字段、未知版本、损坏 JSON 和超限参数。
+/// Parse versioned messages and reject unknown fields, unknown versions, corrupted JSON, and over-limit arguments.
 pub fn decode_message(wire: &str) -> AppResult<ActivationRequest> {
     if wire == "activate" {
         return Ok(ActivationRequest::FocusWindow);
@@ -157,7 +157,7 @@ pub fn decode_message(wire: &str) -> AppResult<ActivationRequest> {
     }
 }
 
-/// 验证队列请求的 App 数据契约，避免初始启动和 IPC 分支使用不同上限。
+/// Validate the App data contract of queue requests so initial startup and IPC branches use the same limits.
 fn validate_request(request: &ActivationRequest) -> AppResult<()> {
     if let ActivationRequest::External(activation) = request {
         validate_external_activation(activation)?;
@@ -165,7 +165,7 @@ fn validate_request(request: &ActivationRequest) -> AppResult<()> {
     Ok(())
 }
 
-/// IPC 外部请求必须包含程序名和至少一个实参，聚焦动作使用独立消息类型。
+/// IPC external requests must include a program name and at least one argument; focus actions use a separate message type.
 fn validate_external_activation(activation: &ExternalActivation) -> AppResult<()> {
     activation.validate()?;
     if activation.arguments.len() < 2 {
@@ -174,7 +174,7 @@ fn validate_external_activation(activation: &ExternalActivation) -> AppResult<()
     Ok(())
 }
 
-/// 外部 envelope 必须恰有四个字段，避免未知扩展字段绕过版本升级边界。
+/// External envelopes must have exactly four fields so unknown extension fields cannot bypass the version upgrade boundary.
 fn has_exact_external_fields(object: &serde_json::Map<String, serde_json::Value>) -> bool {
     object.len() == 4
         && object.contains_key("version")
@@ -183,7 +183,7 @@ fn has_exact_external_fields(object: &serde_json::Map<String, serde_json::Value>
         && object.contains_key("workingDirectory")
 }
 
-/// 计算 serde_json 对字符串消息的精确 frame 长度，避免为恶意文本再分配副本。
+/// Compute the exact serde_json frame length for string messages without allocating another copy for hostile text.
 fn ensure_transport_frame_limit(wire: &str) -> AppResult<()> {
     let mut frame_bytes = 2_usize;
     for character in wire.chars() {

@@ -1,4 +1,4 @@
-//! P0.4 专用窗口和隔离 JSON-RPC 夹具；由 xtask 在私有桌面启动。
+//! P0.4 dedicated window and isolated JSON-RPC fixture; launched on a private desktop by xtask.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ const WORKER_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOW_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_RPC_FRAME_BYTES: usize = 1024 * 1024;
 
-/// 验收只接受显式输出路径和隔离配置根，避免触碰用户的实际配置。
+/// Acceptance accepts only explicit output paths and isolated config roots, avoiding the user's actual config.
 pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let output = output_path(env::args_os().skip(2))?;
     if env::var_os("KERMINAL_CONFIG_ROOT").is_none_or(|value| value.is_empty()) {
@@ -80,7 +80,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 子进程仅服务受控 `view.fetch`，标准输出保持纯 NDJSON 协议。
+/// The child process serves only controlled `view.fetch`, keeping stdout pure NDJSON protocol.
 pub(crate) fn run_worker() -> Result<(), Box<dyn Error>> {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -103,7 +103,7 @@ pub(crate) fn run_worker() -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// 只接受一个尚不存在的输出文件；xtask 负责建立验收目录。
+/// Accept only one not-yet-existing output file; xtask creates the acceptance directory.
 fn output_path(arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<PathBuf> {
     let mut arguments = arguments;
     if arguments.next().as_deref() != Some(std::ffi::OsStr::new("--output")) {
@@ -120,7 +120,7 @@ fn output_path(arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     Ok(output)
 }
 
-/// 在进入 UI 循环之前读取二进制摘要和系统信息，不在渲染线程执行磁盘操作。
+/// Read the binary digest and system info before entering the UI loop, not on the render thread.
 fn build_environment() -> io::Result<Value> {
     let executable = env::current_exe()?;
     let mut file = File::open(&executable)?;
@@ -148,7 +148,7 @@ fn build_environment() -> io::Result<Value> {
     }))
 }
 
-/// Linux 没有统一的处理器环境变量；读取失败时明确保留未知值。
+/// Linux has no unified processor env var; on read failure explicitly keep an unknown value.
 fn linux_cpu_name() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -164,7 +164,7 @@ fn linux_cpu_name() -> Option<String> {
     }
 }
 
-/// 指定独立的真实窗口和 watchdog；任何无帧退出都记录为证据不足。
+/// Specify an independent real window and watchdog; any exit without frames is recorded as insufficient evidence.
 fn run_window(
     cache: PageCache,
     requests: mpsc::Sender<PageRequest>,
@@ -219,7 +219,7 @@ fn run_window(
     outcome.map_err(|_| "native window event loop panicked".to_owned())
 }
 
-/// 失败只写首次结果，防止 watchdog 覆盖已完成的真实样本。
+/// On failure write only the first result so the watchdog cannot overwrite a completed real sample.
 fn record_failure(result: &ProbeResult, error: String) {
     if let Ok(mut result) = result.lock() {
         if result.is_none() {
@@ -228,7 +228,7 @@ fn record_failure(result: &ProbeResult, error: String) {
     }
 }
 
-/// 进程和其唯一 I/O 线程由组合根持有，UI 只持有有界工作量的请求通道。
+/// The process and its sole I/O thread are owned by the composition root; the UI holds only a bounded-work request channel.
 struct ProbeWorker {
     child: Child,
     requests: mpsc::Sender<PageRequest>,
@@ -237,7 +237,7 @@ struct ProbeWorker {
 }
 
 impl ProbeWorker {
-    /// 以相同二进制的私有模式启动夹具，不依赖外部插件或可见终端。
+    /// Launch the fixture in private mode from the same binary, depending on no external plugins or visible terminal.
     fn start() -> io::Result<Self> {
         let mut command = Command::new(env::current_exe()?);
         command
@@ -253,7 +253,7 @@ impl ProbeWorker {
         let child = command.spawn()?;
         let (requests, request_receiver) = mpsc::channel();
         let (response_sender, responses) = mpsc::channel();
-        // 先登记进程所有权，后续管道或线程初始化失败也会进入 Drop 回收。
+        // Register process ownership first so later pipe or thread init failures also enter Drop reclamation.
         let mut worker = Self {
             child,
             requests,
@@ -292,7 +292,7 @@ impl ProbeWorker {
 }
 
 impl Drop for ProbeWorker {
-    /// 收尾先关闭管道并等子进程退出；超时强制回收，避免遗留夹具进程。
+    /// On cleanup close pipes first and wait for the child to exit; force reclaim on timeout so no fixture process remains.
     fn drop(&mut self) {
         if self.thread.is_none() {
             let _ = self.child.stdin.take();
@@ -320,7 +320,7 @@ impl Drop for ProbeWorker {
     }
 }
 
-/// 对照请求 id、范围和逐行字段解码回应，错误通过通道返回 UI 而非伪造空页。
+/// Decode responses against request id, range, and per-line fields; errors return to the UI via the channel instead of faking an empty page.
 fn exchange(
     input: &mut ChildStdin,
     output: &mut BufReader<ChildStdout>,

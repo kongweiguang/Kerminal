@@ -1,4 +1,4 @@
-//! 隔离日志验收的窗口内输入与可还原剪贴板探针。
+//! In-window input and restorable clipboard probes for isolated log acceptance.
 //!
 //! @author kongweiguang
 
@@ -9,8 +9,8 @@ use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, ClipboardEntry, ClipboardItem, InputEvent as _, Window,
 };
 
-/// 仅对可还原的文本或空剪贴板执行真实复制，并在同一个 UI 回调内回读和还原。
-/// 无法判断原生格式时返回 false，保留当前剪贴板并明确记录此项未验收。
+/// Perform real copy only on restorable text or an empty clipboard, and read back and restore within the same UI callback.
+/// Return false when the native format cannot be determined, keeping the current clipboard and explicitly recording this item as not accepted.
 ///
 /// @author kongweiguang
 pub(super) fn verify_copy_with_clipboard_restore(
@@ -65,7 +65,7 @@ pub(super) fn verify_copy_with_clipboard_restore(
     Ok(verified)
 }
 
-/// 仅在序号稳定且确实发生变化时确认本轮写入，读回失败不跳过后续清理。
+/// Confirm this round's write only when the sequence number is stable and actually changed; read-back failure does not skip later cleanup.
 ///
 /// @author kongweiguang
 fn observe_copy(app: &App, expected: &str, original_sequence: u32) -> Result<u32, io::Error> {
@@ -86,7 +86,7 @@ fn observe_copy(app: &App, expected: &str, original_sequence: u32) -> Result<u32
     Ok(after)
 }
 
-/// 无论读回成功或失败都尝试收尾；只恢复序号稳定且内容属于本轮的唯一种子。
+/// Attempt cleanup whether read-back succeeds or fails; restore only the unique seed with stable sequence number and content from this round.
 ///
 /// @author kongweiguang
 fn restore_after_copy(
@@ -151,7 +151,7 @@ fn restore_after_copy(
     Err(io::Error::other("无法确认剪贴板当前内容，未覆盖未知更新"))
 }
 
-/// Windows 在剪贴板锁内核对序号并恢复原文本或空状态，缩小检查与写入之间的竞态。
+/// Windows checks the sequence number and restores original text or empty state inside the clipboard lock, narrowing the race between check and write.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -177,7 +177,7 @@ fn restore_clipboard_if_unchanged(
             return Err(io::Error::other("原剪贴板不是可恢复的单项纯文本"));
         };
         let wide: Vec<u16> = text.text.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: 为 Win32 剪贴板准备可移动全局内存；写入失败时由本函数释放。
+        // SAFETY: Prepare movable global memory for the Win32 clipboard; this function frees it on write failure.
         memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(wide.as_slice())) };
         if memory.is_null() {
             return Err(io::Error::other("无法分配剪贴板恢复内存"));
@@ -187,14 +187,14 @@ fn restore_clipboard_if_unchanged(
             unsafe { GlobalFree(memory) };
             return Err(io::Error::other("无法锁定剪贴板恢复内存"));
         }
-        // SAFETY: destination 指向刚申请的同等大小内存，wide 至少含终止符。
+        // SAFETY: destination points to freshly allocated memory of the same size, and wide includes at least the terminator.
         unsafe { std::ptr::copy_nonoverlapping(wide.as_ptr(), destination, wide.len()) };
         unsafe { GlobalUnlock(memory) };
     }
 
-    // 空 owner 在 EmptyClipboard 后不能可靠设置数据，使用私有桌面的消息窗口作为 owner。
+    // An empty owner cannot reliably set data after EmptyClipboard; use the private desktop's message window as owner.
     let class = [83_u16, 84, 65, 84, 73, 67, 0];
-    // SAFETY: STATIC 是系统内置类；消息窗口不可见，且在本线程完成后销毁。
+    // SAFETY: STATIC is a system built-in class; the message window is invisible and destroyed on this thread after completion.
     let owner = unsafe {
         CreateWindowExW(
             0,
@@ -217,7 +217,7 @@ fn restore_clipboard_if_unchanged(
         }
         return Err(io::Error::other("无法创建剪贴板恢复所需的后台窗口"));
     }
-    // SAFETY: 打开后在持锁期间比较序号，只有同一剪贴板内容才允许替换。
+    // SAFETY: After opening, compare the sequence number while holding the lock; only identical clipboard content may be replaced.
     if unsafe { OpenClipboard(owner) } == 0 {
         unsafe { DestroyWindow(owner) };
         if !memory.is_null() {
@@ -234,7 +234,7 @@ fn restore_clipboard_if_unchanged(
         if unsafe { EmptyClipboard() } == 0 {
             result = Err(io::Error::other("无法清空本轮测试剪贴板"));
         } else if !memory.is_null() {
-            // CF_UNICODETEXT 为 13；成功后由系统接管内存句柄。
+            // CF_UNICODETEXT is 13; on success the system takes ownership of the memory handle.
             if unsafe { SetClipboardData(13, memory) }.is_null() {
                 result = Err(io::Error::other("无法恢复原剪贴板文本"));
             } else {
@@ -259,7 +259,7 @@ fn restore_clipboard_if_unchanged(
     result
 }
 
-/// 非 Windows 不执行复制探针，保留同一调用签名以维持跨平台构建。
+/// Non-Windows skips the copy probe, keeping the same call signature for cross-platform builds.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -270,7 +270,7 @@ fn restore_clipboard_if_unchanged(
     Err(io::Error::other("当前平台无法安全恢复剪贴板"))
 }
 
-/// 在当前绘制帧中解析实际按钮边界，仅向验收窗口分发一次完整鼠标点击。
+/// Resolve actual button bounds in the current drawn frame and dispatch one complete mouse click only to the acceptance window.
 ///
 /// @author kongweiguang
 fn click_current_frame_selector(
@@ -319,7 +319,7 @@ fn click_current_frame_selector(
     Ok(())
 }
 
-/// 将窗口句柄转换为内部事件目标，避免向用户桌面注入系统鼠标。
+/// Convert the window handle to an internal event target, avoiding injecting system mouse into the user desktop.
 ///
 /// @author kongweiguang
 pub(super) fn click_selector(
@@ -333,8 +333,8 @@ pub(super) fn click_selector(
     Ok(())
 }
 
-/// Windows 仅允许空或系统纯文本格式，避免覆盖无法还原的富文本、文件或私有格式。
-/// 返回剪贴板序号用于检测预检与点击之间的并发修改。
+/// On Windows allow only empty or system plain-text formats, avoiding overwriting unrestorable rich text, files, or private formats.
+/// Return the clipboard sequence number to detect concurrent modification between precheck and click.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -344,7 +344,7 @@ fn clipboard_restore_preflight() -> Result<Option<(bool, u32)>, io::Error> {
         OpenClipboard,
     };
 
-    // SAFETY: 空 owner 表示只打开当前线程所在 window station 的剪贴板，成功后始终关闭。
+    // SAFETY: An empty owner means opening the clipboard of the current thread's window station, and it is always closed on success.
     if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
         return Ok(None);
     }
@@ -358,7 +358,7 @@ fn clipboard_restore_preflight() -> Result<Option<(bool, u32)>, io::Error> {
             plain_text = false;
             break;
         }
-        // CF_TEXT、CF_OEMTEXT、CF_UNICODETEXT 与 CF_LOCALE 是 Windows 的标准文本族。
+        // CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, and CF_LOCALE are the Windows standard text family.
         if !matches!(format, 1 | 7 | 13 | 16) {
             plain_text = false;
         }
@@ -380,7 +380,7 @@ fn clipboard_restore_preflight() -> Result<Option<(bool, u32)>, io::Error> {
     Ok(Some((count == 0, sequence)))
 }
 
-/// 非 Windows 暂不能枚举所有原生剪贴板格式，因此跳过可能丢失用户内容的复制探针。
+/// Non-Windows cannot yet enumerate all native clipboard formats, so skip copy probes that may lose user content.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -388,7 +388,7 @@ fn clipboard_restore_preflight() -> Result<Option<(bool, u32)>, io::Error> {
     Ok(None)
 }
 
-/// 只用于检测验收期间其他进程的剪贴板更新，不读取或记录用户内容。
+/// Used only to detect clipboard updates by other processes during acceptance, never reading or logging user content.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -401,7 +401,7 @@ fn clipboard_sequence() -> Result<u32, io::Error> {
     Ok(sequence)
 }
 
-/// 非 Windows 预检必定跳过，保留同一调用契约以便跨平台编译。
+/// Non-Windows prechecks always skip, keeping the same call contract for cross-platform compilation.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]

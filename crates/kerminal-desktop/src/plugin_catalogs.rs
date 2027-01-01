@@ -1,4 +1,4 @@
-//! 桌面与离线入口共享的静态插件目录装配，不初始化运行服务。
+//! Static plugin catalog assembly shared by desktop and offline entries; initializes no runtime services.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_infrastructure::{
 
 pub(crate) type PluginCatalogs = (Arc<PluginRegistry>, Arc<HostConfigurationCatalog>);
 
-/// 首次配置扫描前冻结声明和 codec，确保迁移、校验与桌面服务使用相同规则。
+/// Freeze declarations and codecs before the first config scan so migration, validation, and desktop services use the same rules.
 ///
 /// @author kongweiguang
 pub(crate) fn builtin_catalogs() -> AppResult<PluginCatalogs> {
@@ -29,7 +29,7 @@ pub(crate) fn builtin_catalogs() -> AppResult<PluginCatalogs> {
     Ok((plugins, hosts))
 }
 
-/// 清单和 codec 同时冻结，禁用外部插件保留静态配置能力但不创建运行服务。
+/// Freeze manifests and codecs together; disabling external plugins keeps static config capability but creates no runtime services.
 ///
 /// @author kongweiguang
 pub(crate) fn catalogs_for_plugins(
@@ -40,7 +40,7 @@ pub(crate) fn catalogs_for_plugins(
     catalogs_for_plugins_inner(plugins, active, locale, false)
 }
 
-/// 只有验收入口能附加宿主声明，所有来源仍在首次扫描前共同校验和冻结。
+/// Only the acceptance entry may attach host declarations; all sources are still validated and frozen together before the first scan.
 pub(crate) fn catalogs_for_plugins_inner(
     plugins: &[Arc<PreparedPlugin>],
     active: &[Arc<PreparedPlugin>],
@@ -73,9 +73,9 @@ pub(crate) fn catalogs_for_plugins_inner(
     register_external_plugins(
         &mut builder,
         active.iter().map(Arc::as_ref),
-        // 目录装配与启动校验必须用同一宿主契约版本；引用 application 权威常量
-        // 而非本地字面量，桌面主程序和无头 MCP 两个编译入口共用同一源码，
-        // 单一来源才能保证迁移入口与桌面看到的插件兼容判定一致。
+        // Catalog assembly and startup validation must use the same host contract version; reference the application authoritative constant
+        // rather than a local literal, since the desktop main and headless MCP compile entries share the same source,
+        // and a single source ensures migration and desktop see consistent plugin compatibility decisions.
         HOST_API_VERSION,
         locale,
     )
@@ -119,11 +119,11 @@ pub(crate) fn catalogs_for_plugins_inner(
     Ok((registry, hosts))
 }
 
-/// 迁移前只读冻结目录：当前布局走静态只读快照；全新、降级或任何外部插件读取失败
-/// 都退回内置目录，保证预检与启动不被外部插件问题拖垮，同时绝不写入数据根。
+/// Read-only frozen catalog before migration: current layout uses a static read-only snapshot; fresh, downgraded, or any external plugin read failure
+/// falls back to the built-in catalog, ensuring precheck and startup are not dragged down by external plugin issues while never writing to the data root.
 ///
-/// 阶段 2 已移除 schema 1 布局迁移；只读静态快照可直接兼容解析 `schema = 2/3` 状态，
-/// 不写盘也不改变用户目录。
+/// Phase 2 removed schema 1 layout migration; the read-only static snapshot can directly parse `schema = 2/3` state compatibly,
+/// without writing to disk or changing the user directory.
 ///
 /// @author kongweiguang
 pub(crate) fn migration_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
@@ -177,7 +177,7 @@ pub(crate) fn migration_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
     }
 }
 
-/// 相对根按调用进程当前目录解释；只做路径解析，不创建目录或锁。
+/// Relative roots resolve against the calling process's current directory; this only resolves paths and creates no directory or lock.
 fn absolute_root(root: &Path) -> AppResult<std::path::PathBuf> {
     if root.is_absolute() {
         Ok(root.to_path_buf())
@@ -188,7 +188,7 @@ fn absolute_root(root: &Path) -> AppResult<std::path::PathBuf> {
     }
 }
 
-/// 只读取当前生效包并复核状态；相对路径按调用进程当前目录解释，不创建目录。
+/// Read only the currently effective package and recheck state; relative paths resolve against the calling process's current directory without creating directories.
 pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
     let absolute = absolute_root(root)?;
     let store = PluginStore::new(StorageCoordinator::new(absolute))
@@ -197,8 +197,8 @@ pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
         .ok_or_else(|| AppError::unsupported("当前平台不支持独立插件"))?;
     let (plugins, _) = store
         .read_static_plugins(&ProtocolBootValidator {
-            // 离线读取沿用与在线启动相同的权威宿主契约；声明 `>=1.1.0` 的新插件
-            // 在离线目录同样可见，旧 1.0 字面量会让同一插件在两个入口出现判定漂移。
+            // Offline reads use the same authoritative host contract as online startup; new plugins declaring `>=1.1.0`
+            // are also visible in the offline catalog; the old 1.0 literal would cause the same plugin to be judged differently across entries.
             host_api: HOST_API_VERSION.into(),
             platform,
         })
@@ -216,7 +216,7 @@ pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
     )
 }
 
-/// 只接受双向对应的声明和 codec，避免扫描后才发现孤立或错误提供方。
+/// Accept only declarations and codecs that correspond both ways, avoiding orphaned or wrong providers discovered after scanning.
 ///
 /// @author kongweiguang
 pub(crate) fn validate_host_catalog(

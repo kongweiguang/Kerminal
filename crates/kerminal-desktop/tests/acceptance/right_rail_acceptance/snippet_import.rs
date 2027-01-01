@@ -1,4 +1,4 @@
-//! 以实际 JSON 文件驱动片段导入预览，验证其根模态宿主和取消闭环。
+//! Drive snippet import preview from real JSON files, verifying its root modal host and cancel loop.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ pub(super) struct FunctionalSnippetImportSample {
     pub(super) command: String,
 }
 
-/// 为隔离验收配置生成唯一导入样本；其命令只作为定义数据保存，绝不发送给终端。
+/// Generate a unique import sample for the isolated acceptance config; its command is only stored as definition data and never sent to a terminal.
 ///
 /// @author kongweiguang
 pub(super) fn write_functional_sample(
@@ -55,8 +55,8 @@ pub(super) fn write_functional_sample(
     })
 }
 
-/// 文件选择器由隔离输出路径替代，文件读取、候选校验、模态显示与 Escape 均使用生产路径。
-/// 只预览一个只读片段后取消，不向片段目录导入，也不向终端发送命令。
+/// The file picker is replaced by the isolated output path; file reading, candidate validation, modal display, and Escape all use production paths.
+/// Preview only one read-only snippet then cancel, importing nothing into the snippet directory and sending no command to the terminal.
 ///
 /// @author kongweiguang
 pub(super) async fn capture(

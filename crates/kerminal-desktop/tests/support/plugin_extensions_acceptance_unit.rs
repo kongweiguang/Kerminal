@@ -1,4 +1,4 @@
-//! 扩展页验收的纯状态回归；不创建窗口、进程或真实插件目录。
+//! Pure state regressions for extension page acceptance; creates no windows, processes, or real plugin directories.
 //! @author kongweiguang
 
 use std::io;
@@ -13,7 +13,7 @@ use super::{
     validate_source_urls,
 };
 
-/// 用完整待安装概览构造权威状态，使缺失和额外项都由真实应用层概览结构判定。
+/// Build authoritative state from a complete pending-install overview so missing and extra items are judged by the real application overview struct.
 fn state_with_pending(ids: &[&str]) -> ExtensionsOverview {
     let mut overview = ExtensionsOverview {
         state: PluginStoreState::default(),
@@ -30,7 +30,7 @@ fn state_with_pending(ids: &[&str]) -> ExtensionsOverview {
     overview
 }
 
-/// 只有两个预期安装且各出现一次时才返回排序后的权威身份，供报告与启动器复核。
+/// Return sorted authoritative identities only when exactly two expected installs appear once each, for reports and launcher recheck.
 #[test]
 fn pending_install_requires_exact_identity_set() {
     let ids = validate_pending_install(
@@ -58,7 +58,7 @@ fn pending_install_requires_exact_identity_set() {
     }
 }
 
-/// 界面、组合根关闭和权威状态必须分别决议；同时失败时每条真实原因都要留在同一条错误中。
+/// UI, composition root shutdown, and authoritative state must resolve separately; when both fail, every real cause stays in one error.
 #[test]
 fn simultaneous_acceptance_failures_are_all_preserved() {
     let result = combine_acceptance_results::<u8>(
@@ -90,7 +90,7 @@ fn simultaneous_acceptance_failures_are_all_preserved() {
     );
 }
 
-/// 任一单独失败都必须返回错误，成功路径的两项结果则原样返回。
+/// Any single failure must return an error, while both results on the success path return as-is.
 #[test]
 fn acceptance_results_resolve_each_stage_independently() {
     assert_eq!(
@@ -124,7 +124,7 @@ fn acceptance_results_resolve_each_stage_independently() {
     );
 }
 
-/// 来源保存必须同时命中配置回读、运行源和启动器注入地址；任一为空或错配都不能通过。
+/// Source save must hit config read-back, runtime source, and launcher-injected address together; any empty or mismatched one cannot pass.
 #[test]
 fn source_urls_require_config_runtime_and_fixture_to_agree() {
     let url = "http://127.0.0.1:41873/catalog.json";
@@ -147,7 +147,7 @@ fn source_urls_require_config_runtime_and_fixture_to_agree() {
     }
 }
 
-/// 帧证据必须明确保留“结构已校验、特征像素和系统合成未观察”，不能随成功退出升级为视觉通过。
+/// Frame evidence must explicitly keep "structure validated, feature pixels and system composition not observed" and not upgrade to visual pass on exit.
 #[test]
 fn frame_evidence_keeps_unobserved_scope() {
     let evidence = frame_evidence();
@@ -158,8 +158,8 @@ fn frame_evidence_keeps_unobserved_scope() {
     assert_eq!(ACCEPTANCE_MODE, "private-desktop-composition");
 }
 
-/// 统一列表等待条件只接受真实布尔与整数；缺失、错型或未知组必须返回 None，
-/// 避免把未渲染的分组事实当成默认收起或默认计数。
+/// Unified list wait conditions accept only real booleans and integers; missing, mistyped, or unknown groups must return None,
+/// avoiding treating unrendered group facts as default collapsed or default counts.
 #[test]
 fn unified_group_projection_rejects_missing_and_wrong_types() {
     let snapshot = json!({

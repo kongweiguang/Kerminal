@@ -1,4 +1,4 @@
-//! 桌面应用的唯一 composition root；在 GPUI 窗口启动前完成共享服务装配。
+//! The sole composition root of the desktop app; assembles shared services before the GPUI window starts.
 //!
 //! @author kongweiguang
 
@@ -146,10 +146,10 @@ use shutdown::{
     shutdown_mcp_then_plugins_then_core, shutdown_rdp,
 };
 
-/// 外部插件候选构造失败时，临时进程与订阅任务使用独立的短清理预算。
+/// When external plugin candidate construction fails, temporary processes and subscription tasks use an independent short cleanup budget.
 const EXTERNAL_PLUGIN_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
 
-/// 将静态扩展的窗口工厂集中传入，目录和实际实例仍各自保持独立生命周期。
+/// Pass the static extension window factories in one place; catalogs and actual instances still keep independent lifecycles.
 #[derive(Default)]
 pub struct PluginFactories {
     pub content: Vec<Arc<dyn ContentFactory>>,
@@ -157,7 +157,7 @@ pub struct PluginFactories {
     pub host_forms: Vec<Arc<dyn HostFormFactory>>,
 }
 
-/// 桌面唯一服务组合根；同一配置、会话、Vault、连接和 Tokio 执行器在各入口间共享。
+/// Sole desktop service composition root; the same config, session, Vault, connections, and Tokio executor are shared across entries.
 pub struct DesktopComposition {
     external_plugins: Option<crate::plugins::assembly::DesktopPlugins>,
     runtime: Handle,
@@ -175,23 +175,23 @@ pub struct DesktopComposition {
     task_executor: ApplicationTaskExecutor,
     sessions: Arc<SessionManager>,
     connection_probe_backend: Arc<SystemConnectionProbe>,
-    /// 保留 SSH adapter 的唯一 owner，以便与消费者并行关闭 intake 并等待真实回收。
+    /// Keep the SSH adapter's sole owner so intake can be closed in parallel with consumers and true reclamation awaited.
     remote_connection_backend: Arc<RusshRemoteConnectionService>,
-    /// 辅助 SSH 操作（命令建议、SFTP 交互浏览、监控、短命令）共享的按主机复用连接池。
+    /// Per-host reusable connection pool shared by auxiliary SSH operations (command suggestions, interactive SFTP browsing, monitoring, short commands).
     pooled_remote_connections: Arc<PooledRemoteConnectionService>,
     operations: Arc<OperationsService>,
     transfers: TransferService,
     session_logs: SessionLogRuntime,
     rdp_platform: Option<Arc<SystemRdpPlatformLauncher>>,
-    /// 与 RDP 应用服务共享 owner；超时后保留原会话以供再次等待。
+    /// Shares the owner with the RDP application service; after a timeout, the original session is kept for another wait.
     rdp_embedded_factory: Arc<IronRdpSessionFactory>,
     agent_manager: Arc<AgentSessionService>,
     commands: Arc<CommandsService>,
-    // 保留同一 vault owner，避免组合根销毁其 credential/key 管理实例。
+    // Keep the same vault owner so the composition root does not destroy its credential/key management instance.
     _vault: Arc<VaultStore>,
     configuration_sync: ConfigurationSyncService,
     auto_sync: Option<AutoSyncCoordinator>,
-    // 临时外部连接注册表与外部启动 service 使用同一共享实例。
+    // The temporary external connection registry and external launch service share the same instance.
     _external_runtime_registry: Arc<ExternalRuntimeRegistry>,
     external_launch: ExternalLaunchService,
     remote_command_suggestions: Arc<RemoteCommandSuggestionProvider>,
@@ -203,7 +203,7 @@ pub struct DesktopComposition {
 }
 
 impl DesktopComposition {
-    /// 测试和验收从内置目录独立装配，普通启动由迁移阶段传入同一冻结目录。
+    /// Tests and acceptance assemble independently from the built-in catalog; normal startup passes the same frozen catalog from the migration phase.
     ///
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
@@ -211,7 +211,7 @@ impl DesktopComposition {
         Self::build_with_update_service(runtime, config_root, None).await
     }
 
-    /// 在扫描配置前冻结内置贡献与 codec；随后复用同一应用服务和存储协调器。
+    /// Freeze built-in contributions and codecs before scanning config; then reuse the same application services and storage coordinator.
     ///
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
@@ -225,7 +225,7 @@ impl DesktopComposition {
             .await
     }
 
-    /// 测试或静态扩展可注入完整冻结目录；两者先双向核对，再允许首次配置扫描。
+    /// Tests or static extensions may inject a complete frozen catalog; both sides cross-check first before the initial config scan is allowed.
     ///
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
@@ -247,7 +247,7 @@ impl DesktopComposition {
         .await
     }
 
-    /// 正式启动由主入口先创建唯一存储协调器，使插件启动事务与配置仓储共享同一把进程内根锁。
+    /// Formal startup has the main entry create the sole storage coordinator first, so plugin startup transactions and the config repository share one in-process root lock.
     ///
     /// @author kongweiguang
     pub async fn build_with_plugin_catalogs_and_storage(
@@ -268,7 +268,7 @@ impl DesktopComposition {
         .await
     }
 
-    /// 工厂只在所有应用服务准备后注入 UI；扫描前先核对工厂的声明与唯一身份。
+    /// Factories are injected into the UI only after all application services are ready; verify factory declarations and unique identities before scanning.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -292,8 +292,8 @@ impl DesktopComposition {
         .await
     }
 
-    /// 存储协调器与工厂一起注入，保证输入校验、配置恢复与后续仓储使用同一根锁。
-    /// 独立的本地主机恢复与初始 `settings.toml` 读取并行执行，建议数据过期清理改为受执行器追踪的后台任务。
+    /// Inject the storage coordinator together with the factories so input validation, config recovery, and later repositories use the same root lock.
+    /// Independent local host recovery and the initial `settings.toml` read run in parallel; suggestion data expiry cleanup runs as an executor-tracked background task.
     ///
     /// @author kongweiguang
     pub async fn build_with_plugin_factories_and_storage(
@@ -359,8 +359,8 @@ impl DesktopComposition {
         ));
         let raw_remote_connections: Arc<dyn RemoteConnectionService> =
             remote_connection_backend.clone();
-        // 交互 PTY、端口转发与批量传输保留独占连接，其余辅助 Exec/SFTP 经连接池按主机复用，
-        // 避免频繁切目录或面板跟随触发高频新建 TCP+SSH 握手。
+        // Interactive PTY, port forwarding, and bulk transfer keep exclusive connections; other auxiliary Exec/SFTP reuse pooled per-host connections,
+        // avoiding high-frequency new TCP+SSH handshakes from frequent directory switches or panel follow.
         let pooled_remote_connections = Arc::new(PooledRemoteConnectionService::new(
             raw_remote_connections.clone(),
             runtime_hosts,
@@ -378,8 +378,8 @@ impl DesktopComposition {
             host_management_repository,
             credential_service.clone(),
         )
-        // 主机新建/探测必须使用与 UI、MCP 相同的冻结启用视图；各服务自行冻结会
-        // 让禁用插件在某个入口仍被放行，因此这里只注入组合根已校验的同一实例。
+        // Host creation/probing must use the same frozen enablement view as UI and MCP; if each service freezes its own,
+        // a disabled plugin could still pass at some entry, so only the single instance already validated by the composition root is injected here.
         .with_plugins(plugins.clone())
         .with_credential_cleanup(Arc::new(AtomicHostCredentialCleanup::new(
             configuration.clone(),
@@ -392,7 +392,7 @@ impl DesktopComposition {
         let saved_target_lookup: Arc<dyn SavedExternalTargetLookup> = saved_host_repository.clone();
         let temporary_target_registry: Arc<dyn ExternalTemporaryTargetRegistry> =
             external_runtime_registry.clone();
-        // 本地主机待恢复日志与 settings.toml 读取互不依赖，并行执行以缩短冷启动临界路径。
+        // Local host recovery logs and settings.toml reads are independent and run in parallel to shorten the cold-start critical path.
         let (
             recovery_result,
             (
@@ -443,12 +443,12 @@ impl DesktopComposition {
             terminal_notification_settings.as_ref(),
         )?);
 
-        // RDP 外部启动器只是可选平台能力；缓存目录或进程监督器不可用时保留内置会话和主工作台。
+        // The RDP external launcher is only an optional platform capability; if the cache directory or process supervisor is unavailable, keep the built-in session and main workbench.
         let rdp_platform = build_rdp_platform(
             dirs::cache_dir()
                 .map(|cache_root| cache_root.join("Kerminal").join("runtime").join("rdp")),
         );
-        // 内置与外部模式共用保存的主机、Vault 和冻结插件门禁，避免入口间状态分叉。
+        // Built-in and external modes share the saved hosts, Vault, and frozen plugin gate, avoiding state divergence across entries.
         let rdp_embedded_factory = Arc::new(IronRdpSessionFactory::new());
         let rdp_sessions = Arc::new(
             RdpSessionService::new(
@@ -504,7 +504,7 @@ impl DesktopComposition {
         ));
         let connection_probe_port: Arc<dyn ConnectionProbeBackend> =
             connection_probe_backend.clone();
-        // 提供方持有不再分派的探测入口，UI 则通过同一冻结目录查找对应实现。
+        // The provider holds a probe entry that is no longer dispatched; the UI looks up the matching implementation through the same frozen catalog.
         let builtin_probe = Arc::new(ConnectionProbeService::new(connection_probe_port.clone()));
         let builtin_provider = Arc::new(BuiltinHostProvider::new(builtin_probe));
         for type_id in ["ssh", "sftp", "rdp", "telnet", "serial", "local"] {
@@ -580,8 +580,8 @@ impl DesktopComposition {
                 history_repository.clone(),
                 snippet_repository.clone(),
             )
-            // 片段建议入口与片段面板、MCP 共用同一冻结启用视图；各服务自行
-            // 判断 commands 单元会让禁用后的候选与面板门禁给出相反答案。
+            // The snippet suggestion entry shares the same frozen enablement view with the snippet panel and MCP; if each service
+            // judged the commands unit itself, disabled candidates and panel gates would give opposite answers.
             .with_plugins(plugins.clone()),
         );
         let spec_suggestions: Arc<dyn CommandSuggestionProvider> =
@@ -627,7 +627,7 @@ impl DesktopComposition {
             )))
             .with_terminal_proxy(commands.clone()),
         );
-        // 容器批量传输长时占用高吞吐 tar 流，使用独占 SSH 执行器与 SFTP 传输保持一致的旁路隔离。
+        // Container bulk transfer holds high-throughput tar streams for long periods; use the exclusive SSH executor and SFTP transfer to keep consistent side-channel isolation.
         let transfer_command_executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
             StructuredOperationsCommandExecutor::new(raw_remote_connections.clone()),
         );
@@ -645,7 +645,7 @@ impl DesktopComposition {
             )),
             Some(Arc::new(host_management.clone())),
         )?;
-        // 下载目录不可用只关闭文件剪贴板下载，不影响普通文件与传输服务。
+        // An unavailable download directory only disables file clipboard downloads, leaving regular files and transfer services unaffected.
         let file_clipboard_download =
             available_file_clipboard(SystemFileClipboard::new()).map(|clipboard| {
                 let file_clipboard_port: Arc<dyn FileClipboardPort> = Arc::new(clipboard);
@@ -666,7 +666,7 @@ impl DesktopComposition {
         ));
         let snippet_transfer_files =
             SnippetTransferFileService::new(Arc::new(SystemSnippetTransferFileAdapter));
-        // 同步目录选择器改由 UI 主线程通过 GPUI `prompt_for_paths` 拉起，避免在 macOS 后台线程触发 AppKit 崩溃。
+        // The sync directory picker is invoked from the UI main thread via GPUI `prompt_for_paths` to avoid AppKit crashes on macOS background threads.
         let sync_repository: Arc<dyn ConfigurationSyncRepository> = Arc::new(
             EntitySyncRepository::new(configuration.clone(), vault.as_ref().clone()),
         );
@@ -685,8 +685,8 @@ impl DesktopComposition {
                 agent_workspace_repository,
                 Arc::new(preferences.clone()),
             )
-            // Agent 模板与主机门禁沿用同一冻结视图，禁止在会话服务内二次冻结出
-            // 另一份启停答案；注入顺序不影响既有 profile/launcher 配置。
+            // Agent templates and host gates use the same frozen view; re-freezing inside session services is forbidden because it creates
+            // another start/stop answer; injection order does not affect existing profile/launcher config.
             .with_plugins(plugins.clone())
             .with_profile_service(Arc::new(profiles.clone()))
             .with_launcher_installation_probe(Arc::new(
@@ -710,8 +710,8 @@ impl DesktopComposition {
             .with_commands(commands.as_ref().clone())
             .with_profiles(profiles.clone())
             .with_configuration_validation(configuration_validation.clone())
-            // MCP 目录与请求门禁必须和桌面 UI 使用同一个冻结实例；未注入会让
-            // McpServices 认定运行门禁不可用，并在重配置冲突测试中拒绝执行。
+            // The MCP catalog and request gate must use the same frozen instance as the desktop UI; omitting it makes
+            // McpServices treat the runtime gate as unavailable and reject execution in reconfiguration conflict tests.
             .with_plugins(plugins.clone());
         let mcp_controller = Arc::new(McpRuntimeController::with_preferences(
             runtime.clone(),
@@ -846,12 +846,12 @@ impl DesktopComposition {
             mcp_runtime,
         };
 
-        // 先注册广播接收器，再启动操作系统 watcher，避免第一次文件变更落入订阅空窗。
+        // Register the broadcast receiver before starting the OS watcher so the first file change does not fall into a subscription gap.
         composition.start_settings_refresh_worker();
         match ConfigurationChangeWatcher::start(composition.configuration.clone()) {
             Ok(watcher) => composition.watcher = Some(watcher),
             Err(error) => {
-                // 文件监听只是热刷新辅助能力；失效时保留手动读取与完整工作台。
+                // The file watcher is only a hot-refresh aid; if it fails, manual reads and the full workbench remain available.
                 tracing::warn!(
                     event = "CONFIGURATION_WATCHER_UNAVAILABLE",
                     code = error.public_code().as_str(),
@@ -867,29 +867,29 @@ impl DesktopComposition {
         Ok(composition)
     }
 
-    /// 返回克隆的界面依赖句柄；所有克隆仍指向同一组 application services。
+    /// Return a cloned UI dependency handle; all clones still point to the same set of application services.
     pub fn app_services(&self) -> AppServices {
         self.app_services.clone()
     }
 
-    /// 返回外部插件是否已完整装配；设置读取失败时主入口据此抑制首帧标记和外置运行态。
+    /// Return whether external plugins are fully assembled; when settings loading fails, the main entry uses this to suppress the first-frame marker and external runtime.
     ///
     /// @author kongweiguang
     pub fn has_external_plugins(&self) -> bool {
         self.external_plugins.is_some()
     }
 
-    /// 返回同一更新服务；无 feed 仍保留恢复记录能力，恢复目录不可用时显式返回 None。
+    /// Return the same update service; without a feed, recovery-record capability is kept, and an unavailable recovery directory explicitly returns None.
     pub fn update_service(&self) -> Option<&UpdateService> {
         self.update_service.as_ref()
     }
 
-    /// 返回共享 MCP runtime 的已发布快照；未启用自动启动时，桌面启动保持 Stopped。
+    /// Return the published snapshot of the shared MCP runtime; when auto-start is not enabled, desktop startup remains Stopped.
     pub fn mcp_runtime_snapshot(&self) -> McpRuntimeSnapshot {
         self.mcp_runtime.snapshot()
     }
 
-    /// 交给桌面共享执行器恢复监听，使首帧不等待 Agent 工作区 I/O，退出时仍能追踪此任务。
+    /// Hand it to the desktop shared executor to resume listening so the first frame does not wait for Agent workspace I/O, while the task stays trackable on exit.
     ///
     /// @author kongweiguang
     pub fn restore_mcp_runtime(
@@ -904,7 +904,7 @@ impl DesktopComposition {
         }
     }
 
-    /// 仅在 MCP 与所有基础设施构造成功后订阅变更，避免启动失败留下脱离 owner 的任务。
+    /// Subscribe to changes only after MCP and all infrastructure succeed, avoiding tasks orphaned from their owner on startup failure.
     ///
     /// @author kongweiguang
     fn start_settings_refresh_worker(&mut self) {
@@ -934,8 +934,8 @@ impl DesktopComposition {
         }));
     }
 
-    /// 将过期建议反馈清理交由统一任务执行器异步执行，避免 SQLite 维护查询阻塞首帧启动；
-    /// 退出时仍受 `task_executor.shutdown_until(deadline)` 追踪回收。
+    /// Run expired suggestion feedback cleanup asynchronously on the unified task executor so SQLite maintenance queries do not block first-frame startup;
+    /// it remains tracked and reclaimed on exit via `task_executor.shutdown_until(deadline)`.
     ///
     /// @author kongweiguang
     fn spawn_suggestion_data_prune(&self) {
