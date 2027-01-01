@@ -5,7 +5,7 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Condvar, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -14,7 +14,10 @@ use kerminal_application::sessions::logging::SessionLogState;
 use kerminal_domain::identity::SessionId;
 use uuid::Uuid;
 
-use super::{COMPLETED_STATE_LIMIT, CompletedStates, Recording, RecordingControl, SessionLogStore};
+use super::{
+    COMPLETED_STATE_LIMIT, CompletedStates, Recording, RecordingControl, SessionLogStore,
+    WriterFinishGuard,
+};
 use crate::storage::StorageCoordinator;
 
 /// 每个生命周期用例使用随机临时配置根，不触碰用户的正式日志目录。
@@ -47,26 +50,28 @@ impl Drop for TestRoot {
 /// 构造一个可由测试释放的 writer，稳定覆盖 deadline 超时而不依赖磁盘时延。
 fn blocked_recording(recording_id: u64) -> (Arc<Recording>, mpsc::Sender<()>) {
     let (release_sender, release_receiver) = mpsc::channel();
-    let worker = thread::spawn(move || {
-        let _ = release_receiver.recv_timeout(Duration::from_secs(10));
-    });
     let (sender, _receiver) = mpsc::sync_channel(1);
     let mut state = SessionLogState::inactive();
     state.active = true;
     state.path = Some("synthetic-log-path".to_owned());
-    (
-        Arc::new(Recording {
-            recording_id,
-            clock: None,
-            control: Mutex::new(RecordingControl {
-                state,
-                next_sequence: Some(8),
-                sender: Some(sender),
-            }),
-            worker: Mutex::new(Some(worker)),
+    let recording = Arc::new(Recording {
+        recording_id,
+        clock: None,
+        control: Mutex::new(RecordingControl {
+            state,
+            next_sequence: Some(8),
+            sender: Some(sender),
         }),
-        release_sender,
-    )
+        worker: Mutex::new(None),
+        finished: (Mutex::new(false), Condvar::new()),
+    });
+    let worker_recording = Arc::clone(&recording);
+    let worker = thread::spawn(move || {
+        let _finish_guard = WriterFinishGuard(worker_recording);
+        let _ = release_receiver.recv_timeout(Duration::from_secs(10));
+    });
+    *recording.worker.lock().expect("worker lock") = Some(worker);
+    (recording, release_sender)
 }
 
 /// 创建不启动后台线程的合成录制，用于覆盖旧 generation 的完成竞态。
@@ -80,6 +85,7 @@ fn synthetic_recording(recording_id: u64, state: SessionLogState) -> Arc<Recordi
             sender: None,
         }),
         worker: Mutex::new(None),
+        finished: (Mutex::new(false), Condvar::new()),
     })
 }
 

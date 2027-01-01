@@ -8,7 +8,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
@@ -65,6 +65,27 @@ struct Recording {
     clock: Option<Instant>,
     control: Mutex<RecordingControl>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    finished: (Mutex<bool>, Condvar),
+}
+
+/// writer 线程退出守卫；即使发生 panic 也能唤醒等待关闭的调用方，替代轮询 sleep。
+struct WriterFinishGuard(Arc<Recording>);
+
+impl Drop for WriterFinishGuard {
+    /// 退出时原子置位完成标记并广播，确保 `finish_recording` 不因异常退出而超时挂起。
+    ///
+    /// @author kongweiguang
+    fn drop(&mut self) {
+        let mut done = self
+            .0
+            .finished
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *done = true;
+        drop(done);
+        self.0.finished.1.notify_all();
+    }
 }
 
 /// 保存一次录制的不可变完成快照，并用内部 generation 阻止旧完成覆盖新录制。
@@ -278,6 +299,7 @@ impl SessionLogStore {
                 sender: Some(sender),
             }),
             worker: Mutex::new(None),
+            finished: (Mutex::new(false), Condvar::new()),
         });
         let mut recordings = self
             .inner
@@ -1038,22 +1060,33 @@ fn recording_state(recording: &Recording) -> AppResult<SessionLogState> {
         .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))
 }
 
-/// 关闭队列 sender 后排空并 join writer；超时保留 JoinHandle，供后续调用继续等待。
+/// 关闭队列 sender 后借助完成 Condvar 按截止时间排空并 join writer；超时保留 JoinHandle 供重试。
+///
+/// @author kongweiguang
 fn finish_recording(recording: &Recording, deadline: Instant) -> AppResult<SessionLogState> {
     let next_sequence = close_recording_sender(recording)?;
     let mut worker_slot = recording
         .worker
         .lock()
         .map_err(|_| AppError::infrastructure("终端日志 writer 状态锁不可用"))?;
-    let Some(worker) = worker_slot.as_ref() else {
+    if worker_slot.is_none() {
         return recording_state(recording);
-    };
-    while !worker.is_finished() {
-        if Instant::now() >= deadline {
-            return Err(AppError::timeout("终端日志写入与关闭"));
-        }
-        thread::sleep(Duration::from_millis(2));
     }
+    let done = recording
+        .finished
+        .0
+        .lock()
+        .map_err(|_| AppError::infrastructure("终端日志 writer 完成锁不可用"))?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let (done, wait_result) = recording
+        .finished
+        .1
+        .wait_timeout_while(done, remaining, |finished| !*finished)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !*done && wait_result.timed_out() {
+        return Err(AppError::timeout("终端日志写入与关闭"));
+    }
+    drop(done);
     let Some(worker) = worker_slot.take() else {
         return recording_state(recording);
     };
@@ -1112,6 +1145,7 @@ fn run_writer(
     recording: Arc<Recording>,
     format: SessionLogFormat,
 ) {
+    let _finish_guard = WriterFinishGuard(Arc::clone(&recording));
     let mut pending = Zeroizing::new(Vec::new());
     let mut pending_sequences = VecDeque::<PendingOutputFragment>::new();
     let mut write_failed = false;

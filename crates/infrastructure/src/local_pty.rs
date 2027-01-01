@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::platform::appimage as appimage_env;
 mod reader;
-use reader::{PtyReaderStats, output_reader_channel, spawn_pty_reader};
+use reader::{PtyOutputWake, PtyReaderStats, output_reader_channel, spawn_pty_reader};
 
 #[cfg(windows)]
 mod windows_launcher;
@@ -124,7 +124,7 @@ impl SessionTransportFactory for LocalPtySessionTransportFactory {
         let child_exited = Arc::new(AtomicBool::new(false));
 
         let monitor = spawn_child_monitor(child, exit_sender, Arc::clone(&child_exited));
-        let (reader_stream, reader_sender) = output_reader_channel();
+        let (reader_stream, reader_sender, output_wake) = output_reader_channel();
         let reader = spawn_pty_reader(
             pty_reader,
             reader_sender,
@@ -160,6 +160,7 @@ impl SessionTransportFactory for LocalPtySessionTransportFactory {
                 writer: Some(writer),
             }),
             closing,
+            output_wake,
         };
         let transport = SessionTransport::new(reader_stream, writer_bridge, control)
             .with_shell_dialect(shell_dialect)
@@ -1008,6 +1009,7 @@ struct LocalPtyControl {
     drain_worker_lost: AtomicBool,
     workers: AsyncMutex<PtyWorkers>,
     closing: Arc<AtomicBool>,
+    output_wake: PtyOutputWake,
 }
 
 #[async_trait]
@@ -1196,6 +1198,7 @@ impl SessionTransportControl for LocalPtyControl {
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant) -> AppResult<()> {
         self.closing.store(true, Ordering::Release);
+        self.output_wake.mark_closing();
         let mut drain_worker = tokio::time::timeout_at(deadline, self.drain_worker.lock())
             .await
             .map_err(|_| AppError::timeout("等待本地 PTY drain owner 锁"))?;

@@ -28,7 +28,7 @@ fn patterned_output(chunks: usize) -> Vec<u8> {
 #[tokio::test]
 async fn running_output_backpressure_preserves_order_without_loss() {
     let expected = patterned_output(OUTPUT_QUEUE_CHUNKS + 3);
-    let (mut output, sender) = output_reader_channel();
+    let (mut output, sender, _wake) = output_reader_channel();
     let closing = Arc::new(AtomicBool::new(false));
     let child_exited = Arc::new(AtomicBool::new(false));
     let reader = spawn_pty_reader(
@@ -67,7 +67,7 @@ async fn running_output_backpressure_preserves_order_without_loss() {
 #[tokio::test]
 async fn natural_exit_preserves_large_output_until_consumer_drains() {
     let expected = patterned_output(OUTPUT_QUEUE_CHUNKS + 7);
-    let (mut output, sender) = output_reader_channel();
+    let (mut output, sender, _wake) = output_reader_channel();
     let closing = Arc::new(AtomicBool::new(false));
     let child_exited = Arc::new(AtomicBool::new(true));
     let reader = spawn_pty_reader(
@@ -106,7 +106,7 @@ async fn natural_exit_preserves_large_output_until_consumer_drains() {
 #[tokio::test]
 async fn close_drain_keeps_queued_prefix_and_counts_discarded_tail() {
     let expected = patterned_output(OUTPUT_QUEUE_CHUNKS + 5);
-    let (mut output, sender) = output_reader_channel();
+    let (mut output, sender, wake) = output_reader_channel();
     let closing = Arc::new(AtomicBool::new(false));
     let child_exited = Arc::new(AtomicBool::new(false));
     let reader = spawn_pty_reader(
@@ -118,6 +118,7 @@ async fn close_drain_keeps_queued_prefix_and_counts_discarded_tail() {
 
     sleep(Duration::from_millis(20)).await;
     closing.store(true, Ordering::Release);
+    wake.mark_closing();
     let stats = timeout(Duration::from_secs(2), reader)
         .await
         .expect("close 状态下 reader 未能解除有界队列背压")

@@ -131,6 +131,8 @@ pub(super) async fn test_session() -> (
         host_signals: super::HostSignalPublisher::new(broadcast::channel(256).0),
         input_gate: Mutex::new(()),
         zmodem: Mutex::default(),
+        shell_session_generation: AtomicU64::new(0),
+        frame_slot: super::FrameSlot::new(),
         shell_integration: Mutex::new(Default::default()),
         shell_editing: Arc::new(StdMutex::new(editing_runtime::EditingRuntime::new(
             1,
