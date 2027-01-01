@@ -665,5 +665,5 @@ impl AsyncViewRuntime for HostListRuntime {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/plugin_list_performance_acceptance.rs"]
+#[path = "../../unit/plugin_list_performance_acceptance.rs"]
 mod tests;

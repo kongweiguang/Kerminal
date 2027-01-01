@@ -29,6 +29,7 @@ mod custom_launcher_manager;
 mod header;
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/agents/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
 
 pub(crate) use custom_launcher_manager::{

@@ -13,12 +13,16 @@ pub mod proxy_panel;
 mod quickref;
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../tests/acceptance/features/operations/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../tests/acceptance/features/operations/right_rail_acceptance_containers.rs"]
 mod right_rail_acceptance_containers;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../tests/acceptance/features/operations/right_rail_acceptance_forwarding.rs"]
 mod right_rail_acceptance_forwarding;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../tests/acceptance/features/operations/right_rail_acceptance_lifecycle.rs"]
 mod right_rail_acceptance_lifecycle;
 mod state;
 

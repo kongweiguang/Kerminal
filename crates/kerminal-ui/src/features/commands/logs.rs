@@ -45,7 +45,7 @@ mod recordings;
 mod render_history;
 
 #[cfg(feature = "right-rail-acceptance")]
-#[path = "logs/right_rail_acceptance.rs"]
+#[path = "../../../tests/acceptance/features/commands/logs/right_rail_acceptance.rs"]
 pub(super) mod right_rail_acceptance;
 
 use recordings::RecordingsTabState;

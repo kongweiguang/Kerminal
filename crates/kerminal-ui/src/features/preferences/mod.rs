@@ -25,6 +25,7 @@ mod theme_import;
 mod validation;
 
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/preferences/settings_acceptance.rs"]
 pub(crate) mod settings_acceptance;
 
 #[cfg(test)]

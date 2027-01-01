@@ -23,6 +23,7 @@ mod custom_agent_manager;
 mod extensions;
 mod external_auth;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/external_plugin_acceptance.rs"]
 mod external_plugin_acceptance;
 mod keybinding_actions;
 mod keybinding_focus;
@@ -35,11 +36,13 @@ mod pane_input_runtime;
 mod pane_key_handling;
 mod paste_confirm;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/plugin_acceptance.rs"]
 mod plugin_acceptance;
 mod plugin_commands;
 mod plugin_host_api;
 mod plugin_hosts;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/plugin_list_performance_acceptance.rs"]
 mod plugin_list_performance_acceptance;
 mod plugin_tab_close;
 mod preferences;
@@ -51,12 +54,15 @@ mod rdp_fullscreen;
 mod render_entities;
 mod render_workspace_pane;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/settings_acceptance.rs"]
 mod settings_acceptance;
 mod settings_sync;
 mod suggestion_bridge;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/suggestions_acceptance.rs"]
 mod suggestions_acceptance;
 mod terminal_creation;
 #[cfg(test)]
@@ -67,6 +73,7 @@ mod types;
 #[path = "../tests/unit/window_coordination.rs"]
 mod window_coordination_tests;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/workbench_acceptance.rs"]
 mod workbench_acceptance;
 mod workspace_focus_routing;
 mod workspace_split_flow;
@@ -87,18 +94,25 @@ mod prompt_actions;
 mod pure_helpers;
 mod quick_select;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_agent.rs"]
 mod right_rail_acceptance_agent;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_compose.rs"]
 mod right_rail_acceptance_compose;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_files.rs"]
 mod right_rail_acceptance_files;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_forwarding.rs"]
 mod right_rail_acceptance_forwarding;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_operations.rs"]
 mod right_rail_acceptance_operations;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_snippets.rs"]
 mod right_rail_acceptance_snippets;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/right_rail_acceptance_transfers.rs"]
 mod right_rail_acceptance_transfers;
 mod serial_toolbar;
 mod services;
@@ -114,6 +128,7 @@ mod suggestion_overlay;
 mod tab_agent_panels;
 mod tab_tool_contents;
 #[cfg(feature = "acceptance-metrics")]
+#[path = "../tests/acceptance/root/terminal_acceptance.rs"]
 mod terminal_acceptance;
 pub(crate) mod terminal_context_menu;
 mod terminal_ime;
@@ -127,6 +142,7 @@ pub(crate) mod terminal_wheel;
 mod tool_panels;
 pub(crate) mod toolbar_chrome;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../tests/acceptance/root/transfer_workspace_acceptance.rs"]
 pub(crate) mod transfer_workspace_acceptance;
 mod update_host_recovery;
 mod updates;

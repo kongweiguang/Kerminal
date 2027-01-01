@@ -52,7 +52,7 @@ mod logs;
 #[path = "commands/render.rs"]
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
-#[path = "commands/right_rail_acceptance.rs"]
+#[path = "../../tests/acceptance/features/commands/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
 #[path = "commands/send_state.rs"]
 mod send_state;

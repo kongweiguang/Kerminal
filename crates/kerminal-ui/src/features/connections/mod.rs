@@ -8,6 +8,7 @@ mod form;
 mod form_layout;
 mod form_render;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/connections/host_editor_acceptance.rs"]
 pub mod host_editor_acceptance;
 pub(crate) mod host_icons;
 pub(crate) mod host_key_dialog;
@@ -18,6 +19,7 @@ mod panel;
 mod plugin_forms;
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/connections/settings_acceptance.rs"]
 mod settings_acceptance;
 pub(crate) mod ssh_config_import_dialog;
 

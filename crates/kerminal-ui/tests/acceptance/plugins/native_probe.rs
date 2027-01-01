@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+#[path = "native_probe/state.rs"]
 mod state;
 
 pub use state::{PageCache, PageRequest, PageResponse, ProbeRow};

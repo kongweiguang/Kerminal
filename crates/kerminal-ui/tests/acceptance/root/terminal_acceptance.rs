@@ -1095,5 +1095,5 @@ fn cmd_arguments_are_interactive(args: &[OsString]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/root_terminal_acceptance.rs"]
+#[path = "../../unit/root_terminal_acceptance.rs"]
 mod tests;

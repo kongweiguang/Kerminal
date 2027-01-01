@@ -12,5 +12,6 @@ pub(crate) mod host_api;
 pub mod host_forms;
 pub(crate) mod icon_names;
 #[cfg(feature = "acceptance-metrics")]
+#[path = "../../tests/acceptance/plugins/native_probe.rs"]
 pub mod native_probe;
 pub mod tools;

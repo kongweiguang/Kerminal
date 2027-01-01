@@ -1602,5 +1602,5 @@ fn render_snapshot_text(snapshot: &RenderSnapshot) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/root_agent_continuity.rs"]
+#[path = "../../unit/root_agent_continuity.rs"]
 mod tests;

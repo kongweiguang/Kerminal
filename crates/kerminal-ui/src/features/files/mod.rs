@@ -13,12 +13,14 @@ mod permissions;
 mod remote_clipboard;
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/files/right_rail_acceptance.rs"]
 mod right_rail_acceptance;
 mod selection;
 mod target_names;
 mod transfer_queue;
 mod transfer_refresh;
 #[cfg(feature = "right-rail-acceptance")]
+#[path = "../../../tests/acceptance/features/files/transfer_workspace_acceptance.rs"]
 mod transfer_workspace_acceptance;
 mod tree;
 mod view_mode;

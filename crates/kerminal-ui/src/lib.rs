@@ -5,6 +5,7 @@
 extern crate gpui_kit as gpui;
 
 #[cfg(feature = "acceptance-metrics")]
+#[path = "../tests/acceptance/acceptance_metrics.rs"]
 pub mod acceptance_metrics;
 pub mod features;
 mod keybindings;

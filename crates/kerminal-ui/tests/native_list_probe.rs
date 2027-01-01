@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "../src/plugins/native_probe/state.rs"]
+#[path = "acceptance/plugins/native_probe/state.rs"]
 mod state;
 
 use state::{PageCache, PageRequest, PageResponse, ProbeRow};

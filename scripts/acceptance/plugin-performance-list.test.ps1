@@ -309,7 +309,7 @@ $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $main = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/main.rs')
 $catalogs = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/plugin_catalogs.rs')
 $acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/tests/acceptance/plugin_performance_acceptance.rs')
-$uiAcceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-ui/src/root/plugin_list_performance_acceptance.rs')
+$uiAcceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-ui/tests/acceptance/root/plugin_list_performance_acceptance.rs')
 $performance = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'plugin-performance.ps1')
 $caseFunctions=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Invoke-PerformanceCase'},$true))
 Assert-True ($caseFunctions.Count -eq 1 -and $caseFunctions[0].Extent.Text.Contains('if ($null -eq $finalState)')) 'The case must reject a missing post-run plugin state before strict-mode property access.'
