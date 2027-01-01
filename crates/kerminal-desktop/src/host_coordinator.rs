@@ -875,7 +875,7 @@ fn restart_command_for_paths(
             && inherited_root.is_relative()
         {
             command.env(
-                crate::config_root::CONFIG_ROOT_ENV,
+                kerminal_storage::config_root::CONFIG_ROOT_ENV,
                 inherited_root.canonicalize()?,
             );
         }
