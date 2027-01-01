@@ -1,4 +1,4 @@
-//! 通用工具动作的轻量呈现，业务状态与执行仍由原视图持有。
+//! The lightweight representation of general tool actions is maintained, while the business status and execution details are still stored in the original view.
 //!
 //! @author kongweiguang
 
@@ -11,8 +11,10 @@ use gpui_kit::{
     prelude::*,
 };
 
-/// 仅统一熟悉动作的尺寸与可访问名称；返回原 Button，避免复制事件、忙碌或焦点状态。
-/// 提示由调用方按对象范围附加，立即卸载的触发器仍可沿用元素生命周期提示。
+/// Only the size and accessible names of the actions are standardized; the original Button is
+/// returned to avoid copying events, being busy, or having focus states. The prompts are attached
+/// to the object by the caller, and triggers that are unmounted immediately can still use the
+/// element lifecycle prompts.
 pub(crate) fn icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,

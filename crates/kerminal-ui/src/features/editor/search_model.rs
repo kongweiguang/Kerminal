@@ -1,4 +1,4 @@
-//! 编辑器查找与替换共用的有界匹配器和索引。
+//! The editor uses the same bounded matcher and index for finding and replacing elements.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::files::editor::MAX_EDITOR_BYTES;
 use regex::{Captures, Regex, RegexBuilder};
 use tokio_util::sync::CancellationToken;
 
-/// 用户可见的搜索选项，纯值类型便于输入变化时复用同一规则。
+/// Search options that are visible to users. Pure value types make it easy to reuse the same rules when there are changes in input values.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct EditorSearchOptions {
     pub(super) match_case: bool,
@@ -16,7 +16,7 @@ pub(super) struct EditorSearchOptions {
     pub(super) regex: bool,
 }
 
-/// 搜索栏的正交开关，避免每个控件重复维护选项更新语义。
+/// Use orthogonal switches for the search bar, to avoid duplicate maintenance of options and semantic updates for each control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EditorSearchOption {
     MatchCase,
@@ -24,14 +24,14 @@ pub(super) enum EditorSearchOption {
     Regex,
 }
 
-/// 搜索词编译后的不可变 matcher，查找、当前替换和全量替换共用它。
+/// The compiled, immutable matcher for search terms is used for searching, current replacement, and full replacement operations.
 #[derive(Clone, Debug)]
 pub(super) struct EditorSearchMatcher {
     regex: Regex,
     expand_captures: bool,
 }
 
-/// 搜索结果只保留少量绘制范围和稀疏定位点，匹配数本身仍保持精确。
+/// The search results only include a limited number of matching points and locations. However, the overall accuracy of the matches remains high.
 #[derive(Clone, Debug, Default)]
 pub(super) struct EditorSearchIndex {
     total_matches: usize,
@@ -39,7 +39,7 @@ pub(super) struct EditorSearchIndex {
     checkpoints: Vec<SearchCheckpoint>,
 }
 
-/// 稀疏检查点记录匹配序号及其后继扫描位置，供远处导航按需重扫。
+/// Sparse checkpoint records include the matching sequence numbers and the subsequent scanning locations, which are used for re-scans at appropriate times during navigation from a distance.
 #[derive(Clone, Debug)]
 struct SearchCheckpoint {
     match_index: usize,
@@ -48,7 +48,7 @@ struct SearchCheckpoint {
     last_match_end: Option<usize>,
 }
 
-/// 后台扫描只会协作取消，捕获不变量错误不会伪装成零匹配。
+/// The background scanning will only cancel the collaboration. The captured invariant errors will not be disguised as zero matches.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SearchWorkError {
     Cancelled,
@@ -58,14 +58,14 @@ pub(super) enum SearchWorkError {
     OutputAllocationFailed,
 }
 
-/// 一个接受的 regex 迭代结果及其后继状态，用于复现 regex::captures_iter 的空匹配规则。
+/// It accepts the results of the regex iteration and its subsequent state, thereby enabling the reproduction of the empty matching rules defined by regex::captures_iter.
 struct SearchStep {
     range: Range<usize>,
     next_offset: Option<usize>,
     last_match_end: Option<usize>,
 }
 
-/// 正则替换模板中的捕获组引用，语法与 regex crate 的展开器保持一致。
+/// The syntax for referencing capture groups in regular expression templates is consistent with that of the expander in the regex crate.
 enum CaptureReference<'a> {
     Index(usize),
     Name(&'a str),
@@ -76,7 +76,7 @@ const SEARCH_CHECKPOINT_INTERVAL: usize = 1024;
 const SEARCH_CHECKPOINT_LIMIT: usize = 16_384;
 
 impl EditorSearchMatcher {
-    /// 在编辑器边界一次性编译选项，确保导航和替换不各自解释搜索语法。
+    /// Enable the one-time compilation option at the editor’s boundaries, ensuring that both navigation and replacement operations do not interpret the search syntax separately.
     pub(super) fn compile(
         query: &str,
         options: EditorSearchOptions,
@@ -107,7 +107,7 @@ impl EditorSearchMatcher {
         }))
     }
 
-    /// 在后台按 matcher 完整计数，同时将装饰与索引空间限制在文档大小的稀疏上界内。
+    /// In the background, the total number of matchers is counted. At the same time, the size of the decorations and index space is limited to a sparse upper bound related to the document size.
     ///
     /// @author kongweiguang
     pub(super) fn scan(
@@ -154,7 +154,7 @@ impl EditorSearchMatcher {
         Ok(index)
     }
 
-    /// 从最近稀疏检查点解析一个匹配，保留正则锚点语义且不持有全量范围表。
+    /// Parses a match from the most recent sparse checkpoints, retaining the semantic information of regular anchors while not requiring the storage of full range data.
     pub(super) fn resolve_range_at(
         &self,
         text: &str,
@@ -203,7 +203,7 @@ impl EditorSearchMatcher {
         Ok(None)
     }
 
-    /// 仅在后台核对目标范围及展开正则捕获，调用方仍需复核文档代次后再提交编辑。
+    /// Only the target range and regular expressions are checked in the background. The caller still needs to review the document generation before submitting the edit request.
     pub(super) fn replace_current(
         &self,
         text: &str,
@@ -214,7 +214,7 @@ impl EditorSearchMatcher {
         self.replace_current_with_limit(text, range, replacement, cancellation, MAX_EDITOR_BYTES)
     }
 
-    /// 以同一算法注入文档预算，使当前替换的最终正文大小可用小型样本验证。
+    /// Use the same algorithm to calculate the optimal size for the document budget, enabling verification of the final text using small samples.
     fn replace_current_with_limit(
         &self,
         text: &str,
@@ -255,7 +255,7 @@ impl EditorSearchMatcher {
         Ok(Some(output))
     }
 
-    /// 在后台流式生成完整正文与真实替换数，不物化范围列表或静默截断替换。
+    /// The complete text is generated in a streaming manner in the background, with the actual number of replacements being preserved. There is no need to store the range list or perform silent truncation during the replacement process.
     pub(super) fn replace_all(
         &self,
         text: &str,
@@ -265,7 +265,7 @@ impl EditorSearchMatcher {
         self.replace_all_with_limit(text, replacement, cancellation, MAX_EDITOR_BYTES)
     }
 
-    /// 将输出预算作为生产算法参数，便于小预算回归验证而不构造巨型输入。
+    /// Using a small budget as parameters for the production algorithm facilitates regression validation without requiring the creation of large inputs.
     fn replace_all_with_limit(
         &self,
         text: &str,
@@ -309,7 +309,7 @@ impl EditorSearchMatcher {
         Ok((output, count))
     }
 
-    /// 以原文完整上下文重试匹配，跳过 regex 迭代器会压制的相邻空匹配。
+    /// Retry the matching process with the full context of the original text. Skipping the regex iterator will avoid any adjacent empty matches that might be suppressed.
     fn next_match(
         &self,
         text: &str,
@@ -343,7 +343,7 @@ impl EditorSearchMatcher {
         }
     }
 
-    /// 先精确计算捕获展开字节数，再为受限目标预留空间，避免先无界分配后检查。
+    /// First, accurately calculate the number of bytes that will be captured and expanded. Then, allocate space for the restricted target, thereby avoiding unnecessary allocation followed by inspections.
     fn expand_replacement_bounded(
         &self,
         captures: &Captures<'_>,
@@ -376,7 +376,7 @@ impl EditorSearchMatcher {
         Ok(())
     }
 
-    /// 与 regex 的 replacement 模板语法一致地计长，但不创建展开结果缓冲。
+    /// The length calculation follows the same syntax as in regex’s replacement template, but no buffer is created for storing the expanded result.
     fn expanded_replacement_len(
         &self,
         captures: &Captures<'_>,
@@ -428,18 +428,18 @@ impl EditorSearchMatcher {
 }
 
 impl EditorSearchIndex {
-    /// 返回文档中真实总数，避免把有界装饰数量误报为匹配总数。
+    /// Return the actual total number of items in the document, to avoid falsely reporting a matching count when there is no overlap between the two sets.
     pub(super) fn total_matches(&self) -> usize {
         self.total_matches
     }
 
-    /// 返回有界首屏范围；当前活动项由工作区另外加入装饰集合。
+    /// Return to the bounded primary screen range; the current active item is added to the decorative collection by the workspace.
     pub(super) fn highlights(&self) -> &[Range<usize>] {
         &self.highlights
     }
 }
 
-/// 模仿 regex find_iter 对零宽命中的 UTF-8 前进规则，避免锚点查询卡在同一位置。
+/// Imitate the behavior of the regex find_iter function for handling zero-width matches in UTF-8 sequences. This helps prevent situations where anchor point queries get stuck at a single position.
 fn next_search_offset(text: &str, range: &Range<usize>) -> Option<usize> {
     if range.start != range.end {
         return Some(range.end);
@@ -453,7 +453,7 @@ fn next_search_offset(text: &str, range: &Range<usize>) -> Option<usize> {
         .map(|character| range.end + character.len_utf8())
 }
 
-/// 按 regex crate 的 `$name`、`${name}`、数字组和转义美元符号语法解析引用。
+/// Parse the reference using the `$name` and `${name}` from the regex crate, as well as numerical groups and escaped dollar symbols for syntax processing.
 fn parse_capture_reference(
     replacement: &str,
     dollar: usize,
@@ -491,7 +491,7 @@ fn parse_capture_reference(
     Some((reference, end))
 }
 
-/// 在任何 push_str 前检查长度溢出、文档上限和可恢复分配失败。
+/// Check for length overflow, document limit issues, and failed recoverable allocation attempts before performing any push_str operations.
 fn append_bounded(output: &mut String, value: &str, limit: usize) -> Result<(), SearchWorkError> {
     let new_length = bounded_length(output.len(), value.len(), limit)?;
     output
@@ -501,7 +501,7 @@ fn append_bounded(output: &mut String, value: &str, limit: usize) -> Result<(), 
     Ok(())
 }
 
-/// 将字节加法集中校验，防止超限正文在扩容或追加前进入目标缓冲。
+/// Concentrate the verification of byte additions to prevent excessive data from being added to the target buffer during expansion or additional operations.
 fn bounded_length(current: usize, addition: usize, limit: usize) -> Result<usize, SearchWorkError> {
     let length = current
         .checked_add(addition)

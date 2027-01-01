@@ -1,4 +1,4 @@
-//! 转发目标文案、拓扑映射、列表排序与代理状态投影的纯单元测试。
+//! It involves pure unit testing for the forwarding of target messages, topological mappings, list sorting, and proxy status projections.
 //!
 //! @author kongweiguang
 
@@ -21,8 +21,10 @@ use kerminal_domain::operations::{
     ProxyProtocol,
 };
 
-/// 以保存名称作为可见主机标签；无名称或仅有 ID 时回退为中性文案，并去掉已有 SSH 展示前缀。
-/// 仅用于测试校验主机名脱敏回退契约，不再留在生产模块中占用 dead_code 豁免。
+/// Use the saved name as the visible host tag; if there is no name or only an ID, fallback to a
+/// neutral description, and remove the existing SSH display prefix. This is only used for testing
+/// and verifying the host name masking mechanism. It will not be retained in the production module,
+/// thus avoiding the need for a dead_code exemption.
 ///
 /// @author kongweiguang
 fn forward_host_label(host_id: &HostId, display_name: Option<&str>) -> String {
@@ -33,7 +35,7 @@ fn forward_host_label(host_id: &HostId, display_name: Option<&str>) -> String {
     display_name.map_or_else(|| localized_text("SSH 主机", "SSH host"), str::to_owned)
 }
 
-/// 完整 HostId 仅用于单测或专用身份详情，不进入列表或表单的可见主标题和 Tooltip。
+/// The complete HostId is only used for testing purposes or to describe specific identities. It does not appear in the list or the main title of the form, nor in any tooltips.
 ///
 /// @author kongweiguang
 fn forward_host_id_detail(host_id: &HostId) -> String {
@@ -44,7 +46,7 @@ fn forward_host_id_detail(host_id: &HostId) -> String {
     .to_string()
 }
 
-/// 规范化已有目标标签的 SSH 前缀，避免方向摘要再重复协议标识。
+/// Standardize the SSH prefix for existing target labels, to avoid duplication of protocol identifiers in direction summaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +63,7 @@ fn forward_host_label_strips_duplicate_ssh_prefix() {
     );
 }
 
-/// 隧道页和弹框显示已配置的 SSH 端点，不把 HostNavigation 的协议标记重复展示。
+/// The tunnel page and pop-up window will display the configured SSH endpoints. Any duplicate entries related to the HostNavigation protocol markers will be avoided.
 ///
 /// @author kongweiguang
 #[test]
@@ -76,7 +78,7 @@ fn forward_host_endpoint_label_strips_only_the_ssh_suffix() {
     );
 }
 
-/// 无有效保存名称时使用中性标签；HostId 只在专用身份详情中保留。
+/// If there is no valid save name, a neutral label will be used; the HostId is only retained in details related to dedicated identities.
 ///
 /// @author kongweiguang
 #[test]
@@ -91,7 +93,7 @@ fn forward_host_label_hides_id_but_keeps_identity_detail() {
     assert!(forward_host_id_detail(&host_id).contains(id));
 }
 
-/// 四张顶层场景卡与四种领域转发类型一一对应，不再隐藏 SOCKS 子方向。
+/// The four top-level scenario cards correspond to four types of domain forwarding methods. The SOCKS sub-direction is no longer hidden.
 ///
 /// @author kongweiguang
 #[test]
@@ -117,7 +119,7 @@ fn four_scenario_cards_map_one_to_one_with_forward_kinds() {
     }
 }
 
-/// 左本机、右主机拓扑下：-L/-D 箭头向右（窄窗向下），-R/远端 SOCKS 向左（窄窗向上）。
+/// In the topology where the left machine acts as the host, and the right machine acts as the remote host: the -L/-D arrows point to the right (with the narrow window facing down), while the -R/remote SOCKS connections point to the left (with the narrow window facing up).
 ///
 /// @author kongweiguang
 #[test]
@@ -157,7 +159,7 @@ fn left_local_right_host_topology_arrows_follow_traffic_direction() {
     );
 }
 
-/// 路由摘要将流向与 OpenSSH 参数拆成两行，并保持四种隧道类型各自的方向语义。
+/// The routing summary separates the directions of the flows from the OpenSSH parameters into two lines, while still maintaining the directional semantics for each of the four types of tunnels.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +186,7 @@ fn forward_direction_labels_match_each_tunnel_kind() {
     }
 }
 
-/// 远端 SOCKS 预览严格按非零 `u16` 校验端口，杜绝小数、`Infinity`、0 或越界端口污染命令。
+/// The remote SOCKS proxy verifies the port number strictly using the non-zero `u16` value. This ensures that commands are not affected by ports with decimal values, `Infinity`, 0, or any other invalid port numbers.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,7 +233,7 @@ fn remote_socks_preview_validates_u16_port_and_uses_placeholder_for_invalid_valu
     );
 }
 
-/// 监听范围按三选项归一化，并将固定范围映射到规范监听地址。
+/// The listening range is normalized based on the three options provided. Fixed ranges are then mapped to the standard listening addresses.
 ///
 /// @author kongweiguang
 #[test]
@@ -258,7 +260,7 @@ fn bind_scope_modes_follow_main_options_and_resolve_addresses() {
     assert_eq!(ForwardBindScope::Custom.resolve_host(" "), "127.0.0.1");
 }
 
-/// 构造与运行时字段无关的 managed snapshot，专门核对四种 SSH 方向的可见端点映射。
+/// It creates a managed snapshot that remains independent of the runtime environment, specifically designed to handle mappings of visible endpoints in four different SSH directions.
 ///
 /// @author kongweiguang
 fn managed_forward(
@@ -299,7 +301,7 @@ fn managed_forward(
     }
 }
 
-/// 原转发行仍在时由行菜单承接恢复，消失后按已核实状态保留唯一操作入口。
+/// The original distribution channel will continue to be handled by the current distribution platform. Once it disappears, only one entry point for restoration remains, as confirmed by subsequent verification.
 ///
 /// @author kongweiguang
 #[test]
@@ -345,7 +347,7 @@ fn missing_forward_keeps_only_the_original_recovery_action() {
     );
 }
 
-/// 全局转发清单可混有其它 SSH 主机；切换或失去目标时不能把它们投影到当前右栏。
+/// The global forwarding list can include other SSH hosts; when switching or losing the target, these hosts cannot be projected into the current right rail.
 ///
 /// @author kongweiguang
 #[test]
@@ -365,7 +367,7 @@ fn right_rail_forward_projection_is_scoped_to_the_selected_host() {
     assert!(!forward_matches_host(&forward, None));
 }
 
-/// 普通转发复制入口监听地址，动态 SOCKS（-D 与远端 SOCKS）统一复制 `socks5h://` URL。
+/// Listening address for ordinary forwarding replication. Dynamic SOCKS settings (-D and remote SOCKS settings) are used for unified replication of `socks5h://` URLs.
 ///
 /// @author kongweiguang
 #[test]
@@ -425,7 +427,7 @@ fn forward_endpoints_and_copy_address_unify_socks_urls() {
     );
 }
 
-/// 远端 SOCKS URL 优先取运行时值，停止态按安全绑定地址回退。
+/// For the remote SOCKS URL, the runtime value is prioritized. In the stopped state, the address bound to the security connection is used as a fallback option.
 ///
 /// @author kongweiguang
 #[test]
@@ -457,7 +459,7 @@ fn remote_socks_proxy_url_uses_runtime_value_or_safe_stopped_bind_fallback() {
     ));
 }
 
-/// 首次加载失败或取消进入可见重试态，已有数据时刷新失败保留原列表不抖动。
+/// If the first load fails or cancel is triggered, it will enter a visible retry state. If there is already data, the refresh will fail, but the original list will remain unchanged to avoid any jitter.
 ///
 /// @author kongweiguang
 #[test]
@@ -488,7 +490,7 @@ fn forward_list_view_state_handles_initial_failure_and_preserves_existing_data()
     );
 }
 
-/// 列表排序保证运行中与异常隧道优先，已停止项排在末尾。
+/// The list is sorted in a way that tunnels that are running or experiencing errors are listed first, while those that have been stopped are placed at the end of the list.
 ///
 /// @author kongweiguang
 #[test]
@@ -511,7 +513,7 @@ fn forward_state_sort_rank_prioritizes_active_and_failed_over_stopped() {
     );
 }
 
-/// 紧凑路线省略回环前缀、Tooltip 展示完整路线与映射后的失败原因，且绝不泄露内部 HostId。
+/// The compact route eliminates the need for loop prefixes. Tooltips provide detailed information about the entire route, along with any reasons for failures during the mapping process. Additionally, no internal HostId information is disclosed.
 ///
 /// @author kongweiguang
 #[test]

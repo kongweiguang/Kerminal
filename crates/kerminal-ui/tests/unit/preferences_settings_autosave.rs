@@ -1,4 +1,4 @@
-//! 设置 autosave 代次与单飞请求状态机测试。
+//! Set the autosave generation and test the solo flight request state machine.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{SettingsAutosaveState, SettingsSaveRequest};
 use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
 use kerminal_domain::preferences::ConfigRevision;
 
-/// 主动保存接管同一编辑代次后使其防抖计时器失效，快速失败后不会在防抖到期时静默重试。
+/// Actively save and take over the same generation, thereby disabling its debounce timer. This ensures that rapid failures will not be retried when the debounce period expires.
 ///
 /// @author kongweiguang
 #[test]
@@ -25,14 +25,14 @@ fn explicit_save_cancels_same_generation_debounce_after_fast_failure() {
     assert_eq!(state.finish_save(ticket, false), None);
     assert!(!state.is_current(generation));
 
-    // 显式重试仍可接管当前代次；已完成的首次请求不会留下自动重试计时器。
+    // Explicit retries can still take over the current generation; the first request that has been completed will not retain an automatic retry timer.
     let SettingsSaveRequest::Started(retry) = state.request_save(generation) else {
         panic!("explicit retry should start after a known failure")
     };
     assert!(state.is_active(retry));
 }
 
-/// 后续编辑使先前计时器失效，过期代次不能创建保存请求。
+/// Subsequent edits will invalidate the previous timer, and expired generations cannot create save requests.
 #[test]
 fn later_edit_invalidates_an_older_debounce_generation() {
     let mut state = SettingsAutosaveState::default();
@@ -44,7 +44,7 @@ fn later_edit_invalidates_an_older_debounce_generation() {
     assert_eq!(state.request_save(first), SettingsSaveRequest::Stale);
 }
 
-/// 当前 CAS 未完成时只排队较新编辑，回执后才允许启动下一次写入。
+/// When the current CAS task is not completed, only the most recently edited entries will be queued for processing. Only after receiving a confirmation message will the next write operation be allowed to proceed.
 #[test]
 fn edits_during_a_save_are_serialized_after_the_current_receipt() {
     let mut state = SettingsAutosaveState::default();
@@ -68,7 +68,7 @@ fn edits_during_a_save_are_serialized_after_the_current_receipt() {
     ));
 }
 
-/// 保存中编辑排队后，watcher 推进 load generation 并读回成功写入时，续存队列中的新值。
+/// After the editing process is completed and the task is saved, the watcher proceeds with the load generation process. Once the successful writing of the new value is confirmed, the watcher saves the new value into the queue again.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn self_write_echo_resubmits_queued_edits_after_watcher_advanced_generation() {
         SettingsSaveRequest::Queued
     );
 
-    // watcher 在当前 CAS 期间启动读回并推进面板代次。
+    // The watcher initiates read-back operations during the current CAS period and advances the panel generation.
     let save_generation = 1;
     let watcher_generation = save_generation + 1;
     let reconcile_watcher_change = save_generation != watcher_generation;
@@ -175,7 +175,7 @@ fn self_write_echo_resubmits_queued_edits_after_watcher_advanced_generation() {
     assert_eq!(draft.revision(), &Some(saved_revision));
 }
 
-/// 冲突或结果未知关闭续写队列，且旧回执不能完成重载后的新请求。
+/// The continuation of the queue is disabled due to unknown conflicts or outcomes. Additionally, the old receipts cannot be used to process the new requests after the reload operation.
 #[test]
 fn blocked_result_drops_queued_work_and_reset_rejects_late_receipts() {
     let mut state = SettingsAutosaveState::default();
@@ -200,7 +200,7 @@ fn blocked_result_drops_queued_work_and_reset_rejects_late_receipts() {
     assert!(!state.is_current(second_generation));
 }
 
-/// 回读确认旧提交后，较新编辑用已确认的新 revision 建立新的单飞 CAS。
+/// After reading-back confirms the old submission, the newer edits establish a new single-flight CAS based on the confirmed new revision.
 ///
 /// @author kongweiguang
 #[test]
@@ -253,7 +253,7 @@ fn unknown_readback_confirmation_resubmits_preserved_follow_up() {
     assert_eq!(draft.revision(), &Some(confirmed_revision));
 }
 
-/// 安全 rebase 后的合并值使用远端 revision 发起新 CAS，不复用冲突前的计时器。
+/// After a safe rebase, the merged value uses the remote revision to initiate a new CAS process. The timer from before the conflict is no longer used.
 ///
 /// @author kongweiguang
 #[test]
@@ -293,7 +293,7 @@ fn external_rebase_resubmits_merged_value_with_remote_revision() {
     assert_eq!(draft.revision(), &Some(remote_revision));
 }
 
-/// 每次重开只重试 unknown/conflict 的读取，普通失败与正常编辑不扩大恢复读回范围。
+/// Each reopening only attempts to read from those entries that are marked as “unknown/conflict”. Normal failures and normal edits do not expand the range of entries that can be read again.
 ///
 /// @author kongweiguang
 #[test]

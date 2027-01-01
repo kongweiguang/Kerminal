@@ -1,4 +1,4 @@
-//! 串口断连或重连时仍须结算原设备写入结果。
+//! When the serial port disconnects or reconnects, it is still necessary to settle the results written by the original device.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::*;
 use kerminal_application::AppError;
 use kerminal_domain::sessions::SessionOwner;
 
-/// 先断开工具条、再在同一会话的新代发起请求，旧回执只投递一次历史警告。
+/// First disconnect the toolbar, then initiate a request in a new session. The old receipts will only be delivered once for historical warnings.
 #[test]
 fn delayed_outcome_unknown_survives_disconnect_without_touching_reconnected_toolbar() {
     let mut requests = SerialRequests::default();

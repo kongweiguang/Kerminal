@@ -1,4 +1,4 @@
-//! 输入法组合绑定契约测试，不启动原生窗口或创建终端会话。
+//! Test the input method combination binding with a contract. Do not launch any native windows or create a terminal session.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
 };
 use terminal_ime::{ImeInputDecision, ImeTextSource, TerminalImeState};
 
-/// 构造具有明确 pane owner 和 session generation 的目标，测试不依赖真实 Root 状态。
+/// Create targets with clear pane owners and session generators. The tests do not rely on the actual root state.
 fn binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse(session).expect("测试 session id 有效"),
@@ -24,7 +24,7 @@ fn binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessionBi
     }
 }
 
-/// 同一组合的多次 preedit 更新保留 token，普通文本不可重复进入活跃组合。
+/// Multiple updates to the same combination using the same token are allowed. Regular text cannot be repeatedly added to an active combination.
 ///
 /// @author kongweiguang
 #[test]
@@ -52,7 +52,7 @@ fn preedit_updates_keep_binding_and_commit_returns_original_target() {
     );
 }
 
-/// Handler 因重连代次或 pane owner 失焦后，旧 composition token 不得被新目标接受。
+/// After the generation reconnects or the pane owner experiences a blur, the old composition token cannot be accepted by the new target.
 ///
 /// @author kongweiguang
 #[test]
@@ -62,7 +62,7 @@ fn stale_composition_is_rejected_after_binding_changes() {
     let mut state = TerminalImeState::new(old_target.clone());
     let old_token = state.begin_or_update_composition();
 
-    // 每个 handler 固定一个 binding；目标变化时真实调用方结束旧 handler 并撤销组合。
+    // Each handler is associated with a specific binding. When the target changes, the actual caller terminates the old handler and cancels the combination.
     let retired = state
         .cancel_for_focus_loss()
         .expect("失焦的旧 handler 应返回撤销 token");
@@ -75,7 +75,7 @@ fn stale_composition_is_rejected_after_binding_changes() {
     );
 }
 
-/// 旧组合回调不得把文本送到切换后的另一个会话。
+/// The old combination callback should not send the text to another session after the switch.
 #[test]
 fn old_session_commit_cannot_be_retargeted_to_new_focus() {
     let old_target = binding("session-a", "tab-a", "pane-a", 2);
@@ -91,7 +91,7 @@ fn old_session_commit_cannot_be_retargeted_to_new_focus() {
     );
 }
 
-/// Pane close 撤销旧 token 后，迟到回调不能清除同一 handler 后续开始的新组合。
+/// After the "Pane close" operation is performed to cancel the old token, the late callback cannot be cleared from the new combinations that start later.
 ///
 /// @author kongweiguang
 #[test]
@@ -117,9 +117,9 @@ fn stale_token_does_not_cancel_a_newer_composition() {
     ));
 }
 
-/// 组合期间拒绝重复普通文本，真实取消后允许绑定正确的普通文本。
+/// During the combination period, repeated ordinary texts are rejected. Only after the actual cancellation can the correct ordinary text be bound.
 ///
-/// Kitty 关联文本的生产门禁由 PaneInputState 单独覆盖，避免镜像测试状态 helper。
+/// The production gate for the Kitty-associated text is covered separately by PaneInputState, to avoid testing the mirror state with a helper.
 /// @author kongweiguang
 #[test]
 fn composition_suppresses_duplicate_text_but_plain_input_recovers_after_cancel() {
@@ -143,7 +143,7 @@ fn composition_suppresses_duplicate_text_but_plain_input_recovers_after_cancel()
     ));
 }
 
-/// 失去焦点的 handler 不能把普通平台文本按当前焦点重绑定。
+/// A handler that has lost its focus cannot rebind regular platform texts to the current focus.
 #[test]
 fn stale_handler_plain_text_is_not_retargeted() {
     let old_target = binding("session-a", "tab-a", "pane-a", 2);
@@ -158,7 +158,7 @@ fn stale_handler_plain_text_is_not_retargeted() {
     );
 }
 
-/// 缺少组合 token 的文本回调不可伪装成有效 IME commit。
+/// Text callbacks involving missing combined tokens cannot be disguised as valid IME commits.
 #[test]
 fn unbound_composition_commit_is_rejected() {
     let target = binding("session-a", "tab-a", "pane-a", 2);

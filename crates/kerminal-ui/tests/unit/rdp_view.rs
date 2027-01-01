@@ -1,4 +1,4 @@
-//! RDP 恢复、瓦片所有权与会话关闭的窗口内回归。
+//! In-window regression for RDP recovery, tile ownership, and session close.
 //!
 //! @author kongweiguang
 
@@ -32,13 +32,13 @@ use super::*;
 struct NoHosts(Arc<AtomicUsize>);
 #[async_trait]
 impl HostConnectionRepository for NoHosts {
-    /// 空闲恢复不得访问配置；任何打开调用都显式失败以暴露意外拨号。
+    /// Idle recovery must not access configuration; any open call fails explicitly to expose unexpected dialing.
     async fn load(&self, _: &HostId) -> AppResult<HostConnectionProfile> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Err(AppError::not_found("test host"))
     }
 
-    /// 内置 RDP 使用专用投影；计数能够发现恢复期间任何意外读取。
+    /// Built-in RDP uses a dedicated projection; counting exposes any unexpected read during recovery.
     async fn load_rdp_host(
         &self,
         _: &HostId,
@@ -50,7 +50,7 @@ impl HostConnectionRepository for NoHosts {
 struct NoCredentials;
 #[async_trait]
 impl CredentialResolver for NoCredentials {
-    /// 恢复过程中不得访问凭据，调用本端口意味着发生意外连接。
+    /// Recovery must not access credentials; calling this port means an unexpected connection occurred.
     async fn resolve(
         &self,
         _: &CredentialRef,
@@ -62,7 +62,7 @@ impl CredentialResolver for NoCredentials {
 struct CountingFactory(Arc<AtomicUsize>);
 #[async_trait]
 impl RdpSessionFactory for CountingFactory {
-    /// 计数用于验证恢复不会创建网络会话。
+    /// Counting verifies that recovery creates no network sessions.
     async fn open(
         &self,
         _: RdpSessionTarget,
@@ -75,7 +75,7 @@ impl RdpSessionFactory for CountingFactory {
 struct EmptyStream;
 #[async_trait]
 impl RdpSessionEventStream for EmptyStream {
-    /// 测试句柄不产生后台事件，避免与手动构造的帧序列竞争。
+    /// Test handles produce no background events, avoiding races with the manually constructed frame sequence.
     async fn recv(&mut self, _: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         Ok(None)
     }
@@ -85,20 +85,20 @@ struct RecordingHandle {
     closed: Arc<AtomicUsize>,
 }
 impl RdpSessionHandle for RecordingHandle {
-    /// 稳定测试身份便于独立确认会话没有被替换。
+    /// A stable test identity lets assertions independently confirm the session was never replaced.
     fn session_id(&self) -> Uuid {
         Uuid::nil()
     }
-    /// 记录输入序列，以验证失焦释放与关闭边界。
+    /// Records the input sequence to verify focus-loss release and close boundaries.
     fn try_send_input(&self, command: RdpInputCommand) -> AppResult<()> {
         self.commands.lock().expect("commands").push(command);
         Ok(())
     }
-    /// 每个订阅持有独立观察者，不共享事件消费状态。
+    /// Each subscription holds an independent observer; event-consumption state is never shared.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         Box::new(EmptyStream)
     }
-    /// 关闭计数只在实际 future 完成时递增，不能把创建 future 当作资源已回收。
+    /// The close counter increments only when the actual future completes; creating the future must not count as recycled.
     fn close_until(&self, _: Instant) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
         Box::pin(async move {
             self.closed.fetch_add(1, Ordering::SeqCst);
@@ -109,19 +109,19 @@ impl RdpSessionHandle for RecordingHandle {
 
 struct FailOnceHandle(Arc<AtomicUsize>);
 impl RdpSessionHandle for FailOnceHandle {
-    /// 可重试关闭必须保留同一资源身份。
+    /// A retryable close must preserve the same resource identity.
     fn session_id(&self) -> Uuid {
         Uuid::nil()
     }
-    /// 此测试只关注关闭回执，不模拟输入队列失败。
+    /// This test only cares about close receipts and does not simulate input-queue failures.
     fn try_send_input(&self, _: RdpInputCommand) -> AppResult<()> {
         Ok(())
     }
-    /// 独立空流不干扰关闭状态。
+    /// An independent empty stream does not interfere with close state.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         Box::new(EmptyStream)
     }
-    /// 首次失败，下一次对同一个 owner 的关闭成功。
+    /// First close fails; the next close for the same owner succeeds.
     fn close_until(&self, _: Instant) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
         Box::pin(async move {
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -133,7 +133,7 @@ impl RdpSessionHandle for FailOnceHandle {
     }
 }
 
-/// 使用内存端口和测试窗口，不访问用户的配置根或远端。
+/// Uses in-memory ports and a test window, never touching the user's config root or remotes.
 fn mount(
     app: &mut TestAppContext,
     auto_connect: bool,
@@ -189,7 +189,7 @@ mod toolbar_pointer;
 #[path = "rdp_ui_polish.rs"]
 mod ui_polish;
 
-/// 工厂只接受工作区标签，页面宿主不能复用远程会话。
+/// The factory only accepts workspace tabs; page hosts must not reuse remote sessions.
 #[test]
 fn rdp_factory_supports_tabs_but_not_pages() {
     use crate::features::rdp::content::{RDP_SESSION_CONTENT_ID, RdpContentFactory};
@@ -216,7 +216,7 @@ fn rdp_factory_supports_tabs_but_not_pages() {
     assert!(!factory.supports_state_version(2));
 }
 
-/// 旧工作区不含自动连接意图时，即使激活标签也不会创建 RDP 会话。
+/// When the old workspace carries no auto-connect intent, activating the tab still creates no RDP session.
 #[gpui_kit::test]
 fn rdp_cold_restore_stays_idle_without_dialing(app: &mut TestAppContext) {
     let (runtime, view, visual, calls) = mount(app, false);
@@ -227,7 +227,7 @@ fn rdp_cold_restore_stays_idle_without_dialing(app: &mut TestAppContext) {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-/// 空瓦片批次推进代次但不触发重绘；有效瓦片仍发出通知并保持原有缓存行为。
+/// Empty tile batches advance the generation without repainting; valid tiles still notify and keep original caching behavior.
 #[gpui_kit::test]
 fn rdp_empty_tile_batches_do_not_notify(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -271,7 +271,7 @@ fn rdp_empty_tile_batches_do_not_notify(app: &mut TestAppContext) {
     assert_eq!(notifications.get(), 1);
 }
 
-/// 隐藏时只保留最新 CPU 瓦片；显示、替换和尺寸变化分别验证纹理退休。
+/// While hidden only the latest CPU tile is kept; display, replacement, and resize each verify texture retirement.
 #[gpui_kit::test]
 fn rdp_tile_retirement_and_hidden_flush(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -334,7 +334,7 @@ fn rdp_tile_retirement_and_hidden_flush(app: &mut TestAppContext) {
     visual.update(|_, app| assert!(view.read(app).retired_images.is_empty()));
 }
 
-/// 关闭正在打开的标签要等待迟到句柄，并按原截止时间真正回收它。
+/// Closing a tab that is still opening must wait for the late handle and truly recycle it by the original deadline.
 #[gpui_kit::test]
 fn rdp_close_waits_for_late_open_result(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -363,7 +363,7 @@ fn rdp_close_waits_for_late_open_result(app: &mut TestAppContext) {
     assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
 
-/// 失败关闭不能永久锁住视图，下一次关闭仍等待原句柄而不创建新连接。
+/// A failed close must not permanently lock the view; the next close still waits for the original handle without creating a new connection.
 #[gpui_kit::test]
 fn rdp_close_failure_can_retry_the_same_handle(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -387,7 +387,7 @@ fn rdp_close_failure_can_retry_the_same_handle(app: &mut TestAppContext) {
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
 }
 
-/// 隐藏和关闭均发送统一修饰键释放；关闭 future 完成后才确认句柄被回收。
+/// Both hide and close send a unified modifier release; handle recycling is confirmed only after the close future completes.
 #[gpui_kit::test]
 fn rdp_visibility_and_close_release_remote_keys(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);

@@ -1,4 +1,4 @@
-//! 偏好页离开与草稿丢弃确认。
+//! Leaving the preferences page and draft-discard confirmation.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ enum CloseGateAction {
     Proceed,
 }
 
-/// 把 settings/Profile 草稿和未添加输入投影成唯一的关闭确认决策。
+/// Project settings/profile drafts and un-added inputs into a single close-confirmation decision.
 ///
 /// @author kongweiguang
 fn close_gate_action(
@@ -42,7 +42,7 @@ enum QuitDeferral {
     OutcomeUnknown,
 }
 
-/// 关闭前只 flush 已解析且可提交的 settings；格式错误、已保存与需回读状态保留原值。
+/// Before closing, only flush settings that parsed and can be submitted; format errors, already-saved, and read-back-required states keep their original values.
 fn should_flush_settings_before_close(
     status: Option<DraftStatus>,
     dirty: bool,
@@ -51,7 +51,7 @@ fn should_flush_settings_before_close(
     dirty && !has_input_errors && matches!(status, Some(DraftStatus::Ready | DraftStatus::Failed))
 }
 
-/// 将仍有副作用的事务和配置写入状态映射为明确的退出延后原因。
+/// Map transactions still having side effects and configuration write states into explicit exit-deferral reasons.
 fn quit_deferral(
     profile_operation_running: bool,
     sync_busy: bool,
@@ -81,7 +81,7 @@ fn quit_deferral(
 }
 
 impl PreferencesPanel {
-    /// 已有确认时先由其完成或取消；普通关闭保留 Profile 和关键词草稿的丢弃门禁。
+    /// When a confirmation already exists, let it complete or cancel first; ordinary closing keeps the discard gate for Profile and keyword drafts.
     ///
     /// @author kongweiguang
     pub fn request_close(&mut self, cx: &mut Context<Self>) {
@@ -147,7 +147,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 关闭不是 quit：已受理保存与未知结果回读可在 Root 持有的面板实体中继续。
+    /// Closing is not quitting: accepted saves and unknown-outcome read-backs may continue in the panel entity owned by Root.
     fn flush_settings_before_close(&mut self, cx: &mut Context<Self>) {
         let should_flush = should_flush_settings_before_close(
             self.settings.as_ref().map(ConfigDraft::status),
@@ -159,11 +159,11 @@ impl PreferencesPanel {
         }
     }
 
-    /// 离开时释放窗口按键拦截并通知 Root；已提交 CAS 不受影响。
+    /// Release the window key interception and notify Root when leaving; already-submitted CAS is unaffected.
     ///
     /// @author kongweiguang
     pub(super) fn emit_leave_event(&mut self, cx: &mut Context<Self>) {
-        // 设置真正离开后再失效扩展页；迟到的文件预检不得在其它分类弹出确认。
+        // Invalidate the extensions page only after settings truly leaves; a late file preflight must not pop a confirmation in another category.
         self.extensions.deactivate(cx);
         self.theme_import_generation = self.theme_import_generation.wrapping_add(1);
         self.theme_import_loading = false;
@@ -173,7 +173,7 @@ impl PreferencesPanel {
         cx.emit(PreferencesEvent::CloseRequested);
     }
 
-    /// 继续编辑仅解除关闭标记并恢复原焦点，不清除用户输入。
+    /// Continuing to edit only clears the close marker and restores original focus, without wiping user input.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_close(&mut self, cx: &mut Context<Self>) {
@@ -195,7 +195,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 用户确认后才放弃页面草稿，并通知 Root 重建焦点陷阱及返回工作区。
+    /// Page drafts are abandoned only after user confirmation, notifying Root to rebuild the focus trap and return to the workspace.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn discard_and_close(
@@ -224,18 +224,18 @@ impl PreferencesPanel {
         self.close_external_pages(true, false, cx);
     }
 
-    /// 退出前请求取消扫描并等待实际回执，结果未知时仍需先核对目录。
+    /// Request scan cancellation and wait for the actual receipt before exiting; unknown outcomes still require verifying the directory first.
     ///
     /// @author kongweiguang
     pub fn request_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        // 只有扩展写入会改变插件目录；只读加载允许随窗口关闭终止，不能阻塞退出。
+        // Only extension writes change the plugin directory; read-only loading may terminate with the window closing and must not block exit.
         if self.extensions_is_writing(cx) {
             let message = crate::locale::text(
                 "扩展写入尚未结束，请稍后重试退出。",
                 "An extension write is still running. Try quitting again when it finishes.",
             )
             .to_string();
-            // 正文 notice 已显示同一原因；写入 status 会被其它设置页当作成功反馈渲染。
+            // The content notice already shows the same reason; the write status would be rendered as success feedback by other settings pages.
             self.set_extensions_notice(message.clone());
             cx.emit(PreferencesEvent::QuitDeferred { message });
             cx.notify();
@@ -352,12 +352,12 @@ impl PreferencesPanel {
             self.close_external_pages(false, true, cx);
             return false;
         }
-        // 真正退出前先让扩展页失效，避免预检回执在窗口关闭过程中弹出确认。
+        // Invalidate the extensions page before truly exiting, avoiding preflight receipts popping confirmations while the window closes.
         self.extensions.deactivate(cx);
         true
     }
 
-    /// 确认丢弃后清除旧的内部确认；即使后续编辑器取消退出，也不能恢复失效的 Profile 目标。
+    /// After discard confirmation, clear the old internal confirmation; even if the editor later cancels the exit, invalidated Profile targets must not be restored.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_quit(
@@ -382,7 +382,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 取消退出保留草稿和 revision，只有确认拥有焦点时才恢复设置焦点。
+    /// Cancelling exit keeps the draft and revision, restoring settings focus only when the confirmation still owns focus.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_quit(&mut self, cx: &mut Context<Self>) {
@@ -396,7 +396,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 重用状态机回到编辑态，不在退出确认时复制一份 settings/profile 快照。
+    /// Reuse the state machine to return to editing, instead of copying a settings/profile snapshot at exit confirmation time.
     fn discard_settings_and_profile_drafts(&mut self) {
         self.discard_pending_keyword_rule();
         if let Some(draft) = self.settings.as_mut() {
@@ -415,7 +415,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 同时清理两个草稿的确认标志，保留用户做出的任何编辑。
+    /// Clear confirmation flags of both drafts at once, preserving any edits the user made.
     ///
     /// @author kongweiguang
     fn cancel_draft_close_markers(&mut self) {
@@ -431,7 +431,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 丢弃后同步输入和基线诊断，避免旧文本残留或原文件问题随关闭确认消失。
+    /// After discarding, sync inputs and baseline diagnostics, avoiding stale text remnants or original file problems disappearing with the close confirmation.
     fn restore_form_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(settings) = self.settings.as_ref().map(|draft| draft.value().clone()) {
             self.sync_settings_inputs(&settings, window, cx);
@@ -460,7 +460,7 @@ impl PreferencesPanel {
         self.status = None;
     }
 
-    /// 临时 Agent 输入在创建前也属于可丢弃草稿，关闭时不静默遗失。
+    /// Temporary Agent inputs also count as discardable drafts before creation and must not be silently lost on close.
     fn has_unadded_inputs(&self) -> bool {
         !self.custom_agent_name.trim().is_empty() || !self.custom_agent_command.trim().is_empty()
     }

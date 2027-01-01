@@ -1,4 +1,4 @@
-//! 服务器监控趋势图、悬停准星与百分比进度条绘制。
+//! Server monitoring trend charts, hover crosshairs, and percentage progress bar painting.
 //!
 //! @author kongweiguang
 
@@ -22,9 +22,9 @@ use gpui_kit::{
     px, relative, size,
 };
 
-/// 概览 2×2 趋势图的固定高度（逻辑像素）；在两行结构下兼顾面积填充与悬停可读性。
+/// Fixed height (logical pixels) of the overview 2x2 trend charts; balances area fill and hover readability within the two-row structure.
 pub(super) const SERVER_METRIC_PLOT_HEIGHT_PX: f32 = 36.0;
-/// 资源详情页全宽趋势图的固定高度（逻辑像素）。
+/// Fixed height (logical pixels) of the full-width trend charts on the resource detail page.
 pub(super) const SERVER_RESOURCE_PLOT_HEIGHT_PX: f32 = 48.0;
 
 const PLOT_HORIZONTAL_INSET_PX: f32 = 3.0;
@@ -36,7 +36,7 @@ const PLOT_LATEST_HALO_SIZE_PX: f32 = 8.0;
 const PLOT_SINGLE_POINT_DOT_SIZE_PX: f32 = 3.0;
 const METER_HEIGHT_PX: f32 = 6.0;
 
-/// 趋势图的数值格式化单位，供悬停气泡按语义呈现百分比或传输速率。
+/// Numeric formatting unit of a trend chart, letting hover bubbles present percentages or transfer rates semantically.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub(super) enum ServerPlotUnit {
     BytesPerSecond,
 }
 
-/// 趋势图绘制所需的完整语义与交互配置。
+/// Complete semantic and interactive configuration needed to paint a trend chart.
 ///
 /// @author kongweiguang
 pub(super) struct ServerHistoryPlotSpec {
@@ -59,7 +59,7 @@ pub(super) struct ServerHistoryPlotSpec {
     pub(super) height_px: f32,
 }
 
-/// 概览 2×2 趋势格的紧凑数据结构；动态数值统一等宽右对齐以消除刷新微晃。
+/// Compact data structure of the overview 2x2 trend cells; dynamic numbers are uniformly fixed-width and right-aligned to eliminate refresh jitter.
 ///
 /// @author kongweiguang
 pub(super) struct ServerMetricTileData {
@@ -77,7 +77,7 @@ pub(super) struct ServerMetricTileData {
     pub(super) accent: Hsla,
 }
 
-/// PlotElement 让运维趋势直接使用 GPUI Kit 的原生绘制与悬停生命周期，不抢焦点。
+/// PlotElement lets operations trends directly use GPUI Kit's native painting and hover lifecycle without stealing focus.
 ///
 /// @author kongweiguang
 struct OperationsTimelinePlot {
@@ -95,7 +95,7 @@ struct OperationsTimelinePlot {
 impl IntoElement for OperationsTimelinePlot {
     type Element = PlotElement<Self>;
 
-    /// 使用 Kit PlotElement 托管绘制与悬停命中区，无需视图层维护额外悬停实体状态。
+    /// Kit PlotElement hosts painting and the hover hit area, so the view layer maintains no extra hover entity state.
     ///
     /// @author kongweiguang
     fn into_element(self) -> Self::Element {
@@ -104,7 +104,7 @@ impl IntoElement for OperationsTimelinePlot {
 }
 
 impl OperationsTimelinePlot {
-    /// 计算内部绘图区几何，保证描边、圆点与 50% 参考线不紧贴容器边缘被裁切。
+    /// Compute inner plot geometry so strokes, dots, and the 50% reference line are not cropped flush against container edges.
     ///
     /// @author kongweiguang
     fn inner_rect(&self, bounds: Bounds<Pixels>) -> Option<(Pixels, Pixels, Pixels, Pixels)> {
@@ -121,7 +121,7 @@ impl OperationsTimelinePlot {
         ))
     }
 
-    /// 返回序列起止时间戳；无样本时返回 None。
+    /// Return the series start/end timestamps; None when there are no samples.
     ///
     /// @author kongweiguang
     fn time_window(&self) -> Option<(u64, u64)> {
@@ -135,15 +135,15 @@ impl OperationsTimelinePlot {
 }
 
 impl Plot for OperationsTimelinePlot {
-    /// 稳定元素标识启用 PlotElement 原生悬停命中与准星过渡。
+    /// A stable element identity enables PlotElement's native hover hit-testing and crosshair transitions.
     ///
     /// @author kongweiguang
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
     }
 
-    /// 绘制 50% 淡虚线参考线、分段低透明面积渐变填充、主折线与最新有效点圆点；
-    /// `None` 或越界样本继续作为抬笔断点，绝不跨缺口连线。
+    /// Paint the 50% light dashed reference line, the segmented low-alpha area gradient fill, the main polyline, and the latest valid point dot;
+    /// `None` or out-of-range samples continue to act as pen-up gaps, never connecting lines across gaps.
     ///
     /// @author kongweiguang
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, _cx: &mut App) {
@@ -154,7 +154,7 @@ impl Plot for OperationsTimelinePlot {
             return;
         };
 
-        // 50% 水平淡虚线参考线，仅在有足够高度时作为视觉标尺呈现。
+        // The 50% horizontal light dashed reference line is only presented as a visual ruler when there is enough height.
         let mid_y_rel = rel_top + height * 0.5;
         Grid::new()
             .y([mid_y_rel])
@@ -204,7 +204,7 @@ impl Plot for OperationsTimelinePlot {
         }
     }
 
-    /// 按鼠标横坐标命中时间轴上最近的有效采样点，跳过缺失或越界断点。
+    /// Hit-test the nearest valid sample on the time axis by mouse x-coordinate, skipping missing or out-of-range gaps.
     ///
     /// @author kongweiguang
     fn tooltip_state(
@@ -234,7 +234,7 @@ impl Plot for OperationsTimelinePlot {
         Some(TooltipState::new(index, dot, vec![dot]))
     }
 
-    /// 渲染紧凑悬停垂直准星、焦点圆点与数值时间气泡；使用 deferred 浮层不抢焦点也不越界裁切。
+    /// Render the compact hover vertical crosshair, focus dot, and value-time bubble; a deferred overlay neither steals focus nor gets cropped out of bounds.
     ///
     /// @author kongweiguang
     fn tooltip(
@@ -268,7 +268,7 @@ impl Plot for OperationsTimelinePlot {
     }
 }
 
-/// 绘制一段连续有效采样点：两点及以上先绘垂直低透明面积渐变再描主折线，单点仅绘实心圆点。
+/// Paint one continuous run of valid samples: two or more points first draw the vertical low-alpha area gradient then the main polyline; a single point draws only a solid dot.
 ///
 /// @author kongweiguang
 fn paint_timeline_segment(
@@ -314,7 +314,7 @@ fn paint_timeline_segment(
     }
 }
 
-/// 用圆角 quad 绘制轻量圆点或柔和光晕，避免高频重绘时对每个小圆做三角网格剖分。
+/// Use rounded quads for light dots or soft halos, avoiding triangle-mesh tessellation for every small circle during high-frequency repaints.
 ///
 /// @author kongweiguang
 fn paint_dot_quad(center: Point<Pixels>, diameter: Pixels, color: Hsla, window: &mut Window) {
@@ -326,7 +326,7 @@ fn paint_dot_quad(center: Point<Pixels>, diameter: Pixels, color: Hsla, window: 
     window.paint_quad(fill(rect, color).corner_radii(Corners::all(half)));
 }
 
-/// 判断样本序列是否至少包含两个处于物理量程内的有效点；不足时不伪造趋势曲线。
+/// Decide whether the sample series contains at least two valid points within the physical range; never fabricate a trend curve when there are too few.
 ///
 /// @author kongweiguang
 pub(super) fn has_plottable_series(
@@ -346,7 +346,7 @@ pub(super) fn has_plottable_series(
         == 2
 }
 
-/// 按归一化横坐标查找最近的有效采样点索引，忽略空值与越界坏样本。
+/// Find the nearest valid sample index by normalized x-coordinate, ignoring nulls and out-of-range bad samples.
 ///
 /// @author kongweiguang
 pub(super) fn nearest_valid_sample_index(
@@ -387,7 +387,7 @@ pub(super) fn nearest_valid_sample_index(
     best.map(|(index, _)| index)
 }
 
-/// 按图表指标单位格式化悬停读数，保持与主读数和资源页一致的精度与单位规则。
+/// Format hover readings by the chart metric unit, keeping precision and unit rules consistent with the main readings and the resource page.
 ///
 /// @author kongweiguang
 pub(super) fn format_plot_sample_value(value: f64, unit: ServerPlotUnit) -> String {
@@ -397,7 +397,7 @@ pub(super) fn format_plot_sample_value(value: f64, unit: ServerPlotUnit) -> Stri
     }
 }
 
-/// 少于两个有效历史样本时显示柔和水平基线占位，不把单点或空值伪装成历史趋势。
+/// Show a soft horizontal baseline placeholder when fewer than two valid historical samples exist, never disguising a single point or nulls as a historical trend.
 ///
 /// @author kongweiguang
 pub(super) fn server_history_plot(
@@ -436,7 +436,7 @@ pub(super) fn server_history_plot(
         })
 }
 
-/// 概览 2×2 指标格：顶行图标标题 + 等宽右对齐当前值，次行等宽右对齐副标/峰值，底行面积趋势图。
+/// Overview 2x2 metric cell: top row icon title + fixed-width right-aligned current value, second row fixed-width right-aligned subtitle/peak, bottom row area trend chart.
 ///
 /// @author kongweiguang
 pub(super) fn server_metric_tile(
@@ -550,7 +550,7 @@ pub(super) fn server_metric_tile(
         ))
 }
 
-/// 两列指标行共用细分隔线，末行不绘制底边避免与外框重线。
+/// The two columns of metric rows share hairline separators; the last row draws no bottom edge to avoid doubling the outer frame line.
 ///
 /// @author kongweiguang
 pub(super) fn server_metric_pair(
@@ -570,7 +570,7 @@ pub(super) fn server_metric_pair(
         .child(server_metric_column(right, false, theme))
 }
 
-/// 单个趋势格保持弹性宽度与适度内边距，右列不画多余分隔线。
+/// A single trend cell keeps flexible width and moderate padding; the right column draws no extra separator.
 ///
 /// @author kongweiguang
 fn server_metric_column(
@@ -588,8 +588,8 @@ fn server_metric_column(
         .child(content)
 }
 
-/// 细 6px 水位进度条并裁切圆角溢出；按 `ThemeTokens::monitor_usage_color` 表达正常/预警/告警水位，
-/// 未知或越界采样保持空轨道，不伪造零利用率。
+/// Thin 6px utilization progress bar with rounded-corner clipping; expresses normal/warning/alert levels via `ThemeTokens::monitor_usage_color`,
+/// unknown or out-of-range samples keep an empty track instead of fabricating zero utilization.
 ///
 /// @author kongweiguang
 pub(super) fn server_percentage_meter(value: Option<f64>, theme: ThemeTokens) -> impl IntoElement {

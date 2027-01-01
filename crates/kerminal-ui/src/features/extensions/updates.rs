@@ -1,7 +1,9 @@
-//! 扩展批量更新规划、串行执行状态机与终态文案生成。
+//! Expanded batch update capabilities, serial execution of state machines, and generation of final status messages.
 //!
-//! 批量范围来自全体已安装且目录中有更高版本的记录，在确认时冻结整份计划与
-//! 目录身份，执行中逐项提交并立即回读权威状态，遇到失败、取消或未知提交即停写。
+//! The batch range comes from all installed devices where there are records of higher versions in
+//! the directory. During confirmation, the entire plan and directory identity are frozen. Items are
+//! submitted one by one during execution, and the authoritative status is read-back immediately. If
+//! any failures, cancellations, or unknown submissions occur, writing will be stopped.
 //!
 //! @author kongweiguang
 
@@ -19,8 +21,11 @@ use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
-    /// 单项与批量共用同一可更新判定，避免行内按钮和批量范围各说一套；
-    /// 显式跳过 `dev_link` 开发链接与未确认的手动 drop-in，避免展示必败的“更新”入口或用市场包覆盖本地未确认目录。
+    /// Both individual and batch operations use the same updatable criteria, thereby avoiding
+    /// situations where internal buttons and batch operations follow different rules. Explicitly
+    /// skipping `dev_link` development links and unconfirmed manual modifications is necessary to
+    /// prevent the display of unnecessary “update” options or the use of market packages to
+    /// overwrite locally stored data.
     ///
     /// @author kongweiguang
     pub(super) fn update_selection(&self, id: &PluginId) -> Option<CatalogSelection> {
@@ -49,7 +54,7 @@ impl ExtensionsPage {
         (available.version.as_semver() > installed_version.as_semver()).then_some(available)
     }
 
-    /// 批量范围来自全部已安装记录，不受搜索或分类筛选影响，但显式排除 `dev_link` 开发链接。
+    /// The batch range includes all currently installed records. It is not affected by any search or sorting filters. However, links developed by `dev_link` are explicitly excluded from this range.
     ///
     /// @author kongweiguang
     pub(super) fn update_candidates(&self) -> Vec<UpdateCandidate> {
@@ -89,7 +94,7 @@ impl ExtensionsPage {
             .collect()
     }
 
-    /// 打开批量确认：整份计划一次冻结，不逐项弹窗，也不在确认后重新挑选版本。
+    /// Enable batch confirmation: The entire plan will be frozen at once, without any individual pop-ups or the need to re-select versions after confirmation.
     ///
     /// @author kongweiguang
     pub(super) fn open_batch_update(&mut self, cx: &mut Context<Self>) {
@@ -109,7 +114,7 @@ impl ExtensionsPage {
         self.open_confirmation(Confirmation::BatchUpdate(BatchUpdatePlan { items }), cx);
     }
 
-    /// 批量更新串行复用真实安装用例：每项完成即提交 pending，失败或未知就停在安全边界。
+    /// Batch update of serial reuse real installation use cases: Once each item is completed, it will be submitted as pending. If there are failures or unknown situations, the process will stop at the safety boundary.
     ///
     /// @author kongweiguang
     pub(super) fn run_batch_update(&mut self, plan: BatchUpdatePlan, cx: &mut Context<Self>) {
@@ -319,7 +324,7 @@ impl ExtensionsPage {
     }
 }
 
-/// 清理残留描述的是已提交但未回收的磁盘材料；任何终态文案都必须把它带上。
+/// The term "cleanup" refers to disk materials that have been submitted but not yet reclaimed. Any final documentation must include this information.
 ///
 /// @author kongweiguang
 fn append_cleanup_warnings(status: String, warnings: &[String]) -> String {
@@ -344,7 +349,7 @@ fn append_cleanup_warnings(status: String, warnings: &[String]) -> String {
     )
 }
 
-/// 统一生成批量更新收尾文案、警告标记与是否允许重试，避免收尾逻辑在异步回调内膨胀。
+/// Unify the generation of batch update cleanup messages, warning indicators, and whether retries are allowed, to prevent the cleanup logic from becoming too complex in asynchronous callbacks.
 ///
 /// @author kongweiguang
 fn format_batch_outcome_status(

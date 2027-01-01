@@ -1,4 +1,4 @@
-//! typed 偏好快照的即时表单校验，不解析 TOML 或访问持久化端口。
+//! The `typed` preference allows for immediate form validation of snapshots. It does not parse TOML or access the persistent port.
 //!
 //! @author kongweiguang
 
@@ -14,30 +14,30 @@ use kerminal_application::preferences::{
     KeybindingPreference, KeybindingScope, ProfileDraft, SettingsSnapshot,
 };
 
-/// 快捷键平台选项；Linux 复用旧配置中的 Windows/Linux 字段。
+/// Shortcut keys for platform options; in Linux, the “Windows/Linux” field from the previous configuration is reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardPlatform {
-    /// Windows 使用 Windows 主绑定和可选备用绑定。
+    /// Windows uses both a primary binding and an optional backup binding.
     Windows,
-    /// Linux 独立读取 linux_binding，并对旧条目使用历史回退值。
+    /// In Linux, read the linux_binding independently, and use the fallback value for old entries.
     Linux,
-    /// macOS 使用 mac_binding。
+    /// MacOS uses mac_binding.
     Mac,
 }
 
-/// 可在控件旁展示的偏好校验问题。
+/// preference verification questions that can be displayed next to the controls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsIssue {
-    /// 问题类别供 UI 选择字段和呈现语气。
+    /// The issue category allows for the selection of fields related to the user interface, as well as determining the appropriate tone of communication.
     pub kind: SettingsIssueKind,
-    /// 涉及的 action 标识；字段错误时为空。
+    /// Indicates the involved action; remains empty if there are any field errors.
     pub actions: Vec<String>,
-    /// 面向当前界面语言的简短原因。
+    /// A brief explanation for the current interface language.
     pub message: String,
 }
 
 impl SettingsIssue {
-    /// 未知 action 和终端内被优先消费的组合只做兼容性提示，不能阻止保存其它设置。
+    /// The combination of unknown actions and those that are prioritized for execution within the terminal only provides compatibility hints. It cannot be used to prevent the saving of other settings.
     ///
     /// @author kongweiguang
     pub const fn blocks_save(&self) -> bool {
@@ -49,64 +49,64 @@ impl SettingsIssue {
     }
 }
 
-/// 只保留用户需要修正的语义分类，不把仓储错误带进表单状态。
+/// Only those semantic classifications that need to be corrected by the user will be retained. Any errors related to the storage system will not be included in the form data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsIssueKind {
-    /// 字体名为空或超出现行文件契约限制。
+    /// The font name is empty or exceeds the limit of the current file contract.
     InvalidFontFamily,
-    /// 字号不在当前允许范围。
+    /// The font size is not within the allowed range.
     InvalidFontSize,
-    /// 背景图路径超过文件契约限制。
+    /// The path of the background image exceeds the limitations set by the contract.
     InvalidBackgroundPath,
-    /// 背景材质透明度超出可交互范围。
+    /// The transparency of the background material exceeds the allowable range.
     InvalidWindowOpacity,
-    /// 终端行高不在当前允许范围。
+    /// The terminal row height is not within the allowed range.
     InvalidLineHeight,
-    /// scrollback 超出运行时内存边界。
+    /// The scrollback operation exceeded the maximum memory limit during execution.
     InvalidScrollback,
-    /// 快捷键语法无法表示单一键和修饰键组合。
+    /// The shortcut syntax cannot represent combinations of single keys and modifier keys.
     InvalidKeybinding,
-    /// 当前平台下两个可同时生效动作占用了同一组合。
+    /// On this platform, two actions that can be activated simultaneously occupy the same combination.
     KeybindingCollision,
-    /// 当前版本不执行该 action，但保留原配置以兼容未来版本。
+    /// The current version does not execute this action, but the original configuration is retained to ensure compatibility with future versions.
     UnknownKeybindingAction,
-    /// 终端作用域的组合已被复制/中断抢先消费；其它界面仍可能触发，因此只提示。
+    /// The combination of terminal scopes has been copied/interrupted, and priority consumption is currently suspended. Other interfaces may still trigger events, so only notifications will be displayed.
     TerminalReservedKeybinding,
-    /// 两条配置使用重复 action ID，保存无法无歧义映射。
+    /// Both configurations use the same action ID, resulting in ambiguous mappings during saving.
     DuplicateAction,
-    /// 关键词规则字段违反长度、唯一性或主题颜色约束。
+    /// The keyword field violates the constraints regarding length, uniqueness, or theme color requirements.
     InvalidKeywordRule,
 }
 
-/// Profile 校验问题；保持表单字段定位与应用层配置错误分离。
+/// Profile verification issues; it’s necessary to keep the form field positioning separate from any errors in application layer configurations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileIssue {
-    /// 问题类型供 UI 将焦点移到对应字段。
+    /// The problem type allows the UI to move the focus to the corresponding field.
     pub kind: ProfileIssueKind,
-    /// 面向当前界面语言的简短原因。
+    /// A brief explanation for the current interface language.
     pub message: String,
 }
 
-/// Profile 输入的最小结构约束。
+/// The minimum structural constraints that must be met for the profile to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileIssueKind {
-    /// profile 名称不能为空或过长。
+    /// The profile name cannot be empty, and must not be too long.
     InvalidName,
-    /// shell 不能为空或过长。
+    /// The shell value cannot be empty or too long.
     InvalidShell,
-    /// 参数、工作目录或环境变量包含不可表示的输入。
+    /// The parameters, working directory, or environment variables contain invalid inputs.
     InvalidProcessValue,
-    /// 环境变量条数或字段长度超出应用用例约束。
+    /// The number of environment variables or the length of fields exceeds the constraints defined in the use cases.
     InvalidEnvironmentSize,
 }
 
-/// 设置页草稿直接保存完整 application snapshot，未展示字段也会随 CAS 原样回写。
+/// The "Draft" page allows for immediate saving of the entire application snapshot. Fields that were not displayed during the process will be saved exactly as they were in the original CAS file.
 pub type SettingsDraft = SettingsSnapshot;
 
-/// 快捷键表单直接编辑应用投影，不复制 action 元数据和扩展字段语义。
+/// The shortcut keys allow direct editing of the projection data. The action metadata and extended fields remain unchanged during the editing process.
 pub type KeybindingDraft = KeybindingPreference;
 
-/// 取某一平台的当前生效绑定；Linux 未设置时保持旧版 Windows 字段回退语义。
+/// Take the currently effective binding of a certain platform; if it is not set in Linux, maintain the semantic consistency with the old version of Windows fields.
 ///
 /// @author kongweiguang
 pub(super) fn binding_for_platform(
@@ -123,7 +123,7 @@ pub(super) fn binding_for_platform(
     }
 }
 
-/// 平台字段为空时只回退通用字段；显式空字符串仍表示该平台禁用。
+/// When the platform field is empty, only the general fields will be returned; an explicit empty string still indicates that the platform is disabled.
 ///
 /// @author kongweiguang
 pub(super) fn effective_binding(platform: &str, fallback: &str) -> String {
@@ -134,7 +134,7 @@ pub(super) fn effective_binding(platform: &str, fallback: &str) -> String {
     }
 }
 
-/// 恢复按钮只比较该平台自己的持久字段；Linux 的缺省表示跟随，不应被当成自定义。
+/// The restore button only compares the persistent fields of the same platform. In Linux, the default value is “follow”, and this should not be considered a custom setting.
 ///
 /// @author kongweiguang
 pub(super) fn binding_is_customized(
@@ -155,21 +155,21 @@ pub(super) fn binding_is_customized(
     }
 }
 
-/// 组合键在录制和保存校验中的拒绝原因；分开原因才能区分“永远不可执行”与仅被终端抢先消费。
+/// The reasons for rejecting combined keys during recording and saving are indicated separately. This allows us to distinguish between cases where a key is “never executable” and those where it is only consumed prematurely by the terminal.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::features::preferences) enum ShortcutProblem {
-    /// 只有修饰键，缺少可执行主键。
+    /// Only modifiers are available; there is no actual primary key.
     ModifierOnly,
-    /// 终端复制或中断会在配置 keymap 前消费该组合。
+    /// Any terminal replication or interruption will affect the combination before it can be configured in the keymap.
     TerminalReserved,
-    /// 纯字符或 Shift 字符会被文本输入优先接收。
+    /// Pure character inputs, or those involving Shift characters, will be prioritized for processing during text input.
     PlainCharacter,
 }
 
 impl ShortcutProblem {
-    /// 录制控件和保存校验共用文案，避免同一规则出现两种说法。
+    /// The recording controls and saving validation should use the same text, to avoid having the same rules described in two different ways.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn message(self) -> String {
@@ -188,7 +188,7 @@ impl ShortcutProblem {
         }
     }
 
-    /// 终端作用域的动作在终端内无法触发，必须修正；其它作用域仍可在非终端界面派发，只提示。
+    /// Actions within the terminal scope cannot be triggered within the terminal itself; they need to be corrected. Other scopes can still be executed on non-terminal interfaces, with only notifications provided.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn blocks_save(self, scope: KeybindingScope) -> bool {
@@ -199,7 +199,7 @@ impl ShortcutProblem {
     }
 }
 
-/// 纯修饰键没有可执行主键，不能成为绑定；录制时保留状态等待下一次按键。
+/// Purely decorative keys cannot serve as executable keys and therefore cannot be used for binding purposes. They retain their original state during recording, waiting to be activated at a later time.
 ///
 /// @author kongweiguang
 fn is_modifier_key(key: &str) -> bool {
@@ -218,7 +218,7 @@ fn is_modifier_key(key: &str) -> bool {
     )
 }
 
-/// 预览和录制阶段都允许 Tab/Shift+Tab 走焦点系统，避免录制控件吞掉键盘导航。
+/// During both the preview and recording stages, using Tab/Shift+Tab can help keep the focus system intact, preventing the recording tool from capturing any keyboard inputs.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn is_focus_navigation_stroke(stroke: &Keystroke) -> bool {
@@ -230,7 +230,7 @@ pub(in crate::features::preferences) fn is_focus_navigation_stroke(stroke: &Keys
         && !modifiers.function
 }
 
-/// 运行态会把纯字符及 Shift 字符留给文本输入，因此不能接受无法执行的绑定。
+/// In the running state, only pure characters and Shift characters are available for text input. Therefore, bindings that cannot be executed are not accepted.
 ///
 /// @author kongweiguang
 fn is_plain_character_stroke(stroke: &Keystroke) -> bool {
@@ -242,8 +242,11 @@ fn is_plain_character_stroke(stroke: &Keystroke) -> bool {
         && stroke.key.chars().count() == 1
 }
 
-/// 复制和中断在终端 keymap 前处理，按录制的目标平台拒绝实际不可达的绑定。
-/// Ctrl+Insert 只是未配置时的默认复制手势，配置命中时会先执行用户动作，因此不再保留。
+/// Copying and interrupting operations are performed before the terminal keymap process. Any
+/// bindings that are actually unreachable by the target platform during recording will be rejected.
+/// Ctrl+Insert is just the default copying gesture when no configuration has been set. If the
+/// configuration includes such actions, then the user’s actions will be executed first, and thus
+/// this gesture is no longer used.
 ///
 /// @author kongweiguang
 fn is_terminal_reserved_stroke(stroke: &Keystroke, platform: RuntimeKeybindingPlatform) -> bool {
@@ -258,7 +261,7 @@ fn is_terminal_reserved_stroke(stroke: &Keystroke, platform: RuntimeKeybindingPl
             || (platform == Mac && modifiers.platform && !modifiers.control && !modifiers.shift))
 }
 
-/// 单次按键的原因判断只维护一份，录制、恢复默认和保存校验都复用它。
+/// The reasons for single-key presses are stored in only one record. These records are reused for recording, restoring defaults, and verifying data integrity.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn shortcut_stroke_problem(
@@ -277,7 +280,7 @@ pub(in crate::features::preferences) fn shortcut_stroke_problem(
     None
 }
 
-/// 多段序列逐段检查；解析失败交给 GPUI 编译诊断，不在这里伪造第二条格式错误。
+/// Check each segment of the multi-segment sequence individually. If there are any parsing errors, they will be sent to GPUI for further diagnosis. No fake format errors will be introduced here.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn shortcut_sequence_problem(
@@ -297,9 +300,9 @@ pub(in crate::features::preferences) fn shortcut_sequence_problem(
     None
 }
 
-/// 恢复缺失动作只补齐默认目录中不存在的 action，已有行（含自定义和未知 action）保持原样。
+/// Restoring missing actions only involves filling in those actions that do not exist in the default directory. Existing lines, including both custom and unknown actions, remain unchanged.
 ///
-/// 这是用户显式触发的操作；正常读取和保存仍按契约不自动补行。
+/// This is an operation explicitly triggered by the user; normal reading and saving still do not automatically occur according to the contract.
 ///
 /// @author kongweiguang
 pub(super) fn missing_default_keybindings(
@@ -316,7 +319,7 @@ pub(super) fn missing_default_keybindings(
         .collect()
 }
 
-/// 校验完整 typed snapshot；快捷键使用运行时同一 GPUI parser，保留未知 action 警告。
+/// Verifies the integrity of the typed snapshot. The shortcut key uses the same GPUI parser used during runtime. Warnings for unknown actions are also retained.
 ///
 /// @author kongweiguang
 pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> Vec<SettingsIssue> {
@@ -465,11 +468,11 @@ pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> V
                 .to_string(),
             });
         }
-        // 未知 action 已有保留提示，不再重复判断不可达组合，避免同一行出现两条误导信息。
+        // The unknown action has already been marked as unreachable. Avoiding duplicate notifications for the same action prevents two misleading messages from appearing in the same row.
         if KeybindingAction::from_id(&keybinding.action).is_none() {
             continue;
         }
-        // 保存校验必须和录制使用同一平台的有效值，否则 Linux 回退字段会漏诊。
+        // The save verification must have the same valid values as those used in recording. Otherwise, the Linux fallback field will be missed during detection.
         let effective = binding_for_platform(keybinding, platform);
         if let Some(problem) = shortcut_sequence_problem(&effective, runtime_platform) {
             let blocking = problem.blocks_save(keybinding.scope);
@@ -580,7 +583,7 @@ pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> V
     issues
 }
 
-/// 关键词规则校验只在表单层解释可即时反馈的结构约束，复杂正则由 application 校验。
+/// Key word rules are used for verifying structural constraints at the form level, with immediate feedback available. More complex regular expressions are verified by the application.
 fn keyword_issue(zh_cn: &str, en_us: &str) -> SettingsIssue {
     SettingsIssue {
         kind: SettingsIssueKind::InvalidKeywordRule,
@@ -589,14 +592,14 @@ fn keyword_issue(zh_cn: &str, en_us: &str) -> SettingsIssue {
     }
 }
 
-/// 先判断 RGB 文本格式，具体主题 palette 转换留在终端渲染边界。
+/// First, determine the RGB text format. The specific theme palette conversion is left to the terminal render boundary.
 fn is_hex_color(value: &str) -> bool {
     value.len() == 7
         && value.starts_with('#')
         && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// 自定义主题至少需要一种有效覆盖颜色。
+/// A custom theme requires at least one valid color for coverage purposes.
 fn has_keyword_color(
     pair: &kerminal_application::preferences::TerminalKeywordHighlightColorPair,
 ) -> bool {
@@ -609,7 +612,7 @@ fn has_keyword_color(
             .is_some_and(|value| is_hex_color(value))
 }
 
-/// 校验 Profile 的启动输入边界；真实路径存在性仍由启动用例反馈。
+/// Verify the startup input boundaries of the Profile; the existence of the actual path is still determined by the startup use case.
 pub fn validate_profile(draft: &ProfileDraft) -> Vec<ProfileIssue> {
     let mut issues = Vec::new();
     if draft.name.trim().is_empty() || draft.name.len() > 256 {
@@ -661,7 +664,7 @@ pub fn validate_profile(draft: &ProfileDraft) -> Vec<ProfileIssue> {
     issues
 }
 
-/// 表单自有校验消息随全局语言切换，配置值与 action ID 保持原样。
+/// The form's own validation messages will remain unchanged when the global language is switched. The configuration values and action IDs will also stay the same.
 fn validation_text(zh_cn: &str, en_us: &str) -> String {
     crate::locale::text(zh_cn, en_us).to_string()
 }

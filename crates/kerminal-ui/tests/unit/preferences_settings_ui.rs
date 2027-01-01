@@ -1,4 +1,4 @@
-//! 设置生产面板的真实 GPUI 鼠标、键盘与持久化交互回归。
+//! Set up real-time GPUI mouse and keyboard interactions for the production panel, with persistent functionality.
 //!
 //! @author kongweiguang
 
@@ -61,7 +61,7 @@ use super::render_desktop_about::{
 };
 use super::{KeyboardPlatform, PreferencesPanel, PreferencesPanelServices};
 
-/// 附加动作的预期清单属于回归输入，不在生产渲染模块保留测试专用常量。
+/// The expected list of additional actions is part of the regression input, and does not exist in the production render module. These constants are reserved for testing purposes only.
 const GPUI_ONLY_SHORTCUT_ACTIONS: [&str; 5] = [
     "terminal.search",
     "workspace.quickOpen",
@@ -82,16 +82,16 @@ struct MemorySettingsState {
     save_count: usize,
     save_attempt_count: usize,
     fail_next_settings_save: bool,
-    /// 指定第几次真实保存尝试失败，用于验证来源成功后的无关 follow-up 失败。
+    /// Specifies which attempt at actual saving failed. This is used to verify that any subsequent unsuccessful attempts were indeed due to issues with the source.
     fail_settings_save_attempt: Option<usize>,
-    /// 挂起下一次保存直到测试放行，用于确定性复现保存中的来源请求。
+    /// Suspend the next save until the test is completed. This ensures that any issues related to the saved requests can be reproduced reliably.
     hold_next_settings_save: Option<oneshot::Receiver<()>>,
     unknown_after_settings_save: bool,
-    /// 写入后返回未知但允许回读成功，用于验证未知结果的确认分支。
+    /// After writing, it returns an unknown result, but read-back is allowed. This is used to verify the confirmation branch for unknown results.
     unknown_after_settings_save_confirmable: bool,
     fail_next_settings_read: bool,
     settings_read_count: usize,
-    /// 下一次回读返回与磁盘不同的来源地址，用于验证回读不一致时不切换运行源。
+    /// The next read-back will return a source address different from that of the disk, which is used to ensure that the running source is not switched when the read-back results are inconsistent.
     override_next_read_url: Option<String>,
     profiles: Vec<VersionedProfile>,
     profile_saves: usize,
@@ -100,7 +100,7 @@ struct MemorySettingsState {
 }
 
 impl MemorySettingsRepository {
-    /// 以 typed 默认设置创建隔离仓储，使测试只覆盖面板到 application 端口的真实调用链。
+    /// Create an isolated storage environment using the default settings. This ensures that the testing only covers the actual call chains between the panel and the application port.
     fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(MemorySettingsState {
@@ -125,51 +125,52 @@ impl MemorySettingsRepository {
         }
     }
 
-    /// 返回仓储已确认值与真实保存次数，用于证明 UI 操作最终进入持久化端口。
+    /// Returns the confirmed value of the storage operation and the actual number of saves, thereby proving that the UI operations have successfully been persisted to the persistent storage.
     fn snapshot(&self) -> (SettingsSnapshot, usize) {
         let state = self.state.lock().expect("settings state is not poisoned");
         (state.settings.clone(), state.save_count)
     }
 
-    /// 只让下一次真实保存请求失败，以验证界面保留草稿并可通过重试恢复。
+    /// Only allowing the next save request to fail, thereby verifying that the interface retains drafts and can be restored through retries.
     ///
     /// @author kongweiguang
     fn fail_next_settings_save(&self) {
         self.state.lock().unwrap().fail_next_settings_save = true;
     }
 
-    /// 将失败与成功请求一起计数，防止自动重试或重复点击被误判为一次提交。
+    /// Count both failed and successful requests together, to avoid misclassifying automatic retries or repeated clicks as actual submissions.
     ///
     /// @author kongweiguang
     fn save_attempt_count(&self) -> usize {
         self.state.lock().unwrap().save_attempt_count
     }
 
-    /// 只让下一次设置回读失败，用于区分“已保存但回读失败”和保存失败。
+    /// Only cause the next read-back to fail, to distinguish between "saved but failed read-back" and save failure.
     ///
     /// @author kongweiguang
     fn fail_next_settings_read(&self) {
         self.state.lock().unwrap().fail_next_settings_read = true;
     }
 
-    /// 回读次数用于证明切换运行源前确实重新读取了权威设置。
+    /// The number of read-back operations is used to prove that the authoritative settings were indeed reread before switching the operating source.
     ///
     /// @author kongweiguang
     fn settings_read_count(&self) -> usize {
         self.state.lock().unwrap().settings_read_count
     }
 
-    /// 下一次回读返回指定来源，模拟磁盘内容与提交值不一致。
+    /// The next read-back will return the specified source, simulating a situation where the disk content is inconsistent with the submitted value.
     ///
     /// @author kongweiguang
     fn override_next_settings_read_url(&self, url: &str) {
         self.state.lock().unwrap().override_next_read_url = Some(url.to_owned());
     }
 
-    /// 挂起下一次保存并返回放行句柄，让测试在保存真正在途时注入来源请求或编辑。
+    /// Suspend the next save operation and return the handle, allowing for the injection of source requests or editing during the actual saving process.
     ///
-    /// 使用 oneshot 而不是 sleep：保存任务在锁外等待，测试可以确定地观察
-    /// Saving 状态后再放行，避免定时器抖动造成偶发通过。
+    /// Use oneshot instead of sleep: Save tasks outside the lock. Testing can ensure that they are
+    /// released only after the Saving state is completed, thereby avoiding accidental passes caused
+    /// by timer jitter.
     ///
     /// @author kongweiguang
     fn hold_next_settings_save(&self) -> oneshot::Sender<()> {
@@ -178,14 +179,14 @@ impl MemorySettingsRepository {
         sender
     }
 
-    /// 让指定序号的保存尝试失败，用于只失败 follow-up 而保留来源提交成功。
+    /// This option allows for the failure of attempts to save at a specified sequence number. This ensures that only the follow-up operations fail, while the successful submissions from the original contributors remain intact.
     ///
     /// @author kongweiguang
     fn fail_settings_save_attempt(&self, attempt: usize) {
         self.state.lock().unwrap().fail_settings_save_attempt = Some(attempt);
     }
 
-    /// 下一次保存写入磁盘后返回未知结果，但回读保持成功，用于验证未知确认分支。
+    /// The next save operation results in an unknown return value when written to the disk, but the read-back still succeeds. This is used to verify the unknown confirmation branch.
     ///
     /// @author kongweiguang
     fn return_unknown_after_next_save(&self) {
@@ -198,7 +199,7 @@ impl MemorySettingsRepository {
 
 #[async_trait]
 impl SettingsRepository for MemorySettingsRepository {
-    /// 返回唯一的测试快照和 CAS revision；读回可独立失败并计数，证明恢复没有重放写入。
+    /// Return the unique test snapshot and CAS revision; reading back can fail independently and be counted, proving that the recovery does not involve replaying writes.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         let mut state = self.state.lock().expect("settings state is not poisoned");
         state.settings_read_count += 1;
@@ -215,10 +216,11 @@ impl SettingsRepository for MemorySettingsRepository {
         })
     }
 
-    /// 每次请求先记录真实尝试，再按可控故障和 revision 决定提交；未知结果可伴随首次读回失败。
+    /// For each request, the actual attempt is recorded first. Then, the submission is determined based on factors such as controllable errors and revisions. Unknown results may be accompanied by failures during the initial read-back process.
     ///
-    /// 可选的 hold 在锁外等待，让测试确定性地制造“保存真正在途”的窗口；放行后
-    /// 重新校验 revision，避免测试期间的并发修改被旧快照覆盖。
+    /// The optional hold waits outside the lock, allowing for a deterministic window in which
+    /// "actual progress" can be preserved. After releasing the hold, the revision is rechecked to
+    /// prevent concurrent modifications during testing from overwriting the old snapshot.
     ///
     /// @author kongweiguang
     async fn save_settings(
@@ -270,7 +272,7 @@ impl SettingsRepository for MemorySettingsRepository {
 
 #[async_trait]
 impl ConfigurationRepository for MemorySettingsRepository {
-    /// 该仓储只服务隔离测试，默认配置可写且不携带恢复诊断。
+    /// This storage facility is only used for isolation testing purposes. The default configuration allows for modifications, and it does not include any mechanisms for restoring the system to its normal state after testing.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -278,12 +280,12 @@ impl ConfigurationRepository for MemorySettingsRepository {
         }
     }
 
-    /// 设置交互测试不编辑普通 TOML 文档，避免绕过 typed 设置用例。
+    /// Set up interaction tests without editing the regular TOML documents, to avoid bypassing the typed settings for use cases.
     async fn read(&self, _path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         Err(AppError::unsupported("设置 UI fixture 不读取文档"))
     }
 
-    /// 配置文件写入由 typed CAS 设置端口负责；文档编辑不在此 fixture 中使用。
+    /// The writing of configuration files is handled by the typed CAS system, which sets the appropriate ports. Document editing is not performed using this fixture.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -293,7 +295,7 @@ impl ConfigurationRepository for MemorySettingsRepository {
         Err(AppError::unsupported("设置 UI fixture 不写文档"))
     }
 
-    /// 不播种或更新外部 Agent 指南，保持 UI 测试服务范围只含设置快照。
+    /// Do not seed or update the external Agent guidelines. Keep the UI testing service scope limited to only setting snapshots.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
@@ -301,7 +303,7 @@ impl ConfigurationRepository for MemorySettingsRepository {
 
 #[async_trait]
 impl ProfileRepository for MemorySettingsRepository {
-    /// 两种读取接口共用内存快照，确保测试与机器上的本地主机资料隔离。
+    /// Both reading interfaces share the same memory snapshot, ensuring that tests are isolated from the local host data on the machine.
     async fn list_profiles(&self) -> AppResult<Vec<kerminal_domain::preferences::TerminalProfile>> {
         Ok(self
             .list_versioned_profiles()
@@ -311,7 +313,7 @@ impl ProfileRepository for MemorySettingsRepository {
             .collect())
     }
 
-    /// 返回隔离仓储中的实际版本，供设置页和主机弹框共同读取。
+    /// Returns the actual version from the isolated storage, which can be used by both the configuration page and the host interface for processing purposes.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(self
             .state
@@ -321,7 +323,7 @@ impl ProfileRepository for MemorySettingsRepository {
             .clone())
     }
 
-    /// 按稳定 ID 查找同一个测试仓储，避免测试路径依赖另一份假数据。
+    /// Search for the same test warehouse by using the stable ID. This ensures that the testing path does not rely on another set of fake data.
     async fn get_profile(&self, id: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(self
             .state
@@ -333,7 +335,7 @@ impl ProfileRepository for MemorySettingsRepository {
             .cloned())
     }
 
-    /// 模拟新建和修改的 CAS，未知回执发生在真实内存快照更新之后。
+    /// The simulated creation and modification of CASs occur after the actual memory snapshot is updated. Unknown acknowledgments occur after this process.
     async fn save_profile(
         &self,
         draft: ProfileDraft,
@@ -378,7 +380,7 @@ impl ProfileRepository for MemorySettingsRepository {
         Ok(row)
     }
 
-    /// 按原 revision 删除隔离 Profile，令确认、取消与实际结果可走完整 UI 路径。
+    /// Cancel the deletion of the isolated Profile according to the original revision, so that confirmation, cancellation, and actual results can follow the complete UI path.
     ///
     /// @author kongweiguang
     async fn delete_profile(&self, id: &str, expected_revision: ConfigRevision) -> AppResult<bool> {
@@ -393,7 +395,7 @@ impl ProfileRepository for MemorySettingsRepository {
         Ok(true)
     }
 
-    /// 对完整列表 revision 做 CAS，模拟成功后回执未知的可恢复事务。
+    /// Perform CAS operations on the complete list of revisions. After successful simulation, recoverable transactions with unknown receipts can be processed.
     async fn set_default_profile(
         &self,
         id: &str,
@@ -431,7 +433,7 @@ impl ProfileRepository for MemorySettingsRepository {
 struct TestDefaultShell;
 
 impl DefaultLocalShellProvider for TestDefaultShell {
-    /// 只有 Profile 页解析默认 shell 才会调用此方法；返回固定虚构程序避免探测真实机器。
+    /// This method is only called when the Profile page attempts to execute the default shell. The returned program is fictional and intended to prevent the detection of the actual machine.
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         Ok(LocalSessionTarget {
             program: OsString::from("kerminal-settings-test-shell"),
@@ -442,7 +444,7 @@ impl DefaultLocalShellProvider for TestDefaultShell {
     }
 }
 
-/// 只实现来源切换的目录端口；目录内容返回空，避免设置测试依赖网络或缓存格式。
+/// Only the directory port for source switching is implemented; the directory contents are returned as empty, thereby avoiding the need to configure any network or caching-related dependencies during testing.
 #[derive(Default)]
 struct SourceOnlyCatalog {
     source_url: Mutex<String>,
@@ -450,7 +452,7 @@ struct SourceOnlyCatalog {
 
 #[async_trait]
 impl CatalogSource for SourceOnlyCatalog {
-    /// 空串按官方默认回显，与设置快照“留空 = 官方”的语义保持一致。
+    /// An empty string follows the official default output, which is consistent with the semantics of setting "Leave blank = Official" for snapshots.
     fn source_url(&self) -> String {
         let url = self.source_url.lock().unwrap().clone();
         if url.is_empty() {
@@ -460,11 +462,11 @@ impl CatalogSource for SourceOnlyCatalog {
         }
     }
 
-    /// 真实保存切换结果并复用 application 的 URL 校验，非法地址显式失败。
+    /// The switching results are accurately saved, and the application’s URL validation is reused. Illegal addresses result in an explicit failure.
     fn set_source_url(&self, source_url: &str) -> AppResult<()> {
         let trimmed = source_url.trim();
         if !trimmed.is_empty() {
-            // 公开错误文案只能来自源码常量，测试也不把动态输入拼进错误。
+            // Public error messages can only come from constants in the source code. Tests also do not consider dynamic inputs when generating error messages.
             kerminal_plugin_protocol::validate_asset_url(trimmed)
                 .map_err(|_| AppError::invalid("测试目录地址无效"))?;
         }
@@ -484,7 +486,7 @@ impl CatalogSource for SourceOnlyCatalog {
         Ok(None)
     }
 
-    /// 设置来源测试不展示插件图标，固定返回空让页面走统一占位。
+    /// Set the source test to not display plugin icons, and always return an empty value to use as a placeholder on the page.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -495,13 +497,13 @@ impl CatalogSource for SourceOnlyCatalog {
         Ok(None)
     }
 
-    /// 设置来源测试不访问网络；失败结果足以让页面进入可操作的离线状态。
+    /// The source configuration specifies that no network access is required during testing. The failure results are sufficient to render the page in an offline operational state.
     async fn refresh(&self, _cancellation: CancellationToken) -> AppResult<CatalogSnapshot> {
         Err(AppError::invalid("测试不请求目录"))
     }
 }
 
-/// 来源保存测试不触碰安装与文件预检；只有权威状态和 drop-in 观察参与页面激活。
+/// The source preservation test does not affect the installation process or the pre-checking of files. Only authoritative states and drop-in observations are involved in the activation process.
 struct SourceOnlyStore;
 
 #[async_trait]
@@ -564,7 +566,7 @@ impl PluginPackageStore for SourceOnlyStore {
         Err(AppError::unsupported("来源测试不删除数据"))
     }
 
-    /// 设置来源测试不加载已安装图标；空结果让页面使用统一占位。
+    /// Set the source test to not load installed icons; empty results allow the page to use a unified placeholder.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -576,7 +578,7 @@ impl PluginPackageStore for SourceOnlyStore {
     }
 }
 
-/// 使用生产 PreferencesPanel 与隔离 application 仓储构造窗口，覆盖事件订阅和保存回执。
+/// Use the Production PreferencesPanel and isolated application repositories to create windows that cover event subscriptions and save receipts.
 fn fixture(
     app: &mut TestAppContext,
 ) -> (
@@ -588,7 +590,7 @@ fn fixture(
     fixture_with_mcp(app, None)
 }
 
-/// 运行态由测试显式注入，仍使用生产面板和真实按钮，避免触碰用户机器上的 MCP listener。
+/// The runtime phase is explicitly injected during testing. The production panel and actual buttons are still used, ensuring that no interactions with the MCP listener on the user’s machine occur.
 fn fixture_with_mcp(
     app: &mut TestAppContext,
     mcp_runtime: Option<Arc<dyn kerminal_application::mcp_runtime::McpRuntimeControl>>,
@@ -601,7 +603,7 @@ fn fixture_with_mcp(
     fixture_with_extensions_and_mcp(app, mcp_runtime, None)
 }
 
-/// 附加隔离扩展服务，验证来源保存确实经过设置草稿、仓储 CAS 与权威回读。
+/// Add additional isolation extension services to verify that the source storage is indeed set up with a draft, storage CAS, and authoritative read-back.
 fn fixture_with_extensions(
     app: &mut TestAppContext,
 ) -> (
@@ -621,7 +623,7 @@ fn fixture_with_extensions(
     (runtime, panel, repository, catalog, visual)
 }
 
-/// 面板构造的唯一入口；扩展服务可选，避免所有既有设置测试都创建插件页面。
+/// It’s the only way to modify the panel’s structure. Extended services are optional; it’s better to avoid creating additional plugin pages for all existing settings.
 fn fixture_with_extensions_and_mcp(
     app: &mut TestAppContext,
     mcp_runtime: Option<Arc<dyn kerminal_application::mcp_runtime::McpRuntimeControl>>,
@@ -677,7 +679,7 @@ fn fixture_with_extensions_and_mcp(
     (runtime, panel, repository, visual)
 }
 
-/// 推进 GPUI 虚拟时钟越过 autosave 防抖，再交替处理通知与 application 回执。
+/// Enable the GPUI virtual clock to bypass the debounce period for autosave operations, and then alternately process notifications and application receipts.
 fn pump_runtime(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..4 {
         visual
@@ -690,7 +692,7 @@ fn pump_runtime(runtime: &Runtime, visual: &mut VisualTestContext) {
     }
 }
 
-/// 绘制完整帧以刷新观察注册表中的生产控件 bounds 与可见状态。
+/// Draw the entire frame to update the bounds and visibility of the control elements in the observation registry.
 fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     for _ in 0..2 {
@@ -698,7 +700,7 @@ fn draw(visual: &mut VisualTestContext) {
     }
 }
 
-/// 在观察快照中按稳定 ID 查找控件，必要时选取 wrapper 内最近的输入子控件。
+/// In the snapshot, find the control by its stable ID. If necessary, select the closest input child control within the wrapper.
 fn observed_element(
     visual: &mut VisualTestContext,
     selector: &str,
@@ -724,8 +726,10 @@ fn observed_element(
     })
 }
 
-/// 关键词控件必须完整进入所属滚动区，避免 Kit 的部分可见状态使中心点击落在裁剪区外。
-/// 其它控件保留 snapshot 语义；无 snapshot 时只使用生产 debug selector 的真实布局 bounds。
+/// The keyword control must fully occupy the corresponding scroll area to prevent the center click
+/// from falling outside the clip area when the Kit is partially visible. Other controls retain
+/// their snapshot semantics; when there is no snapshot, only the actual layout bounds of the
+/// production debug selector are used.
 ///
 /// @author kongweiguang
 fn target_geometry(visual: &mut VisualTestContext, selector: &str) -> (Bounds<Pixels>, bool) {
@@ -765,7 +769,7 @@ fn target_geometry(visual: &mut VisualTestContext, selector: &str) -> (Bounds<Pi
     })
 }
 
-/// 比较真实 selector bounds 与 GPUI 可视视口，容忍分数像素布局的轻微舍入。
+/// The comparison between the real selector bounds and the GPUI visible viewport takes into account slight rounding of the pixel-based layout.
 ///
 /// @author kongweiguang
 fn bounds_within_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
@@ -776,9 +780,12 @@ fn bounds_within_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> b
         && bounds.bottom().to_f64() <= viewport.bottom().to_f64() + EDGE_EPSILON
 }
 
-/// 从生产 snapshot 或 debug selector 的实际 bounds 派发事件，避免构造替代观察快照。
-/// 取完 bounds 后不在按下/释放之间重绘，确保事件坐标始终命中与几何来源同一帧的 hitbox；
-/// 进程级 locale 等全局状态被并行用例改动时，重绘导致的布局位移也不会让点击落到别的控件。
+/// Distribute events based on the actual bounds of the production snapshot or debug selector, to
+/// avoid creating alternative snapshots. After obtaining the bounds, do not repaint between
+/// pressing/releasing, ensuring that the event coordinates always hit the hitbox of the same frame
+/// as the geometric source. When global states such as process-level locales are changed by
+/// parallel use cases, the layout displacement caused by repainting will not cause clicks to land
+/// on other controls.
 ///
 /// @author kongweiguang
 fn click(visual: &mut VisualTestContext, selector: &str) {
@@ -791,7 +798,7 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
     draw(visual);
 }
 
-/// 每步按当前帧重取滚轮落点，避免外层滚动后继续向旧坐标发事件；不直接改写滚动偏移。
+/// At each step, the cursor’s position is re-calculated based on the current frame, thereby avoiding the situation where the mouse continues to send events to old coordinates after scrolling. The scroll offset is not directly modified.
 ///
 /// @author kongweiguang
 fn scroll_until_visible(
@@ -822,8 +829,10 @@ fn scroll_until_visible(
     assert_rendered(visual, selector);
 }
 
-/// Kit 的 visible 允许部分相交，滚动后布局和观察快照也可能分帧更新。
-/// 连续两帧完整可见且位置稳定才交给点击步骤，已进入裁剪区时不再发送多余滚轮。
+/// In Kit's snapshot, partial intersection is allowed. The layout and observation of the snapshot
+/// may also be updated frame by frame after scrolling. Only when both frames are fully visible and
+/// their positions are stable will a click step be taken. No additional wheel events will be sent
+/// once the area has been clipped.
 /// @author kongweiguang
 fn scroll_target_fully_into_content_clip(
     visual: &mut VisualTestContext,
@@ -861,7 +870,7 @@ fn scroll_target_fully_into_content_clip(
     panic!("{selector} did not fully enter content clip: bounds={bounds:?}, clip={clip:?}");
 }
 
-/// 通过输入事件替换规则字段；滚动只在目标被裁剪时发生，保留正常控件焦点路径。
+/// By entering the event replacement rule field; scrolling only occurs when the target is clipped, while the normal control focus path remains intact.
 fn replace_keyword_field(
     visual: &mut VisualTestContext,
     selector: &str,
@@ -876,7 +885,7 @@ fn replace_keyword_field(
     draw(visual);
 }
 
-/// 使用生产按钮和输入控件创建已保存规则，确保测试覆盖新增规则的完整 UI 流程。
+/// Use the “Generate Rules” button and input controls to create saved rules. Make sure that testing covers all possible UI scenarios involving these new rules.
 fn create_keyword_rule(
     runtime: &Runtime,
     visual: &mut VisualTestContext,
@@ -901,7 +910,7 @@ fn create_keyword_rule(
     pump_runtime(runtime, visual);
 }
 
-/// 断言 snapshot 的裁剪可见状态，或无 snapshot 控件的真实 debug bounds 位于窗口视口内。
+/// Assert the visible state of the clip, or that the actual debug bounds without a snapshot control are within the window viewport.
 ///
 /// @author kongweiguang
 fn assert_rendered(visual: &mut VisualTestContext, selector: &str) {
@@ -912,7 +921,7 @@ fn assert_rendered(visual: &mut VisualTestContext, selector: &str) {
     );
 }
 
-/// 确认折叠后目标控件及其后代都已从当前 GPUI 帧移除。
+/// Confirmed that the target control and all its descendants have been removed from the current GPUI frame.
 fn assert_not_rendered(visual: &mut VisualTestContext, selector: &str) {
     draw(visual);
     let id: ElementId = selector.to_owned().into();
@@ -926,7 +935,7 @@ fn assert_not_rendered(visual: &mut VisualTestContext, selector: &str) {
     );
 }
 
-/// 真实导航按钮依次挂载全部设置页面，Profile 与其它页面使用同一滚动区域。
+/// The real navigation button mounts all the settings pages in sequence. The Profile and other pages use the same scrolling area.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn production_navigation_opens_all_settings_pages(app: &mut TestAppContext) {
@@ -957,7 +966,7 @@ fn production_navigation_opens_all_settings_pages(app: &mut TestAppContext) {
     }
 }
 
-/// 用户经实际控件创建和修改同一 Profile，再切换默认项；服务读取必须观察到完整新值。
+/// Users create and modify the same Profile through actual controls, then switch to the default setting. The service must read the complete new value accordingly.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1031,7 +1040,7 @@ fn profile_page_creates_edits_and_selects_the_shared_default(app: &mut TestAppCo
     );
 }
 
-/// 交付确认弹层的下一帧焦点回调，使断言覆盖生产焦点交接而不是测试直接赋值。
+/// The next frame focus callback for the popover is used to ensure that the assertion overrides the production focus assignment, rather than being directly assigned during testing.
 ///
 /// @author kongweiguang
 fn deliver_profile_confirmation_frame(visual: &mut VisualTestContext) {
@@ -1043,7 +1052,7 @@ fn deliver_profile_confirmation_frame(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 两个真实按钮构成闭合的键盘路径，保证焦点不能穿过确认层触及设置正文。
+/// The two real buttons form a closed keyboard interface, ensuring that the focus cannot pass through the confirmation layer and thus reach the actual settings.
 ///
 /// @author kongweiguang
 fn assert_profile_confirmation_tab_cycle(
@@ -1067,7 +1076,7 @@ fn assert_profile_confirmation_tab_cycle(
     }
 }
 
-/// 切换确认通过真实按钮打开，Escape 恢复触发前焦点并保留输入中的 Profile。
+/// The switch confirmation is initiated by clicking the “OK” button. The “Escape” key restores the focus to its previous state, while retaining the entered “Profile” value.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1104,7 +1113,7 @@ fn profile_switch_confirmation_traps_focus_and_preserves_draft(app: &mut TestApp
     );
 }
 
-/// 监听回执移除目标时保留当前草稿，不能先丢弃输入再静默停留在原页面。
+/// When removing a listening recipient, the current draft version should be retained. It is not allowed to discard the input data and then remain on the original page silently.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1153,7 +1162,7 @@ fn profile_switch_preserves_draft_when_target_disappears(app: &mut TestAppContex
     assert!(visual.update(|_, cx| panel.read(cx).profile_draft.as_ref().unwrap().is_dirty()));
 }
 
-/// 退出确认取消后回到原草稿；确认退出时清除已失效的 Profile 切换意图。
+/// After the cancelation of the exit confirmation, it will return to the original draft state. When exiting confirmed, any invalid profile switching intentions will be cleared.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1211,7 +1220,7 @@ fn quitting_over_profile_confirmation_restores_the_original_confirmation(app: &m
     assert_not_rendered(visual, "profile-switch-cancel");
 }
 
-/// 重读确认关闭后不丢弃草稿，并能从原触发器再次打开和取消。
+/// Rereading confirms that the draft will not be discarded after it is closed, and can be opened and canceled again from the original trigger.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1248,7 +1257,7 @@ fn profile_reload_confirmation_preserves_draft_and_can_reopen(app: &mut TestAppC
     }
 }
 
-/// 删除确认先给取消焦点，目标变化时不提交；重新确认后才删除原 Profile。
+/// When canceling, first set the focus to cancel. Do not submit changes when the target changes. Only after reconfirming will the original profile be deleted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1320,7 +1329,7 @@ fn profile_delete_confirmation_traps_focus_and_requires_explicit_confirmation(
     assert!(!visual.update(|_, cx| panel.read(cx).profile_delete_confirmation));
 }
 
-/// 未知保存回执须由用户触发读回；匹配时确认，不重放写入。
+/// The unknown save receipts need to be read back by the user themselves. Once matches are confirmed, no further writes will be performed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1373,7 +1382,7 @@ fn profile_unknown_save_requires_matching_readback(app: &mut TestAppContext) {
     );
 }
 
-/// 搜索输入保持当前正文；点选 SFTP 结果后切页、定位并清除过滤条件。
+/// The search input remains unchanged. After selecting the SFTP results, navigate to the desired page, reset the filtering conditions, and clear them.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn search_changes_page_only_after_a_real_result_click(app: &mut TestAppContext) {
@@ -1399,7 +1408,7 @@ fn search_changes_page_only_after_a_real_result_click(app: &mut TestAppContext) 
     assert!(visual.update(|_, cx| { panel.read(cx).navigation_search_query.is_empty() }));
 }
 
-/// 不同窗口尺寸都能选择统一终端主题，旧 renderer 控件不再出现在生产页面。
+/// It’s possible to choose a unified terminal theme for windows of different sizes. The old renderer controls are no longer displayed on production pages.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn terminal_theme_selector_works_without_renderer_disclosure(app: &mut TestAppContext) {
@@ -1424,12 +1433,12 @@ fn terminal_theme_selector_works_without_renderer_disclosure(app: &mut TestAppCo
     }
 }
 
-/// 观察预览事件而非只比较最终布尔值，防止开关与整行冒泡各触发一次却恰好写入同一值。
+/// Instead of simply comparing the final boolean values, also consider the events during the preview phase. This helps prevent situations where a switch triggers once per row, but the same value is written to both entries.
 struct TerminalPreviewObserver {
     _subscription: gpui_kit::Subscription,
 }
 
-/// 指针直接点击、行点击和键盘激活各只能产生一次预览，并在防抖后写入同一设置仓储。
+/// Debounce: Direct pointer clicks, row clicks, and keyboard activations can only generate one preview each time. The same settings are written to the storage after debouncing.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1477,7 +1486,7 @@ fn terminal_selection_copy_switch_row_and_keyboard_activate_once(app: &mut TestA
     pump_runtime(&runtime, visual);
     assert_eq!(repository.snapshot().0.terminal.selection_copy, !original);
 
-    // 开关在释放 Space 时提交，测试完整按键序列并保留真实焦点路径。
+    // The switch is triggered when the Space key is released. It tests the entire key sequence and retains the actual focus path.
     let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
     visual.simulate_event(gpui_kit::KeyDownEvent {
         keystroke: keystroke.clone(),
@@ -1527,7 +1536,7 @@ fn terminal_selection_copy_switch_row_and_keyboard_activate_once(app: &mut TestA
     assert_eq!(repository.snapshot().0.terminal.selection_copy, !original);
 }
 
-/// 光标形态和闪烁必须进入同一草稿，避免连续修改时较早的保存回执覆盖另一项。
+/// The cursor’s position and its flashing behavior must be within the same draft. This ensures that any consecutive changes do not overwrite each other due to premature saving of changes.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1561,7 +1570,7 @@ fn terminal_cursor_choices_and_blink_share_persisted_draft(app: &mut TestAppCont
     }
 }
 
-/// 通过真实设置控件验证两种模式都保存到共享仓储，避免开关只改变界面状态。
+/// Both modes rely on the real-time configuration controls to store data in the shared repository, thereby ensuring that changes to the switch only affect the interface display, rather than the actual data state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1584,7 +1593,7 @@ fn sidebar_assistant_command_switch_persists_both_modes(app: &mut TestAppContext
     }
 }
 
-/// 只读恢复期间拒绝终端控件操作并保留已有草稿；恢复写入后明确编辑才重新提交。
+/// During read-only recovery mode, operations on terminal controls are prohibited, and any existing drafts remain intact. Only after the recovery process is completed and all edits have been performed can the changes be submitted again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1634,7 +1643,7 @@ fn terminal_switch_preserves_draft_during_read_only_recovery(app: &mut TestAppCo
     assert_eq!(repository.snapshot().0.terminal.selection_copy, !original);
 }
 
-/// 数值控件同时有加减按钮和输入框，按父 ID 查找真实输入叶子以免点击到步进按钮。
+/// The numerical control panel includes both add and subtract buttons, as well as an input field. By searching based on the parent ID, it’s possible to ensure that users avoid clicking on the step-up button.
 ///
 /// @author kongweiguang
 fn click_terminal_number_input(
@@ -1672,7 +1681,7 @@ fn click_terminal_number_input(
     bounds
 }
 
-/// 格式错误和超出范围都必须在字段旁可见并阻止提交；修正后保留的其他设置一起保存。
+/// Both format errors and invalid values must be indicated next to the fields, so that submission can be prevented. Other settings that are corrected should also be saved together with the changes made.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1782,7 +1791,7 @@ fn terminal_invalid_numbers_remain_visible_and_recover(app: &mut TestAppContext)
     assert_eq!(saved.terminal.line_height, 1.5);
 }
 
-/// 模拟真实仓储失败后从固定状态栏重试，必须保留原草稿并只再提交一次。
+/// If the simulation of the real warehouse environment fails, try again from the fixed state menu. It is necessary to keep the original draft file, and only submit it once more.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1830,13 +1839,13 @@ fn terminal_failed_save_retains_draft_and_retry_persists(app: &mut TestAppContex
     assert_not_rendered(visual, "terminal-retry-save");
 }
 
-/// 生产视图密度项在宽屏横向三列均分对齐、在窄屏自动纵向堆叠，并保持稳定顺序。
+/// The density items in the production view are arranged in three columns on the wide screen, and automatically stack vertically on the narrow screen, while maintaining a stable order throughout.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn appearance_density_options_stack_full_width_in_main_order(app: &mut TestAppContext) {
     let (_runtime, _panel, _repository, visual) = fixture(app);
-    // 默认宽屏视口下横向三列齐平且等宽，顺序为 紧凑 → 舒适 → 宽松。
+    // In the default wide-screen viewport, there are three columns that are aligned horizontally and have equal widths. The order of these columns is: compact, comfortable, and loose.
     let wide_bounds = ["density-compact", "density-comfortable", "density-spacious"]
         .map(|selector| observed_element(visual, selector).bounds());
     assert!((wide_bounds[0].origin.y - wide_bounds[1].origin.y).abs() <= px(1.0));
@@ -1846,7 +1855,7 @@ fn appearance_density_options_stack_full_width_in_main_order(app: &mut TestAppCo
     assert!(wide_bounds[0].right() <= wide_bounds[1].left());
     assert!(wide_bounds[1].right() <= wide_bounds[2].left());
 
-    // 窄窗视口下自动折成单列全宽纵向堆叠，不发生裁切或重叠。
+    // In narrow window viewsports, elements are automatically arranged in a single column that fills the entire width of the window. There is no cutting or overlapping of elements during this process.
     visual.simulate_resize(size(px(640.), px(600.)));
     draw(visual);
     let narrow_bounds = ["density-compact", "density-comfortable", "density-spacious"]
@@ -1859,7 +1868,7 @@ fn appearance_density_options_stack_full_width_in_main_order(app: &mut TestAppCo
     assert!(narrow_bounds[1].bottom() <= narrow_bounds[2].top());
 }
 
-/// 外观主题按钮先更新生产面板，再由 application CAS 保存，仓储回读必须得到同一值。
+/// The appearance theme button first updates the production panel, and then the data is saved by the application CAS. The read-back from the warehouse must return the same value.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn appearance_theme_click_is_applied_and_persisted(app: &mut TestAppContext) {
@@ -1881,7 +1890,7 @@ fn appearance_theme_click_is_applied_and_persisted(app: &mut TestAppContext) {
     assert_eq!(persisted.theme_mode, super::ThemeMode::Light);
 }
 
-/// 连续选择应用色板保留最后一个草稿并通过真实保存端口写入，不改变已有终端配置。
+/// Continuously select the color palette to retain the last draft, and save it via the actual save port. Do not alter the existing terminal configuration.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1906,7 +1915,7 @@ fn app_color_scheme_selection_autosaves_without_changing_terminal(app: &mut Test
     assert_eq!(saved.terminal, terminal_before);
 }
 
-/// 在生产单选组内发送方向键，验证焦点导航会选择下一项并在末项循环到首项。
+/// When pressing the direction keys within a production radio group, it will be verified that the focus moves to the next item in the list, and this process repeats until the first item is reached again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1914,7 +1923,7 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
     use kerminal_application::preferences::AppColorScheme;
 
     let (_runtime, panel, _repository, visual) = fixture(app);
-    // Base 单选的 Space 在按键释放时提交；dispatch_keystroke 只产生按下，必须派发完整物理序列。
+    // The Space key for the Base option is submitted when the key is released. dispatch_keystroke only triggers the press action; it is necessary to ensure that the entire physical sequence of events is carried out properly.
     let press = |visual: &mut VisualTestContext, key: &'static str| {
         let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
         visual.simulate_event(gpui_kit::KeyDownEvent {
@@ -1938,9 +1947,9 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
         })
     };
 
-    // 独立面板夹具没有窗口级初始焦点；先点击真实输入，再从其 dispatch path 走 Tab。
+    // The independent panel fixture does not have a window-level initial focus point. You need to click on the actual input element first, then use the Tab key to move the focus along its dispatch path.
     click(visual, "preferences-search");
-    // gpui-base 1.2.0 RadioGroup 采用 ARIA 单一 Tab 停靠点：Tab 直接落在当前选中项（Kerminal），组内改由方向键切换并提交。
+    // gpui-base 1.2.0 The RadioGroup now uses ARIA technology, featuring a single tab-based navigation interface. The tab is directly located next to the currently selected item (Kerminal). Within the group, users can switch between options using arrow keys.
     let mut reached_kerminal = false;
     for _ in 0..128 {
         if radio_focused(visual, "Kerminal") {
@@ -2009,7 +2018,7 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
     assert!(!radio_focused(visual, "JetBrains"));
 }
 
-/// 缩略卡随设置正文宽度均分为三列两行：不越过内容区两侧，且末列贴住整行控件右边界。
+/// The thumbnail image is divided into three columns and two rows, with the text in each column arranged evenly. The thumbnail should not extend beyond the sides of the content area, and the last column should align with the right border of all controls.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2019,7 +2028,7 @@ fn app_color_scheme_choices_fit_the_settings_content_width(app: &mut TestAppCont
         visual.simulate_resize(window_size);
         draw(visual);
         let clip = visual.update(|_, cx| panel.read(cx).content_scroll.bounds());
-        // 表单整行左边界取首列控件（语言选择框）左缘，右边界取末列控件（跟随系统主题卡）右缘。
+        // For each row of the form, take the left edge of the first control (language selection box) as the left boundary, and the right edge of the last control (system-themed cards) as the right boundary.
         let leading = target_geometry(visual, "settings-interface-language-select").0;
         let trailing = target_geometry(visual, "theme-system").0;
         let row_left = leading.left().to_f64();
@@ -2050,13 +2059,15 @@ fn app_color_scheme_choices_fit_the_settings_content_width(app: &mut TestAppCont
                 rows.push(top);
             }
         }
-        // 三列按行均分剩余宽度：最右列必须贴住整行容器的右边界，否则会出现
-        // “配色卡片右侧留白”，与上方整行控件错位。
+        // Divide the remaining width evenly among the three columns. The rightmost column must be
+        // positioned right next to the right boundary of the container; otherwise, there will be
+        // empty space on the right side of the card, causing it to be misaligned with the controls
+        // above it.
         assert!(
             (leftmost - row_left).abs() <= 0.75 && (widest_right - row_right).abs() <= 0.75,
             "palette columns do not fill the row at {window_size:?}: left {leftmost} (expected {row_left}), right {widest_right} (expected {row_right})"
         );
-        // 六个色板固定排成三列两行；列宽一致才不会再出现末列被挤窄的观感。
+        // The six color panels are arranged in three columns and two rows. This arrangement ensures that the last column doesn’t become too narrow, avoiding any awkward visual effects.
         let narrowest = widths.iter().copied().fold(f64::MAX, f64::min);
         let widest = widths.iter().copied().fold(f64::MIN, f64::max);
         assert!(
@@ -2066,7 +2077,7 @@ fn app_color_scheme_choices_fit_the_settings_content_width(app: &mut TestAppCont
     }
 }
 
-/// main 保留关闭背景后的配置入口；开关切换仍即时应用并写回真实设置端口。
+/// The “main” option retains the configuration settings after the background is turned off. The switch between different modes still takes effect immediately, and the actual settings are written back to the corresponding ports.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn background_controls_remain_available_and_toggle_persists(app: &mut TestAppContext) {
@@ -2112,7 +2123,7 @@ fn background_controls_remain_available_and_toggle_persists(app: &mut TestAppCon
     }
 }
 
-/// 窗口背景效果选择卡在 100% 不透明下仍可提前预设，点击磨砂模糊与纯透明均即时持久化。
+/// The window background effect can be preset even when set to 100% opacity. Whether the background is blurred or completely transparent, the settings will be retained indefinitely.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn window_backdrop_choices_render_and_persist_without_blocking_opaque_preset(
@@ -2154,7 +2165,7 @@ fn window_backdrop_choices_render_and_persist_without_blocking_opaque_preset(
     );
 }
 
-/// 命令提示总开关、远端只读策略与 Provider 开关应同步到同一草稿并持久化。
+/// The command prompt toggle switch, remote read-only policies, and Provider-related switches should all be synchronized to the same draft state and become persistent.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn command_suggestion_policy_and_provider_changes_persist(app: &mut TestAppContext) {
@@ -2201,7 +2212,7 @@ fn command_suggestion_policy_and_provider_changes_persist(app: &mut TestAppConte
     assert!(!persisted.providers.git);
 }
 
-/// 三个命令提示 Select 通过真实键盘事件确认选项，并将值保存回设置仓储。
+/// There are three command prompts. “Select” confirms the selected options based on actual keyboard events, and the values are saved back to the settings repository.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext) {
@@ -2277,7 +2288,7 @@ fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext
     assert!(!persisted.remote_probe_enabled);
 }
 
-/// 关键词规则先以页面草稿编辑；取消不应把未保存的规则写入设置快照。
+/// The keyword rules should be edited in the page draft first; cancel should not save the unsaved rules into the settings snapshot.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn keyword_editor_cancel_discards_only_the_local_rule_draft(app: &mut TestAppContext) {
@@ -2330,7 +2341,7 @@ fn keyword_editor_cancel_discards_only_the_local_rule_draft(app: &mut TestAppCon
     );
 }
 
-/// 删除第一条规则后，编辑器的实际输入值和后续保存必须继续对应剩余规则。
+/// After the first rule is deleted, the actual input values entered by the editor must still correspond to all remaining rules when they are saved later.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn deleting_keyword_rule_syncs_remaining_inputs_before_the_next_save(app: &mut TestAppContext) {
@@ -2420,7 +2431,7 @@ fn deleting_keyword_rule_syncs_remaining_inputs_before_the_next_save(app: &mut T
     assert_eq!(panel_rules, final_rules);
 }
 
-/// 通过实际输入、拾色器状态事件和重置按钮验证四个主题色字段彼此隔离后再持久化读回。
+/// After verifying that the four theme color fields are isolated from each other through actual input, color picker status events, and button resets, they can be persisted and read back again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2572,7 +2583,7 @@ fn keyword_custom_colors_route_hex_picker_and_reset_to_distinct_targets(app: &mu
     assert_eq!(saved_colors.dark.background.as_deref(), Some("#FF0000"));
 }
 
-/// Escape 在颜色拾色器拥有焦点时只关闭最上层弹层，保留未保存的关键词编辑草稿。
+/// When the Escape option has focus in the color picker, only the topmost popover will be closed, while the unsaved keyword editing draft remains intact.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2652,7 +2663,7 @@ fn escape_dismisses_keyword_color_picker_without_cancelling_rule_editor(app: &mu
     );
 }
 
-/// 三个平台标签共用录制操作；每个标签只写入自己的字段，恢复默认也不覆盖其他平台。
+/// The three platform tags share the same recording functionality. Each tag only stores its own data, and resetting to the default setting will not overwrite the data from other platforms.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn shortcut_platform_tabs_record_and_reset_their_own_binding(app: &mut TestAppContext) {
@@ -2735,7 +2746,7 @@ fn shortcut_platform_tabs_record_and_reset_their_own_binding(app: &mut TestAppCo
     assert_rendered(visual, "shortcut-record-settings.open-windows");
 }
 
-/// 录制和追加 chord 只在确认后写入；Escape 取消后仍保留上次生效的绑定。
+/// The recording and addition of chords are only written after confirmation; the Escape function retains the last effective binding even after cancellation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2799,7 +2810,7 @@ fn shortcut_recording_confirms_chords_and_preserves_binding_on_cancel(app: &mut 
     assert_eq!(selected_binding(&repository.snapshot().0), expected);
 }
 
-/// 冲突组合只显示错误并保留旧绑定，不会进入设置预览或触发自动保存。
+/// The conflict combination only displays errors and retains the old bindings. It will not be displayed in the preview section, nor will it trigger any automatic saves.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2830,7 +2841,7 @@ fn shortcut_recording_rejects_existing_binding_without_saving(app: &mut TestAppC
     assert_eq!(repository.snapshot().1, 0);
 }
 
-/// 已知动作按真实作用域排列，GPUI 专属动作也必须出现在可编辑目录中。
+/// Known actions must be arranged according to their actual scope of application. Actions specific to GPUI also need to appear in the editable list.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn shortcut_list_matches_main_catalog_and_preserves_gpui_bindings(app: &mut TestAppContext) {
@@ -2889,7 +2900,7 @@ fn shortcut_list_matches_main_catalog_and_preserves_gpui_bindings(app: &mut Test
     }));
 }
 
-/// main 的动作文案保持原顺序，GPUI 专属和自定义动作都允许在页面显示。
+/// The action descriptions for “main” elements remain in their original order. Both GPUI-specific and custom actions are allowed to be displayed on the page.
 /// @author kongweiguang
 #[test]
 fn main_shortcut_projection_preserves_catalog_and_runtime_actions() {
@@ -2942,7 +2953,7 @@ fn main_shortcut_projection_preserves_catalog_and_runtime_actions() {
     assert_eq!(command_history.description_zh, "打开当前终端的命令历史。");
 }
 
-/// 展示层统一按键写法，持久化值仍保持 GPUI 规范串。
+/// The button labels on the display layer are standardized. The persistent values still follow the GPUI format.
 /// @author kongweiguang
 #[test]
 fn shortcut_display_uses_consistent_platform_notation() {
@@ -2976,7 +2987,7 @@ fn shortcut_display_uses_consistent_platform_notation() {
     );
 }
 
-/// 已知和自定义动作都按运行态实际使用的配置作用域分组。
+/// Both known and custom actions are grouped based on the configuration scope they actually use during execution.
 /// @author kongweiguang
 #[test]
 fn shortcut_scope_projection_only_overrides_catalogued_actions() {
@@ -2990,7 +3001,7 @@ fn shortcut_scope_projection_only_overrides_catalogued_actions() {
     ));
 }
 
-/// About 仓库文字保留 HTTPS 前缀，仅去掉 Git clone 后缀。
+/// The text in the repository retains the HTTPS prefix, while the “Git clone” suffix is removed.
 /// @author kongweiguang
 #[test]
 fn repository_label_hides_transport_and_clone_suffix() {
@@ -3000,7 +3011,7 @@ fn repository_label_hides_transport_and_clone_suffix() {
     );
 }
 
-/// 桌面通知三个开关即时保存，高级区展开和收起必须对应阈值及节流输入的生命周期。
+/// The three switches for desktop notifications should be saved in real time. The thresholds for the expansion and collapse in the advanced section must correspond to the lifecycle of throttle input.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn desktop_notification_controls_and_advanced_disclosure_work(app: &mut TestAppContext) {
@@ -3038,7 +3049,7 @@ fn desktop_notification_controls_and_advanced_disclosure_work(app: &mut TestAppC
     assert_not_rendered(visual, "desktop-event-throttle");
 }
 
-/// SFTP 并发输入经真实控件更新并持久化，高级 disclosure 显示后可再次收起。
+/// SFTP concurrent inputs are updated and persisted through real-time controls. The advanced disclosure option can be turned off once it is displayed.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn sftp_numeric_input_persists_and_advanced_controls_toggle(app: &mut TestAppContext) {
@@ -3085,7 +3096,7 @@ fn sftp_numeric_input_persists_and_advanced_controls_toggle(app: &mut TestAppCon
     assert_not_rendered(visual, "sftp-pipeline-depth");
 }
 
-/// 商店来源保存必须经过设置草稿与仓储 CAS，并在真实回读确认后才切换运行源。
+/// The store source must be saved by setting up a draft and a storage CAS, and the running source can only be switched after a real read-back confirmation is completed.
 #[gpui_kit::test]
 fn catalog_source_save_uses_settings_cas_and_reads_back_before_switch(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3120,7 +3131,7 @@ fn catalog_source_save_uses_settings_cas_and_reads_back_before_switch(app: &mut 
     });
 }
 
-/// 设置保存失败时不得切换来源，也不得把失败伪装成成功或进入回读。
+/// It is not allowed to switch the source when saving fails, nor should the failure be disguised as a success or turned into a read-back situation.
 #[gpui_kit::test]
 fn catalog_source_save_failure_keeps_effective_source(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3154,7 +3165,7 @@ fn catalog_source_save_failure_keeps_effective_source(app: &mut TestAppContext) 
         assert!(page.catalog_source_error().is_some(), "失败必须显示原因");
         assert!(!page.catalog_source_saving());
     });
-    // 失败地址只存在于弹层输入，草稿必须回到基线，避免之后无关保存静默落盘。
+    // The failed addresses only exist in the popover input. The draft must be returned to the baseline to avoid unnecessary saves and persistent persistence to disk in the future.
     let draft_url = visual.update(|_, cx| {
         panel
             .read(cx)
@@ -3166,7 +3177,7 @@ fn catalog_source_save_failure_keeps_effective_source(app: &mut TestAppContext) 
             .clone()
     });
     assert_eq!(draft_url, "", "失败后草稿来源字段必须恢复基线");
-    // 模拟一次无关设置编辑并保存：草稿里若仍留着失败地址，它会被静默持久化。
+    // Simulate an unrelated setting, make changes, and save it. If there are still failed addresses in the draft folder, they will be silently persisted.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             let draft = panel.settings.as_mut().expect("settings loaded");
@@ -3187,7 +3198,7 @@ fn catalog_source_save_failure_keeps_effective_source(app: &mut TestAppContext) 
     assert_eq!(saved_after.sftp.global_transfers, 6);
 }
 
-/// 已保存但回读失败时必须保留旧运行源，并明确呈现为回读失败而非保存失败。
+/// The old running source must be retained if the read-back fails, and it should be clearly indicated as a read-back failure rather than a save failure.
 #[gpui_kit::test]
 fn catalog_source_readback_failure_keeps_effective_source(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3224,7 +3235,7 @@ fn catalog_source_readback_failure_keeps_effective_source(app: &mut TestAppConte
             "文案必须区分已保存但回读失败: {error}"
         );
     });
-    // 保存已成功，磁盘基线就是提交地址；回读失败不能把它回退成旧来源。
+    // The save operation was successful. The disk baseline is now the submission address. If the read-back fails, it cannot be returned to the old source.
     let draft_url = visual.update(|_, cx| {
         panel
             .read(cx)
@@ -3238,7 +3249,7 @@ fn catalog_source_readback_failure_keeps_effective_source(app: &mut TestAppConte
     assert_eq!(draft_url, url, "回读失败不得回退已成功保存的磁盘基线");
 }
 
-/// 回读值与提交地址不一致时不得切换运行源，即使保存回执声称成功。
+/// When the read-back value does not match the submission address, the running source should not be switched, even if the receipt indicates success.
 #[gpui_kit::test]
 fn catalog_source_readback_mismatch_keeps_effective_source(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3272,7 +3283,7 @@ fn catalog_source_readback_mismatch_keeps_effective_source(app: &mut TestAppCont
     });
 }
 
-/// clean-ready 重试只做回读、不重复写入；回读仍是切换运行源的必要条件。
+/// Clean-ready: Retries only for read-back purposes, without any duplicate writes. Reading back is still a necessary condition for switching the operation source.
 #[gpui_kit::test]
 fn catalog_source_clean_ready_retry_reads_back_without_rewrite(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3316,7 +3327,7 @@ fn catalog_source_clean_ready_retry_reads_back_without_rewrite(app: &mut TestApp
     });
 }
 
-/// 保存未启动（其它字段输入错误）时，来源字段必须恢复基线且不进入回读。
+/// When saving without starting the process (other fields are entered incorrectly), the source field must be restored to its baseline state, and no read-back should occur.
 #[gpui_kit::test]
 fn catalog_source_save_not_started_restores_field(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3382,7 +3393,7 @@ fn catalog_source_save_not_started_restores_field(app: &mut TestAppContext) {
     assert_eq!(draft_url, "", "保存未启动时来源字段必须恢复基线");
 }
 
-/// 替换后草稿恰好回到基线时只真实回读，不空写，也不误报 NoChanges。
+/// When the replacement results in the draft returning exactly to the baseline, only a read-back is performed. There is no empty write, and no false reports of NoChanges are generated.
 #[gpui_kit::test]
 fn catalog_source_replace_to_baseline_reads_back_without_write(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3391,7 +3402,7 @@ fn catalog_source_replace_to_baseline_reads_back_without_write(app: &mut TestApp
     });
     pump_runtime(&runtime, visual);
     let url = "https://mirror.example.com/catalog.json";
-    // 构造“上次来源写入已知失败、草稿保留未落盘地址”的状态：值含 X，基线仍是官方来源。
+    // Create a state indicating "Last write failed, draft entries not persisted to disk": The value contains "X", and the baseline remains from an official source.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             let draft = panel.settings.as_mut().expect("settings loaded");
@@ -3406,7 +3417,7 @@ fn catalog_source_replace_to_baseline_reads_back_without_write(app: &mut TestApp
     });
     let saves_before = repository.snapshot().1;
     let reads_before = repository.settings_read_count();
-    // 用户把来源改回已保存的官方来源：替换后草稿恰好变 clean。
+    // The user has changed the source back to the official source that was previously saved. As a result, the draft version has now become “clean”.
     visual.update(|window, cx| {
         let page = panel.read(cx).extensions_page().expect("扩展页面已创建");
         page.update(cx, |page, cx| {
@@ -3429,7 +3440,7 @@ fn catalog_source_replace_to_baseline_reads_back_without_write(app: &mut TestApp
     });
 }
 
-/// 未知保存结果不得擅自回退来源字段，也不得切换运行源。
+/// Do not revert the source fields without knowing the storage results, and do not switch the running source either.
 #[gpui_kit::test]
 fn catalog_source_unknown_result_does_not_rollback_field(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3459,7 +3470,7 @@ fn catalog_source_unknown_result_does_not_rollback_field(app: &mut TestAppContex
     assert_eq!(status, super::DraftStatus::OutcomeUnknown);
     assert_eq!(draft_url, url, "未知结果不得擅自回退来源字段");
     assert_eq!(catalog.source_url(), original, "未知结果不得切换运行源");
-    // 未知结果的恢复读回失败时必须显式结束来源意图并显示原因，不能永久 saving。
+    // When the recovery read operation fails due to unknown reasons, it is necessary to explicitly terminate the original intent and indicate the reason for the failure. No permanent saving of the data is allowed.
     visual.update(|_, cx| {
         let page = panel.read(cx).extensions_page().expect("扩展页面已创建");
         let page = page.read(cx);
@@ -3471,7 +3482,7 @@ fn catalog_source_unknown_result_does_not_rollback_field(app: &mut TestAppContex
     });
 }
 
-/// CAS 冲突不得擅自回退来源字段，也不得切换运行源。
+/// In the case of a CAS conflict, do not arbitrarily fall back to the original field, nor switch the running source.
 #[gpui_kit::test]
 fn catalog_source_conflict_does_not_rollback_field(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3480,8 +3491,10 @@ fn catalog_source_conflict_does_not_rollback_field(app: &mut TestAppContext) {
     });
     pump_runtime(&runtime, visual);
     let original = catalog.source_url();
-    // 外部写入推进 revision，使来源保存 CAS 冲突；同时让冲突后的核对读回失败，
-    // 固定草稿在冲突状态，避免异步三方合并改变断言对象。
+    // The external write operation advances the revision, causing a CAS conflict between the source
+    // and the target. At the same time, the read operation after the conflict fails, fixing the
+    // draft in a conflicting state. This prevents asynchronous third-party merges from changing the
+    // assertion object.
     repository.state.lock().expect("test repository").revision = Some(ConfigRevision::from_sha256(
         "external-settings-revision".to_owned(),
     ));
@@ -3504,7 +3517,7 @@ fn catalog_source_conflict_does_not_rollback_field(app: &mut TestAppContext) {
     assert_eq!(catalog.source_url(), original, "冲突不得切换运行源");
 }
 
-/// 保存真正在途且保存无法启动时，未提交 URL 必须撤回，不能被无关保存带走。
+/// Only those URLs that are actually in transit can be saved. URLs that cannot be saved due to certain conditions must be revoked; they cannot be taken away by unauthorized users.
 #[gpui_kit::test]
 fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3514,7 +3527,7 @@ fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &m
     pump_runtime(&runtime, visual);
     let original = catalog.source_url();
     let release = repository.hold_next_settings_save();
-    // 启动一次与来源无关的设置保存，并保持其在途。
+    // Initiate a setting process that has nothing to do with the source, and save it. Keep this setting active throughout the process.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             let draft = panel.settings.as_mut().expect("settings loaded");
@@ -3537,7 +3550,7 @@ fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &m
     });
     assert_eq!(status, super::DraftStatus::Saving, "保存必须真正在途");
     assert_eq!(repository.save_attempt_count(), 1);
-    // 保存中注入输入错误：来源请求无法启动保存，只能撤回未提交字段。
+    // Error occurred during saving: The source request failed to start saving. All unsubmitted fields must be retracted instead.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             panel
@@ -3573,7 +3586,7 @@ fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &m
             .clone()
     });
     assert_eq!(draft_url, "", "未提交的 URL 必须从草稿撤回");
-    // 放行在途保存：它使用旧快照（URL 为空）成功，不得包含失败地址。
+    // Allowing in-transit saving: It uses the old snapshot (with an empty URL) successfully. No failed addresses should be included.
     release.send(()).expect("release held save");
     pump_runtime(&runtime, visual);
     assert_eq!(
@@ -3581,7 +3594,7 @@ fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &m
         "",
         "在途保存不得写入失败来源"
     );
-    // 清除输入错误后做一次无关保存，证明失败地址不会被后续 autosave 带走。
+    // After clearing the input errors, perform a backup of the relevant files. This ensures that the failed addresses will not be overwritten by any subsequent autosaves.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             panel.settings_input_errors.clear();
@@ -3601,7 +3614,7 @@ fn catalog_source_request_during_saving_with_input_error_withdraws_field(app: &m
     assert_eq!(catalog.source_url(), original);
 }
 
-/// 已确认 URL 的重试只做权威回读，不因其它字段脏值或输入错误重写整份设置。
+/// It has been confirmed that the retry for the confirmed URL only performs read-back operations. The entire configuration is not rewritten due to dirty values in other fields or input errors.
 #[gpui_kit::test]
 fn catalog_source_confirmed_url_reads_back_without_rewriting_dirty_draft(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3620,7 +3633,7 @@ fn catalog_source_confirmed_url_reads_back_without_rewriting_dirty_draft(app: &m
     assert_eq!(catalog.source_url(), url);
     let saves_after_first = repository.snapshot().1;
     let reads_after_first = repository.settings_read_count();
-    // 其它字段变脏并有输入错误：重试同一已保存 URL 不应重写整份设置。
+    // Other fields are corrupted, and there are input errors. Retrying the same saved URL should not result in the entire configuration being overwritten.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             let draft = panel.settings.as_mut().expect("settings loaded");
@@ -3671,7 +3684,7 @@ fn catalog_source_confirmed_url_reads_back_without_rewriting_dirty_draft(app: &m
     assert!(has_error, "其它输入错误必须保留");
 }
 
-/// 来源成功后 follow-up 被输入校验拒绝，不得取消来源意图或丢失较新编辑。
+/// After the source is successfully canceled, the follow-up information fails to pass the verification. Therefore, it is not possible to cancel the source intention or lose the more recent edits.
 #[gpui_kit::test]
 fn catalog_source_follow_up_validation_rejection_keeps_source_intent(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3699,14 +3712,14 @@ fn catalog_source_follow_up_validation_rejection_keeps_source_intent(app: &mut T
         }),
         super::DraftStatus::Saving
     );
-    // 保存期间走真实编辑入口产生较新编辑，并让防抖计时器把 follow-up 排入单飞队列。
+    // During the saving process, the real editing interface generates newer edits. The debounce timer then schedules these edits to be processed in the single-flight queue.
     visual.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.edit_settings(|settings| settings.sftp.global_transfers = 6, cx);
         });
     });
     pump_runtime(&runtime, visual);
-    // 队列已建立后再注入输入错误，使 follow-up 真正被校验拒绝。
+    // After the queue is established, if there are any input errors, the follow-up requests will indeed be rejected.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             panel
@@ -3751,7 +3764,7 @@ fn catalog_source_follow_up_validation_rejection_keeps_source_intent(app: &mut T
     assert!(has_error, "输入错误必须保留");
 }
 
-/// 来源成功后 follow-up 被已知失败拒绝，不得把无关失败当成来源失败。
+/// After a source operation is successful, any subsequent failures should be considered as failed attempts. Do not mistake unrelated failures for successful operations.
 #[gpui_kit::test]
 fn catalog_source_follow_up_known_failure_keeps_source_intent(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3780,7 +3793,7 @@ fn catalog_source_follow_up_known_failure_keeps_source_intent(app: &mut TestAppC
         }),
         super::DraftStatus::Saving
     );
-    // 保存期间走真实编辑入口产生较新编辑，并让防抖计时器把 follow-up 排入单飞队列。
+    // During the saving process, the real editing interface generates newer edits. The debounce timer then schedules these edits to be processed in the single-flight queue.
     visual.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.edit_settings(|settings| settings.sftp.global_transfers = 6, cx);
@@ -3815,7 +3828,7 @@ fn catalog_source_follow_up_known_failure_keeps_source_intent(app: &mut TestAppC
     assert_eq!(transfers, 6, "较新编辑必须保留");
 }
 
-/// 冲突恢复必须走既有三方合并与续写，并在确认后切换来源。
+/// To restore the conflict, it is necessary to perform the existing three-step merging and continuation process. After confirmation, the source should be switched accordingly.
 #[gpui_kit::test]
 fn catalog_source_conflict_recovery_resaves_and_switches(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3856,7 +3869,7 @@ fn catalog_source_conflict_recovery_resaves_and_switches(app: &mut TestAppContex
     assert!(!dirty, "恢复后草稿应与写入一致");
 }
 
-/// 未知结果经一致回读确认后必须切换来源，不能停在未知状态。
+/// After confirming the unknown result through a consistent read-back, it is necessary to switch the source. It cannot remain in an unknown state.
 #[gpui_kit::test]
 fn catalog_source_unknown_confirmation_switches_source(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3895,7 +3908,7 @@ fn catalog_source_unknown_confirmation_switches_source(app: &mut TestAppContext)
     assert!(!dirty);
 }
 
-/// 未知结果回读不一致时必须失败可见且不切换来源，不能盲目重写。
+/// When the read-back results are inconsistent with the unknown results, it must fail. It is not possible to blindly rewrite the data without switching the source of the data.
 #[gpui_kit::test]
 fn catalog_source_unknown_mismatch_fails_visibly(app: &mut TestAppContext) {
     let (runtime, panel, repository, catalog, visual) = fixture_with_extensions(app);
@@ -3938,9 +3951,9 @@ fn catalog_source_unknown_mismatch_fails_visibly(app: &mut TestAppContext) {
     );
 }
 
-/// 让同一份外部设置在每个平台都触发 UI 保存校验，避免宿主快捷键差异绕过冲突分支。
+/// Make the same external settings trigger UI save verification on each platform, to avoid conflicts caused by differences in host shortcuts.
 ///
-/// 从默认动作复制生效字段，保留 Linux 跟随 Windows 配置的语义。
+/// Copy the effective fields based on the default actions. This maintains the semantic consistency between Linux and Windows configurations.
 ///
 /// @author kongweiguang
 fn make_ui_blocked_shortcut_collision(settings: &mut SettingsSnapshot) {
@@ -3961,11 +3974,13 @@ fn make_ui_blocked_shortcut_collision(settings: &mut SettingsSnapshot) {
     search.linux_binding = open.linux_binding;
 }
 
-/// 冲突恢复续写被 UI 校验拒绝时，来源必须显式失败而不是永久 saving。
+/// When attempts to resume the conflict resolution process are rejected by the UI, it is necessary to indicate that the attempt failed, rather than permanently saving the state.
 ///
-/// 外部设置写入 application 接受、UI 阻塞的快捷键冲突；三方合并保留本地来源
-/// 与远端冲突值后，续写因 UI 校验无法启动。未提交来源必须撤回并失败可见，
-/// 修复阻塞后仍可重试切源，失败地址不能被无关保存带入。
+/// For external settings, shortcuts that require UI blocking should be handled by the application.
+/// When merging from third-party sources, conflicts with local values should be preserved. However,
+/// due to UI validation issues, the process may fail. Sources that have not been submitted must be
+/// retracted, and any failures should be indicated clearly. After blocking occurs, retrying is
+/// still possible. Failed addresses cannot be used in unrelated save operations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4014,7 +4029,7 @@ fn catalog_source_conflict_resave_blocked_by_ui_validation_fails_visibly(app: &m
     });
     assert_eq!(draft_url, "", "未提交来源必须撤回");
     assert!(has_collision, "外部冲突值必须保留");
-    // 修复 UI 阻塞后做一次无关保存：失败 URL 不得被带入。
+    // Fixed the issue where UI blocking occurred, ensuring that only one unrelated save operation is performed at a time. Failed URLs must not be used for saving data.
     visual.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.edit_settings(
@@ -4031,7 +4046,7 @@ fn catalog_source_conflict_resave_blocked_by_ui_validation_fails_visibly(app: &m
     let (saved, _) = repository.snapshot();
     assert_eq!(saved.plugin_catalog_url, "", "无关保存不得带入失败来源");
     assert_eq!(saved.sftp.global_transfers, 8);
-    // 修复阻塞后可重试来源并切源。
+    // After resolving the blockage issue, you can try accessing the source again.
     visual.update(|window, cx| {
         let page = panel.read(cx).extensions_page().expect("扩展页面已创建");
         page.update(cx, |page, cx| {
@@ -4044,10 +4059,12 @@ fn catalog_source_conflict_resave_blocked_by_ui_validation_fails_visibly(app: &m
     assert_eq!(repository.snapshot().0.plugin_catalog_url, url);
 }
 
-/// 冲突恢复续写被 UI 阻塞、但来源已在远端基线时，必须回读确认而不是误报失败。
+/// When the conflict recovery process is blocked by the UI, but the source data is already in the remote baseline, it is necessary to perform a read-back to confirm the situation, rather than assuming an error occurred.
 ///
-/// 远端设置已包含来源 X 并带 UI 阻塞的快捷键冲突，本地另有脏字段；三方合并后
-/// 续写无法启动。来源已在基线，撤回不得清掉它，必须真实回读确认并保留本地脏值。
+/// The remote settings already include the source X, and there is a shortcut conflict with UI
+/// blocking. There are also dirty fields locally. After merging with third parties, the subsequent
+/// write operation cannot be initiated. The source has been included in the baseline, and it cannot
+/// be cleared. It must be read-back to confirm and retain the local dirty values.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

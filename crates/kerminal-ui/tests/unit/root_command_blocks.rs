@@ -1,4 +1,4 @@
-//! Root 命令块投影和有限预览策略测试。
+//! Tests for Root command-block projection and the bounded preview policy.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use crate::root::command_blocks::{
     snapshot_matches_session, snippet_command_block_text,
 };
 
-/// UI 元数据刷新不得把 shell parser 的命令内容误当成已经读取的终端输出。
+/// UI metadata refresh must not mistake shell-parser command content for already-read terminal output.
 #[test]
 fn metadata_projection_never_invents_transcript_content() {
     let snapshot = snapshot(
@@ -43,7 +43,7 @@ fn metadata_projection_never_invents_transcript_content() {
     assert!(projected[0].content == CommandBlockContent::NotRequested);
 }
 
-/// 无法安全展示的命令仍保留未知原因，不能为了卡片布局替换成空的已知命令。
+/// Commands that cannot be displayed safely keep their unknown reason rather than being replaced by an empty known command for card layout.
 #[test]
 fn metadata_projection_preserves_unknown_command_and_execution_state() {
     let id = CommandBlockId {
@@ -73,7 +73,7 @@ fn metadata_projection_preserves_unknown_command_and_execution_state() {
     );
 }
 
-/// 应用返回的快照必须仍显式属于本次请求的 session，不能跨 pane 复用。
+/// Snapshots returned by the application must still explicitly belong to the requesting session, never reused across panes.
 #[test]
 fn snapshot_identity_must_match_requested_session() {
     let requested = SessionId::new();
@@ -89,7 +89,7 @@ fn snapshot_identity_must_match_requested_session() {
     ));
 }
 
-/// 快照内容不得夹带另一代或重复 block ID，避免旧正文跨重连或重复操作。
+/// Snapshot content must not smuggle in another generation or duplicate block IDs, preventing stale bodies across reconnects or duplicate operations.
 #[test]
 fn snapshot_rejects_mixed_generation_and_duplicate_blocks() {
     let session_id = SessionId::new();
@@ -112,7 +112,7 @@ fn snapshot_rejects_mixed_generation_and_duplicate_blocks() {
     assert!(!snapshot_matches_session(&duplicate, &session_id));
 }
 
-/// Transcript 状态保留采集边界；空的缺失正文不能变成可复制空输出。
+/// Transcript state preserves collection boundaries; empty missing bodies must not become copyable empty output.
 #[test]
 fn transcript_projection_preserves_status_and_missing_content() {
     let session_id = SessionId::new();
@@ -214,7 +214,7 @@ fn transcript_projection_preserves_status_and_missing_content() {
     );
 }
 
-/// 只有 generation 对齐的输出快照才可进入卡片；迟到回执不能跨重连展示。
+/// Only generation-aligned output snapshots may enter cards; late receipts must not display across reconnects.
 #[test]
 fn transcript_projection_rejects_stale_block_generation() {
     let session_id = SessionId::new();
@@ -242,7 +242,7 @@ fn transcript_projection_rejects_stale_block_generation() {
     );
 }
 
-/// 内容查询带回的 revision 必须保留到 UI 投影；无 revision 的正文不可用于复制或发送。
+/// The revision returned with content queries must survive to the UI projection; revisionless bodies cannot be copied or sent.
 #[test]
 fn transcript_projection_preserves_capture_revision_and_text_boundary() {
     let session_id = SessionId::new();
@@ -302,7 +302,7 @@ fn transcript_projection_preserves_capture_revision_and_text_boundary() {
     );
 }
 
-/// 新建片段预填复用 main 的命令块全文格式，并清理每行尾部空白。
+/// New-snippet prefill reuses main's command-block full-text format and trims trailing whitespace per line.
 #[test]
 fn snippet_prefill_contains_command_and_captured_output() {
     let session_id = SessionId::new();
@@ -327,7 +327,7 @@ fn snippet_prefill_contains_command_and_captured_output() {
     );
 }
 
-/// 缺少输出或回执属于其它 block 时不创建只有命令前缀的片段。
+/// When output is missing or the receipt belongs to another block, no snippet with only the command prefix is created.
 #[test]
 fn snippet_prefill_rejects_missing_or_mismatched_output() {
     let session_id = SessionId::new();
@@ -387,7 +387,7 @@ fn snippet_prefill_rejects_missing_or_mismatched_output() {
     );
 }
 
-/// 即使 session 和 block 仍匹配，输出 revision 变化也不能用旧命令块文本创建片段。
+/// Even if session and block still match, an output-revision change must not create snippets from the stale command-block text.
 #[test]
 fn snippet_prefill_rejects_changed_capture_revision() {
     let session_id = SessionId::new();
@@ -410,7 +410,7 @@ fn snippet_prefill_rejects_changed_capture_revision() {
     );
 }
 
-/// main 保留固定字符尾窗，避免超长 transcript 造成无界片段草稿。
+/// main keeps a fixed character tail window, preventing unbounded snippet drafts from overlong transcripts.
 #[test]
 fn snippet_prefill_uses_main_output_tail_window() {
     let output = format!("{}tail", "x".repeat(128_000));
@@ -423,7 +423,7 @@ fn snippet_prefill_uses_main_output_tail_window() {
     );
 }
 
-/// 未知提交风险绑定来源会话、区块与目标 Agent，不能因换目标或会话而误清除。
+/// Unknown commit risk binds to the source session, block, and target Agent, and must not be wrongly cleared by switching targets or sessions.
 #[test]
 fn uncertain_agent_submission_isolated_by_source_and_exact_target() {
     let mut runtime = CommandBlockRuntime::default();
@@ -444,7 +444,7 @@ fn uncertain_agent_submission_isolated_by_source_and_exact_target() {
     assert!(!runtime.agent_submission_is_uncertain(&other_session, block_id, &target_agent));
 }
 
-/// 构造只有领域快照的 fixture，避免测试依赖终端、数据库或 GPUI 窗口。
+/// Create fixtures that only include domain snapshots, to avoid testing dependencies on terminals, databases, or GPUI windows.
 fn snapshot(session_id: SessionId, blocks: Vec<CommandBlock>) -> CommandBlockSnapshot {
     CommandBlockSnapshot {
         session_id,
@@ -454,7 +454,7 @@ fn snapshot(session_id: SessionId, blocks: Vec<CommandBlock>) -> CommandBlockSna
     }
 }
 
-/// 构造只有领域身份的卡片，不携带命令正文或输出内容。
+/// Cards that only have domain identities are not equipped with any command text or output content.
 fn block(id: CommandBlockId) -> CommandBlock {
     CommandBlock {
         id,
@@ -463,7 +463,7 @@ fn block(id: CommandBlockId) -> CommandBlock {
     }
 }
 
-/// 为边界测试构造不含秘密正文的应用 transcript 快照。
+/// Construct a transcript snapshot of the application without secret text for boundary testing.
 fn output_snapshot(
     session_id: SessionId,
     block_id: CommandBlockId,
@@ -473,7 +473,7 @@ fn output_snapshot(
     output_snapshot_with_revision(session_id, block_id, state, text, Some(2))
 }
 
-/// 构造可指定版本边界的输出快照，覆盖查询与 UI 之间的竞态契约。
+/// Construct a snapshot with specified version boundaries, covering the race condition between queries and the UI.
 fn output_snapshot_with_revision(
     session_id: SessionId,
     block_id: CommandBlockId,

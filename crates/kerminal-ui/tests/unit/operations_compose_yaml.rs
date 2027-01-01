@@ -1,4 +1,4 @@
-//! Compose YAML 页内预览请求身份和文本边界测试。
+//! Preview the request headers and text boundaries in the YAML configuration page.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::{
     operations::ContainerRuntime,
 };
 
-/// 构造包含两个 YAML 文件的项目，覆盖路径切换和项目身份重置。
+/// This configuration includes two YAML files, which are used to handle path switching and project identity reset operations.
 ///
 /// @author kongweiguang
 fn project(name: &str, working_dir: &str) -> ComposeProjectTarget {
@@ -25,7 +25,7 @@ fn project(name: &str, working_dir: &str) -> ComposeProjectTarget {
     }
 }
 
-/// 为纯状态测试创建不含已绑定终端的 ticket。
+/// Create a ticket for the pure state test, without any bound terminals involved.
 ///
 /// @author kongweiguang
 fn action_ticket(generation: u64) -> ContainerPanelActionTicket {
@@ -37,7 +37,7 @@ fn action_ticket(generation: u64) -> ContainerPanelActionTicket {
     }
 }
 
-/// Compose endpoint 使用远端 HostId 和绝对 RemotePath，避免测试依赖 OS 路径规则。
+/// The compose endpoint uses the remote HostId and absolute RemotePath to avoid relying on OS-specific path rules during testing.
 ///
 /// @author kongweiguang
 fn endpoint(host_id: &HostId, path: &str) -> FileEndpoint {
@@ -47,7 +47,7 @@ fn endpoint(host_id: &HostId, path: &str) -> FileEndpoint {
     }
 }
 
-/// 文件样本只暴露请求响应中的有效元数据，不需要真实 host 或文件服务。
+/// The file sample only exposes the valid metadata within the request response, without requiring access to the actual host or file service information.
 ///
 /// @author kongweiguang
 fn file_preview(endpoint: FileEndpoint, bytes: &[u8], binary: bool) -> FilePreview {
@@ -66,7 +66,7 @@ fn file_preview(endpoint: FileEndpoint, bytes: &[u8], binary: bool) -> FilePrevi
     }
 }
 
-/// 每个请求拥有单调 request id，迟到的 id 或不同路径回执不能命中当前请求。
+/// Each request has a unique request ID. Late-generated IDs or those from different paths cannot match the current request.
 ///
 /// @author kongweiguang
 #[test]
@@ -96,7 +96,7 @@ fn request_identity_rejects_stale_id_and_endpoint() {
     assert!(!state.response_matches(request_id, &other_endpoint));
 }
 
-/// 项目切换和显式失效会清除旧预览，但不会复用此前发出的 request id。
+/// Switching between projects and explicitly invalidating objects will clear the old preview data. However, the previously issued request IDs will not be reused.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn project_change_and_invalidation_drop_old_preview_tickets() {
     assert!(state.preview().is_none());
 }
 
-/// 更新同项目的 selected path 会失效旧请求，再由新 request id 独占结果位置。
+/// Updating the selected paths for the same project will cause all previous requests to become invalid. Now, the new request ID will be used to determine which path will be used for the new operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -176,7 +176,7 @@ fn selecting_another_config_path_replaces_the_pending_request() {
     assert_eq!(state.selected_path(), Some(second_path.as_str()));
 }
 
-/// 同一文件刷新不抹掉可见内容；切换文件时立即隐藏旧快照，避免误把它展示为新路径。
+/// Refreshing the same file does not erase the visible content; when switching files, the old snapshot is immediately hidden to prevent accidentally displaying it as a new path.
 ///
 /// @author kongweiguang
 #[test]
@@ -213,7 +213,7 @@ fn refresh_keeps_same_path_preview_but_switching_paths_clears_it() {
     assert!(state.response_matches(second_id, &second_endpoint));
 }
 
-/// 路径无法定位时保留选中项和错误，并作废前一份预览回执。
+/// If the path cannot be located, the selected items and any errors will be retained. The previous preview email confirmation will be invalidated.
 ///
 /// @author kongweiguang
 #[test]
@@ -236,7 +236,7 @@ fn invalid_selected_path_replaces_pending_preview_with_error() {
     assert!(!state.response_matches(request_id, &endpoint));
 }
 
-/// binary 标记和非法 UTF-8 都不会将字节替换后冒充用户可读的 YAML 文本。
+/// Neither the binary format nor the illegal UTF-8 encoding can replace bytes with text that is readable in YAML format.
 ///
 /// @author kongweiguang
 #[test]
@@ -258,7 +258,7 @@ fn preview_text_rejects_binary_and_invalid_utf8() {
     );
 }
 
-/// 截断提示和文件 revision 元数据保持可见，预览状态明确标记为只读。
+/// The truncation prompt and the file’s revision metadata remain visible. The preview section is clearly marked as read-only.
 ///
 /// @author kongweiguang
 #[test]
@@ -278,7 +278,7 @@ fn metadata_keeps_preview_boundary_and_readonly_contract_visible() {
     assert!(metadata.contains(&"2026-10-27T00:00:00Z".to_owned()));
 }
 
-/// 上下文暂时不可用后旧 YAML 回执无法完成时，取消等待并给出可刷新的错误。
+/// If the old YAML receipt cannot be completed after the context becomes temporarily unavailable, cancel the wait and provide an error message indicating that it can be refreshed.
 ///
 /// @author kongweiguang
 #[test]
@@ -301,7 +301,7 @@ fn interrupted_preview_reenables_refresh_with_a_recoverable_error() {
     assert_eq!(state.selected_path(), Some(path.as_str()));
 }
 
-/// 多文件选择器只显示文件名，兼容 POSIX/Windows 路径及尾随分隔符。
+/// The multi-file selector only displays file names. It is compatible with POSIX/Windows pathnames, as well as those with a trailing delimiter.
 ///
 /// @author kongweiguang
 #[test]

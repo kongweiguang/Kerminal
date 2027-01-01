@@ -1,4 +1,4 @@
-//! Root 设置快照投影的纯逻辑回归测试。
+//! The Root setting for the snapshot projection involves pure logistic regression testing.
 //!
 //! @author kongweiguang
 
@@ -20,12 +20,12 @@ use crate::{
     theme::BackgroundMaterialSettings,
 };
 
-/// 通知端口只记录发送成功，让设置投影测试不触发原生系统通知。
+/// The notification port only records successful transmissions. This allows the setting to prevent native system notifications from being triggered during projection tests.
 struct TestNotificationPort;
 
 #[async_trait::async_trait]
 impl kerminal_application::platform::NotificationPort for TestNotificationPort {
-    /// 验证策略时无需系统通知，返回确定的受理结果即可观察真实过滤路径。
+    /// There is no need for system notifications during the verification process. You can simply receive a confirmation of the acceptance result, thereby determining the actual filtering path.
     ///
     /// @author kongweiguang
     async fn send(
@@ -36,7 +36,7 @@ impl kerminal_application::platform::NotificationPort for TestNotificationPort {
     }
 }
 
-/// 设置快照中的阈值和响铃模式立即生效；进入只读恢复必须清除旧策略并关闭通知。
+/// The thresholds and alerting settings in the snapshot will take effect immediately. To enter the read-only recovery mode, it is necessary to clear the old policies and disable notifications.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn terminal_notification_settings_apply_and_fail_closed_in_recovery() {
     );
 }
 
-/// 折叠和拖动共用布局保存，快照回传不能重新配置终端或把右栏当成新目标。
+/// Folding and dragging share the same layout for saving snapshots. Snapshot uploads cannot reconfigure the terminal or make the right rail a new target.
 ///
 /// @author kongweiguang
 #[test]
@@ -160,7 +160,7 @@ fn workbench_layout_changes_and_save_echoes_do_not_reapply_runtime_settings() {
     assert!(!workbench_layout_only_update(Some(&baseline), &next));
 }
 
-/// 真实设置入口据此跳过终端副作用；独立配色、透明度与背景材质变化均不让终端重排或失效。
+/// The real-time settings allow for skipping any side effects that may occur during the rendering process. Independent changes to colors, transparency, and background materials will not cause any rearrangements or failures in the rendering process.
 ///
 /// @author kongweiguang
 #[test]
@@ -180,7 +180,7 @@ fn application_palette_changes_and_save_echoes_use_presentation_only_path() {
     assert!(appearance_only_update(Some(&baseline), &translucent));
 }
 
-/// 外观与任意真实设置同时变化必须继续完整投影，不能遗漏字体、色盘、明暗或其它业务偏好。
+/// The appearance must change simultaneously with any real-time settings. It’s essential to maintain a complete projection without missing any fonts, color schemes, lighting effects, or other business-specific preferences.
 ///
 /// @author kongweiguang
 #[test]
@@ -214,7 +214,7 @@ fn palette_change_does_not_hide_other_runtime_changes() {
     assert!(!appearance_only_update(Some(&baseline), &next));
 }
 
-/// 仅切换纯交互或标签行为开关时应走轻量快路径，不重扫字体、不触发终端 resize；伴随其它变化则回退完整投影。
+/// When only switching between pure interactive or tag-based behavior modes, the lightweight path should be used. Do not re-scan the font, and do not trigger any resizing of the terminal interface. In case of other changes, the full projection mode should be used instead.
 ///
 /// @author kongweiguang
 #[test]
@@ -242,7 +242,7 @@ fn terminal_interaction_flags_use_lightweight_projection_without_hiding_other_ch
     ));
 }
 
-/// 外观只切换同一主题的浅深色盘，遗留的独立主题字段不得覆盖当前主题身份。
+/// The appearance only changes between light and dark versions of the same theme. The existing independent theme settings cannot override the current theme configuration.
 /// @author kongweiguang
 #[test]
 fn terminal_palette_selection_keeps_theme_identity_across_appearances() {
@@ -259,7 +259,7 @@ fn terminal_palette_selection_keeps_theme_identity_across_appearances() {
     }
 }
 
-/// 用明确可用的 GPUI 字体清单验证快照会跳过未安装的首选字体，再统一投影其它运行态字段。
+/// Use a clear list of available GPUI fonts to ensure that the snapshot skips those preferred fonts that are not installed, and then project all other running fields together.
 ///
 /// @author kongweiguang
 #[test]
@@ -307,14 +307,14 @@ fn runtime_preferences_project_theme_locale_and_terminal_values() {
     );
 }
 
-/// 首次配置读取前不伪造背景或键鼠策略，避免临时缺失值覆盖工作台缺省处理。
+/// During the initial configuration, do not manipulate background settings or mouse keyboard controls. This ensures that any temporary missing values are not overwritten by default settings in the dashboard.
 #[test]
 fn derived_settings_are_absent_until_a_snapshot_is_loaded() {
     assert!(background_settings_from_snapshot(None).is_none());
     assert!(interaction_policy_from_snapshot(None).is_none());
 }
 
-/// 背景绘制和事件策略复用同一设置快照；右键与标签序号由实际 Canvas、Tab 入口测试，不保留死 getter 镜像。
+/// The background rendering and event policies reuse the same snapshot settings. Right-clicking on tags and their serial numbers is performed through actual Canvas and Tab interfaces. No dead getter images are retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -349,7 +349,7 @@ fn background_and_interaction_getters_share_snapshot_projection() {
     assert!(!policy.command_block_rail_visible(true));
 }
 
-/// 密度变化必须改变工作区间距和条高，缺省值则保持为紧凑布局。
+/// The change in density requires adjustments to the workspace spacing and bar height. The default values remain for a compact layout.
 ///
 /// @author kongweiguang
 #[test]
@@ -386,7 +386,7 @@ fn interface_density_projects_real_spacing_and_height_metrics() {
     assert!(comfortable.tool_rail_padding_y < spacious.tool_rail_padding_y);
 }
 
-/// 原始背景系数归一化后可稳定复投影，避免保留旧窗口色 alpha 算法的第二份状态。
+/// After the original background coefficients are normalized, complex projections can be performed more smoothly. This helps to avoid retaining the second state of the alpha algorithm used for maintaining colors in old windows.
 /// @author kongweiguang
 #[test]
 fn background_material_settings_normalize_and_remain_idempotent() {

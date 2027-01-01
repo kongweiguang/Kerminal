@@ -1,4 +1,4 @@
-//! 插件命令纯状态的定向回归；这些测试不启动窗口或调用插件进程。
+//! The directed regression of the plugin commands in their pure state; these tests do not launch windows or invoke plugin processes.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use super::command_logic::{
     TabEventQueue, localized_title, sequences_overlap,
 };
 
-/// 测试身份由插件与本地命令共同组成，避免偶然依赖显示标题。
+/// The identity verification process involves both plugin-based methods and local commands. This ensures that dependencies are not based solely on arbitrary titles.
 fn command(plugin: &str, name: &str) -> PluginCommandId {
     PluginCommandId {
         plugin: plugin.to_owned(),
@@ -17,17 +17,17 @@ fn command(plugin: &str, name: &str) -> PluginCommandId {
     }
 }
 
-/// 观察资源释放，验证取消确实触及原请求且迟到回执不会释放新请求。
+/// Observe the resource release. Verify that canceling actually affects the original request, and that late acknowledgments will not trigger the release of new requests.
 struct TrackedDrop(Rc<Cell<usize>>);
 
 impl Drop for TrackedDrop {
-    /// 使用计数模拟取消令牌的释放，避免测试依赖运行时或桌面环境。
+    /// Use counting to simulate the release of cancel tokens, avoiding tests that rely on the runtime or desktop environment.
     fn drop(&mut self) {
         self.0.set(self.0.get() + 1);
     }
 }
 
-/// 非空本地化优先，缺失或空白时回退英文，普通标题不按翻译键解释。
+/// Fallback is prioritized for non-empty localizations. In case of missing or blank values, English will be used as a fallback option. For general titles, no translation keys are required.
 #[test]
 fn command_titles_resolve_locale_and_fallback() {
     let translations = BTreeMap::from([
@@ -66,7 +66,7 @@ fn command_titles_resolve_locale_and_fallback() {
     assert_eq!(localized_title(&translations, "zh-CN", "   "), None);
 }
 
-/// 相同键位和任一侧完整组合前缀均冲突，普通文本前缀不应误判。
+/// Conflicts occur when both the same key position and the complete prefix on either side are used simultaneously. Therefore, regular text prefixes should not be misjudged as conflicting elements.
 #[test]
 fn shortcut_conflicts_require_whole_stroke_boundaries() {
     assert!(sequences_overlap("ctrl-a", "ctrl-a"));
@@ -76,7 +76,7 @@ fn shortcut_conflicts_require_whole_stroke_boundaries() {
     assert!(!sequences_overlap("ctrl-a ctrl-b", "ctrl-a ctrl-c"));
 }
 
-/// 插件身份和命令身份同时参与并发门禁，不能因同名而阻断其它插件。
+/// The plugin identity and command identity both participate in concurrent gatekeeping. It is not possible to block other plugins due to the same name.
 #[test]
 fn duplicate_command_is_rejected_without_blocking_other_identities() {
     let mut active = InFlight::default();
@@ -89,7 +89,7 @@ fn duplicate_command_is_rejected_without_blocking_other_identities() {
     assert!(active.begin(c, ()).is_some());
 }
 
-/// 取消和重试之间的旧响应不得解除新调用的门禁或释放新取消令牌。
+/// The old responses between canceling and retrying should not be lifted for the new call to the gate, nor should the newly canceled tokens be released.
 #[test]
 fn old_completion_cannot_finish_a_retried_command() {
     let count = Rc::new(Cell::new(0));
@@ -111,7 +111,7 @@ fn old_completion_cannot_finish_a_retried_command() {
     assert!(!active.finish(&id, second));
 }
 
-/// 已捕获的面板目标不会随之后的活动标签或主机变化而被替换。
+/// The captured panel targets will not be replaced by any subsequent activity tags or host changes.
 #[test]
 fn invocation_keeps_the_original_context() {
     let mut live = PluginCommandContext {
@@ -128,7 +128,7 @@ fn invocation_keeps_the_original_context() {
     assert_eq!(invocation.context.host.as_deref(), Some("host-a"));
 }
 
-/// 标签变化按提交顺序发送，重复值去重，满队列不提前改变最后接收的目标。
+/// Tag changes are sent in the order they are submitted. Duplicate values are eliminated. If the queue is full, the last target that was received will not be changed prematurely.
 #[test]
 fn tab_events_are_ordered_deduplicated_and_bounded() {
     let mut queue = TabEventQueue::default();
@@ -165,7 +165,7 @@ fn tab_events_are_ordered_deduplicated_and_bounded() {
     assert!(queue.finish(third));
 }
 
-/// 关闭后释放活动通知的资源，旧事件回执不能结束新一轮队列的通知。
+/// After it is disabled, the resources used for sending activity notifications will be released. However, old event receipts cannot be used to trigger new notifications in the queue.
 #[test]
 fn cancelled_tab_event_does_not_finish_its_successor() {
     let count = Rc::new(Cell::new(0));
@@ -185,7 +185,7 @@ fn cancelled_tab_event_does_not_finish_its_successor() {
     assert_eq!(count.get(), 2);
 }
 
-/// Root 进入收尾时使用的同一状态入口必须同时撤销命令和标签投递，而不是只丢弃待发送队列。
+/// When entering the cleanup phase, it is necessary to revoke both commands and tag deliveries simultaneously, rather than just discarding the queue of items waiting to be sent.
 #[test]
 fn root_command_state_cancels_inflight_commands_and_events() {
     use tokio_util::sync::CancellationToken;

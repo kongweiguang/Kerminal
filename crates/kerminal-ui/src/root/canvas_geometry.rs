@@ -1,4 +1,4 @@
-//! Root 以完整 binding 将终端 Canvas 几何变化接入运行态与历史视图 resize 队列。
+//! Root uses a complete binding mechanism to incorporate changes in terminal Canvas geometry into both the running state and the historical resize queue.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use crate::features::workspace_controller::{
     WorkspaceResourceOperation, WorkspaceRestoreItemId, WorkspaceRestoreStatus,
 };
 
-/// Root 对暂态候选门禁拒绝有限重绘并记录具体阶段，避免有效几何回执丢失后永久等待。
+/// The Root has a limited ability to re-render rejected transient candidate gates, and records specific stages to avoid permanent waiting times after effective geometric acknowledgments are lost.
 ///
 /// @author kongweiguang
 fn retry_split_candidate_after_root_rejection(
@@ -46,7 +46,7 @@ fn retry_split_candidate_after_root_rejection(
 }
 
 impl RootView {
-    /// 只为仍匹配当前 CreatePane owner 的 view-only pane 构造无输入测量 Canvas。
+    /// It only creates a view-only pane that matches the current CreatePane owner, without any actual input measurements being performed on the Canvas.
     ///
     /// @author kongweiguang
     pub(crate) fn workspace_split_candidate_probe_element(
@@ -94,7 +94,7 @@ impl RootView {
             .into_any_element()
     }
 
-    /// 只在 exact operation、candidate、活动渲染代次和 pending pane 全部匹配时启动一次既有 restore。
+    /// The restore is only initiated once, when all conditions of exact operation, candidate, active render generation, and pending pane are met.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_workspace_split_size_measurement(
@@ -254,7 +254,7 @@ impl RootView {
             );
             return;
         }
-        // 准入和尺寸写入共用刚核对的运行阶段；此同步段不能插入异步操作，以免目标核对后发生换代。
+        // Admission and size writing share the same running phase; no asynchronous operations can be inserted during this synchronization period, to avoid any changes after the target check.
         if self
             .workspace_runtime
             .set_pending_size(&preview.pane_id, measurement.size)
@@ -280,7 +280,7 @@ impl RootView {
         self.restore_workspace_pane(preview.tab_id, persisted, cx);
     }
 
-    /// 仅给 controller 标记为待恢复的持久 pane 测量首帧；新建 pane 继续使用原尺寸策略。
+    /// Only the persistent panes that need to be restored are marked for recovery during the first frame. Newly created panes continue to use the original size policy.
     ///
     /// @author kongweiguang
     pub(crate) fn workspace_restore_size_probe_element(
@@ -319,8 +319,10 @@ impl RootView {
         .into_any_element()
     }
 
-    /// 仅接受当前活动且未被关闭操作持有的 pane 测量；即使同标签其它 session 正等 close ACK，也不能复活待关闭占位。
-    /// 更新 pending size 后仍复用既有 resolver、代次和启动管线。
+    /// Only those panes that are currently active and not in the process of being closed can be
+    /// accepted for measurement. Even if other sessions with the same label are about to close, the
+    /// placeholders cannot be revived. After updating the pending size, the existing resolvers,
+    /// generations, and startup pipelines will continue to be used.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_workspace_restore_size_measurement(
@@ -389,12 +391,14 @@ impl RootView {
             return;
         }
         self.restore_workspace_pane(tab_id, persisted, cx);
-        // 下一轮 prepaint 捕获新代次；旧回调因代次不符而失效。
+        // The next round of prepaint will capture new generations; the old callbacks become invalid due to mismatched generations.
         cx.notify();
     }
 
-    /// 运行态 resize 要求活动输入 handler；Exited/Failed 历史重排使用保留的 view binding 并进入同一 FIFO。
-    /// 尺寸变化先取消未完成拖选 token，避免 engine resize 后旧 UI 端点重建错误锚点。
+    /// In the running state, resizing requires an active input handler. In cases of Exited/Failed,
+    /// historical rearrangements use the retained view bindings and re-enter the same FIFO. Any
+    /// changes to the size should first cancel any unfinished drag-and-drop tokens, to avoid errors
+    /// in rebuilding anchor points at the old UI endpoints after the engine performs resizing.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_terminal_canvas_resize(
@@ -490,7 +494,7 @@ impl RootView {
     }
 }
 
-/// 只让精确 view binding 的 Exited/Failed UI pane 走历史重排，拒绝结束过渡态和旧代次。
+/// Only the Exited/Failed UI panes with precise view bindings will be reorganized, while the transitional states and older generations will be rejected.
 ///
 /// @author kongweiguang
 fn history_resize_binding_is_current(
@@ -509,8 +513,10 @@ fn history_resize_binding_is_current(
         })
 }
 
-/// 关闭候选提交前仍保留旧快照；必须按同 tab/pane 的 close owner 拒绝已排队的 deferred probe。
-/// 不阻断其它 pane 或 CreatePane，避免把整个工作区变成全局恢复门禁。
+/// When closing a candidate submission, the old snapshot should still be retained. It is necessary
+/// to reject the queued deferred probes using the same tab/pane’s “close owner” function. Avoid
+/// blocking other panes or creating new panes, as this could potentially turn the entire workspace
+/// into a global recovery gate.
 ///
 /// @author kongweiguang
 fn restore_probe_is_owned_by_close(
@@ -533,7 +539,7 @@ fn restore_probe_is_owned_by_close(
     }
 }
 
-/// 精确匹配恢复尝试代次，拒绝重试或关闭后迟到的首帧回调。
+/// Precisely match the generation of recovery attempts, and reject any late first-frame callbacks after retries or closures.
 ///
 /// @author kongweiguang
 fn restore_probe_generation_matches(measured: Option<u64>, current: Option<u64>) -> bool {

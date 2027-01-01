@@ -1,4 +1,4 @@
-//! 应用色板与背景设置的幂等材料投影。
+//! Apply the idempotent properties of the color palette and background settings.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_application::preferences::{SettingsSnapshot, WindowBackdrop};
 
 use super::ThemeTokens;
 
-/// 只保存可重算的原始外观系数，避免跨窗口或主题切换时累乘已投影颜色。
+/// Only those original appearance coefficients that can be recalculated are saved. This prevents the accumulation of projected colors during transitions between windows or themes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BackgroundMaterialSettings {
     pub(super) background_enabled: bool,
@@ -20,7 +20,7 @@ pub(crate) struct BackgroundMaterialSettings {
 impl Global for BackgroundMaterialSettings {}
 
 impl BackgroundMaterialSettings {
-    /// 从完整设置快照提取投影所需布尔值、百分比与窗口材质，不把本机路径放入全局状态。
+    /// Extract the boolean values, percentages, and window materials required for projection from the complete snapshot configuration. Do not include the local path in the global state.
     ///
     /// @author kongweiguang
     pub(crate) fn from_snapshot(snapshot: &SettingsSnapshot) -> Self {
@@ -35,7 +35,7 @@ impl BackgroundMaterialSettings {
 }
 
 impl Default for BackgroundMaterialSettings {
-    /// 在首次读取配置前使用完整不透明、无壁纸的稳定默认值。
+    /// Use the full opaque default setting before reading the configuration for the first time. This setting ensures stability without any issues related to wallpapers.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -49,7 +49,7 @@ impl Default for BackgroundMaterialSettings {
     }
 }
 
-/// 由不透明主题色板和原始设置即时计算的表面材料；文本与交互色不参与透明混合。
+/// Surface materials are calculated instantly based on the opaque theme color schemes and default settings. Text and interactive colors do not participate in the transparent blending process.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BackgroundMaterials {
     pub(crate) root_base: Hsla,
@@ -62,13 +62,13 @@ pub(crate) struct BackgroundMaterials {
     pub(crate) image_visible: bool,
     pub(crate) image_opacity: f32,
     pub(crate) image_veil: f32,
-    /// 仅当窗口整体不透明（`window_opacity == 100`）时为 true，不依赖壁纸加载状态。
+    /// Only returns true when the entire window is opaque (`window_opacity == 100`). It does not depend on the wallpaper loading status.
     pub(crate) compositing_is_opaque: bool,
-    /// 提交给 GPUI 平台窗口的合成外观；不透明窗口固定为 `Opaque`，透明窗口按用户设置投影为模糊或纯透明。
+    /// The synthesized appearance is submitted to the GPUI platform for processing. Transparent windows are set to `Opaque`, while translucent windows can have their projections made blurred or completely transparent according to user settings.
     pub(crate) window_background: WindowBackgroundAppearance,
 }
 
-/// 按窗口不透明度与背景效果投影平台窗口合成外观；`>= 100%` 始终使用原生 `Opaque`。
+/// The window appearance is combined with the background effect based on the window’s opacity. `>= 100%` always uses the native `Opaque` method.
 ///
 /// @author kongweiguang
 pub(crate) fn project_window_background(
@@ -85,7 +85,7 @@ pub(crate) fn project_window_background(
     }
 }
 
-/// 供桌面宿主在创建主/副窗口前按同一规则推导初始平台合成表面，避免先按 `Transparent` 创建再翻转造成的首帧闪烁。
+/// The host should use the same rules to derive the initial platform synthesis surface before creating main/side windows, thereby avoiding flickering in the first frame caused by creating and then flipping the interface using `Transparent`.
 ///
 /// @author kongweiguang
 pub fn window_background_for_settings(
@@ -98,12 +98,14 @@ pub fn window_background_for_settings(
 }
 
 impl BackgroundMaterials {
-    /// 从不透明基色一次性派生 root、工作区、导航与终端表面，重复保存结果保持幂等。
+    /// Derive the root, workspace, navigation, and terminal surfaces from the opaque base color in one go. Repeat the process to maintain idempotence.
     ///
-    /// 无壁纸时遵循单一表面归属原则：
-    /// - 100% 不透明窗口保持各区域原始色板实色（alpha = 1.0），不冲淡主题色；
-    /// - 透明窗口将 `root_base` 与嵌入式 `shell` 置为全透明，由顶级外壳区域与终端各自承担唯一一层
-    ///   `window_opacity`，避免多层同色叠加导致透明度失真或浅色底色洗白深色终端。
+    /// When there is no wallpaper available, follow the principle of using a single surface for decoration:
+    /// - The 100% opaque window preserves the original color schemes of each area (alpha = 1.0), without diluting the dominant colors.
+    /// - The transparent window makes `root_base` and the embedded `shell` completely transparent.
+    ///   The top-level shell area and the terminal each carry a layer of `window_opacity`. This
+    ///   prevents multiple layers of the same color from overlapping, thereby avoiding distortions in
+    ///   transparency or discoloration of darker terminals due to light-colored backgrounds.
     ///
     /// @author kongweiguang
     pub(super) fn project(theme: &ThemeTokens, settings: BackgroundMaterialSettings) -> Self {
@@ -139,8 +141,10 @@ impl BackgroundMaterials {
 
             let header_opacity = (window_opacity + 0.04).min(1.0);
             return Self {
-                // 透明窗口下由标题栏、侧栏、中央工作区与终端各自绘制唯一一层表面，
-                // 不在底层 root_base 与嵌入式 shell 重复叠加，确保滑块百分比与真实透视一致。
+                // Under the transparent window, there are a title bar, sidebars, a central
+                // workspace, and terminals, each having a unique layer of surfaces. These layers do
+                // not overlap with the underlying root_base or embedded shell, ensuring that the
+                // slider percentages correspond accurately to the actual perspective.
                 root_base: theme.background.opacity(0.0),
                 shell: theme.background.opacity(0.0),
                 chrome: theme.sidebar.opacity(window_opacity),
@@ -179,7 +183,7 @@ impl BackgroundMaterials {
 
         Self {
             root_base,
-            // 壁纸模式下嵌入式容器复用外层工作区表面，避免多层重复盖暗壁纸。
+            // In wallpaper mode, the embedded container reuses the surface of the outer workspace, avoiding multiple layers of overlapping wallpapers.
             shell: theme.background.opacity(0.0),
             chrome: theme.sidebar.opacity(window_opacity * chrome_opacity),
             workspace,
@@ -189,7 +193,7 @@ impl BackgroundMaterials {
                 .terminal_background
                 .opacity(window_opacity * terminal_header_opacity),
             image_visible: true,
-            // 图片透明度随窗口透明度同步缩放，使开启壁纸后调低窗口透明度仍能自然透出桌面。
+            // The transparency of the image will be scaled accordingly to the transparency of the window. This ensures that even when the window transparency is reduced after the wallpaper is enabled, the image still can be seen on the desktop.
             image_opacity: window_opacity,
             image_veil,
             compositing_is_opaque,
@@ -198,7 +202,7 @@ impl BackgroundMaterials {
     }
 }
 
-/// 把表面透明度公式的结果限幅，保护百分比边界与主题切换输入。
+/// Limit the output of the surface transparency formula, ensuring that the protection percentage boundaries are respected. Also, handle the input related to theme switching accordingly.
 ///
 /// @author kongweiguang
 fn clamp_alpha(value: f32, min: f32, max: f32) -> f32 {

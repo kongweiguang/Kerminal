@@ -1,4 +1,4 @@
-//! 内置 RDP 与右栏目标隔离回归。
+//! Regression for isolation between built-in RDP and right-rail targets.
 //!
 //! @author kongweiguang
 
@@ -63,16 +63,16 @@ use crate::{
     root_commands_service,
 };
 
-/// 使用内存主机避免测试读取用户配置，也不解析真实凭据。
+/// Uses in-memory hosts so tests neither read user configuration nor resolve real credentials.
 struct FixtureRdpHosts;
 #[async_trait]
 impl HostConnectionRepository for FixtureRdpHosts {
-    /// 通用主机读取不属于内置 RDP 流程，调用时明确失败。
+    /// Generic host reads are not part of the built-in RDP flow; calls fail explicitly.
     async fn load(&self, _: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::unsupported("fixture only supports RDP"))
     }
 
-    /// 固定安全端点和空凭据，使真实打开流程可以驱动受控事件流。
+    /// A fixed safe endpoint and empty credentials let the real open flow drive a controlled event stream.
     async fn load_rdp_host(&self, id: &HostId) -> AppResult<RdpHostSnapshot> {
         Ok(RdpHostSnapshot {
             host_id: id.clone(),
@@ -92,7 +92,7 @@ impl HostConnectionRepository for FixtureRdpHosts {
 struct FixtureCredentials;
 #[async_trait]
 impl CredentialResolver for FixtureCredentials {
-    /// 空引用不得触发 Vault；意外读取直接暴露为失败。
+    /// Empty references must never touch the Vault; unexpected reads surface directly as failures.
     async fn resolve(
         &self,
         _: &CredentialRef,
@@ -102,11 +102,11 @@ impl CredentialResolver for FixtureCredentials {
     }
 }
 
-/// 广播流让测试按真实会话事件顺序驱动视图，取消不会关闭其它资源。
+/// A broadcast stream lets the test drive the view in real session-event order; cancellation does not close other resources.
 struct FixtureRdpStream(broadcast::Receiver<RdpSessionEvent>);
 #[async_trait]
 impl RdpSessionEventStream for FixtureRdpStream {
-    /// 允许观察任务协作取消，避免测试窗口关闭后留下等待者。
+    /// Observation tasks are cooperatively cancellable, leaving no waiters after the test window closes.
     async fn recv(&mut self, cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         tokio::select! {
             _ = cancel.cancelled() => Err(AppError::cancelled("fixture stopped")),
@@ -120,24 +120,24 @@ struct FixtureRdpHandle {
     subscriptions: Arc<AtomicUsize>,
 }
 impl RdpSessionHandle for FixtureRdpHandle {
-    /// 测试仅建立一个逻辑会话，不依赖外部进程身份。
+    /// The test establishes a single logical session independent of external process identity.
     fn session_id(&self) -> uuid::Uuid {
         uuid::Uuid::nil()
     }
 
-    /// 接收输入但不操作真实桌面，焦点和剪贴板测试不触及远端。
+    /// Receives input without operating a real desktop; focus and clipboard tests never touch the remote.
     fn try_send_input(&self, _: RdpInputCommand) -> AppResult<()> {
         Ok(())
     }
 
-    /// 记录订阅完成时机，确保测试事件不会在观察者挂载前丢失。
+    /// Records when subscription completes, ensuring test events cannot be lost before the observer attaches.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         let receiver = self.events.subscribe();
         self.subscriptions.fetch_add(1, Ordering::SeqCst);
         Box::new(FixtureRdpStream(receiver))
     }
 
-    /// 内存句柄无需异步资源回收，关闭回执仍经过正常接口。
+    /// In-memory handles need no async resource teardown, yet close receipts still go through the normal interface.
     fn close_until(&self, _: Instant) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
         Box::pin(async { Ok(()) })
     }
@@ -146,7 +146,7 @@ impl RdpSessionHandle for FixtureRdpHandle {
 struct FixtureRdpFactory(Arc<FixtureRdpHandle>);
 #[async_trait]
 impl RdpSessionFactory for FixtureRdpFactory {
-    /// 返回独占的内存会话，保留应用层主机校验和窗口订阅路径。
+    /// Returns an exclusive in-memory session while preserving application-layer host validation and the window subscription path.
     async fn open(
         &self,
         _: RdpSessionTarget,
@@ -156,7 +156,7 @@ impl RdpSessionFactory for FixtureRdpFactory {
     }
 }
 
-/// 构造与真实 SSH pane 一致的持久身份，旧 shell 和目录用于检验不泄漏。
+/// Builds a persistent identity matching a real SSH pane; the old shell and directory verify nothing leaks.
 fn ssh_pane(id: PaneId, host_id: HostId) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id,
@@ -184,7 +184,7 @@ fn ssh_pane(id: PaneId, host_id: HostId) -> WorkspaceSessionPane {
     }
 }
 
-/// 交替推进窗口和内存执行器，确保断言发生在真实事件订阅和投影更新之后。
+/// Alternately drives the window and in-memory executors so assertions run after real event subscription and projection updates.
 fn settle(runtime: &tokio::runtime::Runtime, visual: &mut gpui_kit::VisualTestContext) {
     for _ in 0..12 {
         visual.run_until_parked();
@@ -192,8 +192,8 @@ fn settle(runtime: &tokio::runtime::Runtime, visual: &mut gpui_kit::VisualTestCo
     }
 }
 
-/// 模拟一个有活动 SSH 会话的工作区，随后经生产导航切到独立 RDP 内容。
-/// 断言同时覆盖运维、文件、日志、片段和 Agent 的目标边界。
+/// Simulates a workspace with an active SSH session, then navigates to standalone RDP content through production navigation.
+/// Assertions cover target boundaries across ops, files, logs, snippets, and Agent.
 #[gpui_kit::test]
 fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppContext) {
     let agent_runtime = tokio::runtime::Builder::new_current_thread()
@@ -217,7 +217,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
     let injected_agents = agents.clone();
     let (runtime, root, visual) =
         crate::root::external_auth::tests::host_file_workspace_fixture(app, move |mut services| {
-            // 此场景的 RDP 主机由 FixtureRdpHosts 独立提供，不使用空的主机目录替身。
+            //In this scenario the RDP host is provided independently by FixtureRdpHosts, not an empty host-directory stand-in.
             services.hosts = None;
             let (commands, _) =
                 root_commands_service::empty_commands_service_with_calls(services.sessions.clone());
@@ -376,7 +376,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
             assert!(root.current_agent_target_candidate().is_none());
         });
     });
-    // 断开或重连时不能继续把旧连接的剪贴板状态显示为就绪。
+    //On disconnect or reconnect, the old connection's clipboard state must not keep showing as ready.
     events
         .send(RdpSessionEvent::PhaseChanged {
             phase: RdpSessionPhase::Reconnecting,
@@ -419,7 +419,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
         .unwrap();
     settle(&runtime, visual);
 
-    // 瓦片与相同元数据不应向 Context 发事件；仅画布自身重绘。
+    //Tiles with identical metadata must not emit Context events; only the canvas itself repaints.
     let changes = Rc::new(Cell::new(0));
     let observed = changes.clone();
     let _subscription = visual.update(|_, app| {
@@ -461,7 +461,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
         "frames and unchanged metadata must not notify the inspector"
     );
 
-    // 隐藏 RDP 期间的事件只能更新该实体；切回后使用最新值，不污染当前 SSH 面板。
+    //Events while RDP is hidden may only update that entity; after switching back the latest value applies without polluting the current SSH panel.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             let event = WorkspaceTabEvent::Activate(ssh_tab.clone());
@@ -520,7 +520,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
     );
 }
 
-/// 未报告值与控制字符必须经过生产投影清洗，不能伪装为连接指标或泄露终端字段。
+/// Unreported values and control characters must be cleaned by the production projection, never masquerading as connection metrics or leaking terminal fields.
 #[test]
 fn rdp_context_rows_use_safe_metadata_and_truthful_empty_values() {
     let target = crate::features::context::rdp::target_summary(

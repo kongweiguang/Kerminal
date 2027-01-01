@@ -1,4 +1,4 @@
-//! 扩展页由设置弹框承载，这里只保留会话重启确认与隔离验收委托。
+//! The extended page is hosted by the settings pop-up window. Only the confirmation for session restart and the acceptance of isolation requirements are retained here.
 //! @author kongweiguang
 
 use gpui_kit::{
@@ -14,7 +14,7 @@ use gpui_kit::{
 #[cfg(feature = "right-rail-acceptance")]
 use kerminal_application::{AppError, AppResult};
 
-/// 终端身份和 SSH 路由代次共同核对，避免同数量连接被替换后复用旧确认。
+/// The terminal identity and the SSH routing generation are checked together to prevent the reuse of old confirmations after connections with the same number are replaced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RestartActivity {
     sessions: Vec<(String, bool)>,
@@ -22,9 +22,9 @@ struct RestartActivity {
 }
 
 impl super::RootView {
-    /// 同一窗口只允许一条重启确认链，避免慢会话快照与重复点击相互覆盖。
+    /// Only one restart confirmation chain is allowed per window, to avoid overlapping slow session snapshots and repeated clicks.
     ///
-    /// 扩展页已在设置弹框内，重启请求只结束进程，不改变页面宿主。
+    /// The extended page is already in the setting pop-up. Restarting the request only terminates the process, without changing the page host.
     /// @author kongweiguang
     pub(super) fn begin_extensions_restart(
         &mut self,
@@ -38,7 +38,7 @@ impl super::RootView {
         self.check_extensions_restart_sessions(None, window, cx);
     }
 
-    /// 查询共享会话表，确认后再次核对身份集合；会话变化必须重新确认。
+    /// Query the shared session table. After confirmation, re-check the identity collection. Any changes to the session must be re-verified.
     ///
     /// @author kongweiguang
     fn check_extensions_restart_sessions(
@@ -97,9 +97,9 @@ impl super::RootView {
         .detach();
     }
 
-    /// 会话数来自共享 session registry；SSH 是终端总数的子集而不是额外相加。
+    /// The number of sessions comes from the shared session registry; SSH represents a subset of the total number of terminals, rather than an additional count.
     ///
-    /// 确认链不持有页面实体，设置弹框关闭后迟到的确认也必须能清除去重标记。
+    /// Confirm that the chain does not hold any page entities. After the pop-up window is closed, any late-confirmations must also be able to remove the redaction marks.
     /// @author kongweiguang
     fn confirm_extensions_restart(
         &mut self,
@@ -112,7 +112,7 @@ impl super::RootView {
         let routes = activity.remote.as_ref().map_or(0, |value| value.routes);
         let entity = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
-            // 对话框构建器是 Fn，按钮回调各自取得弱引用和会话快照的新克隆。
+            // The dialog builder is named Fn. The button callbacks respectively obtain weak references and new clones of the session snapshot.
             let cancel_entity = entity.clone();
             let confirm_entity = entity.clone();
             let confirm_sessions = activity.clone();
@@ -155,7 +155,7 @@ impl super::RootView {
         });
     }
 
-    /// 验收使用真实设置弹框定位扩展分类，保留服务和导航的真实生命周期。
+    /// The acceptance process includes the use of real-time settings for pop-up window positioning, along with extended categories. The real-life lifecycle of services and navigation is also preserved.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -170,14 +170,14 @@ impl super::RootView {
         }
         self.preferences_panel
             .update(cx, |panel, cx| panel.open_extensions_section(window, cx));
-        // 服务缺失或页面创建失败时立即失败，避免验收到超时才报空快照。
+        // If the service is missing or the page creation fails, it will fail immediately, preventing an empty snapshot from being reported only after a timeout occurs.
         if !self.preferences_panel.read(cx).extensions_page_exists() {
             return Err(AppError::not_found("扩展页面不可用"));
         }
         Ok(())
     }
 
-    /// 验收将隔离测试包视为文件选择结果，保留生产预检与确认门禁。
+    /// The acceptance process will consider the isolated test package as a valid file selection result. Production pre-verification and confirmation of the gate will be retained.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -191,7 +191,7 @@ impl super::RootView {
         })
     }
 
-    /// 页面不存在时明确返回 None，不能把未进入扩展分类当成空目录。
+    /// When the page does not exist, it should be clearly returned as “None”. It cannot be treated as an empty directory if the page doesn’t belong to any extended categories at all.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -205,7 +205,7 @@ impl super::RootView {
     }
 }
 
-/// 只计入可能仍占有会话资源的生命周期，并排序使重复查询不依赖注册表顺序。
+/// It only counts the lifespan of resources that may still be occupied during a session, and sorts them so that repeated queries do not depend on the registry order.
 fn active_session_ids(sessions: &[kerminal_domain::sessions::SessionInfo]) -> Vec<(String, bool)> {
     use kerminal_domain::sessions::{SessionLifecycle, SessionTarget};
     let mut active = sessions

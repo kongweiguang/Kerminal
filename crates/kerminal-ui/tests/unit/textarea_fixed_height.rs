@@ -1,7 +1,7 @@
-//! 固定高度多行输入框的布局边界、内部滚动与构造器回归。
+//! Regression tests for fixed-height multiline input layout bounds, internal scrolling, and constructors.
 //!
-//! 防止 `auto_grow` 与固定 `.h(...)` 叠加导致 `TextElement::min_size.height`
-//! 撑破外框并覆盖下方兄弟字段。
+//! Prevents combining `auto_grow` with a fixed `.h(...)` from causing `TextElement::min_size.height`
+//! to break the outer frame and overlap sibling fields below.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ struct FixedHeightTextareaHarness {
 }
 
 impl Render for FixedHeightTextareaHarness {
-    /// 模拟表单中固定高度 `Textarea` 与紧随其后的可聚焦兄弟字段，验证不会纵向重叠且保留 Tab 导航。
+    /// Simulates a fixed-height `Textarea` in a form with a focusable sibling field right below, verifying no vertical overlap and preserved Tab navigation.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -58,7 +58,7 @@ impl Render for FixedHeightTextareaHarness {
     }
 }
 
-/// 构造 15 行私钥风格文本，确保内容高度明显超过 120px 固定视口。
+/// Builds 15 lines of private-key-style text so the content height clearly exceeds the 120px fixed viewport.
 ///
 /// @author kongweiguang
 fn sample_multiline_block() -> String {
@@ -72,7 +72,7 @@ fn sample_multiline_block() -> String {
         .join("\n")
 }
 
-/// 连续绘制两帧，等待 `display_map`、`last_bounds`、`scroll_height_f64` 与 `debug_bounds` 收敛。
+/// Paints two consecutive frames, waiting for `display_map`, `last_bounds`, `scroll_height_f64`, and `debug_bounds` to settle.
 ///
 /// @author kongweiguang
 fn settle_frames(visual: &mut VisualTestContext) {
@@ -84,7 +84,7 @@ fn settle_frames(visual: &mut VisualTestContext) {
     }
 }
 
-/// 固定高度 `Textarea`（无 `auto_grow`）在 15 行内容下必须保持外框高度、不覆盖下方兄弟控件并支持内部滚动。
+/// A fixed-height `Textarea` (without `auto_grow`) must keep its frame height with 15 lines of content, not cover the sibling control below, and support internal scrolling.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -208,7 +208,7 @@ fn fixed_height_textarea_stays_bounded_and_scrolls_internally(cx: &mut TestAppCo
     );
 }
 
-/// 静态防回归：已改成固定高度的 `TextareaState` 构造文件不得重新引入 `.auto_grow(`。
+/// Static regression guard: `TextareaState` construction files already converted to fixed height must not reintroduce `.auto_grow(`.
 ///
 /// @author kongweiguang
 #[test]

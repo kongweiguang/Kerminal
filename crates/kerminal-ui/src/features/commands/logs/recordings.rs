@@ -1,4 +1,4 @@
-//! 右侧“命令历史”面板内的终端录制与导出记录管理子视图。
+//! In the "Command History" panel on the right side, you can find the sub-view for managing terminal recordings and exports.
 //!
 //! @author kongweiguang
 
@@ -31,10 +31,10 @@ use crate::{theme::ThemeTokens, ui_button::icon_button};
 
 use super::{HistoryGeometry, LogsView};
 
-/// 格式徽标（`.log` / `.cast`）共享固定最小宽度，保证多行纵列对齐且在三种密度与字号缩放下都能容纳 `.cast`。
+/// The format icons (`.log` / `.cast`) require a fixed minimum width. This ensures that they are aligned vertically when displayed in multiple lines. Additionally, they can be rendered at three different densities and font sizes, yet still fit within the size specified by `.cast`.
 const RECORDING_FORMAT_BADGE_MIN_WIDTH: Rems = rems(3.25);
 
-/// 右侧日志面板顶部两栏切换；默认保持“命令历史”以兼容既有交互和自动化验收。
+/// Switch between the two columns at the top of the log panel on the right side. By default, “Command History” remains enabled to ensure compatibility with existing interactive processes and automated validation mechanisms.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -44,7 +44,7 @@ pub(crate) enum LogsPanelTab {
     Recordings,
 }
 
-/// 录制列表与历史行菜单把涉及工作区标签、片段表单、平台目录或活动会话控制的副作用以类型化事件交回 Root。
+/// The recording list and history menu returns the side effects related to workspace tags, clip forms, platform directories, or active sessions as typed events to Root.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -73,7 +73,7 @@ pub(crate) enum LogsRecordingEvent {
     },
 }
 
-/// 录制记录子页的独立加载、停止忙态与删除确认状态，避免与命令历史查询代次或反馈互相覆盖。
+/// Record the independent loading, stop status, and deletion confirmation status of each generation, to avoid overlapping with the command history query generations or feedback.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -92,21 +92,21 @@ pub(super) struct RecordingsTabState {
 }
 
 impl RecordingsTabState {
-    /// 返回是否存在正在写入的活动录制，供顶部分段标签展示红点提醒。
+    /// Returns information on whether there is any active recording being written to the system. This information is used to display a red notification icon next to the corresponding segment labels.
     ///
     /// @author kongweiguang
     pub(super) fn has_active_recording(&self) -> bool {
         self.records.iter().any(|record| record.active)
     }
 
-    /// 取消在途列表读取，防止隐藏或重复刷新导致旧回执覆盖新数据。
+    /// Cancel reading the in-transit list to prevent hidden or duplicate refreshes from overwriting new data.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_read(&mut self) {
         self.read_request.cancel();
     }
 
-    /// 切换页签或隐藏面板时清理瞬态提示、局部复制标记与待确认删除态，避免切回后残留过期反馈。
+    /// When switching between tabs or hiding panels, clean up any temporary notifications, markers indicating local copies, and items pending deletion. This helps prevent any lingering feedback from remaining after the switch.
     ///
     /// @author kongweiguang
     pub(super) fn clear_transient_state(&mut self) {
@@ -117,7 +117,7 @@ impl RecordingsTabState {
 }
 
 impl LogsView {
-    /// 注入会话日志服务，使“命令历史”面板按需展示“终端录制”管理子页。
+    /// Inject the session log service so that the "Command History" panel can display the "Terminal Recording" management sub-page as needed.
     ///
     /// @author kongweiguang
     pub(crate) fn set_session_logs_service(
@@ -140,7 +140,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 切换“命令历史 / 终端录制”分段标签；清理瞬态反馈并在切到录制页时主动刷新文件列表。
+    /// Switch between the “Command History” and “Terminal Recording” tabs. Clean up any temporary feedback messages, and actively refresh the file list when moving to the recording page.
     ///
     /// @author kongweiguang
     pub(crate) fn select_tab(&mut self, tab: LogsPanelTab, cx: &mut Context<Self>) {
@@ -159,7 +159,7 @@ impl LogsView {
         }
     }
 
-    /// 供 Root 在录制启停或导出完成后触发刷新；即使面板当前停留在历史页也保持红点状态准确。
+    /// This feature allows Root to trigger a refresh after the recording or export process is completed. Even if the panel is currently displayed on the history page, the red indicator will still remain visible.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_recordings(&mut self, cx: &mut Context<Self>) {
@@ -168,7 +168,7 @@ impl LogsView {
         }
     }
 
-    /// 发起停止录制请求并以 `stopping_sessions` 防止重复点击触发并发停止。
+    /// A request to stop recording has been sent. Using `stopping_sessions`, repeated clicks will be prevented from triggering further stops.
     ///
     /// @author kongweiguang
     pub(super) fn request_stop_recording(
@@ -185,7 +185,7 @@ impl LogsView {
         true
     }
 
-    /// 接收 Root 停止录制的真实回执：始终解除忙态，失败保留可读错误，成功则异步刷新列表。
+    /// Received a real confirmation message from the Root server indicating that recording has been stopped. The system is now no longer in the busy state. If there is a failure, readable error messages are retained; if the operation succeeds, the list is updated asynchronously.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_stop_recording(
@@ -203,7 +203,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 异步枚举固定 `logs/sessions` 目录；按 generation 防抖、丢弃过期回执并清理已结束会话的停止忙态。
+    /// Asynchronously enumerate the `logs/sessions` directory; debounce by generation, discard expired acknowledgments, and clear the stopped busy state of completed sessions.
     ///
     /// @author kongweiguang
     pub(super) fn reload_recordings(&mut self, cx: &mut Context<Self>) {
@@ -255,7 +255,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 删除录制文件前先冻结文件名并弹出模态二次确认，明确文件名与不可撤销后果。
+    /// Before deleting the recorded file, please freeze the file name and display a modal dialog box for further confirmation. Make sure you are sure about the file name, as any changes cannot be undone later.
     ///
     /// @author kongweiguang
     pub(super) fn request_delete_recording_confirmation(
@@ -313,7 +313,7 @@ impl LogsView {
         true
     }
 
-    /// 校验目标文件处于可删除的非活动态并冻结待确认文件名，供对话框与状态机测试共用。
+    /// Verified that the target file is in a deletable, inactive state. The file name has been frozen for testing purposes, to be used by the dialog box and status machine.
     ///
     /// @author kongweiguang
     pub(super) fn arm_delete_recording_confirmation(
@@ -337,7 +337,7 @@ impl LogsView {
         true
     }
 
-    /// 取消删除录制文件确认态，不触碰已有录制记录。
+    /// Cancel the confirmation state of deleting recorded files, without affecting existing recorded records.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_delete_recording_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -346,7 +346,7 @@ impl LogsView {
         }
     }
 
-    /// 仅在确认对象仍与冻结文件名一致且未重新进入活动录制时执行删除。
+    /// Deletion will only occur if it is confirmed that the object still matches the frozen file name, and if no further active recordings have occurred.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_delete_recording(
@@ -374,7 +374,7 @@ impl LogsView {
         true
     }
 
-    /// 复制单条录制文件路径并记录局部复制态，不插入会挤动列表高度的状态条。
+    /// Copy the path to each recorded file and record the state of the local copy. If not inserted, the status bar will overflow and affect the height of the list.
     ///
     /// @author kongweiguang
     fn copy_recording_path(&mut self, file_name: String, path: String, cx: &mut Context<Self>) {
@@ -383,7 +383,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 安全删除单条非活动录制/导出文件；删除中锁定该行并成功后安静回读目录列表。
+    /// Safely delete a single inactive recorded/exported file; lock the row during deletion, and after successful deletion, quietly read-back the directory list.
     ///
     /// @author kongweiguang
     fn delete_recording(&mut self, file_name: String, cx: &mut Context<Self>) {
@@ -425,7 +425,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 提取当前已绑定的可见终端身份，供录制页工具栏按需提供“开始录制 / 导出输出”快捷入口。
+    /// Extract the identity of currently bound visible terminals. This information will be used to provide quick access buttons on the recording interface for actions such as “Start Recording/Export Output”.
     ///
     /// @author kongweiguang
     fn active_terminal_ui_target(&self) -> Option<(TabId, PaneId, SessionId)> {
@@ -439,7 +439,7 @@ impl LogsView {
         }
     }
 
-    /// 绘制顶部分段切换栏；复用共享 `segmented_tab_bar`，未装配日志服务时退回简洁标题。
+    /// Drawn the top section's transition bar; reused the `segmented_tab_bar` element. If the log service is not installed, a simpler title is displayed instead.
     ///
     /// @author kongweiguang
     pub(super) fn render_panel_header(
@@ -460,7 +460,7 @@ impl LogsView {
         let has_active_recording = self.recordings.has_active_recording();
         let history_selected = active_tab == LogsPanelTab::History;
         let recordings_selected = active_tab == LogsPanelTab::Recordings;
-        // 光学微调：与 `segmented_tab_bar` 的 2px 外槽内距配对，保持同心圆角与紧凑高度。
+        // Optical fine-tuning: Compatible with the 2px outer groove spacing of `segmented_tab_bar`, ensuring consistent circular corners and compact height dimensions.
         let segment_height =
             theme.metrics.control_height - crate::features::commands::ui_helpers::SEGMENT_INSET;
         crate::ui_surface::segmented_tab_bar(theme)
@@ -539,7 +539,7 @@ impl LogsView {
             .into_any_element()
     }
 
-    /// 渲染“终端录制”管理页：采用与历史页一致的单容器分隔线列表，收拢低频行动作进更多菜单并保留完整闭环入口。
+    /// Render "Terminal Recording" management page: Uses a single-container-separated list similar to the historical page, consolidates frequent actions into more menus while maintaining a complete end-to-end entry point.
     ///
     /// @author kongweiguang
     pub(super) fn render_recordings_tab(
@@ -885,8 +885,10 @@ impl LogsView {
                             PopupMenuItem::new(crate::locale::text("删除记录", "Delete recording"))
                                 .danger()
                                 .icon(IconName::Trash)
-                                // 与 `arm_delete_recording_confirmation` 保持同一串行删除门禁，
-                                // 避免其他行删除进行中时仍显示可点却静默无效。
+                                // Keep the same serial deletion method as
+                                // `arm_delete_recording_confirmation` to avoid displaying the item as
+                                // available while other rows are still being deleted, resulting in
+                                // ineffective silent operations.
                                 .disabled(is_active || any_deleting)
                                 .on_click(move |_, window, app| {
                                     entity_delete.update(app, |view, cx| {
@@ -961,7 +963,7 @@ impl LogsView {
                                     .gap(theme.metrics.gap / 2.)
                                     .when(is_active, |row| {
                                         row.child(
-                                            // 6px 光学状态圆点，配合文字明确活动录制状态。
+                                            // The 6px optical status dots along with text descriptions help to clearly indicate the recording status of activities.
                                             crate::features::commands::ui_helpers::status_dot(
                                                 theme.error,
                                             ),
@@ -1150,7 +1152,7 @@ impl LogsView {
     }
 }
 
-/// 统一录制行的“导出”与格式徽标几何：使用显式光学行高与居中布局，保证与右侧操作按钮在行中轴上齐平。
+/// Unify the "Export" button and format icons on the layout: Use explicit optical row height and centered layout to ensure that they are flush with the operation buttons on the right side of the row.
 ///
 /// @author kongweiguang
 fn render_recording_badge(
@@ -1175,7 +1177,7 @@ fn render_recording_badge(
         .child(label)
 }
 
-/// 明确区分 `.log` 文本日志与 `.cast` 原始 asciicast v2 文件在编辑器中的查看说明。
+/// It is necessary to clearly distinguish between the text log represented by `.log`, and the original ASCII file version 2 represented by `.cast`. This distinction is important for proper viewing in editors.
 ///
 /// @author kongweiguang
 pub(super) fn recording_open_tooltip(format: SessionLogFormat) -> SharedString {
@@ -1188,7 +1190,7 @@ pub(super) fn recording_open_tooltip(format: SessionLogFormat) -> SharedString {
     }
 }
 
-/// 优先展示文件头里的真实终端/主机标题，缺失时再从标准文件名提炼简短标识；完整文件名放悬浮提示。
+/// The real terminal/host name mentioned in the file header will be displayed first. If it is missing, a short identifier will be provided based on the standard file name. The full file name will be displayed with a floating indicator.
 ///
 /// @author kongweiguang
 fn recording_display_name(record: &SessionLogRecord) -> SharedString {
@@ -1216,7 +1218,7 @@ fn recording_display_name(record: &SessionLogRecord) -> SharedString {
     stem.to_owned().into()
 }
 
-/// 将 Unix 秒级时间戳统一格式化为与命令历史一致的本机月日时分。
+/// Format Unix timestamp values in a uniform manner, making them look like standard local timestamps (month, day, hour, minute). This format is consistent with those used in command history.
 ///
 /// @author kongweiguang
 pub(crate) fn format_recording_timestamp(unix_secs: u64) -> String {
@@ -1226,7 +1228,7 @@ pub(crate) fn format_recording_timestamp(unix_secs: u64) -> String {
     super::super::history_query::history_timestamp(&unix_secs.to_string())
 }
 
-/// 将文件字节数转为紧凑人类可读容量（B / KB / MB）。
+/// Convert the number of bytes in a file to compact human-readable units: B, KB, and MB.
 ///
 /// @author kongweiguang
 pub(crate) fn format_byte_size(bytes: u64) -> String {

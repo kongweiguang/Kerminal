@@ -1,4 +1,4 @@
-//! 工作区关闭状态决策回归测试。
+//! The regression testing is conducted in the closed state of the workspace.
 //!
 //! @author kongweiguang
 
@@ -47,7 +47,7 @@ use std::{
     time::Duration,
 };
 
-/// 测试只比较 owner 搬运资料，不创建窗口；None 焦点句柄是本纯状态夹具，不代表生产准入可省略物理来源。
+/// The test only compares the data handled by the owner, without creating any windows. The “None” focus handle represents a pure state fixture, indicating that the physical source can be omitted during production admission.
 ///
 /// @author kongweiguang
 fn retained_close_focus_fixture(generation: u64) -> CloseSurvivorFocusIntent {
@@ -71,7 +71,7 @@ fn retained_close_focus_fixture(generation: u64) -> CloseSurvivorFocusIntent {
     }
 }
 
-/// Restore 票据只携带 tab 身份与用户意图代次；None focus 是无窗口纯状态夹具。
+/// The Restore ticket only carries the tab identity and the user’s intention generation; None focus represents a pure state without any windows.
 ///
 /// @author kongweiguang
 fn retained_close_tab_focus_fixture(
@@ -89,7 +89,7 @@ fn retained_close_tab_focus_fixture(
     }
 }
 
-/// 原始来源与目标由首个请求一起占有；旧/失败清理 ACK 不提前移走，晚请求也不能更新 binding/用户代次。
+/// The original source and the target are occupied together with the first request. The old/failed cleanup ACK is not removed in advance, and late requests cannot update the binding/user generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -139,7 +139,7 @@ fn deferred_close_focus_is_first_writer_and_exact_cleanup_ack_scoped() {
     );
 }
 
-/// 未提交 preview 只保留已提交 focused pane；精确清理确认才取出原来源，不能把候选树当成已提交关闭。
+/// The preview version is not submitted; only the already submitted focused sections are retained. Only after a thorough cleanup can the original source be removed. Do not consider the candidate trees as having been successfully submitted and closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -197,7 +197,7 @@ fn deferred_preview_close_retains_committed_focus_until_cleanup_ack() {
     );
 }
 
-/// 首次来源未知必须一直未知；重复 close 不能借当时的当前焦点补写成新的自动交接权限。
+/// The origin of the first source must always remain unknown. Repeatedly applying the “close” command cannot be used to update the automatic transfer permissions based on the current focus at that time.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn deferred_unknown_focus_cannot_be_upgraded_by_duplicate_close() {
     );
 }
 
-/// Restore 等待仅借用已有 entry；重试和旧 ACK 不覆盖来源，精准取走后回收 entry，split owner 则不可误删。
+/// Restore waits until the entry is no longer borrowed. Retries do not overwrite the original ACK; the entry is reclaimed after precise retrieval. Split owners cannot be accidentally deleted.
 ///
 /// @author kongweiguang
 #[test]
@@ -279,7 +279,7 @@ fn restore_close_focus_reuses_exact_owner_without_touching_split_state() {
     assert!(owners.contains_key(&pane_id));
 }
 
-/// Restore 等待的 CloseTab 焦点票据必须与 operation owner 精确绑定，旧代次不可取走或覆盖。
+/// The CloseTab focus of the generation waiting to be restored must be precisely bound to the operation owner. Old generations cannot be removed or overwritten.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn restore_close_tab_focus_reuses_exact_owner_without_replacing_intent() {
     assert!(!owners.contains_key(&pane_id));
 }
 
-/// Split 延迟关闭只把首个 CloseTab 的原始意图代次交给 ACK 回放，重复请求与失败清理不能替换或消费它。
+/// The split delayed close only transfers the original intention of the first CloseTab to the ACK playback. Repeated requests and failed cleanup cannot replace or consume it.
 ///
 /// @author kongweiguang
 #[test]
@@ -347,7 +347,7 @@ fn deferred_close_tab_focus_is_retained_until_exact_cleanup_ack() {
     );
 }
 
-/// 原用户意图与物理焦点未变时才允许交接；导航、模态或退出阻断不因关闭 ACK 被绕过。
+/// Only when the original user’s intentions and physical focus remain unchanged, is it allowed to transfer ownership of the session. Navigation processes, modal states, and exit attempts cannot be bypassed simply by disabling ACK.
 ///
 /// @author kongweiguang
 #[test]
@@ -387,7 +387,7 @@ fn close_survivor_focus_requires_unchanged_user_intent_and_focus_gate() {
     }
 }
 
-/// Tab close ACK 只能在同一关闭目标、导航代次、pane 焦点代次和物理焦点持续成立时转交焦点。
+/// The Tab close ACK can only transfer the focus when the same closing target, navigation generation, pane focus generation, and physical focus are still in effect.
 ///
 /// @author kongweiguang
 #[test]
@@ -407,8 +407,10 @@ fn close_tab_focus_rejects_stale_target_navigation_and_focus() {
     assert!(!close_tab_focus_is_current(&intent, &tab_id, 22, 6, false));
 }
 
-/// 搜索框交接只接受原 session 的精确输入句柄或其销毁后的无焦点态，不得接管其它 Editor。
-/// 退出 pane 已退休 input handler；其 FocusHandle 退树后的 App 回退仍须保留精确原句柄所有权。
+/// The search box only accepts the exact input handle of the original session or the unfocused
+/// state after it is terminated. It cannot take over other Editors. The exit pane has retired its
+/// input handler; however, the App still retains ownership of the exact original handle after the
+/// FocusHandle is removed from the tree.
 ///
 /// @author kongweiguang
 #[test]
@@ -518,7 +520,7 @@ fn close_tab_exited_search_focus_survives_without_input_handler_or_rendered_cont
     ));
 }
 
-/// 已退役的 pane focus handle 退树后可接受 App fallback，但不能把它扩展到后来取得焦点的控件或 Modal。
+/// The retiredPaneFocusHandle can now accept app fallback operations after being removed from the focus tree. However, it cannot be extended to control elements or modal windows that later gain focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -555,7 +557,7 @@ fn close_tab_retired_pane_focus_accepts_only_its_app_fallback() {
     ));
 }
 
-/// 只有同一确认请求确认后才能消费弹层前的焦点；取消、迟到回调和无资格快照都不能补捕获。
+/// Only after the same confirmation request is acknowledged can the focus before the popover be consumed; cancelations, late callbacks, and unqualified snapshots cannot be captured again.
 ///
 /// @author kongweiguang
 #[test]
@@ -584,7 +586,7 @@ fn close_confirmation_focus_ticket_is_request_scoped_and_preserves_ineligible_ca
     assert!(!cancelled.cancel(10, &cancelled_tab));
 }
 
-/// 批量弹层回执必须匹配原请求和冻结目标；未确认、取消或迟到确认不能产生可消费焦点。
+/// The batch popover receipts must match the original request and the frozen target; unconfirmed, canceled, or late-confirmed receipts cannot generate consumable focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -623,7 +625,7 @@ fn close_batch_confirmation_focus_ticket_is_intent_scoped_and_one_shot() {
     assert_eq!(pending.take_confirmed(41, &intent), None);
 }
 
-/// 失败重试保留首次焦点票据；只有目标 CloseTab 成功且整批完成才可一次性交接。
+/// Failed attempts are retained as a record of the first attempt. Only when the target operation “CloseTab” is successful and the entire batch of operations is completed, can the task be successfully handed over.
 ///
 /// @author kongweiguang
 #[test]
@@ -681,7 +683,7 @@ fn close_batch_focus_survives_failure_and_rejects_stale_or_unclosed_targets() {
     );
 }
 
-/// 同名 pane/session 的晚回执仍须核对完整 owner 与 session generation，不能把输入交给替代资源。
+/// For panes/sessions with the same name, it is still necessary to verify that the complete owner and session ID are correctly specified. Do not rely on alternative resources to handle these cases.
 ///
 /// @author kongweiguang
 #[test]
@@ -715,7 +717,7 @@ fn close_survivor_focus_rejects_replaced_binding_and_missing_owner() {
     }
 }
 
-/// 固定 reducer 的真实幸存顺序，焦点交接只核对已成功提交的 focused pane，不在 ACK 时另选目标。
+/// The actual order of surviving reducers is fixed. Focus switching only involves checking those focused panes that have been successfully submitted. No additional target selection is performed during the ACK process.
 ///
 /// @author kongweiguang
 #[test]
@@ -771,7 +773,7 @@ fn focused_pane_close_commits_the_exact_first_survivor() {
     );
 }
 
-/// 键盘可落在未逻辑选中的 pane 关闭按钮；关闭后保留原 focused pane，不能无条件改选第一个 survivor。
+/// The keyboard can be placed on the close button of a pane that is not currently selected. After closing, the originally focused pane will remain active. It’s not possible to automatically select the first remaining pane instead.
 ///
 /// @author kongweiguang
 #[test]
@@ -823,7 +825,7 @@ fn closing_unfocused_pane_keeps_the_exact_reducer_focused_survivor() {
     );
 }
 
-/// 关闭只关联来源、候选或所属 Tab；源的最后一个已提交 pane 先走 Tab 确认，候选本身不算最后 pane。
+/// Close the tabs that only contain sources, candidates, or items belonging to certain categories. The last panel with submitted data from the source will be processed first. Candidates themselves are not considered as final panels.
 ///
 /// @author kongweiguang
 #[test]
@@ -905,7 +907,7 @@ fn split_close_target_and_last_committed_pane_decisions_are_exact() {
     );
 }
 
-/// 测量前取消必须立即关闭准入，并保留精确的原始关闭目标。
+/// Before measurement, it is necessary to immediately close the admission and retain the precise original closing target.
 ///
 /// @author kongweiguang
 #[test]
@@ -955,7 +957,7 @@ fn split_close_before_measurement_withdraws_admission_and_keeps_one_intent() {
     );
 }
 
-/// 已准入恢复在清理确认前继续由原操作持有；失败或未知结果不能提前重放关闭。
+/// Admission has been restored. It will continue to be held by the original operator until confirmation is given. Failed or unknown results cannot be replayed in advance.
 ///
 /// @author kongweiguang
 #[test]
@@ -999,7 +1001,7 @@ fn admitted_split_close_waits_for_cleanup_and_consumes_the_original_batch_once()
     );
 }
 
-/// 显式重试仅在调用方核实旧失败资源已释放后，才重开同一操作的测量准入。
+/// Explicit retries only resume the measurement of admission for the same operation after the caller confirms that the previously failed resources have been released.
 ///
 /// @author kongweiguang
 #[test]
@@ -1022,7 +1024,7 @@ fn failed_split_retry_resets_only_the_exact_unowned_operation_measurement() {
     assert!(!entry.reset_split_measurement_for_retry("split-retry"));
 }
 
-/// 关闭请求遇到尚未确认的创建时必须等待 ACK，不能先删 pane 或提交候选。
+/// When closing a request, if there are still pending creation operations, it is necessary to wait for an acknowledgment before proceeding. Do not delete the panel or submit any candidates until this condition is met.
 #[test]
 fn pending_restore_waits_for_resource_acknowledgement() {
     assert_eq!(
@@ -1031,7 +1033,7 @@ fn pending_restore_waits_for_resource_acknowledgement() {
     );
 }
 
-/// 清理失败的原 session 可重试关闭，而不是通过创建替代会话掩盖未完成资源。
+/// The failed session can be retried to close, rather than creating an alternative session to cover up the incomplete resources.
 #[test]
 fn close_failed_session_is_retried_in_place() {
     assert_eq!(
@@ -1040,7 +1042,7 @@ fn close_failed_session_is_retried_in_place() {
     );
 }
 
-/// 其它关闭操作持有的资源不被重复关闭，空失败 pane 则可在 ACK 后移除。
+/// Resources associated with other shutdown operations will not be shut down again. The empty failure panel can be removed after the acknowledgment is received.
 #[test]
 fn closing_and_failed_empty_panes_are_distinguished() {
     assert_eq!(
@@ -1053,7 +1055,7 @@ fn closing_and_failed_empty_panes_are_distinguished() {
     );
 }
 
-/// 首显前的持久占位没有任务 owner；取消后仍等待 ACK 的原准入则不能借无 session 被删。
+/// The placeholder remains in place before the first display, without a task owner; however, the original admission that still waits for ACK cannot be deleted due to the absence of a session.
 ///
 /// @author kongweiguang
 #[test]
@@ -1072,7 +1074,7 @@ fn never_admitted_pending_pane_is_empty_but_cancelled_admission_still_waits() {
     );
 }
 
-/// 混合标签关闭失败时成对保留未准入占位的 Cancelled 投影，重试关闭只处理原 ready owner。
+/// When the mixed tagging fails to be disabled, the unadmitted placeholder will be retained. The cancelled projections will only be processed by the original ready owner after retrying the disabling process.
 ///
 /// @author kongweiguang
 #[test]
@@ -1189,7 +1191,7 @@ fn mixed_ready_and_deferred_tab_close_retries_without_waiting_for_unstarted_pane
     );
 }
 
-/// 组装多级终端关闭用的 typed 快照，确保控制器和运行态共享稳定 pane 身份。
+/// Assemble a typed snapshot for shutdown purposes at multiple levels, ensuring that the controller and running states share a stable identity.
 fn close_fixture() -> (WorkspaceSessionSnapshot, TabId, Vec<PaneId>) {
     let tab_id = TabId::new();
     let panes = (0..3)
@@ -1247,7 +1249,7 @@ fn close_fixture() -> (WorkspaceSessionSnapshot, TabId, Vec<PaneId>) {
     (snapshot, tab_id, pane_ids)
 }
 
-/// 生成明确本地目标，关闭失败后 Runtime 才能继续持有原资源 owner。
+/// It is necessary to define clear local targets. Only after the failure is resolved can the runtime continue to hold the original resource owner.
 fn local_target() -> SessionTarget {
     SessionTarget::Local(LocalSessionTarget {
         program: OsString::from("configured-shell"),
@@ -1257,7 +1259,7 @@ fn local_target() -> SessionTarget {
     })
 }
 
-/// 将仅含立即完成 future 的生产 close helper 驱动到结束，不引入 UI 测试 runtime。
+/// Only those production processes that can be completed immediately will be driven to completion, without introducing any UI-related tests during the runtime process.
 fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::noop();
     let mut context = TaskContext::from_waker(waker);
@@ -1270,7 +1272,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// 构造与 Root 提交回执时相同的清理 owner 快照。
+/// Construct a cleanup owner snapshot that is identical to the snapshot submitted by the Root.
 fn close_request(tab_id: &TabId, pane_id: &PaneId, session_id: SessionId) -> SessionCloseRequest {
     SessionCloseRequest {
         resource: WorkspaceCloseResource::Pane(pane_id.clone()),
@@ -1287,7 +1289,7 @@ fn close_request(tab_id: &TabId, pane_id: &PaneId, session_id: SessionId) -> Ses
     }
 }
 
-/// 验证关闭按请求顺序共享绝对 deadline、失败不跳过后续目标，并在原 reducer/runtime 操作中重试。
+/// Validation is performed by maintaining a chronological order of requests. Absolute deadlines are respected, and failed requests are not skipped; instead, the operation is retried in the same reducer/runtime context.
 #[test]
 fn batch_close_keeps_shared_deadline_and_retries_partial_ack_in_place() {
     let (snapshot, tab_id, pane_ids) = close_fixture();
@@ -1471,8 +1473,11 @@ fn batch_close_keeps_shared_deadline_and_retries_partial_ack_in_place() {
     assert!(controller.pending_resource_operation().is_none());
 }
 
-/// 失败关闭的鼠标重试没有键盘票据，仍必须选择带窗口入口捕获当前焦点；
-/// 键盘来源则透传原控件票据。该纯选择锁定两个重试分支都不会退回无窗口资源入口。
+/// When the mouse retry operation fails and there is no keyboard event, it is still necessary to
+/// select the option that captures the current focus within a window. In this case, the keyboard
+/// source will pass through the original control’s events. This pure selection mechanism ensures
+/// that neither of the two retry branches results in a situation where there is no window resource
+/// available for capture.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

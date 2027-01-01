@@ -1,4 +1,4 @@
-//! Terminal Canvas 右键入口策略回归测试。
+//! Right-click on Terminal Canvas and select the entry policy for regression testing.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::terminal_canvas::{
 use crate::terminal_interaction::TerminalRightClickAction;
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 校验三种用户设置保持不同动作，不把 Menu/Paste 错误收敛为同一分支。
+/// Verified that the three types of user settings maintain distinct behaviors. Errors related to Menu/Paste operations are not consolidated into a single category.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn right_click_behavior_maps_to_the_configured_action() {
     );
 }
 
-/// 先激活 terminal pane 再投递 TUI 鼠标 press；普通菜单右键保持原焦点和视口位置。
+/// First, activate the terminal pane, then use the TUI interface. For mouse clicks, right-click on the menu item; keep the focus and viewport position unchanged during this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -85,7 +85,7 @@ fn mouse_down_focuses_only_interactions_that_need_an_active_terminal() {
     ));
 }
 
-/// 只在有可见 view binding 的非 TUI 终端装载 Kit context menu，避免抢占 DEC mouse tracking。
+/// The Kit context menu is only displayed on non-TUI terminals where there are visible view bindings. This prevents interference with the DEC mouse tracking mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -117,7 +117,7 @@ fn context_menu_requires_menu_policy_snapshot_and_view_binding() {
     ));
 }
 
-/// 拖选自动滚动仅在指针越出可见文本网格（上下内边距或画布外）触发，瞄准首末行时不乱滚。
+/// The automatic scrolling only occurs when the pointer leaves the visible text area (outside the vertical or horizontal margins, or beyond the canvas boundary). It won’t cause unnecessary scrolling when the user is selecting the first or last line of text.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn selection_autoscroll_only_triggers_outside_visible_text_grid() {
     let top = 20.0 + metrics.inset;
     let bottom = 220.0 - metrics.inset;
 
-    // 文本首行和末行内部绝不触发自动滚动。
+    // Neither the first nor the last line of the text will trigger any automatic scrolling.
     assert_eq!(
         selection_edge_direction(canvas_bounds, &metrics, point(px(50.0), px(top))),
         0
@@ -141,7 +141,7 @@ fn selection_autoscroll_only_triggers_outside_visible_text_grid() {
         0
     );
 
-    // 进入上下内边距或拖出画布边框才向上/向下滚动。
+    // Scroll up/down by adjusting the vertical padding or by dragging the border of the canvas.
     assert_eq!(
         selection_edge_direction(canvas_bounds, &metrics, point(px(50.0), px(top - 1.0))),
         -1
@@ -160,7 +160,7 @@ fn selection_autoscroll_only_triggers_outside_visible_text_grid() {
     );
 }
 
-/// 多连击按 字符 → 词 → 行 循环，避免三击后紧接着单击（click_count=4）无响应。
+/// For multiple attacks, press characters → words → lines in sequence. This helps prevent any unresponsive behavior after three attacks (click_count=4).
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 生产广播组件的隔离原生布局与焦点验收，不创建实际终端或执行命令。
+//! Isolate the native layout and focus acceptance for the production broadcast components, without creating actual terminals or executing commands.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ struct BroadcastNativeHarness {
 }
 
 impl Render for BroadcastNativeHarness {
-    /// 占位分屏只提供真实布局约束，截图不能被解释为已验证终端会话或命令执行。
+    /// The placeholder split pane only provides real layout constraints. Screenshots cannot be considered as verified terminal sessions or command executions.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -75,7 +75,7 @@ struct NativeFrame {
     file: String,
 }
 
-/// 显式 ignored 入口只供私有桌面 runner 调用，避免普通测试创建原生窗口或接触用户配置。
+/// Explicitly ignored entries are only used by private desktop runners, thereby avoiding the need to create native windows during normal testing or interfere with user configurations.
 ///
 /// @author kongweiguang
 #[test]
@@ -168,7 +168,7 @@ fn native_broadcast_component_acceptance() {
     .expect("write native acceptance report");
 }
 
-/// 每轮重建相同的展示投影，目标标识只服务组件验收，不绑定真实会话。
+/// Each session uses the same display projection. The target identifier is only used for component acceptance checks and is not associated with any actual sessions.
 ///
 /// @author kongweiguang
 fn base_projection() -> WorkspaceBroadcastBarProjection {
@@ -185,7 +185,7 @@ fn base_projection() -> WorkspaceBroadcastBarProjection {
     }
 }
 
-/// 使用稳定目标身份让菜单布局可重复观察，不连接本地或远端资源。
+/// Use a stable target identity to make the menu layout repeatable, without connecting to local or remote resources.
 ///
 /// @author kongweiguang
 fn target(id: &str, title: &str, current: bool) -> WorkspaceBroadcastTargetProjection {
@@ -200,7 +200,7 @@ fn target(id: &str, title: &str, current: bool) -> WorkspaceBroadcastTargetProje
     }
 }
 
-/// 串行切换主题与窗口大小，并等待平台尺寸事件，确保截图与断言使用同一原生场景。
+/// Switch the theme and window size serially, and wait for the platform size event. Ensure that the screenshot and assertion use the same native scenario.
 ///
 /// @author kongweiguang
 async fn run_native_acceptance(
@@ -313,7 +313,7 @@ async fn run_native_acceptance(
     Ok(())
 }
 
-/// 使用窗口内部事件验证同步开关的焦点与单次意图，不向操作系统注入键鼠。
+/// Use events within the window to verify the focus of the synchronization switch and individual intentions. No keyboard or mouse inputs are sent to the operating system.
 ///
 /// @author kongweiguang
 async fn focus_then_click_sync(
@@ -353,7 +353,7 @@ async fn focus_then_click_sync(
     Ok(())
 }
 
-/// 只命中当前帧可见控件，分数 DPI 仅容纳浮点舍入误差，避免错误坐标通过验收。
+/// Only those controls that are visible in the current frame are considered valid. The DPI value must be a precise float number, with no rounding errors allowed, to prevent incorrect coordinates from being accepted as valid.
 ///
 /// @author kongweiguang
 fn click_selector(
@@ -394,7 +394,7 @@ fn click_selector(
     Ok(())
 }
 
-/// 主行必须为命令输入和右端动作保留独立空间，并保留可见分屏区域。
+/// The main row must reserve separate space for command input and right-side actions, while also keeping a visible split pane area.
 ///
 /// @author kongweiguang
 fn assert_toolbar_bounds(window: &Window, width: u32) -> Result<(), io::Error> {
@@ -415,7 +415,7 @@ fn assert_toolbar_bounds(window: &Window, width: u32) -> Result<(), io::Error> {
     assert_pane_visible(window)
 }
 
-/// 缺失真实帧边界立即失败，避免把未渲染或被裁剪的控件误判为可用。
+/// Failing immediately if the real frame boundaries are missing, to avoid misjudging unrendered or clipped controls as available.
 ///
 /// @author kongweiguang
 fn require_bounds(
@@ -427,7 +427,7 @@ fn require_bounds(
         .ok_or_else(|| io::Error::other(format!("missing visible selector {selector:?}")))
 }
 
-/// 逐边比较可见边界，容差只用于分数 DPI 的计算舍入。
+/// Compare each boundary one by one. The tolerance is only used in the calculation and rounding of the fractional DPI value.
 ///
 /// @author kongweiguang
 fn assert_inside_viewport(
@@ -448,7 +448,7 @@ fn assert_inside_viewport(
     Ok(())
 }
 
-/// 反馈出现后仍须保留完整可见的工作区，不能只验证一个被推到窗口外的最小高度。
+/// Even after the feedback is received, it is still necessary to maintain a complete and visible workspace. It is not sufficient to only verify the minimum height of the elements that are pushed out of the window.
 ///
 /// @author kongweiguang
 fn assert_pane_visible(window: &Window) -> Result<(), io::Error> {
@@ -461,7 +461,7 @@ fn assert_pane_visible(window: &Window) -> Result<(), io::Error> {
     assert_inside_viewport(window, pane, "placeholder pane")
 }
 
-/// 边界读取和截图都以同一已绘制帧为准，避免断言落在旧场景。
+/// Both boundary reading and screenshot capturing should be based on the same rendered frame to avoid assertions falling into old scenarios.
 ///
 /// @author kongweiguang
 fn draw_frame(window: &mut Window, app: &mut gpui_kit::App) {
@@ -469,7 +469,7 @@ fn draw_frame(window: &mut Window, app: &mut gpui_kit::App) {
     clear.clear(app);
 }
 
-/// 保存原生 renderer 的非空图像与对应场景，便于人工复核而不把单测当成视觉证明。
+/// Save the non-empty images generated by the native renderer, along with the corresponding scenes. This facilitates manual review, ensuring that individual tests are not used as conclusive evidence of visual quality.
 ///
 /// @author kongweiguang
 fn save_frame(
@@ -508,7 +508,7 @@ fn save_frame(
     Ok(())
 }
 
-/// 保留首次失败供退出后回报，后续收尾错误不覆盖最初定位依据。
+/// Keep the first failure for feedback after exit. Subsequent cleanup errors will not overwrite the initial reference points.
 ///
 /// @author kongweiguang
 fn record_failure(failure: &Mutex<Option<String>>, message: String) {

@@ -1,4 +1,4 @@
-//! Shell 扫描结果与覆盖确认复用 Profile 写入门禁，避免绕过已有草稿和 revision。
+//! Shell scan results and overwrite confirmation reuse the Profile write gate, avoiding bypassing the existing draft and revision flow.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ pub(in crate::features::preferences) struct ProfileScanState {
 }
 
 impl PreferencesPanel {
-    /// 只在草稿可安全刷新时允许扫描或覆盖，连尚未能解析的输入也不能被替换。
+    /// Scanning or overwriting is only allowed when the draft can be safely refreshed; even inputs that cannot be parsed yet must not be replaced.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn can_rescan_profiles(&self) -> bool {
         self.recovery.mode != ConfigurationMode::ReadOnlyRecovery
@@ -44,13 +44,13 @@ impl PreferencesPanel {
             })
     }
 
-    /// 仅扫描按钮呈现忙碌；Profile 的其它写入共享操作门禁，不另建执行器。
+    /// Only the scan button shows busy state; other Profile writes share the operation gate and do not build a separate executor.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn rescan_profiles_running(&self) -> bool {
         self.profile_scan.active_ticket.is_some()
     }
 
-    /// 扫描与配置写入在共享执行器中完成；离开页面只请求取消，不丢弃已提交回执。
+    /// Scanning and configuration writes complete in the shared executor; leaving the page only requests cancellation without discarding already-submitted receipts.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn rescan_profiles(&mut self, cx: &mut Context<Self>) {
         if !self.can_rescan_profiles() {
@@ -77,7 +77,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 取消只阻止尚未开始的写入，已进入仓储的操作仍必须读到真实结果。
+    /// Cancellation only blocks writes that have not started; operations already in the repository must still read the real result.
     /// @author kongweiguang
     pub(super) fn cancel_profile_scan(&self) {
         if let Some(ticket) = &self.profile_scan.active_ticket {
@@ -85,7 +85,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 部分成功也刷新目录；结果未知需要显式读回，禁止继续写入或自动重试。
+    /// Refresh the directory even on partial success; unknown outcomes require an explicit read-back, and further writes or automatic retries are forbidden.
     /// @author kongweiguang
     fn finish_profile_scan(
         &mut self,
@@ -177,7 +177,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 用户确认后安装原版本和新启动字段，再复用原保存流程处理冲突、失败与未知结果。
+    /// After user confirmation, install the original revision and new startup fields, then reuse the original save flow to handle conflicts, failures, and unknown outcomes.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn overwrite_scanned_profile(
         &mut self,
@@ -210,7 +210,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 扫描结果复用同一通知位置，避免叠放后遮住设置窗右上角的关闭按钮。
+/// Scan results reuse the same notification placement, avoiding stacked banners covering the close button at the top-right of the settings window.
 /// @author kongweiguang
 fn notify_profile_scan(
     notification: Notification,

@@ -1,4 +1,4 @@
-//! RDP 全屏使用真实宿主、画布与测试窗口，不访问真实主机或配置。
+//! RDP fullscreen uses a real host, canvas, and test window without touching real hosts or configuration.
 //!
 //! @author kongweiguang
 
@@ -45,11 +45,11 @@ mod detach;
 struct Hosts;
 #[async_trait]
 impl HostConnectionRepository for Hosts {
-    /// 测试只允许 RDP 主机投影，意外通用读取必须失败。
+    /// The test only permits RDP host projection; unexpected generic reads must fail.
     async fn load(&self, _: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::unsupported("fixture"))
     }
-    /// 内存地址不会产生网络访问，仍经过实际会话打开流程。
+    /// In-memory addresses produce no network access but still go through the real session-open flow.
     async fn load_rdp_host(&self, id: &HostId) -> AppResult<RdpHostSnapshot> {
         Ok(RdpHostSnapshot {
             host_id: id.clone(),
@@ -68,7 +68,7 @@ impl HostConnectionRepository for Hosts {
 struct Credentials;
 #[async_trait]
 impl CredentialResolver for Credentials {
-    /// 测试不持有密码，意外访问凭据应明确失败。
+    /// The test holds no passwords; unexpected credential access must fail explicitly.
     async fn resolve(
         &self,
         _: &CredentialRef,
@@ -80,7 +80,7 @@ impl CredentialResolver for Credentials {
 struct Stream(broadcast::Receiver<RdpSessionEvent>);
 #[async_trait]
 impl RdpSessionEventStream for Stream {
-    /// 可取消事件流使测试关闭窗口时不会留下后台等待。
+    /// A cancellable event stream leaves no background waiters when the test window closes.
     async fn recv(&mut self, cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         tokio::select! {
             _ = cancel.cancelled() => Err(AppError::cancelled("fixture")),
@@ -96,22 +96,22 @@ struct Handle {
     commands: Arc<Mutex<Vec<RdpInputCommand>>>,
 }
 impl RdpSessionHandle for Handle {
-    /// 固定身份只标识测试中的唯一会话。
+    /// A fixed identity only identifies the unique session within the test.
     fn session_id(&self) -> uuid::Uuid {
         uuid::Uuid::nil()
     }
-    /// 记录实际画布命令，验证 Enter 不会到达远端。
+    /// Records actual canvas commands to verify Enter never reaches the remote.
     fn try_send_input(&self, input: RdpInputCommand) -> AppResult<()> {
         self.commands.lock().unwrap().push(input);
         Ok(())
     }
-    /// 确认观察者已挂载后才发送连接事件，避免竞争丢事件。
+    /// Sends connection events only after confirming the observer is attached, avoiding lost events in races.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         let stream = self.events.subscribe();
         self.subscriptions.fetch_add(1, Ordering::SeqCst);
         Box::new(Stream(stream))
     }
-    /// 可注入一次关闭失败，以验证保留同一会话和后续重试所有权。
+    /// Allows injecting a one-shot close failure to verify keeping the same session and retry ownership.
     fn close_until(&self, _: Instant) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
         Box::pin(async move {
             self.closes.fetch_add(1, Ordering::SeqCst);
@@ -132,7 +132,7 @@ impl RdpSessionHandle for Handle {
 struct Factory(Arc<Handle>);
 #[async_trait]
 impl RdpSessionFactory for Factory {
-    /// 使用唯一内存句柄，保留应用层打开和观察路径。
+    /// Uses a unique in-memory handle while preserving the application-layer open and observe paths.
     async fn open(
         &self,
         _: RdpSessionTarget,
@@ -142,7 +142,7 @@ impl RdpSessionFactory for Factory {
     }
 }
 
-/// 同时推进 UI 和应用执行器，保证断言读取真实事件处理结果。
+/// Drives both the UI and application executors so assertions read real event-processing results.
 fn settle(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     for _ in 0..16 {
         visual.run_until_parked();
@@ -151,7 +151,7 @@ fn settle(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 通过工作区工厂建立可连接的 RDP 实体与另一个标签，避免绕过宿主身份校验。
+/// Builds a connectable RDP entity plus another tab through the workspace factory, avoiding host identity-check bypass.
 fn fixture(
     app: &mut TestAppContext,
 ) -> (
@@ -231,7 +231,7 @@ fn fixture(
     (runtime, root, visual, handle, first, second)
 }
 
-/// 查找真实控件并以窗口坐标点击，验证命中链而非直接调用回调。
+/// Locates the real control and clicks in window coordinates, verifying the hit chain rather than calling callbacks directly.
 fn click(visual: &mut VisualTestContext, id: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
     let bounds = visual.update(|window, _| {
@@ -244,7 +244,7 @@ fn click(visual: &mut VisualTestContext, id: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 独占状态、系统窗口状态与工作台元素必须在同一帧达成一致。
+/// Exclusive state, system window state, and workbench elements must agree within the same frame.
 fn assert_mode(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -274,7 +274,7 @@ fn assert_mode(
     }
 }
 
-/// 普通窗口的进入与 HUD 退出应恢复系统窗口和完整工作台。
+/// Entering from a normal window and exiting via the HUD must restore the system window and the full workbench.
 #[gpui_kit::test]
 fn rdp_fullscreen_hud_enters_and_exits(app: &mut TestAppContext) {
     let (_runtime, root, visual, _handle, _, _) = fixture(app);
@@ -309,7 +309,7 @@ fn rdp_fullscreen_hud_enters_and_exits(app: &mut TestAppContext) {
     }
 }
 
-/// 用户先前已全屏时，退出 RDP 独占不能改变该系统窗口状态。
+/// When the user was already fullscreen, exiting RDP exclusive mode must not change that system window state.
 #[gpui_kit::test]
 fn rdp_fullscreen_preserves_preexisting_os_fullscreen(app: &mut TestAppContext) {
     let (_runtime, root, visual, _handle, _, _) = fixture(app);
@@ -320,7 +320,7 @@ fn rdp_fullscreen_preserves_preexisting_os_fullscreen(app: &mut TestAppContext) 
     assert_mode(&root, visual, false, true);
 }
 
-/// 无论快捷键锁定状态，Ctrl+Alt+Enter 都只切换本地布局且不发送 Enter 扫描码。
+/// Regardless of shortcut lock state, Ctrl+Alt+Enter only toggles the local layout and never sends the Enter scancode.
 #[gpui_kit::test]
 fn rdp_fullscreen_shortcut_never_forwards_enter(app: &mut TestAppContext) {
     let (_runtime, root, visual, handle, first, _) = fixture(app);
@@ -369,7 +369,7 @@ fn rdp_fullscreen_shortcut_never_forwards_enter(app: &mut TestAppContext) {
             .iter()
             .any(|command| matches!(command, RdpInputCommand::KeyScancode { scancode: 0x1c, .. }))
     );
-    // 即使窗口切换吞掉快捷键的松键，下一次普通 Enter 仍须成对到达远端。
+    //Even if a window switch swallows the shortcut's key release, the next plain Enter must still arrive at the remote in pairs.
     visual.simulate_keystrokes("ctrl-alt-enter");
     visual.run_until_parked();
     visual.update(|window, app| window.draw(app).clear(app));
@@ -394,7 +394,7 @@ fn rdp_fullscreen_shortcut_never_forwards_enter(app: &mut TestAppContext) {
     assert_eq!(enter, [true, false]);
 }
 
-/// 外部取消系统全屏、切换标签、断开和设置弹层均必须自动恢复工作台。
+/// Externally cancelled system fullscreen, tab switches, disconnects, and settings popups must all auto-restore the workbench.
 #[gpui_kit::test]
 fn rdp_fullscreen_fails_safe_on_external_changes(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, second) = fixture(app);
@@ -463,7 +463,7 @@ fn rdp_fullscreen_fails_safe_on_external_changes(app: &mut TestAppContext) {
     assert_mode(&root, visual, false, false);
 }
 
-/// 迟到的系统全屏回执仍由原请求收尾，超时恢复工作台不会放弃窗口恢复责任。
+/// A late system-fullscreen reply is still settled by the original request; timed-out workbench restore does not abandon window recovery responsibility.
 #[gpui_kit::test]
 fn rdp_fullscreen_late_os_confirmation_is_reverted(app: &mut TestAppContext) {
     let (_runtime, root, visual, _handle, _, _) = fixture(app);
@@ -489,7 +489,7 @@ fn rdp_fullscreen_late_os_confirmation_is_reverted(app: &mut TestAppContext) {
     visual.update(|_, app| assert!(root.read(app).rdp_fullscreen.is_none()));
 }
 
-/// 关闭活动 RDP 标签经过内容宿主真实回收时，不能保留原系统全屏。
+/// Closing the active RDP tab through real content-host recycling must not preserve the original system fullscreen.
 #[gpui_kit::test]
 fn rdp_fullscreen_exits_when_tab_closes(app: &mut TestAppContext) {
     let (runtime, root, visual, _handle, first, _) = fixture(app);
@@ -507,7 +507,7 @@ fn rdp_fullscreen_exits_when_tab_closes(app: &mut TestAppContext) {
     assert_mode(&root, visual, false, false);
 }
 
-/// 初始展示超时后收起，顶部悬停展开；固定时离开仍可见，取消固定后收起。
+/// Collapses after the initial display timeout and expands on top hover; while pinned it stays visible on leave, and unpinned it collapses again.
 #[gpui_kit::test]
 fn rdp_fullscreen_hud_reveals_and_pins(app: &mut TestAppContext) {
     let (_runtime, _root, visual, handle, _, _) = fixture(app);

@@ -1,4 +1,4 @@
-//! Agent 连续性验收夹具的命令构造与 pane 回收存在性回归。
+//! Regression for command construction and pane-recycling existence in the Agent continuity acceptance fixture.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use crate::root::workspace_runtime::WorkspaceRuntime;
 
 use super::*;
 
-/// 构造一个与真实 profile resolver 同形的本地 shell 描述，避免测试依赖宿主 PATH。
+/// Builds a local shell description shaped like the real profile resolver, avoiding test dependency on host PATH.
 ///
 /// @author kongweiguang
 fn local_shell(program: &str, args: &[&str]) -> LocalSessionTarget {
@@ -33,14 +33,14 @@ fn local_shell(program: &str, args: &[&str]) -> LocalSessionTarget {
     }
 }
 
-/// 隔离的默认 profile：pwsh 7 且显式关闭 profile，外层只由 launch.rs 追加 `-Command`。
+/// Isolated default profile: pwsh 7 with the profile explicitly disabled; the outer layer only appends `-Command` in launch.rs.
 ///
 /// @author kongweiguang
 fn isolated_pwsh() -> LocalSessionTarget {
     local_shell("pwsh.exe", &["-NoLogo", "-NoProfile"])
 }
 
-/// 连续性命令必须是可审计的内联脚本文本：不生成脚本文件、不带执行策略开关、不做编码转换。
+/// The continuity command must be auditable inline script text: no script files, no execution-policy switches, no encoding conversion.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,8 +66,8 @@ fn staged_fixture_command_is_an_inline_pwsh7_script_without_policy_bypass() {
     assert!(!command.contains("Start-Sleep -Seconds 180"));
 }
 
-/// stage 路径先由验收方放在独占运行目录中；PowerShell 单引号字面量要原样保留空格、`$`、`%`，
-/// 单引号必须按既有规则写成两个单引号，避免路径被二次展开。
+/// The stage path is placed by the accepter in an exclusive run directory; PowerShell single-quoted literals preserve spaces, `$`, `%` verbatim,
+/// and single quotes must be doubled per existing rules to prevent double expansion of the path.
 ///
 /// @author kongweiguang
 #[test]
@@ -85,7 +85,7 @@ fn staged_fixture_command_quotes_spaces_dollar_percent_and_single_quotes() {
     );
 }
 
-/// 控制字符或非本轮 marker 不能进入脚本文本；无效输入必须在保存 launcher 前以 Invalid 失败。
+/// Control characters or non-round markers must not enter the script text; invalid input must fail as Invalid before saving the launcher.
 ///
 /// @author kongweiguang
 #[test]
@@ -111,9 +111,9 @@ fn staged_fixture_command_rejects_unsafe_paths_and_markers() {
     }
 }
 
-/// 外层 shell 只接受 pwsh 7；5.1 与 cmd 的引号/环境语义未验证，验收必须拒绝。
-/// profile 必须显式写入 `-NoProfile`，不能依赖生产 launcher 事后补参数，否则保存的配置
-/// 在其他启动路径中仍可能加载用户 profile。
+/// The outer shell only accepts pwsh 7; 5.1 and cmd quoting/environment semantics are unverified and acceptance must reject them.
+/// The profile must explicitly write `-NoProfile` rather than relying on the production launcher to patch arguments later, otherwise the saved config
+/// may still load user profiles on other launch paths.
 ///
 /// @author kongweiguang
 #[test]
@@ -142,7 +142,7 @@ fn staged_fixture_command_requires_pwsh7_outer_shell() {
     );
 }
 
-/// profile 已预置命令模式时，launch.rs 追加的 `-Command` 会破坏脚本语义，应在验收配置阶段失败。
+/// When the profile already presets a command mode, the `-Command` appended by launch.rs breaks script semantics and should fail at acceptance-config time.
 ///
 /// @author kongweiguang
 #[test]
@@ -164,8 +164,8 @@ fn staged_fixture_command_rejects_existing_profile_command_modes() {
     }
 }
 
-/// 执行策略、窗口/工作目录和未知启动脚本参数都不属于纯交互允许列表，必须拒绝；
-/// 这样 fixture 不会借验收默认 profile 绕过用户安全策略或执行额外脚本。
+/// Execution policy, window/working-directory, and unknown launch-script parameters are not on the pure-interactive allowlist and must be rejected;
+/// this prevents the fixture from using the acceptance default profile to bypass user security policy or run extra scripts.
 ///
 /// @author kongweiguang
 #[test]
@@ -186,8 +186,8 @@ fn staged_fixture_command_rejects_policy_bypasses_and_unknown_profile_arguments(
     }
 }
 
-/// PowerShell 7 把 U+2018–U+201B 当作单引号终止符，而既有 helper 只转义 ASCII 单引号；
-/// 验收命令必须在保存 launcher 前拒绝这些路径，避免路径后半段被解释成脚本代码。
+/// PowerShell 7 treats U+2018–U+201B as single-quote terminators while the existing helper only escapes ASCII single quotes;
+/// acceptance commands must reject these paths before saving the launcher, avoiding the path tail being interpreted as script code.
 ///
 /// @author kongweiguang
 #[test]
@@ -203,7 +203,7 @@ fn staged_fixture_command_rejects_powershell_smart_single_quotes() {
     }
 }
 
-/// 既有生命周期夹具仍保留单行 marker + 睡眠命令，连续性改动不能改变原退出闭环。
+/// The existing lifecycle fixture keeps the single-line marker plus sleep command; continuity changes must not alter the original exit loop.
 ///
 /// @author kongweiguang
 #[test]
@@ -221,7 +221,7 @@ fn exiting_fixture_command_keeps_the_single_stage_marker() {
     assert!(cmd.contains("timeout /t 8"));
 }
 
-/// 构造与真实 v3 快照同形的单 Tab 单 pane 工作区，供存在性判据直接读取已提交布局。
+/// Builds a single-Tab single-pane workspace shaped like the real v3 snapshot so the existence criterion reads the committed layout directly.
 ///
 /// @author kongweiguang
 fn workspace_snapshot(tab_id: TabId, pane_id: PaneId) -> WorkspaceSessionSnapshot {
@@ -263,7 +263,7 @@ fn workspace_snapshot(tab_id: TabId, pane_id: PaneId) -> WorkspaceSessionSnapsho
     }
 }
 
-/// 构造一个真实绑定到 pane 的本地运行态；只用于验证存在性判据，不创建会话或窗口。
+/// Builds a local runtime genuinely bound to the pane; used only to verify the existence criterion, creating no session or window.
 ///
 /// @author kongweiguang
 fn runtime_with_ready_pane(
@@ -290,9 +290,9 @@ fn runtime_with_ready_pane(
     runtime
 }
 
-/// 生产关闭路径先提交布局候选、后完成 close 回执：布局已不再引用 A2 时，运行态 pane 与
-/// session 映射可能仍持有它。判据必须把这种“布局移除”与“资源回收”区分开，否则会在 close
-/// 完成前把 Closing pane 当成已移除。
+/// The production close path commits the layout candidate first and completes the close receipt later: when the layout no longer references A2, the runtime pane and
+/// session mapping may still hold it. The criterion must distinguish this "layout removal" from "resource recycling", otherwise it treats a Closing pane
+/// as removed before close completes.
 ///
 /// @author kongweiguang
 #[test]
@@ -316,8 +316,8 @@ fn layout_removal_without_runtime_release_is_not_a_removed_pane() {
     assert!(!presence.fully_removed());
 }
 
-/// 运行态 pane 已移除但 session 映射或布局仍引用它时同样不算回收；判据必须同时检查三侧，
-/// 不能只看 `pane()` 是否为空。
+/// When the runtime pane is removed but the session mapping or layout still references it, that is not recycling either; the criterion must check all three sides,
+/// not just whether `pane()` is empty.
 ///
 /// @author kongweiguang
 #[test]
@@ -347,8 +347,8 @@ fn any_remaining_runtime_or_layout_reference_blocks_removal() {
     assert!(!stale_layout.fully_removed());
 }
 
-/// 三侧都释放后才算真实移除；缺少 controller 快照时运行态仍独立报告，避免把缺失快照
-/// 当成布局已清空。
+/// Only release on all three sides counts as real removal; when the controller snapshot is missing the runtime still reports independently, avoiding treating a missing snapshot
+/// as a cleared layout.
 ///
 /// @author kongweiguang
 #[test]
@@ -375,8 +375,8 @@ fn fully_removed_requires_runtime_mapping_and_layout_to_release() {
     assert!(!without_snapshot.fully_removed());
 }
 
-/// 判据只按精确 Tab/Pane/Session 读取：同一 Tab 的另一个 pane 或另一 Tab 的同名布局不能被
-/// 当成目标残留，避免验收因无关资源而失败。
+/// The criterion reads only by exact Tab/Pane/Session: another pane in the same Tab or a same-named layout in another Tab must not count
+/// as target residue, preventing acceptance failures from unrelated resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -403,7 +403,7 @@ fn presence_only_reports_the_exact_tab_pane_and_session() {
     assert!(presence.fully_removed());
 }
 
-/// `Closing` 与 `CloseFailed` 都不是回收证据：关闭请求或失败回执不能等同资源已释放。
+/// `Closing` and `CloseFailed` are not evidence of recycling: a close request or failure receipt cannot equal released resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -428,8 +428,8 @@ fn closing_and_close_failed_panes_are_still_present() {
     assert!(failed.session_bound);
     assert!(!failed.fully_removed());
 
-    // 只有生产 close ACK 后的 remove_closed_session 才释放运行态与 session 映射。
-    // CloseFailed 状态不允许直接移除，必须先经生产保留/重试路径回到可关闭状态。
+    //Only the production remove_closed_session after close ACK releases the runtime and session mapping.
+    //The CloseFailed state does not allow direct removal; it must first return to a closable state via the production keep/retry path.
     assert!(
         !runtime
             .remove_closed_session(&pane_id, &session_id)

@@ -86,7 +86,7 @@ impl RootView {
         Ok(self.terminal_snapshot_for_binding(binding).is_some())
     }
 
-    /// 等待内置面板对实际 SSH fixture 的读取；扩展工具使用独立插件验收契约。
+    /// Wait for the built-in panel to read the actual SSH fixture; the extension tool uses a separate plugin for acceptance of the contract.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_panel_ready(
@@ -156,7 +156,7 @@ impl RootView {
         }
     }
 
-    /// 将 SFTP 验收目标限制为当前活动工具和可信 fixture SSH pane，再委托 FilesPane 走普通目录导航。
+    /// Limit the SFTP acceptance criteria to the currently active tools and the trusted SSH panel. Also, assign the FilesPane task to perform directory navigation operations on regular directories.
     ///
     /// @author kongweiguang
     pub fn navigate_right_rail_acceptance_sftp_directory(
@@ -183,7 +183,7 @@ impl RootView {
         })
     }
 
-    /// 截图就绪必须同时匹配活动 fixture 会话、SFTP 面板 endpoint 和该目录的已提交 listing。
+    /// The screenshot must match the active fixture session, SFTP panel endpoint, and the submitted listing in that directory.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_directory_ready(
@@ -206,7 +206,7 @@ impl RootView {
         })
     }
 
-    /// 页面切换固定到已就绪的验收 SSH pane，避免测试入口绕过 Root 的实时目标绑定。
+    /// The page switching will always occur in the already ready acceptance SSH panel. This ensures that testing does not bypass the real-time target binding associated with Root.
     ///
     /// @author kongweiguang
     pub fn select_right_rail_acceptance_system_page(
@@ -232,7 +232,7 @@ impl RootView {
         })
     }
 
-    /// System 页面完成条件同时验证活动 SSH pane、固定右栏目标和同目标服务器采样。
+    /// On the System page, verify the conditions for completing the activity, including the SSH pane, fixed right rail targets, and sampling from servers with the same targets.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_system_page_ready(
@@ -256,7 +256,7 @@ impl RootView {
             })
     }
 
-    /// 只返回当前 SSH host 快照中名称精确匹配的运行容器 ID，避免验收误选其它容器。
+    /// Only returns the IDs of running containers whose names exactly match those in the current SSH host snapshot, to avoid selecting the wrong containers during acceptance.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_container_target_id(
@@ -280,7 +280,7 @@ impl RootView {
             })
     }
 
-    /// 经当前活动 fixture SSH pane 委托生产容器面板返回宿主列表。
+    /// The production container panel returns a list of hosts through the SSH pane of the currently active fixture.
     ///
     /// @author kongweiguang
     pub fn return_right_rail_acceptance_container_list(
@@ -305,7 +305,7 @@ impl RootView {
         })
     }
 
-    /// 打开详情或监控时绑定原容器 ID；Root 的读回执仍由现有 OperationsEvent 流程处理。
+    /// When the details or monitoring page is opened, the original container ID must be bound. The read acknowledgment for Root instances will still be processed through the existing OperationsEvent process.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_container_page(
@@ -332,7 +332,7 @@ impl RootView {
         })
     }
 
-    /// 只在 inspector 仍展示已读取的原容器 target 时允许生成对应状态截图。
+    /// Screenshots can only be generated when the inspector still displays information about the originally stored container/target.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_container_page_ready(
@@ -357,7 +357,7 @@ impl RootView {
             })
     }
 
-    /// 只返回当前 tmux capability 下属于 fixture SSH host 的真实 session ID。
+    /// It only returns the real session ID that belongs to the fixture SSH host, based on the current tmux capability.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_tmux_session_id(
@@ -380,7 +380,7 @@ impl RootView {
             })
     }
 
-    /// 仅允许活动夹具的 tmux 面板暴露只读呈现状态，避免验收借用其它主机的快照。
+    /// Only the tmux panel of the active fixture is allowed to be in a read-only state, to prevent the borrowing of snapshots from other hosts during acceptance checks.
     /// @author kongweiguang
     pub fn right_rail_acceptance_tmux_presentation(
         &self,
@@ -403,7 +403,7 @@ impl RootView {
             })
     }
 
-    /// 展开操作前后都核对 session 仍属于当前 SSH host 的 tmux 快照。
+    /// Check that the session remains a tmux snapshot of the current SSH host before and after the expansion operation.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_tmux_session_ready(
@@ -427,7 +427,7 @@ impl RootView {
             })
     }
 
-    /// 通过当前 host 的 tmux 运维视图切换展开态，保持其生产折叠语义和重绘路径。
+    /// Switch to the expanded state through the tmux operation interface of the current host, ensuring that the folding semantics and repaint paths are maintained.
     ///
     /// @author kongweiguang
     pub fn set_right_rail_acceptance_tmux_session_expanded(
@@ -780,7 +780,7 @@ impl RootView {
         files.read(cx).pending_global_dialog()
     }
 
-    /// 原生验收必须验证真实 Files 关闭按钮持有焦点，不能把 Root 陷阱句柄当作 main 的初始焦点。
+    /// The native acceptance process must ensure that the focus is indeed on the "Close" button. The root trap handle cannot be set as the initial focus of the main window.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_dialog_close_focused(
@@ -836,7 +836,7 @@ impl RootView {
         }
     }
 
-    /// 通过当前生产 Logs Entity 写入带唯一前缀的历史种子；同一 run 重试复用回执而不重复写入。
+    /// The logs are written to the historical seed database using a unique prefix. In the same run, retries allow reusing the acknowledgment messages, preventing duplicate writes.
     ///
     /// @author kongweiguang
     pub fn begin_right_rail_acceptance_logs(
@@ -852,7 +852,7 @@ impl RootView {
         })
     }
 
-    /// 同时等待种子写入回执和生产 Logs 对唯一前缀的查询完成。
+    /// Meanwhile, wait for the seeds to be written back into the receipts, and for the queries involving the unique prefixes in the production logs to be completed.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_logs_ready(
@@ -866,7 +866,7 @@ impl RootView {
             .right_rail_acceptance_seed_ready(run_id, &binding)
     }
 
-    /// 向验收驱动器回读本次种子前缀及当前 Logs 分页。
+    /// Read-back the seed prefix and current logs pages for the acceptance driver.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_logs_snapshot(
@@ -880,7 +880,7 @@ impl RootView {
             .right_rail_acceptance_snapshot(run_id, &binding)
     }
 
-    /// 原始光标前缀包含提示符尾空格，用它证明填入未提交且清理后回到原位置，而不只检查按钮回执。
+    /// The original cursor prefix includes the prompt trailing spaces. It is used to ensure that the input is cleared and returned to its original state, rather than just checking the button’s feedback.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_logs_terminal_cursor_line(
@@ -927,7 +927,7 @@ impl RootView {
         Ok(None)
     }
 
-    /// 焦点必须来自同一 fixture binding 的真实 pane handler，不能以工具标签仍选中推定终端可接收按键。
+    /// The focus must be on the actual pane handler associated with the same fixture binding. It’s not allowed to use tools that still assume the terminal can receive input keys.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_logs_terminal_focused(
@@ -957,7 +957,7 @@ impl RootView {
             }))
     }
 
-    /// 保留本次命令前缀，通过生产查询输入路径修改搜索条件。
+    /// Keep the prefix of this command intact, and use it to modify the search conditions through the production query input interface.
     ///
     /// @author kongweiguang
     pub fn set_right_rail_acceptance_logs_query(
@@ -974,7 +974,7 @@ impl RootView {
         })
     }
 
-    /// 通过 Logs 的生产来源筛选路径修改来源并复位页码。
+    /// Filter the source of logs by their origin, modify the source, and reset the page number.
     ///
     /// @author kongweiguang
     pub fn set_right_rail_acceptance_logs_source(
@@ -990,7 +990,7 @@ impl RootView {
         })
     }
 
-    /// 通过生产分页边界逻辑切换本次种子结果页。
+    /// The current seed result page is switched by generating pagination boundaries.
     ///
     /// @author kongweiguang
     pub fn set_right_rail_acceptance_logs_page(
@@ -1006,7 +1006,7 @@ impl RootView {
         })
     }
 
-    /// 通过 Logs 生产删除路径删除当前可见的种子记录。
+    /// Delete the currently visible seed records by navigating to the “Logs” section and selecting the “Delete Path” option.
     ///
     /// @author kongweiguang
     pub fn delete_right_rail_acceptance_logs_entry(
@@ -1022,7 +1022,7 @@ impl RootView {
         })
     }
 
-    /// 校验唯一前缀后，通过 Logs 生产清空路径清理隔离 fixture pane。
+    /// After verifying the unique prefix, clear the isolated fixture panel by using the "Logs Production" option to remove the corresponding path.
     ///
     /// @author kongweiguang
     pub fn clear_right_rail_acceptance_logs(
@@ -1037,7 +1037,7 @@ impl RootView {
         })
     }
 
-    /// 重新校验活动 Logs 工具、fixture host 和终端快照 binding 后解析实体。
+    /// Recheck the activity Logs tool, fixture host, and terminal snapshot binding to resolve the entities.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_logs_context(

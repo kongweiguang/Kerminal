@@ -1,4 +1,4 @@
-//! 终端录制控制（页头按钮、快捷键、录制列表停止）与一键导出终端输出，统一经日志服务门禁执行。
+//! Terminal recording control (page header buttons, shortcut keys, stopping the recording list) and one-click export of terminal output are all executed through the gate of Cloud Log Service.
 //!
 //! @author kongweiguang
 
@@ -29,11 +29,11 @@ use super::{
     },
 };
 
-/// 单次导出当前终端缓冲区的字节上限（16 MiB），避免异常超长缓冲拖垮界面内存。
+/// The maximum number of bytes that can be exported from the current terminal’s buffer at one time is 16 MiB. This prevents the interface from becoming too memory-intensive due to excessively large buffers.
 const MAX_TERMINAL_EXPORT_BYTES: usize = 16 * 1024 * 1024;
 
 impl RootView {
-    /// 读取指定 pane 当前录制可用性、活动态、忙碌态与格式，供页头录制按钮投影。
+    /// Read the current recording status, activity level, availability, and format of the specified panel. This information is used to determine whether the recording button should be displayed at the page header.
     ///
     /// @author kongweiguang
     pub(super) fn pane_recording_projection(
@@ -59,7 +59,7 @@ impl RootView {
         }
     }
 
-    /// 快捷键与命令面板统一复用“未录制则直接开始 `.log`，已录制则停止”的一键语义。
+    /// Shortcuts and command panels share the same logic: “If not recorded, it will start immediately; if already recorded, it will stop.”
     ///
     /// @author kongweiguang
     pub(super) fn toggle_keyboard_session_log(
@@ -81,7 +81,7 @@ impl RootView {
         self.toggle_session_log_for_binding(binding, None, window, cx);
     }
 
-    /// 响应页头录制按钮的左键一键启停与右键格式/记录/目录动作，始终固定触发时的 pane 身份。
+    /// You can use the left mouse button to toggle the recording button on/off, and use the right mouse button to perform formatting, recording, or directory operations. The identity of the panel during these actions remains fixed throughout.
     ///
     /// @author kongweiguang
     pub(super) fn handle_pane_recording_action(
@@ -128,7 +128,7 @@ impl RootView {
         }
     }
 
-    /// 供页头按钮与右侧“终端录制”列表直接停止任意正在录制的会话，不要求先切换焦点。
+    /// You can directly stop any ongoing session by clicking the button at the top of the page or the "Terminal Recording" list on the right side. There is no need to switch the focus first.
     ///
     /// @author kongweiguang
     pub(super) fn stop_recording_for_session(
@@ -139,7 +139,7 @@ impl RootView {
         self.stop_recording_for_session_from_logs(session_id, None, cx);
     }
 
-    /// 执行录制停止并在成功、失败、忙态拒绝或目标失效时统一回传结果给 `LogsView`，避免停止忙态残留。
+    /// The recording process will be stopped if there are any successful, failed, or invalid results. The results will be sent to `LogsView` to prevent any lingering issues from occurring during the stoppage of the active session.
     ///
     /// @author kongweiguang
     pub(super) fn stop_recording_for_session_from_logs(
@@ -314,7 +314,7 @@ impl RootView {
         .detach();
     }
 
-    /// 将指定分屏的当前屏幕与历史输出一键脱敏导出为 `.log` 文件，并在右侧“终端录制”中立即可见。
+    /// One-click masking of the current screen in the specified split pane with historical outputs into a `.log` file, which can be seen in the "Terminal Recording" section on the right.
     ///
     /// @author kongweiguang
     pub(super) fn export_pane_terminal_output(
@@ -416,7 +416,7 @@ impl RootView {
         .detach();
     }
 
-    /// 先查询服务端真实录制状态再决定启动或停止；明确指定格式时若未录制直接启动该格式，避免弹窗打断。
+    /// It is necessary to check the actual recording status of the server before deciding whether to start or stop the process. If a specific format is specified, the system will not attempt to record in that format if no recordings have been made yet. This helps prevent interruptions caused by pop-ups during the processing of that format.
     ///
     /// @author kongweiguang
     fn toggle_session_log_for_binding(
@@ -521,7 +521,7 @@ impl RootView {
         self.terminal_tools_runtime.install_task(&ticket, task);
     }
 
-    /// 根据明确 `(TabId, PaneId)` 解析当前同代会话绑定，支持运行态及已断开只读历史窗格。
+    /// Based on the clear `(TabId, PaneId)` parsing of current session bindings of the same generation, it supports both running states and disconnected read-only historical panes.
     ///
     /// @author kongweiguang
     fn pane_session_binding_for_action(
@@ -541,7 +541,7 @@ impl RootView {
     }
 }
 
-/// 异步回执只作用于发起时同一视图绑定及工具实体，避免切代次后写错会话。
+/// Asynchronous acknowledgment only applies to the same view binding and tool entities at the time of initiation, to avoid writing incorrect session information after switching generations.
 ///
 /// @author kongweiguang
 fn log_target_is_current(
@@ -555,7 +555,7 @@ fn log_target_is_current(
         && resolve_owner(root, source, &binding.session_id, cx).is_some()
 }
 
-/// 从 pane 持久目标元数据提取导出头信息，避免从屏幕文本猜测 shell 或目录。
+/// Extract header information from the persistent target metadata in the pane. This prevents unnecessary guesses about the shell or directories based on text on the screen.
 ///
 /// @author kongweiguang
 fn export_target_metadata(target: &SessionTarget) -> (String, Option<String>) {
@@ -584,7 +584,7 @@ fn export_target_metadata(target: &SessionTarget) -> (String, Option<String>) {
     }
 }
 
-/// 统一构造录制停止成功后的状态提示，确保页头与录制列表共享相同文件名与容量展示。
+/// The system has successfully updated the status display after recording stops. Now, both the page header and the recording list will show the same file name and capacity information.
 ///
 /// @author kongweiguang
 fn recording_saved_status(state: &SessionLogState) -> gpui_kit::SharedString {

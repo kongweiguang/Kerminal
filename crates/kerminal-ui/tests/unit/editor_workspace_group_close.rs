@@ -1,11 +1,11 @@
-//! 使用真实共享编辑器和事件订阅核对组关闭原子性，不访问用户数据或执行文件 I/O。
+//! Using the real-time shared editor and event subscription mechanism allows for the cancellation of atomic operations, without accessing user data or performing any file I/O operations.
 //!
 //! @author kongweiguang
 
 use super::*;
 use kerminal_domain::files::{FileRevision, LineEnding, editor::FileEditorSession};
 
-/// 所有收据使用可辨认 revision，最终核对不能只凭正文相同判断权限仍有效。
+/// All receipts must use recognizable revision numbers. In final verification, it is not sufficient to rely solely on the similarity of the text for determining that the permissions remain valid.
 ///
 /// @author kongweiguang
 fn revision(value: &str) -> FileRevision {
@@ -17,7 +17,7 @@ fn revision(value: &str) -> FileRevision {
     }
 }
 
-/// 只注入已读回的领域契约，生产 finish_load 负责创建真实编辑器及正文订阅。
+/// Only the contract that has been read back is injected. The `finish_load` function is responsible for creating the real editor and subscribing to the text.
 ///
 /// @author kongweiguang
 fn loaded(
@@ -53,7 +53,7 @@ fn loaded(
     visual.run_until_parked();
 }
 
-/// 真实正文与脏状态一起变更，测试亦可在事件排空前提交后续动作以覆盖迟到 InputEvent。
+/// The actual text content will be changed along with the dirty state. During testing, subsequent actions can be submitted before the event is scheduled to cover up any delays in the InputEvent processing.
 ///
 /// @author kongweiguang
 fn edit(
@@ -79,7 +79,7 @@ fn edit(
     visual.run_until_parked();
 }
 
-/// 仅检查 operation 回执，投影通知不能冒充组关闭结果，也不应冒出逐文件成功事件。
+/// Only the confirmation messages related to operations are checked. Projection notifications cannot be used to indicate group closure status, nor can individual file success events be reported as such.
 ///
 /// @author kongweiguang
 fn resolutions(
@@ -102,7 +102,7 @@ fn resolutions(
     })
 }
 
-/// 准备回执只表示授权完成；正文释放必须等 Root 的工具关闭与工作区提交都成功。
+/// Preparing the receipt only indicates that the authorization is complete. The text must be released after both the Root tool and the workspace submission are successful.
 ///
 /// @author kongweiguang
 fn prepared(observer: &Entity<ProjectionObserver>, visual: &mut VisualTestContext) -> Vec<String> {
@@ -121,7 +121,7 @@ fn prepared(observer: &Entity<ProjectionObserver>, visual: &mut VisualTestContex
     })
 }
 
-/// 重复与不存在端点不扩大关闭范围；成功事件出现时整组正文已一次性移除。
+/// Repetition and the absence of endpoints do not expand or narrow the scope of the operation. When a successful event occurs, the entire set of text is removed in one go.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -159,7 +159,7 @@ fn clean_group_closes_once_without_singleton_receipts(app: &mut TestAppContext) 
     });
 }
 
-/// 第一项丢弃仅形成票据，第二项取消时第一份正文和 dirty 均未丢失。
+/// The first item is only discarded, leaving only the ticket. When the second item is canceled, neither the original text nor the dirty data is lost.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -201,7 +201,7 @@ fn discard_first_cancel_second_preserves_every_buffer(app: &mut TestAppContext) 
     });
 }
 
-/// 已批准文件的新输入或仅 revision/读取代次变化都会使最终整组提交失败，不先移除其它成员。
+/// Any new input of approved files, or changes in only the revision/readership levels, will cause the entire submission to fail. Other members must not be removed first.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -260,7 +260,7 @@ fn approved_snapshot_changes_abort_atomic_commit(app: &mut TestAppContext) {
     }
 }
 
-/// 保存第一份后取消第二份不回滚明确保存事实；保存过程中继续输入仍须再次确认。
+/// Save the first version, then cancel the second version without rolling back the saved facts. During the saving process, continue to input data, and you will need to confirm it again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -322,7 +322,7 @@ fn save_receipt_preserves_new_edits_and_cancel_does_not_rollback_saved_revision(
     }
 }
 
-/// 单文件抢占和退出都必须结清组 owner，旧保存回执不能随后删除原正文。
+/// Both single-file preemptions and exits require the group owner to be cleared. Any old save receipts cannot be deleted after the original text is saved.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -366,7 +366,7 @@ fn singleton_or_quit_revokes_group_and_late_save_close_authorization(app: &mut T
     }
 }
 
-/// 失败或取消读回必须撤销原组，随后普通重试成功不能继承旧关闭授权。
+/// If the read operation fails or is canceled, the original group must be revoked. Subsequent retries will not inherit the old authorization settings.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -437,7 +437,7 @@ fn unknown_readback_failure_and_cancellation_keep_group_and_retry_open(app: &mut
     }
 }
 
-/// 普通写失败终结整组；冲突仍复用二次覆盖确认，取消时全部正文保留。
+/// If the ordinary write fails, the entire group will be terminated. If there are still conflicts, it will be rechecked twice. When canceling, all the text content will be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -481,7 +481,7 @@ fn save_failure_and_conflict_keep_all_group_buffers(app: &mut TestAppContext) {
     }
 }
 
-/// 未知提交仅接受当前 endpoint 和确认读回代次；旧成功不能推进，正确读回可完成整组。
+/// Unknown submissions only accept the current endpoint and confirm the read-back generation; old successes cannot be advanced, but correct readbacks can complete the entire group.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -548,7 +548,7 @@ fn unknown_readback_success_requires_exact_current_generation(app: &mut TestAppC
     assert_eq!(resolutions(&observer, visual), vec![("known".into(), true)]);
 }
 
-/// 默认独立宿主保留原文件带，嵌入只隐藏导航，不改变正文、工具条和搜索状态。
+/// By default, independent hosts retain the original file structure. The navigation bar is only hidden, and the text, toolbars, and search functions remain unchanged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

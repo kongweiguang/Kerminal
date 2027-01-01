@@ -1,4 +1,4 @@
-//! SOCKS 代理 Root runtime 的取消注册与迟到请求隔离测试。
+//! Test the isolation of cancel operations related to SOCKS proxies from late requests in the Root runtime.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::*;
 use gpui_kit::EntityId;
 use kerminal_domain::identity::{PaneId, TabId};
 
-/// 用户在应用执行器尚未分配 token 前取消时，后续注册必须立即得到已取消 token。
+/// When the user cancels before the application executor has been assigned a token, subsequent registrations must immediately receive the canceled token.
 #[test]
 fn cancellation_before_token_registration_is_forwarded() {
     let slot = CancellationSlot::default();
@@ -19,7 +19,7 @@ fn cancellation_before_token_registration_is_forwarded() {
     assert!(token.is_cancelled());
 }
 
-/// 新 current read 替换旧代次并取消旧 token，旧回执不得再成为当前请求。
+/// The new generation replaces the old generation and cancels the old token. The old receipt cannot be used for the current request anymore.
 #[test]
 fn replacing_current_read_invalidates_and_cancels_previous_ticket() {
     let mut runtime = ProxyRuntime::default();
@@ -41,7 +41,7 @@ fn replacing_current_read_invalidates_and_cancels_previous_ticket() {
     assert!(runtime.is_current(&current_ticket));
 }
 
-/// current 目标变化时取消旧操作，但保留其 ticket 以消费最终回执并清除原面板 busy 状态。
+/// When the target changes, the old operation is canceled, but the ticket remains intact so that the final receipt can be consumed, and the original panel’s busy status is cleared.
 #[test]
 fn stale_current_operation_keeps_its_result_owner_after_cancellation() {
     let host_id = HostId::parse("host-a").expect("valid test host");
@@ -79,7 +79,7 @@ fn stale_current_operation_keeps_its_result_owner_after_cancellation() {
     assert!(!runtime.is_current(&ticket));
 }
 
-/// 同一 request id 在两个 panel 中互不覆盖，避免 Ports 结果写入完整运维页。
+/// The same request ID cannot be used in both panels, to ensure that the results for each port are displayed separately on the maintenance page.
 #[test]
 fn panel_request_generation_is_scoped_to_entity() {
     let mut runtime = ProxyRuntime::default();
@@ -95,7 +95,7 @@ fn panel_request_generation_is_scoped_to_entity() {
     assert!(!runtime.is_current(&ports));
 }
 
-/// 两个面板即使选择不同转发，也必须共享原终端的一次权威回读及回执。
+/// Even if two panels choose different forwarding methods, they must still share the authoritative read-back and receipt from the original terminal.
 ///
 /// @author kongweiguang
 #[test]
@@ -134,7 +134,7 @@ fn two_panels_share_one_terminal_probe_and_receive_the_same_receipt() {
     assert!(runtime.active.is_empty());
 }
 
-/// 选择为空的主面板不能在 Ports 面板执行或回读期间另起同一终端的探针。
+/// The main panel with no selection cannot execute probes on the Ports panel or start another probe for the same terminal during a read-back operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +166,7 @@ fn terminal_operation_blocks_other_panel_even_when_selection_differs() {
     assert!(!runtime.has_current_operation(&main_scope));
 }
 
-/// 只有同一 UI session 的运行态观察可保留旧快照；断开、切换和未知均立即清除。
+/// Only the running state observations within the same UI session can retain the old snapshot; disconnections, switching, and unknown situations will immediately erase the snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -206,7 +206,7 @@ fn refresh_retention_requires_running_observed_binding() {
     );
 }
 
-/// 回读刚结束后重连仍可能改变 generation，分发必须再次核验服务观察。
+/// Even after the read-back is completed, reconnecting may still alter the generation process. Therefore, it is necessary to re-verify the service status again.
 ///
 /// @author kongweiguang
 #[test]
@@ -242,7 +242,7 @@ fn refresh_readback_rejects_reconnect_and_new_generation() {
     ));
 }
 
-/// 观察者离开后取消的探针必须先收尾，重返同一终端不能与旧回读并发。
+/// The probes that are canceled after the observer leaves must be cleaned up first. Re-entering the same terminal cannot be done concurrently with old read-back operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -272,7 +272,7 @@ fn returning_panel_waits_for_cancelled_probe_to_release_its_reservation() {
     assert_eq!(completed.waiters.len(), 1);
 }
 
-/// 面板切换转发时只取消自身请求，另一个面板的相同 session 操作仍由原 owner 接收回执。
+/// When switching between panels, only the own request is canceled. The same session operations on another panel are still received by the original owner.
 #[test]
 fn stale_selection_cancels_only_its_panel_request() {
     let host_id = HostId::parse("host-a").expect("valid test host");
@@ -317,7 +317,7 @@ fn stale_selection_cancels_only_its_panel_request() {
     assert!(runtime.is_current(&ports));
 }
 
-/// 恢复与 Unknown 核对只接受回读证明的原 forward 和完整 UI binding。
+/// Only the original forward and complete UI binding that are confirmed by read-back are allowed for recovery and verification with Unknown.
 ///
 /// @author kongweiguang
 #[test]
@@ -374,7 +374,7 @@ fn current_proxy_recovery_requires_exact_original_transaction_and_generation() {
     ));
 }
 
-/// 同值回读不能掩盖 CAS 失败；只有原主机的目标与版本均符合才不提示错误。
+/// Read-back with the same value cannot cover up a CAS failure; only when the target and version of the original host match will no error be reported.
 ///
 /// @author kongweiguang
 #[test]
@@ -412,7 +412,7 @@ fn future_proxy_feedback_checks_write_and_readback_independently() {
     );
 }
 
-/// 只恢复部分变量不能被已清除的代理跟踪状态误报为完全恢复。
+/// Only restoring some variables will not prevent false alarms from being triggered by the agent’s tracking system, even though the variables have been cleared.
 ///
 /// @author kongweiguang
 #[test]

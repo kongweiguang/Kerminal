@@ -1,10 +1,10 @@
-//! 查找面板模式转换回归。
+//! Find the panel mode transition regression.
 //!
 //! @author kongweiguang
 
 use super::SearchPanelMode;
 
-/// Ctrl/Cmd+F 从关闭或替换模式进入紧凑查找，不遗留替换输入行。
+/// Use Ctrl/Cmd+F to switch from the “Close” or “Replace” mode to the compact search mode. This will remove any replaced lines from the text.
 #[test]
 fn find_shortcut_keeps_replace_collapsed() {
     assert_eq!(SearchPanelMode::Closed.show_find(), SearchPanelMode::Find);
@@ -13,7 +13,7 @@ fn find_shortcut_keeps_replace_collapsed() {
     assert!(!SearchPanelMode::Find.shows_replace());
 }
 
-/// Ctrl/Cmd+H 从任意面板状态进入替换模式，不依赖已移除的工具栏入口。
+/// Press Ctrl/Cmd+H to enter the replacement mode, regardless of the current panel state. This function does not depend on the location of the removed toolbars.
 #[test]
 fn replace_shortcut_opens_replace_from_any_search_mode() {
     assert_eq!(
@@ -27,7 +27,7 @@ fn replace_shortcut_opens_replace_from_any_search_mode() {
     assert!(SearchPanelMode::Replace.shows_replace());
 }
 
-/// 关闭状态没有可见输入行，供 Escape 和显式关闭按钮共用同一业务状态。
+/// In the closed state, there are no visible input lines. This space is shared by the “Escape” button and the explicit closure button, allowing them to operate under the same business context.
 #[test]
 fn close_hides_both_find_and_replace() {
     let closed = SearchPanelMode::Replace.close();

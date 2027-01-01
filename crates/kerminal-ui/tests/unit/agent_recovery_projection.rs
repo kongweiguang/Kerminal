@@ -1,4 +1,4 @@
-//! Agent 恢复入口的纯投影回归，不创建窗口、CLI 或真实工作区。
+//! The agent restores the pure projection of the regression, without creating any windows, CLI, or actual workspace.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_domain::{
 
 use super::*;
 
-/// 下拉框只缩短视觉标签、不修改持久 title，保留历史投影回归语义。
+/// The dropdown list only shortens the visual labels, without modifying the persistent title. The historical projection regression semantics are retained.
 ///
 /// @author kongweiguang
 fn compact_title(title: &str) -> String {
@@ -33,7 +33,7 @@ fn compact_title(title: &str) -> String {
     }
 }
 
-/// 状态已单列时保留完整可读的会话名，避免将标题和退出回执竞争同一窄行。
+/// When the status is displayed on a single line, it is necessary to retain the fully readable session name to prevent the title and exit receipt from occupying the same narrow line.
 ///
 /// @author kongweiguang
 fn session_picker_label(view: &AgentSessionView, status_is_separate: bool) -> String {
@@ -45,7 +45,7 @@ fn session_picker_label(view: &AgentSessionView, status_is_separate: bool) -> St
     }
 }
 
-/// 同一 Agent 与 terminal 身份用于切换生命周期，避免测试用替换 ID 绕过恢复门禁。
+/// The same Agent and terminal identity are used for switching between different lifecycles, to avoid replacing the ID during testing and thus bypassing the gate control mechanism.
 ///
 /// @author kongweiguang
 fn recovery_view(lifecycle: SessionLifecycle) -> AgentSessionView {
@@ -90,7 +90,7 @@ fn recovery_view(lifecycle: SessionLifecycle) -> AgentSessionView {
     }
 }
 
-/// 明确继续只按会话归属刷新目标，并为候选持久化分配高于已保存绑定的新代次。
+/// It is clearly decided that the target will only be refreshed based on the session to which it belongs. Additionally, a new generation will be assigned to the candidate entries, one higher than the existing ones that have been saved.
 ///
 /// @author kongweiguang
 #[test]
@@ -149,7 +149,7 @@ fn explicit_running_continue_refreshes_only_an_eligible_scope_target() {
     );
 }
 
-/// 改名提交采用浏览器一致的 UTF-16 上限，空白无效，Enter 是唯一键盘提交事件。
+/// When submitting a name change request, the browser uses the same UTF-16 encoding standard. Blank characters are not allowed; the only valid input method is using the Enter key.
 ///
 /// @author kongweiguang
 #[test]
@@ -181,7 +181,7 @@ fn rename_input_matches_main_submission_and_length_rules() {
     assert!(!super::super::should_submit_agent_rename(&InputEvent::Blur));
 }
 
-/// 以真实保存的启动标签构造 Custom 快照，验证展示只依赖已有投影而不查询当前设置。
+/// Create a Custom snapshot using the actual saved startup label. Verify that the display only relies on existing projections without querying the current settings.
 ///
 /// @author kongweiguang
 fn custom_session_view(title: &str, launcher_label: &str) -> AgentSessionView {
@@ -211,7 +211,7 @@ fn custom_session_view(title: &str, launcher_label: &str) -> AgentSessionView {
     }
 }
 
-/// Custom 的通用默认标题改用快照中的 launcher 名，显式会话标题和内建 provider 标题仍原样展示。
+/// The default title for Custom has been changed to the launcher name in the snapshot. The explicit session title and built-in provider title remain unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -228,7 +228,7 @@ fn picker_uses_saved_custom_launcher_name_without_overriding_explicit_title() {
     assert_eq!(session_picker_label(&builtin, true), "Custom Agent");
 }
 
-/// 从运行或已退出的会话进入新建态只发出空选择事件；原列表快照和 terminal owner 仍完整。
+/// When entering the new state from a running or exited session, only empty selection events are generated; the original list snapshot and terminal owner remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -258,7 +258,7 @@ fn opening_new_chat_returns_to_launcher_without_closing_running_or_exited_owner(
     }
 }
 
-/// Pending 和 Unknown 无论 owner 运行或退出，都只能核对而不能继续启动另一个 CLI。
+/// Regardless of whether the owner is running or has stopped, the Pending and Unknown states indicate that another CLI cannot be initiated immediately.
 ///
 /// @author kongweiguang
 #[test]
@@ -284,7 +284,7 @@ fn unresolved_recovery_exposes_reconciliation_instead_of_resume() {
         }
     }
 }
-/// 未决恢复禁止归档，但不隐藏核对入口；正常未归档记录仍可归档。
+/// Pending recovery cases are no longer allowed to be archived, but the verification interface remains accessible. Normal unarchived records can still be archived.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn unresolved_recovery_disables_archive_and_keeps_reconciliation_available() {
     assert!(!agent_can_archive(&archived));
 }
 
-/// 核对结束后只有 terminal 终态或缺失才开放继续；关闭中和启动中仍保留 owner。
+/// Only when the verification is completed, and either the terminal state is valid or there are no missing values, can the process continue. During shutdown and startup phases, the “owner” information remains intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -352,7 +352,7 @@ fn confirmed_projection_resumes_only_after_terminal_owner_has_stopped() {
     assert!(!agent_can_reconcile(&archived));
 }
 
-/// 活终端仅省略重复成功提示，失败、取消中和未知结果必须保留面板反馈。
+/// For active terminals, only duplicate success notifications should be omitted. Failure, cancelations, and unknown results must still be reflected in the panel feedback.
 ///
 /// @author kongweiguang
 #[test]
@@ -367,7 +367,7 @@ fn terminal_projection_does_not_hide_failure_or_cancellation_feedback() {
     assert!(!is_terminal_success_notice("恢复结果未知"));
 }
 
-/// 仅确定失败给出配置下一步；取消与未知回执禁止诱导用户改设置后重放。
+/// If the cancel operation is successful, proceed with the next step of configuration. If the cancel operation fails, prevent users from changing settings and replaying the process.
 ///
 /// @author kongweiguang
 #[test]
@@ -388,7 +388,7 @@ fn launcher_setup_help_preserves_cancel_and_unknown_outcome_boundaries() {
     ));
 }
 
-/// 历史行的恢复待核对会话仍保留核对入口，且不会当作可继续会话。
+/// The sessions for the restored historical rows still retain the verification entry and will not be considered as valid sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -412,7 +412,7 @@ fn history_actions_keep_unresolved_recovery_accessible() {
     }
 }
 
-/// 正常状态要求明确零码成功；非零/信号保留失败，缺少或矛盾回执不冒称成功。
+/// In normal circumstances, it is required that zero codes be successfully processed. If non-zero codes are retained, or if there are any errors or contradictions in the feedback messages, such cases cannot be considered as successful outcomes.
 ///
 /// @author kongweiguang
 #[test]
@@ -521,7 +521,7 @@ fn exited_agent_projection_distinguishes_success_failure_and_unconfirmed_result(
     assert_eq!(header.tone, TerminalStatusTone::Error);
 }
 
-/// Continue 顶栏入口只投影现有恢复门禁，Pending/Unknown 不会被退出态 CTA 绕过。
+/// Continue: The top bar entry only reflects the currently enabled gate. Pending/Unknown states will not be bypassed by the exit state CTA.
 ///
 /// @author kongweiguang
 #[test]
@@ -548,7 +548,7 @@ fn visible_continue_uses_existing_resume_gate() {
     assert!(!should_render_continue(Some(&unresolved)));
 }
 
-/// 标题保持会话名；正常运行不额外占用顶栏，异常和退出状态仍由状态行表达。
+/// The title remains the same as the session name; normal operations do not occupy additional space in the top bar. Abnormal conditions and exit states are still indicated by the status bar.
 ///
 /// @author kongweiguang
 #[test]
@@ -563,7 +563,7 @@ fn session_picker_keeps_title_without_redundant_running_status() {
     assert!(terminal_header_status_row(Some(&running), true, None, false).is_none());
 }
 
-/// 只有已核实 provider 恢复能力才暴露 Continue；未知或明确不支持仍保留历史新建入口。
+/// Only those providers whose recovery capabilities have been verified can be used. Continuing will expose the system to risks; those providers with unknown or undisclosed recovery capabilities should not be used. It is recommended to keep all newly created entries from previous versions intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -583,7 +583,7 @@ fn resume_requires_verified_provider_capability() {
     assert!(should_render_continue(Some(&view)));
 }
 
-/// 只有同一 Agent 的 Conflict/NotFound 操作拒绝可由 Exited 读回收敛；真实错误和未知回执保留。
+/// Only conflicts/unknown operations rejected by the same agent can be read and reclaimed after being exited; real errors and unknown responses are retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -653,7 +653,7 @@ fn terminal_operation_feedback_clears_only_after_same_agent_exited_readback() {
     );
 }
 
-/// 较窄的退出拒绝不覆盖真实 runtime 故障或尚未核实的操作结果。
+/// The narrow definition of “exit refusal” does not include true runtime failures or results that have not been verified yet.
 ///
 /// @author kongweiguang
 #[test]
@@ -689,7 +689,7 @@ fn terminal_feedback_precedence_preserves_runtime_and_unknown_results() {
     ));
 }
 
-/// 旧 PTY 故障只在显式 Resume 成功返回同 Agent 的新 Running owner 后收敛。
+/// The issue with the old PTY only resolved after an explicit Resume operation was successful, and the agent was assigned a new running owner.
 ///
 /// @author kongweiguang
 #[test]

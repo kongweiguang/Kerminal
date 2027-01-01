@@ -1,4 +1,4 @@
-//! Kit 焦点陷阱在重复句柄和空内部 Tab 顺序下的真实按键回归。
+//! The real keystrokes during the repetition of the handle and the empty space under the Tab sequence in the Kit focus trap.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ struct FocusFixture {
 }
 
 impl Render for FocusFixture {
-    /// 重复渲染同一焦点句柄，保留真实 TabStopMap 的身份覆盖与顺序，模拟组合控件边界。
+    /// Repeatedly render the same focus handle, preserving the original TabStopMap identity and order, to simulate the boundaries of combined controls.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -45,11 +45,11 @@ impl Render for FocusFixture {
             .focus_trap("focus-empty-trap", &self.trap);
         let content = div().size_full().flex();
         match self.kind {
-            // Tab 顺序为 A / trap / B / A，真实遍历为 B -> A -> A。
+            // The tab order is A/trap/B/A. However, the actual traversal sequence is B -> A -> A.
             FocusFixtureKind::ForwardDuplicate => {
                 content.child(first).child(trap).child(other).child(second)
             }
-            // Shift+Tab 顺序为 B / trap / A / A，真实遍历为 B -> A -> A。
+            // The sequence of keys used for Shift+Tab is B/trap/A/A. In reality, the traversal order is B -> A -> A.
             FocusFixtureKind::BackwardDuplicate => {
                 content.child(other).child(trap).child(first).child(second)
             }
@@ -58,7 +58,7 @@ impl Render for FocusFixture {
     }
 }
 
-/// 独立窗口只初始化真实 Kit Root 和焦点句柄，不依赖设置页面的控件数量或异步状态。
+/// The independent window only initializes the actual Kit Root and the focus handle, without relying on the number of controls on the setup page or asynchronous states.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -94,7 +94,7 @@ fn fixture(
     (trap, repeated, other, visual)
 }
 
-/// 先核对 GPUI 实际遍历形成不经过入口的环，再通过真实 Root 按键检查原焦点恢复。
+/// First, verify that the GPUI actually avoids passing through any loops at the entrance points. Then, use the actual Root button to check whether the focus is properly restored.
 ///
 /// @author kongweiguang
 fn assert_duplicate_cycle_recovers(app: &mut TestAppContext, kind: FocusFixtureKind, key: &str) {
@@ -118,7 +118,7 @@ fn assert_duplicate_cycle_recovers(app: &mut TestAppContext, kind: FocusFixtureK
     assert!(visual.update(|window, _| trap.is_focused(window)));
 }
 
-/// 正向遍历进入共享句柄自环时必须结束且保留 trap 入口焦点。
+/// When traversing the shared handle in a forward direction, it must be terminated, and the focus of the trap entry should be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -126,7 +126,7 @@ fn focus_trap_forward_duplicate_handle_recovers(app: &mut TestAppContext) {
     assert_duplicate_cycle_recovers(app, FocusFixtureKind::ForwardDuplicate, "tab");
 }
 
-/// 反向遍历也必须识别不包含首次外部焦点的重复句柄环。
+/// The reverse traversal must also identify duplicate handle cycles that do not contain the initial external focus point.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -134,7 +134,7 @@ fn focus_trap_backward_duplicate_handle_recovers(app: &mut TestAppContext) {
     assert_duplicate_cycle_recovers(app, FocusFixtureKind::BackwardDuplicate, "shift-tab");
 }
 
-/// 无内部 TabStop 时双向移动都应恢复入口，而不是让焦点落在背景控件。
+/// When there is no internal TabStop position, bidirectional movement should restore the focus to the appropriate control, rather than causing the focus to fall on background controls.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

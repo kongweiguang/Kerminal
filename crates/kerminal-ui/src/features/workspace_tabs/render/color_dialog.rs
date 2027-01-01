@@ -1,4 +1,4 @@
-//! 标签组自定义颜色弹框；复用共享 HSV 色盘并提供当前主题下的实时组头预览。
+//! Custom color dialog for tab groups; reuses the shared HSV color wheel and provides a live group-header preview for the current theme.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_application::workspace::WorkspaceTabGroupColor;
 use super::super::{WorkspaceTabEvent, WorkspaceTabs, hsla_to_custom_hex, tab_group_color_tint};
 use crate::{features::preferences::color_picker::ColorPickerView, theme::ThemeTokens};
 
-/// 自定义颜色弹框正文：仅持有临时色盘状态，在用户明确点击“应用”前不改写工作区快照。
+/// Body of the custom color dialog: holds only temporary wheel state and never modifies the workspace snapshot until the user explicitly clicks "Apply".
 ///
 /// @author kongweiguang
 struct GroupCustomColorDialogContent {
@@ -33,7 +33,7 @@ struct GroupCustomColorDialogContent {
 }
 
 impl GroupCustomColorDialogContent {
-    /// 以分组当前实际色值为起点初始化色盘，并默认展示 HEX 字段，用户仍可切换 RGB/HSL。
+    /// Initializes the wheel from the group's actual current color, shows the HEX field by default, and still lets the user switch to RGB/HSL.
     ///
     /// @author kongweiguang
     fn new(
@@ -59,7 +59,7 @@ impl GroupCustomColorDialogContent {
         }
     }
 
-    /// 返回当前色盘预览值，回退到打开时的初始颜色，保证提交始终得到有效 `#rrggbb`。
+    /// Returns the current wheel preview value, falling back to the color captured at open so submission always yields a valid `#rrggbb`.
     ///
     /// @author kongweiguang
     fn current_color(&self, cx: &App) -> Hsla {
@@ -71,7 +71,7 @@ impl GroupCustomColorDialogContent {
 }
 
 impl Render for GroupCustomColorDialogContent {
-    /// 上方呈现与顶部标签栏同构的分组徽标实时预览，下方复用共享原生 HSV 色盘。
+    /// Shows a live badge preview matching the top tab bar above, and reuses the shared native HSV color wheel below.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -148,8 +148,8 @@ impl Render for GroupCustomColorDialogContent {
     }
 }
 
-/// 打开指定标签组的自定义颜色弹框；捕获稳定 group ID，确认后仅发一次 `SetGroupColor`。
-/// 取消或 Escape 直接关闭，不修改任何工作区状态。
+/// Opens the custom color dialog for the specified tab group; captures a stable group ID and emits `SetGroupColor` once on confirmation.
+/// Cancel or Escape closes directly without modifying any workspace state.
 ///
 /// @author kongweiguang
 pub(super) fn open_custom_group_color_dialog(

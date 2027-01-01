@@ -1,4 +1,4 @@
-//! RDP 剪贴板与原生文件拖放的窗口和异步回归。
+//! RDP clipboard and native file drag-and-drop functionality, along with asynchronous regression.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ struct MockClipboard {
 
 #[async_trait]
 impl RdpSystemClipboardPort for MockClipboard {
-    /// 先捕获本次快照，再由测试控制回执顺序，覆盖迟到读取。
+    /// First, capture the current snapshot. Then, control the order of test responses to cover any late reads.
     async fn read(&self) -> AppResult<Option<RdpClipboardContent>> {
         let content = self.content.lock().expect("clipboard").clone();
         let gate = self.read_gate.lock().expect("read gate").take();
@@ -32,24 +32,24 @@ impl RdpSystemClipboardPort for MockClipboard {
         Ok(content)
     }
 
-    /// 文本端口保持完整契约，视图优先使用 GPUI 的同步文本写入。
+    /// The contract of the port remains intact, and the view prioritizes using the synchronized text writing function of GPUI.
     async fn write_text(&self, text: String) -> AppResult<()> {
         self.write(RdpClipboardContent::Text(text)).await
     }
 
-    /// 记录真实传入的 PNG，并允许测试延迟写入回执。
+    /// Record the actual PNG files that are transmitted, and allow for delayed writing of acknowledgments during testing.
     async fn write_image_png(&self, bytes: Arc<[u8]>) -> AppResult<()> {
         self.write(RdpClipboardContent::ImagePng(bytes)).await
     }
 
-    /// 文件保持原有顺序，模拟系统粘贴板读回相同路径。
+    /// The files remain in their original order. It’s simulated that the system clipboard reads back files from the same path.
     async fn write_files(&self, paths: Vec<PathBuf>) -> AppResult<()> {
         self.write(RdpClipboardContent::Files(paths)).await
     }
 }
 
 impl MockClipboard {
-    /// 将写入和随后读回绑定，使测试能发现双向回声。
+    /// By binding the writing process to the subsequent reading operation, the test can detect bidirectional echoes.
     async fn write(&self, content: RdpClipboardContent) -> AppResult<()> {
         let gate = self.write_gate.lock().expect("write gate").take();
         if let Some(gate) = gate {
@@ -64,7 +64,7 @@ impl MockClipboard {
     }
 }
 
-/// 交替推进 GPUI 和独立 Tokio 测试运行时，不等待真实系统时间。
+/// When alternating between running GPUI and the standalone Tokio test environment, do not wait for the actual system time to change.
 fn pump(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     for _ in 0..8 {
         visual.run_until_parked();
@@ -73,7 +73,7 @@ fn pump(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 连接内存句柄并注入模拟端口，不读取用户配置或真实剪贴板。
+/// Connect the memory handle and inject a simulated port. Do not read user configurations or the actual clipboard.
 fn connect(
     view: &Entity<RdpSessionView>,
     visual: &mut VisualTestContext,
@@ -94,7 +94,7 @@ fn connect(
     });
 }
 
-/// 使用画布实际命中区域投递文件，避免测试绕过拖放入口。
+/// Use the actual area where the files are delivered on the canvas, to avoid testing scenarios that involve bypassing the drag-and-drop interface.
 fn drop_on_canvas(
     view: &Entity<RdpSessionView>,
     visual: &mut VisualTestContext,
@@ -119,7 +119,7 @@ fn drop_on_canvas(
     visual.simulate_event(FileDropEvent::Submit { position });
 }
 
-/// 模拟完整 Ctrl+V，便于验证剪贴板投递和按键之间的顺序。
+/// Simulates the full Ctrl+V operation, which helps to verify the order of events when using the clipboard and pressing keys.
 fn press_paste(visual: &mut VisualTestContext) {
     visual.simulate_modifiers_change(Modifiers {
         control: true,
@@ -135,7 +135,7 @@ fn press_paste(visual: &mut VisualTestContext) {
     visual.simulate_modifiers_change(Modifiers::none());
 }
 
-/// 三种类型均精确发送一次；文件顺序变化不会造成重复发布。
+/// All three types are sent exactly once; the order of files does not cause any duplicate transmissions.
 #[gpui_kit::test]
 fn rdp_clipboard_local_types_and_duplicates(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -175,14 +175,14 @@ fn rdp_clipboard_local_types_and_duplicates(app: &mut TestAppContext) {
     assert_eq!(commands.lock().unwrap().len(), 4);
 }
 
-/// 远端图片和文件完成系统写入后展示提示，读回同一内容不会再次发送。
+/// After the remote images and files are written to the system, a prompt will be displayed. Reading back the same content will not result in another transmission of the data.
 #[gpui_kit::test]
 fn rdp_clipboard_remote_writes_and_echo_suppression(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
     let port = Arc::new(MockClipboard::default());
     let commands = Arc::new(Mutex::new(Vec::new()));
     connect(&view, visual, port.clone(), commands.clone());
-    // 模拟 PNG 完整结束块，系统内存读回可能额外带有分配对齐字节。
+    // The simulation of the complete PNG end block is completed. It’s possible that the system memory will read back some additional bytes that need to be aligned properly.
     let image: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xaeB\x60\x82"[..]);
     let paths = vec![PathBuf::from("remote-file")];
     for (event, expected) in [
@@ -218,7 +218,7 @@ fn rdp_clipboard_remote_writes_and_echo_suppression(app: &mut TestAppContext) {
     visual.update(|_, app| assert!(view.read(app).clipboard_message().is_none()));
 }
 
-/// 读回与按键依次完成；较慢的系统读取不能让 Ctrl+V 先到远端。
+/// Reading back occurs in sequence with key presses. For systems with slower processing capabilities, it’s not possible to use Ctrl+V to send the data to the remote side immediately.
 #[gpui_kit::test]
 fn rdp_clipboard_paste_waits_for_read_and_preserves_key_order(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -298,7 +298,7 @@ fn rdp_clipboard_paste_waits_for_read_and_preserves_key_order(app: &mut TestAppC
     assert!(clipboard_ix < press_ix && press_ix < release_ix && release_ix < ctrl_up_ix);
 }
 
-/// 并发远端更新按顺序写入，较慢的旧图片不能覆盖后到的文件。
+/// Concurrent updates are performed in a sequential manner. Older, less reliable images cannot overwrite files that come later.
 #[gpui_kit::test]
 fn rdp_clipboard_remote_writes_preserve_latest_content(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -342,7 +342,7 @@ fn rdp_clipboard_remote_writes_preserve_latest_content(app: &mut TestAppContext)
     assert!(commands.lock().unwrap().is_empty());
 }
 
-/// 远端文本写入 GPUI 并抑制回声；无系统端口时仍可发送本地文本。
+/// Write remote text to GPUI and suppress echoes; it’s still possible to send local text even when there are no system ports available.
 #[gpui_kit::test]
 fn rdp_clipboard_remote_text_and_headless_fallback(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -389,7 +389,7 @@ fn rdp_clipboard_remote_text_and_headless_fallback(app: &mut TestAppContext) {
     );
 }
 
-/// 写入失败只显示非致命提示，不记录成功摘要，重试仍能发布。
+/// If the write operation fails, only non-fatal errors will be displayed; no success details will be recorded. Retries can still be performed to successfully publish the content.
 #[gpui_kit::test]
 fn rdp_clipboard_failed_remote_write_is_visible_and_retryable(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -419,7 +419,7 @@ fn rdp_clipboard_failed_remote_write_is_visible_and_retryable(app: &mut TestAppC
     );
 }
 
-/// 断开会使旧读取和旧写入回执失效，不能给新会话发送数据或提示。
+/// Disconnecting will render old read and write acknowledgments ineffective, preventing the sending of data or notifications to new sessions.
 #[gpui_kit::test]
 fn rdp_clipboard_late_results_do_not_leak_to_reconnect(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -467,7 +467,7 @@ fn rdp_clipboard_late_results_do_not_leak_to_reconnect(app: &mut TestAppContext)
                 },
                 cx,
             );
-            // 协议自身的重连可以沿用打开代次，仍不得显示旧写入回执。
+            // The reconnection of the protocol itself can continue using the same generation, and the old acknowledgment messages still should not be displayed.
             view.phase = RdpViewPhase::Session(RdpSessionPhase::Connected);
         })
     });
@@ -476,7 +476,7 @@ fn rdp_clipboard_late_results_do_not_leak_to_reconnect(app: &mut TestAppContext)
     visual.update(|_, app| assert!(view.read(app).clipboard_message().is_none()));
 }
 
-/// 成功拖放会替换远端剪贴板；随后粘贴相同本地内容时必须先重新发送。
+/// A successful drag-and-drop operation will replace the remote clipboard. Therefore, if you want to paste the same local content again, you will need to send it back to the local clipboard first.
 #[gpui_kit::test]
 fn rdp_clipboard_paste_resends_local_content_after_file_drop(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -524,7 +524,7 @@ fn rdp_clipboard_paste_resends_local_content_after_file_drop(app: &mut TestAppCo
     assert!(drop_ix < resend_ix && resend_ix < paste_ix);
 }
 
-/// 已受理拖放使在途读取失效，但等待中的粘贴按键仍须由新读取继续投递。
+/// The accepted drag-and-drop operation has caused the in-transit reading to become ineffective. However, the pending paste button operations will still be processed by the new reader.
 #[gpui_kit::test]
 fn rdp_clipboard_drop_restarts_pending_paste_read(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -567,7 +567,7 @@ fn rdp_clipboard_drop_restarts_pending_paste_read(app: &mut TestAppContext) {
         );
     }
     *port.content.lock().unwrap() = Some(RdpClipboardContent::Text("local A".into()));
-    // 画布接收路径由独立拖放回归覆盖；这里直接进入已受理后的状态边界。
+    // The canvas receiving path is now covered by the independent drag-and-drop regression mechanism. It directly enters the state where the request has been processed.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.session
@@ -613,7 +613,7 @@ fn rdp_clipboard_drop_restarts_pending_paste_read(app: &mut TestAppContext) {
     assert!(drop_ix < resend_ix && resend_ix < paste_ix);
 }
 
-/// 拖放不取消已排队的远端写入；这些旧回执不能使后续粘贴误判成回声。
+/// Drag-and-drop does not cancel the queued remote writes; these old receipts cannot cause subsequent pasting to be misjudged as echoes.
 #[gpui_kit::test]
 fn rdp_clipboard_drop_keeps_remote_writes_without_restoring_stale_digest(app: &mut TestAppContext) {
     let (runtime, view, visual, _) = mount(app, false);
@@ -679,14 +679,14 @@ fn rdp_clipboard_drop_keeps_remote_writes_without_restoring_stale_digest(app: &m
     assert!(drop_ix < resend_ix && resend_ix < paste_ix);
 }
 
-/// 按入队顺序唤醒，取消已唤醒的队首后交给下一位，新任务不能抢占等待者。
+/// Wake up according to the queueing order. Cancel the wake-up of the current task and pass it on to the next person. New tasks cannot preempt those waiting in line.
 #[test]
 fn rdp_clipboard_lock_is_fifo_and_cancellation_safe() {
     use std::task::{Context as TaskContext, Poll, Wake, Waker};
 
     struct CountWake(Arc<AtomicUsize>);
     impl Wake for CountWake {
-        /// 独立计数可区分旧句柄、队首和后续等待者。
+        /// Independent counting can distinguish between old handles, the head of the queue, and subsequent waiters.
         fn wake(self: Arc<Self>) {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
@@ -764,7 +764,7 @@ fn rdp_clipboard_lock_is_fifo_and_cancellation_safe() {
     );
 }
 
-/// 原生拖放事件经过真实 GPUI 画布命中并使用释放坐标；断开后不再接收文件。
+/// The native drag-and-drop event involves actual hit events on the GPUI canvas, followed by the use of release coordinates. After the connection is severed, no more files will be received.
 #[gpui_kit::test]
 fn rdp_clipboard_external_file_drop_targets_canvas_only_when_connected(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);

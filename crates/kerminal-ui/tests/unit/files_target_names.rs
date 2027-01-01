@@ -1,4 +1,4 @@
-//! 文件目标名称投影应提高可读性，同时始终保留稳定目标身份。
+//! The file target name should be made more readable, while still maintaining the stability of the target identity.
 //!
 //! @author kongweiguang
 
@@ -13,14 +13,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::{FileTargetNameKey, FileTargetNameLookup, FileTargetNameState, PendingFileTargetName};
 
-/// 使用真实领域解析器构造远端路径，避免测试复制 endpoint 的路径规则。
+/// Use a real domain parser to generate remote paths, thereby avoiding the need to test the path rules of cloned endpoints.
 ///
 /// @author kongweiguang
 fn remote(host_id: &HostId, path: &str) -> FileEndpoint {
     FileEndpoint::remote(host_id.clone(), path).expect("remote path should be valid")
 }
 
-/// 容器端点的路径不参与目标名称缓存键，但宿主、运行时与容器 ID 都参与。
+/// The path of the container endpoint is not included in the target name cache key, but it is included in the host, runtime, and container IDs.
 ///
 /// @author kongweiguang
 fn container(target: &ContainerTarget, path: &str) -> FileEndpoint {
@@ -32,7 +32,7 @@ fn container(target: &ContainerTarget, path: &str) -> FileEndpoint {
     }
 }
 
-/// 左右目录或多个路径指向同一容器时复用一个精确名称快照。
+/// When the left and right directories or multiple paths point to the same container, use a single exact name snapshot for duplication.
 ///
 /// @author kongweiguang
 #[test]
@@ -67,7 +67,7 @@ fn target_keys_deduplicate_paths_but_keep_complete_container_identity() {
     );
 }
 
-/// 名称投影用于紧凑主标签，详情仍带完整 HostId 和远端路径以供核对目标。
+/// The name projection is used for compact master labels. For more details, please refer to the complete HostId and remote path information, which are useful for verifying the target.
 ///
 /// @author kongweiguang
 #[test]
@@ -90,7 +90,7 @@ fn resolved_host_name_keeps_full_identity_in_details() {
     assert!(detail.contains("/srv/app/config.toml"));
 }
 
-/// 容器与宿主名称可并列显示，详情继续保留 runtime、双方完整 ID 和容器内路径。
+/// The names of containers and hosts can be displayed side by side. For more details, please keep track of the runtime, complete IDs of both parties, and the paths within the container.
 ///
 /// @author kongweiguang
 #[test]
@@ -129,7 +129,7 @@ fn resolved_container_display_retains_exact_target_and_path() {
     assert!(detail.contains("/app/settings.toml"));
 }
 
-/// 解析失败时仍以短标签和完整详情区分目标，名称服务故障不阻断文件浏览。
+/// Even when parsing fails, the target can still be distinguished by its short label and detailed information. Name service failures do not interfere with file browsing.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn missing_name_falls_back_to_short_label_and_full_id() {
     assert!(detail.contains(host_id.as_str()));
 }
 
-/// 移出会话后同一主机重新进入时，旧代次回执不能覆盖新的名称查询。
+/// When a user exits a session and re-enters the same host, the old generation's reply messages cannot overwrite the new name queries.
 ///
 /// @author kongweiguang
 #[test]
@@ -168,7 +168,7 @@ fn reopened_same_target_rejects_old_generation_and_accepts_current_result() {
     assert!(cancellation.is_cancelled());
     assert!(!state.complete(&key, 4, Ok(Some("late name".to_owned()))));
 
-    // 模拟相同 HostId 再次进入 FilesPane 后重新发出的新一代请求。
+    // It represents a new request sent again, after entering the FilesPane with the same HostId.
     state.active.insert(key.clone());
     state.pending.insert(
         key.clone(),

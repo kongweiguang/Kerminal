@@ -1,4 +1,4 @@
-//! 工作区 Context inspector 的只读实体与刷新生命周期。
+//! The read-only entities and refresh lifecycle of the workspace Context inspector.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use projection::command_block_artifact_index;
 
 const AGENT_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Agent 列表的真实读取状态；失败不会被压成“没有关联会话”。
+/// The actual reading status of the agent list; failures will not be marked as “no associated sessions”.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextAgentIndexState {
     Unavailable,
@@ -46,7 +46,7 @@ pub enum ContextAgentIndexState {
     Failed,
 }
 
-/// 只读面板导航意图交还 Root；切换目标不会写入或重绑 Agent 首选目标。
+/// The read-only panel indicates that the intention is to restore the Root state. Changing the target will not result in any changes being written to or re-binding the Agent’s preferred target.
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum ContextPanelEvent {
     Navigate(ContextNavigationTarget),
@@ -56,7 +56,7 @@ pub(crate) enum ContextPanelEvent {
     },
 }
 
-/// Context 面板消费真实业务列表和不可变 workspace 投影，不持有连接或终端资源。
+/// The Context panel consumes the actual business list and immutable workspace projections. It does not hold any connection or terminal resources.
 pub(crate) struct ContextPanel {
     agents: Option<Arc<dyn AgentService>>,
     sessions: Option<Arc<dyn SessionService>>,
@@ -75,7 +75,7 @@ pub(crate) struct ContextPanel {
     collapsed_sections: std::collections::BTreeSet<ContextSection>,
 }
 
-/// 面板只支持固定 inspector 分区，不为每个字段建立通用表单状态。
+/// The panel only supports fixing the inspector’s layout; it does not maintain generic form states for each field.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum ContextSection {
     Target,
@@ -89,7 +89,7 @@ pub(super) enum ContextSection {
 impl EventEmitter<ContextPanelEvent> for ContextPanel {}
 
 impl Drop for ContextPanel {
-    /// Entity 销毁时取消 watcher；订阅等待会醒来，受监督的应用查询仍等待协作清理。
+    /// When the entity is destroyed, the watcher is canceled. The subscription will wait for a while, and the supervised applications continue to wait for coordination to complete.
     fn drop(&mut self) {
         self.cancel_refresh();
         self.cancel_artifact_watch();
@@ -97,7 +97,7 @@ impl Drop for ContextPanel {
 }
 
 impl ContextPanel {
-    /// 注入应用 Agent 查询与共享执行器，初始状态明确为未加载且不触发后台轮询。
+    /// The application agent is injected along with the executor for querying and sharing data. Its initial state is set to “unloaded”, meaning that it does not trigger any background polling processes.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -127,7 +127,7 @@ impl ContextPanel {
         }
     }
 
-    /// 以同一个 SessionService 读取显式活动 session 的受限 OSC 133 摘要，不接触终端正文。
+    /// Use the same SessionService to retrieve the detailed summary of the restricted OSC 133 for the active session. No access to the terminal’s actual content is required.
     ///
     /// @author kongweiguang
     pub(crate) fn with_sessions(mut self, sessions: Arc<dyn SessionService>) -> Self {
@@ -136,14 +136,14 @@ impl ContextPanel {
         self
     }
 
-    /// 为宿主比较快照提供只读访问，避免不变的投影反复唤醒 inspector。
+    /// Provide read-only access to the snapshot for the host, to avoid repeatedly waking up the inspector with unchanged projections.
     ///
     /// @author kongweiguang
     pub(crate) fn projection(&self) -> &ContextWorkspaceProjection {
         &self.projection
     }
 
-    /// Root 传入同一工作区状态快照；普通 Tab 切换只更新 inspector 投影，不改 Agent 绑定。
+    /// The Root transmits the snapshot of the same workspace; the normal Tab switch only updates the inspector projection, without changing the Agent binding.
     ///
     /// @author kongweiguang
     pub(crate) fn set_projection(
@@ -168,7 +168,7 @@ impl ContextPanel {
         cx.notify();
     }
 
-    /// Root 传入右栏当前明确选择的 Agent 身份；普通 Tab 变化不会重写此选择或其目标绑定。
+    /// The Root field in the right rail represents the Agent identity that is currently selected. Changes made in the regular tab will not override this selection or its target binding.
     ///
     /// @author kongweiguang
     pub(crate) fn set_selected_agent(
@@ -187,7 +187,7 @@ impl ContextPanel {
         }
     }
 
-    /// 仅在 Context 可见时刷新 Agent 与终端摘要；隐藏后取消两类任务并丢弃迟到结果。
+    /// The agent and terminal summaries are refreshed only when they are visible in the context. After hiding them, both types of tasks are canceled, and any late results are discarded.
     ///
     /// @author kongweiguang
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -213,7 +213,7 @@ impl ContextPanel {
         }
     }
 
-    /// 仅面板活动时刷新 Agent 与当前 session 的 OSC 摘要，隐藏面板不启动后台扫描。
+    /// Only when the panel is active will the agent be refreshed, and an OSC summary for the current session will be generated. When the panel is hidden, no background scanning will occur.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -224,7 +224,7 @@ impl ContextPanel {
         self.start_artifact_watch(cx);
     }
 
-    /// 折叠或展开单个固定分区，不改变后台业务状态或刷新周期。
+    /// Folding or unfolding a single fixed partition does not affect the background services or their refresh cycles.
     pub(super) fn toggle_section(&mut self, section: ContextSection, cx: &mut Context<Self>) {
         if !self.collapsed_sections.remove(&section) {
             self.collapsed_sections.insert(section);
@@ -232,17 +232,17 @@ impl ContextPanel {
         cx.notify();
     }
 
-    /// 只有真实 AgentService 列表能标记为 Fresh；未装配或失败不会显示成功空列表。
+    /// Only the actual list of AgentServices can be marked as “Fresh”. Those that are not installed or have failed will not be displayed as a successful result.
     pub(super) fn agent_index_state(&self) -> &ContextAgentIndexState {
         &self.agent_state
     }
 
-    /// 按当前目标身份计算关联会话，不从不相关 Tab 或失效 session 回退到其它 Agent。
+    /// Fallback to the associated session based on the current target identity, and never revert to other Agents from unrelated tabs or invalid sessions.
     pub(super) fn associated_agents(&self) -> Vec<ContextAgentSummary> {
         associated_agent_summaries(&self.projection, &self.agent_views)
     }
 
-    /// 按 Root 提供的稳定 id 读取当前服务快照，不以列表首项代替失效选择。
+    /// Read the current service snapshot using the stable ID provided by Root. Do not use the first item in the list to replace the invalid selection.
     ///
     /// @author kongweiguang
     pub(super) fn selected_agent(&self) -> Option<&AgentSessionView> {
@@ -255,12 +255,12 @@ impl ContextPanel {
             .find(|view| &view.session.agent_session_id == id)
     }
 
-    /// 分区状态只由用户显式折叠；默认展示完整上下文以保留旧 inspector 的信息密度。
+    /// The status of each partition is only explicitly displayed by the user. By default, the entire context is shown to preserve the information density provided by the previous version of the inspector.
     pub(super) fn section_collapsed(&self, section: ContextSection) -> bool {
         self.collapsed_sections.contains(&section)
     }
 
-    /// 新一轮查询取消旧请求，并以代次阻止旧结果覆盖刚切换的工作区目标。
+    /// The new round of queries cancels the old requests, and the old results are blocked from overwriting the targets in the newly switched workspace.
     fn start_refresh_loop(&mut self, cx: &mut Context<Self>) {
         self.cancel_refresh();
         let Some(agents) = self.agents.clone() else {
@@ -322,7 +322,7 @@ impl ContextPanel {
         .detach();
     }
 
-    /// 取消只发送协作 token 并失效当前代次；应用用例 future 仍由共享 executor 管理。
+    /// Cancel will only send the collaboration token and invalidate the current generation; the use case “future” will still be managed by the shared executor.
     fn cancel_refresh(&mut self) {
         self.refresh_generation = self.refresh_generation.wrapping_add(1).max(1);
         if let Some(cancellation) = self.refresh_cancellation.take() {
@@ -330,7 +330,7 @@ impl ContextPanel {
         }
     }
 
-    /// 重置为与实际接线状态一致的 loading、unavailable 或 not-connected 状态。
+    /// Reset to the loading, unavailable, or not-connected state that matches the actual wiring situation.
     ///
     /// @author kongweiguang
     fn reset_command_artifacts(&mut self) {
@@ -349,7 +349,7 @@ impl ContextPanel {
         };
     }
 
-    /// 取消旧 session 的 OSC 订阅；取消代次与 Agent 列表分开，避免两类来源互相覆盖。
+    /// Cancel the OSC subscription for the old session; separate the generation from the agent list to avoid overlapping between the two sources.
     ///
     /// @author kongweiguang
     fn cancel_artifact_watch(&mut self) {
@@ -359,7 +359,7 @@ impl ContextPanel {
         }
     }
 
-    /// 对捕获的 session 先订阅再读快照，事件仅触发重读；不会切 Tab 或回退到其它 session。
+    /// For the captured sessions, subscribe first and then read the snapshot. The event only triggers a reread; there is no switch to another tab or fallback to other sessions.
     ///
     /// @author kongweiguang
     fn start_artifact_watch(&mut self, cx: &mut Context<Self>) {
@@ -454,7 +454,7 @@ impl ContextPanel {
                     break;
                 }
 
-                // Resize/title 不改变命令块，跳过无关通知以免高频布局操作重复读取快照。
+                // Resizing/title does not change the command block. Ignoring irrelevant notifications prevents repeated reading of snapshots due to frequent layout operations.
                 let should_read_again = loop {
                     match subscription.recv(&panel_cancellation).await {
                         Ok(Some(change))
@@ -479,7 +479,7 @@ impl ContextPanel {
         .detach();
     }
 
-    /// 将权威快照替换为仅含安全状态的发现项，不保留命令正文或错误细节。
+    /// Replace authoritative snapshots with discovery items that only contain security status information. Do not retain the command text or error details.
     ///
     /// @author kongweiguang
     fn apply_command_block_snapshot(
@@ -491,7 +491,7 @@ impl ContextPanel {
         cx.notify();
     }
 
-    /// 查询失败只显示不可用，避免将缺失权限、断开或实现缺项误报成空结果。
+    /// If the query fails, only unavailable results will be displayed. This helps prevent false positives due to missing permissions, disconnected connections, or other issues.
     ///
     /// @author kongweiguang
     fn apply_artifact_error(
@@ -512,7 +512,7 @@ impl ContextPanel {
         cx.notify();
     }
 
-    /// 只保存真实列表或安全公开错误；不会把调用失败伪装成无关联 Agent。
+    /// Only the actual list of errors or safe and public errors will be saved. Failed calls will not be disguised as being related to any agents.
     fn apply_agent_result(
         &mut self,
         result: kerminal_application::AppResult<Vec<AgentSessionView>>,
@@ -530,13 +530,13 @@ impl ContextPanel {
 }
 
 impl Render for ContextPanel {
-    /// 主题令牌覆盖浅色、深色和跟随系统，所有内容仅展示安全元数据。
+    /// The theme tokens support both light-colored and dark-colored styles, as well as custom styles. All displayed content includes only security-related metadata.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_panel(window, cx)
     }
 }
 
-/// 结合面板隐藏与应用退出取消请求，同时继续等待只读查询响应完成。
+/// Combine the panel hiding with the application exit cancel request, while continuing to wait for the read-only query response to complete.
 ///
 /// @author kongweiguang
 async fn await_agent_list_with_cancellation<F>(
@@ -557,7 +557,7 @@ where
     .await
 }
 
-/// 通知用例取消后仍轮询原 future，直到它完成清理并返回真实结果。
+/// After the cancel is notified, the original future will still be polled until it completes cleaning up and returns the actual result.
 ///
 /// @author kongweiguang
 async fn await_with_cooperative_cancellation<T, F>(

@@ -1,4 +1,4 @@
-//! 文件工作区的 Kit 虚拟树绘制；行操作统一回到 FilesPane 既有用例。
+//! The virtual tree drawing of the file workspace; the row operations are unified back to the FilesPane, which is already a known use case.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use crate::features::files::{
     tree::{TreeNode, TreeNodeMap},
 };
 
-/// 拖拽选择与目录代次一起捕获，避免刷新后把旧选择解释为新目录中的文件。
+/// Dragging and selecting capture the generation along with the directory, preventing the old selections from being interpreted as files in the new directory after refreshing.
 struct TreeDragSource {
     directory: FileEndpoint,
     generation: u64,
@@ -38,7 +38,7 @@ struct TreeDragSource {
     included_descendants: usize,
 }
 
-/// 树行共享的目录快照、pane 目标和样式集中保存，避免回调位置参数错配。
+/// The directory snapshots shared in a tree structure, as well as pane targets and styles, are stored together to avoid mismatches in callback position parameters.
 struct TreeRowRenderContext<'a> {
     side: usize,
     node_map: &'a TreeNodeMap,
@@ -48,7 +48,7 @@ struct TreeRowRenderContext<'a> {
     theme: ThemeTokens,
 }
 
-/// 树行绘制快照关联可见节点、完整 endpoint 和事件目标，避免行状态参数错配。
+/// Tree-based snapshot drawing associates visible nodes, complete endpoints, and event targets to avoid mismatches in row state parameters.
 ///
 /// @author kongweiguang
 struct TreeEntryRowView<'a> {
@@ -68,11 +68,15 @@ struct TreeEntryRowView<'a> {
     theme: ThemeTokens,
 }
 
-/// 将当前 endpoint 根目录投影为 GPUI Kit 虚拟树；直接使用 Base Tree 时显式让内部列表与外层树填满浏览区域。
-/// 这样保留虚拟列表自身的滚动布局，不依赖组件兼容层隐式补充的尺寸样式。
-/// 树内容沿用浏览器根层的单次阅读面，行背景只表达焦点、悬停与选择状态。
-/// 加载和未读取状态不复用紧凑列表专属的主机连接操作，避免在树模式暴露不匹配的入口。
-/// 已有同目录清单时继续呈现树；首次读取只保留框架，刷新图标承担唯一的加载反馈。
+/// Project the root directory of the current endpoint as a GPUI Kit virtual tree. When using the
+/// Base Tree directly, explicitly fill the internal list and outer tree with the browsing area.
+/// This way, the scrolling layout of the virtual list is preserved, without relying on the implicit
+/// size styles provided by the component compatibility layer. The content of the tree follows the
+/// single-page reading mode of the browser’s root layer, with row backgrounds only indicating
+/// focus, hover, and selection states. Loading and unread states are not reused, avoiding the need
+/// for separate host connection operations for compact lists. If there is already a list of files
+/// in the same directory, the tree will continue to be displayed; only the framework is retained
+/// during the first read, with a refresh icon serving as the sole loading indicator.
 ///
 /// @author kongweiguang
 pub(super) fn render_tree_content(
@@ -240,7 +244,7 @@ pub(super) fn render_tree_content(
         .into_any_element()
 }
 
-/// 行绘制保持目录代次与拖拽选择的同源快照；双击与 Enter 仍复用同一 endpoint 打开逻辑。
+/// The drawing process maintains the generation of snapshots and allows dragging of selected snapshots from the same origin. Double-clicking or using Enter still uses the same endpoint to open the logic.
 ///
 /// @author kongweiguang
 fn render_tree_row(
@@ -296,11 +300,16 @@ fn render_tree_row(
     }
 }
 
-/// 树节点按完整 endpoint 展示；非目录在展开位保留同宽空白，让文件类型图标只出现一次且名称对齐。
-/// 默认行透出父层，选中表面优先于悬停；右键菜单与列表共用精简后的命令范围。
-/// 复选框整个命中区由 Kit Base 处理单次切换并隔离树行事件，指示器显式沿用文件面板主题。
-/// 展开箭头保留 Kit 的按下展开与聚焦，只阻断点击冒泡，避免同次操作再触发行的批量选择。
-/// 三类树行共用密度和 rem 投影，虚拟树按首行测量时不会发生高度偏移。
+/// Tree nodes are displayed with complete endpoints; non-directory items retain the same width of
+/// whitespace when expanded, ensuring that file type icons appear only once and their names are
+/// aligned. By default, lines penetrate the parent layer, with selected elements taking precedence
+/// over hovered elements; the right-click menu shares a streamlined set of commands with the list.
+/// The entire selection area for checkboxes is handled by Kit Base for single-switching operations,
+/// isolating tree row events. Indicators explicitly follow the theme of the file panel. Expandable
+/// arrows retain Kit's functionality for expansion upon pressing, while only blocking click events
+/// to avoid multiple operations causing the same action to be executed again. All three types of
+/// tree rows share the same density and rem projection, ensuring that virtual trees do not
+/// experience height discrepancies when measured from the first line.
 ///
 /// @author kongweiguang
 fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
@@ -532,7 +541,7 @@ fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
     .into_any_element()
 }
 
-/// 失败目录行只提供明确重试，并与虚拟树的其他行保持同高；悬停沿用轻叠层，不加实底。
+/// The “Failed” row only indicates that a retry was necessary, and it remains at the same height as the other rows in the virtual tree. The hover effect uses a light overlay, without any solid background.
 ///
 /// @author kongweiguang
 fn render_retry_row(
@@ -578,7 +587,7 @@ fn render_retry_row(
         .into_any_element()
 }
 
-/// 占位行保持树深度、统一行高和状态文案，但不伪装成可操作文件。
+/// The placeholder row maintains the tree depth, uniform row height, and status text, but it does not appear as an operable file.
 ///
 /// @author kongweiguang
 fn render_placeholder_row(tree_entry: &TreeEntry, theme: ThemeTokens) -> AnyElement {

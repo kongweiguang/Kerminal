@@ -1,4 +1,4 @@
-//! 隐藏设置草稿请求退出时的可见确认与取消回归，以及设置标签生命周期（单例、脏稿守卫、主机弹框挂起恢复与批量关闭）。
+//! Hide the settings for confirmation and cancellation when exiting the draft mode, as well as configure the tag lifecycle (singleton, dirty draft protection, host pop-up suspension recovery, and batch disabling).
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use crate::{
     root::{QuitIntent, RootConfirmationOwner, RootHostLifecycle},
 };
 
-/// 从真实订阅发出隐藏面板的确认请求，验证取消后不再占用退出意图或派发宿主收尾。
+/// Send a confirmation request for the hidden panel from the real subscription. Verify that canceling it will no longer occupy the exit intention or require the host to perform cleanup tasks.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -52,7 +52,7 @@ fn hidden_preferences_quit_confirmation_opens_and_cancel_keeps_app_running(
     });
 }
 
-/// 连接模态不能被后台确认抢占；取消原退出后允许用户继续处理当前主机表单。
+/// The connection mode cannot be preempted by the backend; canceling the original exit allows users to continue processing the current host form.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -82,7 +82,7 @@ fn blocked_preferences_quit_confirmation_releases_pending_intent(app: &mut TestA
     });
 }
 
-/// 运维、文件、认证、片段和 Quick Open 的呈现与键盘优先级必须一致，不能留下隐藏退出确认。
+/// The presentation of operations, files, authentication, segments, and Quick Open must be consistent with the keyboard priorities. There should be no hidden exit confirmations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -146,7 +146,7 @@ fn existing_modal_owners_keep_preferences_quit_confirmation_hidden_and_cancel_ex
     }
 }
 
-/// 取消 effect 到达前仍由旧退出请求占位，队列中的新更新请求不能先开始再被旧取消撤销。
+/// The cancel effect remains in the placeholder state before it reaches the destination. New updates in the queue cannot start before the old cancel request is canceled.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -179,7 +179,7 @@ fn deferred_preferences_cancellation_keeps_original_quit_intent_until_its_receip
     });
 }
 
-/// 单例设置标签：重复打开不创建重复标签且保留原分类；非活动脏稿关闭自动切回设置展示确认卡。
+/// Singleton tag settings: When opened repeatedly, no duplicate tags will be created; the original classification will remain intact. For inactive “dirty sheets”, the automatic switching back to the original setting will be disabled, and a confirmation screen will be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -189,7 +189,7 @@ fn settings_tab_singleton_preserves_section_and_guards_dirty_close(app: &mut Tes
     let (runtime, root, _, _, visual) = fixture(app);
     settle(&runtime, visual);
 
-    // 1. 首次打开设置标签并切到「工具栏」分类。
+    // 1. Open the Settings tab for the first time, and then switch to the “Toolbar” section.
     let prefs_tab_id = visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.open_preferences_tab(window, cx);
@@ -207,7 +207,7 @@ fn settings_tab_singleton_preserves_section_and_guards_dirty_close(app: &mut Tes
     });
     settle(&runtime, visual);
 
-    // 2. 切回终端再重新激活设置标签：不重复建标签且保留「工具栏」分类。
+    // 2. Return to the terminal and re-activate the tags. Make sure that no duplicate tags are created, and keep the “Toolbar” category intact.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.set_center_panel(CenterPanel::Terminal, window, cx);
@@ -233,7 +233,7 @@ fn settings_tab_singleton_preserves_section_and_guards_dirty_close(app: &mut Tes
         );
     });
 
-    // 3. 切离设置标签后对无脏稿的设置标签触发关闭，直接收起而不切回设置页。
+    // 3. After the tag is removed, the setting will be disabled for items without any dirty versions. The item will be directly dismissed, without going back to the settings page.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.set_center_panel(CenterPanel::Terminal, window, cx);
@@ -252,7 +252,7 @@ fn settings_tab_singleton_preserves_section_and_guards_dirty_close(app: &mut Tes
         });
     });
 
-    // 4. 打开设置并进入 Profile 表单制造未保存草稿，切回终端后关闭设置标签应自动切回设置并弹出确认卡。
+    // 4. Open the settings and enter the Profile section. If there is a draft saved in the “Profile” section, after returning to the terminal and closing the settings tab, the settings should automatically be restored, and a confirmation dialog box will appear.
     let create_button_center = visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.open_preferences_tab(window, cx);
@@ -294,7 +294,7 @@ fn settings_tab_singleton_preserves_section_and_guards_dirty_close(app: &mut Tes
     });
 }
 
-/// 从主机编辑弹框跳转至设置（Profile 管理）时挂起弹框并展示返回条；点击返回或关闭设置后无缝恢复弹框。
+/// When navigating from the host editing interface to the settings section (Profile Management), the dialog box will be paused, and a return button will be displayed. After clicking the return button or closing the settings section, the dialog box will resume its normal state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -339,7 +339,7 @@ fn connections_modal_suspends_for_settings_tab_and_resumes_on_return(app: &mut T
     });
     settle(&runtime, visual);
 
-    // 触发 ReturnToHostEditorRequested：走统一关闭流，收起设置标签并恢复主机编辑弹框。
+    // Trigger ReturnToHostEditorRequested: Close all streams simultaneously, hide the settings panel, and restore the host editing dialog box.
     visual.update(|_, app| {
         root.update(app, |root, cx| {
             root.preferences_panel.update(cx, |_, cx| {
@@ -358,7 +358,7 @@ fn connections_modal_suspends_for_settings_tab_and_resumes_on_return(app: &mut T
     });
 }
 
-/// 批量关闭同时命中共享 SFTP 工作台与设置临时标签时，统一收起两类临时标签并拒绝临时标签作为锚点。
+/// When multiple temporary labels are deleted simultaneously, those labels that also match the shared SFTP workspace and those set as temporary tags will be removed together. In such cases, temporary labels cannot be used as anchors anymore.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -381,7 +381,7 @@ fn batch_close_handles_both_transient_tabs_and_rejects_transient_anchor(app: &mu
     });
     settle(&runtime, visual);
 
-    // 临时设置标签作为锚点时必须被拒绝，两类临时标签保持打开。
+    // Temporary tags must be rejected as anchors. Two types of temporary tags remain open.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             let invalid = WorkspaceTabEvent::CloseBatch(WorkspaceCloseBatchIntent::Others {
@@ -394,7 +394,7 @@ fn batch_close_handles_both_transient_tabs_and_rejects_transient_anchor(app: &mu
         });
     });
 
-    // 仅含临时标签的批量关闭直接收起 SFTP 工作台与设置标签。
+    // Batch disabling of SFTP workstations with only temporary tags is performed, along with the corresponding settings.
     let keep_id = TabId::new();
     visual.update(|window, app| {
         root.update(app, |root, cx| {
@@ -414,7 +414,7 @@ fn batch_close_handles_both_transient_tabs_and_rejects_transient_anchor(app: &mu
     });
 }
 
-/// 上边停靠面板的拖动高度记录与布局恢复对称写入和还原 `top_panel_height`。
+/// The dragging height of the upper docking panel is recorded, and the layout is restored to symmetry through writing and restoration `top_panel_height`.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -449,8 +449,10 @@ fn top_panel_height_records_and_restores_layout_intent(app: &mut TestAppContext)
     });
 }
 
-/// 主机编辑挂起跳转设置后：切离设置再尝试打开主机编辑器应恢复挂起弹框而非静默拒绝；
-/// 从共享 SFTP 工作台打开设置并关闭时应还原 `CenterPanel::Files` 而非强行重置为终端。
+/// After the host editor’s suspension settings are modified: try disabling these settings again to
+/// open the host editor. In this case, a suspension dialog box should appear instead of an
+/// immediate rejection. If you open the settings from the shared SFTP interface and disable them,
+/// `CenterPanel::Files` should be restored instead of being forcibly reset to the terminal state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -465,7 +467,7 @@ fn suspended_host_editor_restores_on_reentry_and_preserves_non_terminal_center(
 
     visual.update(|window, app| {
         root.update(app, |root, cx| {
-            // 1. 激活共享 SFTP 工作台背景，再模拟主机编辑模态打开并跳转到设置 Profile。
+            // 1. Activate the background of the shared SFTP interface. Then, simulate the host editing modal and navigate to the “Settings” section to modify the profile settings.
             root.sftp_workbench_tab_open = true;
             root.files_workspace_selection =
                 crate::root::workspace_files::FilesWorkspaceSelection::Workbench;
@@ -480,7 +482,7 @@ fn suspended_host_editor_restores_on_reentry_and_preserves_non_terminal_center(
             assert!(root.connections_modal_suspended_for_preferences);
             assert!(root.preferences_tab_is_selected());
 
-            // 2. 用户不关设置直接返回并关闭设置时，挂起的主机弹框恢复且底层保留 Files（共享 SFTP）而非强行改回 Terminal。
+            // 2. When users return directly without closing the settings, the pop-up window for the suspended host will reappear. The system will still keep the “Files” option available (for shared SFTP access), rather than forcing the user back to the Terminal interface.
             root.close_preferences_tab(window, cx);
             assert!(!root.preferences_tab_open);
             assert!(root.connections_modal_is_active());
@@ -489,7 +491,7 @@ fn suspended_host_editor_restores_on_reentry_and_preserves_non_terminal_center(
                 "当存在共享 SFTP 工作台时返回主机编辑不应强行覆盖中心页为 Terminal"
             );
 
-            // 3. 再次挂起后，若用户切回终端并再次触发 prepare_connection_editor_modal，应主动恢复展示挂起弹框而非静默无响应。
+            // 3. After suspending again, if the user returns to the terminal and triggers prepare_connection_editor_modal once more, the suspended dialog box should be displayed again, rather than remaining unresponsive.
             crate::root::connections::handle_connections_event(
                 root,
                 &ConnectionsEvent::OpenProfileSettings,

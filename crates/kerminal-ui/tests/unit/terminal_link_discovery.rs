@@ -1,4 +1,4 @@
-//! 终端链接扫描器的有限视口、坐标映射和缓存失效契约。
+//! The contract regarding the limited viewport of the terminal scanner, coordinate mapping, and cache invalidation.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_terminal::snapshot::{
 
 use super::{TerminalLinkDiscoveryCache, TerminalLinkSource, link_at_point};
 
-/// 生成 ASCII run 的逐字节 cell 映射，测试不依赖 GPUI、字体 shaping 或窗口。
+/// Generates a byte-by-byte mapping of cells for ASCII runs. The testing does not depend on GPUI, font shaping, or any windows.
 ///
 /// @author kongweiguang
 fn ascii_run(text: &str, start_column: u16, hyperlink: Option<TerminalHyperlink>) -> TerminalRun {
@@ -39,7 +39,7 @@ fn ascii_run(text: &str, start_column: u16, hyperlink: Option<TerminalHyperlink>
     }
 }
 
-/// 为宽字符、组合字符和 URL 建立与终端 cell 一致的混合映射。
+/// Create a mixed mapping that corresponds to the format of terminal cells, suitable for wide characters, combined characters, and URLs.
 ///
 /// @author kongweiguang
 fn unicode_prefix_run() -> TerminalRun {
@@ -78,7 +78,7 @@ fn unicode_prefix_run() -> TerminalRun {
     }
 }
 
-/// 构造只有协议视觉属性的 run，集中保持测试快照与 engine 输出一致。
+/// Construct a run with only protocol-related visual attributes, ensuring that the test snapshots are consistent with the engine's output.
 ///
 /// @author kongweiguang
 fn style() -> TerminalStyle {
@@ -90,7 +90,7 @@ fn style() -> TerminalStyle {
     }
 }
 
-/// 构造有软换行关系的终端行，绝对行号与 viewport row 同步递增。
+/// The terminal lines are structured in a way that ensures a soft line break relationship between them. The absolute line numbers are incremented synchronously with the viewport row.
 ///
 /// @author kongweiguang
 fn row(
@@ -107,7 +107,7 @@ fn row(
     }
 }
 
-/// 给缓存测试建立与 session owner 一致的完整可见 binding。
+/// Create a complete, visible binding for the cache test, which corresponds to the one used by the session owner.
 ///
 /// @author kongweiguang
 fn binding(session_id: SessionId, generation: u64) -> UiSessionBinding {
@@ -121,10 +121,10 @@ fn binding(session_id: SessionId, generation: u64) -> UiSessionBinding {
     }
 }
 
-/// 用当前快照字段构造纯数据 fixture，确保扫描不依赖 renderer 或 Root。
+/// Construct a pure data fixture using the current snapshot field, ensuring that the scanning does not depend on the renderer or Root.
 ///
 /// @author kongweiguang
-/// 链接测试固定坐标世代且不提供目录信号，避免把 OSC7 元数据与文本链接发现混为同一路径。
+/// The link testing function uses fixed coordinates, and does not generate directory signals. This helps to avoid confusing OSC7 metadata with text links, thereby preventing them from being linked to the same path.
 ///
 /// @author kongweiguang
 fn snapshot(
@@ -165,7 +165,7 @@ fn snapshot(
     }
 }
 
-/// 普通 URL 可跨越样式 run 和软换行，并映射成绝对半开终端坐标。
+/// Normal URLs can handle both horizontal and vertical line wrapping, and are mapped to absolute half-open terminal coordinates.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn ordinary_url_crosses_soft_wrap_and_maps_cells() {
     );
 }
 
-/// UTF-8 字节不能被当作列数；宽字符、组合序列后的 URL 起点仍回映射到实际 cell。
+/// UTF-8 bytes cannot be used as indicators of the number of columns. The starting point of wide characters and combined sequences is still mapped to the actual cells.
 ///
 /// @author kongweiguang
 #[test]
@@ -243,7 +243,7 @@ fn unicode_cell_spans_preserve_url_hit_columns() {
     );
 }
 
-/// 直接核对生产命中入口的 OSC 8 宽字符、组合列、半开尾端和绝对行，避免只验证已退役 helper。
+/// Directly verify the OSC 8 wide characters, combined columns, semi-open endings, and absolute rows that are involved in production hits. This helps avoid verifying only those deprecated helper functions.
 ///
 /// @author kongweiguang
 #[test]
@@ -291,7 +291,7 @@ fn osc8_hit_uses_cell_columns_half_open_bounds_and_absolute_line() {
     assert!(link_at_point(&rows, TerminalPoint { line: 3, column: 2 }).is_none());
 }
 
-/// OSC 8 显式链接占据范围后不允许文本回退覆盖；带 userinfo 的链接始终因白名单拒绝。
+/// After an OSC 8 explicit link occupies the range, text fallback is not allowed; links with userinfo are always rejected due to the allowlist.
 ///
 /// @author kongweiguang
 #[test]
@@ -334,7 +334,7 @@ fn osc8_has_priority_and_invalid_target_is_not_recovered_as_plain_text() {
     );
 }
 
-/// dirty wrap split/merge 必须同时清除旧逻辑组坐标并发现合并后的完整 URL。
+/// For dirty wrap splits/merges, it is necessary to simultaneously remove the old logical group coordinates and determine the correct URL after the merge.
 ///
 /// @author kongweiguang
 #[test]
@@ -384,7 +384,7 @@ fn wrap_split_and_merge_replace_old_candidates() {
     assert_eq!(after_merge.candidates[0].range().end.line, 101);
 }
 
-/// 空 dirty set 复用不可变索引；身份或 viewport 变化后旧 event identity 不再能解析。
+/// The empty “dirty set” cannot reuse immutable indices. After changes occur to the identity or viewport, the old event identities become invalid and no longer can be used.
 ///
 /// @author kongweiguang
 #[test]
@@ -478,7 +478,7 @@ fn cache_reuses_unchanged_revision_and_rejects_stale_identity() {
     );
 }
 
-/// 超过逻辑组预算时只返回明确 partial，不以未扫描作为“没有链接”。
+/// When the amount exceeds the logical group’s budget, only partial results will be returned. Unscanned items will not be considered as having no links at all.
 ///
 /// @author kongweiguang
 #[test]

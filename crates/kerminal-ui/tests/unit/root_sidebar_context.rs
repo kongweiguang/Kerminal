@@ -1,4 +1,4 @@
-//! 左栏布局与右栏数据生命周期隔离回归；文件和会话端口均在内存中运行。
+//! The layout on the left rail is isolated from the data lifecycle on the right rail during regression; both files and session ports operate in memory.
 //!
 //! @author kongweiguang
 
@@ -15,10 +15,10 @@ use kerminal_application::plugins::{
 use kerminal_application::preferences::{ThemeMode, ToolRailPanelPlacement, ToolRailToolId};
 use kerminal_domain::files::{DirectoryListing, FileEntryKind};
 
-// 共享命令服务 fixture 在 crate 根只声明一次，这里用 use 引入，避免重复载入。
+// The SharedCommandService fixture should be declared only once at the root level of the crate. Using the `use` directive here prevents duplicate loading of the component.
 use crate::root_commands_service;
 
-/// 宿主命令 fixture 的返回部件较多，用别名保持函数签名可读。
+/// The host command "fixture" has many return components. Using aliases makes the function signatures more readable.
 type CommandsFixture<'a> = (
     Runtime,
     Entity<RootView>,
@@ -28,7 +28,7 @@ type CommandsFixture<'a> = (
     Arc<root_commands_service::CatalogCalls>,
 );
 
-/// 使用内存命令服务创建真实 CommandsView，验证时不读取用户目录。
+/// Use the Memory Command Service to create actual CommandsView instances. During verification, the user directory is not used for reading data.
 ///
 /// @author kongweiguang
 fn fixture_with_commands(app: &mut TestAppContext) -> CommandsFixture<'_> {
@@ -56,8 +56,10 @@ fn fixture_with_commands(app: &mut TestAppContext) -> CommandsFixture<'_> {
     (runtime, root, sessions, temporary, visual, calls)
 }
 
-/// 以显式启停的贡献目录创建真实 Root；其余核心贡献保持以 `kerminal` 静态注册，
-/// 使片段或工具入口若漏过门禁会真正切换到对应宿主，而不是因服务缺失被掩盖。
+/// Create a real Root using a contribution directory with explicit start and stop operations; all
+/// other core contributions remain statically registered under `kerminal`. This ensures that if a
+/// fragment or tool's entry bypasses the gate, it will actually switch to the corresponding host,
+/// rather than being masked due to missing services.
 ///
 /// @author kongweiguang
 fn fixture_with_disabled_contributions<'a>(
@@ -127,13 +129,13 @@ fn fixture_with_disabled_contributions<'a>(
     (runtime, root, visual)
 }
 
-/// 片段目录与终端会话无关；切换终端只重读会话相关数据，不得重启全局目录。
+/// The segment directory is unrelated to terminal sessions. Switching terminals only rereads data related to the session, and the global directory should not be restarted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn switching_terminal_does_not_reload_snippet_catalog(app: &mut TestAppContext) {
     let (runtime, root, _, _, visual, calls) = fixture_with_commands(app);
-    // 初始构造已发起片段目录读取；等待真实回执后再记录基线，避免把首次加载误算到切换动作。
+    // Initial construction has begun, and the segment directory is being read. We will wait for the actual acknowledgment before recording the baseline, to avoid miscounting the first load as part of a switching action.
     for _ in 0..10 {
         if calls.snippet_lists.load(Ordering::Acquire) > 0 {
             break;
@@ -160,13 +162,13 @@ fn switching_terminal_does_not_reload_snippet_catalog(app: &mut TestAppContext) 
     );
 }
 
-/// 全局工作流目录只在首次需要时加载；后续切换终端不得重读，避免 Workflows 分区无内容变化地提示同步。
+/// The global workflow directory is only loaded when needed for the first time. Subsequent changes to terminals should avoid reloading the directory, to prevent any unnecessary synchronization operations in case the Workflows have no relevant content.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn switching_terminal_does_not_reload_global_catalogs(app: &mut TestAppContext) {
     let (runtime, root, _, _, visual, calls) = fixture_with_commands(app);
-    // 片段目录在面板构造时加载；工作流目录此时尚未读取，首次切换终端才会补齐。
+    // The segment directory is loaded during the panel construction process. The workflow directory is not yet available at this time, and it will be populated only when the terminal is switched between different modes for the first time.
     for _ in 0..10 {
         if calls.snippet_lists.load(Ordering::Acquire) > 0 {
             break;
@@ -212,8 +214,10 @@ fn switching_terminal_does_not_reload_global_catalogs(app: &mut TestAppContext) 
     assert_eq!(calls.snippet_lists.load(Ordering::Acquire), snippets_before);
 }
 
-/// 页面动作等待测试平台提交窗口激活回调，再从已绘制的主工作区焦点发起。
-/// 与真实鼠标进入工作区一致，保留生产模态门禁，不依赖验收构建的活动态覆盖。
+/// The page action waits for the test platform to submit a window activation callback, and then
+/// initiates the process from the already drawn main workspace focus. This is consistent with the
+/// real mouse entering the workspace. The production mode gate is retained, and it does not rely on
+/// the active coverage provided by the acceptance build.
 fn activate_commands_surface(root: &Entity<RootView>, visual: &mut VisualTestContext) {
     visual.update(|window, app| {
         window.activate_window();
@@ -236,8 +240,10 @@ fn activate_commands_surface(root: &Entity<RootView>, visual: &mut VisualTestCon
     });
 }
 
-/// 通过实际可访问控件验证正文挂载；普通 ElementId 不属于 GPUI 的 debug_selector 查询域。
-/// 检查正文内的可见控件，避免只有中央路由状态正确、实际内容却为空的伪通过。
+/// Verify the mounting of the text through actual accessible controls; ordinary ElementIds do not
+/// belong to the debug_selector query domain of GPUI. Check the visible controls within the text to
+/// avoid false passes where only the central routing status is correct, but the actual content is
+/// empty.
 fn assert_snippets_content_is_visible(visual: &mut VisualTestContext) {
     visual.update(|window, app| {
         window.draw(app).clear(app);
@@ -251,8 +257,10 @@ fn assert_snippets_content_is_visible(visual: &mut VisualTestContext) {
     });
 }
 
-/// 测试平台没有系统帧循环，显式交替派发下一帧和绘制，覆盖宿主换挂与有界焦点交接。
-/// 仅等待任务不能执行 on_next_frame；不放宽焦点断言，也不让测试替生产路径设置焦点。
+/// The testing platform does not have a system frame cycle. The next frame and rendering are
+/// explicitly alternated, covering the host switching and bounded focus transitions. Only waiting
+/// tasks cannot execute on_next_frame; neither do they allow the testing to set the focus for the
+/// production path.
 fn settle_snippets_host_frames(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..6 {
         visual.update(|window, app| {
@@ -263,7 +271,7 @@ fn settle_snippets_host_frames(runtime: &Runtime, visual: &mut VisualTestContext
     }
 }
 
-/// 普通页面动作定位已有实体；工具显式迁移及窗口尺寸变化都不重复挂载。
+/// Normal page actions only target existing entities; explicit tool migrations and changes in window size do not require repeated mounting.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -378,7 +386,7 @@ fn snippets_navigation_keeps_one_entity_across_hosts_and_resize(app: &mut TestAp
     });
 }
 
-/// 使用真实标题栏点击往返两个宿主，保留查询、实体和焦点，并拒绝穿过设置模态。
+/// Use the real title bar to click between two hosts. Keep the query, entity, and focus intact, and reject any attempts to pass through the setting modal.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -459,7 +467,7 @@ fn snippet_host_buttons_preserve_view_and_respect_modal(app: &mut TestAppContext
     });
 }
 
-/// 设置重投影恢复底层宿主时保留模态焦点和 CommandsView 身份。
+/// When restoring the underlying host through re-projection, it is necessary to retain the modal focus and the identity of CommandsView.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -498,13 +506,13 @@ fn snippets_settings_remap_preserves_modal_focus(app: &mut TestAppContext) {
     });
 }
 
-/// 布局回执在内存中确认，真实折叠测试不因故意拒写的认证 fixture 打开无关错误模态。
+/// The layout confirmation is stored in memory. The actual folding test does not trigger any irrelevant error messages due to the intentional refusal of authentication fixtures.
 #[derive(Default)]
 struct SidebarConfiguration {
     saves: AtomicUsize,
 }
 
-/// 从中央迁出片段时，真实活动标签或空终端页继续占据中央，标签与 pane 身份不变。
+/// When moving segments from the central area, the currently active tags or empty terminal pages will continue to occupy that space. The identity of the tags and panes remains unchanged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -548,13 +556,13 @@ fn opening_snippets_rail_restores_the_underlying_workspace(app: &mut TestAppCont
 
 #[async_trait]
 impl SettingsRepository for SidebarConfiguration {
-    /// 保持与通用 Root fixture 一致的初始设置，不读取用户配置。
+    /// Maintain the initial settings consistent with the universal Root fixture. Do not read any user-configured settings.
     /// @author kongweiguang
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         EmptyConfiguration.load_settings().await
     }
 
-    /// 确认测试提交的快照，让布局的生产回执订阅完整运行。
+    /// Confirm the snapshot submitted for testing, ensuring that the production notification for the layout is completed successfully.
     /// @author kongweiguang
     async fn save_settings(
         &self,
@@ -571,19 +579,19 @@ impl SettingsRepository for SidebarConfiguration {
 
 #[async_trait]
 impl ConfigurationRepository for SidebarConfiguration {
-    /// 仅开放内存布局保存，其它配置行为维持原 fixture 的封闭边界。
+    /// Only the memory layout is saved; other configuration settings remain as they were in the original fixture.
     /// @author kongweiguang
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         EmptyConfiguration.recovery_state()
     }
 
-    /// 无文件配置读路径，避免测试误读工作区或用户数据。
+    /// No file configuration paths are provided, to avoid misreading the workspace or user data during testing.
     /// @author kongweiguang
     async fn read(&self, _: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         unavailable()
     }
 
-    /// 无文件配置写路径；布局只经过 SettingsRepository。
+    /// No file configuration write path; the layout only goes through SettingsRepository.
     /// @author kongweiguang
     async fn write(
         &self,
@@ -595,7 +603,7 @@ impl ConfigurationRepository for SidebarConfiguration {
     }
 }
 
-/// watcher 读回布局仍须恢复几何，但不能重跑终端配色、关键词或命令建议；混合设置保持正常应用。
+/// When reading back the layout, it is necessary to restore the geometry. However, it is not possible to rerun the terminal color scheme, keywords, or command suggestions. The mixed settings remain unchanged during application operation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -658,7 +666,7 @@ fn layout_settings_echo_preserves_terminal_configuration(app: &mut TestAppContex
     }
 }
 
-/// 从真实折叠按钮经历绘制、异步回执和再次展开，目录端口计数捕获短暂解绑导致的隐式重读。
+/// The “Realize Folding” button goes through various processes: drawing, asynchronous notification, and re-expansion. The directory port count captures any implicit rereads that occur due to temporary unbinding.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -786,8 +794,10 @@ fn sftp_listing_survives_host_sidebar_toggle(app: &mut TestAppContext) {
     drop(file_runtime);
 }
 
-/// 同一 SSH 会话保持在原 Tab/Pane 与同一 SFTP 面板上时，OSC 7 推进目录后不改变 ToolProjection；
-/// apply_tool_projection 仍必须把新目录同步给开启跟随的 SFTP 面板，避免被 needs_attempt 门禁跳过。
+/// When the same SSH session remains in the original tab/pane and on the same SFTP panel, OSC 7
+/// does not change ToolProjection after advancing the directory. The apply_tool_projection function
+/// still needs to synchronize the new directory to the SFTP panel that is being followed, to avoid
+/// being skipped by the needs_attempt gate.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -848,7 +858,7 @@ fn sftp_follow_tracks_same_session_osc7_cwd_change_without_reopening_panel(
     );
     assert!(visual.debug_bounds("files-row-1-app-file.txt").is_some());
 
-    // 开启跟随并先完成一帧稳定绘制，确保后续不再触发 needs_attempt 的新投影。
+    // Enable the feature of following objects, and ensure that the rendering is completed within one frame. This will prevent further occurrences of the “needs_attempt” event for new projections.
     visual.update(|_, app| {
         sftp.update(app, |files, cx| {
             files.set_follow_terminal_directory(true, cx)
@@ -858,7 +868,7 @@ fn sftp_follow_tracks_same_session_osc7_cwd_change_without_reopening_panel(
     file_support::draw(visual);
     settle(&runtime, visual);
 
-    // 同一 SSH 会话执行 cd 后仅经 OSC 7 推送快照更新，不切换 Tab/Host，也不重开 SFTP 面板。
+    // In the same SSH session, after executing the `cd` command, only snapshots are updated through the OSC 7 push mechanism. There is no switching between Tab/Host, nor does the SFTP panel need to be reopened.
     *calls.directory_listing.lock().unwrap() = Some(DirectoryListing {
         directory: next_endpoint.clone(),
         entries: vec![file_support::remote_entry(
@@ -893,8 +903,9 @@ fn sftp_follow_tracks_same_session_osc7_cwd_change_without_reopening_panel(
     drop(file_runtime);
 }
 
-/// 工具禁用后，对应运维工具族的图标 toggle、快捷键和 compact 直达入口都必须拒绝，
-/// 不能只靠 Rail 列表隐藏而留下可被程序化导航打开的空白抽屉。
+/// After a tool is disabled, its icon, shortcut keys, and direct access points must all be removed.
+/// It’s not enough to simply hide the tool using the list view; there should also be clear
+/// shortcuts available for programmatic navigation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -955,8 +966,9 @@ fn disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut TestAp
     });
 }
 
-/// 关闭 commands 后，终端建议触发的 OpenSnippetPanel 程序化路径必须在入口返回：
-/// 原中心页不变，也不会把片段宿主挂到工具栏。
+/// After disabling the commands, it is recommended that the programmatic path for calling
+/// OpenSnippetPanel in the terminal be returned at the entry point: The original central page
+/// remains unchanged, and the snippet host will not be displayed in the toolbar.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -986,7 +998,7 @@ struct DrawerPluginView {
 }
 
 impl gpui_kit::Render for DrawerPluginView {
-    /// 使用实际输入控件验证抽屉卸载后的命中和编辑，而不只检查布尔状态。
+    /// Use the actual input control to verify whether the drawer is unmounted successfully and whether it has been edited, rather than just checking the boolean state.
     fn render(
         &mut self,
         _: &mut Window,
@@ -1006,17 +1018,17 @@ struct DrawerPluginFactory {
 }
 
 impl crate::plugins::content::ContentFactory for DrawerPluginFactory {
-    /// 固定贡献身份使失败和重试始终落在同一内容类型。
+    /// The fixed contribution identity ensures that both failures and retries occur within the same content type.
     fn content_id(&self) -> &str {
         "fixture.drawer-content"
     }
 
-    /// 测试只涉及持久化标签，不构造其他页面生命周期。
+    /// The test only involves checking the persistence of tags, without creating any other aspects related to page lifecycle.
     fn supports(&self, kind: crate::plugins::content::ContentKind) -> bool {
         kind == crate::plugins::content::ContentKind::Tab
     }
 
-    /// 首次失败保留原始状态，重试再用同一状态创建真实输入实体。
+    /// If the first attempt fails, keep the original state intact. Try again, using the same state to create the actual input entity.
     fn create(
         &self,
         _: &crate::plugins::content::ContentScope,
@@ -1046,12 +1058,12 @@ struct DrawerPluginContent {
 }
 
 impl crate::plugins::content::ContentInstance for DrawerPluginContent {
-    /// 保留同一个输入实体，使焦点与草稿不会因重绘重新创建。
+    /// Retaining the same input entity ensures that the focus and draft remain unchanged, preventing them from being recreated upon repainting.
     fn view(&self) -> gpui_kit::AnyView {
         self.view.clone().into()
     }
 
-    /// 按实际输入生成快照，避免恢复测试读取预设值冒充用户编辑。
+    /// Generate snapshots based on the actual input, to prevent restoration tests from reading preset values and pretending to be edited by users.
     fn snapshot(
         &self,
         cx: &gpui_kit::App,
@@ -1062,7 +1074,7 @@ impl crate::plugins::content::ContentInstance for DrawerPluginContent {
         })
     }
 
-    /// 模拟具有输入焦点的内容插件，检查关闭抽屉不会抢回该焦点。
+    /// Simulates the behavior of content plugins with an input focus. It checks whether closing a drawer does not cause the focus to be lost.
     fn focus(&mut self, window: &mut Window, cx: &mut gpui_kit::App) -> AppResult<()> {
         use gpui_kit::Focusable as _;
         let focus = self.view.read(cx).input.read(cx).focus_handle(cx);
@@ -1070,7 +1082,7 @@ impl crate::plugins::content::ContentInstance for DrawerPluginContent {
         Ok(())
     }
 
-    /// 内存控件无后台资源，仍遵守宿主的异步关闭契约。
+    /// The memory control has no backend resources, yet it still adheres to the host’s asynchronous shutdown contract.
     fn begin_close(
         &mut self,
         _: std::time::Instant,
@@ -1080,7 +1092,7 @@ impl crate::plugins::content::ContentInstance for DrawerPluginContent {
     }
 }
 
-/// 主机内容受理后解除窄窗遮罩；拒绝保持抽屉，恢复失败保留原标签并可实际重试编辑。
+/// After the host's content is processed, the narrow window mask is removed. The rejected items are no longer kept in the drawer. Any failed attempts to edit these items can be retried, while they remain with their original labels.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1241,7 +1253,7 @@ struct SidebarTestSshConfigImportService;
 impl kerminal_application::connections::SshConfigImportService
     for SidebarTestSshConfigImportService
 {
-    /// 内存假实现不读宿主 `~/.ssh/config`，仅验证底栏菜单能打开真实导入弹框。
+    /// The memory simulation does not read the host `~/.ssh/config`, only verifying that the bottom menu can open the real import dialog box.
     ///
     /// @author kongweiguang
     async fn preview(
@@ -1253,7 +1265,7 @@ impl kerminal_application::connections::SshConfigImportService
         Ok(kerminal_application::connections::SshConfigImportPreview::default())
     }
 
-    /// 菜单集成测试只验证导入弹框拉起，不执行真实写入。
+    /// The menu integration test only verifies the process of opening the import dialog box, without actually performing any actual writes to the system.
     ///
     /// @author kongweiguang
     async fn import(
@@ -1267,7 +1279,7 @@ impl kerminal_application::connections::SshConfigImportService
     }
 }
 
-/// 收集当前窗口可见的菜单项文案并按视觉纵坐标排序，兼顾断言稳定性和条目上下次序。
+/// Collect the text of menu items visible in the current window and sort them by visual vertical order. Also, take into account the stability of assertions and the order of items above and below each other.
 ///
 /// @author kongweiguang
 fn visible_menu_item_labels(visual: &mut VisualTestContext) -> Vec<String> {
@@ -1283,7 +1295,7 @@ fn visible_menu_item_labels(visual: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// 点击当前可见菜单中指定文案的菜单项，复现真实指针触发路径。
+/// Click on the menu item with the specified text in the current menu. This will reproduce the actual pointer-clicking path.
 ///
 /// @author kongweiguang
 fn click_visible_menu_item(visual: &mut VisualTestContext, label: &str) {
@@ -1303,7 +1315,7 @@ fn click_visible_menu_item(visual: &mut VisualTestContext, label: &str) {
     visual.simulate_click(target, Default::default());
 }
 
-/// 底部 `+` 菜单统一承载新建主机、新建本地主机、新建分组与导入 SSH Config，顶栏不再重复放置导入图标。
+/// At the bottom of the menu, there is a unified section for creating new hosts, adding new local hosts, creating new groups, and importing SSH configurations. The import icon is no longer displayed in the top bar.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1315,7 +1327,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
     );
     settle(&runtime, visual);
 
-    // 顶栏不再渲染导入 SSH Config 按钮。
+    // The button to import SSH Config is no longer rendered in the top bar.
     let header_import_id: gpui_kit::ElementId = "host-navigation-import-ssh-config".into();
     let header_has_import = visual.update(|window, app| {
         window.draw(app).clear(app);
@@ -1330,7 +1342,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
     let new_group = crate::locale::text("新建分组…", "New group…").to_string();
     let import_ssh = crate::locale::text("导入 SSH Config…", "Import SSH Config…").to_string();
 
-    // 左键点击底部 `+` 弹出新建/导入菜单，四项完整可见。
+    // Right-click on `+` at the bottom. The Create/Import menu will pop up, with all four options clearly visible.
     click_root_button(visual, "workbench-create-host");
     let labels = visible_menu_item_labels(visual);
     assert_eq!(
@@ -1343,7 +1355,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         ]
     );
 
-    // 菜单已打开时再次完整按下并抬起 `+` 按钮，必须稳定收起而不因抬起 click 立刻重开。
+    // When the menu is open, press the `+` button again. Make sure to close it smoothly, and avoid reopening the menu immediately after releasing the button.
     let plus_center = visual
         .update(|window, app| {
             window.draw(app).clear(app);
@@ -1373,7 +1385,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         "再次点击 + 按钮收起后菜单项应不可见"
     );
 
-    // 第三次点击 `+` 重新打开菜单，后续项操作仍正常。
+    // After clicking `+` for the third time, the menu was reopened, and all subsequent operations worked as expected.
     click_root_button(visual, "workbench-create-host");
     assert_eq!(
         visible_menu_item_labels(visual),
@@ -1385,7 +1397,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         ]
     );
 
-    // 1. 新建主机… -> 打开主机编辑模态，Escape 关闭。
+    // 1. Create New Host… -> Open the host editing modal, then press Escape to close it.
     click_visible_menu_item(visual, &new_host);
     settle(&runtime, visual);
     root.read_with(visual, |root, _| {
@@ -1403,7 +1415,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         );
     });
 
-    // 2. 新建本地主机… -> 打开本地主机编辑模态，Escape 关闭。
+    // 2. Create a new local host… -> Open the local host editing interface, then press Escape to close it.
     click_root_button(visual, "workbench-create-host");
     click_visible_menu_item(visual, &new_local);
     settle(&runtime, visual);
@@ -1419,7 +1431,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         assert!(!root.connections_modal_open);
     });
 
-    // 3. 新建分组… -> 进入分组编辑器并记录返回工作区。
+    // 3. Create a new group… -> Enter the group editor and return to the workspace.
     click_root_button(visual, "workbench-create-host");
     click_visible_menu_item(visual, &new_group);
     settle(&runtime, visual);
@@ -1430,7 +1442,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
             "新建分组应记录原中心面板返回点"
         );
     });
-    // 取消分组编辑，恢复原中心工作区，再验证 SSH 导入入口。
+    // Cancel the group editing, restore the original work area, and then verify the SSH import entry.
     visual.update(|window, app| {
         let panel = root.read(app).connections_panel.clone().unwrap();
         panel.update(app, |panel, cx| panel.cancel_group_rename(window, cx));
@@ -1441,7 +1453,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
     });
     settle(&runtime, visual);
 
-    // 4. 导入 SSH Config… -> 打开真实导入弹框，Escape 关闭。
+    // 4. Import SSH Config… -> Open the dialog box for actual import process. Use Escape key to cancel the operation.
     click_root_button(visual, "workbench-create-host");
     click_visible_menu_item(visual, &import_ssh);
     settle(&runtime, visual);
@@ -1459,7 +1471,7 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
     assert!(import_dialog_closed, "Escape 应关闭 SSH Config 导入弹框");
 }
 
-/// 未注入导入服务时不暴露导入项；配置处于只读恢复态时底部 `+` 禁用且不弹出空菜单。
+/// When the import service is not enabled, the import items will not be displayed; when the configuration is in read-only recovery mode, the `+` button at the bottom will be disabled, and no empty menu will appear.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1485,7 +1497,7 @@ fn sidebar_add_menu_hides_ssh_import_without_service_and_disables_in_readonly(
     visual.simulate_keystrokes("escape");
     settle(&runtime, visual);
 
-    // 切入只读恢复模式后，底部 `+` 禁用，点击不会再弹出菜单。
+    // After switching to read-only recovery mode, the `+` option at the bottom will be disabled. Clicking on it will no longer trigger any additional menus.
     visual.update(|_, app| {
         root.update(app, |root, cx| {
             root.configuration_recovery.mode =
@@ -1503,7 +1515,7 @@ fn sidebar_add_menu_hides_ssh_import_without_service_and_disables_in_readonly(
     );
 }
 
-/// 窄窗紧凑主机抽屉复用同一底栏 `+` 菜单，点击新建分组或导入前先收起抽屉，不遮挡目标工作区。
+/// In the narrow workspace, the main drawer can reuse the same sidebar `+` for menus. Before creating a new group or importing data, please close the drawer to avoid blocking the target workspace.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1548,8 +1560,11 @@ fn compact_host_drawer_shares_sidebar_add_menu_and_dismisses_on_action(app: &mut
     });
 }
 
-/// 空白处右键与底栏 `+` 共用 `ImportSshConfigRequested`：窄窗打开导入框前先收起主机抽屉，
-/// 但若已有设置模态阻塞则拒绝导入且保留原抽屉不丢失操作位置；目录重读后同时清理过期选中主机。
+/// Right-click on the blank space. Share it with the `+` section in the sidebar using
+/// `ImportSshConfigRequested`. Before opening the import window, please close the host drawer.
+/// However, if there is already a setting that blocks this function, then the import will be
+/// rejected, and the original position of the drawer will remain unchanged. After rereading the
+/// directory, all selected hosts that have expired will also be removed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1564,7 +1579,7 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
     visual.simulate_resize(size(px(800.), px(640.)));
     settle(&runtime, visual);
 
-    // 1. 真实模态（如主机编辑器）打开时，迟到的导入事件不得叠开弹框，也不得误关已打开的紧凑抽屉。
+    // 1. When the real mode (such as the Host Editor) is active, any pop-ups that occur due to delayed import events should not be displayed simultaneously. Also, the already open compact drawer windows should not be closed accidentally.
     click_root_button(visual, "workbench-toggle-host-sidebar");
     settle(&runtime, visual);
     visual.update(|_, app| {
@@ -1587,7 +1602,7 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
         );
     });
 
-    // 2. 关闭模态后，再次触发导入事件：先收起紧凑抽屉，再打开导入弹框。
+    // 2. After the modal is closed, trigger the import event again: first collapse the compact drawer, then open the import dialog box.
     visual.update(|_, app| {
         root.update(app, |root, _| root.connections_modal_open = false);
     });
@@ -1613,7 +1628,7 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
     visual.simulate_keystrokes("escape");
     settle(&runtime, visual);
 
-    // 3. 当 ConnectionsPanel 异步重读目录且目标主机已不在目录中时，Root observer 自动清理悬空选中态。
+    // 3. When the ConnectionsPanel asynchronously rereads the directory, and the target host is no longer in the directory, the Root observer automatically clears any outstanding selections.
     visual.update(|_, app| {
         root.update(app, |root, _| {
             root.selected_host_id = Some(HostId::new());

@@ -1,4 +1,4 @@
-//! 独立 RDP 窗口与原工作区标签共享同一内容实例。
+//! The independent RDP window shares the same content instance with the original workspace tab.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use gpui_kit::{
 
 use super::{CenterPanel, RootView};
 
-/// 只保存当前窗口及其内容代次，实际连接仍归原 ContentHost。
+/// Only the current window and its contents are saved; the actual connection remains with the original ContentHost.
 pub(super) struct DetachedRdpState {
     pub(super) identity: ContentInstanceIdentity,
     pub(super) view: Entity<RdpSessionView>,
@@ -35,10 +35,10 @@ pub(super) struct DetachedRdpState {
     host_name: String,
 }
 
-/// 独立窗口退出等待迟到原生全屏确认的有界宽限，防止系统忽略切换时轮询永久泄漏。
+/// Exit the application in a separate window, pending confirmation from the system. This prevents any potential permanent leaks due to missed polling during system transitions.
 const DETACHED_FULLSCREEN_EXIT_GRACE: Duration = Duration::from_secs(5);
 
-/// 独立窗口接管实体的绘制和窗口活动状态，宿主弱引用避免形成循环。
+/// The independent window takes over the rendering and window activity of the entity. Weak references to the host prevent circular references from occurring.
 struct DetachedRdpWindow {
     view: Entity<RdpSessionView>,
     identity: ContentInstanceIdentity,
@@ -53,7 +53,7 @@ struct DetachedRdpWindow {
 }
 
 impl DetachedRdpWindow {
-    /// 窗口激活变化只影响本窗口的输入和剪贴板，不依赖主窗口当前标签。
+    /// The changes to window activation only affect the input and clipboard functions of the current window. They do not depend on the current tab of the main window.
     fn new(
         view: Entity<RdpSessionView>,
         identity: ContentInstanceIdentity,
@@ -75,7 +75,7 @@ impl DetachedRdpWindow {
         window.on_window_should_close(cx, move |_, app| {
             let root = close_root.clone();
             let identity = close_identity.clone();
-            // 平台关闭回调必须先返回，再迁移和销毁窗口，避免重入原生关闭事件。
+            // The platform shutdown callback must be returned first, before migrating and terminating the window. This prevents reentrancy of the native shutdown event.
             app.spawn(async move |app| {
                 app.background_executor()
                     .timer(Duration::from_millis(1))
@@ -101,7 +101,7 @@ impl DetachedRdpWindow {
         }
     }
 
-    /// 退出等待迟到的原生进入回执；已由用户全屏的窗口不由 RDP 退出。
+    /// Exiting the waiting state for late arrivals; windows in full screen mode cannot be exited via RDP.
     fn exit_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view
             .update(cx, |view, cx| view.set_fullscreen(false, cx));
@@ -121,7 +121,7 @@ impl DetachedRdpWindow {
         }
     }
 
-    /// 平台全屏可能异步完成，轮询保留迟到回执并处理系统或连接状态变化；退出宽限超时后自动结束轮询。
+    /// The full-screen operation on the platform may be completed asynchronously. Polling is retained to handle late receipts and system or connection status changes. Polling will automatically stop after the grace period expires.
     ///
     /// @author kongweiguang
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,7 +201,7 @@ impl DetachedRdpWindow {
 }
 
 impl Render for DetachedRdpWindow {
-    /// 窗口根只转发原身份的动作，画面和会话状态仍来自同一个实体。
+    /// The window root only forwards actions related to the original identity. The screen and session status still originate from the same entity.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
@@ -238,7 +238,7 @@ impl Render for DetachedRdpWindow {
     }
 }
 
-/// 必须在当前独立窗口事件结束后更新主窗口，避免重入已借用的窗口和视图。
+/// It is necessary to update the main window after the current independent window event ends, to prevent reentrancy of the borrowed windows and views.
 fn schedule_reattach(
     root: WeakEntity<RootView>,
     main_window: AnyWindowHandle,
@@ -257,7 +257,7 @@ fn schedule_reattach(
 }
 
 impl RootView {
-    /// 只允许当前可见、已连接且代次匹配的 RDP 标签拆出。
+    /// Only those RDP tags that are currently visible, connected, and match the generation can be removed.
     pub(super) fn toggle_rdp_detached(
         &mut self,
         action: &ToggleRdpDetached,
@@ -430,7 +430,7 @@ impl RootView {
         .detach();
     }
 
-    /// 仅当待拆出记录与本次异步建窗的内容代次一致时才移除，防止过期任务清掉新代次的保护。
+    /// It will only be removed when the record to be removed is of the same generation as the content generated in this asynchronous process. This prevents expired tasks from wiping out new generations of data.
     ///
     /// @author kongweiguang
     pub(super) fn take_matching_rdp_detaching(
@@ -446,7 +446,7 @@ impl RootView {
         }
     }
 
-    /// 先释放独立窗口的 atlas，再把同一实体迁回主窗口并销毁独立窗口。
+    /// First, release the Atlas window that is currently independent. Then, move the same entity back to the main window, and close the independent window.
     fn reattach_rdp(
         &mut self,
         identity: &ContentInstanceIdentity,
@@ -515,7 +515,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 占位卡只包含当前主机和两个明确动作，标签结构与实体身份保持稳定。
+    /// The placeholder only includes the current host and two specific actions. The structure of tags remains stable, as does the identity of entities.
     pub(super) fn render_detached_rdp_placeholder(
         &self,
         cx: &mut Context<Self>,

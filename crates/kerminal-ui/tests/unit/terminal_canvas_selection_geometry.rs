@@ -1,4 +1,4 @@
-//! 选区连续轮廓的纯几何回归，不依赖字体、窗口或终端引擎。
+//! A pure geometric regression of continuous contour selections, which does not depend on the font, window, or terminal engine.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use super::selection_geometry::{
     selection_bands, selection_paths, selection_regions,
 };
 
-/// 采样与 `build_outline_path` 相同的圆角轮廓点集，用于 GPUI 0.3.14 无三角网格 `Path` 下的几何断言。
+/// A set of rounded contour points that are the same as `build_outline_path` in sampling, used for geometric assertions under the condition of no triangular mesh in GPUI 0.3.14 and `Path`.
 ///
 /// @author kongweiguang
 fn selection_outline_polygons(
@@ -63,10 +63,10 @@ fn selection_outline_polygons(
     polygons
 }
 
-/// 路径由 lyon 三角化后取边界，允许乘法舍入带来的极小坐标误差。
+/// The path is triangulated by lyon points, and the boundaries are extracted. This allows for minimal coordinate errors due to multiplication rounding operations.
 const TOLERANCE: f32 = 0.02;
 
-/// 构造测试用 Canvas 内容区域。
+/// Create a Canvas content area for testing purposes.
 ///
 /// @author kongweiguang
 fn canvas(origin_x: f32, origin_y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -76,7 +76,7 @@ fn canvas(origin_x: f32, origin_y: f32, width: f32, height: f32) -> Bounds<Pixel
     )
 }
 
-/// 构造单行半开列区间。
+/// Construct a single-line, semi-open interval.
 ///
 /// @author kongweiguang
 fn row_span(viewport_row: u16, start_column: u16, end_column: u16) -> SelectionRowSpan {
@@ -87,14 +87,14 @@ fn row_span(viewport_row: u16, start_column: u16, end_column: u16) -> SelectionR
     }
 }
 
-/// 浮点近似比较集中在这里，避免每个断言重复容差逻辑。
+/// Floating-point approximations are concentrated here, which helps avoid repeating the tolerance logic for each assertion.
 ///
 /// @author kongweiguang
 fn close(actual: f32, expected: f32) -> bool {
     (actual - expected).abs() <= TOLERANCE
 }
 
-/// 断言采样后的圆角轮廓包围盒与期望的 Canvas 像素区域一致。
+/// The rounded contour bounding box after sampling matches the expected Canvas pixel area.
 ///
 /// @author kongweiguang
 fn assert_polygon_bounds(polygon: &[(f32, f32)], x: f32, y: f32, width: f32, height: f32) {
@@ -116,7 +116,7 @@ fn assert_polygon_bounds(polygon: &[(f32, f32)], x: f32, y: f32, width: f32, hei
     );
 }
 
-/// 轮廓辅助是否包含指定顶点；用于证明阶梯转折存在且没有跨列桥接。
+/// Whether the contour assistance includes the specified vertices; this is used to ensure that there are no cross-column connections at the step transitions.
 ///
 /// @author kongweiguang
 fn has_vertex(vertices: &[OutlineVertex], x: f32, y: f32) -> bool {
@@ -125,7 +125,7 @@ fn has_vertex(vertices: &[OutlineVertex], x: f32, y: f32) -> bool {
         .any(|vertex| close(vertex.x, x) && close(vertex.y, y))
 }
 
-/// 单行选区只生成一条路径，包围盒严格贴合起始/结束列和行高。
+/// A single-row selection zone generates only one path. The bounding box strictly adheres to the boundaries of the starting/ending columns and row height.
 ///
 /// @author kongweiguang
 #[test]
@@ -137,11 +137,11 @@ fn single_row_selection_matches_cell_grid() {
 
     assert_eq!(paths.len(), 1);
     assert_eq!(polygons.len(), 1);
-    // x = 10 + 4 + 8 * 3，y = 20 + 4 + 16 * 2；宽 2 列、高 1 行。
+    // x = 10 + 4 + 8 * 3, y = 20 + 4 + 16 * 2; width: 2 columns, height: 1 row.
     assert_polygon_bounds(&polygons[0], 38.0, 56.0, 16.0, 16.0);
 }
 
-/// 相邻两行按正重叠合并为一条阶梯轮廓，宽行不会把顶行未选列一起涂色。
+/// Adjacent rows are merged into a single stepped contour. The wider rows will not color the unselected columns in the top row.
 ///
 /// @author kongweiguang
 #[test]
@@ -152,7 +152,7 @@ fn adjacent_rows_form_one_staircase_without_bridging_unselected_columns() {
 
     let bands = selection_bands(&regions[0], 0.0, 200.0, 0.0, 100.0, 10.0, 20.0);
     let vertices = outline_vertices(&bands, 0.0, 200.0, 0.0, 100.0);
-    // 右侧在行交界处从第 4 列台阶到第 6 列，说明没有把整块矩形铺到最宽列。
+    // On the right side, from the 4th to the 6th row at the edge of the grid, it seems that not all of the rectangular area has been covered by the tiles.
     assert!(has_vertex(&vertices, 40.0, 20.0));
     assert!(has_vertex(&vertices, 60.0, 20.0));
     assert!(!has_vertex(&vertices, 60.0, 0.0));
@@ -165,7 +165,7 @@ fn adjacent_rows_form_one_staircase_without_bridging_unselected_columns() {
     assert_polygon_bounds(&polygons[0], 0.0, 0.0, 60.0, 40.0);
 }
 
-/// 相邻行但列区间不相交时必须分成两条路径，不能用一条斜边或整块背景桥接。
+/// When adjacent rows or columns do not intersect, they must be separated into two separate paths. It’s not possible to use a single curved line or a background bridge to connect them together.
 ///
 /// @author kongweiguang
 #[test]
@@ -183,12 +183,12 @@ fn adjacent_rows_without_column_overlap_stay_separate() {
     assert_polygon_bounds(&polygons[1], 0.0, 20.0, 50.0, 20.0);
 }
 
-/// 选区被视口四边裁切时，贴边角保持直角，路径仍覆盖完整内容边界且不产生越界行。
+/// When the electoral district is cut off by the boundaries of the viewport, the edges remain at a right angle. The path still covers the entire boundary of the content, without any overflowing lines being created.
 ///
 /// @author kongweiguang
 #[test]
 fn viewport_clipped_corners_stay_sharp_on_content_edges() {
-    // 列区间 0..20 超出 10 列可见网格，行 5 已落到内容底部之外，均应由几何裁剪掉。
+    // The column range from 0 to 20 exceeds the visible grid of 10 columns. Column 5 has fallen outside the bottom of the content, and all of them should be clipped by geometry.
     let spans: Vec<SelectionRowSpan> = (0..=5).map(|row| row_span(row, 0, 20)).collect();
     let content = canvas(0.0, 0.0, 100.0, 50.0);
     let paths = selection_paths(&spans, content, px(10.0), px(10.0), px(0.0));
@@ -212,7 +212,7 @@ fn viewport_clipped_corners_stay_sharp_on_content_edges() {
     }
 }
 
-/// 极窄 cell 的圆角半径被夹到边长一半，路径仍为正尺寸且不越出 cell。
+/// The rounded corner radius of the extremely narrow cells is set to half of the cell’s side length. The path still remains within the correct dimensions and does not exceed the boundaries of the cell.
 ///
 /// @author kongweiguang
 #[test]
@@ -238,7 +238,7 @@ fn narrow_single_cell_clamps_corner_radius() {
     }
 }
 
-/// 反向行输入先排序再合组；同一行重复时按排序后的最后一条去重，结果稳定且不跨列合并。
+/// Reverse row inputs are sorted first, and then combined into groups. When there are duplicates within the same row, the last element in the sorted list is used for deduplication. The result is stable, and no columns are merged during the process.
 ///
 /// @author kongweiguang
 #[test]
@@ -263,7 +263,7 @@ fn reversed_rows_sort_stably_and_duplicate_rows_keep_last_sorted_span() {
     assert_eq!(regions[0][0].end_column, 7);
 }
 
-/// 用射线奇偶法判断点是否落在圆角采样轮廓内部，而不是只看包围盒。
+/// Use the ray parity method to determine whether a point lies within the contour of the rounded circle, rather than simply checking the bounding box.
 ///
 /// @author kongweiguang
 fn point_in_any_polygon(polygons: &[Vec<(f32, f32)>], x: f32, y: f32) -> bool {
@@ -272,7 +272,7 @@ fn point_in_any_polygon(polygons: &[Vec<(f32, f32)>], x: f32, y: f32) -> bool {
         .any(|polygon| point_in_polygon(polygon, x, y))
 }
 
-/// 射线法判断测试点是否位于简单闭合轮廓内部；测试点均取 cell 中心，避开边界退化。
+/// The ray method is used to determine whether the test points lie within the boundaries of simple closed contours. All test points are located at the center of cells, ensuring that boundary degradation is avoided.
 ///
 /// @author kongweiguang
 fn point_in_polygon(polygon: &[(f32, f32)], x: f32, y: f32) -> bool {
@@ -292,7 +292,7 @@ fn point_in_polygon(polygon: &[(f32, f32)], x: f32, y: f32) -> bool {
     inside
 }
 
-/// 顶行窄、下行宽：顶行未选列不在填充内，重叠列与仅下行命中的列都在填充内。
+/// Top row is narrow, while the bottom row is wide: Columns that are not selected in the top row are not included in the filling process. Columns that are overlapped with those that are selected in the bottom row are still included in the filling process.
 ///
 /// @author kongweiguang
 #[test]
@@ -308,7 +308,7 @@ fn filled_path_excludes_unselected_cells_when_rows_widen_downward() {
     assert!(point_in_any_polygon(&polygons, 75.0, 30.0));
 }
 
-/// 顶行宽、下行窄：仅顶行命中的列保留，下行缩回后的未选列不得残留填充。
+/// Top row is wide, bottom row is narrow: Only the columns that are hit in the top row will be retained. The unselected columns at the bottom after shrinking cannot be left untouched and need to be filled in somehow.
 ///
 /// @author kongweiguang
 #[test]
@@ -323,7 +323,7 @@ fn filled_path_excludes_unselected_cells_when_rows_narrow_downward() {
     assert!(!point_in_any_polygon(&polygons, 75.0, 30.0));
 }
 
-/// 相邻行只有窄重叠时仍合并为一个区域，非重叠两侧各自留在路径外。
+/// When there is only a narrow overlap between adjacent rows, they will still be combined into one area. The non-overlapping sides remain outside the path.
 ///
 /// @author kongweiguang
 #[test]
@@ -340,7 +340,7 @@ fn filled_path_keeps_only_the_narrow_overlap_connected() {
     assert!(!point_in_any_polygon(&polygons, 25.0, 30.0));
 }
 
-/// 两个独立区域之间的空隙不属于任何路径，不能因包围盒重叠被误判为选中。
+/// The space between two independent regions doesn’t belong to any of the paths. It cannot be misidentified as being part of a selected region due to overlapping bounding boxes.
 ///
 /// @author kongweiguang
 #[test]

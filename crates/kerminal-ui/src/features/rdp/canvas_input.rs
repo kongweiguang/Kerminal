@@ -1,4 +1,4 @@
-//! RDP 画布的本地输入法边界。
+//! Local input method boundary of the RDP canvas.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selectio
 use super::{RdpKeyboardEncoder, RdpSessionView, command};
 
 impl EntityInputHandler for RdpSessionView {
-    /// 远端桌面不暴露可查询的本地文本缓冲，避免把敏感桌面内容伪装为编辑器文本。
+    /// The remote desktop exposes no queryable local text buffer, avoiding masquerading sensitive desktop content as editor text.
     fn text_for_range(
         &mut self,
         _: Range<usize>,
@@ -19,7 +19,7 @@ impl EntityInputHandler for RdpSessionView {
     ) -> Option<String> {
         None
     }
-    /// 平台 IME 需要一个稳定的空选择作为候选窗口锚点。
+    /// The platform IME needs a stable empty selection as the candidate window anchor.
     fn selected_text_range(
         &mut self,
         _: bool,
@@ -31,15 +31,15 @@ impl EntityInputHandler for RdpSessionView {
             reversed: false,
         })
     }
-    /// 只标记本地预编辑状态，不把未提交文字发送到远端。
+    /// Only marks the local preedit state; uncommitted text is never sent to the remote side.
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.ime_marked.then_some(0..0)
     }
-    /// 取消预编辑只清空本地状态，不生成远端按键。
+    /// Cancelling preedit only clears local state and generates no remote keystrokes.
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.ime_marked = false;
     }
-    /// 仅已提交的文本进入远端 Unicode 输入流。
+    /// Only committed text enters the remote Unicode input stream.
     fn replace_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
@@ -59,7 +59,7 @@ impl EntityInputHandler for RdpSessionView {
             }
         }
     }
-    /// 组合中的文字留在平台 IME，避免远端收到每次候选更新。
+    /// In-progress composition stays in the platform IME, so the remote side never receives every candidate update.
     fn replace_and_mark_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
@@ -71,7 +71,7 @@ impl EntityInputHandler for RdpSessionView {
         self.skip_text = None;
         self.ime_marked = true;
     }
-    /// 远端光标位置不可从本地文字推导，使用画布作为候选窗口锚点。
+    /// The remote caret position cannot be derived from local text, so the canvas is used as the candidate window anchor.
     fn bounds_for_range(
         &mut self,
         _: Range<usize>,
@@ -81,7 +81,7 @@ impl EntityInputHandler for RdpSessionView {
     ) -> Option<Bounds<Pixels>> {
         Some(bounds)
     }
-    /// 远端内容没有本地文字索引，不能根据鼠标猜测。
+    /// Remote content has no local text indices and cannot be guessed from the mouse.
     fn character_index_for_point(
         &mut self,
         _: Point<Pixels>,

@@ -1,4 +1,4 @@
-//! Compose YAML 页内只读预览的请求状态与回执门禁。
+//! The request status and confirmation of the read-only preview in the YAML page for the gate.
 //!
 //! @author kongweiguang
 
@@ -15,13 +15,13 @@ use super::{
 
 pub(crate) const COMPOSE_YAML_PREVIEW_MAX_BYTES: usize = 256 * 1024;
 
-/// 只读代码预览将二进制和非法 UTF-8 分开处理，避免把非文本内容交给编辑器。
+/// The read-only code preview separates binary data and invalid UTF-8 characters, preventing any non-text content from being processed by the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ComposeYamlContentIssue {
     InvalidUtf8,
 }
 
-/// 表示提交给本机或远端文件服务的完整 Compose 预览身份。
+/// Indicates the complete Compose preview version that is sent to the local or remote file service.
 #[derive(Clone, Debug)]
 struct PendingComposeYamlPreview {
     endpoint: FileEndpoint,
@@ -30,7 +30,7 @@ struct PendingComposeYamlPreview {
     ticket: ContainerPanelActionTicket,
 }
 
-/// Compose YAML 页保留路径选择、当前回执和只读编辑器；服务与权限仍由 Root 管理。
+/// The YAML composition page retains options for path selection, current receipts, and a read-only editor. Services and permissions are still managed by the Root account.
 pub(super) struct ComposeYamlPreviewState {
     next_request_id: u64,
     scope: Option<ComposeProjectTarget>,
@@ -42,7 +42,7 @@ pub(super) struct ComposeYamlPreviewState {
 }
 
 impl Default for ComposeYamlPreviewState {
-    /// 空状态不依赖窗口或文件服务，编辑器仅在首个有效文本回执到达后创建。
+    /// In the empty state, it does not rely on any window or file services. The editor only creates the file once valid text data is received.
     fn default() -> Self {
         Self {
             next_request_id: 0,
@@ -57,9 +57,9 @@ impl Default for ComposeYamlPreviewState {
 }
 
 impl ComposeYamlPreviewState {
-    /// 宿主或 runtime 重置时同时清除待处理回执和上个目标的 YAML 内容。
+    /// When the host or runtime is reset, both the pending receipts and the previous target's YAML content are cleared.
     ///
-    /// request id 保持单调递增，防止视图再次绑定后误接受旧回执。
+    /// The request ID should remain increasing numerically to prevent the situation where old receipts are accidentally accepted after the view is re-bound.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate(&mut self) {
@@ -70,7 +70,7 @@ impl ComposeYamlPreviewState {
         self.error = None;
     }
 
-    /// 项目身份或配置路径变化时回到主线相同的首个 YAML 路径并丢弃旧结果。
+    /// When the project identity or configuration path changes, revert to the first YAML path that was used in the main branch, and discard the old results.
     ///
     /// @author kongweiguang
     pub(super) fn select_project(&mut self, project: &ComposeProjectTarget) -> bool {
@@ -83,7 +83,7 @@ impl ComposeYamlPreviewState {
         true
     }
 
-    /// 只接受当前 Compose 项目的配置路径，切换后清除旧目标正文但保留同一编辑器实体。
+    /// Only accepts the configuration path of the current Compose project. After switching, the old target text will be cleared, but the same editor entities will remain intact.
     ///
     /// @author kongweiguang
     fn select_path(&mut self, path: &str) -> bool {
@@ -107,7 +107,7 @@ impl ComposeYamlPreviewState {
         true
     }
 
-    /// 为路径分配单调 request id；同路径刷新保留正文，切换路径时由 select_path 清除旧快照。
+    /// Assign a monotonous request ID to the path; retain the original content when refreshing the same path. When switching paths, the old snapshot should be cleared by select_path.
     ///
     /// @author kongweiguang
     fn begin_request(
@@ -140,7 +140,7 @@ impl ComposeYamlPreviewState {
         Some(request_id)
     }
 
-    /// 返回当前回执是否仍对应活动项目、精确 endpoint 和 request id。
+    /// Returns whether the current receipt still corresponds to the relevant activity item, precise endpoint, and request ID.
     ///
     /// @author kongweiguang
     fn response_matches(&self, request_id: u64, endpoint: &FileEndpoint) -> bool {
@@ -151,7 +151,7 @@ impl ComposeYamlPreviewState {
         })
     }
 
-    /// 仅将当前请求票据交给 OperationsView 做 session/runtime generation 的二次核对。
+    /// Only the current request ticket is provided to OperationsView for further verification during session/runtime generation process.
     ///
     /// @author kongweiguang
     fn ticket_for_response(
@@ -164,7 +164,7 @@ impl ComposeYamlPreviewState {
             .flatten()
     }
 
-    /// 接受唯一当前回执并保留完整 FilePreview 元数据；错误、二进制和非法编码不显示为 YAML。
+    /// Accept the only available receipt and retain all FilePreview metadata. Errors, binary data, and invalid encoding will not be displayed as YAML.
     ///
     /// @author kongweiguang
     fn accept_response(
@@ -225,7 +225,7 @@ impl ComposeYamlPreviewState {
         true
     }
 
-    /// 复用一个带 YAML 高亮和行号的只读编辑器，正文更新时不重建焦点与滚动宿主。
+    /// Use a read-only editor with YAML highlighting and line numbers. When the text is updated, do not reestablish focus or scroll on the host.
     ///
     /// @author kongweiguang
     fn update_editor(
@@ -243,7 +243,7 @@ impl ComposeYamlPreviewState {
         self.editor = Some(editor);
     }
 
-    /// 路径解析失败时保留选中项和可恢复错误，不发出含糊的文件请求。
+    /// If path resolution fails, the selected items will be retained, and any recoverable errors will be corrected. No ambiguous file requests will be sent.
     ///
     /// @author kongweiguang
     fn fail_selected_path(&mut self, path: &str, message: String) {
@@ -254,21 +254,21 @@ impl ComposeYamlPreviewState {
         }
     }
 
-    /// 当前 YAML 路径只在活动项目的配置列表中存在时可用于刷新、复制或打开。
+    /// The current YAML path can be used for refreshing, copying, or opening only when it exists in the configuration list of active projects.
     ///
     /// @author kongweiguang
     pub(super) fn selected_path(&self) -> Option<&str> {
         self.selected_path.as_deref()
     }
 
-    /// 预览过程中禁用刷新，避免同一份面板重复排队无意义读取。
+    /// Disables refreshing during the preview process, preventing unnecessary reads of the same panel multiple times.
     ///
     /// @author kongweiguang
     pub(super) fn is_loading(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// 页面切换或隐藏后旧回执不能再完成时取消等待，保留已有正文并重新启用刷新。
+    /// After the page is switched or hidden, if the old receipt cannot be completed again, cancel the waiting process. Keep the existing text and re-enable the refresh function.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_preview(&mut self) {
@@ -283,21 +283,21 @@ impl ComposeYamlPreviewState {
         }
     }
 
-    /// 成功和二进制回执都保留文件元数据；失败读取则没有可展示的 preview。
+    /// Both successful and failed transactions retain their file metadata. In the case of failed transactions, there is no preview available for display.
     ///
     /// @author kongweiguang
     pub(super) fn preview(&self) -> Option<&FilePreview> {
         self.preview.as_ref()
     }
 
-    /// 返回当前 YAML 路径对应的可恢复错误。
+    /// Returns the recoverable error corresponding to the current YAML path.
     ///
     /// @author kongweiguang
     pub(super) fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
-    /// 暴露只读代码编辑器实体；renderer 负责应用 ReadOnly 组件状态。
+    /// Exposes the entities related to the read-only code editor. The renderer is responsible for managing the state of the ReadOnly components in the application.
     ///
     /// @author kongweiguang
     pub(super) fn editor(&self) -> Option<&Entity<EditorState>> {
@@ -305,7 +305,7 @@ impl ComposeYamlPreviewState {
     }
 }
 
-/// 只将有效 UTF-8 文本交给代码编辑器，binary 标记优先于任何字节解码结果。
+/// Only valid UTF-8 text should be provided to the code editor. Binary flags take precedence over any byte decoding results.
 ///
 /// @author kongweiguang
 fn compose_yaml_text(preview: &FilePreview) -> Result<Option<String>, ComposeYamlContentIssue> {
@@ -318,8 +318,9 @@ fn compose_yaml_text(preview: &FilePreview) -> Result<Option<String>, ComposeYam
         .map_err(|_| ComposeYamlContentIssue::InvalidUtf8)
 }
 
-/// 提取 Compose YAML 路径的文件名用于窄栏多文件选择器，完整路径由 Tooltip 承载。
-/// 兼容 POSIX `/` 与 Windows `\` 分隔符；尾随分隔符或空串回退原值。
+/// The file name of the Compose YAML path is used in the narrow-column multi-file selector. The
+/// full path is provided by the Tooltip. It supports POSIX `/` and Windows `\` separators. If a
+/// trailing separator or an empty string is encountered, the original value will be restored.
 ///
 /// @author kongweiguang
 pub(super) fn compose_yaml_display_name(path: &str) -> &str {
@@ -334,7 +335,7 @@ pub(super) fn compose_yaml_display_name(path: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
-/// 按主线 YAML 页的 footer 语义汇总读取大小、权限、编码、行尾、只读和修改时间。
+/// Read the size, permissions, encoding, line endings, read-only status, and modification times by referring to the footer information on the main YAML page.
 ///
 /// @author kongweiguang
 pub(super) fn compose_yaml_metadata_items(preview: &FilePreview) -> Vec<String> {
@@ -385,7 +386,7 @@ pub(super) fn compose_yaml_metadata_items(preview: &FilePreview) -> Vec<String> 
     items
 }
 
-/// 使用主线相同的二进制单位表示大小，便于截断结果与总大小直接比较。
+/// Using binary units with the same base as the main unit makes it easier to compare the results directly, as well as the total size of the data.
 ///
 /// @author kongweiguang
 fn format_byte_count(value: u64) -> String {
@@ -410,7 +411,7 @@ fn format_byte_count(value: u64) -> String {
     )
 }
 
-/// 只在文件内容实际包含换行时报告 LF、CRLF 或混合行尾。
+/// Only reports LF, CRLF, or mixed line endings when the file content actually contains one.
 ///
 /// @author kongweiguang
 fn line_ending(bytes: &[u8]) -> Option<&'static str> {
@@ -434,7 +435,7 @@ fn line_ending(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl OperationsView {
-    /// 预览请求固定项目、路径、session ticket 和 endpoint；Root 仍是唯一文件服务调用方。
+    /// The preview request always includes the required items such as path, session ticket, and endpoint. The Root remains the only entity responsible for making file service calls.
     ///
     /// @author kongweiguang
     pub(super) fn request_compose_yaml_preview(
@@ -473,7 +474,7 @@ impl OperationsView {
         None
     }
 
-    /// 使用 main 同源的相对路径解析器，拒绝未能绑定到绝对主机文件的配置路径。
+    /// Uses the relative path resolver for the main origin. Configurable paths that cannot be bound to an absolute host file are rejected.
     ///
     /// @author kongweiguang
     fn begin_compose_yaml_preview(
@@ -505,7 +506,7 @@ impl OperationsView {
         Some(request_id)
     }
 
-    /// 回执同时验证当前 view ticket、请求代次、文件 endpoint 和返回 preview endpoint。
+    /// The receipt also verifies the current view ticket, requested generation, file endpoint, and returned preview endpoint.
     ///
     /// @author kongweiguang
     pub(crate) fn report_compose_yaml_preview(
@@ -532,7 +533,7 @@ impl OperationsView {
     }
 }
 
-/// Compose 标签可能记录了另一台客户端的路径；不把它猜成当前主机上的同名文件。
+/// The Compose tag might indicate the path of another client’s file. Please avoid assuming it refers to a file with the same name on the current host.
 ///
 /// @author kongweiguang
 fn compose_yaml_unresolvable_path() -> String {

@@ -1,4 +1,4 @@
-//! Cargo 自动发现的快捷键集成测试入口。
+//! Entry point of the keybinding integration tests auto-discovered by Cargo.
 //!
 //! @author kongweiguang
 

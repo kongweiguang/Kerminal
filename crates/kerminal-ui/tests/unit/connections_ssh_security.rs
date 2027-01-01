@@ -1,4 +1,4 @@
-//! SSH 安全字段在真实编辑器中的脏状态、协议缓存和草稿投影回归。
+//! The dirty state, protocol cache, and draft projections of the SSH security fields are also included in the real editor during regression.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::connections::{RemoteProtocol, SshHostKeyPolicy};
 
 use super::connections_editor_dirty_tests::{fixture, update_panel};
 
-/// 修改与撤销要参与真实关闭门禁，切换协议后继续保留原草稿并投影进保存请求。
+/// Modifications and cancellations require actual activation of the gate. After switching the protocol, the original draft will continue to be retained and projected into the save request.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_security_fields_survive_protocol_switch_and_return_to_clean_baseline(

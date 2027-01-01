@@ -1,4 +1,4 @@
-//! 终端搜索控件只发出 SessionService 搜索请求和命中导航意图。
+//! The terminal search control only emits SessionService search requests and hit navigation intents.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ const SEARCH_IME_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SEARCH_COMPACT_BREAKPOINT: f32 = 400.0;
 const SEARCH_OVERLAY_WIDTH: f32 = 440.0;
 
-/// 搜索栏将异步查找与当前命中定位交给 Root；跨输出导航只传查询与目标索引，不传旧快照坐标。
+/// The search bar delegates async lookup and current-hit positioning to Root; cross-output navigation passes only the query and target index, never stale snapshot coordinates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalSearchEvent {
     Search {
@@ -68,7 +68,7 @@ pub enum TerminalSearchEvent {
     },
 }
 
-/// 搜索浮层在顶部无法避开命中时转到底部，位置保存在 pane 的稳定搜索实体上。
+/// The search popup moves to the bottom when it cannot avoid a hit at the top; its position is stored on the pane's stable search entity.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -78,7 +78,7 @@ pub enum SearchOverlayPlacement {
     BottomRight,
 }
 
-/// 查询未变化但结果为空时，Enter 仍需重新读取终端历史，避免零命中结果永久停留。
+/// When the query is unchanged but results are empty, Enter still re-reads terminal history so a zero-hit result never sticks permanently.
 ///
 /// @author kongweiguang
 fn should_submit_before_navigation(
@@ -89,7 +89,7 @@ fn should_submit_before_navigation(
     submitted_query_revision != Some(query_revision) || match_count == 0
 }
 
-/// 将本地环绕导航结果转成新结果集的目标索引；Root 会在新快照上重查并夹取该索引。
+/// Converts local wrap-around navigation into a target index in the new result set; Root re-queries on the new snapshot and clamps the index.
 ///
 /// @author kongweiguang
 fn next_search_match_index(
@@ -108,7 +108,7 @@ fn next_search_match_index(
     })
 }
 
-/// 只在输入代次仍匹配时复用精确提交过的查询和命中索引，防止视图刷新重放草稿。
+/// Reuses an exact committed query and hit index only while the input generation still matches, preventing view refreshes from replaying drafts.
 ///
 /// @author kongweiguang
 fn submitted_search_refresh_request(
@@ -123,7 +123,7 @@ fn submitted_search_refresh_request(
     Some((request?.clone(), selected_match))
 }
 
-/// 仅匹配当前平台约定的搜索选项快捷键：macOS 用 ⌥⌘C / ⌥⌘R 避开 Option 字符输入，Windows/Linux 用 Alt+C / Alt+R。
+/// Matches only the search-option shortcuts agreed for the current platform: macOS uses ⌥⌘C / ⌥⌘R to avoid Option character entry, Windows/Linux use Alt+C / Alt+R.
 ///
 /// @author kongweiguang
 fn is_search_option_shortcut(event: &KeyDownEvent) -> bool {
@@ -135,7 +135,7 @@ fn is_search_option_shortcut(event: &KeyDownEvent) -> bool {
     }
 }
 
-/// 搜索栏的输入与命中索引属于视图状态，终端会话和快照仍由 Root 持有。
+/// The search bar's input and hit index are view state; the terminal session and snapshots stay owned by Root.
 pub struct TerminalSearchToolbar {
     session_id: Option<SessionId>,
     query: Entity<InputState>,
@@ -149,9 +149,9 @@ pub struct TerminalSearchToolbar {
     submitted_query_revision: Option<u64>,
     last_submitted_request: Option<TerminalSearchRequest>,
     last_request_navigates: bool,
-    /// 记录当前按键周期内是否由 IME 组合态发起 Enter，避免组合确认被误当成搜索导航。
+    /// Tracks whether Enter was triggered from an IME composition in the current key cycle, so composition confirmation is never mistaken for search navigation.
     suppress_composition_enter: bool,
-    /// 输入动作会先于元素 capture 回调执行，记录组合态 Esc 供后续回调放行给输入法。
+    /// Input actions run before element capture callbacks; records composed Esc so later callbacks can pass it through to the IME.
     suppress_composition_escape: bool,
     truncated: bool,
     busy: bool,
@@ -173,16 +173,16 @@ pub struct TerminalSearchToolbar {
 impl EventEmitter<TerminalSearchEvent> for TerminalSearchToolbar {}
 
 impl TerminalSearchToolbar {
-    /// 返回 toolbar 自己维护的请求代次，供父 view 在目标切换后同步门禁基线而不重复猜测递增次数。
-    /// 代次只由搜索实体推进，避免异步 Clear 被旧 session 过滤时父子计数分叉。
+    /// Returns the request generation maintained by the toolbar itself, so the parent view can sync its gate baseline after target switches without guessing increments.
+    /// The generation is advanced only by the search entity, preventing parent/child counters from diverging when an async Clear is filtered by an old session.
     ///
     /// @author kongweiguang
     pub(crate) fn current_request_id(&self) -> u64 {
         self.request_id
     }
 
-    /// 以固定 session 和 GPUI 输入状态创建控件，避免搜索因 Tab 切换转投其它终端。
-    /// 提示文案保持简短，给结果计数和导航按钮留出空间。
+    /// Creates the control with a fixed session and GPUI input state, so switching tabs never redirects the search to another terminal.
+    /// Hint copy stays short to leave room for the result count and navigation buttons.
     ///
     /// @author kongweiguang
     pub fn new(session_id: Option<SessionId>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -241,7 +241,7 @@ impl TerminalSearchToolbar {
                     toolbar.suppress_composition_enter = false;
                     return;
                 }
-                // 直接读取 InputState::is_composing，避免窗口借用栈内调用 window_handle.update 必然失败。
+                // Reads InputState::is_composing directly, since calling window_handle.update inside the window borrow stack is guaranteed to fail.
                 if !query_for_events.read(cx).is_composing() {
                     toolbar.navigate_or_submit(*shift, cx);
                 }
@@ -283,7 +283,7 @@ impl TerminalSearchToolbar {
         }
     }
 
-    /// 切换目标 session 时清除旧结果，防止把上一个终端的坐标滚到新终端。
+    /// Clears old results when switching target sessions, so coordinates from the previous terminal are never scrolled into the new one.
     pub fn set_session(
         &mut self,
         session_id: Option<SessionId>,
@@ -297,7 +297,7 @@ impl TerminalSearchToolbar {
         self.clear_local(window, cx);
     }
 
-    /// 只更新固定搜索实体的提示文案，保留查询草稿、焦点、订阅和命中结果。
+    /// Only updates the hint text of the fixed search entity, preserving the query draft, focus, subscriptions, and hits.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,7 +310,7 @@ impl TerminalSearchToolbar {
         });
     }
 
-    /// 打开时稳定复用同一输入实体并选中查询；只有重开时重启预览，避免焦点抖动重扫。
+    /// Reuses the same input entity on open and selects the query; preview restarts only on reopening, avoiding focus jitter and rescanning.
     ///
     /// @author kongweiguang
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -325,8 +325,8 @@ impl TerminalSearchToolbar {
         }
     }
 
-    /// 目标暂时隐藏或失效时撤销所有在途搜索，同时保留编辑草稿和浮层开关状态供恢复使用。
-    /// 无 session 时不存在可回投的有效请求，因此只推进查询代次；request_id 留给 view 与后续绑定共同递增。
+    /// Revokes all in-flight searches when the target is temporarily hidden or invalid, while keeping the edit draft and popup toggle for restoration.
+    /// With no session there is no valid request to feed back, so only the query generation advances; request_id is left for the view and subsequent binding to increment together.
     ///
     /// @author kongweiguang
     pub fn suspend_pending(&mut self, cx: &mut Context<Self>) -> bool {
@@ -347,7 +347,7 @@ impl TerminalSearchToolbar {
         self.busy = false;
         self.error = None;
         if let Some(session_id) = self.session_id.clone() {
-            // 只有绑定目标后才存在可撤销请求；无 session 时让后续 set_session 与 view 同步递增。
+            // Only a bound target yields a revocable request; with no session, later set_session and view increment together.
             self.request_id = self.request_id.wrapping_add(1);
             cx.emit(TerminalSearchEvent::Clear {
                 session_id,
@@ -358,7 +358,7 @@ impl TerminalSearchToolbar {
         true
     }
 
-    /// 会话重新可见时仅恢复仍打开浮层的当前查询，先清除挂起标志再启动防抖避免重复恢复。
+    /// When the session becomes visible again, only restores the current query if the popup is still open; clears the pending flag before starting debounce to avoid duplicate restoration.
     ///
     /// @author kongweiguang
     pub fn resume_pending(&mut self, cx: &mut Context<Self>) -> bool {
@@ -373,7 +373,7 @@ impl TerminalSearchToolbar {
         true
     }
 
-    /// 接收 host 测得的可用宽度与顶部安全行；尺寸未变时不通知以避免布局回调循环。
+    /// Receives host-measured available width and top safe rows; does not notify when dimensions are unchanged to avoid layout callback loops.
     ///
     /// @author kongweiguang
     pub fn set_overlay_metrics(
@@ -390,22 +390,22 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 返回 pane 当前的浮层锚点，host 可按命中避让结果换到右下角而不重建输入。
+    /// Returns the pane's current popup anchor, so the host can move it to the bottom-right on hit avoidance without recreating the input.
     ///
     /// @author kongweiguang
     pub fn overlay_placement(&self) -> SearchOverlayPlacement {
         self.overlay_placement
     }
 
-    /// 返回查询框自己的焦点句柄，供关闭 ACK 精确判断用户仍把焦点留在该终端搜索框。
-    /// 句柄按搜索 Entity 生成，不能用通用 Editor scope 推断，否则会把其它输入框纳入交接。
+    /// Returns the query field's own focus handle, so close ACKs can tell precisely whether the user still has focus in this terminal's search field.
+    /// The handle is generated from the search Entity and cannot be inferred from a generic Editor scope, which would pull other input boxes into the handoff.
     ///
     /// @author kongweiguang
     pub(crate) fn query_focus_handle(&self, cx: &App) -> FocusHandle {
         self.query.read(cx).focus_handle(cx)
     }
 
-    /// 返回查询框或工具栏按钮当前是否持有焦点，供父视图判断关闭时是否需要回焦终端。
+    /// Returns whether the query field or a toolbar button currently holds focus, so the parent view knows whether to refocus the terminal on close.
     ///
     /// @author kongweiguang
     pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
@@ -413,8 +413,8 @@ impl TerminalSearchToolbar {
             || self.query.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// 鼠标按下非关闭工具按钮或卡片空白区时，把焦点保持或收回到查询输入框并阻止外层 track_focus 截留死焦点。
-    /// 已聚焦输入框时零抖动保留光标与选区；原焦点在终端时则及时收回焦点，避免后续回车或键入泄露到 PTY。
+    /// On mouse-down on a non-close tool button or empty card area, keeps or returns focus to the query input and stops outer track_focus from trapping dead focus.
+    /// When the input is already focused, preserves the caret and selection with zero jitter; when focus was in the terminal, reclaims it promptly so later Enter or typing does not leak into the PTY.
     ///
     /// @author kongweiguang
     fn focus_query_on_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -424,7 +424,7 @@ impl TerminalSearchToolbar {
         window.prevent_default();
     }
 
-    /// 切换 session 时清空查询草稿并撤销全部异步代次，避免旧 pane 状态串到新目标。
+    /// On session switch clears the query draft and revokes all async generations, so old pane state never bleeds into the new target.
     ///
     /// @author kongweiguang
     pub fn clear_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -449,7 +449,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 关闭结束原输入法标记并撤销运行态任务，保留文字与选项，避免重开后残留组合态阻塞查询。
+    /// On close ends the current IME flag and cancels runtime tasks while keeping text and options, so no leftover composition state blocks queries after reopen.
     ///
     /// @author kongweiguang
     pub fn dismiss_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -475,7 +475,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 仅接收仍有效的 session/request 回执；安全边距结果同时决定浮层是否需要移到底部。
+    /// Accepts only still-valid session/request acknowledgements; safe-margin results also decide whether the popup must move to the bottom.
     ///
     /// @author kongweiguang
     pub fn set_result(
@@ -509,7 +509,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 显示查询或应用层错误并丢弃旧查询基线，避免视图刷新重放失败请求。
+    /// Displays query or application-layer errors and drops the old query baseline, so view refreshes never replay failed requests.
     ///
     /// @author kongweiguang
     pub fn set_error(
@@ -534,7 +534,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 仅投影当前异步代次的忙碌状态，过期回执不能覆盖挂起或新查询状态。
+    /// Projects busy state only for the current async generation; stale acknowledgements never override pending or newer query state.
     ///
     /// @author kongweiguang
     pub fn set_busy(
@@ -554,8 +554,8 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 读取当前输入构造请求；保存最后一次已提交选项，供纯展示刷新复用而不重建查询。
-    /// 未打开或挂起时不推进 request_id，防止与父视图 active_search_request_id 失步。
+    /// Reads the current input to construct a request; saves the last committed options for display-only refreshes without rebuilding the query.
+    /// Does not advance request_id while closed or suspended, preventing desync with the parent view's active_search_request_id.
     ///
     /// @author kongweiguang
     fn submit(&mut self, backwards: bool, navigate: bool, cx: &mut Context<Self>) {
@@ -635,7 +635,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 仅对仍对应当前输入的已提交查询重发刷新事件，保留旧命中索引且不改焦点。
+    /// Re-emits refresh events only for committed queries still matching the current input, preserving the old hit index and focus.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_after_view_revision(&mut self, cx: &mut Context<Self>) -> bool {
@@ -667,7 +667,7 @@ impl TerminalSearchToolbar {
         true
     }
 
-    /// IME 预编辑只 notify、不一定发 Change；按文字和组合标记去重观察，光标闪烁或选择不重查。
+    /// IME preedit only notifies and does not always emit Change; dedups observations by text and composition flags so caret blinking or selection does not re-query.
     ///
     /// @author kongweiguang
     fn observe_query_input(&mut self, cx: &mut Context<Self>) {
@@ -684,7 +684,7 @@ impl TerminalSearchToolbar {
         self.invalidate_query(cx);
     }
 
-    /// 输入或搜索选项变化时作废旧命中与刷新基线，避免主题回调重放过期查询。
+    /// On input or search-option change invalidates old hits and the refresh baseline, so theme callbacks never replay stale queries.
     ///
     /// @author kongweiguang
     fn invalidate_query(&mut self, cx: &mut Context<Self>) {
@@ -708,7 +708,7 @@ impl TerminalSearchToolbar {
         cx.notify();
     }
 
-    /// 输入编辑先撤销上一代任务，再延迟提交最新查询；IME 标记事务结束后重新等待完整间隔。
+    /// Input edits first revoke the previous generation's task, then debounce the latest query; after the IME flag transaction ends, waits for the full interval again.
     ///
     /// @author kongweiguang
     fn schedule_query_preview(&mut self, cx: &mut Context<Self>) {
@@ -775,7 +775,7 @@ impl TerminalSearchToolbar {
         }));
     }
 
-    /// 句柄丢弃可能遇到已排队的 timer 回调，因此递增代次并在每次回投处校验。
+    /// Handle drops can race queued timer callbacks, so generations are incremented and verified at every feedback point.
     ///
     /// @author kongweiguang
     fn cancel_debounce_task(&mut self) {
@@ -783,7 +783,7 @@ impl TerminalSearchToolbar {
         self.debounce_generation = self.debounce_generation.wrapping_add(1);
     }
 
-    /// Enter 在查询变化后启动搜索，否则环绕导航；Shift+Enter 沿用旧版反向查找习惯。
+    /// Enter starts a search when the query changed, otherwise wraps navigation; Shift+Enter keeps the legacy reverse-search convention.
     ///
     /// @author kongweiguang
     fn navigate_or_submit(&mut self, backwards: bool, cx: &mut Context<Self>) {
@@ -814,9 +814,9 @@ impl TerminalSearchToolbar {
         }
     }
 
-    /// × 与 Esc 共用关闭事件；组合态拦截只属于键盘 Esc，显式点击关闭仍应可靠生效。
-    /// 仅当本次由 Esc 触发或关闭前焦点正位于该搜索栏内部时才通知 Root 回焦原终端，
-    /// 避免在分屏中点按非聚焦 pane 的 × 按钮抢走当前活跃 pane 的焦点。
+    /// × and Esc share the close event; composition interception belongs only to keyboard Esc, while an explicit close click must still work reliably.
+    /// Notifies Root to refocus the original terminal only when triggered by Esc or when focus was inside this search bar before closing,
+    /// avoiding a click on × in a non-focused split pane stealing focus from the currently active pane.
     ///
     /// @author kongweiguang
     fn close(&mut self, via_escape: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -824,7 +824,7 @@ impl TerminalSearchToolbar {
         let restore_focus = via_escape || self.contains_focus(window, cx);
         self.dismiss_local(window, cx);
         if let Some(session_id) = session_id {
-            // Root 恢复终端焦点后仍需吞掉本次 Escape 的重复和释放。
+            // After Root restores terminal focus, the duplicate and release of this Escape still need to be swallowed.
             cx.emit(TerminalSearchEvent::Close {
                 session_id,
                 request_id: self.request_id,
@@ -834,14 +834,14 @@ impl TerminalSearchToolbar {
         }
     }
 
-    /// 读取真实 IME marked range，让 Esc/Enter 在组合事务中优先回到原生输入处理。
+    /// Reads the real IME marked range, so Esc/Enter during composition return to native input handling first.
     ///
     /// @author kongweiguang
     fn query_is_composing(&self, cx: &App) -> bool {
         self.query.read(cx).is_composing()
     }
 
-    /// Next/Prev 保存目标索引和提交请求，主题刷新替换尚在途的导航时仍保留用户的新目标。
+    /// Next/Prev save the target index and committed request, so a theme refresh replacing an in-flight navigation still preserves the user's newer target.
     ///
     /// @author kongweiguang
     fn move_match(&mut self, backwards: bool, cx: &mut Context<Self>) {
@@ -889,8 +889,8 @@ mod tests;
 mod interaction_tests;
 
 impl Render for TerminalSearchToolbar {
-    /// 搜索卡片只展示本地查询状态；自身拦截交互事件，外层定位容器保持透明以允许点击终端。
-    /// 命中数使用固定状态槽，避免忙态、无结果和计数切换时挤动导航控件。
+    /// The search card only displays local query state; it intercepts interaction events itself while the outer positioning container stays transparent to allow clicking the terminal.
+    /// The hit count uses a fixed status slot, so busy state, no-results, and count changes never push navigation controls around.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -954,9 +954,9 @@ impl Render for TerminalSearchToolbar {
             .icon(IconName::Close)
             .accessibility_label(crate::locale::text("关闭搜索", "Close search"))
             .tooltip(crate::locale::text("关闭搜索 (Esc)", "Close search (Esc)"))
-            // 鼠标按下时阻止按钮和卡片的 track_focus 先抢走当前活跃 pane 焦点，
-            // 使 on_click 中的 contains_focus 如实反映点击前焦点是否位于本搜索栏内；
-            // 同时保留按钮 focusable 以维持键盘 Tab + Enter/Space 可达性。
+            // On mouse-down, stop buttons and the card from taking focus via track_focus before the active pane does,
+            // so contains_focus in on_click truthfully reflects whether focus was inside this search bar before the click;
+            // buttons keep focusable to preserve keyboard Tab + Enter/Space accessibility.
             .on_mouse_down(MouseButton::Left, |_, window, _| {
                 window.prevent_default();
             })
@@ -985,7 +985,7 @@ impl Render for TerminalSearchToolbar {
                 format!("区分大小写 ({case_shortcut_hint})"),
                 format!("Match case ({case_shortcut_hint})"),
             ))
-            // 鼠标点选选项时保持/收回查询输入框焦点，用户可无缝继续打字或按 Enter；键盘 Tab 仍可达。
+            // Keep or reclaim query-input focus when clicking options by mouse, so users can keep typing or press Enter seamlessly; keyboard Tab still works.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|toolbar, _, window, cx| {
@@ -1142,8 +1142,8 @@ impl Render for TerminalSearchToolbar {
                     && !toolbar.suppress_composition_enter
                     && !toolbar.query_is_composing(cx)
                 {
-                    // 仅当焦点在查询输入框内时截断 Enter，阻止其继续走字符输入产生虚假 Change；
-                    // 焦点在 Aa/.* 等工具栏按钮上时放行给按钮自身的键盘激活。
+                    // Swallow Enter only when focus is inside the query input, preventing it from continuing to character input and producing a fake Change;
+                    // when focus is on toolbar buttons such as Aa/.*, pass it through to the button's own keyboard activation.
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -1163,8 +1163,8 @@ impl Render for TerminalSearchToolbar {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|toolbar, _, window, cx| {
-                    // 点击浮层空白区或计数槽时把焦点交回查询输入框，防止 card 自身的 track_focus
-                    // 截留成不可输入的死焦点；已被子控件（输入框或按钮）消费的点击不覆盖。
+                    // Clicking empty popup areas or the count slot returns focus to the query input, preventing the card's own track_focus
+                    // from trapping dead focus with no typing; clicks already consumed by children (input or buttons) are not overridden.
                     if !window.default_prevented() {
                         toolbar.focus_query_on_mouse_down(window, cx);
                     }

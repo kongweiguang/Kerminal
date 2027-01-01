@@ -1,13 +1,13 @@
 use super::*;
 
-/// 为选择模型测试构造稳定的可见名称顺序，不依赖文件系统排序状态。
+/// To ensure a stable and predictable order for model testing purposes, no reliance is placed on the sorting behavior of the file system.
 ///
 /// @author kongweiguang
 fn names(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
-/// 同时检查私有集合基数与生产行命中结果，确保未列出的选择也会被测试发现。
+/// At the same time, check the cardinality of private collections and the results of hit rates in production operations. Ensure that even those options that are not listed will be tested for correctness.
 ///
 /// @author kongweiguang
 fn assert_selected(selection: &FileSelection, candidates: &[String], expected: &[&str]) {
@@ -21,7 +21,7 @@ fn assert_selected(selection: &FileSelection, candidates: &[String], expected: &
     }
 }
 
-/// 范围选择以可见排序作为边界，反向选择仍包含锚点与目标两端。
+/// The selection range is determined by sorting based on visibility. The reverse selection process still includes both the anchor points and the targets at both ends.
 #[test]
 fn shift_selection_includes_both_endpoints_in_visual_order() {
     let visible = names(&["a", "b", "c", "d", "e"]);
@@ -32,7 +32,7 @@ fn shift_selection_includes_both_endpoints_in_visual_order() {
     assert_selected(&selection, &visible, &["b", "c", "d"]);
 }
 
-/// Ctrl/Command 切换不会破坏其他选择，Shift 增量范围也保留范围外项目。
+/// Using Ctrl/Command to switch between options will not affect other selections. The Shift increment option also retains items that are outside of the specified range.
 #[test]
 fn additive_selection_preserves_existing_items() {
     let visible = names(&["a", "b", "c", "d"]);
@@ -44,7 +44,7 @@ fn additive_selection_preserves_existing_items() {
     assert_selected(&selection, &visible, &["a", "b", "c", "d"]);
 }
 
-/// 全选只接收当前视图投影的行；清除后不遗留范围锚点或隐式选择。
+/// Only the rows projected from the current view will be selected. After selection, no range anchors or implicit selections will remain.
 #[test]
 fn select_all_and_clear_are_scoped_to_visible_rows() {
     let visible = names(&["alpha", "beta"]);
@@ -61,7 +61,7 @@ fn select_all_and_clear_are_scoped_to_visible_rows() {
     assert_selected(&selection, &candidates, &["beta"]);
 }
 
-/// 隐藏过滤或目录刷新移除不可见名称，旧锚点不会跨集合继续扩展范围。
+/// Hide filtered entries or refresh the directory list to remove those with invisible names. Old anchors will no longer extend their range across different collections.
 #[test]
 fn pruning_invalidates_stale_names_and_range_anchor() {
     let original = names(&["a", ".hidden", "b"]);
@@ -74,7 +74,7 @@ fn pruning_invalidates_stale_names_and_range_anchor() {
     assert_selected(&selection, &original, &["b"]);
 }
 
-/// 键盘活动项在首尾钳制；Shift 扩展始终沿用最初 Replace 项作为范围锚点。
+/// The keyboard navigation items are constrained at both the beginning and end; the Shift extension always uses the original “Replace” item as the range anchor point.
 ///
 /// @author kongweiguang
 #[test]
@@ -121,7 +121,7 @@ fn keyboard_cursor_clamps_and_shift_range_keeps_anchor() {
     assert_eq!(focus.active_name(&directory, &visible), Some("beta"));
 }
 
-/// 翻页按可视行数留一行重叠，反向移动可回到相同活动项且两端不会环绕。
+/// When scrolling, leave one extra line for overlap. Moving in the opposite direction will bring you back to the same item, with both ends remaining within the designated range.
 ///
 /// @author kongweiguang
 #[test]
@@ -187,7 +187,7 @@ fn keyboard_page_movement_overlaps_one_row_and_clamps_at_boundaries() {
     assert_eq!(focus.move_active(&directory, &visible, page_up()), Some(7));
 }
 
-/// Shift 翻页沿用列表原锚点，并在 PageUp 反向移动后重算到当前活动行的范围。
+/// Shift for page turning uses the same anchor points as in the list. After moving up, it resets to the current active row.
 ///
 /// @author kongweiguang
 #[test]
@@ -232,7 +232,7 @@ fn shift_page_movement_preserves_range_anchor_in_both_directions() {
     assert_eq!(focus.active_name(&directory, &visible), Some("d"));
 }
 
-/// 路径或主机变化时相同 basename 不继承旧活动索引；刷新移除活动项也会清理身份。
+/// When the path or host changes, the same basename will no longer inherit the old activity index. Refreshing and removing active items will also clean up any associated identities.
 ///
 /// @author kongweiguang
 #[test]

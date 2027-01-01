@@ -1,4 +1,4 @@
-//! 当前终端原始输出日志状态与 start/stop 操作按钮。
+//! Raw output logging state of the current terminal and its start/stop operation buttons.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_domain::identity::SessionId;
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;
 
-/// 日志控件只发布显式操作；start/stop/state 的异步执行由 Root 的日志 use case 负责。
+/// The logging control only publishes explicit operations; async execution of start/stop/state is the responsibility of Root's logging use case.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalLogEvent {
     Start {
@@ -36,7 +36,7 @@ pub enum TerminalLogEvent {
     },
 }
 
-/// 日志状态视图不访问文件系统，路径和原始终端内容不会直接暴露在工具栏。
+/// The logging state view never accesses the file system; paths and raw terminal content are never directly exposed in the toolbar.
 pub struct TerminalLogControls {
     session_id: Option<SessionId>,
     selected_format: SessionLogFormat,
@@ -48,7 +48,7 @@ pub struct TerminalLogControls {
 impl EventEmitter<TerminalLogEvent> for TerminalLogControls {}
 
 impl TerminalLogControls {
-    /// 初始化为未启用状态与纯文本默认格式；服务没有装配时宿主应隐藏该控件而非显示空操作。
+    /// Initialized to the disabled state with plain-text as the default format; when the service is not assembled the host should hide this control rather than show dead operations.
     ///
     /// @author kongweiguang
     pub fn new(session_id: Option<SessionId>) -> Self {
@@ -61,7 +61,7 @@ impl TerminalLogControls {
         }
     }
 
-    /// 清除旧 session 状态并重置格式选择为纯文本，避免共享工具视图切会话时把上一次 `.cast` 带入新会话。
+    /// Clears old session state and resets the format selection to plain text, so switching sessions in the shared tool view never carries the previous `.cast` into the new session.
     ///
     /// @author kongweiguang
     pub fn set_session(&mut self, session_id: Option<SessionId>, cx: &mut Context<Self>) {
@@ -75,8 +75,8 @@ impl TerminalLogControls {
         }
     }
 
-    /// 只接受当前 session 的日志状态快照，阻止迟到请求覆盖活动目标状态；
-    /// 活动录制同步真实格式，确保通过快捷键启动的 `.cast` 录制在面板中如实呈现。
+    /// Only log state snapshots of the current session are accepted, blocking late requests from overwriting the active target state;
+    /// active recording syncs the real format, ensuring `.cast` recordings started via shortcut are faithfully presented in the panel.
     ///
     /// @author kongweiguang
     pub fn set_state(
@@ -97,7 +97,7 @@ impl TerminalLogControls {
         cx.notify();
     }
 
-    /// 仅在存在目标会话、非录制且无在途请求时切换格式，防止无目标或录制期间产生虚假状态。
+    /// Format switching only happens when a target session exists, is not recording, and has no in-flight request, preventing fake states without a target or during recording.
     ///
     /// @author kongweiguang
     fn set_selected_format(&mut self, format: SessionLogFormat, cx: &mut Context<Self>) {
@@ -112,7 +112,7 @@ impl TerminalLogControls {
         cx.notify();
     }
 
-    /// 反馈明确的用例失败并恢复操作按钮，不伪造日志已启动或已停止。
+    /// Reports explicit use case failures and restores operation buttons, never faking that logging started or stopped.
     pub fn set_error(
         &mut self,
         session_id: &SessionId,
@@ -127,7 +127,7 @@ impl TerminalLogControls {
         cx.notify();
     }
 
-    /// 请求运行中的日志用例时锁定重复提交，界面线程不等待 I/O。
+    /// Locks duplicate submissions while the logging use case request runs; the UI thread never waits on I/O.
     pub fn set_pending(&mut self, session_id: &SessionId, pending: bool, cx: &mut Context<Self>) {
         if self.session_id.as_ref() != Some(session_id) {
             return;
@@ -136,21 +136,21 @@ impl TerminalLogControls {
         cx.notify();
     }
 
-    /// 返回当前会话是否处于活动录制态，供页头录制指示灯读取。
+    /// Returns whether the current session is actively recording, for the page-header recording indicator.
     ///
     /// @author kongweiguang
     pub fn is_active(&self) -> bool {
         self.state.active
     }
 
-    /// 返回当前会话是否有在途启停请求，避免重复提交。
+    /// Returns whether the current session has an in-flight start/stop request, preventing duplicate submissions.
     ///
     /// @author kongweiguang
     pub fn is_pending(&self) -> bool {
         self.pending
     }
 
-    /// 返回活动录制对应的真实格式，未录制时为 None。
+    /// Returns the real format of the active recording, or None when not recording.
     ///
     /// @author kongweiguang
     pub fn active_format(&self) -> Option<SessionLogFormat> {
@@ -159,7 +159,7 @@ impl TerminalLogControls {
             .then(|| resolve_state_log_format(&self.state))
     }
 
-    /// 按会话 ID 发布日志操作；启动动作携带当前所选格式，缺少活动目标时不发送请求。
+    /// Publishes logging operations by session ID; the start action carries the currently selected format and no request is sent without an active target.
     ///
     /// @author kongweiguang
     fn emit_action(&self, action: LogAction, cx: &mut Context<Self>) {
@@ -179,7 +179,7 @@ impl TerminalLogControls {
 }
 
 impl Render for TerminalLogControls {
-    /// 展示录制状态、字节数、格式切换与操作按钮；格式控件常驻占位，录制或忙碌时仅禁用不隐藏，避免布局抖动。
+    /// Shows recording state, byte count, format switching, and operation buttons; the format control always occupies its slot and is only disabled (never hidden) while recording or busy, avoiding layout jitter.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -348,7 +348,7 @@ enum LogStatusSummary {
     NotRecording,
 }
 
-/// 优先读取快照中显式持久化的录制格式，并兼容仅携带 `.cast` 路径后缀的历史状态。
+/// Prefers the explicitly persisted recording format in the snapshot, with compatibility for legacy state carrying only the `.cast` path suffix.
 ///
 /// @author kongweiguang
 fn resolve_state_log_format(state: &SessionLogState) -> SessionLogFormat {
@@ -364,7 +364,7 @@ fn resolve_state_log_format(state: &SessionLogState) -> SessionLogFormat {
     }
 }
 
-/// 按状态摘要与录制格式生成紧凑状态文案；`.cast` 回放显式标注后缀，纯文本保持简洁原样。
+/// Generates compact status copy from the state summary and recording format; `.cast` playback explicitly annotates the suffix while plain text stays concise.
 ///
 /// @author kongweiguang
 fn log_status_label(summary: LogStatusSummary, format: SessionLogFormat) -> SharedString {
@@ -414,7 +414,7 @@ fn log_status_label(summary: LogStatusSummary, format: SessionLogFormat) -> Shar
     }
 }
 
-/// 将 use case 的终端日志快照投影为有限 UI 状态，不依赖路径存在或泄露文件位置。
+/// Projects the use case's terminal log snapshot into bounded UI state, without depending on path existence or leaking file locations.
 fn log_status_summary(state: &SessionLogState) -> LogStatusSummary {
     if state.active && state.truncated {
         LogStatusSummary::RecordingTruncated {
@@ -441,7 +441,7 @@ fn log_status_summary(state: &SessionLogState) -> LogStatusSummary {
     }
 }
 
-/// 将内部失败枚举映射成稳定简短提示，不把 OS 路径或低层错误串带入 UI。
+/// Maps internal failure enums to stable short hints, never bringing OS paths or low-level error strings into the UI.
 fn log_failure_label(reason: SessionLogFailureReason) -> String {
     match reason {
         SessionLogFailureReason::QueueFull => {

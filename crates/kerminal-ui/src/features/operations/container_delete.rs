@@ -1,4 +1,4 @@
-//! 容器删除保留用户看到的完整名称与目标票据，不从后来选中的行重新解析。
+//! When a container is deleted, the full name used by users remains retained. The target ticket is also preserved. No re-resolution will occur for any subsequently selected rows.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ pub(super) struct ContainerDeleteConfirmation {
 }
 
 impl OperationsView {
-    /// 精确名称确认与 main 一致；冻结票据可阻止菜单打开后切宿主再误删新目标。
+    /// The exact name matches that of the main component. Freezing the ticket can prevent the menu from opening and causing the host to accidentally delete new targets.
     ///
     /// @author kongweiguang
     pub(super) fn request_remove_container(
@@ -50,7 +50,7 @@ impl OperationsView {
         );
     }
 
-    /// ModalShell 允许忙碌时关闭弹框；只丢弃确认草稿，让已提交的变更继续运行。
+    /// ModalShell allows users to hide pop-ups when they are busy. Only the draft confirmations are discarded, ensuring that the submitted changes continue to run.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_container_delete_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -61,7 +61,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 仅启动直接执行；停止、重启和删除共享固定对象的确认，避免菜单打开后解析新行。
+    /// Only direct execution mode is enabled. It’s important to avoid confirming actions such as stopping, restarting, or deleting shared fixed objects, to prevent new lines from being parsed after the menu has been opened.
     ///
     /// @author kongweiguang
     pub(super) fn request_container_lifecycle_confirmation(
@@ -109,7 +109,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 输入必须逐字匹配显示名称，写入仍通过原 typed mutation 和 Root live 目标门禁。
+    /// The display name must be entered exactly as it is. The write operation still uses the original typed mutation and the Root live target gate.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_container_delete(&mut self, cx: &mut Context<Self>) {
@@ -155,7 +155,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 输入实体随确认存在，焦点可在根遮罩挂载后交还，不在 render 中创建状态。
+    /// The input entity is confirmed to exist. The focus can be returned after mounting under the root mask. No state is created during rendering.
     ///
     /// @author kongweiguang
     pub(super) fn focus_container_delete(
@@ -175,8 +175,11 @@ impl OperationsView {
         true
     }
 
-    /// 名称确认弹窗采用语义令牌尺寸与柔和校验反馈：刚打开为空时保持中性灰字，仅输入非空不匹配才标红。
-    /// 取消按钮与右上角关闭图标在忙碌期保持一致的启用规则，仅丢弃草稿不影响已提交的远端操作。
+    /// The confirmation window uses semantic token sizes and gentle validation feedback: When the
+    /// window is empty, it displays neutral gray text. Only when the input is non-empty and does
+    /// not match the expected value will it turn red. The cancel button and the close icon in the
+    /// top-right corner follow the same activation rules during busy periods. Only drafts are
+    /// discarded, without affecting any submitted remote operations.
     ///
     /// @author kongweiguang
     pub(super) fn render_container_delete(
@@ -394,7 +397,7 @@ impl OperationsView {
     }
 }
 
-/// 文案按 main 的生命周期提示逐项映射，后台动作名称不泄露到产品界面。
+/// The copy is mapped to the corresponding stages of the main process. The names of background actions are not displayed on the product interface.
 ///
 /// @author kongweiguang
 fn container_lifecycle_copy(

@@ -1,4 +1,4 @@
-//! 通过真实连接面板与应用 probe service 验证异步回执和私钥草稿隔离。
+//! Through the Real Connection Panel, it was confirmed that asynchronous notifications and private key drafts are isolated from the application probe service.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use super::*;
 const PASTED_PRIVATE_KEY: &str =
     "-----BEGIN PRIVATE KEY-----\nfixture-probe-material\n-----END PRIVATE KEY-----";
 
-/// 只暴露本次探测是否收到临时材料，避免测试观察通道再次保存私钥正文。
+/// Only whether this detection has received temporary materials is exposed, to avoid testing the channel and saving the private key text again.
 struct ProbeStarted {
     id: usize,
     endpoint_host: String,
@@ -40,7 +40,7 @@ struct ProbeStarted {
     credential_debug_redacts_material: bool,
 }
 
-/// 探测后端故意忽略取消并等待测试放行，以复现最慢回执覆盖当前表单的竞态。
+/// Detect the race condition where the backend intentionally ignores the cancel request and waits for the test to pass, thereby reproducing the race condition where the slowest response overwrites the current form.
 struct GatedProbeBackend {
     started: mpsc::UnboundedSender<ProbeStarted>,
     finished: mpsc::UnboundedSender<usize>,
@@ -49,7 +49,7 @@ struct GatedProbeBackend {
 }
 
 impl ConnectionProbeBackend for GatedProbeBackend {
-    /// 只在受控回执被放行后完成，且只发送脱敏观察值；取消后的成功结果是旧回执门禁的回归输入。
+    /// It is only completed after the controlled receipt is released, and only masked observation values are sent. The successful result of canceling is the regression input of the old receipt gate.
     fn probe<'port, 'async_trait>(
         &'port self,
         target: ConnectionProbeTarget,
@@ -106,7 +106,7 @@ impl ConnectionProbeBackend for GatedProbeBackend {
     }
 }
 
-/// 每个请求都经过真实 `ConnectionProbeService`，信号量允许单独释放迟到回执。
+/// Every request goes through the actual `ConnectionProbeService` process. Semaphores allow for the release of late acknowledgments individually.
 fn gated_probe_service() -> (
     Arc<ConnectionProbeService>,
     mpsc::UnboundedReceiver<ProbeStarted>,
@@ -130,7 +130,7 @@ fn gated_probe_service() -> (
     )
 }
 
-/// 将真实 service 接到现有只读面板夹具，仓储一旦收到写入即让回归失败。
+/// Connect the real service to the existing read-only panel fixture. Once the storage receives a write operation, the regression will fail.
 fn install_probe_service(
     panel: &Entity<ConnectionsPanel>,
     visual: &mut VisualTestContext,
@@ -141,7 +141,7 @@ fn install_probe_service(
     });
 }
 
-/// 通过生产输入实体建立一个可探测的 SSH 草稿，不打开 socket 或触碰用户目录。
+/// Create a detectable SSH draft by using the production input entity. Do not open any sockets, and do not access user directories.
 fn configure_ssh_editor(
     panel: &Entity<ConnectionsPanel>,
     visual: &mut VisualTestContext,
@@ -190,7 +190,7 @@ fn configure_ssh_editor(
     });
 }
 
-/// 用原按钮身份命中测试或取消，避免绕过控件的禁用、忙碌与点击分发规则。
+/// Use the original button to trigger the test or cancel it, to avoid bypassing the disabled, busy, and click distribution rules of the control.
 /// @author kongweiguang
 fn click_probe_action(visual: &mut VisualTestContext) {
     let bounds = visual.update(|window, _| {
@@ -208,7 +208,7 @@ fn click_probe_action(visual: &mut VisualTestContext) {
     draw(visual);
 }
 
-/// 点击生产测试按钮启动后端，并等待确切请求到达受控边界。
+/// Click the “Production Test” button to start the backend process, and wait for the actual requests to reach the controlled boundary.
 /// @author kongweiguang
 fn start_probe(
     runtime: &Runtime,
@@ -226,7 +226,7 @@ fn start_probe(
     })
 }
 
-/// 测试没有平台帧循环，显式交付错误聚焦和 ScrollAnchor 的后继帧，避免只验证到旧焦点。
+/// The test does not involve platform frame cycles. It explicitly delivers subsequent frames for errors in focus and ScrollAnchor, thereby avoiding only verifying the old focus.
 /// @author kongweiguang
 fn settle_validation_focus(visual: &mut VisualTestContext) {
     draw(visual);
@@ -236,7 +236,7 @@ fn settle_validation_focus(visual: &mut VisualTestContext) {
     }
 }
 
-/// 明确选择空文件来源不能偷用旧 Vault 私钥；同一校验必须挡住真实测试/保存按钮，切回粘贴仍可保留旧值。
+/// It is important to choose an empty file as the source of the key. Do not use any old Vault private keys in this process. The same validation mechanism must be applied to both the “Test” and “Save” buttons. When switching back to the paste option, the previous values can still be retained.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn empty_file_source_blocks_probe_and_save_without_clearing_saved_key(app: &mut TestAppContext) {
@@ -320,7 +320,7 @@ fn empty_file_source_blocks_probe_and_save_without_clearing_saved_key(app: &mut 
     }
 }
 
-/// 内存凭据解析器：供 UI 回显回归测试返回受控明文，不触碰真实 Vault 文件。
+/// Memory credential parser: Used for the UI to display the controlled plaintext returned from regression testing, without touching the actual Vault files.
 /// @author kongweiguang
 struct StaticCredentialResolver {
     entries:
@@ -373,7 +373,7 @@ impl kerminal_application::connections::CredentialResolver for StaticCredentialR
     }
 }
 
-/// 历史双来源在清空已回显私钥正文或复制移除 Vault 后必须由用户补正文或改选文件，隐藏路径不能绕过当前来源。
+/// In cases where both sources of historical data are cleared, or when the private key text is copied and removed from the vault, users must manually provide the correct text or select a new file. Hidden paths cannot bypass these original sources.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &mut TestAppContext) {
@@ -502,8 +502,10 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
     }
 }
 
-/// 编辑 RDP、SSH 密码、私钥口令、代理密码与跳板密码时全部回显到掩码框，不显示清除按钮，
-/// 且未改动保持干净/零变更，清空和改写分别产生 Clear/Replace。
+/// When editing RDP, SSH passwords, private key credentials, proxy passwords, and jump server
+/// passwords, all values are displayed in the mask box. The “clear” button is not shown. If no
+/// changes are made, the status remains unchanged. “Clear” and “Replace” actions are used to delete
+/// or overwrite the values respectively.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAppContext) {
@@ -603,7 +605,7 @@ fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAp
         fixture_with_credential_resolver(app, vec![rdp_host, ssh_host], Vec::new(), resolver);
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(900.)));
 
-    // 1. 验证 RDP 密码回显、无清除按钮，清空直接提交 Clear。
+    // 1. Verify that the RDP password prompt is enabled, and there is no “Clear” button. Then click “Clear” to complete the submission.
     update_panel(&panel, visual, |panel, window, cx| {
         panel.edit_host(&rdp_id, window, cx);
     });
@@ -643,7 +645,7 @@ fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAp
         ));
     });
 
-    // 2. 验证 SSH 目标密码、代理密码和跳板密码/口令全部回显、无清除按钮。
+    // 2. Verified that the SSH target password, proxy password, and bastion password/password are all displayed properly. There is no option to clear them.
     update_panel(&panel, visual, |panel, window, cx| {
         panel.close_unified_editor(window, cx);
         panel.edit_host(&ssh_id, window, cx);
@@ -727,7 +729,7 @@ fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAp
     });
 }
 
-/// 底栏三个动作共享尺寸，探测期间仅替换局部状态；编辑会取消旧请求且迟到成功不能复活。
+/// The three actions in the bottom bar share the same size. During detection, only local states are replaced; editing will cancel the old requests, and late successes cannot be restored.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pending_probe_keeps_form_stable_and_input_edits_cancel_old_result(app: &mut TestAppContext) {
@@ -825,7 +827,7 @@ fn pending_probe_keeps_form_stable_and_input_edits_cancel_old_result(app: &mut T
     );
 }
 
-/// 后加跳板也必须使测试失效，重排则保持输入实体与凭据所有权一起移动。
+/// The additional jumpers also need to cause the test to fail. The rearrangement ensures that both the input entities and the ownership of the credentials are moved along with them.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn added_jump_input_invalidates_probe_and_reorder_keeps_identity(app: &mut TestAppContext) {
@@ -886,7 +888,7 @@ fn added_jump_input_invalidates_probe_and_reorder_keeps_identity(app: &mut TestA
     });
 }
 
-/// 等待被明确放行的 adapter 结束，再泵 GPUI 队列以验证实际面板回调。
+/// Wait for the adapter that has been explicitly allowed to finish processing, then pump the GPUI queue to verify the actual panel callbacks.
 fn release_probe(
     runtime: &Runtime,
     visual: &mut VisualTestContext,
@@ -905,7 +907,7 @@ fn release_probe(
     pump_runtime(runtime, visual);
 }
 
-/// 取消后关闭并重开草稿时，旧成功回执不得改变新编辑器或其在途探测状态。
+/// When the cancel operation is performed and the draft is closed and reopened again, the old successful notification message should not affect the status of the new editor or its pending status.
 #[gpui_kit::test]
 fn canceled_closed_probe_receipt_cannot_mutate_reopened_editor(app: &mut TestAppContext) {
     let (runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
@@ -983,7 +985,7 @@ fn canceled_closed_probe_receipt_cannot_mutate_reopened_editor(app: &mut TestApp
     });
 }
 
-/// 多行 Textarea 的真实输入经生产表单和 application probe service 变成一次性私钥材料，不进入主机写入路径。
+/// The actual input provided in multiple Textarea fields is converted into one-time private key materials through the production form and the application probe service. These keys are not stored on the host’s storage paths.
 #[gpui_kit::test]
 fn pasted_private_key_textarea_reaches_ephemeral_probe_without_host_write(
     app: &mut TestAppContext,

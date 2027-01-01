@@ -1,4 +1,4 @@
-//! 原生工作区与终端画布共用的语义颜色令牌。
+//! A semantic color token shared between the native workspace and the terminal canvas.
 //!
 //! @author kongweiguang
 
@@ -25,23 +25,24 @@ pub(crate) use terminal::{
 #[allow(unused_imports, reason = "供后续工作区和 OSC 色盘入口接入")]
 pub(crate) use terminal::terminal_palette_for_settings;
 
-/// 共享短过渡仅表达表面关系，不参与终端测量或阻塞业务完成。
+/// The shared short transition only handles surface-level relationships, without participating in any terminal measurements or blocking of transactions.
 pub(crate) const UI_TRANSITION_DURATION: Duration = Duration::from_millis(140);
 
-/// 仅缓存当前选择的色板身份；明暗和材质仍从各自的既有状态解析。
+/// Only the currently selected color palette is cached; lighting and materials remain as they were before.
 #[derive(Clone, Copy, Default)]
 struct ActiveAppColorScheme(AppColorScheme);
 
 impl Global for ActiveAppColorScheme {}
 
-/// 记录最近一次写入平台层的窗口外观覆盖，避免 macOS `setAppearance` 回调触发循环同步。
+/// Record the last time the window's appearance was updated at the platform level, to avoid circular synchronization caused by macOS `setAppearance` callbacks.
 #[derive(Clone, Copy, Default)]
 struct LastNativeWindowAppearance(Option<Option<WindowAppearance>>);
 
 impl Global for LastNativeWindowAppearance {}
 
-/// 将产品主题模式同步给原生窗口外观（Windows DWM 深浅磨砂、macOS NSVisualEffectView 材质），
-/// `ThemeMode::System` 解除覆盖并恢复跟随操作系统。
+/// Synchronize the product-themed layout with the native window appearance (deep/smooth shading in
+/// Windows DWM, materials in macOS NSVisualEffectView). `ThemeMode::System` removes any overrides
+/// and ensures that the layout follows the operating system’s guidelines.
 ///
 /// @author kongweiguang
 pub(crate) fn sync_native_window_appearance<T: 'static>(mode: ThemeMode, cx: &mut Context<T>) {
@@ -53,8 +54,9 @@ pub(crate) fn sync_native_window_appearance<T: 'static>(mode: ThemeMode, cx: &mu
     let previous = cx
         .try_global::<LastNativeWindowAppearance>()
         .and_then(|entry| entry.0);
-    // Windows 的 DWM 属性不触发外观回调，系统主题变动后需要允许重新锁定；
-    // macOS 的 setAppearance 会立即更新 effectiveAppearance，用幂等缓存防止回调重入。
+    // In Windows, the DWM property does not trigger appearance callbacks. After the system theme
+    // changes, re-locking is required. In macOS, the setAppearance method immediately updates
+    // effectiveAppearance, using idempotent caching to prevent reentrancy of callbacks.
     if !cfg!(target_os = "windows") && previous == Some(desired) {
         return;
     }
@@ -62,7 +64,7 @@ pub(crate) fn sync_native_window_appearance<T: 'static>(mode: ThemeMode, cx: &mu
     cx.set_window_appearance(desired);
 }
 
-/// 浅色、深色和跟随系统的界面都从同一组语义令牌取色。
+/// The interfaces for light colors, dark colors, and those that follow the system’s rules all use the same set of semantic tokens to determine color schemes.
 #[derive(Clone, Copy)]
 pub(crate) struct ThemeTokens {
     pub background: Hsla,
@@ -74,14 +76,14 @@ pub(crate) struct ThemeTokens {
     pub secondary: Hsla,
     pub foreground: Hsla,
     pub muted: Hsla,
-    /// 表单字段标签使用当前色板的次级文字角色。
+    /// Form field labels use the secondary text style of the current color palette.
     pub field_label: Hsla,
     pub subtle: Hsla,
     pub accent: Hsla,
     pub primary: Hsla,
     pub primary_hover: Hsla,
     pub primary_foreground: Hsla,
-    /// 健康点沿用当前色板的成功、警告与错误语义色。
+    /// It’s better to continue using the same color schemes used for success, warnings, and errors in the current palette.
     pub monitor_live: Hsla,
     pub monitor_paused: Hsla,
     pub monitor_error: Hsla,
@@ -94,9 +96,9 @@ pub(crate) struct ThemeTokens {
     pub success: Hsla,
     pub warning: Hsla,
     pub scrim: Hsla,
-    /// 与 main ModalShell 对齐，避免将抽屉遮罩与决策弹框的层级混用。
+    /// Align with the main ModalShell. Avoid using the drawer mask together with decision-making pop-ups.
     pub dialog_scrim: Hsla,
-    /// 对应 main 的 ModalShell 与 floating-surface，颜色和滤镜参数集中管理。
+    /// For the main ModalShell and floating-surface components, color and filter parameters are managed in a centralized manner.
     pub floating_surface: Hsla,
     pub modal_blur_radius: Pixels,
     pub floating_blur_radius: Pixels,
@@ -120,29 +122,31 @@ pub(crate) struct ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// 工作台沿用统一色板，保留入口以兼容已有调用并避免局部副本覆盖用户配色。
+    /// The workbench uses a unified color scheme. The entrance area is retained to ensure compatibility with existing designs, and it helps prevent local copies from overwriting the user-defined colors.
     ///
     /// @author kongweiguang
     pub(crate) fn for_workbench(self) -> Self {
         self
     }
 
-    /// 当前连接的强调色随应用色板变化，不干扰终端内容色。
+    /// The emphasized color of the current connection changes depending on the application’s color palette, ensuring that it does not interfere with the colors displayed on the terminal.
     ///
     /// @author kongweiguang
     pub(crate) fn active_connection_indicator(self) -> Hsla {
         self.accent
     }
 
-    /// 已连接状态复用语义成功色，确保在不同色板中仍可识别。
+    /// The connected state is now displayed in a color that is easily recognizable across different color palettes.
     ///
     /// @author kongweiguang
     pub(crate) fn ready_connection_indicator(self) -> Hsla {
         self.success
     }
 
-    /// 系统监控百分比进度条按通用资源水位映射语义色，避免各面板散落硬编码阈值色值。
-    /// 正常水位保持克制强调色，75% 起预警，90% 起标红告警。
+    /// The system monitoring progress bar uses semantic colors corresponding to the general
+    /// resource water levels. This prevents the need for hardcoded threshold values in each
+    /// dashboard. At normal levels, emphasis is placed on conservative colors; when the level
+    /// reaches 75%, a warning is displayed; when it reaches 90%, a red alert is issued.
     ///
     /// @author kongweiguang
     pub(crate) fn monitor_usage_color(self, percent: f64) -> Hsla {
@@ -155,8 +159,10 @@ impl ThemeTokens {
         }
     }
 
-    /// 工具宿主独占大面积材质；内容层不再叠加底色，避免透明度随内部容器数量变深。
-    /// 只清除容器角色，字段、数据卡片和浮层仍保留原色板以保证可读性。
+    /// The tool host exclusively occupies a large area of the material; the content layer no longer
+    /// overlays any background color, preventing transparency from decreasing as the number of
+    /// internal containers increases. Only the container roles are removed, while fields, data
+    /// cards, and floating layers remain with their original colors to ensure readability.
     ///
     /// @author kongweiguang
     pub(crate) fn for_tool_panel(mut self) -> Self {
@@ -166,15 +172,18 @@ impl ThemeTokens {
         self
     }
 
-    /// 设置与其他区域共用语义角色，切换色板时不覆盖 Kit 已应用的值。
+    /// The semantic roles can be shared with other regions. When switching between color palettes, the values already applied in the Kit will not be overwritten.
     ///
     /// @author kongweiguang
     pub(crate) fn for_settings(self) -> Self {
         self
     }
 
-    /// main 禁止合成字重；Windows 的 Segoe/YaHei 在 400 与 600/700 间缺少 500，CSS 会取 400。
-    /// DirectWrite 的 500 匹配会偏向粗体，因此仅设置表单使用平台映射，终端字重设置保持真实值。
+    /// The “main” option prevents the use of overly heavy font weights. In Windows, the Segoe/YaHei
+    /// font family uses weights between 400 and 600/700, but since 500 is missing in this range,
+    /// CSS will default to 400. DirectWrite’s weight matching mechanism tends to favor bold fonts,
+    /// so only platform-specific mappings are applied to form elements; terminal font weights
+    /// remain at their actual values.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_medium_font_weight(self) -> gpui_kit::FontWeight {
@@ -185,14 +194,14 @@ impl ThemeTokens {
         }
     }
 
-    /// 保存提示使用语义成功文字色，确保浅深色板与普通正文保持足够区分。
+    /// The save prompt uses semantic-based text colors, ensuring that light and dark shades are clearly distinguished from regular text.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_saved_foreground(self) -> Hsla {
         self.success
     }
 
-    /// 选择卡的文字根据选中状态使用正文或次要角色，不依赖固定品牌色。
+    /// The text on the cards can be displayed as either main text or secondary text, depending on the selected state. There is no requirement to use a fixed brand color for the text.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_choice_foreground(self, selected: bool) -> Hsla {
@@ -203,14 +212,14 @@ impl ThemeTokens {
         }
     }
 
-    /// 系统色盘使用不透明面板色，避免继承壁纸透明度影响颜色判断。
+    /// The system color panel uses opaque colors, thereby avoiding any influence on color perception due to the transparency of the wallpaper.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_native_color_picker_surface(self) -> Hsla {
         self.panel
     }
 
-    /// 用正文角色的低透明度构造内衬，保留底层材质与各主题的色相。
+    /// Use the text characters with low transparency to create a background layer, while maintaining the underlying material and the colors of each theme.
     ///
     /// @author kongweiguang
     pub(crate) fn muted_surface(self) -> Hsla {
@@ -218,8 +227,10 @@ impl ThemeTokens {
             .opacity(if self.dark { 0.06 } else { 0.035 })
     }
 
-    /// 透明窗口或壁纸下只为数据区域提供轻衬底，避免嵌套卡片遮住宿主材质。
-    /// 普通不透明窗口保留原面板层级；调用方应只在区域外层绘制一次。
+    /// Under transparent windows or wallpapers, only a light background is provided for the data
+    /// area, to avoid the nested cards covering the host material. For ordinary opaque windows, the
+    /// original panel hierarchy is maintained; the caller should draw only once on the outer layer
+    /// of the area.
     ///
     /// @author kongweiguang
     pub(crate) fn content_surface(self) -> Hsla {
@@ -230,43 +241,45 @@ impl ThemeTokens {
         }
     }
 
-    /// 代码正文与行号槽共用稳定阅读面，保证横向滚动和补全遮盖不会透出底层文字。
-    /// 仅代码区域使用实色，避免行号槽和活动行形成与正文不同源的色带。
+    /// The code text and line number labels share a unified layout, ensuring that both horizontal
+    /// scrolling and completion markings do not obscure the underlying text. Only the code area
+    /// uses solid colors, preventing the line number labels and highlighted lines from creating
+    /// color gradients that differ from the text’s color scheme.
     ///
     /// @author kongweiguang
     pub(crate) fn code_surface(self) -> Hsla {
         self.panel
     }
 
-    /// 字段使用稳定实色，避免复杂表单的字形和边框随底层终端或壁纸变化。
+    /// The fields use stable, solid colors, avoiding complex text shapes and borders that change depending on the underlying device or wallpaper.
     ///
     /// @author kongweiguang
     pub(crate) fn field_surface(self) -> Hsla {
         self.background
     }
 
-    /// 字段悬停使用中性次级表面，避免与持久选中态混淆。
+    /// The field hover uses a neutral secondary surface to avoid confusion with fields that are permanently selected.
     ///
     /// @author kongweiguang
     pub(crate) fn field_hover_surface(self) -> Hsla {
         self.secondary
     }
 
-    /// 输入边框使用次要文字角色，透明度保留与面板分隔线不同的层级。
+    /// The border text uses a secondary font style, with transparency that remains distinct from that of the panel separator line.
     ///
     /// @author kongweiguang
     pub(crate) fn strong_border(self) -> Hsla {
         self.muted.opacity(0.70)
     }
 
-    /// 在可叠加的表面上使用色板强调色，使选中态也能与背景图片组合。
+    /// Use color palettes to highlight important areas on overlapping surfaces, ensuring that the selected elements can be seamlessly combined with the background image.
     ///
     /// @author kongweiguang
     pub(crate) fn surface_selected(self) -> Hsla {
         self.accent.opacity(if self.dark { 0.16 } else { 0.12 })
     }
 
-    /// 悬停使用前景透明叠层，让不同的面板与壁纸仍可辨认。
+    /// The hovering function utilizes transparent layers, ensuring that various panels and wallpapers can still be distinguished from one another.
     ///
     /// @author kongweiguang
     pub(crate) fn surface_hover(self) -> Hsla {
@@ -274,7 +287,7 @@ impl ThemeTokens {
             .opacity(if self.dark { 0.08 } else { 0.045 })
     }
 
-    /// 菜单使用中性叠色，避免将悬停误认作持久选择。
+    /// The menu uses neutral color schemes, ensuring that hovering over items does not mistakenly indicate a permanent selection.
     ///
     /// @author kongweiguang
     pub(crate) fn context_menu_hover_surface(self) -> Hsla {
@@ -282,28 +295,28 @@ impl ThemeTokens {
             .opacity(if self.dark { 0.09 } else { 0.055 })
     }
 
-    /// 右键与下拉菜单共享同一表面，避免相邻浮层出现不同透明度和文字对比度。
+    /// Right-clicking should occur on the same surface as the drop-down menu, to avoid differences in transparency and text contrast between adjacent layers.
     ///
     /// @author kongweiguang
     pub(crate) fn context_menu_surface(self) -> Hsla {
         self.floating_surface
     }
 
-    /// 上传动作遵循当前色板的强调色，避免菜单在非默认主题中残留蓝色。
+    /// The upload action follows the accent color of the current theme, ensuring that the menu does not retain any blue tones in non-default themes.
     ///
     /// @author kongweiguang
     pub(crate) fn file_upload_menu_icon(self) -> Hsla {
         self.accent
     }
 
-    /// Inspector 使用相同语义色板；保持投影入口避免调用方依赖具体颜色。
+    /// The Inspector uses the same semantic color palette. It’s important to keep the projection interface consistent, so that the caller doesn’t need to rely on specific colors for rendering purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn for_inspector(self) -> Self {
         self
     }
 
-    /// main 的弱背景按主题调节前景透明度；将明暗判断留在令牌层，避免视图读取主题内部状态。
+    /// The weak background of “main” can adjust the transparency of the foreground based on the theme. The decision regarding lightness and darkness is left to the token layer, thereby avoiding the need for the view to access the internal state of the theme.
     ///
     /// @author kongweiguang
     pub(crate) fn subtle_background(self) -> Hsla {
@@ -311,7 +324,7 @@ impl ThemeTokens {
             .opacity(if self.dark { 0.045 } else { 0.025 })
     }
 
-    /// 为高亮背景选择对比度更高的正文色；半透明背景先按当前面板实色合成。
+    /// Choose a text color with higher contrast for highlighting backgrounds; for translucent backgrounds, use the current panel’s solid-color blending mode.
     ///
     /// @author kongweiguang
     pub(crate) fn foreground_on(self, background: Hsla) -> Hsla {
@@ -323,7 +336,7 @@ impl ThemeTokens {
         )
     }
 
-    /// 从当前色板、密度和窗口 rem 一次性投影，保证自绘区域与 Kit 缩放一致且不重建输入实体。
+    /// Projections are performed on the current palette, density, and window rem size. This ensures that the self-drawn areas remain consistent with the Kit’s scaling, and no additional entities need to be reconstructed.
     ///
     /// @author kongweiguang
     pub(crate) fn current(window: &Window, cx: &App) -> Self {
@@ -349,7 +362,7 @@ impl ThemeTokens {
         theme
     }
 
-    /// 预览与运行态复用同一色板解析；系统模式仅决定明暗，不替换用户选中的方案。
+    /// The preview and runtime modes use the same color palette for parsing purposes. In the system mode, only brightness and darkness are determined, and the user-selected schemes are not replaced.
     ///
     /// @author kongweiguang
     pub(crate) fn for_scheme(
@@ -365,7 +378,7 @@ impl ThemeTokens {
         Self::for_palette_with_materials(dark, scheme, BackgroundMaterialSettings::default())
     }
 
-    /// Rail 复用色板选中和悬停角色，保留 Kit 的键盘焦点与按压行为。
+    /// When the Rail color palette is selected, and the corresponding character is hovered over, the keyboard focus and interaction behaviors of the Kit will still be preserved.
     ///
     /// @author kongweiguang
     pub(crate) fn rail_button_variant(
@@ -386,9 +399,11 @@ impl ThemeTokens {
             .active(surface)
     }
 
-    /// 两侧辅助区共享侧栏角色，浮层使用面板角色；中央与终端正文分别保留自己的底色。
-    /// 再一次性投影透明材质，避免区域覆盖和重复应用累乘。
-    /// 目前只有 Windows 实现背景滤镜，其他平台使用实色，不能把无模糊的正文透进菜单。
+    /// The auxiliary areas on both sides share the same sidebar layout, while the overlay uses a
+    /// panel-style layout. The central and terminal text areas retain their respective backgrounds.
+    /// Transparent materials are applied once, to avoid overlapping and redundant rendering
+    /// effects. Currently, only Windows supports background filtering; other platforms use solid
+    /// colors. It’s not possible to display text without any blurriness within the menus.
     ///
     /// @author kongweiguang
     fn for_palette_with_materials(
@@ -473,7 +488,7 @@ impl ThemeTokens {
     }
 }
 
-/// 应用设置变更先更新色板身份，再同步 Kit 与自绘区域，避免窗口刷新看到旧配色。
+/// When making changes to application settings, first update the color palette, then synchronize the settings with the custom-colored areas. This ensures that the window remains consistent in color, avoiding any discrepancies when the window is refreshed.
 ///
 /// @author kongweiguang
 pub(crate) fn apply_app_theme<T: 'static>(
@@ -486,7 +501,7 @@ pub(crate) fn apply_app_theme<T: 'static>(
     apply_theme_mode(mode, appearance, cx);
 }
 
-/// 系统外观变化仅解析同一配色的明暗版本，并保留现有界面字号，避免主题重载重置文字缩放。
+/// The changes to the system appearance only affect the light and dark versions of the same color scheme. The font sizes in the current interface will remain unchanged, ensuring that text scaling is not disrupted when the theme is reset.
 ///
 /// @author kongweiguang
 pub(crate) fn apply_theme_mode<T: 'static>(
@@ -523,7 +538,7 @@ pub(crate) fn apply_theme_mode<T: 'static>(
     sync_native_window_appearance(mode, cx);
 }
 
-/// GPUI 在 macOS 的 Vibrant appearance 同样表达浅深色，需与普通 appearance 一致映射。
+/// In macOS, GPUI’s "Vibrant Appearance" also uses light to dark shades, which should be mapped consistently with the standard appearance settings.
 fn is_dark_appearance(appearance: WindowAppearance) -> bool {
     matches!(
         appearance,

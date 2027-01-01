@@ -1,4 +1,4 @@
-//! 设置事务的固定异常反馈；恢复继续由原偏好 owner 和 typed 用例处理。
+//! Fixed error feedback for settings transactions; recovery is still handled by the original preferences owner and typed use cases.
 //!
 //! @author kongweiguang
 
@@ -17,8 +17,8 @@ use super::{
 use crate::theme::ThemeTokens;
 
 impl PreferencesPanel {
-    /// 异常反馈独立于正文滚动；终端沿用已有固定底栏，避免一份事务出现两份错误通知。
-    /// 无异常时不占空间，普通业务 status 和成功通知仍由原页面决定。
+    /// Error feedback is independent of the content scroll; the terminal keeps its existing fixed bottom bar, avoiding two error notifications for one transaction.
+    /// Takes no space when there is no error; ordinary business status and success notifications remain the original pages' responsibility.
     /// @author kongweiguang
     pub(super) fn render_save_recovery(
         &self,
@@ -96,8 +96,8 @@ impl PreferencesPanel {
         )
     }
 
-    /// 确定失败才重试保存；冲突与未知结果只读回，读取忙态在原请求回执中释放。
-    /// 终端保留原稳定按钮身份；受理后立即交还正文焦点，避免成功撤掉按钮时留下无效焦点。
+    /// Retry saving only on definite failure; conflicts and unknown outcomes only trigger read-back, and the busy state is released in the original request receipt.
+    /// The terminal keeps the original stable button identity; focus is returned to the content immediately after acceptance, avoiding stale focus when a success removes the button.
     /// @author kongweiguang
     pub(super) fn render_save_recovery_action(&self, cx: &mut Context<Self>) -> Option<Button> {
         let draft = self.settings.as_ref()?;

@@ -1,4 +1,4 @@
-//! tmux 窄栏只在接入条件受限时显示简短、面向用户的提示。
+//! The tmux narrow-bar only displays concise, user-friendly prompts when access conditions are limited.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
 use kerminal_application::operations::TmuxCapability;
 use kerminal_domain::operations::{TmuxPane, TmuxSession};
 
-/// 用生产按钮检查全宽命中与独立子操作，避免仅测试布尔状态而漏掉实际 hitbox。
+/// Use the production button to check for full-width hits and individual sub-operations. This helps ensure that not only boolean states are tested, but also actual hitboxes are considered in the analysis.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -40,7 +40,7 @@ fn quickref_toggle_accepts_the_entire_row_and_keyboard_without_swallowing_childr
     }
 
     impl Render for Harness {
-        /// 保留真实速查标题按钮，子按钮作为独立区域验证事件不会误触折叠。
+        /// The “Real Quick Reference” button remains intact. The sub-buttons are displayed in separate areas, ensuring that events cannot be accidentally dismissed due to misconfiguration.
         ///
         /// @author kongweiguang
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -135,7 +135,7 @@ fn quickref_toggle_accepts_the_entire_row_and_keyboard_without_swallowing_childr
         );
         window.draw(cx).clear(cx);
     });
-    // 当前 GPUI 在同一焦点的按下和释放配对后触发按钮，不把单独的 KeyDown 当作点击。
+    // Currently, the GPUI triggers the button after the press and release of the same focus are detected. Individual KeyDown events are not considered as actual clicks.
     let keystroke = Keystroke::parse("space").unwrap();
     visual.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
@@ -148,10 +148,11 @@ fn quickref_toggle_accepts_the_entire_row_and_keyboard_without_swallowing_childr
     visual.update(|_, cx| assert!(!view.read(cx).expanded));
 }
 
-/// 只有已确认可用的会话数据参与入场；不可用说明和已落位数据必须立即完整显示。
+/// Only the session data that has been confirmed to be available will be included in the process; any unavailable or already occupied data must be displayed completely immediately.
 ///
-/// 同目标刷新把旧可用快照换成 capability unavailable 时，未结束的旧入场不能把
-/// “tmux 不可用”状态一起压暗。
+/// When refreshing the same target and replacing the old available snapshot with a "capability
+/// unavailable" status, the unfinished old sessions should not also be marked as "tmux
+/// unavailable".
 ///
 /// @author kongweiguang
 #[test]
@@ -175,7 +176,7 @@ fn tmux_data_entrance_only_covers_confirmed_available_sessions() {
     assert!(!tmux_data_entrance_applies(None, 0.94));
 }
 
-/// 就绪状态不占正文，未绑定与目标不匹配时保留各自的可执行原因。
+/// The "Ready" status does not occupy any additional space in the text. If there is no binding between the status and the target, then both states can remain intact. The reasons for each state are also retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -198,7 +199,7 @@ fn tmux_attach_guidance_is_conditional_and_user_facing() {
     );
 }
 
-/// 标题状态只在真实 tmux 探测成功时呈现可用色，并保留失败与取消的重试语义。
+/// The title status only displays the available color when the tmux detection is successful. It retains the semantics of retry for failed and canceled operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -255,7 +256,7 @@ fn tmux_header_reflects_query_phase_and_capability() {
     );
 }
 
-/// 固定栏的展开集合按 session ID 独立保存，快捷命令折叠不会改写会话详情状态。
+/// The expanded collections of fixed columns are saved independently by session ID. Folding quick commands does not alter the session details.
 ///
 /// @author kongweiguang
 #[test]
@@ -276,7 +277,7 @@ fn tmux_panel_presentation_keeps_independent_expand_states() {
     assert!(presentation.expanded_session_ids.contains("$2"));
 }
 
-/// 列表优先展示本 pane 当前会话，其次已连接会话，再按活动时间排序且不跨 target_ref 匹配。
+/// The list prioritizes displaying the current session of this pane. After that, it shows the connected sessions. Finally, the results are sorted based on the duration of the session, and matches are not allowed across different target_refs.
 ///
 /// @author kongweiguang
 #[test]
@@ -299,7 +300,7 @@ fn tmux_tool_rail_sessions_follow_current_attach_and_activity_priority() {
     );
 }
 
-/// 名称匹配仅兼容同一 host target 下当前绑定的 session，其他 target 同名项不能抢占当前标记。
+/// Name matching is only applicable to sessions currently bound to the same host target. Items with the same name on other targets cannot overwrite those currently marked as such.
 ///
 /// @author kongweiguang
 #[test]
@@ -324,7 +325,7 @@ fn tmux_panel_current_name_match_keeps_target_scope() {
     assert_eq!(sorted[0].target_ref, "local");
 }
 
-/// 会话标签比颜色更直接地传达当前 pane、其它客户端和未连接状态。
+/// Session tags convey information about the current pane, other clients, and disconnected states more directly than colors.
 ///
 /// @author kongweiguang
 #[test]
@@ -343,7 +344,7 @@ fn tmux_tool_rail_session_status_names_connection_scope() {
     );
 }
 
-/// 加载期间只使用刷新图标，取消或实际错误仍需可见，避免正文抖动或隐藏恢复信息。
+/// During the loading process, only the refresh icon is used. Cancel or actual errors still need to be visible, to avoid the text from jittering or hidden recovery information being lost.
 ///
 /// @author kongweiguang
 #[test]
@@ -369,7 +370,7 @@ fn tmux_tool_rail_feedback_visibility_omits_loading_but_keeps_errors() {
     assert!(tmux_tool_rail_feedback_visible(SectionPhase::Failed, true));
 }
 
-/// 复制快捷键写入人类可读的按键串，发送时才使用 Ctrl-B 控制字节。
+/// The copy shortcut key is represented as a human-readable button sequence. The Ctrl-B key combination is used to send the data.
 ///
 /// @author kongweiguang
 #[test]
@@ -384,7 +385,7 @@ fn tmux_tool_rail_shortcut_copy_uses_display_text() {
     assert_eq!(detach.payload, "\u{2}d");
 }
 
-/// 创建名称沿用 main 的目录名、目标名回退、tmux 字符规整和首个空闲数字后缀。
+/// The name is derived from the "main" directory name, target name, fallback, tmux, and the first available numerical suffix.
 ///
 /// @author kongweiguang
 #[test]
@@ -408,7 +409,7 @@ fn tmux_default_session_name_matches_main_and_avoids_collisions() {
     );
 }
 
-/// 工作目录提交只接受弹框打开时冻结的值；空白输入不会读取后来 pane 的 cwd。
+/// When submitting changes to the working directory, only values obtained when a dialog box is open will be accepted. Blank inputs will not be considered for processing by the system.
 ///
 /// @author kongweiguang
 #[test]
@@ -424,7 +425,7 @@ fn tmux_create_working_directory_uses_frozen_snapshot_even_when_empty() {
     );
 }
 
-/// 右栏页头版本号紧凑去掉重复的 `tmux ` 前缀；不可用或空白版本不占标题行空间。
+/// The version number in the right rail should be compacted, and any duplicate `tmux ` prefixes should be removed. Version numbers that are not available or empty do not occupy space on the title line.
 ///
 /// @author kongweiguang
 #[test]
@@ -467,7 +468,7 @@ fn tmux_tool_rail_header_version_compacts_available_version() {
     assert_eq!(tmux_tool_rail_header_version(None), None);
 }
 
-/// 固定栏弹窗在正常就绪无错误时不干扰底部动作；非就绪、有反馈或门禁受阻时显式提供重新核对。
+/// The fixed-bar pop-up does not interfere with the bottom-level actions when everything is normal and there are no errors. However, it provides an explicit opportunity for rechecking when the system is not functioning properly, there are feedbacks, or the gate is blocked.
 ///
 /// @author kongweiguang
 #[test]
@@ -516,7 +517,7 @@ fn tmux_panel_dialog_needs_recheck_exposes_escape_hatch_when_blocked() {
     ));
 }
 
-/// 模板命令仍可复制可读命令文本，但禁止一键直接回车执行。
+/// Template commands can still be copied as readable command texts, but clicking to execute them directly is not allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -538,7 +539,7 @@ fn tmux_quickref_template_commands_disallow_direct_send() {
     assert_eq!(tmux_quickref_copy_text(list_sessions), "tmux ls");
 }
 
-/// 分屏摘要按命令与差异化标题组织，空白字段回退稳定 pane ID。
+/// The split pane summary is organized by commands and differentiated titles. Blank fields correspond to the stable pane ID.
 ///
 /// @author kongweiguang
 #[test]
@@ -567,7 +568,7 @@ fn tmux_pane_summary_prefers_command_and_distinct_title() {
     assert_eq!(tmux_pane_summary(&pane), "#0 %1");
 }
 
-/// 固定栏标题使用 Main 的目标别名，不把 SSH 传输类型拼进主机名称。
+/// For the fixed column titles, use the “Main” alias. Do not include the SSH transmission type as part of the host name.
 ///
 /// @author kongweiguang
 #[test]
@@ -583,7 +584,7 @@ fn tmux_tool_rail_header_uses_host_alias_without_ssh_prefix() {
     );
 }
 
-/// 构造只包含 renderer 排序和状态所需字段的 session 快照。
+/// Construct a session snapshot that only includes the fields required for renderer sorting and state management.
 ///
 /// @author kongweiguang
 fn tmux_session(

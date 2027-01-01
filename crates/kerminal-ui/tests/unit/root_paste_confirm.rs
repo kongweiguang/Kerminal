@@ -1,4 +1,4 @@
-//! 多行粘贴预览与合并对跨平台换行和 Unicode 的约束。
+//! Multi-line paste operation, as well as merging of multiple items, are subject to certain constraints related to cross-platform line breaking and Unicode handling.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// Windows、Unix 与孤立 CR 的混合内容按真实行数计数，末尾空行不能漏掉。
+/// The total number of lines for combinations of Windows, Unix, and isolated CR characters should be counted accurately. Be sure not to overlook any empty lines at the end of the text.
 ///
 /// @author kongweiguang
 #[test]
@@ -19,7 +19,7 @@ fn preview_counts_all_newline_forms_and_preserves_trailing_empty_line() {
     assert_eq!(shown, "一\n二\n三\n四");
 }
 
-/// 长 Unicode 行按字符截断，预览不拆分 UTF-8 字节并标明还有未显示内容。
+/// Long Unicode lines are truncated at character boundaries. In the preview, UTF-8 bytes are not split apart, and it is indicated that there may be additional content that hasn’t been displayed yet.
 ///
 /// @author kongweiguang
 #[test]
@@ -30,7 +30,7 @@ fn preview_truncates_long_unicode_lines_on_character_boundaries() {
     assert_eq!(shown, format!("{}…", "字".repeat(PREVIEW_LINE_CHARS)));
 }
 
-/// 同一 SessionId 重连、切换 pane 或替换输入实体都必须撤销原确认，防止过期粘贴。
+/// For reconnects with the same SessionId, switching panes, or replacing input entities, it is necessary to revoke the original confirmation to prevent premature pasting.
 ///
 /// @author kongweiguang
 #[test]
@@ -82,7 +82,7 @@ fn confirmation_rejects_stale_binding_and_input_entity() {
     ));
 }
 
-/// CRLF 只合并一次，保留其余空白与尾随换行，避免悄悄改变相邻参数。
+/// CRLF is merged only once. All remaining blanks and trailing newlines are retained, to prevent any unintentional changes to adjacent parameters.
 ///
 /// @author kongweiguang
 #[test]

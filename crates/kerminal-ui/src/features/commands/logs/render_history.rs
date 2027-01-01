@@ -1,4 +1,4 @@
-//! 右栏命令历史视图的渲染与纯展示格式化，保持 `logs.rs` 聚焦状态机与异步生命周期。
+//! The render in the right rail command history view is formatted for both display and focus, maintaining the `logs.rs` focus state machine and asynchronous lifecycle.
 //!
 //! @author kongweiguang
 
@@ -36,9 +36,13 @@ use super::{
 use crate::{theme::ThemeTokens, ui_button::icon_button};
 
 impl Render for LogsView {
-    /// 历史页合并目标信息与动作到卡片头，释放垂直列表空间；常规反馈固定在头部槽位不改变卡片高度。
-    /// 错误、不可用与未知填入结果保留在卡片内部有界状态区并附重试/核对入口，避免触发分页重算跳动。
-    /// 只有目标变化后的首个有效结果对数据列表做轻微透明度入场，标题与工具栏始终完整。
+    /// The historical page now combines the target information and actions at the top of the card,
+    /// freeing up space in the vertical list area. Regular feedback is displayed in a dedicated
+    /// slot at the top, without affecting the height of the card. Errors, unavailable items, and
+    /// unknown results are displayed within a bounded area inside the card, with links to retry or
+    /// verify options provided, preventing unnecessary recalculations due to pagination issues.
+    /// Only the first valid result after the target change has a slight transparency effect on the
+    /// data list; the title and toolbar remain fully visible throughout.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -60,7 +64,7 @@ impl Render for LogsView {
         let mono_font = cx.theme().mono_font_family.clone();
         let now = Instant::now();
         let reduce_motion = cx.reduce_motion();
-        // render 保持纯函数：减动效开启时直接以 1.0 不透明度绘制并跳过帧调度，不在渲染期回写状态。
+        // Render as a pure function: When the motion effect is enabled, it is drawn with an opacity of 1.0 directly, skipping frame scheduling. The state is not rewritten during the rendering period.
         if self.active && !reduce_motion && self.data_entrance.is_running(now) {
             window.request_animation_frame();
         }
@@ -183,7 +187,7 @@ impl Render for LogsView {
                 {
                     return;
                 }
-                // 延后更新避免在布局阶段重入；保持页码，防止翻页清除反馈后容量增加又跳回上一页。
+                // Postpone updates to avoid reentrancy during the layout phase; maintain the page number to prevent the capacity from increasing after page flipping, and then jumping back to the previous page.
                 cx.defer(move |cx| {
                     entity.update(cx, |state, cx| {
                         let page_size =
@@ -397,7 +401,7 @@ impl Render for LogsView {
             && available
             && !loading
             && !clearing;
-        // 只有当前筛选的成功快照能证明列表为空；同筛选刷新沿用该快照，未加载/未知状态不能显示空态。
+        // Only the successfully filtered snapshots can prove that the list is empty. The same snapshot will be used for filtering and refreshing. Snapshots that have not been loaded or are in an unknown state cannot be displayed as empty.
         let show_empty_state = visible_entries.is_empty()
             && error.is_none()
             && !unbound
@@ -614,11 +618,15 @@ impl Render for LogsView {
                                             .text_size(theme.text_xs)
                                             .text_color(theme.muted)
                                             .child(count_label)
-                                            // 该节点只有 id 和 aria_label 时不会进入 AccessKit 树：
-                                            // GPUI 需要真实 role 才创建节点。范围计数是不可交互的静态文本，
-                                            // 用 Label 映射到 UIA Text、macOS StaticText 与 AT-SPI Label。
-                                            // AccessKit 规定 Label 角色的文本内容放在 value；Windows 的
-                                            // 可访问名称只读 value，只设 label 会得到无名称节点，故两者都设。
+                                            // Nodes that only have an id and ariaLabel attribute will not be included
+                                            // in the AccessKit tree. GPUI requires a valid role to create nodes. Range
+                                            // labels are non-interactive static text elements, which are mapped to UIA
+                                            // Text, macOS StaticText, or AT-SPI Labels. According to AccessKit
+                                            // standards, the text content of Label roles should be placed in the value
+                                            // attribute. In Windows, accessible names are read-only values. If only
+                                            // the label is specified, the node will have no name attribute. Therefore,
+                                            // both the label and value attributes must be defined for a node to be
+                                            // considered a valid node in AccessKit.
                                             .role(gpui_kit::Role::Label)
                                             .aria_label(count_aria_label.clone())
                                             .aria_value(count_aria_label)
@@ -642,8 +650,10 @@ impl Render for LogsView {
                                         .disabled(unbound || !available || loading || clearing)
                                         .on_click(
                                             cx.listener(|view, _: &ClickEvent, _, cx| {
-                                                // 显式刷新是新的用户操作：旧操作提示立即失效，
-                                                // 不能等到本次回读成功才消失而短暂冒充当前状态。
+                                                // Explicit refresh is a new user action: the previous operation prompt
+                                                // will immediately disappear, and it cannot wait until the read-back is
+                                                // successful before disappearing, temporarily pretending to be the current
+                                                // state.
                                                 view.fill_feedback.begin_interaction();
                                                 view.status = None;
                                                 view.copied_entry_id = None;
@@ -962,7 +972,7 @@ impl Render for LogsView {
     }
 }
 
-/// 来源菜单覆盖五类历史来源，并保留未筛选项作为显式默认。
+/// The source menu covers five categories of historical sources. Those that haven’t been filtered out are retained as explicit defaults.
 ///
 /// @author kongweiguang
 pub(super) fn source_options() -> [(Option<CommandHistorySource>, SharedString); 6] {
@@ -991,7 +1001,7 @@ pub(super) fn source_options() -> [(Option<CommandHistorySource>, SharedString);
     ]
 }
 
-/// 组装历史行的紧凑元信息与悬浮完整说明；非 User 来源不再重复拼接工作目录或主机信息。
+/// The compact metadata for the assembly history entries is combined with detailed descriptions. Information from non-User sources is no longer duplicated, eliminating the need to concatenate directory structures or host details.
 ///
 /// @author kongweiguang
 pub(super) fn format_history_metadata(
@@ -1016,7 +1026,7 @@ pub(super) fn format_history_metadata(
     }
 }
 
-/// 优先显示已记录工作目录；缺失时标记主机或会话回退，避免把不透明标识误认为路径。
+/// Fallback session is displayed first; if it is missing, the host or session fallback is marked to avoid mistaking the opaque identifier for a path.
 ///
 /// @author kongweiguang
 pub(super) fn history_entry_context(
@@ -1052,7 +1062,7 @@ pub(super) fn history_entry_context(
     )
 }
 
-/// 名称可见时在悬浮/辅助文本补出稳定 HostId；避免在无 cwd 时重复拼接主机名。
+/// When the name is visible, a floating/secondary text will be displayed to clearly indicate the HostId. This prevents duplicate entries when the hostname is not provided during the concatenation process.
 ///
 /// @author kongweiguang
 pub(super) fn history_entry_context_detail(
@@ -1082,15 +1092,18 @@ pub(super) fn history_entry_context_detail(
     }
 }
 
-/// 只有存在下一页时显示分页控件，避免空列表和单页列表占用窄面板底部空间。
+/// The pagination control is only displayed when there is a next page available. This prevents empty lists or lists that occupy all space in the narrow panel.
 ///
 /// @author kongweiguang
 pub(super) fn pagination_visible(entry_count: usize, page_size: usize) -> bool {
     entry_count > page_size
 }
 
-/// 容量取决于卡片实际高度；仅在需要分页时预留底栏，避免高面板仍被固定八条限制。
-/// 容量与实际绘制共用密度和 rem 几何，极小窗口至少保留一条并由列表承接溢出。
+/// The capacity depends on the actual height of the card. Spare space for the bottom bar is only
+/// needed when pagination is required, to avoid fixing high panels within the eight-character
+/// limit. The capacity is determined by sharing the same density and rem geometry with the main
+/// rendering. In cases where the window size is very small, at least one extra line is reserved,
+/// with any excess content being handled by the list layout.
 ///
 /// @author kongweiguang
 pub(super) fn history_page_size(
@@ -1108,8 +1121,10 @@ pub(super) fn history_page_size(
     ((available / geometry.row_height.as_f32()).floor() as usize).clamp(1, HISTORY_LIMIT)
 }
 
-/// 只有成功结果仍匹配当前 target/query/source 时才显示已确认范围；否则用中性占位。
-/// 同筛选刷新沿用原计数，新筛选或新目标不能把旧数量冒充当前结果。
+/// The confirmed range will only be displayed if the successful results still match the current
+/// target/query/source. Otherwise, a neutral placeholder will be used. The original count will
+/// continue to be used for filtering updates. New filters or new targets cannot use the old
+/// quantities as current results.
 ///
 /// @author kongweiguang
 pub(super) fn history_count_label(trusted: bool, start: usize, end: usize, total: usize) -> String {
@@ -1120,8 +1135,10 @@ pub(super) fn history_count_label(trusted: bool, start: usize, end: usize, total
     }
 }
 
-/// 计数占位只适合视觉表达，读屏无法据此判断是“未确认”还是“空历史”。
-/// 未知状态改用明确的本地化名称；可信后仍复用实际范围，避免多一层语义。
+/// The placeholder for counting is only suitable for visual representation. Screen readers cannot
+/// determine whether it represents an "unconfirmed" or "empty history" state based on this
+/// placeholder. For unknown states, use clear localized names instead; if the data is still
+/// considered reliable, continue using the actual range to avoid adding another layer of semantics.
 ///
 /// @author kongweiguang
 pub(super) fn history_count_aria_label(
@@ -1140,7 +1157,7 @@ pub(super) fn history_count_aria_label(
     }
 }
 
-/// 列表卡片沿用 main 的页内范围格式；成功读取空列表时显示 `0 / 0`。
+/// The list cards continue to use the same inner-page format as used in the main page. When an empty list is successfully retrieved, `0 / 0` will be displayed.
 ///
 /// @author kongweiguang
 pub(super) fn history_range_label(start: usize, end: usize, total: usize) -> String {

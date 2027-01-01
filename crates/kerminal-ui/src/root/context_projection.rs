@@ -1,4 +1,4 @@
-//! Root 到 Context Inspector 的安全只读投影。
+//! A secure, read-only projection that allows access to the Context Inspector from the Root level.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use kerminal_domain::{
 use super::{RootView, workspace_runtime::RuntimePanePhase};
 
 impl RootView {
-    /// 从已验证 workspace 与内容实体组装快照，不从终端输出推断 RDP 上下文。
+    /// Assemble snapshots from verified workspaces and content entities, without inferring RDP context from terminal outputs.
     ///
     /// @author kongweiguang
     pub(crate) fn context_workspace_projection_with_app(
@@ -56,7 +56,7 @@ impl RootView {
         projection
     }
 
-    /// 终端和文件投影保持原有纯快照边界，不能用其它标签的 pane 填充图形会话。
+    /// The terminal and file projections should maintain their original pure snapshot boundaries. It is not allowed to fill the graphical session with panes of other tags.
     ///
     /// @author kongweiguang
     pub(crate) fn context_workspace_projection(&self) -> ContextWorkspaceProjection {
@@ -142,7 +142,7 @@ impl RootView {
                 else {
                     return None;
                 };
-                // 本机容器只能靠运行态锚点保留完整身份，不能把不可持久化的占位 target 当成本机终端。
+                // The local container can only maintain its complete identity through running anchors. It cannot treat non-persistent placeholder targets as local terminals.
                 Some(target_summary(
                     ContextConnectionKind::Container,
                     "本机容器",
@@ -280,7 +280,7 @@ impl RootView {
         }
     }
 
-    /// 只按固定 workspace 错误类别提示；错误正文可能含系统路径或 transport 细节。
+    /// It only displays errors related to specific workspace categories; the error messages may contain information about system paths or transport details.
     fn workspace_load_diagnostic(&self) -> Vec<ContextDiagnosticSummary> {
         if self.workspace_load_pending {
             return vec![ContextDiagnosticSummary {
@@ -302,7 +302,7 @@ impl RootView {
     }
 }
 
-/// 只投影 Root 已接受的 pane 快照；当前 binding、视口或代次不匹配时保留为不可点击的过期项。
+/// Only the snapshot of the pane that has been accepted by the root generation is displayed. Any binding, viewport, or generation that does not match will be retained as expired items that cannot be clicked.
 ///
 /// @author kongweiguang
 fn terminal_link_projection(
@@ -347,7 +347,7 @@ fn terminal_link_projection(
     ContextTerminalLinkIndex::from_snapshot(&snapshot, is_current)
 }
 
-/// 将 pane 持久意图与真实 session owner 合并，不把 session ID 写回或推断到文件快照。
+/// Merge the persistent pane intent with the actual session owner, without writing the session ID back or inferring it into the file snapshot.
 fn project_pane(
     persisted: &WorkspaceSessionPane,
     runtime: Option<&super::workspace_runtime::RuntimeTerminalPane>,
@@ -398,7 +398,7 @@ fn project_pane(
     }
 }
 
-/// 用真实 transport kind 构造稳定标签；Local command path 和 Container argv 不进入显示数据。
+/// Use the real `transport` type to create stable labels; the `Local command path` and `Container argv` values are not displayed in the output data.
 fn session_target_summary(target: &SessionTarget) -> ContextTargetSummary {
     match target {
         SessionTarget::Local(_) => {
@@ -435,7 +435,7 @@ fn session_target_summary(target: &SessionTarget) -> ContextTargetSummary {
     }
 }
 
-/// 只投影已解析的 v3 target；Unavailable 原始 JSON 不会被格式化到用户界面。
+/// Only the parsed v3 targets are displayed. The original JSON data is not formatted for display in the user interface.
 fn workspace_target_summary(target: &WorkspaceTargetRef) -> ContextTargetSummary {
     match target {
         WorkspaceTargetRef::Local { profile_id } => target_summary(
@@ -501,7 +501,7 @@ fn workspace_target_summary(target: &WorkspaceTargetRef) -> ContextTargetSummary
     }
 }
 
-/// 文件宿主和 SFTP tab 按其冻结目标投影；后台终端或侧栏选择不能充当文件连接身份。
+/// The file host and the SFTP tab are projected according to their frozen targets; the backend terminal or sidebar selection cannot serve as the file connection identity.
 /// @author kongweiguang
 fn tab_target_summary(tab: &WorkspaceSessionTab) -> Option<ContextTargetSummary> {
     match tab {
@@ -533,7 +533,7 @@ fn tab_target_summary(tab: &WorkspaceSessionTab) -> Option<ContextTargetSummary>
     }
 }
 
-/// 文件工作区不产生终端能力；分类依据宿主类型，不因活动项是目录或文档而漂移。
+/// The file workspace does not generate terminal capabilities; the classification is based on the type of host, and does not change depending on whether the active item is a directory or a document.
 /// @author kongweiguang
 fn tab_kind(tab: &WorkspaceSessionTab) -> ContextConnectionKind {
     match tab {
@@ -548,7 +548,7 @@ fn tab_kind(tab: &WorkspaceSessionTab) -> ContextConnectionKind {
     }
 }
 
-/// 对没有 runtime target 的恢复占位按冻结 pane mode 分类，不猜测可用连接。
+/// For placeholders that do not have a runtime target, they are categorized based on the freeze pane mode. No guesswork is involved in determining available connections.
 fn pane_mode_kind(mode: WorkspacePaneMode) -> ContextConnectionKind {
     match mode {
         WorkspacePaneMode::Local => ContextConnectionKind::Local,
@@ -560,7 +560,7 @@ fn pane_mode_kind(mode: WorkspacePaneMode) -> ContextConnectionKind {
     }
 }
 
-/// 文件宿主与终端分别保留自身 machine identity；路径、raw JSON 或侧栏选择不能冒充来源。
+/// The file host and the terminal each retain their own machine identities; paths, raw JSON, or sidebar selections cannot impersonate the source.
 /// @author kongweiguang
 fn tab_machine_id(tab: &WorkspaceSessionTab) -> Option<&str> {
     match tab {
@@ -572,7 +572,7 @@ fn tab_machine_id(tab: &WorkspaceSessionTab) -> Option<&str> {
     }
 }
 
-/// 目标元数据优先读取本次 runtime transport；恢复快照只作为较低可信度 fallback。
+/// The target metadata is prioritized for reading during the current runtime transport process; restoring a snapshot serves only as a less reliable fallback option.
 fn target_live_metadata(
     target: &SessionTarget,
     persisted: &WorkspaceSessionPane,
@@ -601,7 +601,7 @@ fn target_live_metadata(
     (cwd, shell)
 }
 
-/// 持久化当前目录与启动目录使用不同可信度，防止显示时把恢复数据称为 live cwd。
+/// The persistence of the current directory and the startup directory uses different levels of trust, thereby preventing the display of restored data as being from the “live cwd”.
 fn persisted_cwd(pane: &WorkspaceSessionPane) -> Option<String> {
     pane.current_cwd
         .as_deref()
@@ -610,7 +610,7 @@ fn persisted_cwd(pane: &WorkspaceSessionPane) -> Option<String> {
         .map(safe_display_text)
 }
 
-/// Shell 只显示 basename，避免把启动路径和参数带入 inspector。
+/// Shell only displays the base name of the file, thereby avoiding the need to include the launch path and parameters in the inspector.
 fn persisted_shell(pane: &WorkspaceSessionPane) -> Option<String> {
     pane.shell
         .as_deref()
@@ -623,7 +623,7 @@ fn persisted_shell(pane: &WorkspaceSessionPane) -> Option<String> {
         })
 }
 
-/// 文件宿主只读活动项路径；没有活动项时取首目录，不借用后台文档或终端目录。
+/// Path to the read-only activity item of the file host; if there is no activity item, the root directory will be used instead. No background documents or terminal directories are borrowed.
 /// @author kongweiguang
 fn active_tab_location(tab: Option<&WorkspaceSessionTab>) -> ContextLocationSummary {
     let path = match tab {
@@ -658,7 +658,7 @@ fn active_tab_location(tab: Option<&WorkspaceSessionTab>) -> ContextLocationSumm
     }
 }
 
-/// 优先当前目录，再显示启动目录；路径来源会在 UI 中同步标识。
+/// The current directory is displayed first, followed by the startup directory. The source of each path will be indicated in the UI accordingly.
 fn pane_location(
     persisted: &WorkspaceSessionPane,
     pane: &ContextPaneSummary,
@@ -691,7 +691,7 @@ fn pane_location(
     }
 }
 
-/// 将运行态 pane phase 映射成安全显示状态，不显示 transport 异常文本。
+/// Map the running state to a secure display mode, ensuring that any transport-related errors are not displayed.
 fn pane_phase_status(phase: RuntimePanePhase) -> ContextConnectionStatus {
     match phase {
         RuntimePanePhase::RestorePending => ContextConnectionStatus::Restoring,
@@ -703,7 +703,7 @@ fn pane_phase_status(phase: RuntimePanePhase) -> ContextConnectionStatus {
     }
 }
 
-/// 资源计数只按 Root 当前 runtime map 统计，恢复失败与 pending 分开呈现。
+/// Resource counts are only calculated based on the Root’s current runtime configuration. Failed recoveries and pending tasks are displayed separately.
 fn runtime_summary(
     pane_count: usize,
     tab_count: usize,
@@ -728,7 +728,7 @@ fn runtime_summary(
     summary
 }
 
-/// 通过结构化字段生成 target 标签，所有身份均来自经过解析的领域类型。
+/// The target tag is generated using structured fields. All identities come from parsed domain types.
 fn target_summary(
     kind: ContextConnectionKind,
     label: impl Into<String>,
@@ -746,7 +746,7 @@ fn target_summary(
     }
 }
 
-/// 只有内置内容身份可触发 RDP 隔离，其他插件标签继续沿用原目标规则。
+/// Only the built-in content identity can trigger RDP isolation. Other plugin tags will continue to follow the original target rules.
 ///
 /// @author kongweiguang
 pub(super) fn is_rdp_tab(tab: &WorkspaceSessionTab) -> bool {
@@ -754,7 +754,7 @@ pub(super) fn is_rdp_tab(tab: &WorkspaceSessionTab) -> bool {
         if content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID)
 }
 
-/// 移除控制字符并限制自由文本长度，避免标题、路径和设备名破坏 inspector 布局。
+/// Remove control characters and limit the length of free text, to prevent titles, paths, and device names from disrupting the inspector layout.
 fn safe_display_text(value: &str) -> String {
     value
         .chars()

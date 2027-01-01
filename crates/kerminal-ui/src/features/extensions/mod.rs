@@ -1,9 +1,11 @@
-//! 扩展页面主视图：持有交互状态、生命周期激活与主从分栏根布局。
+//! Extended page main view: Holds interactive state, lifecycle activation, and root layout for primary/secondary columns.
 //!
-//! 子模块按职责拆分为：`state`（纯规则与模型）、`header`（页头/状态气泡/工具栏）、
-//! `list`（左侧插件列表与键盘导航）、`detail` / `detail_sections`（右侧详情与标签页）、
-//! `dialogs`（确认弹层）、`source`（商店来源配置）、`operations` / `updates`（异步操作与批量更新）、
-//! `selection`（选中、README 与图标调度）以及 `markdown`（安全 Markdown 渲染）。
+//! The sub-modules are divided into the following categories: `state` (pure rules and models),
+//! `header` (page header/status bubbles/toolsbar), `list` (left-side plugin list and keyboard
+//! navigation), `detail` / `detail_sections` (right-side details and tab pages), `dialogs`
+//! (confirmation popovers), `source` (store source configuration), `operations` / `updates`
+//! (asynchronous operations and batch updates), `selection` (selection, README, and icon
+//! scheduling), and `markdown` (security Markdown rendering).
 //!
 //! @author kongweiguang
 
@@ -64,34 +66,36 @@ use state::{
 #[cfg(feature = "right-rail-acceptance")]
 pub use state::{ExtensionGroupSnapshot, ExtensionsAcceptanceSnapshot};
 
-/// 重启由 Root 按会话关闭契约处理，页面不能自行结束进程。
+/// The contract is closed by the Root based on the session. The page cannot terminate the process on its own.
 #[derive(Clone, Debug)]
 pub enum ExtensionsEvent {
     RestartRequested,
-    /// 写操作完成时通知设置面板重绘，让退出拒绝提示随写入结束立即消失。
+    /// When the writing operation is completed, notify the settings panel to be redrawn. This ensures that the prompt indicating refusal to exit disappears immediately after the writing process ends.
     WriteFinished,
-    /// 商店来源必须走设置面板的草稿 CAS 与权威回读；页面只发请求，不直接写配置。
+    /// The source of the store must go through the draft CAS and authoritative read-back settings panel; the page only sends requests, without directly modifying the configurations.
     CatalogSourceSaveRequested {
         url: String,
     },
 }
 
-/// 实例拥有搜索焦点与异步代次；服务和 executor 由组合根注入。
+/// The instance has search focus and asynchronous generations; services and executors are injected from the composite root.
 pub struct ExtensionsPage {
     service: Arc<ExtensionsService>,
     executor: ApplicationTaskExecutor,
     host_api: String,
     search: Entity<InputState>,
     _search_subscription: Subscription,
-    /// 商店来源输入与搜索框分开：弹层关闭后保留的 URL 不能串到列表搜索。
+    /// The input from the store should be separated from the search box. After the popover is closed, the URLs that are retained cannot be used in list searches.
     source_input: Entity<InputState>,
     _source_subscription: Subscription,
     source_dialog_open: bool,
     source_dialog_generation: u64,
     source_saving: bool,
     source_error: Option<String>,
-    /// 后台保存失败且当时弹层未开启时置 `true`，保证重开时仍可见该未读原因；
-    /// 已展示过的错误在取消、关闭或重开编辑器时立即清零，避免旧报错残留。
+    /// If the background saving fails and the popover is not enabled at that time, set `true` to
+    /// ensure that the reason for the unread status remains visible when the editor is reopened.
+    /// Errors that have already been displayed will be immediately cleared when the editor is
+    /// canceled, closed, or reopened, preventing old error messages from remaining.
     source_error_unseen: bool,
     source_pending: Option<String>,
     catalog: Option<CatalogSnapshot>,
@@ -134,8 +138,10 @@ pub struct ExtensionsPage {
     state_cancel: Option<CancellationToken>,
     progress: Option<InstallProgress>,
     active_install: Option<PluginId>,
-    /// 任意写操作回执要求重启（例如启用/停用或确认 drop-in，即使不产生 `pending` 队列）时置 `true`，
-    /// 让页头统一展示“立即重启”入口形成完整闭环。
+    /// Any write operation requires a restart when the requester requests a restart (e.g.,
+    /// enabling/disabling or confirming the drop-in process), even if no `pending` queue is
+    /// generated. This ensures that a unified "Restart Now" button is displayed at the page header,
+    /// thereby creating a complete end-to-end process.
     restart_required: bool,
     batch: Option<BatchProgress>,
     retry_batch: bool,
@@ -158,7 +164,7 @@ pub struct ExtensionsPage {
 impl EventEmitter<ExtensionsEvent> for ExtensionsPage {}
 
 impl ExtensionsPage {
-    /// 创建页面时不读取磁盘，首次加载由显式 `activate` 启动。
+    /// The disk is not read during page creation. The first load is initiated through the explicit `activate` method.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -265,7 +271,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 语言切换只更新占位符，不重建搜索实体，避免用户输入与焦点被重置。
+    /// Language switching only updates the placeholders, without re-creating the search entities. This prevents the user input from being reset along with the focus.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,7 +291,7 @@ impl ExtensionsPage {
         });
     }
 
-    /// 首次进入分别读取可信缓存、权威状态与 drop-in 观察；三者各自持代次与取消令牌并行执行。
+    /// Upon entering for the first time, the system reads the trusted cache, authoritative status, and drop-in observations separately. Each of these processes executes concurrently, with their own generation and cancel tokens.
     ///
     /// @author kongweiguang
     pub fn activate(&mut self, cx: &mut Context<Self>) {
@@ -416,7 +422,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 离开扩展分类或关闭设置时立即失去可见性；只取消只读/预检任务，在途写入仍受 `writing` 保护。
+    /// Loss of visibility occurs immediately when the extended category is canceled or the settings are disabled. Only read-only/pre-check tasks are canceled, while write operations in progress are still protected by `writing`.
     ///
     /// @author kongweiguang
     pub(crate) fn deactivate(&mut self, cx: &mut Context<Self>) {
@@ -473,7 +479,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 验收只注入系统文件选择结果，后续仍经过正式预检、确认和安装流程。
+    /// The acceptance process only involves verifying the selected system files. Subsequent steps still include formal pre-verification, confirmation, and installation procedures.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn acceptance_inspect_file(
         &mut self,
@@ -489,26 +495,26 @@ impl ExtensionsPage {
         Ok(())
     }
 
-    /// 分栏阈值按真实内容区与当前 rem 计算；列表 18rem 加详情 26rem 及间隔。
+    /// The column thresholds are calculated based on the actual content area and the current rem value. The list occupies 18 rem, while the details section occupies 26 rem, with a spacing between them.
     pub(super) fn is_narrow(&self, window: &Window) -> bool {
         self.content_width
             .get()
             .is_some_and(|width| width < dual_min_width(window))
     }
 
-    /// 只有写操作会改变插件目录和待重启集合；只读加载不应阻止退出。
+    /// Only write operations will affect the plugin directory and the list of items that need to be restarted. Read-only operations should not prevent the application from exiting.
     pub fn is_writing(&self) -> bool {
         self.writing
     }
 
-    /// 用户取消安装时只取消可取消的后台任务，已提交结果仍由应用层回读与收尾。
+    /// When a user cancels the installation, only the background tasks that can be canceled are cancelled. The submitted results are still read-back and cleaned up by the application layer.
     pub fn cancel(&mut self) {
         if let Some(token) = &self.cancel {
             token.cancel();
         }
     }
 
-    /// 目录刷新有独立取消令牌，不能借用安装取消而让两个操作互相干扰。
+    /// The directory refresh has a separate cancel token. It is not possible to use the installation cancel function to interfere with each other.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_refresh(&mut self) {
@@ -517,12 +523,12 @@ impl ExtensionsPage {
         }
     }
 
-    /// 初始缓存读取不接受取消，只有进入网络刷新阶段才暴露取消入口。
+    /// The initial cache read does not support cancellation. Only when entering the network refresh phase is there an opportunity to cancel it.
     pub(super) fn can_cancel_catalog_refresh(&self) -> bool {
         self.refreshing && !self.initial_catalog_loading && self.catalog_cancel.is_some()
     }
 
-    /// 验收读取真实页面和服务回执投影，不能用构造数据替代安装结果。
+    /// The accepted pages and service receipts must be displayed properly; no data construction can replace the actual installation results.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -648,7 +654,7 @@ impl ExtensionsPage {
 }
 
 impl Render for ExtensionsPage {
-    /// 页头与单张主从卡片共同承担设置页的既有留白，卡片内部各自滚动。
+    /// The header and the individual master-slave cards together create the space at the top of the page. Each card also has its own scrolling area inside.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -751,7 +757,7 @@ impl Render for ExtensionsPage {
     }
 }
 
-/// 列表与详情并排所需的最小内容宽度；低于它时按同一规则降级为单栏。
+/// The minimum width required for displaying the list and details side by side; if the width is less than this value, both elements will be displayed as a single column.
 fn dual_min_width(window: &Window) -> Pixels {
     window.rem_size() * 46.0
 }

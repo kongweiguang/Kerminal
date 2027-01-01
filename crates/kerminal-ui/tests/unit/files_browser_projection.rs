@@ -18,7 +18,7 @@ use kerminal_domain::{
 };
 use std::path::PathBuf;
 
-/// 文件浏览器总是将路径和操作分成两行，SSH 跟随只属于紧凑远程栏。
+/// The file browser always displays paths and operations on two separate lines. In SSH, everything is organized in a compact format, right in the remote section.
 ///
 /// @author kongweiguang
 #[test]
@@ -42,7 +42,7 @@ fn browser_toolbar_projects_two_rows_and_compact_ssh_follow() {
     assert!(!compact_local.show_terminal_follow);
 }
 
-/// 普通文件行透出内容面，悬停行显示轻叠层，且已选行在悬停时仍保留选中表面。
+/// For regular file rows, the content of the row is displayed at the top. When a row is hovered over, a small overlay is shown. The selected row still retains its highlighted state when hovered over.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,8 +66,11 @@ fn file_entry_surfaces_keep_selection_above_hover() {
     assert_eq!(file_entry_surface(theme, true, true), selected_surface);
 }
 
-/// 工具栏计数在列表模式保留可见与目录总量，树形只报展开节点；
-/// 悬停说明补充目录总量和已选数量，筛选不会把子集误当整目录。
+/// The toolbar displays the total number of items in the list mode, as well as the total number of
+/// items in the directory. The tree view only shows the nodes that are currently expanded. Hovering
+/// over certain items provides additional information about the total number of items and the
+/// number of items that have been selected. Filtering mechanisms prevent the system from mistakenly
+/// treating subsets as a whole category.
 ///
 /// @author kongweiguang
 #[test]
@@ -140,7 +143,7 @@ fn file_toolbar_counts_keep_total_and_tree_scope() {
     );
 }
 
-/// 表格列按实际宽度切换；动作条固定为同一组高频按钮，不再按宽度换组。
+/// Table columns will switch according to the actual width; the action bars remain fixed as a group of buttons, and no more switching between groups based on width.
 ///
 /// @author kongweiguang
 #[test]
@@ -153,7 +156,7 @@ fn browser_columns_respect_width_boundary() {
     assert!(FileBrowserLayout::for_width(px(540.)).columns.permissions);
 }
 
-/// 当前请求加载、失败、空列表和已加载列表必须对应互斥菜单内容。
+/// The results of the current request, including success, failure, empty list, and already loaded items, must correspond to mutually exclusive menu options.
 ///
 /// @author kongweiguang
 #[test]
@@ -186,7 +189,7 @@ fn bookmark_menu_projects_loading_error_empty_and_items() {
     );
 }
 
-/// 新建目录对话框接受相对或绝对路径，并拒绝远端根路径及无法解析的输入。
+/// In the dialog box for creating a new directory, you can enter a relative or absolute path. However, remote root paths and paths that cannot be resolved are not accepted.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,7 +225,7 @@ fn directory_creation_resolves_full_paths_and_rejects_roots() {
     );
 }
 
-/// 文件行高与统一密度度量 UiMetrics::row_height（Compact 32 / Comfortable 36 / Spacious 40）保持一致。
+/// The row height of the files should be consistent with the default value: UiMetrics::row_height (Compact: 32, Comfortable: 36, Spacious: 40).
 ///
 /// @author kongweiguang
 #[test]
@@ -232,9 +235,9 @@ fn file_rows_follow_interface_density() {
     assert_eq!(file_list_row_height(InterfaceDensity::Spacious), 40.0);
 }
 
-/// 路径输入必须保留 endpoint 身份，并按当前主机的原生路径规则解析相对段。
+/// The path input must include the endpoint identifier, and the relative segments should be resolved according to the native path rules of the current host.
 ///
-/// 本测试使用平台提供的绝对临时路径，避免把 Windows 盘符路径误当成 Linux 本地绝对路径。
+/// This test uses the absolute temporary paths provided by the platform, to avoid confusing the Windows drive paths with the absolute local paths in Linux.
 ///
 /// @author kongweiguang
 #[test]
@@ -260,7 +263,7 @@ fn path_draft_preserves_endpoint_and_resolves_relative_segments() {
     );
 }
 
-/// 容器路径以容器根为边界，绝对化并拒绝越根输入。
+/// The container path is bounded by the container root directory. Any input that goes beyond this boundary will be rejected.
 #[test]
 fn container_path_draft_is_anchored_and_cannot_escape_root() {
     let endpoint = FileEndpoint::Container {
@@ -282,7 +285,7 @@ fn container_path_draft_is_anchored_and_cannot_escape_root() {
     assert!(endpoint_for_path(&endpoint, "../../../../etc").is_err());
 }
 
-/// 空路径和点文件分类在 UI 层明确处理，不依赖不存在的默认目录或后端权限猜测。
+/// Empty path and point file classification are handled explicitly at the UI level, without relying on any default directories or guessing backend permissions.
 #[test]
 fn path_draft_rejects_empty_input_and_hidden_filter_uses_dot_names() {
     let endpoint = FileEndpoint::Local {
@@ -303,7 +306,7 @@ fn path_draft_rejects_empty_input_and_hidden_filter_uses_dot_names() {
     assert!(is_hidden_entry(&entry));
 }
 
-/// 隐藏属性以来源 metadata 为准，不依赖 UI 猜测权限文本或原始列表行。
+/// The hiding of attributes is based on the source metadata. It does not rely on the UI to infer permission information or the original list entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -324,7 +327,7 @@ fn source_hidden_attribute_is_respected_for_non_dot_names() {
     assert!(is_hidden_entry(&entry));
 }
 
-/// Host A 的书签响应晚于活动侧切到 Host B 时必须失效，旧代次也不能覆盖新请求。
+/// The bookmark response from Host A is delayed, and it must become invalid when the active side switches to Host B. The old generation cannot cover new requests either.
 ///
 /// @author kongweiguang
 #[test]
@@ -340,7 +343,7 @@ fn late_bookmark_response_for_old_host_is_rejected() {
     assert!(bookmark_response_is_current(4, 4, &target_a, &endpoint_a));
 }
 
-/// 本机 Windows 的 mode 映射不能作为 ACL 编辑器输入；远端 POSIX metadata 可用时仍保留 chmod。
+/// The mode mapping from the local Windows system cannot be used as input for the ACL editor. However, the chmod operation remains available when remote POSIX metadata is supported.
 ///
 /// @author kongweiguang
 #[test]
@@ -386,7 +389,7 @@ fn permission_editor_requires_posix_semantics_and_real_metadata() {
     assert!(!unsupported.can_show_editor(Some(&remote)));
 }
 
-/// 新任务默认以 Rename 保留双方数据，用户选择仍通过传输偏好菜单更改。
+/// For new tasks, both parties’ data will be retained by default using the “Rename” option. Users can still change these settings through the transmission preferences menu.
 ///
 /// @author kongweiguang
 #[test]
@@ -397,7 +400,7 @@ fn transfer_conflict_preference_keeps_safe_rename_default() {
     );
 }
 
-/// 单列排序只影响同类项目，目录优先级保持稳定且名称列不区分大小写。
+/// Single sorting only affects items of the same type. The priority of directories remains unchanged, and folder names are case-insensitive.
 ///
 /// @author kongweiguang
 #[test]
@@ -449,7 +452,7 @@ fn file_sort_keeps_directories_first_and_orders_names_case_insensitively() {
     );
 }
 
-/// 大小和时间列按实际数值排序，反向只改变同类型分组内的顺序。
+/// The columns for size and time are sorted in ascending order. Reversing the order only changes the order within groups of the same type.
 ///
 /// @author kongweiguang
 #[test]
@@ -504,7 +507,7 @@ fn file_sort_uses_numeric_metadata_and_reverses_selected_column() {
     assert_eq!(entries[0].name, "large");
 }
 
-/// 同列点击反转、切换列回到升序，避免每个列第一次激活就呈现意外降序。
+/// Click on the column to reverse the sorting order, or switch between columns to revert to ascending order. This helps prevent unexpected descending order from being displayed when each column is activated for the first time.
 ///
 /// @author kongweiguang
 #[test]
@@ -517,7 +520,7 @@ fn sort_toggle_starts_a_new_column_in_ascending_order() {
     assert!(!sort.descending);
 }
 
-/// 筛选只按目录项种类投影，特殊文件保持在“全部”中且不会被错算成文件或目录。
+/// The filtering is performed only based on the type of directory items. Special files are kept in the “All” category, and will not be incorrectly identified as either files or directories.
 ///
 /// @author kongweiguang
 #[test]

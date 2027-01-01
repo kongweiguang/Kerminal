@@ -1,4 +1,4 @@
-//! 文件列表、树和空白区共用的菜单策略与冻结目标分发。
+//! The menu strategy used by the file list, tree structure, and empty areas is similar to that used for freezing targets.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::{
     view_mode::FilesViewMode,
 };
 
-/// 菜单保留右键发生时的选择与行身份，避免动作被之后的焦点或树刷新重定向。
+/// The menu retains the selections and row identities that occurred during the right-click operation, thereby preventing any actions from being redirected or updated by the focus or tree structure in subsequent steps.
 #[derive(Clone)]
 pub(super) enum FileMenuTarget {
     Background,
@@ -42,7 +42,7 @@ pub(super) enum FileMenuTarget {
     },
 }
 
-/// 一个菜单只属于创建它的浏览面板代次；目标路径不从后续活动面板推断。
+/// A menu belongs only to the generation that created it; the target path is not inferred from subsequent activity panels.
 #[derive(Clone)]
 pub(super) struct FileMenuSnapshot {
     pub(super) side: usize,
@@ -52,7 +52,7 @@ pub(super) struct FileMenuSnapshot {
     pub(super) target: FileMenuTarget,
 }
 
-/// 菜单命令独立于行布局，确保同一能力在列表和树中拥有一致条件。
+/// Menu commands are independent of row layout, ensuring that the same capabilities are consistent in both lists and trees.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileMenuAction {
     CopyToOther,
@@ -78,7 +78,7 @@ struct FileMenuItem {
     enabled: bool,
 }
 
-/// 使用互斥原因解释禁用状态，优先指出所选类型不支持，其次指出当前可恢复的目标状态。
+/// The reasons for disabling the function are explained using mutually exclusive terms. Generally, the issue is attributed to the lack of support for the selected type. In some cases, a recoverable target state is proposed as an alternative solution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CopyUnavailableReason {
     UnsupportedItems,
@@ -90,7 +90,7 @@ enum CopyUnavailableReason {
 }
 
 impl CopyUnavailableReason {
-    /// 保持原因简短，让只在禁用时出现的说明行适应窄菜单与中英文环境。
+    /// Keep the reasons for disabling short, so that the explanatory text, which appears only when the feature is disabled, fits well into both narrow menus and environments where both Chinese and English are used.
     fn message(self) -> SharedString {
         match self {
             Self::UnsupportedItems => locale::text(
@@ -114,7 +114,7 @@ impl CopyUnavailableReason {
 }
 
 impl FileMenuSnapshot {
-    /// 已选行上的右键保留批量语义，未选行只作用于捕获的单行。
+    /// The right-click option retains batch semantics for the selected rows. For unselected rows, it only applies to individual entries captured individually.
     fn is_multi(&self) -> bool {
         match &self.target {
             FileMenuTarget::Background => false,
@@ -131,7 +131,7 @@ impl FileMenuSnapshot {
         }
     }
 
-    /// 当前行与批量选择共用同一种条目投影，权限和可传输数量由该投影计算。
+    /// The current row and those selected in bulk use the same projection rules. The permissions and the number of items that can be transferred are calculated based on this projection.
     fn entries(&self) -> Vec<&FileEntry> {
         match &self.target {
             FileMenuTarget::Background => Vec::new(),
@@ -150,7 +150,7 @@ impl FileMenuSnapshot {
         }
     }
 
-    /// 仅单行菜单有明确项目；批量动作不得借用右键行作为隐含目标。
+    /// Only single-line menus have clear items; batch actions cannot use the right-click menu as an implicit target.
     fn single_entry(&self) -> Option<&FileEntry> {
         if self.is_multi() {
             return None;
@@ -162,12 +162,12 @@ impl FileMenuSnapshot {
     }
 }
 
-/// 与现有传输用例保持一致：不跟随符号链接，也不提交特殊文件。
+/// Keep consistent with existing transmission use cases: do not follow symbolic links, and do not submit any special files.
 pub(super) fn is_transferable(entry: &FileEntry) -> bool {
     matches!(entry.kind, FileEntryKind::File | FileEntryKind::Directory)
 }
 
-/// 与实际提交门禁使用同一面板状态，避免菜单把忙碌、未选择和不支持的类型混为一谈。
+/// Ensure that the status of the gate is the same as when it is actually used, to avoid confusion between items marked as busy, not selected, or not supported in the menu.
 fn copy_unavailable_reason(
     pane: &FilesPane,
     snapshot: &FileMenuSnapshot,
@@ -201,7 +201,7 @@ fn copy_unavailable_reason(
     .map(CopyUnavailableReason::UnsafeTarget)
 }
 
-/// 对列表、树和空白区生成同一份紧凑命令集，工作台仅增加复制到对侧。
+/// A single compact command set is generated for lists, trees, and empty areas. The workspace simply copies this set to the opposite side.
 fn file_menu_items(
     snapshot: &FileMenuSnapshot,
     compact: bool,
@@ -276,8 +276,9 @@ fn file_menu_items(
     items
 }
 
-/// 渲染菜单时冻结对侧目标；回调仍须在提交前再次核验来源、选择和目标代次。
-/// 删除与传输各自投影忙态，避免重复受理而不影响无关动作。
+/// When rendering the menu, the opposite target is frozen; the callback still needs to verify the
+/// source and select the target generation before submission. Deleting the busy states of both
+/// transmission and projection prevents duplicate processing without affecting unrelated actions.
 pub(super) fn build_file_context_menu(
     menu: PopupMenu,
     theme: ThemeTokens,
@@ -381,7 +382,7 @@ pub(super) fn build_file_context_menu(
     menu
 }
 
-/// 文案和图标从同一命令集合生成，避免两种布局出现名称或危险样式漂移。
+/// The copy and icons are generated from the same set of commands, ensuring that there is no risk of name or style drift between the two layouts.
 fn render_file_menu_item(
     spec: FileMenuItem,
     snapshot: &FileMenuSnapshot,
@@ -534,8 +535,10 @@ fn render_file_menu_item(
     item.disabled(!spec.enabled)
 }
 
-/// 将菜单动作交回既有文件用例；忙碌时先忽略重复复制和删除，避免旧菜单覆盖选择或反馈。
-/// 其余动作仍拒绝过期选区或已切换的对侧目标。
+/// Return the menu actions to the existing files. During busy periods, ignore duplicate copies and
+/// deletions to prevent the old menu from overwriting selected items or causing feedback. Other
+/// actions still refuse to apply to expired selection targets or those that have been switched to
+/// another target.
 fn dispatch_file_menu_action(
     pane: &mut FilesPane,
     snapshot: &FileMenuSnapshot,
@@ -642,7 +645,7 @@ fn dispatch_file_menu_action(
     }
 }
 
-/// 单项动作先核对菜单打开时的选集，再选中右键行；批量操作保持原选集。
+/// For individual actions, first check the selected items when the menu is opened, then select the desired option using the right-click button. For batch operations, keep using the same selected items as before.
 fn select_menu_snapshot(
     pane: &mut FilesPane,
     snapshot: &FileMenuSnapshot,
@@ -728,7 +731,7 @@ fn select_menu_snapshot(
     }
 }
 
-/// 右键单行保留已选集合；未选行按捕获的可见顺序替换选择。
+/// Right-click on a single row to keep the selected items; unselected rows will be replaced according to the order in which they were captured.
 pub(super) fn select_context_entry(
     pane: &mut FilesPane,
     side: usize,
@@ -752,7 +755,7 @@ pub(super) fn select_context_entry(
     true
 }
 
-/// 列表批量命令仅接受与打开菜单时完全一致的条目，防止处理新选择。
+/// Batch command entries must be exactly the same as those selected when the menu was opened. This prevents any new selections from being processed.
 pub(super) fn select_context_selection(
     pane: &mut FilesPane,
     side: usize,
@@ -773,7 +776,7 @@ pub(super) fn select_context_selection(
     true
 }
 
-/// 树行使用完整 endpoint 区分同名节点，并保持已选树行的批量选择。
+/// Tree rows use unique endpoints to distinguish nodes with the same name, and the batch selection feature is maintained for the selected tree rows.
 pub(super) fn select_tree_row(
     pane: &mut FilesPane,
     side: usize,
@@ -792,7 +795,7 @@ pub(super) fn select_tree_row(
     true
 }
 
-/// 树批量命令以可见 endpoint 的顺序与类型校验，避免异步展开结果改变操作范围。
+/// Tree-based batch commands are processed in order of the visible endpoints and with type verification, ensuring that changes to the results during asynchronous processing do not affect the scope of operations.
 pub(super) fn select_tree_selection(
     pane: &mut FilesPane,
     side: usize,
@@ -814,7 +817,7 @@ pub(super) fn select_tree_selection(
     true
 }
 
-/// 比较完整路径和文件类型，避免同路径节点被替换后继续执行旧菜单。
+/// Compare the complete path and file type to avoid executing the old menu after nodes in the same path are replaced.
 fn same_selection(current: &[FileEntry], expected: &[FileEntry]) -> bool {
     current.len() == expected.len()
         && current
@@ -823,7 +826,7 @@ fn same_selection(current: &[FileEntry], expected: &[FileEntry]) -> bool {
             .all(|(left, right)| left.endpoint == right.endpoint && left.kind == right.kind)
 }
 
-/// 选区过期时给出可操作的恢复提示，不静默把动作转投给新选择。
+/// When the election district becomes invalid, a prompt for recovery should be provided. The system should not silently transfer the responsibility to a new selected candidate.
 fn report_selection_changed(pane: &mut FilesPane, cx: &mut Context<FilesPane>) {
     pane.status = Some(
         locale::text(

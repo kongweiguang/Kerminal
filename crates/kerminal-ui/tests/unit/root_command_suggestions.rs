@@ -34,7 +34,7 @@ use super::{
 };
 
 impl TerminalCommandSuggestionBridge {
-    /// 回归旧投影状态机时复用真实 controller，但不把测试入口编译进生产模块。
+    /// Reuses the real controller when regressing the old projection state machine, without compiling the test entry into production modules.
     pub fn tracked_input_written(
         &mut self,
         context: &TerminalCommandContext,
@@ -63,7 +63,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 保留快捷键到测试查询的关联，确保迁出辅助函数不改变已有断言语义。
+    /// Keeps the shortcut-to-test-query association, ensuring extracted helpers do not change existing assertion semantics.
     pub fn request_menu_on_key(
         &mut self,
         event: TerminalKeyEvent,
@@ -75,7 +75,7 @@ impl TerminalCommandSuggestionBridge {
         self.request_current(context, SuggestionQueryMode::Menu)
     }
 
-    /// 既有测试通过同一控制器投影请求菜单，不在产品代码保留专用入口。
+    /// Existing tests request menus through the same controller projection; no dedicated entry is kept in product code.
     pub fn request_menu(
         &mut self,
         context: &TerminalCommandContext,
@@ -83,7 +83,7 @@ impl TerminalCommandSuggestionBridge {
         self.request_current(context, SuggestionQueryMode::Menu)
     }
 
-    /// 保持测试 batch 原有的 binding 与查询代次校验，避免绕过控制器。
+    /// Preserves the test batch's original binding and query-generation validation, avoiding bypassing the controller.
     pub fn apply_batch(&mut self, batch: TerminalSuggestionBatch) -> bool {
         if !self.is_enabled() || !self.controller.apply_batch(batch) {
             return false;
@@ -97,7 +97,7 @@ impl TerminalCommandSuggestionBridge {
     }
 }
 
-/// 使用可信 OSC context 创建测试目标，避免屏幕文字充当 shell prompt 证据。
+/// Creates test targets with trusted OSC context, avoiding screen text acting as shell-prompt evidence.
 fn available_context(
     session_name: &str,
     session_generation: u64,
@@ -122,7 +122,7 @@ fn available_context(
     }
 }
 
-/// 创建可 inline 插入的普通候选，测试关注 bridge 是否遵守 controller 的安全过滤。
+/// Creates plain inline-insertable candidates; the test checks whether the bridge honors the controller's safety filtering.
 fn candidate(query: &TerminalSuggestionQuery) -> CommandSuggestionCandidate {
     let typed_length = query.cursor.saturating_sub(4).min(8);
     let replacement = "checkout";
@@ -149,7 +149,7 @@ fn candidate(query: &TerminalSuggestionQuery) -> CommandSuggestionCandidate {
     }
 }
 
-/// 把 job 查询字段回填成 provider batch，确保测试覆盖 batch 与请求的真实关联契约。
+/// Backfills job query fields into provider batches, ensuring tests cover the real association contract between batch and request.
 fn batch(query: &TerminalSuggestionQuery) -> TerminalSuggestionBatch {
     TerminalSuggestionBatch {
         binding: query.binding.clone(),
@@ -159,15 +159,15 @@ fn batch(query: &TerminalSuggestionQuery) -> TerminalSuggestionBatch {
     }
 }
 
-/// 启用默认偏好，供建议生命周期测试共享同一产品设置。
+/// Enables default preferences so suggestion lifecycle tests share the same product settings.
 fn enabled_bridge() -> TerminalCommandSuggestionBridge {
     let mut bridge = TerminalCommandSuggestionBridge::new();
     bridge.set_settings(Some(TerminalInlineSuggestionSettings::default()));
     bridge
 }
 
-/// 未加载设置、设置关闭和切离 session 都不会留下可绘制或可接受的候选。
-/// 禁用偏好在构造时固定，其余沿用产品默认值，确保取消由偏好切换触发。
+/// Unloaded settings, disabled settings, and switching away from the session all leave no drawable or acceptable candidates.
+/// Disabled preferences are fixed at construction; everything else uses product defaults, ensuring cancellation is triggered by the preference toggle.
 ///
 /// @author kongweiguang
 #[test]
@@ -237,7 +237,7 @@ fn settings_and_context_loss_cancel_and_clear_suggestions() {
     assert!(!bridge.observe_context(None));
 }
 
-/// 新输入会取消旧 provider 令牌，并拒绝旧 generation 返回的 batch。
+/// New input cancels old provider tokens and rejects batches returned by stale generations.
 #[test]
 fn newer_request_cancels_old_query_and_rejects_its_batch() {
     let context = available_context("session-a", 1, 2, 3);
@@ -276,7 +276,7 @@ fn newer_request_cancels_old_query_and_rejects_its_batch() {
     assert!(!bridge.is_request_current(old_job.request_generation()));
 }
 
-/// Ghost 只在光标位于普通候选替换尾部时出现，危险或非 inline 候选不覆盖终端内容。
+/// Ghost only appears when the cursor is at the replacement tail of a plain candidate; dangerous or non-inline candidates never overwrite terminal content.
 #[test]
 fn ghost_requires_inline_safe_candidate_at_cursor() {
     let context = available_context("session-a", 1, 2, 3);
@@ -304,7 +304,7 @@ fn ghost_requires_inline_safe_candidate_at_cursor() {
     assert!(bridge.inline_ghost().is_none());
 }
 
-/// 即使启用分段接受，普通右方向键也完整追加，并绑定原 session/context。
+/// Even with segmented accept enabled, plain Right arrow appends fully, bound to the original session/context.
 ///
 /// @author kongweiguang
 #[test]
@@ -360,7 +360,7 @@ fn configured_accept_key_builds_per_event_cas_requests() {
     assert!(bridge.inline_ghost().is_none());
 }
 
-/// Alt+右方向只在用户启用分段时截获，且后缀以当前输入而非 provider 的展示字段推导。
+/// Alt+Right intercepts only when the user enables segmentation, and the suffix derives from current input rather than the provider's display field.
 #[test]
 fn alt_right_accepts_one_segment_and_ghost_ignores_untrusted_suffix() {
     let context = available_context("session-a", 4, 10, 11);
@@ -400,8 +400,8 @@ fn alt_right_accepts_one_segment_and_ghost_ignores_untrusted_suffix() {
     );
 }
 
-/// 接受计划逐事件推进同一 session 的 input generation，中途不查询，最后一步才重新查询。
-/// 只覆盖接受键，其余沿用默认配置，避免测试自行替代逐事件回执的推进规则。
+/// The accept plan advances the input generation of the same session per event, never querying mid-plan, re-querying only at the final step.
+/// Only accept keys are overridden; everything else uses defaults, preventing tests from substituting per-event receipt advancement rules.
 ///
 /// @author kongweiguang
 #[test]
@@ -478,7 +478,7 @@ fn acceptance_events_require_fifo_context_compare_and_swap() {
     );
 }
 
-/// 活动 pane 改变后使已接受计划失效，不能把延迟候选写入旧或新会话。
+/// Changing the active pane invalidates accepted plans; delayed candidates must not be written into old or new sessions.
 #[test]
 fn switching_session_invalidates_pending_acceptance() {
     let context = available_context("session-a", 4, 10, 11);
@@ -513,7 +513,7 @@ fn switching_session_invalidates_pending_acceptance() {
     assert!(bridge.inline_ghost().is_none());
 }
 
-/// 显式固定接受键，其余沿用默认值；修饰键与重复键必须继续交给正常终端输入。
+/// Accept keys are fixed explicitly; everything else uses defaults; modifiers and repeat keys must continue to normal terminal input.
 ///
 /// @author kongweiguang
 #[test]
@@ -565,7 +565,7 @@ fn accept_key_only_consumes_unmodified_press() {
     assert!(bridge.inline_ghost().is_some());
 }
 
-/// 左移到 `e` 前再插入 `c` 应得到 `git chce`，防止测试把光标编辑误当成追加输入。
+/// Moving left before `e` then inserting `c` should yield `git chce`, preventing tests from mistaking cursor edits for appended input.
 /// @author kongweiguang
 #[test]
 fn tracked_input_events_update_one_projection_and_cancel_old_work() {
@@ -631,7 +631,7 @@ fn tracked_input_events_update_one_projection_and_cancel_old_work() {
     assert_eq!(inserted.query.cursor, 7);
 }
 
-/// 不跟踪 Enter 等会改变 shell 交互状态的按键，避免下一行或历史输入伪装成当前命令。
+/// Keys that change shell interaction state like Enter are untracked, preventing the next line or history input masquerading as the current command.
 /// @author kongweiguang
 #[test]
 fn unsupported_edit_invalidates_projection_and_query() {
@@ -697,7 +697,7 @@ fn unsupported_edit_invalidates_projection_and_query() {
     );
 }
 
-/// 菜单快捷键只在有效设置、按下阶段和可信空提示符上创建可取消的 Menu 查询。
+/// Menu shortcuts create cancellable Menu queries only on valid settings, press phase, and trusted empty prompts.
 #[test]
 fn menu_shortcut_opens_generation_scoped_query_and_failure_can_retry() {
     let context = available_context("session-a", 1, 2, 3);
@@ -749,7 +749,7 @@ fn menu_shortcut_opens_generation_scoped_query_and_failure_can_retry() {
     );
 }
 
-/// 连接级降级必须保留真实原因，不能把无法恢复的探测包装成可重试的来源查询。
+/// Connection-level degradation must preserve real reasons, never wrapping unrecoverable probes as retryable source queries.
 #[test]
 fn snapshot_failure_preserves_unavailable_reason_without_stale_menu_replacement() {
     let context = available_context("session-a", 1, 2, 3);
@@ -804,8 +804,8 @@ fn snapshot_failure_preserves_unavailable_reason_without_stale_menu_replacement(
     }
 }
 
-/// 未收到握手可能是启动中或集成被用户配置阻止；主动菜单解释能力缺失，不诱导重试来源。
-/// 自动探测保持安静，稍后重新打开仍可发起新一代请求，不能把 Pending 永久缓存为不支持。
+/// A missing handshake may mean startup in progress or integration blocked by user config; active menus explain missing capability without inducing source retries.
+/// Auto-probing stays quiet; reopening later can still start a new-generation request, never caching Pending permanently as unsupported.
 #[test]
 fn missing_handshake_is_explained_without_blocking_later_menu_requests() {
     let context = available_context("session-a", 1, 2, 3);
@@ -852,7 +852,7 @@ fn missing_handshake_is_explained_without_blocking_later_menu_requests() {
     );
 }
 
-/// 自动提示降级不弹错误菜单；下一次明确菜单请求仍能解释该连接的实际能力。
+/// Auto-hint degradation shows no error menu; the next explicit menu request can still explain the connection's actual capability.
 #[test]
 fn unavailable_inline_probe_stays_quiet_and_can_be_reopened_explicitly() {
     let context = available_context("session-a", 1, 2, 3);
@@ -877,7 +877,7 @@ fn unavailable_inline_probe_stays_quiet_and_can_be_reopened_explicitly() {
     );
 }
 
-/// 当前输入超限不等于连接失效；缩短后的新代探测可直接进入正常候选流程。
+/// Overlong current input does not equal connection failure; shortened new-generation probes may enter the normal candidate flow directly.
 #[test]
 fn oversized_snapshot_failure_can_recover_after_shorter_input() {
     let context = available_context("session-too-long", 1, 2, 3);
@@ -906,7 +906,7 @@ fn oversized_snapshot_failure_can_recover_after_shorter_input() {
     );
 }
 
-/// Alt+/ 为输入法可能占用 Ctrl+Space 的用户提供独立入口，不截获 AltGr 组合键。
+/// Alt+/ provides an independent entry for users whose IME may occupy Ctrl+Space, without intercepting AltGr combos.
 #[test]
 fn alt_slash_opens_menu_but_altgr_is_not_intercepted() {
     let context = available_context("session-a", 1, 2, 3);
@@ -931,7 +931,7 @@ fn alt_slash_opens_menu_but_altgr_is_not_intercepted() {
     assert!(bridge.request_menu_on_key(alt_slash, &context).is_some());
 }
 
-/// 菜单仅呈现 controller 当前 Menu batch，关闭时取消请求且不丢失输入投影。
+/// The menu only renders the controller's current Menu batch; closing cancels the request without losing input projection.
 #[test]
 fn menu_batch_is_projected_and_dismissal_cancels_without_losing_input() {
     let mut context = available_context("session-a", 1, 2, 3);
@@ -973,7 +973,7 @@ fn menu_batch_is_projected_and_dismissal_cancels_without_losing_input() {
     assert_eq!(reopened.query.input, "git ");
 }
 
-/// 显式开启 Tab 菜单选项，其余沿用默认值；仅首次按下创建查询，其它按键仍留给终端。
+/// Tab menu options are enabled explicitly; everything else uses defaults; only the first press creates a query, other keys stay with the terminal.
 ///
 /// @author kongweiguang
 #[test]
@@ -1001,7 +1001,7 @@ fn tab_menu_trigger_respects_preference_and_key_phase() {
     assert!(bridge.request_menu_on_key(release, &context).is_none());
 }
 
-/// 使用明确的会话内读回构造样本，不把屏幕文字或用户输入模拟当作可信状态。
+/// Builds samples with explicit in-session readback, never treating screen text or simulated user input as trusted state.
 fn editing_snapshot(context: &TerminalCommandContext) -> ShellEditingSnapshot {
     ShellEditingSnapshot {
         binding: super::binding_for_context(context),
@@ -1016,7 +1016,7 @@ fn editing_snapshot(context: &TerminalCommandContext) -> ShellEditingSnapshot {
     }
 }
 
-/// 固定快照并生成当前代的合法候选，供异步顺序和回读测试共用。
+/// Fixes the snapshot and generates legal candidates of the current generation, shared by async-order and readback tests.
 fn snapshot_query(
     bridge: &mut TerminalCommandSuggestionBridge,
     context: &TerminalCommandContext,
@@ -1031,7 +1031,7 @@ fn snapshot_query(
         .expect("matching snapshot starts a query")
 }
 
-/// 快照恢复不依赖旧输入投影；无效 prompt 和被新请求取消的读回不能启动查询。
+/// Snapshot recovery does not depend on old input projection; invalid prompts and readbacks cancelled by new requests cannot start queries.
 #[test]
 fn shell_snapshot_recovers_unknown_line_and_rejects_stale_binding() {
     let mut context = available_context("session-snapshot", 3, 5, 7);
@@ -1071,7 +1071,7 @@ fn shell_snapshot_recovers_unknown_line_and_rejects_stale_binding() {
     assert_eq!(job.query.cursor, 7);
 }
 
-/// 被输入打断的菜单保持打开但撤销旧读回，队列恢复后可安全创建新的查询代次。
+/// A menu interrupted by input stays open but revokes old readback; after queue recovery a new query generation is safely created.
 #[test]
 fn suspended_menu_can_restart_after_input_queue_recovery() {
     let context = available_context("session-resume", 1, 2, 3);
@@ -1098,7 +1098,7 @@ fn suspended_menu_can_restart_after_input_queue_recovery() {
     assert_eq!(job.query.mode, SuggestionQueryMode::Menu);
 }
 
-/// 部分结果可先展示；最终结果一旦提交，迟到增量和其他快照修订不得覆盖。
+/// Partial results may display first; once final results commit, late increments and other snapshot revisions must not overwrite.
 #[test]
 fn snapshot_progress_rejects_stale_revision_and_late_partial_result() {
     let context = available_context("session-progress", 1, 2, 3);
@@ -1131,7 +1131,7 @@ fn snapshot_progress_rejects_stale_revision_and_late_partial_result() {
     assert_eq!(bridge.menu_candidates().len(), 1);
 }
 
-/// 未知预测由终端网格另行让位；Shell 明确声明存在预测时不显示或接受 ghost。
+/// Unknown predictions are yielded to by the terminal grid separately; when Shell explicitly declares predictions exist, no ghost is shown or accepted.
 #[test]
 fn shell_prediction_only_hides_ghost_when_explicitly_visible() {
     for (prediction, visible) in [(None, true), (Some(false), true), (Some(true), false)] {
@@ -1170,7 +1170,7 @@ fn shell_prediction_only_hides_ghost_when_explicitly_visible() {
     }
 }
 
-/// 使用真实读回和完整 provider 代次准备 ghost，避免测试依赖 UI 投影模拟。
+/// Prepares ghosts with real readback and full provider generations, avoiding test dependence on UI projection simulation.
 fn prepare_snapshot_ghost(
     bridge: &mut TerminalCommandSuggestionBridge,
     context: &TerminalCommandContext,
@@ -1188,7 +1188,7 @@ fn prepare_snapshot_ghost(
     assert!(bridge.inline_ghost().is_some());
 }
 
-/// 同一 Shell 正文与光标不会因无效按键产生的新版本重新展示，手动菜单仍可重开。
+/// The same Shell body and cursor do not re-display on new versions from invalid keys; the manual menu still reopens.
 #[test]
 fn dismissed_ghost_stays_closed_for_the_same_input_and_allows_explicit_menu() {
     let mut context = available_context("session-dismissed", 1, 2, 3);
@@ -1238,7 +1238,7 @@ fn dismissed_ghost_stays_closed_for_the_same_input_and_allows_explicit_menu() {
     );
 }
 
-/// 任一真实输入身份变化都应解除关闭标记，不能把一次 Esc 扩展到其它 prompt 或会话。
+/// Any real input-identity change must lift the closed flag; a single Esc must not extend to other prompts or sessions.
 #[test]
 fn dismissed_ghost_recovers_when_actual_input_identity_changes() {
     for change in 0..5 {
@@ -1275,7 +1275,7 @@ fn dismissed_ghost_recovers_when_actual_input_identity_changes() {
     }
 }
 
-/// 暂停时只保留菜单关闭权限，旧候选和迟到结果不得恢复接受能力。
+/// While suspended only menu-close permission remains; stale candidates and late results must not restore accept capability.
 #[test]
 fn suspended_menu_remains_dismissible_but_its_candidate_is_stale() {
     let context = available_context("session-dismiss-loading", 1, 2, 3);
@@ -1317,7 +1317,7 @@ fn suspended_menu_remains_dismissible_but_its_candidate_is_stale() {
     assert!(bridge.is_menu_projection_current(reopened.request_generation));
 }
 
-/// Esc 之后旧输入 ACK 或无变化按键不能重开；先固定真实关闭基线，后续实际变化才能恢复。
+/// After Esc, stale input ACKs or unchanged keys cannot reopen; fixing the real close baseline first, only actual later changes restore.
 #[test]
 fn interrupted_first_snapshot_can_be_dismissed_and_new_input_recovers() {
     let mut context = available_context("session-first-loading", 1, 2, 3);
@@ -1371,7 +1371,7 @@ fn interrupted_first_snapshot_can_be_dismissed_and_new_input_recovers() {
     );
 }
 
-/// 每次从真实快照创建单次追加，避免回读失败样本重用已消费的接受状态。
+/// Creates single-shot appends from real snapshots each time, preventing readback-failure samples from reusing consumed accept state.
 fn prepared_snapshot_acceptance() -> (
     TerminalCommandSuggestionBridge,
     TerminalCommandContext,
@@ -1412,7 +1412,7 @@ fn prepared_snapshot_acceptance() -> (
     (bridge, context, acceptance, snapshot)
 }
 
-/// 确认必须同时证明同一 prompt、一次输入代次增长以及精确读回正文和光标。
+/// Confirmation must simultaneously prove the same prompt, exactly one input-generation increment, and exact readback body and cursor.
 #[test]
 fn acceptance_requires_exact_new_readback_and_is_single_use() {
     for mismatch in 0..6 {
@@ -1445,7 +1445,7 @@ fn acceptance_requires_exact_new_readback_and_is_single_use() {
     }
 }
 
-/// 反馈只承载已确认候选所属的固定本地目标、真实目录和 Shell，不从启动参数猜测。
+/// Feedback carries only the fixed local target, real directory, and Shell of the confirmed candidate, never guessing from launch arguments.
 #[test]
 fn accepted_feedback_uses_original_snapshot_and_rejects_inconsistent_acceptance() {
     use kerminal_domain::{
@@ -1473,7 +1473,7 @@ fn accepted_feedback_uses_original_snapshot_and_rejects_inconsistent_acceptance(
     assert!(super::accepted_feedback_request(&acceptance, &target).is_none());
 }
 
-/// Debug 日志不能意外泄露命令前缀、待追加内容或用户工作目录。
+/// Debug logs must not accidentally leak command prefixes, pending append content, or the user's working directory.
 #[test]
 fn acceptance_debug_redacts_shell_input_and_paths() {
     let (_, _, acceptance, _) = prepared_snapshot_acceptance();

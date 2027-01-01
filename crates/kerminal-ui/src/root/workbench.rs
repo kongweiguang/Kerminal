@@ -1,4 +1,4 @@
-//! 原生工作台的三栏布局组合；所有持久会话与 feature entity 仍由 Root 持有。
+//! The native workbench uses a three-column layout; all persistent sessions and feature entities are still managed by the Root.
 //!
 //! @author kongweiguang
 
@@ -51,31 +51,31 @@ const LEFT_TOOL_PANEL_MIN_WIDTH: f32 = 300.0;
 const ATTACHED_DOCK_MAX_WIDTH: f32 = 1_360.0;
 const WORKBENCH_PANEL_GUTTER: f32 = 4.0;
 const WORKBENCH_TITLE_BAR_HEIGHT: f32 = 36.0;
-/// 顶栏工具栏按钮水平间距（逻辑像素），与 `gap_1()` 保持一致。
+/// Horizontal spacing between buttons in the top toolbar (in logical pixels). This value should be consistent with `gap_1()`.
 const TOP_BAR_TOOLBAR_ITEM_GAP: f32 = 4.0;
-/// 单个非空顶栏工具栏分区（左右内边距 + 分隔线与留白）占用的固定宽度（逻辑像素）。
+/// The fixed width occupied by a single non-empty top toolbar section (including the left and right padding, as well as any dividing lines or whitespace). This value is measured in logical pixels.
 const TOP_BAR_ZONE_CHROME_WIDTH: f32 = 14.0;
-/// 标签轨道左侧前导留白（`pl_1()`，逻辑像素）。
+/// Blank space to the left of the tag track (`pl_1()`, logical pixels).
 const TOP_BAR_TABS_LEAD_PADDING: f32 = 4.0;
-/// 标题栏保底窗口拖动区宽度（逻辑像素），各平台统一遵循 design.md §2.1。
+/// The title bar should include a minimum width for the window drag area (in logical pixels). This requirement is consistent across all platforms, as specified in design.md §2.1.
 const TITLE_BAR_DRAG_SPACE_WIDTH: f32 = 64.0;
-/// Windows 单个窗口控制按钮（最小化/最大化/关闭）占用的逻辑宽度。
+/// It indicates the logical width occupied by the control buttons for a single window in Windows (Minimize/Maximize/Close).
 #[cfg(target_os = "windows")]
 const WINDOWS_TITLE_BAR_CONTROL_WIDTH: f32 = 34.0;
-/// 非 Windows 平台标题栏系统按钮与 64px 保底拖动区的合计保留宽度。
+/// The total width required for the title bar, system buttons, and 64px minimum drag area on non-Windows platforms.
 #[cfg(not(target_os = "windows"))]
 const NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH: f32 = 80.0 + TITLE_BAR_DRAG_SPACE_WIDTH;
-/// macOS 原生全屏隐藏交通灯后，仅保留 12px 左内边距与 64px 保底拖动区。
+/// After hiding the traffic lights in full screen mode on macOS, only a left margin of 12px and a minimum drag area of 64px are retained.
 #[cfg(target_os = "macos")]
 const MACOS_FULLSCREEN_TITLE_BAR_CHROME_WIDTH: f32 = 12.0 + TITLE_BAR_DRAG_SPACE_WIDTH;
-/// 主机侧栏底栏按钮水平间距（逻辑像素），与 `gap_1()` 对齐。
+/// The horizontal spacing between the buttons on the sidebar and bottom bar of the host (in logical pixels) should be aligned with `gap_1()`.
 const SIDEBAR_FOOTER_ITEM_GAP: f32 = 4.0;
-/// 紧凑文件栏含两行工具栏、列头和传输条；低于该高度时正文只剩一行，底部停靠按可用空间夹紧。
+/// The compact file panel consists of two rows of toolbars, headers, and a transmission bar. When the height is reduced below this level, only one row of text remains, with the remaining space being used for docking buttons.
 const FILES_BOTTOM_TOOL_MIN_HEIGHT: f32 = 320.0;
 
 pub(super) use super::workbench_layout::{RESIZABLE_EDGE_GUTTER, TOOL_RAIL_WIDTH};
 
-/// 键盘操作冻结当前绘制帧的浮窗与边界，窗口变化后由下一帧重新提供一致几何。
+/// Keyboard operations freeze the floating windows and boundaries in the current frame. Any changes to the windows will be handled in the next frame, ensuring that the geometry remains consistent.
 #[derive(Clone, Copy)]
 pub(super) struct FloatingPanelKeyLayout {
     rendered_position: workbench_layout::FloatingPanelPosition,
@@ -84,14 +84,14 @@ pub(super) struct FloatingPanelKeyLayout {
     geometry: workbench_layout::FloatingPanelGeometry,
 }
 
-/// Root 只保留最新 RAM 意图与 owner 序号；revision、在途与失败 fence 仍由 Preferences 管理。
+/// The Root component only retains the latest RAM intentions and the owner’s serial number. Versions, pending tasks, and failed fences are still managed by the Preferences component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingWorkbenchLayout {
     pub(super) request_id: u64,
     pub(super) layout: WorkbenchLayoutSettings,
 }
 
-/// 测量值是逻辑 px；侧栏/Dock 去掉自身 4px 槽，底部直接传零，不接受非有限或越界尺寸。
+/// The measurement value should be in logical pixels. The sidebars/docks eliminate their own 4-pixel margins, and the bottom margin is set to zero. Non-finite or out-of-bounds values are not accepted.
 ///
 /// @author kongweiguang
 pub(super) fn workbench_content_dimension(
@@ -105,7 +105,7 @@ pub(super) fn workbench_content_dimension(
         .then(|| content.round() as u16)
 }
 
-/// 外部快照可推进确认基线，但待办手势必须等自己序号的收据，不能被旧快照恢复覆盖。
+/// External snapshots can advance the confirmation baseline, but pending gestures must wait for receipts corresponding to their own serial numbers. They cannot be overwritten by old snapshots.
 ///
 /// @author kongweiguang
 pub(super) fn should_restore_workbench_layout(
@@ -116,8 +116,10 @@ pub(super) fn should_restore_workbench_layout(
     !has_pending_intent && previous != Some(incoming)
 }
 
-/// 仅主窗口在后续配置变更时同步磁盘布局；副窗口只在首次加载且尚未发生本窗手势时继承基线，
-/// 避免主窗口与副窗口的左侧栏折叠、宽度或 Dock 尺寸互相串扰。
+/// Only the main window will synchronize its disk layout during subsequent configuration changes.
+/// The secondary windows will inherit the baseline layout only during the first load, when no
+/// gestures have been performed on them yet. This prevents conflicts between the left-side columns
+/// of both the main and secondary windows, as well as their widths or Dock sizes.
 ///
 /// @author kongweiguang
 pub(super) fn should_restore_workbench_layout_for_window(
@@ -137,7 +139,7 @@ pub(super) fn should_restore_workbench_layout_for_window(
     }
 }
 
-/// owner 已完成仍可能有待派发的末序号收据；退出必须同时等两个只读投影归零。
+/// The owner has completed the process, but there may still be receipts that need to be distributed. To exit, it is necessary to wait for both read-only projections to reach zero.
 ///
 /// @author kongweiguang
 pub(super) fn workbench_layout_receipts_complete(
@@ -147,7 +149,7 @@ pub(super) fn workbench_layout_receipts_complete(
     pending.is_none() && !owner_has_pending
 }
 
-/// 旧成功也更新确认基线，避免普通 ToolRail 保存携带旧布局；只有末序号能清掉 RAM 待办。
+/// The old success also updates and confirms the baseline, preventing the normal ToolRail from saving with the old layout. Only the last item can clear the RAM tasks.
 ///
 /// @author kongweiguang
 fn accept_workbench_layout_baseline(
@@ -168,7 +170,7 @@ fn accept_workbench_layout_baseline(
     accepted
 }
 
-/// 每个停靠方向最多挂载一个面板，Entity 生命周期由 Root 继续持有。
+/// Each docking direction can mount at most one panel. The lifecycle of the Entity is still managed by the Root.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct ToolRailPanelSlots {
     pub(super) attached: Option<ToolRailToolId>,
@@ -178,7 +180,7 @@ pub(super) struct ToolRailPanelSlots {
     pub(super) center: Option<ToolRailToolId>,
 }
 
-/// Agent 终端只跟随唯一实际挂载的 Agent Launcher 宿主，不能因换了停靠方向就消失。
+/// The agent terminal only follows the host that actually mounts the agent launcher. It cannot disappear just because the docking direction changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentTerminalHost {
     Attached,
@@ -189,8 +191,10 @@ enum AgentTerminalHost {
     Drawer,
 }
 
-/// 一个工具只投影到一个方向；紧凑布局只挂载抽屉，宽布局按实际槽位决定终端归属。
-/// 右栏收起时 attached 不挂载，终端也不能在不可见宿主里继续持有焦点和搜索遮罩。
+/// A tool only projects in one direction; a compact layout only mounts drawers, while a wide layout
+/// determines the terminal's location based on actual slots. When the right rail is collapsed,
+/// "attached" items are not mounted, and terminals cannot maintain focus or search masks within
+/// invisible hosts.
 ///
 /// @author kongweiguang
 fn resolve_agent_terminal_host(
@@ -220,20 +224,20 @@ fn resolve_agent_terminal_host(
     }
 }
 
-/// 工作台只消费已归一的五方向面板宿主，工具栏入口由 `toolbar_chrome::project_toolbar_zones` 统一投影。
+/// The workbench only consumes the normalized five-direction panel of the host. The toolbar entry is projected by `toolbar_chrome::project_toolbar_zones`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ToolRailLayout {
     pub(super) panels: ToolRailPanelSlots,
 }
 
-/// 面板按注册身份索引，消费一次 renderer 后不能重复挂载同一 Entity。
+/// Mount the panel according to the registered identity index. After consuming the renderer once, the same entity cannot be mounted again.
 #[derive(Default)]
 pub(super) struct WorkbenchToolPanelRenderers {
     renderers: BTreeMap<ToolRailToolId, AnyElement>,
 }
 
 impl WorkbenchToolPanelRenderers {
-    /// 按领域工具身份取出唯一 renderer；意外重复挂载时显示错误而不重复消费 Entity。
+    /// Retrieve the unique renderer based on the domain tool identity; display an error if there is an accidental duplicate mount, preventing repeated consumption of entities.
     ///
     /// @author kongweiguang
     fn take_for(&mut self, tool: ToolRailToolId) -> AnyElement {
@@ -242,7 +246,7 @@ impl WorkbenchToolPanelRenderers {
             .unwrap_or_else(|| repeated_tool_panel_renderer(tool))
     }
 
-    /// 一帧中由实际业务实体提供 renderer，宿主不持有另一份视图状态。
+    /// In one frame, the renderer is provided by the actual business entity, and the host does not hold another copy of the view state.
     ///
     /// @author kongweiguang
     pub(super) fn insert(&mut self, tool: ToolRailToolId, renderer: AnyElement) {
@@ -250,13 +254,13 @@ impl WorkbenchToolPanelRenderers {
     }
 }
 
-/// Root 按 ToolId 为每个业务面板提供唯一 renderer，工作台只负责选宿主。
+/// Root provides a unique renderer for each business panel based on ToolId. The workbench is only responsible for selecting the host.
 pub(super) struct WorkbenchToolPanels {
     pub(super) layout: ToolRailLayout,
     pub(super) renderers: WorkbenchToolPanelRenderers,
 }
 
-/// 保存当前 Attached 工具与右栏共享宽度；内容身份由各工具的 retained Entity 负责。
+/// Save the currently attached tools and share their widths with the right rail; the content identity is managed by the retained entities of each tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolRailPanelState {
     open_order: Vec<ToolRailToolId>,
@@ -282,7 +286,7 @@ struct FloatingPanelDrag {
 }
 
 impl Default for ToolRailPanelState {
-    /// 默认不占用终端右侧宽度；可见工具仍在 Rail 中可达，打开后才挂载唯一面板实体。
+    /// By default, it does not occupy the width on the right side of the terminal. It can still be accessed through the Rail interface. The unique panel entity is only mounted after it is opened.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -303,9 +307,12 @@ impl Default for ToolRailPanelState {
 }
 
 impl ToolRailPanelState {
-    /// 新 Tab 继承切换时的工具集合；已访问 Tab 即使集合为空也优先恢复自身快照。
-    /// 收起状态同样保留显式 false；临时遮罩隐藏保留无标签状态和仍存在的 Tab，不改变宽窗工具状态。
-    /// Tab 切换同时终止旧浮窗拖动，只有从未初始化的新 Tab 才继承当前工具集合。
+    /// The new tab inherits the tool collection when it is switched. The visited tabs will still
+    /// restore their snapshots, even if the tool collection is empty. The collapsed state also
+    /// retains an explicit "false" value. Temporary masks hide the tabs that remain unlabeled,
+    /// without changing the status of the wide window tools. When a tab is switched, the dragging
+    /// of the old floating window is terminated. Only the newly initialized tabs inherit the
+    /// current tool collection.
     ///
     /// @author kongweiguang
     pub(super) fn activate_tab(
@@ -358,21 +365,21 @@ impl ToolRailPanelState {
         Some(restored_collapsed)
     }
 
-    /// 中央导航只隐藏当前标签或无标签状态的窄窗遮罩，保留各工具打开顺序和宽窗布局。
+    /// The central navigation only hides the narrow window masks for the current tab or those without a tab, while maintaining the order in which the various tools are displayed and the wide window layout.
     ///
     /// @author kongweiguang
     pub(super) fn hide_compact_drawer_for_tab(&mut self, tab_id: Option<&TabId>) {
         self.compact_hidden_tabs.insert(tab_id.cloned());
     }
 
-    /// 用户显式打开工具时撤销当前标签或无标签状态的临时隐藏，不影响其它标签的导航意图。
+    /// When a user explicitly activates the tool, the temporary hiding of the current tag or tags is canceled. This does not affect the navigation intentions of other tags.
     ///
     /// @author kongweiguang
     fn show_compact_drawer_for_tab(&mut self, tab_id: Option<&TabId>) {
         self.compact_hidden_tabs.remove(&tab_id.cloned());
     }
 
-    /// 隐藏状态跟随当前投影标签，包括没有活动标签的窗口；常规停靠不受影响。
+    /// The hidden state follows the current projection label, including windows without any active labels. Normal docking behavior remains unaffected.
     ///
     /// @author kongweiguang
     fn compact_drawer_is_hidden(&self) -> bool {
@@ -510,8 +517,11 @@ impl ToolRailPanelState {
         self.floating_drag.is_some()
     }
 
-    /// 切换指定工具；历史 Context 只保留配置可读性，不再创建面板状态。
-    /// 同方向最近打开者替换旧宿主，不同方向保持并行；被替换工具的未完成拖动立即失效。
+    /// Switch to the specified tool; the historical context only retains the configuration for
+    /// readability, and no panel states are created anymore. The most recently opened tool in the
+    /// same direction replaces the old host, while tools in different directions continue to
+    /// operate concurrently. The unfinished dragging of the replaced tool immediately becomes
+    /// ineffective.
     ///
     /// @author kongweiguang
     pub(super) fn toggle(&mut self, settings: &ToolRailSettings, tool: ToolRailToolId) {
@@ -536,7 +546,7 @@ impl ToolRailPanelState {
         }
     }
 
-    /// 显式关闭只移除原工具的运行时打开事实；重复回调不能反向打开，也不改停靠位置或用户宽度，并结束该工具拖动。
+    /// Explicitly disabling a tool only removes the fact that it was running at the time of disabling. Repeated callbacks cannot reverse this process; moreover, the tool’s position or width will not change. This also terminates the dragging behavior of the tool.
     ///
     /// @author kongweiguang
     pub(super) fn close(&mut self, settings: &ToolRailSettings, tool: ToolRailToolId) -> bool {
@@ -549,7 +559,7 @@ impl ToolRailPanelState {
         was_open
     }
 
-    /// 将已打开的工具提到抽屉前台；只调整窗口会话顺序，不改变该工具的停靠配置。
+    /// Move the opened tool to the front of the drawer; only adjust the order of window sessions, without changing the docking configuration of the tool.
     ///
     /// @author kongweiguang
     pub(super) fn activate(&mut self, tool: ToolRailToolId) {
@@ -563,7 +573,7 @@ impl ToolRailPanelState {
         }
     }
 
-    /// 按最新配置重新归属面板并丢弃历史 Context 槽；位置冲突保留最近打开项。
+    /// Reassign the panel according to the latest configuration, and discard any outdated Context slots. For items with conflicting locations, only the most recently opened item will be retained.
     ///
     /// @author kongweiguang
     pub(super) fn reproject(&mut self, settings: &ToolRailSettings) -> ToolRailPanelSlots {
@@ -584,15 +594,16 @@ impl ToolRailPanelState {
         slots
     }
 
-    /// 判断指定工具在当前标签会话中是否已打开，供工具栏按钮 `toggled` 状态展示使用。
+    /// Determine whether the specified tool is already open in the current session, for displaying the status of the toolbar button `toggled`.
     ///
     /// @author kongweiguang
     pub(super) fn contains_open_tool(&self, tool: ToolRailToolId) -> bool {
         self.open_order.contains(&tool)
     }
 
-    /// 按当前设置投影五方向面板槽位；历史 Context 标识不参与面板宿主。
-    /// 工具栏五区入口统一由 `toolbar_chrome::project_toolbar_zones` 计算。
+    /// According to the current settings, the panel slots are projected in five directions;
+    /// historical Context identifiers are not included in the panel host. The entrance to the five
+    /// areas of the toolbar is calculated by `toolbar_chrome::project_toolbar_zones`.
     ///
     /// @author kongweiguang
     pub(super) fn project(&mut self, settings: &ToolRailSettings) -> ToolRailLayout {
@@ -600,7 +611,7 @@ impl ToolRailPanelState {
         ToolRailLayout { panels }
     }
 
-    /// 记录所有右栏工具共用的宽度；回到统一默认值时移除覆盖，保持切换时几何稳定。
+    /// Record the width shared by all tools on the right rail. When returning to the default value, remove any overrides to maintain geometric stability during switching.
     ///
     /// @author kongweiguang
     pub(super) fn remember_attached_width(
@@ -626,7 +637,7 @@ impl ToolRailPanelState {
         }
     }
 
-    /// 旧配置若包含不同工具宽度，沿用当前宿主值或最大值作为共享尺寸，并忽略已退役 Context 键。
+    /// If the old configuration includes different tool widths, use the current host value or the maximum value as the shared size, and ignore the retired Context key.
     ///
     /// @author kongweiguang
     pub(super) fn restore_attached_widths(&mut self, widths: &BTreeMap<ToolRailToolId, u16>) {
@@ -644,7 +655,7 @@ impl ToolRailPanelState {
             .map(|width| px(f32::from(width) + RESIZABLE_EDGE_GUTTER));
     }
 
-    /// 返回所有右栏工具共用的用户宽度；没有覆盖时由统一默认值决定。
+    /// Returns the width of the user interface shared by all right rails. If there is no override, it will be determined by a default value.
     ///
     /// @author kongweiguang
     pub(super) fn attached_width(&self, tool: ToolRailToolId) -> Option<gpui_kit::Pixels> {
@@ -653,14 +664,14 @@ impl ToolRailPanelState {
             .flatten()
     }
 
-    /// 返回最后一次由 Root 正式同步的右侧工具，用于设置重排前捕获仍在屏幕上的旧面板。
+    /// Return to the right-side tool that was last synchronized by Root. This tool is used to capture the old panels that are still visible on the screen before any rearrangements occur.
     ///
     /// @author kongweiguang
     pub(super) fn attached_tool(&self) -> Option<ToolRailToolId> {
         self.attached_tool
     }
 
-    /// 只将当前停靠工具收到的明确 resize 记录为宽度，拒绝过期宿主的迟到回调。
+    /// Only record the explicit resize information received from the currently docked tool as the width, and reject late callbacks from expired hosts.
     ///
     /// @author kongweiguang
     pub(super) fn remember_user_resize(
@@ -678,8 +689,9 @@ impl ToolRailPanelState {
         true
     }
 
-    /// 同步共享尺寸基准；已有用户覆盖时不被生命周期或目标变化覆盖。
-    /// 即使 Kit 保留挂载尺寸，默认基准变化也只请求一次明确回填。
+    /// Synchronize the shared size reference; it will not be affected by lifecycle or target
+    /// changes if existing users already have coverage. Even if the Kit retains the mounted size,
+    /// the default size change will only be requested once, with a clear override.
     ///
     /// @author kongweiguang
     pub(super) fn update_attached_default_width(
@@ -703,7 +715,7 @@ impl ToolRailPanelState {
         restore_default
     }
 
-    /// 切换或重排完成后同步工具及其默认宽度基准；普通 render 不更新以保留旧宿主身份。
+    /// After switching or rearranging, synchronize the tool with its default width baseline. Regular renders will not be updated to retain the previous host identity.
     ///
     /// @author kongweiguang
     pub(super) fn set_attached_tool(
@@ -760,7 +772,7 @@ impl RootView {
         }
     }
 
-    /// 单字段手势以末意图为基线，不能从响应式有效尺寸或 Agent 默认宽度重新拼整份布局。
+    /// Single-field gestures are based on the last intention. They cannot be reconfigured from responsive effective sizes or the default width of the Agent.
     ///
     /// @author kongweiguang
     pub(super) fn current_workbench_layout_intent(&self) -> WorkbenchLayoutSettings {
@@ -775,8 +787,10 @@ impl RootView {
             .unwrap_or_default()
     }
 
-    /// 显式手势/重试才创建新 request；SettingsLoaded、程序恢复与 watcher 从不调用此写入口。
-    /// 副窗口布局属于本窗运行态，不写入全局 `settings.toml`，防止反向修改主窗口侧栏或面板尺寸。
+    /// Explicit gestures/retries are required to create a new request. SettingsLoaded, program
+    /// restoration, and watchers never call this write entry. The sub-window layout is related to
+    /// the current state of the main window; it is not written to the global `settings.toml` to
+    /// prevent reverse modification of the main window sidebar or panel size.
     ///
     /// @author kongweiguang
     pub(super) fn request_workbench_layout_intent(
@@ -797,7 +811,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 加载/明确读回只装配首选尺寸；固定槽分配容器空间，恢复本身不产生用户 on_resize。
+    /// Only the preferred dimensions are loaded/read back during assembly. The fixed slots are used to allocate container space. This operation does not require any user interaction during the resizing process.
     ///
     /// @author kongweiguang
     pub(super) fn restore_workbench_layout(
@@ -820,8 +834,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 收据不恢复窗口尺寸；旧 A 只确认磁盘事实，新 B 的 RAM 投影与全局失败提示仍保留。
-    /// 末收据只在 Running 继续；Stopping 的原 workspace CAS 必须自己回执，不能被布局成功抢占。
+    /// The receipt does not restore the window size; the old A only confirms the disk facts, while
+    /// the new B’s RAM projection and global failure notifications remain intact. The receipt only
+    /// continues during the Running state; the original workspace CAS must be processed manually
+    /// and cannot be preempted by the layout process.
     ///
     /// @author kongweiguang
     pub(super) fn accept_workbench_layout_receipt(
@@ -855,8 +871,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 侧栏只有用户完成拖动才写内容宽度；程序化恢复/容器调整不会经过该回调。
-    /// 副窗口只更新本窗运行态宽度，不改写全局布局偏好。
+    /// The content width of the sidebar is only updated when the user completes the dragging
+    /// process. Programmatic restoration/container adjustments do not trigger this callback. The
+    /// secondary window only updates its own width, without affecting the global layout
+    /// preferences.
     ///
     /// @author kongweiguang
     fn record_user_sidebar_width(&mut self, width: gpui_kit::Pixels, cx: &mut Context<Self>) {
@@ -881,8 +899,9 @@ impl RootView {
         }
     }
 
-    /// 上边没有侧向 resize 槽，直接保存逻辑高度；只在当前上边工具的拖动结束后受理。
-    /// 副窗口只更新本窗运行态高度，不改写全局布局偏好。
+    /// There is no lateral resize slot at the top; the logical height is directly saved. It only
+    /// processes the request after the dragging of the current upper tool has ended. The secondary
+    /// window only updates its own running height, without modifying the global layout preferences.
     ///
     /// @author kongweiguang
     pub(super) fn record_user_top_height(
@@ -912,8 +931,9 @@ impl RootView {
         }
     }
 
-    /// 底部没有侧向 resize 槽，直接保存逻辑高度；只在当前底部工具的拖动结束后受理。
-    /// 副窗口只更新本窗运行态高度，不改写全局布局偏好。
+    /// There are no lateral resize slots at the bottom, so the logical height is directly saved. It
+    /// only takes effect after the dragging of the current bottom tool is completed. The secondary
+    /// window only updates its own running height, without modifying the global layout preferences.
     ///
     /// @author kongweiguang
     fn record_user_bottom_height(
@@ -943,7 +963,7 @@ impl RootView {
         }
     }
 
-    /// 显式核对只确认读回已存在且完全匹配的事实；不匹配继续保留错误与末意图，绝不重放。
+    /// Explicit verification only confirms that the read back results in a fully matching entry. Any discrepancies are reported as errors, and no replay is allowed.
     ///
     /// @author kongweiguang
     fn confirm_workbench_layout_readback(&mut self, cx: &mut Context<Self>) {
@@ -959,8 +979,10 @@ impl RootView {
         }
     }
 
-    /// 响应式卸载只收起临时宿主，保留打开顺序与保存布局；显式关闭先经精确 owner 入口移除工具。
-    /// 焦点仍只返回有效原控件，并把模态对话框和系统提示中的输入留给其当前所有者。
+    /// The responsive unmount only hides the temporary host, preserving the order of opening and
+    /// the saved layout. For explicit closure, the tool is removed through an accurate owner
+    /// interface. The focus remains on the valid original control, and the input fields in the
+    /// modal dialog boxes and system prompts are left to their current owner.
     ///
     /// @author kongweiguang
     pub(super) fn close_compact_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -988,8 +1010,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 主机抽屉与工具抽屉共用焦点边界；从 Agent 抽屉切到主机抽屉时先同步撤销搜索定位。
-    /// 返回位置仍保留最初的工作区焦点，不改变会话或 Agent 绑定。
+    /// The host drawer and tool drawer share the same focus boundary. When switching from the agent
+    /// drawer to the host drawer, the search location is first synchronized and then canceled. The
+    /// original workspace focus remains intact, and neither the session nor the agent binding is
+    /// changed.
     ///
     /// @author kongweiguang
     fn toggle_compact_host_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1014,7 +1038,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 供工具栏统一路由的“切换主机侧栏”动作入口；窄窗切换临时抽屉，宽窗切换持久化折叠并在展开后复核窄窗预算。
+    /// This is the action entry for switching between different host options, used for unified routing of toolbar functions. In narrow windows, it switches between temporary dividers; in wide windows, it enables persistent folding capabilities. After unfolding, the narrow window budget can be rechecked.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_host_sidebar_from_toolbar(
@@ -1039,8 +1063,11 @@ impl RootView {
         }
     }
 
-    /// 统一投影六个工具栏分区的当前可见条目；工具按插件适用性与能力开关过滤，SFTP 工作台需文件服务与 SFTP 能力均就绪。
-    /// 已打开但被用户隐藏的工具仍临时投影于所属区域直到关闭，关闭后立即消失并在右栏为空时收起右轨。
+    /// Unify the currently visible items in the six toolbar sections; tools are filtered based on
+    /// the applicability and capabilities of plugins. The SFTP workstation requires both file
+    /// services and SFTP capabilities to be available. Tools that are already enabled but hidden by
+    /// users will still be temporarily displayed in their respective areas until they are closed.
+    /// Once closed, they will disappear and the right rail will become empty again.
     ///
     /// @author kongweiguang
     pub(super) fn project_toolbar_zone_entries(
@@ -1072,7 +1099,7 @@ impl RootView {
         )
     }
 
-    /// 关闭工作台 `+` 新建/导入下拉菜单并释放缓存实例，避免模态框、退出流程或只读切换后残留。
+    /// Close the workbench `+`; create/import a new dropdown menu, and release the cached instance. This will help prevent any remaining issues caused by modal windows, process exits, or read-only state changes.
     ///
     /// @author kongweiguang
     pub(super) fn close_create_host_menu(&mut self) {
@@ -1081,8 +1108,10 @@ impl RootView {
         self.create_host_menu = None;
     }
 
-    /// 响应弹层外部点击或 Escape 收起新建/导入菜单：保留 `suppress_next_create_host_click`，
-    /// 让同一次指针按下落在 `+` 按钮上时，随后的鼠标抬起 `on_click` 消费该标记而不立刻重开菜单。
+    /// Respond to popover clicks or use Escape to hide the newly created/imported menu: Keep
+    /// `suppress_next_create_host_click` intact. This way, when the mouse pointer lands on the `+`
+    /// button again, the subsequent mouse lift will trigger `on_click` to consume that marker,
+    /// without immediately reopening the menu.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_create_host_menu(&mut self) {
@@ -1091,8 +1120,10 @@ impl RootView {
     }
 }
 
-/// 工作台实景工具栏拖拽的活跃会话句柄：将源项绑定到预览实体生命周期，
-/// 拖拽取消或落空时通过 `observe_release` 与弱引用双重收敛，彻底隔离其它类型拖拽。
+/// The active session handle dragged by the toolbar in the workbench: Bind the source item to the
+/// preview entity lifecycle. When the drag operation is canceled or fails, it will be consolidated
+/// through `observe_release` and weak references, completely isolating it from other types of
+/// drags.
 ///
 /// @author kongweiguang
 pub(super) struct ActiveToolbarDrag {
@@ -1103,7 +1134,7 @@ pub(super) struct ActiveToolbarDrag {
 }
 
 impl ActiveToolbarDrag {
-    /// 仅在 GPUI 仍持有活跃拖拽且对应工具栏预览实体未被释放时视作本次工具栏拖拽有效。
+    /// The toolbar can be effectively dragged only if the GPUI still holds an active drag operation, and the corresponding toolbar element has not been released yet.
     ///
     /// @author kongweiguang
     pub(super) fn is_live(&self, has_active_drag: bool) -> bool {
@@ -1112,7 +1143,7 @@ impl ActiveToolbarDrag {
 }
 
 impl RootView {
-    /// 开始实景工具栏拖拽：关闭新建菜单并订阅预览实体释放，确保取消拖拽后立刻收敛空区落点。
+    /// Start dragging the real-world toolbar: Close the newly created menu and subscribe to the preview of entity release. Ensure that the empty area point converges immediately after canceling the drag operation.
     ///
     /// @author kongweiguang
     pub(super) fn begin_toolbar_drag(
@@ -1143,7 +1174,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 校验并返回当前活跃的实景工具栏拖拽项；当底层拖拽结束或预览实体已释放时同步清理残留状态。
+    /// Verifies and returns the currently active real-world toolbar items. When the underlying dragging process is completed or the previewed entities are released, any remaining state will be cleared accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_active_toolbar_drag(&mut self, cx: &App) -> Option<ToolbarItemId> {
@@ -1157,7 +1188,7 @@ impl RootView {
         self.active_toolbar_drag.as_ref().map(|active| active.item)
     }
 
-    /// 实景拖拽将源图标投放到目标图标上；统一复用 `PreferencesPanel::edit_toolbar_settings` 预览与防抖 CAS 管线。
+    /// Real-time drag-and-drop allows the source icon to be placed on the target icon; uniformly reuse `PreferencesPanel::edit_toolbar_settings` for preview and debounce CAS pipeline.
     ///
     /// @author kongweiguang
     pub(super) fn reorder_toolbar_item_onto(
@@ -1179,7 +1210,7 @@ impl RootView {
         }
     }
 
-    /// 实景拖拽将源图标投放到目标分区末尾（含空区落点）；复用 `PreferencesPanel::edit_toolbar_settings` 单写者管线。
+    /// The real-world drag-and-drop feature allows the source icon to be placed at the end of the target partition (including any empty areas); `PreferencesPanel::edit_toolbar_settings` single-writer pipelines are used for this purpose.
     ///
     /// @author kongweiguang
     pub(super) fn reorder_toolbar_item_to_zone_end(
@@ -1200,7 +1231,7 @@ impl RootView {
         }
     }
 
-    /// 快捷键与图标共用激活入口；缓存投影只决定既有宿主的关闭，首次打开另按新事实复算同一预算。
+    /// Shortcuts and icons share the same activation interface; cached projections only determine the closure of existing hosts. When opened for the first time, a new calculation must be performed for the same budget.
     ///
     /// @author kongweiguang
     pub(super) fn activate_tool_rail_panel_from_shortcut(
@@ -1209,8 +1240,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 禁用工具在进入 compact 投影前就返回，避免缓存抽屉状态或焦点意图被不存在的入口改写；
-        // 启用判定与右栏、命令面板共享同一冻结目录视图。
+        // The disabled tool returns before entering the compact projection, to avoid the cache
+        // drawer state or focus intention being rewritten by non-existent entries. The activation
+        // determination shares the same frozen directory view with the right rail and command
+        // panel.
         if !self.tool_rail_tool_enabled(tool) {
             return;
         }
@@ -1224,8 +1257,11 @@ impl RootView {
         );
     }
 
-    /// 窄布局显式激活先撤销旧导航焦点意图；切离 Agent 抽屉时同步取消搜索提交门，避免等待下一次布局渲染。
-    /// 首次打开可能使原宽布局转为 compact，必须按打开后的同一绘制预算挂载抽屉；关闭不重新打开。
+    /// In a narrow layout, the old navigation focus is explicitly activated first; when the Agent
+    /// drawer is detached, the search submission door is also canceled to avoid waiting for the
+    /// next layout render. The first time it is opened, the original wide layout may be converted
+    /// to compact mode. It is necessary to mount the drawer with the same rendering budget after
+    /// opening; it will not reopen if closed.
     ///
     /// @author kongweiguang
     pub(super) fn activate_compact_tool_rail_panel(
@@ -1269,8 +1305,10 @@ impl RootView {
         self.show_compact_tool_panel(tool, window, cx);
     }
 
-    /// 新工具按 main 的单面板 compact 语义替换既有打开项；显式打开撤销该 Tab 的临时遮罩隐藏。
-    /// 关闭仍经共享切换路径完成，以同步 Agent 搜索、Dock 宽度与工具专属状态。
+    /// The new tool replaces the existing open items based on the compact semantics of the main
+    /// panel. It also explicitly removes the temporary mask that was used to hide those items.
+    /// Closing the tab still involves switching through shared paths, thereby synchronizing the
+    /// agent’s search behavior, Dock width, and other specific settings associated with the tool.
     ///
     /// @author kongweiguang
     pub(super) fn show_compact_tool_panel(
@@ -1279,8 +1317,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // sidebar_containers 等调用点可直达 compact 投影，不经过 toggle；在切换抽屉或
-        // active 状态前用同一冻结目录视图拒绝禁用工具，避免留下没有内容的空白抽屉。
+        // Call points like sidebar_containers can directly access the Compact version of the
+        // application, without going through any intermediate steps. Before switching between
+        // different drawer states or activating certain features, it’s important to use the same
+        // frozen directory view to prevent disabling tools, thereby avoiding the creation of empty
+        // drawers with no content.
         if !self.tool_rail_tool_enabled(tool) {
             return;
         }
@@ -1317,7 +1358,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 只在验收构建中打开活动态投影；隐藏窗口不接收 OS 激活，生产状态仍以窗口焦点为准。
+    /// Only activates the active projection during the acceptance phase of the build process. Hidden windows will not be activated by the OS, and the window focus remains determined by the production state.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1326,7 +1367,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// compact 验收直接幂等挂载 drawer；常规布局清理旧工具后走生产入口并按新预算复算宿主。
+    /// The compact mode allows for direct idempotent mount of the drawer; after cleaning up old tools in the regular layout, it proceeds to the production entrance and re-calculates according to the new budget. Host.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1355,7 +1396,7 @@ impl RootView {
         );
     }
 
-    /// compact 模式只报告抽屉已打开且仍在实际投影中的工具，避免验收把 open_order 误当作可见面板。
+    /// In the compact mode, only those tools that are actually visible and still in the open state will be reported. This helps prevent errors during acceptance processes, where “open_order” might be misinterpreted as representing visible panels.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1373,7 +1414,7 @@ impl RootView {
     }
 }
 
-/// 窄屏抽屉由当前 Tab 的活动工具决定；主机抽屉占用同一焦点宿主时优先显示。
+/// The narrow-screen drawer is determined by the active tools of the current Tab; when the host drawer occupies the same focus as another host, it will be displayed first.
 ///
 /// @author kongweiguang
 pub(super) fn compact_tool_drawer_should_be_visible(
@@ -1384,7 +1425,7 @@ pub(super) fn compact_tool_drawer_should_be_visible(
     compact_panels && active_tool.is_some() && !host_drawer_open
 }
 
-/// 复用当前视口和抽屉门禁判断唯一宿主，避免用尚未显示的槽位误判实体已挂载。
+/// Reuse the current viewport and drawer gate to determine the unique host, avoiding misjudgment of already mounted entities due to using undisplayed slots.
 ///
 /// @author kongweiguang
 pub(super) fn tool_rail_panel_mounted(
@@ -1411,7 +1452,7 @@ pub(super) fn tool_rail_panel_mounted(
         && (root.compact_tool_drawer_open || !focus_blocked)
 }
 
-/// 绘制和导航采用同一抽屉门禁；自动打开只在焦点未被上层界面持有时发生。
+/// The drawing and navigation use the same drawer gate; the automatic opening only occurs when the focus is not held by the upper interface.
 ///
 /// @author kongweiguang
 fn compact_tool_drawer_projection(
@@ -1437,7 +1478,7 @@ fn compact_tool_drawer_projection(
     (blocked, focus_blocked, should_show)
 }
 
-/// 同一紧凑工具的再次激活只关闭已有抽屉；隐藏抽屉或其它工具不能被旧活动槽误判为关闭请求。
+/// Reactivating the same compact tool will only close existing drawers. Drawer hides or other tools cannot be mistakenly perceived as being closed by the old active slots.
 ///
 /// @author kongweiguang
 pub(super) fn compact_tool_rail_panel_should_close(
@@ -1448,7 +1489,7 @@ pub(super) fn compact_tool_rail_panel_should_close(
     drawer_open && active_tool == Some(requested_tool)
 }
 
-/// 新增工具可能改变宽高预算，故只根据 toggle 后仍打开的原工具与新投影补齐宿主，不重放打开用例。
+/// Adding new tools may change the width and height budgets. Therefore, only the tools that remain open after toggling are used to complement the host, and no replay of the opened use cases is performed.
 ///
 /// @author kongweiguang
 pub(super) fn compact_tool_panel_open_target(
@@ -1471,21 +1512,21 @@ pub(super) fn attached_dock_default_width(viewport_width: f32) -> gpui_kit::Pixe
     )
 }
 
-/// 文件与容器工具固定右侧；其余工具沿用配置，兼容停靠值只在投影时忽略而不改写磁盘。
+/// The File and Container Tools are fixed on the right side. The rest of the tools remain as configured originally. Compatible with dockable layouts, these tools only ignore the projected positions during projection process, without modifying any disk settings.
 ///
 /// @author kongweiguang
 fn panel_placement(settings: &ToolRailSettings, tool: ToolRailToolId) -> ToolRailPanelPlacement {
     settings.effective_panel_placement(tool)
 }
 
-/// 展开后预算不足时立即显示同一目录抽屉；用户显式收起仍保持收起，不替用户补开面板。
+/// When the budget becomes insufficient after expansion, the same directory drawer will be displayed immediately. If the user chooses to collapse the drawer explicitly, it will remain collapsed, and no additional panels will be opened for the user.
 ///
 /// @author kongweiguang
 fn sidebar_expansion_needs_drawer(user_collapsed: bool, compact_width: bool) -> bool {
     !user_collapsed && compact_width
 }
 
-/// 只集中映射五种有限宿主，避免各个 Root 回调分散维护冲突规则。
+/// Only five specific hosts are mapped together, to avoid conflicts in maintaining rules due to multiple root callbacks.
 ///
 /// @author kongweiguang
 fn panel_slot_mut(
@@ -1501,35 +1542,36 @@ fn panel_slot_mut(
     }
 }
 
-/// 只把 Root 投影好的唯一 Entity 放进对应宿主；窗口变化固定侧栏与 Dock 基准宽度，由中心内容吸收余量。
-/// 标题栏 Tab 列表和唯一的新建入口由 WorkspaceTabs 管理，窄窗由其列表自身滚动承接。
-/// 壁纸材料仅用于工作台表面，设置/连接弹窗本体需不透明以隔离底层内容。
-/// 通过 Kit 公开的 base 回调类型只调整 1px 线色，保留组件原有 9px 命中带与拖动实现。
-/// 隐藏工具的显式回调把 Window 交给 Root 恢复正文焦点；居中浮层独占临时焦点，子控件先处理 Escape。
-/// 截断诊断行保留独立且可预测的节点身份，避免完整提示丢失或错误复用。
-/// 统一主机表单首选 960×720px 容纳分类与本地启动参数，窄矮窗按四边 16px 夹紧；正文滚动与固定操作行仍由表单持有。
-/// 持久尺寸只由真实拖动结束回调提交，固定槽程序恢复与响应式夹紧不参与 settings 写入。
-/// 折叠侧栏复用标题栏唯一展开入口，正文不保留窄轨；设置仍可从展开后的侧栏或快捷键进入。
-/// 终端下方不保留常驻状态条，必要状态改用可关闭的浮层提示，不占用终端高度。
-/// Agent 终端可见时 launcher 仅按头部与恢复/错误反馈定高，终端独占所在停靠宿主的剩余高度；无终端时入口继续填满并居中。
-/// 搜索按实际可见宿主挂起或恢复，状态位避免重绘反复重启防抖，恢复查询不获取焦点。
-/// Center 浮窗独立于终端和 Rail，拖动坐标受 Shell 边界约束且不设遮罩或焦点陷阱。
-/// 绘制与首次激活共用只读视口投影；主机栏展开也按展开后的预算打开抽屉，不能只挤走工具却不显示目录。
-/// 设置弹层限制为可扫读的双栏宽高；密集分类继续内部滚动，固定操作栏与窄窗视口夹紧规则不变。
-/// 两侧分隔槽平时透明，悬停光效只由 Kit 的拖动状态驱动；收起右栏仍补齐与左侧相同的留白。
-/// 运维表单接收扣除边框的宿主高度，正文滚动不能挤出固定操作栏。
-/// 右栏决策弹框按 main 先过滤背景再绘制主题玻璃表面；紧凑遮罩覆盖 body，面板单独内缩 8px。
-/// 窄屏工具抽屉从当前 Tab 活动工具与临时隐藏意图派生，常规停靠仍使用自己的持久投影。
-/// Root 确认、连接提示与 Kit 模态优先持有焦点；抽屉仅在新挂载时交接焦点，重绘不夺取菜单或输入焦点。
-/// 主机弹层统一按 rem 缩放并夹紧视口；主机树插槽允许收缩，使内部滚动区能接收剩余高度。
-/// 工作台与决策遮罩共用应用语义色板；侧栏细分隔保证终端自选背景或壁纸相近时仍有区域边界。
-/// 标签区的唯一前导间距与抽屉按钮到分隔线的距离一致。
-/// 设置离开确认独占焦点陷阱，避免父子陷阱同时包含焦点时 Tab 落回遮罩后的设置控件。
-/// 隧道表单的状态提示位于其遮罩之上，其余模态继续维持原有层级和计时规则。
-/// 面板布局先切换到最终状态，独立动效只改变透明度，退场不再挂载可交互面板。
-/// 抽屉与浮层使用共享主题度量；终端、窗口及拖动命中区继续使用各自的已测量几何。
-/// 停靠工具和主机侧栏由宿主绘制一次 chrome 材质，导航与页脚不重复合成；浮窗保持独立可读表面。
-/// 自绘覆盖层合并后只同步本窗口网页遮挡，避免原生子窗口越过 GPUI 模态。
+/// Only the unique Entity that has been projected for the Root is placed into the corresponding
+/// host. The width of the right rail remains constant with changes in windows, with the central
+/// content absorbing any remaining space. The tab list on the title bar and the unique new entry
+/// are managed by WorkspaceTabs, while the narrow window is handled by its own list scrolling
+/// mechanism. The wallpaper material is used only for the surface of the workbench. Popovers for
+/// setting or connecting functions need to be opaque to isolate the underlying content. The base
+/// callback type disclosed by the Kit only adjusts the line color by 1px, retaining the original
+/// 9px hit area and drag functionality of the components. The explicit callbacks for hiding tools
+/// return the focus of the Window to the Root; the centered popover occupies the temporary focus,
+/// with child controls handling Escape first. The truncated diagnostic lines retain their
+/// independent and predictable node identities, avoiding loss of complete prompts or incorrect
+/// reuse. The preferred size for the host form is 960×720px, which accommodates categories and
+/// local startup parameters. Narrow windows are clamped at 16px on all sides; text scrolling and
+/// fixed operation rows are still controlled by the form. Persistent sizes are only submitted after
+/// actual drag ends, and fixed slots' recovery and responsive clamping do not participate in
+/// setting writes. The folded right rail reuses the unique entry for expanding the title bar,
+/// without retaining a narrow track; settings can still be accessed from the expanded right rail or
+/// via shortcut keys. No permanent status bar is retained below the terminal; necessary status
+/// information is provided by a non-occupying popover, which does not take up any height of the
+/// terminal. When the Agent terminal is visible, the launcher is fixed only at the top and returns
+/// to the error feedback state, with the remaining height occupied by the terminal host. When there
+/// is no terminal, the entry continues to fill the space and remain centered. Search suspends or
+/// resumes based on the actual visible host, with status bits avoiding repeated redraws and
+/// debouncing. The focus is not restored when querying again. The Center popover is independent of
+/// the terminal and Rail, with drag coordinates constrained by the Shell boundary, without any
+/// masks or focus traps. Drawing and initial activation share a read-only viewport projection; the
+/// host bar also opens drawers according to the expanded budget, ensuring that tools are not
+/// displaced without displaying the directory. The popover for settings is limited to a readable
+/// double-sided width and height; dense categories continue internal scrolling, while the rules for
+/// clamping fixed operation bars
 ///
 /// @author kongweiguang
 pub(super) fn render_workbench(
@@ -1542,7 +1584,7 @@ pub(super) fn render_workbench(
     cx: &mut Context<RootView>,
 ) -> impl IntoElement + use<> {
     let host_navigation = root.host_navigation.clone();
-    // 主机行只展示从真实 pane 生命周期汇总的状态，导航叶子按值去重通知。
+    // The host row only displays the status summarized from the real pane’s lifecycle. The navigation leaves are sorted by value for easier notification.
     super::connections::refresh_host_session_projection(root, cx);
     let higher_priority_modal = root.connection_prompt_modal_open
         || root.pending_quit_intent.is_some()
@@ -1572,7 +1614,7 @@ pub(super) fn render_workbench(
     let resize_handle_appearance = super::workbench_resize::appearance(theme.accent);
     let ui_font_family =
         cx.read_global::<gpui_kit::component::Theme, _>(|theme, _| theme.font_family.clone());
-    // 根层保持透明，让 Root 绘制在最底部的 root_base 与品牌背景图继续透出。
+    // The root layer remains transparent, allowing the drawing at the bottom of the interface to still be visible through the brand’s background image.
     let sidebar_background = theme.materials.chrome;
     let workspace_background = theme.materials.workspace;
     let panel_background = theme.materials.panel;
@@ -1585,7 +1627,7 @@ pub(super) fn render_workbench(
     } = tool_panels;
     let snippet_editor_open = super::snippet_editor::is_open(root);
     if snippet_editor_open {
-        // Center Commands 与 Snippets ToolRail 原来共用 Entity；模态期间只让根层挂载它一次。
+        // Center Commands and Snippets ToolRail originally share the same entity. During the modal state, only the root layer is allowed to mount it once.
         renderers.insert(
             ToolRailToolId::Snippets,
             super::snippet_editor::suspended_renderer(),
@@ -1631,7 +1673,7 @@ pub(super) fn render_workbench(
     if (root.compact_host_drawer_open && !layout_plan.compact_width)
         || (root.compact_tool_drawer_open && !layout_plan.compact_panels)
     {
-        // 视口恢复到正常布局后卸载抽屉焦点节点，并回到打开前的有效控件。
+        // After the viewport returns to its normal layout, unmount the drawer focus node and restore it to the valid control state before opening.
         root.close_compact_drawer(window, cx);
     }
     root.tool_rail_rendered_compact = (layout_plan.compact_panels, layout_plan.compact_active_tool);
@@ -1640,7 +1682,7 @@ pub(super) fn render_workbench(
     let compact_active_tool = layout_plan.compact_active_tool;
     let (compact_drawer_blocked, compact_drawer_focus_blocked, should_show_active_compact_tool) =
         compact_tool_drawer_projection(root, layout_plan, window, cx);
-    // 新挂载时交接焦点；普通重绘不得抢走刚获得焦点但尚未绘制的子菜单或输入控件。
+    // The focus is transferred when a new menu item is mounted. Regular repaints should not take away the focus from a submenu or input control that has just been selected but not yet rendered.
     if !compact_drawer_focus_blocked {
         if should_show_active_compact_tool {
             if !root.compact_tool_drawer_open {
@@ -1666,7 +1708,7 @@ pub(super) fn render_workbench(
         root.right_dock_collapsed,
     );
     let agent_terminal_visible = agent_terminal_host.is_some() && agent_terminal_content.is_some();
-    // 终端内容只能交给唯一宿主；其余分支显式跳过，避免重复挂载同一 Canvas。
+    // The terminal content can only be passed to a unique host. Other branches are explicitly skipped to avoid repeatedly mounting the same Canvas.
     let mut agent_terminal_content = agent_terminal_content;
 
     let density = super::preferences::interface_density_metrics(root);
@@ -1902,7 +1944,7 @@ pub(super) fn render_workbench(
         .child(
             div()
                 .id("workbench-tabs-list")
-                // WorkspaceTabs 始终持有唯一的新建入口，含空态与溢出菜单布局。
+                // WorkspaceTabs always holds a unique new creation entry, including both empty and overflow menu layouts.
                 .flex_1()
                 .flex_shrink_1()
                 .min_w(px(0.))
@@ -2035,7 +2077,7 @@ pub(super) fn render_workbench(
             } else {
                 content
             };
-            // 左栏与右栏共用满高、满宽和面板底色；缺一都会让内部 flex_1 正文失去已分配高度。
+            // The left rail and right rail share the same height, width, and panel background color. Missing either of them will cause the internal flex_1 text to lose its allocated height.
             div()
                 .id("workbench-tool-panel-left-host")
                 .on_key_down(cx.listener(move |root, event, window, cx| {
@@ -2207,7 +2249,7 @@ pub(super) fn render_workbench(
         );
     }
 
-    // 文件恢复错误属于原 tab；重试仍只经过 Root 的 Failed-only 入口，Pending 时不会重复提交。
+    // File recovery errors still originate from the original tab. Retries only go through the “Failed-only” entry at the Root level; no duplicate submissions are performed during the “Pending” phase.
     if let Some((tab_id, message)) = failed_file_tab {
         let retry_label = crate::locale::text("重试恢复", "Retry restore");
         let message_tooltip = message.clone();
@@ -2275,7 +2317,7 @@ pub(super) fn render_workbench(
                 .id("workbench-center-surface")
                 .size_full()
                 .overflow_hidden()
-                // 活动终端标签由各分屏画布与缩进边带各自承担唯一一层表面，避免在透明窗口下与 UI 底色双重叠加。
+                // The active terminal labels are each handled by a separate split pane and indented borders, ensuring that they do not overlap with the UI background color under transparent windows.
                 .when(!active_terminal_renders_own_surface, |surface| {
                     surface.bg(workspace_background)
                 })
@@ -2343,7 +2385,7 @@ pub(super) fn render_workbench(
             let max_height = layout_plan
                 .bottom_panel_max_height
                 .max(workbench_layout::BOTTOM_TOOL_MIN_HEIGHT);
-            // 响应式下限只保证当前工具可读，不写回用户持久高度；小窗口仍按真实预算夹紧。
+            // The responsive minimum value only ensures that the current tool is readable; it does not affect the user’s permanent height. Small windows will still be constrained according to the actual budget.
             let min_height = vertical_tool_min_height(bottom_tool).min(max_height);
             let preferred_height = root
                 .workbench_bottom_restore_height
@@ -2385,7 +2427,7 @@ pub(super) fn render_workbench(
                     resizable_panel()
                         .fixed()
                         .size(px(preferred_height))
-                        // 固定范围保留大高度首选；容器策略临时让出中心最小高度，而不截断持久目标。
+                        // It is recommended to maintain a large height within a fixed range. The container strategy temporarily allows a minimum height to be maintained in the center, without compromising the persistent targets.
                         .size_range(px(min_height)..px(4_000.))
                         .flex_none()
                         .child(bottom_panel),
@@ -2572,8 +2614,10 @@ pub(super) fn render_workbench(
             .bg(sidebar_background)
             .text_color(theme.muted)
             .child(rail_main)
-            // 分区线只占图标列宽，两端留白，避免像边界线一样与 Rail 左右边缘相连；
-            // 底部没有条目时不画线，否则空的底区会在 Rail 底部留下孤立细线。
+            // The partition lines only cover the width of the icon column, with blank spaces at
+            // both ends to prevent them from connecting to the left and right edges of the Rail.
+            // When there are no items at the bottom, no lines are drawn; otherwise, the empty area
+            // at the bottom would result in a thin line remaining at the end of the Rail.
             .when(has_both_partitions, |this| {
                 this.child(
                     div()
@@ -2637,7 +2681,7 @@ pub(super) fn render_workbench(
         .flex_col()
         .overflow_hidden()
         .bg(if compact_panels {
-            // 紧凑抽屉已有独立浮层底色，复用的 attached 内容不能再叠加停靠材质。
+            // The compact drawer already has a separate background color. The reused “attached” content cannot be superimposed over the docking material anymore.
             sidebar_background.opacity(0.)
         } else {
             sidebar_background
@@ -2645,7 +2689,7 @@ pub(super) fn render_workbench(
     if let Some(tool) = panels.attached {
         let content = renderers.take_for(tool);
         let panel_slot = if tool == ToolRailToolId::AgentLauncher {
-            // 紧凑抽屉复用 attached 实体时，终端必须随实体一起进入抽屉，不能在别处提前消费。
+            // When the compact drawer is reused with an attached entity, the terminal must be placed inside the drawer along with the entity itself. It cannot be consumed elsewhere in advance.
             let include_terminal = agent_terminal_host == Some(AgentTerminalHost::Attached)
                 || (agent_terminal_host == Some(AgentTerminalHost::Drawer)
                     && panels.attached == Some(ToolRailToolId::AgentLauncher));
@@ -2759,9 +2803,11 @@ pub(super) fn render_workbench(
                 .min(max_height);
             px(height.as_f32().clamp(min_height, max_height))
         });
-        // 到匹配 generation 的真实回填后才清 pending；其它尺寸手势可能撤销当前帧，
-        // 但不能连同尚未执行的侧栏/上下边持久目标一起丢失。
-        // 容器尺寸变化由固定槽策略自行保持像素宽度。
+        // Pending tasks will only be cleared after the actual filling process for the matching
+        // generation is completed. For gestures of other sizes, the current frame may be abandoned,
+        // but the sidebars/upper and lower boundaries that have not yet been processed should not
+        // be lost. The pixel width of containers remains constant, as determined by the fixed slot
+        // policy.
         let root_entity = cx.entity();
         window.on_next_frame(move |window, app| {
             let mut restore_dock_after_sidebar = false;
@@ -2804,7 +2850,7 @@ pub(super) fn render_workbench(
                 }
                 if restore_bottom_now {
                     if restore_top_now {
-                        // 外层上边面板回填会在下一轮布局改变内层下边面板的容器高度，故留到紧随其后的一帧再回填。
+                        // The filling of the upper panel in the layout will change the height of the container in the lower panel during the next round of layout changes. Therefore, it is left until the frame that follows to be filled again.
                         restore_bottom_after_top = bottom_height.is_some();
                     } else if let Some(height) = bottom_height {
                         let settings = root.current_tool_rail_settings();
@@ -2827,10 +2873,10 @@ pub(super) fn render_workbench(
                 }
                 if restore_dock_now {
                     if root.right_dock_collapsed {
-                        // Dock 在 deferred frame 前被隐藏时，等它重新挂载后再恢复。
+                        // When the Dock is hidden before the deferred frame, it will be restored after being mounted again.
                         root.workbench_dock_restore_pending = dock_width.is_some();
                     } else if restore_sidebar_now {
-                        // 侧栏回填会在下一轮布局改变 Dock 边界，故将 Dock 留到紧随其后的一帧。
+                        // The sidebar backfill will change the Dock boundary in the next round of layout updates. Therefore, the Dock is left for the frame that follows immediately after.
                         restore_dock_after_sidebar = dock_width.is_some();
                     } else if let Some(width) = dock_width {
                         let restored =
@@ -2907,10 +2953,12 @@ pub(super) fn render_workbench(
         } else {
             0.0
         };
-    // 每个面板已在自身一侧保留 4px 分隔槽，中心区不再叠加第二份半槽：叠加会让终端卡片
-    // 两侧出现双倍留白（0.3.x 为 6px，双份槽在 150% 缩放下约 13px）。
+    // Each panel has a 4px margin on one side; no additional half-panels are added in the center.
+    // Adding more panels would result in double the whitespace on both sides of the terminal card.
+    // For versions prior to 0.3.x, this corresponds to 6px of whitespace; for versions with
+    // double-panels, it amounts to approximately 13px after scaling down by 150%.
     let closed_dock_gutter = RESIZABLE_EDGE_GUTTER;
-    // 侧栏展开时其右槽已经给出间隙；仅侧栏收起时由中心补出左侧 4px，避免卡片贴住窗口边缘。
+    // When the sidebar is expanded, a gap is already created on the right side. When the sidebar is collapsed, a 4px gap is added to the left side from the center, afinishing to prevent the card from touching the edge of the window.
     let center_left_gutter = if effective_host_sidebar_collapsed {
         RESIZABLE_EDGE_GUTTER
     } else {
@@ -2918,13 +2966,13 @@ pub(super) fn render_workbench(
     };
     let main_workspace_min_width = center_area_min_width
         + if dock_is_visible {
-            // 中心不再自带槽位，Dock 侧只剩自身 4px 槽与 1px 手柄的预算。
+            // The center no longer has its own slots. The Dock now only has 4 pixels of space for itself, along with a budget of 1 pixel for handles.
             workbench_layout::ATTACHED_DOCK_CONTENT_MIN_WIDTH + RESIZABLE_EDGE_GUTTER * 2.0
         } else {
             RESIZABLE_EDGE_GUTTER + closed_dock_gutter
         };
 
-    // 只读取已确定的挂载结果；动效不能成为终端、Dock 或分隔手柄的尺寸来源。
+    // Only the confirmed mount results are read; animation effects cannot be used as the source for determining the size of the terminal, Dock, or separator handles.
     let motion_targets = MotionTargets {
         sidebar: !effective_host_sidebar_collapsed,
         dock: dock_is_visible,
@@ -2983,8 +3031,10 @@ pub(super) fn render_workbench(
                     .child(
                         div()
                             .size_full()
-                            // 两侧相邻面板各自保留 4px 槽位，中心再补一份会把终端卡片推得比
-                            // Dock 更靠内，拖动手柄两侧留白也不再对称。
+                            // The adjacent panels on both sides each have 4px of space reserved for
+                            // slots. Additionally, one more slot is added in the center, causing the
+                            // terminal cards to be pushed further inward compared to the Dock. The
+                            // whitespace on either side of the controls also becomes asymmetrical.
                             .child(center_area),
                     ),
             )
@@ -2997,7 +3047,7 @@ pub(super) fn render_workbench(
                             + RESIZABLE_EDGE_GUTTER)
                             ..px(layout_plan.attached_dock_max_width + RESIZABLE_EDGE_GUTTER),
                     )
-                    // 保留用户拖动后的面板基准尺寸，避免中心区受最小宽度约束时 Dock 继续吸收剩余空间。
+                    // Maintain the original size of the panel after the user drags it, so that the central area isn’t restricted by the minimum width requirement, and the Dock doesn’t occupy any additional space.
                     .flex_none()
                     .child(
                         div()
@@ -3083,7 +3133,7 @@ pub(super) fn render_workbench(
                         px(HOST_NAVIGATION_MIN_WIDTH + RESIZABLE_EDGE_GUTTER)
                             ..px(HOST_NAVIGATION_MAX_WIDTH + RESIZABLE_EDGE_GUTTER),
                     )
-                    // Kit 面板默认会随兄弟布局伸缩；固定已记录的侧栏基准，避免拖动后在下一帧回缩。
+                    // The Kit panel will automatically adjust its size according to the parent layout. This ensures that the fixed sidebar positions are maintained, preventing it from retracting in the next frame after being dragged.
                     .flex_none()
                     .child(
                         div()
@@ -3138,7 +3188,7 @@ pub(super) fn render_workbench(
         workbench_body = workbench_body.child(tool_rail);
     }
 
-    // 关闭时只绘制无命中区域的材质表层，不保留旧面板、终端 Canvas 或焦点陷阱。
+    // When it is closed, only the material surface of the regions where no hits occurred is rendered. The old panels, endpoints, and focus traps are not retained.
     if !motion_targets.sidebar && motion.sidebar > 0.0 {
         let width = root
             .workbench_sidebar_restore_width
@@ -3294,8 +3344,10 @@ pub(super) fn render_workbench(
     }
     workbench_body = workbench_body.child(motion_view);
 
-    // 当右工具轨因全部清空而自动收起时，仅在拖拽工具栏图标期间于右边缘挂载零回流浮层投放带，
-    // 让用户可以直接把图标拖回 `RightMain` 或 `RightBottom`，且不触发终端网格宽度抖动。
+    // When the right tool bar automatically retracts due to being emptied, a zero-reflow floating
+    // layer is only mounted at the right edge during the process of dragging the toolbar icon. This
+    // allows users to directly drag the icon back to `RightMain` or `RightBottom`, without causing
+    // any jitter in the terminal grid width.
     if !right_rail_visible
         && active_toolbar_drag.is_some_and(|item| {
             item.allows_zone(ToolbarZone::RightMain) || item.allows_zone(ToolbarZone::RightBottom)
@@ -3626,7 +3678,7 @@ pub(super) fn render_workbench(
         workbench_body = workbench_body.child(tool_rail);
     }
 
-    // 标题栏始终固定在窗口最顶部（y=0），避免顶栏提示条在 macOS 下与交通灯重叠或挤下窗口按钮。
+    // The title bar is always positioned at the top of the window (y=0). This ensures that the top-bar notifications do not overlap with the traffic light icon, and also prevents the window buttons from being obscured.
     let mut workbench = div()
         .id("kerminal-workbench")
         .relative()
@@ -3647,8 +3699,10 @@ pub(super) fn render_workbench(
             let focus_handle = root.connections_modal_focus_handle.clone();
             let editor_open = connections_panel.read(cx).editor_open();
             if root.connection_prompt_modal_open && !editor_open {
-                // 外部用户名/密码等确认本身就是居中模态；没有编辑器时不再画主机面板背景，
-                // 否则确认卡背后会出现一块与任务无关的暗色空面板。
+                // The confirmation process involving external usernames/passwords etc. is conducted
+                // in a modal window. When there is no editor available, the background of the host
+                // panel is not displayed at all. Otherwise, a dark-colored area will appear behind
+                // the confirmation screen, which has nothing to do with the task being performed.
                 let overlay = connections_panel.update(cx, |panel, cx| {
                     panel.render_root_confirmation_overlay(window, cx)
                 });
@@ -3690,7 +3744,7 @@ pub(super) fn render_workbench(
                     .bg(theme.panel)
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(connections_panel);
-                // 嵌套任务独占焦点陷阱；同时注册父子容器会让 Kit 的活跃陷阱选择产生歧义。
+                // Nested tasks prioritize exclusive focus; registering parent-child containers simultaneously can lead to ambiguity in the selection of active traps by Kit.
                 let surface = if nested_editor_open {
                     surface.into_any_element()
                 } else {
@@ -3726,7 +3780,7 @@ pub(super) fn render_workbench(
         workbench = workbench.child(manager);
     }
     if root.root_confirmation_owner.is_some() && !root.connection_prompt_modal_open {
-        // 运维与文件弹框复刻 main ModalShell；编辑器退出确认继续使用其独立宿主外观。
+        // The operation and file pop-up windows replicate the main ModalShell; the editor exits and continues to use its independent host appearance.
         let rail_dialog = matches!(
             root.root_confirmation_owner,
             Some(RootConfirmationOwner::Operations | RootConfirmationOwner::FileDelete)
@@ -3742,7 +3796,7 @@ pub(super) fn render_workbench(
                 .map_or(576., |pane| pane.read(cx).global_dialog_max_width()),
             _ => 680.,
         };
-        // main 的普通 ModalShell 使用 16px 外围留白与 48px 高度安全区；表单按自然内容收缩。
+        // The regular ModalShell for the “main” element uses a 16px margin on the sides, along with a 48px height-based safety zone. The form elements shrink automatically according to their natural content layout.
         let confirmation_padding = if rail_dialog { 16. } else { 20. };
         let confirmation_height = if rail_dialog {
             (viewport.height.as_f32() - 48.0).clamp(0.0, 704.0)
@@ -3868,7 +3922,7 @@ pub(super) fn render_workbench(
     workbench
 }
 
-/// 只有隧道表单自身处于最上层时才抬高其状态提示，避免覆盖认证或其他确认。
+/// The status message is only displayed when the tunnel form is at the top level. This prevents it from covering up other messages or confirmation prompts.
 ///
 /// @author kongweiguang
 fn forward_form_status_on_top(
@@ -3879,7 +3933,7 @@ fn forward_form_status_on_top(
     operations_confirmation && forward_form_open && !higher_priority_modal
 }
 
-/// 与隧道表单 36px 按钮、上下 16px 内边距及 8px 行距对齐；窄窗为双行页脚留出空间。
+/// Align with the tunnel form: 36px for buttons, 16px for top and bottom margins, and 8px for line spacing. A narrow window requires space for a two-line footer.
 ///
 /// @author kongweiguang
 fn forward_form_status_bottom(form_width: f32) -> f32 {
@@ -3896,7 +3950,7 @@ fn forward_form_status_bottom(form_width: f32) -> f32 {
     2. * FOOTER_PADDING + BUTTON_HEIGHT + extra_row + STATUS_GAP
 }
 
-/// 仅本次计算的只读投影；不增加 Root 缓存、延迟重试或第二份响应式状态。
+/// This represents only the read-only projection calculated during this operation. No additional Root cache data, delayed retries, or second set of reactive states are involved.
 struct WorkbenchViewportProjection {
     plan: workbench_layout::WorkbenchLayoutPlan,
     failed_file_tab: Option<(TabId, gpui_kit::SharedString)>,
@@ -3904,8 +3958,11 @@ struct WorkbenchViewportProjection {
     recovery_max_height: f32,
 }
 
-/// 每次只读构造当前视口事实，不缓存布局意图；首次打开与绘制必须共用同一预算，避免首击只收左栏。
-/// 浮动状态提示不占终端高度；恢复诊断、拖动首选尺寸与 Agent 真实绑定仍沿用原规则。
+/// Each time the layout is read-only, it only reflects the current viewport state without caching
+/// layout intentions. The first time it is opened and rendered, it must share the same budget to
+/// avoid having only the left sidebar displayed at the start. Floating status notifications do not
+/// occupy the terminal height. The preferred dimensions for recovery and dragging are still tied to
+/// the actual agent settings, following the original rules.
 ///
 /// @author kongweiguang
 fn project_workbench_viewport(
@@ -3914,7 +3971,7 @@ fn project_workbench_viewport(
     window: &Window,
     cx: &Context<RootView>,
 ) -> WorkbenchViewportProjection {
-    // 先查询当前文件标签的恢复失败状态，使布局预算与稍后显示的重试行一致。
+    // First, check the recovery status of the current file tag. This ensures that the layout budget is consistent with the re-test results that will be displayed later.
     let failed_file_tab = root.workspace_controller.as_ref().and_then(|controller| {
         let snapshot = controller.snapshot();
         let tab_id = snapshot.active_tab_id.as_ref()?;
@@ -3950,8 +4007,10 @@ fn project_workbench_viewport(
         }
     });
 
-    // 激活与绘制均按实际视口和用户首选尺寸计算；底部记录栏已移除，不再从垂直预算扣高。
-    // 从不把窗口夹紧值写回 ResizableState。
+    // Both activation and rendering processes are calculated based on the actual viewport size and
+    // the user’s preferred dimensions. The bottom status bar has been removed, eliminating any need
+    // for additional height deductions from the vertical budget. The window’s clamping value is
+    // never written back to the ResizableState state.
     let viewport = window.viewport_size();
     let host_sidebar_preferred_width = {
         let state = root.workbench_sidebar_resizable_state.read(cx);
@@ -3993,7 +4052,7 @@ fn project_workbench_viewport(
         0.0
     };
     let file_restore_notice_height = if failed_file_tab.is_some() { 40.0 } else { 0.0 };
-    // 恢复诊断保留滚动入口；浮层不占高，预算仅为正文恢复诊断预留空间。
+    // The diagnostic recovery process retains the scrolling interface; the floating layer does not occupy much space. The budget is only sufficient for storing information related to diagnostic recovery.
     let recovery_max_height = (viewport.height.as_f32()
         - 36.0
         - 8.0
@@ -4036,8 +4095,10 @@ fn project_workbench_viewport(
     }
 }
 
-/// 将 Root 的状态变更投影成可见时长为 4 秒的提示，迟到计时器不能清掉后续新消息。
-/// 模态层遮住工作区时暂停计时；显式观察到 None 也推进代次，因此相同文本重新出现会重计。
+/// When the status of the Root is projected as a prompt with a visible duration of 4 seconds, the
+/// late timer cannot clear subsequent new messages. The modal layer blocks the workspace, causing
+/// the timer to pause; explicitly observing None also advances the generation. Therefore, the same
+/// text reappearing will trigger a recalculation of the timer.
 ///
 /// @author kongweiguang
 fn track_workbench_status_toast(root: &mut RootView, obscured: bool, cx: &mut Context<RootView>) {
@@ -4079,17 +4140,21 @@ fn track_workbench_status_toast(root: &mut RootView, obscured: bool, cx: &mut Co
     .detach();
 }
 
-/// 合并浮层几何约束，避免普通工作区和模态调用互换宽度与底部偏移。
+/// Merge the floating layer geometric constraints to avoid swapping the width and bottom offset between the normal workspace and modal calls.
 struct FeedbackPlacement {
     max_width: f32,
     bottom: f32,
     right_rail_width: f32,
 }
 
-/// 用短暂浮层替代常驻状态栏；普通状态可关闭并自动消失，布局保存异常仍带恢复入口。
-/// 宽度按真实视口扣除 ToolRail 与两侧留白，间距及动作尺寸随主题密度和文字缩放变化。
-/// 恢复操作允许换行以免窄窗溢出。
-/// 常规工作区可合并布局状态；隧道模态上方只渲染短暂状态，不暴露遮罩后的布局操作。
+/// Use a temporary overlay to replace the permanent status bar; the normal status can be turned off
+/// and disappear automatically. Even if the layout is saved with errors, there is still an option
+/// to restore it. The width is calculated based on the actual viewport, deducting space for the
+/// ToolRail and side margins. The spacing and action sizes change according to the density of the
+/// theme and the scaling of text. The restoration operation allows for line wrapping to prevent
+/// overflow in narrow windows. The regular workspace can merge layout states; only a temporary
+/// state is rendered above the tunnel mode, ensuring that layout operations after masking are not
+/// exposed.
 ///
 /// @author kongweiguang
 fn render_workbench_feedback(
@@ -4245,8 +4310,10 @@ fn render_workbench_feedback(
     Some(feedback.into_any_element())
 }
 
-/// 上下停靠宿主最小高度按内容密度区分；文件栏需要完整工具栏和传输条，不能压到单行正文。
-/// 返回值仍由调用方按本次视口的最大可用高度夹紧，不覆盖用户持久高度。
+/// The minimum height for the host to be docked at either end is determined by the content density.
+/// The file column requires a complete toolbar and transfer bar, and should not be pressed down
+/// below the single-line text. The return value is still limited by the maximum available height of
+/// the current viewport, without exceeding the user's persistent height setting.
 ///
 /// @author kongweiguang
 fn vertical_tool_min_height(tool: ToolRailToolId) -> f32 {
@@ -4257,8 +4324,10 @@ fn vertical_tool_min_height(tool: ToolRailToolId) -> f32 {
     }
 }
 
-/// 四种停靠宿主共用的 Agent 栈：运行态只让入口区按内容定高，终端独占剩余空间。
-/// 无终端时入口填满宿主，避免换了停靠方向后只留下一条标题。
+/// The agent stack shared by the four docking hosts: In the running state, only the entry area is
+/// adjusted according to its content, while the remaining space is exclusively occupied by the
+/// terminal. When there are no terminals, the entry fills up the host, preventing any title from
+/// being left behind after changing the docking direction.
 ///
 /// @author kongweiguang
 fn agent_launcher_tool_panel(
@@ -4274,7 +4343,7 @@ fn agent_launcher_tool_panel(
         .flex_col()
         .overflow_hidden();
     if terminal_attached {
-        // 运行态 chrome 不能与 Canvas 平分宿主；限幅保护下方终端画布，超出时内部滚动。
+        // The running state of Chrome cannot share the host with Canvas; it limits the display area below the terminal canvas, and if exceeded, internal scrolling occurs.
         launcher = launcher
             .min_h(px(40.))
             .max_h(gpui_kit::relative(0.45))
@@ -4306,7 +4375,7 @@ fn agent_launcher_tool_panel(
     slot.into_any_element()
 }
 
-/// 让面板直接占满宿主；工具自身标题和被选中的 Rail 入口已提供身份与关闭路径。
+/// Let the panel fully occupy the host; the title of the tool itself and the selected Rail entry have been provided with paths for identity verification and closure.
 ///
 /// @author kongweiguang
 fn workbench_tool_panel_slot(id: &'static str, content: AnyElement) -> impl IntoElement {
@@ -4321,7 +4390,7 @@ fn workbench_tool_panel_slot(id: &'static str, content: AnyElement) -> impl Into
         .child(content)
 }
 
-/// 将真实 ToolRail 身份映射成稳定控件 ID，保证重排不会重建面板实体。
+/// Map the actual ToolRail identities to stable control IDs, ensuring that rearrangements do not result in the reconstruction of the panel entities.
 ///
 /// @author kongweiguang
 pub(super) fn tool_rail_button_id(tool: ToolRailToolId) -> gpui_kit::SharedString {
@@ -4342,10 +4411,13 @@ pub(super) fn tool_rail_button_id(tool: ToolRailToolId) -> gpui_kit::SharedStrin
     .into()
 }
 
-/// 常驻主机侧栏与紧凑主机抽屉共用统一左底双侧工具栏（左侧 `LeftBottom` + 右侧 `LeftBottomRight`）。
+/// The permanent hosting sidebar and compact hosting drawer share the same toolbar on both the left and right sides (left: `LeftBottom`, right: `LeftBottomRight`).
 ///
-/// 两侧均为空且无合法拖拽目标时完全卸载底栏和顶部分隔线；单侧为空时另一侧独享整行预算并由空侧承接
-/// 透明拖拽落点，确保用户可直接把图标在底栏左右两侧间拖拽切换而无任何布局抖动。
+/// When both sides are empty and there are no valid targets for dragging, the bottom bar and top
+/// separator lines are completely unmounted. When only one side is empty, the other side is
+/// exclusively responsible for handling the entire row of budgets, with the empty side serving as a
+/// transparent drag target. This ensures that users can easily drag and switch icons between the
+/// left and right sides of the bottom bar without any layout disruptions.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -4487,7 +4559,7 @@ fn render_sidebar_footer(
     )
 }
 
-/// Rail 与临时抽屉共用名称投影；传稳定 ToolId 同时约束抽屉 Escape owner，不复制标题或增加参数。
+/// Rail and the temporary drawer share the same name for projection purposes. The stable ToolId is also used to constrain the drawer’s escape owner. Neither the title is copied, nor any additional parameters are added.
 ///
 /// @author kongweiguang
 pub(super) fn tool_rail_label(tool: ToolRailToolId) -> gpui_kit::SharedString {
@@ -4496,7 +4568,7 @@ pub(super) fn tool_rail_label(tool: ToolRailToolId) -> gpui_kit::SharedString {
         .unwrap_or_else(|| tool.as_str().to_owned().into())
 }
 
-/// 如果状态错误导致同一工具被两个宿主重复取用，显示可见诊断而不重挂 Entity。
+/// If a status error causes the same tool to be accessed by two hosts, visible diagnostics will be displayed instead of re-hanging the Entity.
 ///
 /// @author kongweiguang
 fn repeated_tool_panel_renderer(tool: ToolRailToolId) -> AnyElement {
@@ -4519,7 +4591,7 @@ fn repeated_tool_panel_renderer(tool: ToolRailToolId) -> AnyElement {
         .into_any_element()
 }
 
-/// 活动状态只由唯一挂载槽推导，避免同一工具因 settings 显示在多个方向。
+/// The active status is determined solely by the unique mount slot, to prevent the same tool from being displayed in multiple directions due to different settings.
 ///
 /// @author kongweiguang
 pub(super) fn tool_is_in_panel_slots(tool: ToolRailToolId, slots: ToolRailPanelSlots) -> bool {
@@ -4530,7 +4602,7 @@ pub(super) fn tool_is_in_panel_slots(tool: ToolRailToolId, slots: ToolRailPanelS
         || slots.center == Some(tool)
 }
 
-/// main 的密度令牌同时控制图标按钮宽高，确保各档工具栏节奏一致。
+/// The density token of the “main” element also controls the width and height of the icon buttons, ensuring consistent timing across all toolbar elements.
 ///
 /// @author kongweiguang
 fn tool_rail_button_height(density: InterfaceDensity) -> f32 {
@@ -4541,7 +4613,7 @@ fn tool_rail_button_height(density: InterfaceDensity) -> f32 {
     }
 }
 
-/// 判断是否已有活动标签；空终端页只在没有活动标签时提供创建 CTA。
+/// Determine whether there is any active tag available; empty terminal pages will only offer the option to create a CTA when there are no active tags.
 ///
 /// @author kongweiguang
 fn workspace_has_active_tab(root: &RootView) -> bool {
@@ -4550,10 +4622,13 @@ fn workspace_has_active_tab(root: &RootView) -> bool {
         .is_some_and(|controller| controller.snapshot().active_tab_id.is_some())
 }
 
-/// 空工作区只保留终端图标与两个直接入口，避免空白页变成说明卡片。
-/// 标签用最短词汇表达入口结果，靠空状态标题与图标交代上下文，不再重复“新建”。
-/// 两个按钮共用紧凑的最小宽度，短标签视觉对齐，较长译文仍可按内容撑开。
-/// 两个入口都复用 Root 的模态焦点门禁，避免绕过焦点恢复与草稿冲突保护。
+/// The empty workspace only retains the terminal icon and two direct entrances, to prevent blank
+/// pages from becoming explanatory cards. The labels use the shortest possible words to convey the
+/// results of the entrance; the context is conveyed through the empty state and the icons, without
+/// repeating the term "newly created". Both buttons share a compact minimum width, with short
+/// labels visually aligned. Longer translations can still be expanded based on content. Both
+/// entrances reuse the modal focus of the Root gate, avoiding conflicts with draft protection
+/// mechanisms.
 ///
 /// @author kongweiguang
 fn empty_terminal_workspace_slot(
@@ -4642,7 +4717,7 @@ fn empty_terminal_workspace_slot(
         .into_any_element()
 }
 
-/// 按当前生效快捷键生成命令面板按钮的悬停提示与可访问名称；显式禁用快捷键时仅保留动作名。
+/// Generate the hover tooltip and accessible name for the command panel button based on the currently active shortcut keys. When the shortcut keys are explicitly disabled, only the action name will be displayed.
 ///
 /// @author kongweiguang
 fn workbench_command_palette_tooltip(shortcut: Option<&str>) -> gpui_kit::SharedString {
@@ -4658,8 +4733,9 @@ fn workbench_command_palette_tooltip(shortcut: Option<&str>) -> gpui_kit::Shared
     }
 }
 
-/// 只把活动终端标签当前明确聚焦且属于该 layout 的 pane 交给底部工具栏。
-/// 隐藏工具后的焦点恢复复用同一选择，不能退回分屏中的第一个 pane。
+/// Only the pane that is currently focused by the active terminal label and belongs to that layout
+/// should be given to the bottom toolbar. Once the tools are hidden, the focus will revert to using
+/// the same selection, and cannot be moved back to the first pane in the split pane.
 ///
 /// @author kongweiguang
 pub(super) fn focused_workspace_pane(snapshot: &WorkspaceSessionSnapshot) -> Option<PaneId> {
@@ -4675,8 +4751,10 @@ pub(super) fn focused_workspace_pane(snapshot: &WorkspaceSessionSnapshot) -> Opt
         .then(|| focused_pane.clone())
 }
 
-/// 为水平可调面板之间的 4px 分隔槽绘制唯一一层工作区底色，避免透明窗口下露出无底色的深色竖条，
-/// 同时与相邻面板互不重叠，不破坏 `RESIZABLE_EDGE_GUTTER` 布局预算与拖拽手柄命中。
+/// Draw a unique layer of background color for the 4px separation between horizontally adjustable
+/// panels. This prevents dark vertical bars from being visible under transparent windows. At the
+/// same time, ensure that the layout does not overlap with adjacent panels, and does not disrupt
+/// the `RESIZABLE_EDGE_GUTTER` layout budget or the hit of the drag handle.
 ///
 /// @author kongweiguang
 fn workbench_horizontal_gutter(width: f32, background: gpui_kit::Hsla) -> gpui_kit::Div {

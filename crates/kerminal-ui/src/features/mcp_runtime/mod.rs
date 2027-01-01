@@ -1,4 +1,4 @@
-//! MCP listener 状态与生命周期控制面板。
+//! MCP listener status and lifecycle control panel.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 mod render;
 
-/// MCP 服务面板只持有应用端口；listener、endpoint 同步与重试 owner 留在 runtime adapter。
+/// The MCP service panel only manages the application ports. The synchronization and retry mechanisms for listeners and endpoints are handled by the runtime adapter.
 pub struct McpRuntimePanel {
     runtime: Arc<dyn McpRuntimeControl>,
     executor: ApplicationTaskExecutor,
@@ -24,7 +24,7 @@ pub struct McpRuntimePanel {
     generation: u64,
 }
 
-/// 单次 UI 操作的世代号，防止旧任务结果覆盖用户之后发起的新操作。
+/// The generation number of each UI operation. This helps ensure that the results of older tasks do not overwrite new operations initiated later.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RuntimeOperation {
     Start,
@@ -32,7 +32,7 @@ enum RuntimeOperation {
 }
 
 impl McpRuntimePanel {
-    /// 用桌面装配的唯一 runtime control 创建面板，不因打开页面而启动 listener。
+    /// Use the unique runtime control provided by the desktop setup to create panels. Avoid launching listeners simply by opening pages.
     pub fn new(runtime: Arc<dyn McpRuntimeControl>, executor: ApplicationTaskExecutor) -> Self {
         let snapshot = runtime.snapshot();
         Self {
@@ -46,7 +46,7 @@ impl McpRuntimePanel {
         }
     }
 
-    /// Root 可在 Agent 操作后刷新同一 owner 的实际状态，不重新构造 server 或服务图。
+    /// The Root can refresh the actual status of resources belonging to the same owner after the Agent process is completed, without requiring the server or service graph to be reconstructed.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.runtime.snapshot();
         if self.operation.is_none() {
@@ -59,7 +59,7 @@ impl McpRuntimePanel {
         cx.notify();
     }
 
-    /// 显式开始 MCP listener；请求取消后 controller 仍负责收束或保留原始 owner。
+    /// Explicitly start the MCP listener; even after the request is canceled, the controller remains responsible for terminating or retaining the original owner.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some()
             || !matches!(
@@ -97,7 +97,7 @@ impl McpRuntimePanel {
         .detach();
     }
 
-    /// 取消正在等待的 start；adapter 收到协作取消后仍等待 listener/context 收尾结果。
+    /// Cancel the pending start; after the adapter receives the cancellation request, it still waits for the listener/context to complete the cleanup process.
     pub fn cancel_start(&mut self, cx: &mut Context<Self>) {
         if let Some(cancellation) = self.start_cancellation.as_ref() {
             cancellation.cancel();
@@ -112,7 +112,7 @@ impl McpRuntimePanel {
         }
     }
 
-    /// 停止 listener 使用有界 deadline；超时保留 controller owner，界面允许再次点击重试。
+    /// Stop the listener using a bounded deadline; retain the controller owner in case of timeout, and allow the interface to be clicked again for retrying.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some()
             || self.snapshot.state == McpRuntimeState::Unavailable
@@ -140,7 +140,7 @@ impl McpRuntimePanel {
         .detach();
     }
 
-    /// 复制仅在服务完整运行时发布的客户端 JSON；stopped/pending 状态不会复制失效地址。
+    /// The replication only applies to the client JSON data published when the service is fully running. Invalid addresses in the “stopped/pending” state will not be replicated.
     pub fn copy_client_config(&mut self, cx: &mut Context<Self>) {
         let Some(client_json) = self.snapshot.client_json.clone() else {
             self.status = Some(
@@ -159,7 +159,7 @@ impl McpRuntimePanel {
         cx.notify();
     }
 
-    /// 为异步操作建立世代并清除上一轮状态，避免重复操作触及同一资源 owner。
+    /// Create a new generation for asynchronous operations and clear the state from the previous round, to prevent duplicate operations from affecting the same resource.
     fn begin_operation(&mut self, operation: RuntimeOperation, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1).max(1);
         self.operation = Some(operation);
@@ -167,7 +167,7 @@ impl McpRuntimePanel {
         cx.notify();
     }
 
-    /// 只接受当前操作结果并从 controller 重新读取状态，不把本地结果当成 listener 事实。
+    /// It only accepts the results of the current operation and rereads the state from the controller. It does not consider the local results as part of the listener’s data.
     fn finish_operation(
         &mut self,
         generation: u64,
@@ -202,13 +202,13 @@ impl McpRuntimePanel {
 }
 
 impl Render for McpRuntimePanel {
-    /// 浅色、深色与跟随系统共用语义主题令牌，状态与可复制 endpoint 始终来自真实 owner。
+    /// Light colors, dark colors, and system-specific tokens share the same semantic theme. Both states and replicable endpoints always come from the actual owner.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_panel(window, cx)
     }
 }
 
-/// 取消时只通知运行用例并继续等待其清理结果，避免丢弃 listener 收尾 future。
+/// When canceling, only the running use cases are notified, and the system continues to wait for their cleanup results. This prevents the listener from being discarded during the cleanup process.
 async fn await_operation_with_cooperative_cancellation<T, Fut>(
     operation: Fut,
     operation_cancellation: CancellationToken,

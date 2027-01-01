@@ -1,4 +1,4 @@
-//! IME 绑定状态契约测试入口。
+//! IME binding status contract testing portal.
 //!
 //! @author kongweiguang
 

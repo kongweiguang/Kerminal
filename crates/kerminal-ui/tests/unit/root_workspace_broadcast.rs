@@ -1,4 +1,4 @@
-//! 群发 per-Tab 选择、异步回执和取消边界。
+//! Group sending per-tab selection, asynchronous confirmation, and cancel boundaries.
 //!
 //! @author kongweiguang
 
@@ -24,12 +24,12 @@ use crate::{
     },
 };
 
-/// 使用可读的稳定标识让纯状态测试直接比较布局中的 pane。
+/// Use readable and stable identifiers to directly compare the panes in the layout during pure state testing.
 fn pane(id: &str) -> PaneId {
     PaneId::parse(id).expect("test pane id must be valid")
 }
 
-/// 构造具有 pane owner 与 generation 身份的输入绑定，覆盖目标集合的精确比较。
+/// Construct an input binding with both `panel_owner` and `generation` identities, allowing for precise comparison with the target collection.
 ///
 /// @author kongweiguang
 fn binding(tab_id: &TabId, pane_id: &PaneId, generation: u64) -> UiSessionBinding {
@@ -43,7 +43,7 @@ fn binding(tab_id: &TabId, pane_id: &PaneId, generation: u64) -> UiSessionBindin
     }
 }
 
-/// 构造最小逐目标回执，验证部分成功与全目标成功的清稿边界。
+/// Constructed a minimal target-based reply message. Verified that the boundary between partially successful and fully successful targets is properly defined.
 ///
 /// @author kongweiguang
 fn delivery(
@@ -65,7 +65,7 @@ fn delivery(
     }
 }
 
-/// 三种模式共享布局顺序；Current 只跟随当前焦点，Custom 不隐式吸收新 pane。
+/// The three modes share the same layout order. The Current mode only follows the current focus, while the Custom mode does not implicitly absorb new panes.
 #[test]
 fn target_modes_keep_their_distinct_selection_rules() {
     let first = pane("first");
@@ -107,7 +107,7 @@ fn target_modes_keep_their_distinct_selection_rules() {
     );
 }
 
-/// 反馈语义随当前消息更新，成功提示不能继承之前错误的颜色。
+/// The semantics of the feedback are updated accordingly to the current message. Success notifications cannot inherit the incorrect color settings from previous messages.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn status_error_tone_tracks_latest_feedback() {
     assert_eq!(state.status, None);
 }
 
-/// 未确认过的启动校验在切 Tab 或收起栏后失效，当前可见上下文仍可继续。
+/// The initialization checks that have not been confirmed will become ineffective after you collapse the tab or hide the sidebar. The currently visible context can still be used as normal.
 #[test]
 fn pending_sync_validation_requires_same_active_tab_and_visible_bar() {
     let first = TabId::parse("first-tab").expect("valid test tab");
@@ -159,7 +159,7 @@ fn pending_sync_validation_requires_same_active_tab_and_visible_bar() {
     ));
 }
 
-/// All 新增可输入 pane 或 owner/generation 改变后，旧路由不得继续保持开启。
+/// After any changes are made to the “Pane” or “Owner/Generation” fields, the old routes must be disabled. All new entries should follow these rules accordingly.
 ///
 /// @author kongweiguang
 #[test]
@@ -190,7 +190,7 @@ fn sync_binding_set_must_match_current_selection_exactly() {
     ));
 }
 
-/// pane 移除会清掉失效自选 ID；由单 pane 回到多 pane 时重新展开工具栏。
+/// Removing a pane will clear any invalid custom IDs. When switching from a single pane to multiple panes, the toolbar will be reloaded.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn pane_lifecycle_prunes_custom_targets_and_reopens_after_single_pane() {
     );
 }
 
-/// 切 Tab、隐藏工具栏或精确绑定变化都会停止后续目标；稳定场景继续保留冻结请求。
+/// Clicking the Tab key, hiding the toolbar, or making precise changes will stop the execution of subsequent actions. In stable scenarios, freezing the request remains intact.
 #[test]
 fn active_command_cancels_when_tab_bar_or_binding_changes() {
     let first = TabId::parse("first-tab").expect("valid test tab");
@@ -257,7 +257,7 @@ fn active_command_cancels_when_tab_bar_or_binding_changes() {
     ));
 }
 
-/// 部分、重复或外来回执都不能伪装为完整成功并清空用户草稿。
+/// Even partial, duplicate, or external receipts cannot be disguised as fully successful transactions, thereby clearing the user’s drafts.
 ///
 /// @author kongweiguang
 #[test]
@@ -312,7 +312,7 @@ fn draft_clears_only_after_all_targets_sent_and_snapshot_still_matches() {
     ));
 }
 
-/// 原始粘贴在超限或含 NUL 时仍可编辑，修正后错误反馈随之清除。
+/// The original text can still be edited even if it exceeds the allowed limit or contains NUL characters. Any errors that arise after correction will be corrected accordingly.
 ///
 /// @author kongweiguang
 #[test]
@@ -336,7 +336,7 @@ fn invalid_draft_is_preserved_and_can_be_corrected() {
     assert!(state.status.is_none());
 }
 
-/// 状态消息和草稿修正保留旧回执；只有新发送开始才清除上次结果。
+/// Status messages and draft corrections remain in the old form; only when new messages are sent will the previous results be cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -378,7 +378,7 @@ fn previous_result_survives_status_and_draft_changes_until_new_send() {
     assert_eq!(state.status.as_deref(), Some("正在校验所选终端…"));
 }
 
-/// 稀疏回执按发送快照列出旧目标；切换当前自选 pane 不会改写历史明细。
+/// The sparse receipts list the old targets based on the sent snapshots; switching between the current selected pane does not overwrite the historical details.
 ///
 /// @author kongweiguang
 #[test]
@@ -437,7 +437,7 @@ fn sparse_receipts_keep_frozen_targets_after_selection_changes() {
     );
 }
 
-/// 外层发送错误保留全部冻结目标为未知；编辑和切换选择不重发，下一次发送才清旧结果。
+/// Error occurred during outer transmission. All frozen targets are marked as unknown. You can choose to avoid re-transmission for these targets, and only then will the old results be cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -500,7 +500,7 @@ fn outer_broadcast_error_survives_edit_and_target_change_until_next_send() {
     assert!(state.last_result.is_none());
 }
 
-/// 完整成功静默收敛；部分回执保留可读摘要，避免把未知写入误报为成功。
+/// All operations completed successfully, without any errors. Some receipts retain a readable summary, preventing false positives due to unknown entries being reported as successful.
 ///
 /// @author kongweiguang
 #[test]
@@ -591,7 +591,7 @@ fn result_summary_is_silent_for_complete_success_and_counts_partial_delivery() {
     assert!(history_unconfirmed.summary().is_some());
 }
 
-/// 校验取消之后即使异步结果不再回写，当前 Tab 也不能永久停留在校验中。
+/// Even if the asynchronous results are no longer updated after the cancel operation, the current tab will not remain in the cancel state permanently.
 ///
 /// @author kongweiguang
 #[test]

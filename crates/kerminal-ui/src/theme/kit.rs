@@ -1,4 +1,4 @@
-//! 将应用语义颜色投影到 GPUI Kit 的控件和基础主题。
+//! Applies semantic color projections to the controls and basic themes in the GPUI Kit.
 //!
 //! @author kongweiguang
 
@@ -8,12 +8,18 @@ use gpui_kit::component::Theme as KitTheme;
 
 use super::{ThemeTokens, UI_TRANSITION_DURATION};
 
-/// Kit 控件含派生按钮状态均从产品语义色板投影，避免已解析的默认按钮色残留在新主题中。
-/// Windows 普通界面延续旧 CSS 的 Segoe UI 优先级，终端字体仍独立控制。
-/// Kit 默认 16px rem，应用仅同步几何角色，不在切换配色时覆盖用户文字缩放；终端字号仍由独立配置控制。
-/// 标准浮层采用与工作台相同的短过渡，减少动态效果仍由 Kit 和系统能力决定。
-/// 统一关闭外扩聚焦光晕，覆盖普通、密码、多行、数字与组合输入；沿用 Kit 的聚焦细边框，兼顾紧凑布局和键盘焦点辨识。
-/// 编辑器保留语法色，只同步阅读面与行号角色，防止独立高亮主题残留旧色板的黑色槽位。
+/// The Kit control inherits the button states from the product semantic color palette, preventing
+/// any residual colors from the default buttons in the new theme. The Windows standard interface
+/// continues to use the Segoe UI font with the same priority as in the old CSS, while the terminal
+/// font is still controlled independently. By default, the Kit uses a font size of 16px rem. The
+/// application only syncs the geometric roles and does not override user text scaling when changing
+/// color schemes. The terminal font size is still controlled independently. The standard floating
+/// layer uses the same short transition as the workbench, ensuring that dynamic effects are still
+/// determined by the Kit and system capabilities. The external focus glow is turned off, covering
+/// all input types such as text, passwords, multi-line inputs, numbers, and combinations. The Kit’s
+/// focused thin border is retained, allowing for both compact layout and easy identification of
+/// keyboard focus. The editor retains syntax highlighting, only syncing the reading face and line
+/// numbers, to avoid any remnants of the old palette’s black slots.
 ///
 /// @author kongweiguang
 pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
@@ -88,7 +94,7 @@ pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     colors.table_foot = tokens.sidebar;
     colors.table_foot_foreground = tokens.muted;
     colors.table_row_border = tokens.border;
-    // 文本选区直接从 accent 按可控透明度派生，避免对已柔和的 selected 二次稀释导致浅深输入框/编辑器选区几乎不可见。
+    // The text selection area is derived directly from the accent layer, with controllable transparency settings. This prevents any further dilution of the already subtle selected area, ensuring that the input/editor areas remain clearly visible.
     colors.selection = tokens.accent.alpha(if dark { 0.28 } else { 0.24 });
     colors.ring = tokens.accent;
     colors.drag_border = tokens.accent;
@@ -97,14 +103,19 @@ pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     colors.group_box_foreground = tokens.foreground;
     colors.muted = tokens.secondary;
     colors.skeleton = tokens.secondary;
-    // Kit 的 Switch 关闭轨道无边框且圆钮为纯白；若复用浅色近白的 secondary，开关会融进白色面板。
-    // 统一映射为 border 角色，确保六套浅深色板下关闭轨道与面板及白色圆钮都保持清晰可辨。
+    // Kit’s switch features a borderless design, with the round button being pure white in color.
+    // If the light-colored, nearly-white secondary element is reused, the switch will blend
+    // seamlessly into the white panel. All elements are mapped as “border” characters, ensuring
+    // that both the closed track, the panel, and the white button remain clearly visible regardless
+    // of the color scheme used.
     colors.switch = tokens.border;
-    // 开关拇指与强调按钮的前景一致，不使用普通正文色。
+    // The foreground of the switch thumb button and the emphasis button is consistent. The regular text color is not used.
     colors.switch_thumb = tokens.primary_foreground;
     colors.overlay = tokens.dialog_scrim;
-    // 滚动条轨道透明不遮挡面板或壁纸；thumb 常态克制、悬停提升不透明度以提供明确反馈，
-    // 避免 subtle 与 muted 同色导致滚动条悬停无变化。
+    // The scroll bar track should be transparent so as not to obstruct the panel or wallpaper. When
+    // the mouse pointer is over the scroll bar, the opacity should be increased for clear feedback.
+    // This prevents any confusion caused by similar colors between “s subtle” and “muted” states,
+    // which could lead to no change when the scroll bar is hovered over.
     colors.scrollbar = tokens.background.opacity(0.);
     colors.scrollbar_thumb = tokens.muted.opacity(if dark { 0.42 } else { 0.36 });
     colors.scrollbar_thumb_hover = tokens.muted.opacity(if dark { 0.72 } else { 0.64 });
@@ -159,7 +170,7 @@ pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     theme.motion.duration_normal = UI_TRANSITION_DURATION;
     #[cfg(target_os = "windows")]
     if theme.font_family != "Segoe UI" {
-        // Windows 延续旧 CSS 的 Latin 字体优先级，并让 DirectWrite 为中文选择匹配字形；只在 Kit 重置为系统默认时覆盖。
+        // Windows continues the old practice of giving priority to Latin-based fonts in CSS. Additionally, DirectWrite is used to match Chinese characters with appropriate glyphs. This setting only takes effect when the settings are reset to the system default values.
         theme.font_family = "Segoe UI".into();
     }
     theme.focus_ring = false;

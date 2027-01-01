@@ -19,7 +19,7 @@ use crate::features::workspace_controller::{
 use super::{CenterPanel, RootView, workspace_runtime::RuntimePanePhase};
 
 impl RootView {
-    /// 等主机、Profile 和工作区快照都已就绪后才允许驱动控件，避免验收点击落在加载中间态。
+    /// Drive controls only after host, profile and workspace snapshots are all ready, so acceptance clicks never land on intermediate loading states.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_ready(&self, host_id: &HostId, cx: &Context<Self>) -> bool {
@@ -33,7 +33,7 @@ impl RootView {
             })
     }
 
-    /// 同时核对目录选择与终端中心未被替换，避免单击选中时偷偷导航到详情。
+    /// Also verify the directory selection and terminal center are not replaced, avoiding a stealthy navigation to details on single-click selection.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_host_selected(
@@ -45,28 +45,28 @@ impl RootView {
             && self.selected_host_id.as_ref() == Some(host_id)
     }
 
-    /// 暴露模态遮挡状态，使隐藏窗口验收能区分事件选择成功与中心内容被模态替代。
+    /// Expose modal occlusion state so hidden-window acceptance can distinguish event-selection success from center content replaced by a modal.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_connections_modal_open(&self) -> bool {
         self.connections_modal_open
     }
 
-    /// 核对中心详情实体是否已挂载，避免把缺失服务误诊为详情 selector 不可见。
+    /// Check whether the center details entity is mounted, avoiding misdiagnosing a missing service as an invisible details selector.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_connections_panel_present(&self) -> bool {
         self.connections_panel.is_some()
     }
 
-    /// 本地目录单击清除远端选择，但保留中央终端及其会话。
+    /// A local-directory single click clears the remote selection but keeps the central terminal and its session.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_local_profile_selected(&self) -> bool {
         self.center_panel == CenterPanel::Terminal && self.selected_host_id.is_none()
     }
 
-    /// 复制当前候选绑定作为稳定观测值，验证主机和 Profile 导航不重绑活动 Agent 目标。
+    /// Copy the current candidate binding as a stable observation, verifying host and profile navigation does not rebind the active Agent target.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_agent_target_key(&self) -> Option<AgentTargetBinding> {
@@ -76,7 +76,7 @@ impl RootView {
             .map(|candidate| candidate.binding.clone())
     }
 
-    /// 同时观测创建门禁、请求归属和可见状态，避免把尚未开始的请求误判为已经回滚。
+    /// Observe creation gate, request ownership and visibility together, avoiding misreading a not-yet-started request as already rolled back.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_terminal_creation_state(&self) -> (bool, bool, Option<String>) {
@@ -87,7 +87,7 @@ impl RootView {
         )
     }
 
-    /// 仅暴露准入门禁的状态标签和资源操作身份，避免验收日志包含工作区快照或连接内容。
+    /// Expose only the admission gate's state label and resource operation identity, so acceptance logs never contain workspace snapshots or connection contents.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_workspace_admission_state(
@@ -118,7 +118,7 @@ impl RootView {
         (persistence, pending_resource)
     }
 
-    /// 只投影本地 pane 并按稳定 ID 去重，使桌面验收能分辨独立 Tab、Session 和失败状态。
+    /// Project local panes only and dedupe by stable ID, so desktop acceptance can distinguish standalone Tab, Session and failure states.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_local_state(&self) -> (usize, usize, Vec<String>, Vec<String>) {
@@ -167,7 +167,7 @@ impl RootView {
         )
     }
 
-    /// 只返回活动 Tab 中已 Ready 且有 Session 的本地 pane，避免分屏点击命中恢复中目标。
+    /// Return only local panes in the active Tab that are Ready and have a Session, avoiding split clicks hitting recovering targets.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_active_local_pane_id(&self) -> Option<String> {
@@ -187,7 +187,7 @@ impl RootView {
         .then(|| pane_id.to_string())
     }
 
-    /// 仅供隔离验收读取本机实时目录及会话身份，避免依赖持久化启动参数推断分屏结果。
+    /// Isolated acceptance only: read the local live directories and session identities, avoiding inferring split results from persisted launch arguments.
     ///
     /// @author kongweiguang
     pub fn workbench_acceptance_local_panes(&self) -> Vec<(String, String, Option<String>)> {

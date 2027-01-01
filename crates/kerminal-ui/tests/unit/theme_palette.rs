@@ -1,4 +1,4 @@
-//! 应用色板、Kit 投影与终端独立性的回归。
+//! Regression tests for the app palette, Kit projection, and terminal independence.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_terminal::snapshot::{TerminalPalette, TerminalRgb};
 use super::terminal::{contrast_ratio, relative_luminance, terminal_selection_style};
 use super::{ThemeTokens, terminal_palette_for_mode};
 
-/// 用线性 RGB 测量真实对比度，透明色先按指定表面合成。
+/// Measures true contrast in linear RGB; transparent colors are composited onto the given surface first.
 ///
 /// @author kongweiguang
 fn contrast(foreground: Hsla, background: Hsla, surface: Hsla) -> f32 {
@@ -31,7 +31,7 @@ fn contrast(foreground: Hsla, background: Hsla, surface: Hsla) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// 每套浅深外观均满足普通文字、强调文字、按钮和输入边框的最低对比度。
+/// Every light and dark appearance meets the minimum contrast for normal text, accent text, buttons, and input borders.
 ///
 /// @author kongweiguang
 #[test]
@@ -79,7 +79,7 @@ fn palettes_keep_text_and_control_contrast() {
     }
 }
 
-/// 显式模式忽略系统明暗，系统模式只切换同一配色的浅深版本。
+/// Explicit modes ignore system brightness; the system mode only switches between light and dark variants of the same palette.
 ///
 /// @author kongweiguang
 #[test]
@@ -115,7 +115,7 @@ fn system_appearance_preserves_the_selected_palette() {
     }
 }
 
-/// 所有命名方案必须呈现不同的应用色板，避免设置选项只改变标签。
+/// All named schemes must render distinct app palettes, so the settings option never changes only the label.
 ///
 /// @author kongweiguang
 #[test]
@@ -134,8 +134,8 @@ fn palette_families_have_distinct_visible_colors() {
     }
 }
 
-/// 全局主题更新在系统明暗变化后保留配色，并同步 Kit、自绘区域和独立终端色盘。
-/// 行号槽与正文必须同源，防止编辑器高亮表面在切换后继续使用旧主题。
+/// A global theme update preserves the palette after system brightness changes and syncs Kit, custom-painted areas, and independent terminal palettes.
+/// The line-number gutter and body must share one source, preventing editor highlight surfaces from keeping the old theme after switching.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -145,7 +145,7 @@ fn runtime_theme_switch_keeps_kit_and_views_in_sync(app: &mut gpui_kit::TestAppC
 
     struct ThemeHarness;
     impl Render for ThemeHarness {
-        /// 空视图只提供真实窗口和 Context，主题行为仍经过生产更新入口。
+        /// The empty view only provides a real window and Context; theme behavior still goes through the production update entry.
         ///
         /// @author kongweiguang
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -296,7 +296,7 @@ fn runtime_theme_switch_keeps_kit_and_views_in_sync(app: &mut gpui_kit::TestAppC
     });
 }
 
-/// 品牌绿贯穿强调、按钮和选中态；深色强调降低饱和度，避免长滑块抢占终端内容的视觉层级。
+/// Brand green runs through accents, buttons, and selection states; the dark accent is desaturated so long sliders do not outrank terminal content visually.
 ///
 /// @author kongweiguang
 #[test]
@@ -321,8 +321,8 @@ fn kerminal_brand_uses_logo_green_in_both_appearances() {
     }
 }
 
-/// 在默认材质合成后保留至少 8 级 sRGB 色阶差，防止侧栏与中央再次近同色。
-/// 此为辅助区层次的产品下限；文字和关键控件的 WCAG 对比度由独立测试覆盖。
+/// Keeps at least 8 sRGB steps of difference after compositing the default material, preventing sidebar and center from becoming near-identical again.
+/// This is the product floor for auxiliary-area hierarchy; WCAG contrast of text and key controls is covered by separate tests.
 ///
 /// @author kongweiguang
 #[test]
@@ -347,7 +347,7 @@ fn auxiliary_surfaces_remain_distinct_after_material_compositing() {
     }
 }
 
-/// 选区底色跟随终端 palette 自身明暗，和 UI ThemeMode、光标色解耦，并守住文字可读性。
+/// The selection background follows the brightness of the terminal palette itself, decoupled from the UI ThemeMode and cursor color, while guarding text readability.
 ///
 /// @author kongweiguang
 #[test]
@@ -382,7 +382,7 @@ fn terminal_selection_style_adapts_to_terminal_palette_without_cursor_or_ui_mode
                 );
             }
 
-            // 原始前景足够清晰时保留 ANSI 色；需要兜底时则必须达到 4.5:1 正文对比。
+            // Keeps the ANSI color when the original foreground is clear enough; when a fallback is needed it must reach 4.5:1 body-text contrast.
             let resolved = style.foreground_for(palette.foreground);
             if resolved == palette.foreground {
                 assert!(
@@ -396,7 +396,7 @@ fn terminal_selection_style_adapts_to_terminal_palette_without_cursor_or_ui_mode
                 );
             }
 
-            // 高对比 ANSI/默认前景必须原样保留，防止 foreground_for 退化成“永远兜底”。
+            // High-contrast ANSI/default foregrounds must be preserved as-is, preventing `foreground_for` from degenerating into "always fall back".
             let mut kept_high_contrast = 0;
             for color in std::iter::once(palette.foreground).chain(palette.ansi) {
                 if contrast_ratio(color, style.background) >= 3.0 {
@@ -409,7 +409,7 @@ fn terminal_selection_style_adapts_to_terminal_palette_without_cursor_or_ui_mode
                 "{scheme:?} {mode:?}: no high-contrast color remained unchanged"
             );
 
-            // 与选区底几乎同色的 ANSI 前景必须切换到兜底色，而不是继续隐身。
+            // An ANSI foreground nearly identical to the selection background must switch to the fallback color instead of staying invisible.
             let near_background = TerminalRgb::new(
                 style.background.red.saturating_add(2),
                 style.background.green.saturating_add(2),
@@ -423,7 +423,7 @@ fn terminal_selection_style_adapts_to_terminal_palette_without_cursor_or_ui_mode
                 "{scheme:?} {mode:?}: fallback is still unreadable"
             );
 
-            // 光标色完全不参与选区底色，退化前景也只向黑白端点回退。
+            // The cursor color never participates in the selection background, and degenerate foregrounds only fall back toward the black/white endpoints.
             let mut cursor_changed = palette;
             cursor_changed.cursor = if background_luminance < 0.5 {
                 TerminalRgb::new(0xff, 0xff, 0xff)
@@ -439,7 +439,7 @@ fn terminal_selection_style_adapts_to_terminal_palette_without_cursor_or_ui_mode
     }
 }
 
-/// 构造只覆盖默认前景/背景/光标的 palette，模拟 OSC 10/11/12 覆盖后的实际色盘。
+/// Builds a palette overriding only default foreground/background/cursor, simulating the actual palette after OSC 10/11/12 overrides.
 ///
 /// @author kongweiguang
 fn palette_with(
@@ -455,14 +455,14 @@ fn palette_with(
     )
 }
 
-/// 生成中性灰样本，便于精确复现中灰背景和近同色前景。
+/// Generates neutral gray samples to precisely reproduce mid-gray backgrounds and near-identical foregrounds.
 ///
 /// @author kongweiguang
 fn gray(value: u8) -> TerminalRgb {
     TerminalRgb::new(value, value, value)
 }
 
-/// OSC 11 把背景覆盖成中灰后，选区仍须可见，低对比默认前景仍须有正文级兜底。
+/// After OSC 11 overrides the background to mid-gray, the selection must remain visible and low-contrast default foregrounds must still get body-level fallback.
 ///
 /// @author kongweiguang
 #[test]
@@ -490,7 +490,7 @@ fn selection_style_handles_osc_overridden_mid_gray_background() {
     );
 }
 
-/// 前景与背景几乎同色时，选区参考色不能依赖 cursor；两种光标必须得到相同底色。
+/// When foreground and background are nearly identical, the selection reference must not depend on cursor; both cursors must yield the same background.
 ///
 /// @author kongweiguang
 #[test]
@@ -509,7 +509,7 @@ fn selection_style_decouples_from_cursor_for_degenerate_palette() {
     assert!(contrast_ratio(white.foreground_fallback, white.background) >= 4.5);
 }
 
-/// 前景/背景对比约 1.32（低于 1.35 下限）时改用黑白端点，并保持光标无关。
+/// With foreground/background contrast around 1.32 (below the 1.35 floor), fall back to the black/white endpoints while remaining cursor-independent.
 ///
 /// @author kongweiguang
 #[test]
@@ -536,7 +536,7 @@ fn selection_style_uses_endpoint_when_foreground_candidate_below_minimum() {
     assert!(contrast_ratio(resolved, white_cursor.background) >= 4.5);
 }
 
-/// 灰度背景全区间都必须得到可辨认的选区，并且 cursor 白/黑不改变结果。
+/// The full grayscale background range must yield a recognizable selection, and a white/black cursor must not change the result.
 ///
 /// @author kongweiguang
 #[test]
@@ -566,7 +566,7 @@ fn selection_style_holds_contrast_across_all_gray_backgrounds() {
     }
 }
 
-/// 前景/背景约 1.40 时候选仍可达 1.35，必须保留更暗的前景色调而不是切到白色端点。
+/// With foreground/background around 1.40 the candidate can still reach 1.35, so the darker foreground tone must be kept instead of switching to the white endpoint.
 ///
 /// @author kongweiguang
 #[test]
@@ -585,7 +585,7 @@ fn selection_style_keeps_reachable_foreground_hue_below_endpoint_target() {
         (1.35..=2.0).contains(&selection_contrast),
         "near-1.40 selection contrast {selection_contrast}"
     );
-    // 底色亮度低于 0.5 时端点是白色；保留更暗的前景方向即可证明走了 candidate 路径。
+    // Below 0.5 background brightness the endpoint is white; keeping the darker foreground direction proves the candidate path was taken.
     assert!(
         relative_luminance(style.background) < relative_luminance(background),
         "candidate path should keep the darker foreground direction"

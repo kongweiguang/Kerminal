@@ -1,11 +1,11 @@
-//! 分屏视图比例映射的外部契约测试，不启动窗口或触碰终端会话。
+//! The external contract test with the split pane view ratio mapping does not launch any windows or engage terminal sessions.
 //!
 //! @author kongweiguang
 
 use gpui_kit::px;
 use kerminal_ui::features::workspace_panes::normalize_child_sizes;
 
-/// 拖动尺寸必须按稳定 child ID 归一化，布局比例不能依赖映射容器的排序。
+/// The dragged dimensions must be normalized based on the stable child ID. The layout ratio cannot depend on the sorting of the mapping container.
 #[test]
 fn resize_sizes_keep_stable_child_identity_and_normalize_to_one() {
     let child_ids = vec![
@@ -22,7 +22,7 @@ fn resize_sizes_keep_stable_child_identity_and_normalize_to_one() {
     assert!((sizes.values().sum::<f64>() - 1.0).abs() < 1e-9);
 }
 
-/// 未布局、重复键或无穷尺寸不能落入持久化比例，避免产生无法恢复的 split。
+/// Unlayouted keys, duplicate keys, or keys with infinite dimensions cannot be placed within the persistent layout, to avoid creating irrecoverable splits.
 #[test]
 fn resize_sizes_reject_invalid_snapshots() {
     let ids = vec!["pane-a".to_owned(), "pane-b".to_owned()];

@@ -1,6 +1,6 @@
-//! pane 输入处理、焦点请求与失焦清理的生命周期边界。
+//! The lifecycle boundaries for input processing, focus requests, and blur cleanup in the pane.
 //!
-//! session owner、代次与真实焦点意图需同时匹配；失焦只撤销本地组合，保留健康 session 和已排队输入。
+//! The session owner, generation, and the actual focus intention must match each other. Blur only cancels the local combination, while keeping the healthy sessions and those queued for input.
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Entity, Window};
@@ -22,9 +22,9 @@ use super::{
     terminal_input_modal_blocked, terminal_wheel, tracked_projection_for_input,
 };
 
-/// Profile 解析沿用新建预留的聚焦意图，但只更新精确旧代次；不重置原焦点、导航代次或恢复已取消意图。
+/// The profile parsing continues to follow the focus intention set during creation, but only updates the precise previous generation. It does not reset the original focus or navigation generation, nor restores any canceled intentions.
 ///
-/// 已绑定 session 的重连、其它 Tab/pane 及迟到的旧解析均不能转交，防止恢复回执抢占用户新目标。
+/// Reconnects of already bound sessions, other tabs/panes, and delayed old resolutions cannot be transferred to prevent users from preempting new targets due to restored receipts.
 ///
 /// @author kongweiguang
 pub(super) fn advance_new_workspace_pane_focus_restore_generation(
@@ -49,9 +49,11 @@ pub(super) fn advance_new_workspace_pane_focus_restore_generation(
 }
 
 impl RootView {
-    /// 只为精确匹配的 Ready pane 创建输入 handler；异步绑定回到窗口线程以注册有生命周期的 blur 订阅。
-    /// 焦点变化只撤销组合；自然退出留下只读绑定，重绘不得为它重新打开输入路径。
-    /// Closing 投影仍可能渲染；发起与回执均检查真实 owner，避免关闭后重新绑定或展示旧 lookup 错误。
+    /// Create an input handler only for the Ready pane that matches precisely; asynchronously bind
+    /// to the window thread to register a lifecycle-based blur subscription. Any focus changes only
+    /// cancel the combination; a natural exit leaves a read-only binding, and the repaint should
+    /// not re-open the input path for it. Closing the projection may still be rendered; check the
+    /// actual owner before initiating any actions or displaying old lookup errors.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_pane_input_handler(
@@ -187,9 +189,12 @@ impl RootView {
         None
     }
 
-    /// 绑定 handler 与上下文并补读等待绑定的脏快照；blur 只清预编辑，不释放会话输入 owner。
-    /// 焦点进出都重绘按键 context，避免搜索控件继承上一次画布聚焦时的 Tab 覆盖。
-    /// 首个回执直接到达新 Running 代次时，也要在撤销旧 handler 前承接同一 pane 的焦点。
+    /// Bind the handler to the context and read the dirty snapshot that needs to be bound. The blur
+    /// function only clears the pre-edited data, without releasing the session input owner. The
+    /// focus is redrawn for both entering and exiting sessions, to avoid the search control
+    /// inheriting the Tab key behavior from the previous focus. When the first reply reaches the
+    /// new running generation, it must also take over the focus of the same pane before canceling
+    /// the old handler.
     ///
     /// @author kongweiguang
     pub(super) fn install_pane_input_handler(
@@ -336,7 +341,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 绑定安装是等待中输出的最后一个唤醒点；只为当前可见且 dirty 的同一 owner 经 coalescer 补读。
+    /// Binding and installation are the last steps that need to be performed during the initialization process. These steps are only carried out for those objects that are currently visible and have the “dirty” status. Such objects are then merged using the coalescer mechanism.
     ///
     /// @author kongweiguang
     fn resume_bound_workspace_snapshot(
@@ -355,9 +360,9 @@ impl RootView {
         }
     }
 
-    /// 在异步 handler 绑定完成时，重新验证用户焦点意图再恢复同一 pane 的焦点。
+    /// After the asynchronous handler is successfully bound, the user's focus intention needs to be re-verified, and then the focus should be restored to the same panel.
     ///
-    /// 其它输入控件或 Quick Open 获得焦点、Tab/pane 改变或资源代次变化都会使请求失效，避免迟到 ACK 抢焦点。
+    /// Any change in focus of other input controls or through Quick Open, as well as any changes in Tab/pane layout or resource generation levels, can render the request ineffective. This helps prevent late ACK messages from taking over the focus.
     ///
     /// @author kongweiguang
     fn restore_pending_pane_focus(&mut self, binding: &UiSessionBinding, cx: &mut Context<Self>) {
@@ -420,7 +425,7 @@ impl RootView {
                     if !intent_is_current {
                         return;
                     }
-                    // 实际交接时再次采样前台和模态；预留时合法不代表迟到 ACK 仍可改变用户当前焦点。
+                    // During the actual handover process, sampling of the front-end state and modalities is necessary again. Even if the response is valid during the reservation process, it doesn’t mean that the delay is acceptable. The ACK message can still change the user’s current focus.
                     let modal_clear = !window.has_active_prompt()
                         && !root.host_shutdown_requested
                         && !root.connection_prompt_modal_open
@@ -468,8 +473,11 @@ impl RootView {
                         && pane_is_current
                         && window.focused(cx) == intent.expected_focus
                     {
-                        // 新创建的副窗口在首帧异步查询完成时可能尚未收到 OS 激活事件；
-                        // 预先把焦点落到终端句柄（等待窗口激活生效），避免弹出分离窗口后敲键无响应。
+                        // The newly created secondary window may not have received the OS
+                        // activation event by the time of the first frame's asynchronous query. It
+                        // is recommended to focus the cursor on the terminal handle in advance
+                        // (waiting for the window to be activated), to avoid issues where pressing
+                        // keys after the window has been separated results in no response.
                         window.focus(&handler.read(cx).focus_handle(), cx);
                         root.pending_pane_focus_intent = None;
                     } else {
@@ -482,9 +490,13 @@ impl RootView {
         .detach();
     }
 
-    /// 点击或显式切回 Terminal 时，历史 pane 聚焦 Root 只读路由；其它输入绑定失败仍按原意重试，迟到 ACK 不夺焦点。
-    /// 只读帧可能正等待换代，也保留本次聚焦意图，等输入可写后再核对原 pane 和焦点。
-    /// 自动重连的 Running 通知可能被输出合并；激活时走生命周期核对，让标题和输入一起恢复。
+    /// When clicking or explicitly switching back to the Terminal, the history pane focuses on the
+    /// Root read-only route. If other input bindings fail, the attempt will be retried as
+    /// originally intended. Late ACKs do not cause the focus to change. Read-only frames may be
+    /// waiting to be replaced, but the focus intention remains intact. Once the input becomes
+    /// writable, the original pane and focus can be rechecked. Automatically reconnection
+    /// notifications may be merged with other outputs. When activated, a lifecycle check is
+    /// performed to restore both the title and the input.
     ///
     /// @author kongweiguang
     pub(super) fn request_workspace_pane_focus(
@@ -503,7 +515,7 @@ impl RootView {
         };
         let session_action = self.session_action_projection(&pane_id);
         let input_handler = session_id.as_ref().and_then(|session_id| {
-            // 自动渲染在绑定错误后保持失败锁存；只有显式焦点操作才解除并重试一次，避免渲染循环反复查找。
+            // Automatic rendering remains in a failed state after binding errors; only explicit focus operations will break the lock and retry the process once, avoiding repeated rendering cycles.
             self.pane_input_binding_failures.remove(session_id);
             if let Some(action) = session_action.as_ref().filter(|action| action.busy) {
                 if action.is_automatic_connecting()
@@ -546,7 +558,7 @@ impl RootView {
         {
             self.focus_reconnect_anchor(&binding, window, cx);
         } else {
-            // 保持当前真实焦点不动；无焦点时也可在 pane 就绪后恢复，但任何焦点变化都会取消。
+            // Keep the current real focus unchanged; it can also be restored after the pane is ready when there is no focus, but any change in focus will be canceled.
             self.pending_pane_focus_intent = Some(PendingPaneFocusIntent {
                 generation: self.pane_focus_intent_generation,
                 tab_id: tab_id.clone(),
@@ -560,7 +572,7 @@ impl RootView {
         self.cancel_unfocused_pane_compositions(window, cx);
     }
 
-    /// 新建终端明确包含聚焦意图；先固定当前真实焦点，只有该意图、恢复代次和活动 pane 都未变化时才在 ACK 后恢复。
+    /// The newly created terminal clearly includes the focus intention. First, the current real focus is fixed. The focus is only restored after this intention, the generation level, and the activity pane remain unchanged.
     pub(super) fn remember_new_workspace_pane_focus_intent(
         &mut self,
         tab_id: TabId,
@@ -581,12 +593,18 @@ impl RootView {
         });
     }
 
-    /// 重新连接会先撤销旧输入 handler；固定点击时的真实焦点，等新代次绑定安装后再决定是否回焦。
-    /// 鼠标按下这个按钮不会迁移焦点，因此意图必须跨成功、失败和取消保留；否则旧 handler 撤销后
-    /// 终端会失去可输入焦点。实际交接仍核对用户当前焦点，用户期间切到其它控件时不会被抢回。
+    /// When reconnecting, the old input handler will be canceled first. The actual focus during
+    /// regular clicks will remain fixed until the new generation is successfully bound and
+    /// installed, at which point a decision can be made whether to restore the focus or not. When
+    /// the mouse button is pressed, the focus will not be moved. Therefore, the intention must be
+    /// preserved across successful, failed, and canceled scenarios. Otherwise, after the old
+    /// handler is canceled, the terminal will lose its focus for input. During the actual
+    /// transition, the current focus of the user will still be checked, and when the user switches
+    /// to other controls, the focus will not be lost.
     ///
-    /// 不绑定 workspace restore generation，因为重连复用同一 pane；实际回焦仍由
-    /// `restore_pending_pane_focus` 核对当前 Tab、pane、session 与用户焦点。
+    /// Since the reconnect operation reuses the same pane, it does not bind the restore generation
+    /// to a specific workspace. In fact, the focus of the tab, pane, session, and user is still
+    /// determined by `restore_pending_pane_focus`.
     ///
     /// @author kongweiguang
     pub(super) fn remember_reconnect_pane_focus_intent(
@@ -609,7 +627,7 @@ impl RootView {
         });
     }
 
-    /// pane 和 Agent 新建共用用户导航代次；显式切换输入目标时撤销所有迟到首帧的抢焦点意图。
+    /// Create a new generation of shared user navigation for Pane and Agent; explicitly cancel any attempts to grab focus in late frames when the target is changed.
     ///
     /// @author kongweiguang
     pub(super) fn clear_pending_pane_focus(&mut self) {
@@ -619,8 +637,11 @@ impl RootView {
             self.pane_focus_intent_generation.wrapping_add(1).max(1);
     }
 
-    /// 关闭/换代时先失效 handler 与缓存，再同步清理命令面板 binding，避免旧代次继续执行。
-    /// 尺寸、响铃与工具条句柄随代次释放。串口在途写入保留独立回执，以便断连后报告部分发送。
+    /// When closing/replacing generations, it is necessary to first invalidate the handler and
+    /// cache, then synchronize the cleanup of the command panel binding. This prevents the old
+    /// generation from continuing to execute. The handles for size, ringing, and toolbars are
+    /// released with each generation. Serial port writes during transmission retain an independent
+    /// receipt, allowing for partial reporting after disconnection.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pane_input_handler(
@@ -665,9 +686,12 @@ impl RootView {
         self.refresh_commands_session(cx);
     }
 
-    /// 结束后保留服务核对的只读 binding，重连失败时即使旧 handler 已清理也可浏览历史。
-    /// 仅当当前 pane 的实际 handler 仍聚焦且未被搜索、菜单或模态覆盖时，将物理焦点交给 Root。
-    /// 回焦意图记录交接后的 Root 焦点，恢复输入时仍由既有门禁判断用户是否已移开。
+    /// After the process is completed, the read-only binding used for service verification is
+    /// retained. Even if the reconnection fails and the old handler has been cleared, the history
+    /// can still be accessed. The physical focus is transferred to Root only when the actual
+    /// handler in the current pane is still focused and not covered by searches, menus, or modal
+    /// states. The intention to return focus is recorded after the transfer to Root, and whether
+    /// the user has moved away is still determined by the existing gate during input.
     ///
     /// @author kongweiguang
     pub(super) fn retire_pane_input_handler_for_history(
@@ -737,7 +761,7 @@ impl RootView {
             && binding.is_some()
             && self.terminal_view_bindings.get(session_id) == binding.as_ref();
         if already_retired_same_binding {
-            // 自动重连在 Failed 与 Starting 间往返时仍属于同一只读代次，不重复撤销搜索、选区或复制模式。
+            // The automatic reconnection still belongs to the same read-only generation when it goes back and forth between the "Failed" and "Starting" states. This means that the search, selection, or copy mode is not revoked twice.
             return;
         }
         self.invalidate_pane_input_handler(session_id, cx);
@@ -747,7 +771,7 @@ impl RootView {
         if let Some(binding) = binding {
             self.terminal_view_bindings
                 .insert(session_id.clone(), binding);
-            // 立即恢复可见只读历史终端的搜索门禁，避免在下一帧 render_workbench 前按 Ctrl+F 落入 suspended 状态。
+            // Immediately restore the ability to search for read-only historical terminals. Avoid pressing Ctrl+F before the next render_workbench, so that it does not fall into a suspended state.
             self.reconcile_workspace_search_visibility(cx);
             if self.agent_terminal_session_id.as_ref() == Some(session_id) {
                 self.reconcile_agent_search_visibility(self.agent_terminal_visible, cx);
@@ -755,7 +779,7 @@ impl RootView {
         }
     }
 
-    /// 旧 FocusHandle 将被销毁，暂由 Root 持有焦点。异步恢复时核对用户是否仍停在这个锚点。
+    /// The old FocusHandle will be destroyed, and now the focus is held by Root. During asynchronous recovery, it is necessary to check whether the user is still connected to this anchor point.
     ///
     /// @author kongweiguang
     fn focus_reconnect_anchor(
@@ -776,7 +800,7 @@ impl RootView {
         }
     }
 
-    /// 只在当前可见 pane 与 Root 焦点吻合且没有 modal 输入所有者时返回 pane 输入目标。
+    /// Only returns the input target for the panel when it matches the root focus, and there is no modal input involved.
     ///
     /// @author kongweiguang
     pub(super) fn logical_focused_pane_binding(
@@ -791,8 +815,10 @@ impl RootView {
             })
     }
 
-    /// 只读操作仍遵守当前逻辑目标与模态归属，但不以可写 handler 的存活作为历史可读条件；
-    /// Quick Open 镜像关闭终端逻辑 binding，避免输入框失焦时复用旧终端作为目标。
+    /// Read-only operations still follow the current logical target and modal attribution, but the
+    /// survival of writable handlers is not considered as a condition for being readable in the
+    /// past. The Quick Open image disables the terminal logic binding, preventing the reuse of the
+    /// old terminal as the target when the input field becomes blurred.
     ///
     /// @author kongweiguang
     pub(super) fn logical_focused_terminal_view_binding(
@@ -862,7 +888,7 @@ impl RootView {
             .then(|| binding.clone())
     }
 
-    /// 验证物理焦点、逻辑当前 pane 与注册时不可变的 binding 同时一致。
+    /// Verify that the physical focus, logical current pane, and the immutable bindings specified during registration are all consistent with each other.
     ///
     /// @author kongweiguang
     pub(super) fn pane_input_binding_is_focused(
@@ -887,7 +913,7 @@ impl RootView {
         )
     }
 
-    /// 焦点离开 pane 时撤销本地组合与拖选任务，避免隐藏 pane 的边缘滚动继续改变阅读位置。
+    /// When the focus moves away from the pane, any local combinations or drag operations are canceled. This prevents the edges of the pane from being hidden during scrolling, thereby maintaining the reader’s current position.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_unfocused_pane_compositions(
@@ -942,7 +968,7 @@ impl RootView {
         }
     }
 
-    /// 同时覆盖工作区与 Agent 工具视图；代次失效后旧定时任务自行结束，不影响已完成的选区。
+    /// It covers both the workspace and the Agent tool views. Once a generation becomes invalid, the old scheduled tasks will automatically terminate, without affecting the completed selections.
     pub(super) fn cancel_terminal_drag_for_session(
         &mut self,
         session_id: &SessionId,
@@ -958,9 +984,12 @@ impl RootView {
         }
     }
 
-    /// 文本与新输入只接受当前逻辑焦点；同 binding 的 key-up 仍可释放先前按下的终端按键。
-    /// 请求在命令与 session FIFO 间传递同一 UiInputWork Box，保留绑定快照且不在逐键路径重复分配。
-    /// 隔离诊断仅公开固定阶段和拒绝码；准入记录必须位于去重之后，不能把随后丢弃的提交记成已接受。
+    /// The snapshot and admission only accept the current logical focus. The key-up associated with
+    /// binding can still release previously pressed terminal keys. Requests are transmitted between
+    /// the command and session FIFO using the same UiInputWorkBox. Bindings are retained as
+    /// snapshots, and no duplicate assignments are made along the key-by-key path. Isolation
+    /// diagnostics only reveal fixed stages and rejection codes; admission records must be placed
+    /// after deduplication, and subsequent discarded submissions cannot be marked as accepted.
     ///
     /// @author kongweiguang
     pub(super) fn handle_pane_input_event(
@@ -1089,7 +1118,7 @@ impl RootView {
                     },
                     None,
                 );
-                // 只有真实普通键盘提交可进入 ASCII 小批；IME 即使提交单字符也保留原 FIFO 路径。
+                // Only submissions using a regular keyboard can be sent to the ASCII batch processing system. In the case of IME submissions, even when individual characters are entered, the original FIFO path remains unchanged.
                 work.plain_text_origin = plain_text_origin;
                 work
             })),
@@ -1102,8 +1131,9 @@ impl RootView {
     }
 }
 
-/// 退出时仅在原 pane 仍是活动焦点、窗口可见且没有菜单/搜索/模态焦点所有者时转交 Root。
-/// 参数化的门禁让迟到生命周期回执与叠层状态可用纯单元测试固定。
+/// When exiting, the focus is transferred to Root only if the original pane remains active, the
+/// window is visible, and there is no menu/search/modal focus owner. The parameterized gate allows
+/// for the use of late-life receipts and stack states through pure unit testing.
 ///
 /// @author kongweiguang
 fn should_focus_terminal_history_after_exit(
@@ -1122,7 +1152,7 @@ fn should_focus_terminal_history_after_exit(
         && !app_overlay_is_open
 }
 
-/// 历史焦点目标只能由已保留的同一只读 binding 标识，不能把暂时缺 handler 的新会话当成历史页。
+/// Historical focus targets can only be identified by the same read-only binding that has been reserved. New sessions that currently lack a handler cannot be considered as historical pages.
 ///
 /// @author kongweiguang
 fn is_retired_history_binding(

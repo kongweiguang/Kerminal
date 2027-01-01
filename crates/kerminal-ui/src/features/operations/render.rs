@@ -1,4 +1,4 @@
-//! 运维工作台各区块的原生交互绘制。
+//! Native interface designs for each section of the operation and maintenance workspace.
 //!
 //! @author kongweiguang
 
@@ -30,11 +30,16 @@ pub(super) mod server;
 pub(super) mod tmux;
 
 impl Render for OperationsView {
-    /// 固定 Rail 工具使用各自的 main 页头，避免容器宿主卡片上重复绘制完整运维工作台标题。
-    /// 完整工作台保留公共导航与材质；紧凑工具使用 main 的独立面板表面，不能覆盖宿主为工作台底色。
-    /// 两种宿主共享数据与请求生命周期；中性右栏配色只使用局部令牌副本，不修改全局主题。
-    /// 紧凑容器详情已消费结构化回执，不再追加完整工作台的同一份原始输出卡。
-    /// 固定运维工具由共享密度提供边距，避免各面板缩放时出现不同的内容起点。
+    /// The fixed right rail tools use their respective main headers, preventing the need to
+    /// repeatedly display the full operation and maintenance dashboard title on the container host
+    /// cards. The full dashboard retains the common navigation and materials; the compact tools use
+    /// the independent panel surfaces of the main interface, without covering the background color
+    /// of the host. Both types of hosts share data and request lifecycle management; the neutral
+    /// right rail color scheme uses only local token copies, without modifying the global theme.
+    /// The details of the compact containers already contain structured receipts, so there is no
+    /// need to add the same original output card for the full dashboard. The fixed operation and
+    /// maintenance tools are provided with shared margins, ensuring that the content starts at the
+    /// same point when each panel is scaled.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -42,7 +47,7 @@ impl Render for OperationsView {
         if self.proxy_panel_observer.is_none()
             && let Some(panel) = self.proxy_panel.clone()
         {
-            // 行内代理按钮读取子实体快照；父视图需随真实回执重绘以更新资格和状态。
+            // The in-row proxy button reads the snapshot of the sub-entity; the parent view needs to be redrawn to update its status and qualifications.
             self.proxy_panel_observer = Some(cx.observe(&panel, |_, _, cx| cx.notify()));
         }
         if !self.initialized {
@@ -52,16 +57,19 @@ impl Render for OperationsView {
                 self.reload_non_server(cx);
             }
         }
-        // 固定 tmux 的 Root 同步顺序会先更新目标再绑定 pane，中途可能清理 status；
-        // 在每次绘制前补投一次当前目标尚未消费的写回执，保证迟到结果不会因步骤交错丢失。
-        // 提示在本帧正文构建前写入 status，因此无需再额外请求一帧。
+        // The synchronization order for fixing the tmux root involves first updating the target,
+        // then binding it to the pane. During this process, the status may be cleared temporarily.
+        // Before each drawing operation, a write acknowledgment for the currently unprocessed
+        // targets is sent again, ensuring that late results are not lost due to interleaved steps.
+        // It should be noted that writing the status before constructing the current frame is
+        // sufficient; therefore, no additional requests for frames are necessary.
         if self.active
             && self.section_selection.is_fixed()
             && self.section_selection.active() == OperationsSection::Tmux
         {
             self.restore_deferred_tmux_feedback();
         }
-        // 固定右栏只为正在播放的短入场请求帧；完整工作台、隐藏面板和减少动效不空转。
+        // The right rail is only fixed for the short entry request frames that are currently playing; the full workbench, hidden panels, and reduced animations do not loop indefinitely.
         let entrance_now = Instant::now();
         if self.section_selection.is_fixed() {
             if cx.reduce_motion() {
@@ -222,14 +230,14 @@ impl Render for OperationsView {
 }
 
 impl OperationsView {
-    /// 目标切换或重置读取时清空 tmux 会话展开集，防止旧目标展开状态串入新目标。
+    /// When switching or resetting the target, clear the tmux session expansion set to prevent the old session expansion state from being transferred to the new target.
     ///
     /// @author kongweiguang
     pub(super) fn clear_expanded_tmux_sessions(&mut self) {
         self.tmux_panel.expanded_session_ids.clear();
     }
 
-    /// 权威会话列表刷新后仅保留仍存在的会话展开状态，避免已删除会话残留 ID。
+    /// After the authoritative session list is refreshed, only those sessions that are still active will be retained, to avoid leaving any residual IDs of deleted sessions.
     ///
     /// @author kongweiguang
     pub(super) fn retain_expanded_tmux_sessions(
@@ -241,9 +249,9 @@ impl OperationsView {
             .retain(|id| sessions.iter().any(|session| &session.id == id));
     }
 
-    /// 容器面板响应无修饰 `Escape` 按层级逐级回退：
-    /// `Compose YAML → 来源页/原页签`，`容器详情 → 来源项目或列表`，`Compose 项目 → 列表`，
-    /// `列表有非空搜索词 → 清空搜索词`；顶层无搜索词或存在活动确认框时放行冒泡。
+    /// The containers panel unwinds one level per unmodified `Escape`:
+    /// `Compose YAML -> source page/previous tab`, `container detail -> source project or list`, `Compose project -> list`,
+    /// `non-empty list filter -> clear filter`; lets the key bubble when at the top level with no filter or when a confirmation dialog is active.
     ///
     /// @author kongweiguang
     pub(super) fn handle_container_escape(
@@ -305,7 +313,7 @@ impl OperationsView {
         }
     }
 
-    /// 可关闭的错误/待核验反馈条；点击关闭按钮立即清除当前状态，避免红字永久占屏。
+    /// The error/verification feedback message can be disabled. Clicking the “Disable” button will immediately reset the current status, preventing the red text from occupying the screen permanently.
     ///
     /// @author kongweiguang
     fn dismissible_error_banner(
@@ -348,7 +356,7 @@ impl OperationsView {
             .into_any_element()
     }
 
-    /// 右栏反馈属于当前工具正文，只读系统监控区不渲染此条；错误与待核验消息支持手动关闭。
+    /// The feedback in the right rail belongs to the main text of the current tool. This information is not rendered in the read-only system monitoring area. Errors and messages that need verification can be manually disabled.
     ///
     /// @author kongweiguang
     fn compact_operation_feedback(
@@ -367,8 +375,11 @@ impl OperationsView {
             .map(|message| self.dismissible_error_banner(message, theme, cx))
     }
 
-    /// 将各领域区块作为明确导航项展示，活动状态不影响其共享的请求与连接生命周期。
-    /// 分区导航属于视图切换而非默认提交动作，使用 ghost + selected 柔和选中态避免与面板内提交按钮竞争。
+    /// Each sector is displayed as a distinct navigation item. The status of an activity does not
+    /// affect the lifecycle of its shared requests and connections. The partitioning of navigation
+    /// functions is considered a view-switching action, rather than a default submission mechanism.
+    /// The “ghost + selected” style is used to indicate selected items, thereby avoiding
+    /// competition with the submission buttons within the panel.
     ///
     /// @author kongweiguang
     fn render_section_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -419,7 +430,7 @@ impl OperationsView {
             .child(forwards)
     }
 
-    /// 目标只由连接导航显式提供；固定容器刷新的票据和分页在绘制时冻结，迟到回调不能改绑新目标。
+    /// The target is explicitly provided by the connection navigation mechanism. The tickets and pages of fixed containers are frozen during rendering. Late callbacks cannot be changed to a new target.
     ///
     /// @author kongweiguang
     fn render_header(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -559,7 +570,7 @@ impl OperationsView {
             )
     }
 
-    /// 固定容器面板只消费 Root 注入的类型化上下文；无上下文时明确展示不可用状态。
+    /// The Fixed Container panel only consumes the typed context injected by the Root component. If there is no context available, it will clearly indicate that the panel is unavailable.
     ///
     /// @author kongweiguang
     fn render_containers(
@@ -577,7 +588,7 @@ impl OperationsView {
     }
 }
 
-/// 详情按 main 的普通字段与独立 chip 分组；本次 inspect 的标签不从其它代次列表拼接。
+/// Details are organized by the common fields of the main generation and the independent chips. The tags inspected this time are not concatenated from other generations.
 ///
 /// @author kongweiguang
 fn container_inspect(
@@ -665,7 +676,7 @@ fn container_inspect(
         })
 }
 
-/// 普通字段沿用 main 的 11px 标签与 12px 值，资源页也复用同一间距契约。
+/// For regular fields, we continue to use the 11px and 12px values from the main section. The same spacing convention is also applied on resource pages.
 ///
 /// @author kongweiguang
 fn container_detail_row(
@@ -676,7 +687,7 @@ fn container_detail_row(
     container_detail_value(label, value, false, theme.for_inspector())
 }
 
-/// 从当前 GPUI 主题读取等宽字体令牌，消除裸 `"monospace"` 硬编码且不改动调用方签名。
+/// Read the uniform font token from the current GPUI theme. This eliminates the need for hard-coded `"monospace"` values, while still maintaining the original caller’s signature.
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -687,7 +698,7 @@ struct MonoDetailText {
 }
 
 impl RenderOnce for MonoDetailText {
-    /// 延迟到渲染阶段从 `cx.theme()` 获取系统等宽字族。
+    /// The delay is until the render stage, where system-width character sets are obtained from `cx.theme()`.
     ///
     /// @author kongweiguang
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -703,8 +714,10 @@ impl RenderOnce for MonoDetailText {
     }
 }
 
-/// 完整 ID 单独使用主题等宽字族；其它值使用统一正文语义字号。
-/// 已读快照中的空字符串与缺省值统一显示短横线，不把空白误作加载中，也不猜测容器用户。
+/// For the complete ID, use the theme-based font size alone; for other values, use a uniform body
+/// text font size. Empty strings and default values in the read snapshot are displayed with a
+/// hyphen. Blank spaces are not mistaken as being in the loading state, nor are container users
+/// guessed.
 ///
 /// @author kongweiguang
 fn container_detail_value(
@@ -756,7 +769,7 @@ fn container_detail_value(
         .child(value_element)
 }
 
-/// 多值字段各自保留 chip 和换行边界，避免把端口、argv 或标签合成不可辨识的一条文本。
+/// Each multi-value field retains its own indentation and line break boundaries, ensuring that ports, argv, or tags are not combined into a meaningless string of text.
 ///
 /// @author kongweiguang
 fn container_detail_chips(
@@ -811,7 +824,7 @@ fn container_detail_chips(
         )
 }
 
-/// 只给过长的连续词插入零宽断点，让 GPUI 按当前槽宽折行且不改复制源文本。
+/// Only long continuous words are treated by inserting zero-width breaks. This ensures that GPUI wraps to the next line while still maintaining the original text structure.
 ///
 /// @author kongweiguang
 fn add_container_detail_soft_breaks(value: &str) -> String {
@@ -863,12 +876,12 @@ fn add_container_detail_soft_breaks(value: &str) -> String {
     display
 }
 
-/// 按全局应用语言生成 owned 标签，让返回的元素不借用 locale 临时值。
+/// Generate the "owned" tag based on the global application language, ensuring that the returned elements do not borrow temporary values from the locale.
 fn localized_text(zh_cn: &str, en_us: &str) -> String {
     crate::locale::text(zh_cn, en_us).to_string()
 }
 
-/// 错误行使用成对主题颜色显示 application 公共错误信息。
+/// The incorrect lines are displayed using paired theme colors to represent common error messages in applications.
 fn error_row(message: &str, theme: ThemeTokens) -> impl IntoElement {
     div()
         .text_size(theme.text_xs)
@@ -876,7 +889,7 @@ fn error_row(message: &str, theme: ThemeTokens) -> impl IntoElement {
         .child(message.to_owned())
 }
 
-/// Section 卡片共用面板令牌，窄面板缩小留白以给正文保留可用宽度。
+/// In the Section card sharing panel, the narrow panel’s space is reduced to leave enough room for the text to be displayed.
 ///
 /// @author kongweiguang
 fn section(
@@ -903,7 +916,7 @@ fn section(
         .child(content)
 }
 
-/// 固定面板复用页头标题；窄固定栏去掉第二层卡片，避免工具栏内容被重复包壳。
+/// Fixed the header title of the panel reuse page; removed the second layer of cards from the narrow fixed sidebar, to prevent the toolbar content from being displayed repeatedly.
 ///
 /// @author kongweiguang
 fn section_page(
@@ -916,8 +929,10 @@ fn section_page(
     section_page_with_fill(title, content, theme, compact, fixed, false)
 }
 
-/// YAML 预览需要明确的高度链；其它运维列表继续按内容高度滚动。
-/// 外壳仅约束几何，阅读底色由内部内容区域绘制，避免嵌套透明度累加。
+/// The YAML preview requires a clear indication of the height of each element. Other operational
+/// lists continue to scroll down based on their content’s height. The shell only defines the
+/// geometric layout; the background color is determined by the content within, thereby avoiding any
+/// accumulation of transparency effects.
 ///
 /// @author kongweiguang
 fn section_page_with_fill(
@@ -957,14 +972,14 @@ fn section_page_with_fill(
     page.child(content)
 }
 
-/// 固定窄栏已有独立标题和刷新栏，正文不再重复增加一张面板卡片。
+/// The fixed narrow column already has a separate title bar and a refresh button. There is no need to add another panel card for the text content.
 ///
 /// @author kongweiguang
 fn is_fixed_compact_operations_panel(compact: bool, fixed: bool) -> bool {
     compact && fixed
 }
 
-/// 章节图标与 `plugins/tools.rs::builtin_presentation` 完全对齐，确保右栏与工作台视觉一致。
+/// The chapter icons are perfectly aligned with `plugins/tools.rs::builtin_presentation`, ensuring that the right rail matches the visual layout of the workbench.
 ///
 /// @author kongweiguang
 fn section_icon(section: OperationsSection) -> IconName {
@@ -976,7 +991,7 @@ fn section_icon(section: OperationsSection) -> IconName {
     }
 }
 
-/// 正常可接入时不占正文；受限时区分缺少终端和目标不匹配，避免泄漏内部状态术语。
+/// When access is allowed, it does not affect the main text; when access is restricted, it differentiates between situations where the terminal is missing and those where the target does not match the actual situation. This helps prevent the disclosure of sensitive internal information.
 ///
 /// @author kongweiguang
 fn tmux_attach_guidance(
@@ -998,7 +1013,7 @@ fn tmux_attach_guidance(
     }
 }
 
-/// 日志和 pane capture 限制展示字符数，并按 Unicode 字符截断避免越过 UTF-8 边界。
+/// Both log and pane captions are limited in the number of characters they can contain. Characters are truncated using Unicode encoding to prevent exceeding the UTF-8 character limit.
 ///
 /// @author kongweiguang
 pub(super) fn bounded_text(value: &str, limit: usize) -> String {

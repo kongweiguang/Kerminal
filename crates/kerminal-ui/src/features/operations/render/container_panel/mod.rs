@@ -1,4 +1,4 @@
-//! 跟随终端宿主的容器列表、Compose 项目、容器详情与只读容器信息面板。
+//! Follow the list of containers hosted by the host, Compose projects, container details, and read-only container information panels.
 //!
 //! @author kongweiguang
 
@@ -47,10 +47,10 @@ use list::{
 #[allow(unused_imports, reason = "供单元测试模块访问 Compose 元数据投影函数")]
 use project::{ComposeProjectDisplayMetadata, compose_project_display_metadata};
 
-/// 容器与 Compose 操作菜单的统一固定宽度。
+/// The container and Compose operation menu have a uniform fixed width.
 pub(super) const CONTAINER_MENU_WIDTH: Pixels = px(176.);
 
-/// 下拉/更多菜单与触发按钮之间的光学垂直偏移。
+/// The optical vertical offset between the drop-down menu/more options button and the trigger button.
 pub(super) const CONTAINER_MENU_OFFSET: Pixels = px(6.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,8 +59,10 @@ pub(super) enum ContainerRowActivation {
     Enter,
 }
 
-/// 列表首击和空格进入详情；仅运行中容器的 Enter 沿用直接进入终端的快捷入口。
-/// 鼠标双击不另设终端入口：首击切页后第二击会落到新页面，无法稳定命中同一行。
+/// Clicking on the top of the list or pressing the space key will bring up the details. For
+/// containers that are currently running, pressing Enter will directly open the terminal.
+/// Double-clicking with the mouse does not create a separate terminal window; the second click will
+/// land on a new page, making it impossible to reliably hit the same line twice.
 ///
 /// @author kongweiguang
 pub(super) fn container_row_activation(
@@ -80,7 +82,7 @@ pub(super) fn container_row_activation(
 }
 
 impl OperationsView {
-    /// includeStopped 是立即生效的列表查询条件；只在值变化后重读，避免重复开请求。
+    /// “includeStopped” is a list query condition that takes effect immediately. It is only reread after changes occur, thereby avoiding the need to send duplicate requests.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_host_container_include_stopped(
@@ -93,7 +95,7 @@ impl OperationsView {
         }
     }
 
-    /// 一键清空容器列表搜索词并恢复包含已停止容器，让用户从无匹配空态直接回到完整列表。
+    /// One-click clearing of container list search terms, along with restoration of the list including all active containers. This allows users to return to the complete list directly, without any empty results.
     ///
     /// @author kongweiguang
     pub(super) fn clear_container_list_filters(
@@ -122,7 +124,7 @@ impl OperationsView {
         }
     }
 
-    /// 解析容器默认打开目录：优先使用当前目标 inspect 返回的工作目录，缺失时回退根目录。
+    /// The default directory is opened when the container is resolved: The working directory returned by the current target's inspect is used first. If it is missing, the root directory will be used instead.
     ///
     /// @author kongweiguang
     pub(super) fn container_default_files_path(&self, target: &ContainerTarget) -> String {
@@ -136,7 +138,7 @@ impl OperationsView {
             .to_owned()
     }
 
-    /// Pin 转换只由 Root 修改 workspace，当前 ticket 将菜单动作固定到原容器和会话上下文。
+    /// The pinning conversion is only performed by the Root to modify the workspace. The current ticket fixes the menu actions within the original container and session context.
     ///
     /// @author kongweiguang
     pub(super) fn request_container_pin(
@@ -168,8 +170,10 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// Inspector 入口把显式 tab、完整目标与来源项目一起固定，再发起受 Root gate 保护的读取。
-    /// 项目容器页签进入时保留来源，返回按钮才能回到项目而不是跳到列表。
+    /// The Inspector interface fixes the explicit tabs, complete targets, and source items
+    /// together, then initiates a read operation protected by the Root gate. When navigating to the
+    /// project container tab, the source information remains intact so that the return button
+    /// allows users to return to the project instead of being directed to the list.
     ///
     /// @author kongweiguang
     pub(super) fn open_host_container_inspector(
@@ -200,7 +204,7 @@ impl OperationsView {
     }
 }
 
-/// 主机容器列表的分组方式与 main 版工具栏选项保持同一语义。
+/// The grouping method used in the host container list follows the same semantic rules as the toolbar options in the main version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::features::operations) enum ContainerHostGroupMode {
     #[default]
@@ -209,7 +213,7 @@ pub(in crate::features::operations) enum ContainerHostGroupMode {
     Flat,
 }
 
-/// Compose 页面只保存导航位置；YAML 预览通过共享文件服务读取，编辑入口另开中央工作区。
+/// The Compose page only saves the navigation positions; the YAML preview is retrieved through the shared file service, and the editing interface is located in a separate central workspace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::features::operations) enum ComposeProjectTab {
     #[default]
@@ -218,7 +222,7 @@ pub(in crate::features::operations) enum ComposeProjectTab {
     Yaml,
 }
 
-/// 容器详情 tab 仅切换已支持的 inspect 与 stats 请求。
+/// On the Container Details tab, you can switch between the inspect and stats requests that are supported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::features::operations) enum HostContainerTab {
     #[default]
@@ -226,7 +230,7 @@ pub(in crate::features::operations) enum HostContainerTab {
     Stats,
 }
 
-/// 宿主页的目标与当前 tab 同生共死，不能出现无目标的详情页或跨容器残留 tab。
+/// The target of the host page should coexist with the current tab. There should be no detailed pages without a target, nor any tabs that remain across containers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::features::operations) enum ContainerHostPage {
     #[default]
@@ -239,14 +243,14 @@ pub(in crate::features::operations) enum ContainerHostPage {
     },
 }
 
-/// 导航以宿主和 runtime 为作用域；同宿主不同 pane 保留页面，请求身份另由 action ticket 校验。
+/// The navigation is limited to the host and runtime; separate panes for the same host retain their own pages, while the request identity is verified through an action ticket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ContainerHostScope {
     host_id: Option<HostId>,
     runtime: ContainerRuntime,
 }
 
-/// 容器宿主页的纯展示状态；请求、结果与权限门禁继续由 OperationsView/Root 所有。
+/// The container host page is in a purely display state; requests, results, and permissions are still managed by OperationsView/Root.
 #[derive(Clone, Debug)]
 pub(in crate::features::operations) struct ContainerHostPresentation {
     scope: Option<ContainerHostScope>,
@@ -255,17 +259,17 @@ pub(in crate::features::operations) struct ContainerHostPresentation {
     page: ContainerHostPage,
     project_tab: ComposeProjectTab,
     container_tab: HostContainerTab,
-    /// 容器详情从 Compose 项目容器页签进入时保留来源，返回按钮回到该项目的容器页签。
+    /// When accessing the container details from the Compose project tab, the source of the information remains intact. The return button allows users to revert to the container tab of that project.
     container_origin: Option<ComposeProjectTarget>,
     selected_project: Option<ComposeProjectTarget>,
     selected_container: Option<ContainerTarget>,
     expanded_projects: Vec<ComposeProjectTarget>,
-    /// 监控面板原始 JSON 默认折叠，切换目标或容器时自动收起。
+    /// The original JSON data in the monitoring panel is folded by default. It will be automatically hidden when the target or container is changed.
     stats_raw_expanded: bool,
 }
 
 impl Default for ContainerHostPresentation {
-    /// 初始展示与主版一致：Compose 分组、纳入停止容器，且停留在宿主列表。
+    /// The initial display is consistent with the main page: Compose group is included, stop containers are activated, and it remains in the host list.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -286,7 +290,7 @@ impl Default for ContainerHostPresentation {
 }
 
 impl ContainerHostPresentation {
-    /// 仅在实际宿主/runtime 变化时清理导航；main 会保留搜索、分组和停止容器筛选。
+    /// The navigation is only cleared when the host changes during runtime. The main function retains the ability to search, group, and stop container filtering.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn reset_for_target(
@@ -313,14 +317,14 @@ impl ContainerHostPresentation {
         true
     }
 
-    /// 返回主机列表当前显示的停止容器开关值，供 typed list query 使用。
+    /// Returns the currently displayed status values for containers that are stopped. This information is used in typed list queries.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn include_stopped(&self) -> bool {
         self.include_stopped
     }
 
-    /// 更新停止容器筛选并指示调用方是否应重读列表。
+    /// Updates the container filtering criteria, and indicates whether the caller should re-read the list.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_include_stopped(
@@ -332,14 +336,14 @@ impl ContainerHostPresentation {
         changed
     }
 
-    /// 返回分组方式，保证下拉状态与列表投影共享同一来源。
+    /// Return to the grouping method, ensuring that the dropdown list and the list projection share the same source.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn group_mode(&self) -> ContainerHostGroupMode {
         self.group_mode
     }
 
-    /// 更新分组方式并指示调用方是否需要重建列表投影。
+    /// Update the grouping method, and indicate whether the caller needs to rebuild the list projections.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_group_mode(
@@ -351,14 +355,14 @@ impl ContainerHostPresentation {
         changed
     }
 
-    /// 暴露当前页面的不可变快照，渲染分支不复制或猜测详情目标。
+    /// Expose the immutable snapshot of the current page, and do not copy or guess details for the render branch.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn page(&self) -> &ContainerHostPage {
         &self.page
     }
 
-    /// 返回 Compose 项目是否展开，按完整执行 target 匹配而非展示名称。
+    /// Returns whether the Compose item is expanded. It performs a full match based on the target, rather than just displaying the name of the item.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn is_project_expanded(
@@ -370,7 +374,7 @@ impl ContainerHostPresentation {
             .any(|expanded| expanded == target)
     }
 
-    /// 选中项目按完整 target 保留，返回列表时仍能表现原选择。
+    /// The selected items will be retained as complete targets. When you return to the list, the items will still appear as they were originally selected.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn is_project_selected(
@@ -380,7 +384,7 @@ impl ContainerHostPresentation {
         self.selected_project.as_ref() == Some(target)
     }
 
-    /// 选中容器按完整 target 保留，列表重排后仍能标出同一对象。
+    /// If a container is selected, it will be retained as part of the complete target. Even after the list is rearranged, the same object can still be identified.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn is_container_selected(
@@ -390,7 +394,7 @@ impl ContainerHostPresentation {
         self.selected_container.as_ref() == Some(target)
     }
 
-    /// 切换 Compose 项目折叠状态，完整 target 防止同名项目相互影响。
+    /// Switch the Compose project's folding state. This ensures that multiple projects with the same name do not interfere with each other.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_project_expanded(
@@ -408,7 +412,7 @@ impl ContainerHostPresentation {
         }
     }
 
-    /// 返回宿主列表时清空容器来源；列表自身的筛选和展开状态保留。
+    /// When returning the host list, clear the source of the container; retain the filtering and expansion states of the list itself.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn navigate_to_list(&mut self) {
@@ -417,7 +421,7 @@ impl ContainerHostPresentation {
         self.stats_raw_expanded = false;
     }
 
-    /// 打开项目详情时回到 Overview，与主版每次从列表选择项目的行为一致。
+    /// When you open the project details page, you will be redirected to the Overview page. This behavior is similar to how users select projects from the list in the main interface.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn select_project(&mut self, target: ComposeProjectTarget) {
@@ -429,7 +433,7 @@ impl ContainerHostPresentation {
         self.page = ContainerHostPage::ComposeProject { target };
     }
 
-    /// 行菜单操作只更新选择，保留当前列表或项目页面；项目页内不丢项目选择。
+    /// When performing menu operations, only the selected items are updated. The current list or item page remains unchanged. No items in the list will be lost as a result of this operation.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn select_container_row(
@@ -443,7 +447,7 @@ impl ContainerHostPresentation {
         }
     }
 
-    /// 普通列表导航沿用当前 tab；Compose 子页和显式入口可传入 tab 覆盖默认状态。
+    /// The navigation in the regular list continues to use the current tab. For the Compose sub-page and explicit entries, it’s possible to specify a different tab to override the default behavior.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn select_container_for_inspection(
@@ -454,7 +458,7 @@ impl ContainerHostPresentation {
         self.select_container_with_origin(target, None, tab);
     }
 
-    /// 从项目容器页签进入时记录来源项目，返回时恢复该项目容器页签与选中对象。
+    /// When navigating to the “Project Containers” tab, the source project is recorded. Upon returning, the “Project Containers” tab and the selected objects will be restored.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn select_container_in_project(
@@ -466,7 +470,7 @@ impl ContainerHostPresentation {
         self.select_container_with_origin(target, Some(project), tab);
     }
 
-    /// 容器页的来源与 tab 一次写入，避免页面、项目选择和返回目标分属不同步更新。
+    /// The source of the container page is synchronized with the tab’s data, ensuring that changes to pages, items, and targets are updated in tandem. This prevents inconsistencies between different elements on the page.
     ///
     /// @author kongweiguang
     fn select_container_with_origin(
@@ -490,7 +494,7 @@ impl ContainerHostPresentation {
         self.page = ContainerHostPage::Container { target };
     }
 
-    /// 返回来源项目并保留项目容器页签与容器行选中；来源由调用方确认后才使用。
+    /// Return to the source project, and keep the “Project Containers” tab and the selected containers intact. The source will only be used after being confirmed by the caller.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn return_to_project(
@@ -504,7 +508,7 @@ impl ContainerHostPresentation {
         self.page = ContainerHostPage::ComposeProject { target: project };
     }
 
-    /// 返回当前容器详情记录的来源项目；列表和其它入口进入的详情为 None。
+    /// Returns the source project from which the current container details were obtained. For details related to entries from other sources, the value is “None”.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn container_origin(
@@ -513,14 +517,14 @@ impl ContainerHostPresentation {
         self.container_origin.as_ref()
     }
 
-    /// 更新项目详情 tab，仅对当前项目页有效。
+    /// The Update Project Details tab is only valid for the current project page.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_project_tab(&mut self, next_tab: ComposeProjectTab) {
         self.project_tab = next_tab;
     }
 
-    /// 更新容器详情 tab，仅对当前 inspector 有效。
+    /// Update the container details page. This operation is only applicable to the current inspector.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_container_tab(
@@ -530,28 +534,28 @@ impl ContainerHostPresentation {
         self.container_tab = next_tab;
     }
 
-    /// 返回当前 Compose 页签，列表与其它详情页不改写该值。
+    /// Return to the current Compose tab. Do not modify the values in the list or other details pages.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn project_tab(&self) -> ComposeProjectTab {
         self.project_tab
     }
 
-    /// 返回当前容器页签，容器目标变化时仍由 target-specific 读取状态隔离内容。
+    /// Return to the current container tab. Even when the container’s destination changes, the status information remains retrieved using target-specific methods.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn container_tab(&self) -> HostContainerTab {
         self.container_tab
     }
 
-    /// 返回监控原始 JSON 折叠区的展开状态；默认折叠以免大段 JSON 喧宾夺主。
+    /// Returns the expanded state of the original JSON data used for monitoring purposes. By default, the data is collapsed to avoid overwhelming the display with lengthy JSON strings.
     ///
     /// @author kongweiguang
     pub(super) fn stats_raw_expanded(&self) -> bool {
         self.stats_raw_expanded
     }
 
-    /// 切换监控原始 JSON 折叠区展开状态。
+    /// Switch between the expanded and collapsed states of the original JSON format used for monitoring.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_stats_raw_expanded(&mut self) {
@@ -559,7 +563,7 @@ impl ContainerHostPresentation {
     }
 }
 
-/// 根据 Root 提供的类型化上下文绘制对应面板，绝不从主机选择状态推断容器目标。
+/// Based on the typed context provided by Root, the corresponding panel is drawn. It is never possible to infer the container’s target from the host selection state.
 ///
 /// @author kongweiguang
 pub(super) fn render(
@@ -581,7 +585,7 @@ pub(super) fn render(
     }
 }
 
-/// 不可用状态复用共享空态结构展示 Root 给出的具体原因，不尝试读取本机或切换到其它容器。
+/// The “unavailable” state is reused, and the empty structure is used for display. The specific reason is provided by Root. No attempt is made to read from the local device or switch to another container.
 ///
 /// @author kongweiguang
 fn render_unavailable(reason: ContainerPanelUnavailableReason, theme: ThemeTokens) -> AnyElement {
@@ -601,7 +605,7 @@ fn render_unavailable(reason: ContainerPanelUnavailableReason, theme: ThemeToken
     .into_any_element()
 }
 
-/// 宿主模式只列当前 Root 绑定的 host/runtime；常用读取保持直达，写操作集中在菜单。
+/// The host mode only lists the hosts/runtime bound to the current Root. Reading operations are typically performed directly, while writing operations are concentrated in the menu.
 ///
 /// @author kongweiguang
 fn render_host(
@@ -620,7 +624,7 @@ fn render_host(
     }
 }
 
-/// 统一构造共享分段页签槽内的单项按钮，采用柔和选中色并杜绝 `.primary()` 冒充页签。
+/// Standardize the appearance of individual buttons within the Shared Segment Tab slot. Use a gentle selection color, and ensure that `.primary()` does not appear as a tab.
 ///
 /// @author kongweiguang
 pub(super) fn segmented_tab_button(
@@ -629,7 +633,7 @@ pub(super) fn segmented_tab_button(
     selected: bool,
     theme: ThemeTokens,
 ) -> Button {
-    // 随密度缩放并与 `segmented_tab_bar` 的外槽内距配对，保持同心圆角与紧凑高度。
+    // It scales with the density and is paired with the outer spacing of `segmented_tab_bar` to maintain concentric rounded corners and compact layout.
     let segment_height = theme.metrics.control_height - theme.metrics.gap * 0.5;
     Button::new(id)
         .compact()
@@ -661,7 +665,7 @@ pub(super) fn segmented_tab_button(
         )
 }
 
-/// 顶栏图标按钮统一采用 `theme.metrics.control_height` 与 `theme.control_radius` 保持基线齐平。
+/// The icons and buttons in the top bar are uniformly arranged at a baseline level, with `theme.metrics.control_height` and `theme.control_radius` being the specific values used for them.
 ///
 /// @author kongweiguang
 pub(super) fn header_icon_button(
@@ -676,7 +680,7 @@ pub(super) fn header_icon_button(
         .rounded(theme.control_radius)
 }
 
-/// 根据当前状态复用 main 的生命周期可用条件，避免把强制删除或不支持状态增加到菜单。
+/// Based on the current status, we will reuse the available conditions for the lifecycle of the main component. This helps to avoid including any forced deletion or unsupported states in the menu.
 ///
 /// @author kongweiguang
 pub(super) fn can_run_host_container_action(
@@ -702,7 +706,7 @@ pub(super) fn can_run_host_container_action(
     }
 }
 
-/// 生命周期菜单在不同入口共用同一套动词。
+/// The lifecycle menu uses the same set of verbs across different sections.
 ///
 /// @author kongweiguang
 pub(super) fn container_action_label(action: ContainerAction) -> SharedString {
@@ -714,7 +718,7 @@ pub(super) fn container_action_label(action: ContainerAction) -> SharedString {
     }
 }
 
-/// 以领域状态命名状态标签，避免根据 Docker 返回的可变 status 文案推断语义。
+/// Use descriptive names for state labels, avoiding reliance on the variable wording provided by Docker to determine their meaning.
 ///
 /// @author kongweiguang
 pub(super) fn container_status_group_label(status: ContainerStatus) -> SharedString {
@@ -729,7 +733,7 @@ pub(super) fn container_status_group_label(status: ContainerStatus) -> SharedStr
     }
 }
 
-/// 容器状态点的语义颜色映射；始终配合文字或 Tooltip 共同表达状态。
+/// Semantic color mapping for container status indicators; these colors are always used in conjunction with text or tooltips to convey the status clearly.
 ///
 /// @author kongweiguang
 pub(super) fn container_status_color(
@@ -746,7 +750,7 @@ pub(super) fn container_status_color(
     }
 }
 
-/// 分组菜单与当前界面语言同步，避免切换语言后只改变部分选项。
+/// The grouped menu remains synchronized with the current interface language, ensuring that only the necessary options change when the language is switched.
 ///
 /// @author kongweiguang
 pub(super) fn container_group_mode_label(mode: ContainerHostGroupMode) -> SharedString {
@@ -757,7 +761,7 @@ pub(super) fn container_group_mode_label(mode: ContainerHostGroupMode) -> Shared
     }
 }
 
-/// runtime 名称使用领域枚举，不从容器状态或标题解析。
+/// Enumeration of fields used for the runtime name; these fields are not determined based on container status or headers.
 ///
 /// @author kongweiguang
 pub(super) fn container_runtime_label(runtime: ContainerRuntime) -> &'static str {
@@ -767,7 +771,7 @@ pub(super) fn container_runtime_label(runtime: ContainerRuntime) -> &'static str
     }
 }
 
-/// 返回另一套受支持的容器运行时，用于无数据错误态提供快捷切换入口。
+/// It returns to another supported container runtime, providing a quick way to switch between different environments when there are no data errors.
 ///
 /// @author kongweiguang
 pub(super) fn alternate_container_runtime(runtime: ContainerRuntime) -> ContainerRuntime {
@@ -777,7 +781,7 @@ pub(super) fn alternate_container_runtime(runtime: ContainerRuntime) -> Containe
     }
 }
 
-/// 容器行与详情页共享操作菜单：按查看/文件/固定与生命周期分组，详情页不重复自身入口。
+/// The container row and details page share the same operation menu. Options are organized by category: View/File/Fixed, etc. The details page does not duplicate the same option again.
 ///
 /// @author kongweiguang
 #[allow(
@@ -982,7 +986,7 @@ pub(super) fn container_actions_menu(
         .offset(CONTAINER_MENU_OFFSET)
 }
 
-/// 项目菜单与容器菜单使用同一分组和危险色；查看详情不依赖写操作可用性。
+/// The project menu and container menu use the same grouping schemes and color conventions. Accessing these menus does not depend on the availability of write operations.
 ///
 /// @author kongweiguang
 #[allow(
@@ -1090,7 +1094,7 @@ pub(super) fn compose_actions_menu(
         .offset(CONTAINER_MENU_OFFSET)
 }
 
-/// 取消只发送协作信号，动画保留到服务回执；不能把取消点击当作远端已停止。
+/// Cancel only sends collaboration signals, while the animation remains until the service receives a confirmation. Do not consider the cancel button click as indicating that the remote process has stopped.
 ///
 /// @author kongweiguang
 pub(super) fn container_cancel_button(
@@ -1125,7 +1129,7 @@ pub(super) fn container_cancel_button(
     )
 }
 
-/// 只读页错误使用主题错误色并在窄栏显式折行，避免完整原因被裁切后无法判断如何重试。
+/// The read-only page error uses incorrect colors for formatting, and explicit line breaks are applied in narrow columns. This prevents the complete error message from being truncated, thereby avoiding the need to retry the operation.
 ///
 /// @author kongweiguang
 pub(super) fn container_read_error_row(message: &str, theme: ThemeTokens) -> impl IntoElement {
@@ -1141,7 +1145,7 @@ pub(super) fn container_read_error_row(message: &str, theme: ThemeTokens) -> imp
         .child(display_message)
 }
 
-/// 复制按钮贴近已加载内容并标明其范围，避免图标隐藏具体复制对象。
+/// The copy button is positioned close to the already loaded content, with clear indications of its scope. This ensures that the icon doesn’t obscure the specific object that needs to be copied.
 ///
 /// @author kongweiguang
 pub(super) fn copy_button(

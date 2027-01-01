@@ -1,4 +1,4 @@
-//! 插件表单由连接面板持有，统一处理草稿、异步操作和未知提交结果。
+//! The plugin form is managed by the connection panel, which handles all aspects related to draft submissions, asynchronous operations, and handling unknown submission results.
 //!
 //! @author kongweiguang
 
@@ -44,7 +44,7 @@ struct HostedForm {
     readback: Option<Option<PluginHost>>,
 }
 
-/// 一个窗口持有各类型草稿；切换协议不销毁其他插件的输入。
+/// One window can hold multiple types of drafts. Switching protocols does not cause the destruction of other plugins’ inputs.
 #[derive(Default)]
 pub(super) struct PluginHostForms {
     factories: Arc<HostFormFactories>,
@@ -56,45 +56,45 @@ pub(super) struct PluginHostForms {
 }
 
 impl PluginHostForms {
-    /// 加载和已创建的实例均属于编辑任务，Root 需要维持同一弹层。
+    /// Both the loaded instances and the created instances are part of the editing tasks. The Root needs to maintain the same popover level.
     pub(super) fn is_open(&self) -> bool {
         self.loading.is_some() || !self.forms.is_empty()
     }
 
-    /// 当前可见表单与其他协议草稿分开持有。
+    /// The currently visible form is stored separately from other draft documents.
     pub(super) fn has_active(&self) -> bool {
         self.active.is_some()
     }
 
-    /// 加载时仅展示已有弹层，不提前创建未经校验的实例。
+    /// Only the existing popovers are displayed during loading, and no unverified instances are created in advance.
     pub(super) fn is_loading(&self) -> bool {
         self.loading.is_some()
     }
 
-    /// 失败时保留原始身份，只有明确重试才重新读取该记录。
+    /// When a failure occurs, the original identity is retained. Only after a clear decision to retry will the record be reloaded again.
     pub(super) fn loading_error(&self) -> Option<&str> {
         self.loading_error.as_deref()
     }
 
-    /// 已保存记录不允许通过协议栏切换成另一种类型。
+    /// Saved records cannot be switched to another type using the protocol panel.
     pub(super) fn active_is_existing(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.original.is_some())
     }
 
-    /// 未知提交在整个编辑任务范围内阻止关闭、切换和重试。
+    /// Unknown submissions prevent the completion, switching, and retrying of the entire editing process.
     pub(super) fn write_blocked(&self) -> bool {
         self.forms
             .values()
             .any(|form| matches!(form.phase, Phase::Saving | Phase::Unknown | Phase::Reading))
     }
 
-    /// 所有未展示的插件草稿也参加丢弃确认。
+    /// All unshown plugin drafts are also included in the process of confirmation for deletion.
     pub(super) fn is_dirty(&self, cx: &App) -> bool {
         self.forms.values().any(|form| form.instance.is_dirty(cx))
     }
 
-    /// 显式聚焦才交还给插件，避免重绘时改变用户焦点。
+    /// The explicit focus is returned to the plugin to avoid changing the user's focus during repainting.
     pub(super) fn focus_active(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let Some(form) = self.active_form_mut() else {
             return false;
@@ -103,7 +103,7 @@ impl PluginHostForms {
         true
     }
 
-    /// 切换协议时取消当前测试，实例和草稿留待用户返回。
+    /// When switching protocols, the current tests and instances will be canceled, and they will remain as drafts for the user to review later.
     pub(super) fn deactivate(&mut self) {
         if let Some(form) = self.active_form_mut()
             && let Some(cancel) = &form.cancellation
@@ -113,7 +113,7 @@ impl PluginHostForms {
         self.active = None;
     }
 
-    /// 关闭时传播取消并使已经排队的回执失效。
+    /// When it is closed, the cancel operation will be propagated, and any queued receipts will become invalid.
     pub(super) fn clear(&mut self) {
         for form in self.forms.values_mut() {
             if let Some(cancel) = form.cancellation.take() {
@@ -127,17 +127,17 @@ impl PluginHostForms {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// 渲染只借用当前实例，不复制或重建 GPUI 实体。
+    /// The render only borrows the current instance, without copying or reconstructing the GPUI entity.
     fn active_form(&self) -> Option<&HostedForm> {
         self.forms.get(self.active.as_ref()?)
     }
 
-    /// 状态变更只作用于当前明确选定的插件类型。
+    /// The status change only applies to the currently selected plugin type.
     fn active_form_mut(&mut self) -> Option<&mut HostedForm> {
         self.forms.get_mut(self.active.as_ref()?)
     }
 
-    /// 协议栏使用注册表提供的稳定顺序与名称。
+    /// The protocol column uses the stable order and names provided by the registry.
     pub(super) fn options(&self) -> Vec<(String, gpui_kit::SharedString)> {
         self.factories
             .iter()
@@ -145,47 +145,47 @@ impl PluginHostForms {
             .collect()
     }
 
-    /// 显示与选择使用同一个类型身份，避免仅凭标签判断。
+    /// It’s important to use the same type of identities for both display and selection purposes, rather than relying solely on tags for judgment.
     pub(super) fn active_type(&self) -> Option<&str> {
         self.active.as_deref()
     }
 
-    /// 绘制使用插件保留的视图句柄。
+    /// Draw the view handle retained by the plugin.
     pub(super) fn view(&self) -> Option<gpui_kit::AnyView> {
         self.active_form().map(|form| form.instance.view())
     }
 
-    /// 保存和探测的操作态只由 owner 修改。
+    /// The operations related to saving and detecting data can only be modified by the owner.
     pub(super) fn busy(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.phase != Phase::Idle)
     }
 
-    /// 只有未知结果才能发起或显示读回操作。
+    /// Only when the outcome is unknown can a read-back operation be initiated or performed.
     pub(super) fn unknown(&self) -> bool {
         self.active_form()
             .is_some_and(|form| matches!(form.phase, Phase::Unknown | Phase::Reading))
     }
 
-    /// 等待读回时防止同一主机产生并发核对。
+    /// Prevents concurrent checks from occurring on the same host during the read-back process.
     pub(super) fn reading(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.phase == Phase::Reading)
     }
 
-    /// 只有成功读回后才允许用户采用持久状态。
+    /// Users can access the persistent state only after the data is successfully read back.
     pub(super) fn has_readback(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.readback.is_some())
     }
 
-    /// 测试按钮由实例能力与实际运行状态共同决定。
+    /// The status of the test button is determined by both the capabilities of the instance and its actual operating conditions.
     pub(super) fn supports_test(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.instance.supports_test())
     }
 
-    /// 探测取消与保存取消具有不同语义，不能中断可能已提交的写入。
+    /// Canceling detection and saving have different meanings, and it is not allowed to interrupt any potentially submitted writes.
     pub(super) fn testing(&self) -> bool {
         self.active_form()
             .is_some_and(|form| form.phase == Phase::Testing)
@@ -193,13 +193,13 @@ impl PluginHostForms {
 }
 
 impl ConnectionsPanel {
-    /// 组合根注入已核对的工厂；表单不会获得 Root 或配置仓储句柄。
+    /// The combined root is injected into the verified factory; forms will not receive the Root or configuration storage handle.
     pub fn with_host_form_factories(mut self, factories: Arc<HostFormFactories>) -> Self {
         self.plugin_forms.factories = factories;
         self
     }
 
-    /// 新建入口保留现有协议草稿；重复选择恢复原实例和焦点。
+    /// The new entry retains the existing protocol draft. Select the original instance and the focus again to restore the previous settings.
     pub(super) fn activate_plugin_form(
         &mut self,
         type_id: &str,
@@ -266,7 +266,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 编辑始终按主机 ID 重新读取配置，避免从旧导航快照产生写入候选。
+    /// The editing process always reads the configuration again based on the host ID, to avoid generating write candidates from old navigation snapshots.
     pub fn begin_edit_plugin_host(
         &mut self,
         host_id: HostId,
@@ -279,7 +279,7 @@ impl ConnectionsPanel {
         self.start_plugin_host_load(host_id, cx);
     }
 
-    /// 读取失败保留同一个目标，避免重试时跟随变化的导航选择。
+    /// If the read operation fails, keep the same target unchanged. This helps prevent changes in navigation choices during retries.
     pub(super) fn retry_plugin_host_load(&mut self, cx: &mut Context<Self>) {
         if self.plugin_forms.loading_error.is_none() {
             return;
@@ -289,7 +289,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 每次读取使用新世代，关闭或再次尝试后不能接纳旧结果。
+    /// Each time a read operation is performed, a new generation of results is used. Old results cannot be accepted after they have been closed or tried again.
     fn start_plugin_host_load(&mut self, host_id: HostId, cx: &mut Context<Self>) {
         self.plugin_forms.generation = self.plugin_forms.generation.wrapping_add(1);
         let generation = self.plugin_forms.generation;
@@ -340,7 +340,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 测试使用未保存输入并传播取消，完成前不允许覆盖该实例的字段。
+    /// The test uses unsaved inputs and cancels them. It is not allowed to overwrite the fields of this instance before completion.
     pub(super) fn test_plugin_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(type_id) = self.plugin_forms.active.clone() else {
             return;
@@ -407,7 +407,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 预分配 ID 并冻结候选后执行 CAS；未知结果保留原候选供精确读回。
+    /// Pre-allocate an ID and freeze the candidate objects before executing the CAS operation. For unknown results, keep the original candidate for precise recovery.
     pub(super) fn save_plugin_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving
             || self.plugin_forms.write_blocked()
@@ -537,7 +537,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 已确认回执才关闭表单并通知导航刷新，避免把受理当作保存完成。
+    /// Only after confirming the receipt will the form be closed, and notifications will be sent to update the navigation interface. This ensures that the acceptance of the request is recognized as complete before the action is saved.
     fn finish_plugin_form_save(
         &mut self,
         host: PluginHost,
@@ -550,7 +550,7 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 未知结果只读原 ID；与候选一致或确认仍为基线时才自动解除对应门禁。
+    /// The unknown result can only read the original ID; the corresponding gate will be automatically removed only when it matches the candidate or is confirmed to be the baseline.
     pub(super) fn readback_plugin_form(&mut self, cx: &mut Context<Self>) {
         let Some(type_id) = self.plugin_forms.active.clone() else {
             return;
@@ -604,7 +604,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 用户明确采用读回后即可结束未知提交；类型变化时关闭旧表单，避免把新配置送入旧工厂。
+    /// Users can now choose to read the data back directly, thereby avoiding any unnecessary processing for unknown submissions. When the type of submission changes, the old form should be closed to prevent new configurations from being applied in the wrong way.
     pub(super) fn use_plugin_readback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(type_id) = self.plugin_forms.active.clone() else {
             return;
@@ -674,7 +674,7 @@ impl ConnectionsPanel {
 #[path = "../../../tests/unit/plugin_host_form_recovery.rs"]
 mod tests;
 
-/// 读回必须匹配主机身份、公共字段及已解码配置，不能仅凭 revision 宣称候选已提交。
+/// The readback must match the host identity, common fields, and decoded configurations. It cannot rely solely on the “revision” field to determine whether a candidate has been successfully submitted.
 fn plugin_readback_matches(
     host: &PluginHost,
     draft: &PluginHostDraft,
@@ -693,7 +693,7 @@ fn plugin_readback_matches(
 
 #[cfg(feature = "right-rail-acceptance")]
 impl ConnectionsPanel {
-    /// 原生验收选择插件主机类型；沿用协议栏的生产入口，不直接构造表单项。
+    /// For native acceptance, the plugin host type needs to be selected. Use the same production entry point as used in the protocol section; do not create a separate form entry directly.
     pub fn acceptance_activate_plugin_form(
         &mut self,
         type_id: &str,
@@ -703,7 +703,7 @@ impl ConnectionsPanel {
         self.activate_plugin_form(type_id, window, cx);
     }
 
-    /// 返回活动表单身份、阶段、控件值与面板文案；未打开时明确返回空。
+    /// Returns the identity of the activity form, its stage, control values, and panel text. If the form is not open, it returns an empty value.
     pub fn acceptance_plugin_form_snapshot(&self, cx: &App) -> Option<serde_json::Value> {
         let type_id = self.plugin_forms.active.as_ref()?;
         let form = self.plugin_forms.forms.get(type_id)?;
@@ -724,7 +724,7 @@ impl ConnectionsPanel {
         }))
     }
 
-    /// 按 schema 指针写入活动表单；生产默认实现拒绝，只有支持验收的表单接受。
+    /// Write to active forms using the schema pointer. By default, all requests are rejected; only those forms that meet acceptance criteria will be accepted.
     pub fn acceptance_plugin_form_set_field(
         &mut self,
         path: &str,
@@ -743,12 +743,12 @@ impl ConnectionsPanel {
         form.instance.acceptance_set_field(path, value, window, cx)
     }
 
-    /// 走生产测试按钮同一入口，异步回执由面板状态和被冻结控件证明。
+    /// Click the “Production Testing” button through the same interface. Asynchronous notifications are confirmed by the panel status and the frozen controls involved.
     pub fn acceptance_plugin_form_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.test_plugin_form(window, cx);
     }
 
-    /// 走生产保存按钮同一入口，Vault 准备和 CAS 仍由正式服务完成。
+    /// By clicking the “Production and Storage” button, the processes related to Vault preparation and CAS management will still be handled by the official service.
     pub fn acceptance_plugin_form_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_plugin_form(window, cx);
     }

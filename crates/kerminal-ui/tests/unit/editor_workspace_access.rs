@@ -1,4 +1,4 @@
-//! Workspace 文件访问权限与文件系统权限的合并规则。
+//! Rules for combining workspace file access permissions with file system permissions.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::{
 };
 use kerminal_domain::files::editor::EditorPhase;
 
-/// 验证只读策略只能收紧权限，且可编辑 workspace 不会解除 provider 的只读限制。
+/// Verifying the read-only policy only serves to restrict permissions. Editing the workspace does not circumvent the read-only restrictions imposed by the provider.
 #[test]
 fn workspace_access_never_loosens_file_system_readonly() {
     assert!(effective_readonly(true, false));
@@ -16,7 +16,7 @@ fn workspace_access_never_loosens_file_system_readonly() {
     assert!(!effective_readonly(false, false));
 }
 
-/// Dirty/Conflict/Unknown 仍可进入原确认读回；任一标签的保存都可能仍拥有后续确认，必须拒绝新重载。
+/// Dirty/Conflict/Unknown tags can still be read back from the original confirmation process. Saving any of these tags may still require further confirmation, so new reloads must be avoided.
 ///
 /// @author kongweiguang
 #[test]
@@ -53,7 +53,7 @@ fn user_reload_request_preserves_existing_confirmation_and_io_owners() {
     ));
 }
 
-/// 只有 Clean/Ready 的当前缓冲可直接读回；未知、冲突、加载和关闭意图均保留确认。
+/// Only the currently buffered data that is in the “Clean/Ready” state can be read back. Data that is in the “Unknown”, “Conflict”, “Loading”, or “Closed” states remains unprocessed.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn clean_ready_reload_skips_confirmation_only_when_safe() {
     }
 }
 
-/// A 的保存回执仍可能发起确认，B 即使 Ready 也不能抢占同一根层确认槽；保存收尾后恢复入口。
+/// The save receipt of A may still trigger confirmation. Even if B is in the Ready state, it cannot preempt the same layer confirmation slot. After the cleanup is completed, the entry can be resumed.
 ///
 /// @author kongweiguang
 #[test]
@@ -105,7 +105,7 @@ fn another_tab_save_blocks_reload_confirmation_until_receipt_finishes() {
     ));
 }
 
-/// 右键菜单仅对捕获代次仍存活的同一编辑器标签执行，关闭或重开后失效。
+/// The right-click menu only applies to the same editor tag that is still alive in the captured generation. It becomes ineffective if the editor is closed or reopened.
 ///
 /// @author kongweiguang
 #[test]
@@ -115,7 +115,7 @@ fn editor_tab_actions_require_the_captured_load_generation() {
     assert!(!editor_tab_generation_matches(None, 7));
 }
 
-/// 复制只取 endpoint 的路径文本，不把远端身份或协议包装写入剪贴板。
+/// The copy operation only takes the path text of the endpoint, without saving any information about the remote identity or protocol in the clipboard.
 ///
 /// @author kongweiguang
 #[test]

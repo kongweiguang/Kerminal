@@ -1,4 +1,4 @@
-//! 终端增强覆盖层的纯几何：只使用当前快照身份和可见网格。
+//! Pure geometry for terminal enhancement overlays: only uses the current snapshot identity and the visible grid.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_terminal::snapshot::{TerminalPoint, TerminalRow};
 
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 快照绝对行不保证从零开始；只接受真实存在且仍位于裁剪视口内的 cell。
+/// Snapshot absolute rows are not guaranteed to start at zero; only cells that actually exist and still fall inside the clipped viewport are accepted.
 ///
 /// @author kongweiguang
 pub(super) fn visible_cell(
@@ -26,7 +26,7 @@ pub(super) fn visible_cell(
         .map(|row| (row.viewport_row, point.column))
 }
 
-/// 先以快照身份确认可见 cell，再复用终端度量计算绘制点；两种覆盖层共享此路径。
+/// Confirms visible cells against the snapshot identity first, then reuses terminal metrics to compute paint points; both overlay kinds share this path.
 ///
 /// @author kongweiguang
 pub(super) fn visible_cell_origin(
@@ -45,9 +45,9 @@ pub(super) fn visible_cell_origin(
     ))
 }
 
-/// GPUI 固定宽度按字形数推进；连字吞掉多个 ASCII 字节后须按 cluster 字节索引纠正后续列。
+/// GPUI advances fixed width per glyph count; once a ligature swallows multiple ASCII bytes, subsequent columns must be corrected by the cluster byte index.
 ///
-/// 仅在发现连续索引跳跃且实际位置偏离时复制缓存布局；同一 cluster 的多个字形保持相对位置。
+/// Only copies the cached layout when consecutive index jumps are detected and actual positions diverge; multiple glyphs of the same cluster keep their relative positions.
 ///
 /// @author kongweiguang
 pub(super) fn align_ascii_ligatures(line: &mut ShapedLine, cell_width: Pixels) {
@@ -66,7 +66,7 @@ pub(super) fn align_ascii_ligatures(line: &mut ShapedLine, cell_width: Pixels) {
     **line = Arc::new(layout);
 }
 
-/// 非单调 cluster 不猜测方向；普通 ASCII 行不复制 GPUI 已缓存的布局。
+/// Non-monotonic clusters never guess a direction; plain ASCII rows do not copy the layout already cached by GPUI.
 ///
 /// @author kongweiguang
 pub(super) fn ascii_ligatures_need_alignment(runs: &[ShapedRun], cell_width: Pixels) -> bool {
@@ -96,10 +96,10 @@ pub(super) fn ascii_ligatures_need_alignment(runs: &[ShapedRun], cell_width: Pix
     needed
 }
 
-/// 只平移整个 cluster 并保留字形内偏移，避免连字后的普通字挤到已占用的格子。
+/// Only translates the whole cluster while preserving intra-glyph offsets, so plain characters after a ligature do not get squeezed into occupied cells.
 ///
-/// `gpui 0.3` 的 `ShapedGlyphs` 不直接暴露 `&mut [ShapedGlyph]` 以保护 `GlyphIndexOrder`
-/// 不变量；这里仅平移 `position.x`（不改 `index`）并按原序重建，保持零额外上游补丁。
+/// `gpui 0.3`'s `ShapedGlyphs` does not expose `&mut [ShapedGlyph]` directly in order to protect the
+/// `GlyphIndexOrder` invariant; here we only translate `position.x` (leaving `index` unchanged) and rebuild in original order, keeping zero extra upstream patches.
 ///
 /// @author kongweiguang
 pub(super) fn align_ascii_ligature_runs(runs: &mut [ShapedRun], cell_width: Pixels) {
@@ -132,7 +132,7 @@ pub(super) fn align_ascii_ligature_runs(runs: &mut [ShapedRun], cell_width: Pixe
     }
 }
 
-/// 轨道表示完整历史加活动屏幕，而非 thumb 的可移动距离；越界标记直接丢弃。
+/// The track represents the full history plus the active screen, not the thumb's movable distance; out-of-range markers are discarded outright.
 ///
 /// @author kongweiguang
 pub(super) fn prompt_marker_offset(

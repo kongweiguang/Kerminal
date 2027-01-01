@@ -1,4 +1,4 @@
-//! 外部主机 schema 表单；秘密输入在保存时转换为宿主 Vault 候选。
+//! External host schema form; secret input is converted into host Vault candidates on save.
 //! @author kongweiguang
 
 use super::{
@@ -43,7 +43,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// 自动表单不能编辑动态字段或对象秘密，提前拒绝以免静默丢失配置或展示秘密。
+/// Auto forms cannot edit dynamic fields or object secrets; refuse upfront to avoid silently losing configuration or exposing secrets.
 fn validate_host_form_schema(schema: &Value) -> AppResult<()> {
     let object = schema
         .as_object()
@@ -83,12 +83,12 @@ struct HostChoice {
 impl SearchableListItem for HostChoice {
     type Value = String;
 
-    /// 选项身份与显示文案分离，切换语言不影响配置写入的原始枚举值。
+    /// Option identity is separated from display copy, so language switches never affect the raw enum values written to configuration.
     fn value(&self) -> &String {
         &self.index
     }
 
-    /// 展示已本地化的枚举文案。
+    /// Displays localized enum copy.
     fn title(&self) -> SharedString {
         self.label.clone()
     }
@@ -108,7 +108,7 @@ struct SecretLoadContext {
     executor: ApplicationTaskExecutor,
 }
 
-/// 按给定语言（及英文回退）解析 `%key%` 包内本地化占位符，其余原文直接返回。
+/// Resolves `%key%` in-package localization placeholders for the given language (with English fallback); other text is returned verbatim.
 ///
 /// @author kongweiguang
 fn resolve_localized(plugin: &PreparedPlugin, text: &str, locale: &str) -> String {
@@ -132,7 +132,7 @@ fn resolve_localized(plugin: &PreparedPlugin, text: &str, locale: &str) -> Strin
         .unwrap_or_else(|| text.to_owned())
 }
 
-/// 工厂只持有冻结声明与服务，窗口实例独立保存控件和草稿。
+/// The factory only holds frozen declarations and services; window instances independently keep controls and drafts.
 pub struct ExternalHostFormFactory {
     plugin: Arc<PreparedPlugin>,
     type_id: String,
@@ -148,7 +148,7 @@ pub struct ExternalHostFormFactory {
 }
 
 impl ExternalHostFormFactory {
-    /// 拒绝缺失 schema；表单与配置目录使用同一个启动快照。
+    /// Rejects missing schemas; the form and the configuration directory use the same startup snapshot.
     pub fn new(
         plugin: Arc<PreparedPlugin>,
         local_type: &str,
@@ -193,7 +193,7 @@ impl ExternalHostFormFactory {
         })
     }
 
-    /// 优先跟随运行期全局语言变更，未变化时沿用工厂初始化语言。
+    /// Preferably follows runtime global language changes; when unchanged, uses the factory initialization language.
     ///
     /// @author kongweiguang
     fn active_locale(&self) -> String {
@@ -207,15 +207,15 @@ impl ExternalHostFormFactory {
 }
 
 impl HostFormFactory for ExternalHostFormFactory {
-    /// 返回冻结的插件身份，避免表单接管其他插件的主机。
+    /// Returns the frozen plugin identity, preventing the form from taking over another plugin's host.
     fn provider_id(&self) -> &str {
         self.plugin.id.as_str()
     }
-    /// 返回带命名空间的稳定类型身份。
+    /// Returns a stable namespaced type identity.
     fn type_id(&self) -> &str {
         &self.type_id
     }
-    /// 使用清单本地化名称，避免协议内部标识暴露为标签。
+    /// Uses the manifest localized name, avoiding exposure of internal protocol identifiers as labels.
     fn display_name(&self) -> SharedString {
         let kit_locale = gpui_kit::component::locale();
         if *kit_locale != self.initial_kit_locale {
@@ -224,7 +224,7 @@ impl HostFormFactory for ExternalHostFormFactory {
             self.title.clone().into()
         }
     }
-    /// 控件持有各窗口自己的输入状态，布尔使用开关、枚举使用下拉，秘密字段不预填已保存内容。
+    /// Controls hold each window's own input state: booleans use switches, enums use dropdowns, and secret fields are never prefilled with saved content.
     ///
     /// @author kongweiguang
     fn create(
@@ -408,7 +408,7 @@ struct HostFormView {
 }
 
 impl HostFormView {
-    /// 获取当前有效语言；全局语言变化时立即同步。
+    /// Gets the current effective language; synchronizes immediately when the global language changes.
     ///
     /// @author kongweiguang
     fn active_locale(&self) -> String {
@@ -420,7 +420,7 @@ impl HostFormView {
         }
     }
 
-    /// 运行期切换语言时原地刷新枚举下拉文案并保留当前选中项。
+    /// On runtime language switch, refreshes enum dropdown copy in place while preserving the current selection.
     ///
     /// @author kongweiguang
     fn refresh_translations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -452,8 +452,8 @@ impl HostFormView {
         }
     }
 
-    /// 保存或测试前确认异步秘密基线已就绪；仍在加载或加载失败时显式阻断，
-    /// 防止未知秘密状态产生静默 `Remove` 删除宿主 Vault 凭据。
+    /// Before saving or testing, confirms the async secret baseline is ready; explicitly blocks while loading or after load failure,
+    /// preventing unknown secret state from producing a silent `Remove` that deletes host Vault credentials.
     ///
     /// @author kongweiguang
     fn ensure_secrets_ready(&self) -> AppResult<()> {
@@ -468,8 +468,8 @@ impl HostFormView {
         Ok(())
     }
 
-    /// 用户显式点击重试时，对当前仍为空串的秘密字段清除 `touched_secrets` 标记，
-    /// 让随后成功的异步回执可以重新回填 Vault 凭据，再发起新一轮加载。
+    /// When the user explicitly clicks retry, clears the `touched_secrets` marker for secret fields still empty,
+    /// letting the next successful async receipt refill Vault credentials before starting a new load round.
     ///
     /// @author kongweiguang
     fn retry_load_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -485,9 +485,9 @@ impl HostFormView {
         self.load_secrets(window, cx);
     }
 
-    /// 异步从宿主 Vault 回显已保存秘密；开始时立即通知界面刷新加载态并保留错误横幅供
-    /// 重试按钮展示加载反馈。若字段被编辑过且当前仍为空串，跳过回填且不写入 `loaded_secrets`，
-    /// 防止建立虚假基线导致静默删除用户凭据。
+    /// Asynchronously echoes back secrets saved in the host Vault; immediately notifies the UI to refresh the loading state on start, and keeps the error banner for
+    /// the retry button to show loading feedback. If a field was edited and is still an empty string, skip refilling and do not write into `loaded_secrets`,
+    /// preventing a false baseline that would silently delete user credentials.
     ///
     /// @author kongweiguang
     fn load_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -549,7 +549,7 @@ impl HostFormView {
 }
 
 impl Drop for HostFormView {
-    /// 关闭插件主机表单时取消未完成的秘密回填，并释放零化秘密基线。
+    /// Cancels unfinished secret refills when closing the plugin host form, and releases zeroized secret baselines.
     /// @author kongweiguang
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -557,8 +557,8 @@ impl Drop for HostFormView {
 }
 
 impl Render for HostFormView {
-    /// 同一实体持续持有输入，异步保存期间禁用而不替换控件；
-    /// 统一使用 `ThemeTokens` / `UiMetrics`、包内 `%key%` 本地化与 `Switch`/`Select` 原生控件。
+    /// The same entity continuously holds input; controls are disabled during async save instead of being replaced;
+    /// uniformly uses `ThemeTokens` / `UiMetrics`, in-package `%key%` localization and native `Switch`/`Select` controls.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -714,7 +714,7 @@ impl Render for HostFormView {
     }
 }
 
-/// 按已回显秘密基线计算提交动作：未改动保持原引用，清空则移除，新值则替换。
+/// Computes the submit action from the echoed secret baseline: unchanged keeps the original reference, cleared removes, new value replaces.
 /// @author kongweiguang
 fn host_secret_edit(
     value: Zeroizing<String>,
@@ -750,11 +750,11 @@ struct ExternalHostForm {
     secrets: ExternalHostSecretService,
 }
 impl HostFormInstance for ExternalHostForm {
-    /// 宿主复用同一视图，不因重绘丢失正在编辑的字段。
+    /// The host reuses the same view so repaints never drop fields being edited.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
-    /// 非秘密字段转成类型化配置；秘密草稿仅携带旧引用或空占位。
+    /// Non-secret fields are converted into typed configuration; secret drafts carry only old references or empty placeholders.
     ///
     /// @author kongweiguang
     fn snapshot(&self, cx: &App) -> AppResult<PluginHostDraft> {
@@ -815,7 +815,7 @@ impl HostFormInstance for ExternalHostForm {
             configuration: host_configuration_from_json(values)?,
         })
     }
-    /// 只捕获本次输入的秘密；秘密仍在加载或加载失败时显式阻断，避免静默删库。
+    /// Only captures secrets entered this time; explicitly blocks when secrets are still loading or failed to load, avoiding silent vault deletion.
     ///
     /// @author kongweiguang
     fn begin_prepare(&mut self, cx: &App) -> AppResult<HostFormPrepare> {
@@ -861,13 +861,13 @@ impl HostFormInstance for ExternalHostForm {
             })
         }))
     }
-    /// 只在运行时可调用的插件表单提供测试入口。
+    /// Only plugin forms callable at runtime provide the test entry.
     fn supports_test(&self) -> bool {
         true
     }
 
-    /// 使用同一草稿和 Vault 绑定执行真实探测，测试不创建秘密候选或保存主机；
-    /// 秘密未就绪或加载失败时显式阻断，防止带着空基线产生误删或无效测试。
+    /// Executes the real probe using the same draft and Vault binding; testing never creates secret candidates or saves the host;
+    /// explicitly blocks when secrets are not ready or failed loading, preventing empty baselines from causing false deletion or invalid tests.
     ///
     /// @author kongweiguang
     fn begin_test(&mut self, cx: &mut App) -> AppResult<HostFormTest> {
@@ -948,7 +948,7 @@ impl HostFormInstance for ExternalHostForm {
             })
         }))
     }
-    /// 包含未提交秘密输入，切换或关闭时不丢弃草稿；已回显且未改动的秘密不视为脏态。
+    /// Contains uncommitted secret input so switching or closing never discards drafts; echoed and unmodified secrets do not count as dirty.
     ///
     /// @author kongweiguang
     fn is_dirty(&self, cx: &App) -> bool {
@@ -997,7 +997,7 @@ impl HostFormInstance for ExternalHostForm {
             }
         })
     }
-    /// 保存期间禁用全部控件，防止异步回执覆盖新编辑。
+    /// Disables all controls during save, preventing async receipts from overwriting new edits.
     fn set_enabled(&mut self, enabled: bool, _: &mut Window, cx: &mut App) {
         self.view.update(cx, |view, cx| {
             view.enabled = enabled;
@@ -1005,7 +1005,7 @@ impl HostFormInstance for ExternalHostForm {
         });
     }
 
-    /// 显式切换或打开主机表单时聚焦名称输入框，方便直接输入。
+    /// Focuses the name input when explicitly switching to or opening the host form, for immediate typing.
     ///
     /// @author kongweiguang
     fn focus(&mut self, window: &mut Window, cx: &mut App) {
@@ -1013,7 +1013,7 @@ impl HostFormInstance for ExternalHostForm {
         window.focus(&focus, cx);
     }
 
-    /// 验收写入复用真实控件；`$name` 表示名称，其余为 schema 指针。
+    /// Acceptance writes reuse the real controls; `$name` denotes the name, others are schema pointers.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1085,7 +1085,7 @@ impl HostFormInstance for ExternalHostForm {
         Ok(())
     }
 
-    /// 验收读取名称、字段类型和当前控件值；秘密字段只报告是否已填写，不回显明文。
+    /// Acceptance reads name, field types and current control values; secret fields only report whether filled, never echo plaintext.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]

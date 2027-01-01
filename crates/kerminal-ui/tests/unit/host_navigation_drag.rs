@@ -1,4 +1,4 @@
-//! 主机树真实 GPUI 拖放、取消、边缘滚动和移动读回次序回归。
+//! The real GPUI drag-and-drop, cancel, edge scrolling, and move-read-back operations in the host tree will be restored.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use tokio::{runtime::Runtime, sync::Notify};
 
 use super::{HostDragPreview, HostNavigation, HostNavigationEvent, next_host_drag_scroll_offset};
 
-/// 内存目录实现真实读写语义和 revision；异步门禁只控制测试时序，不回显未提交状态。
+/// The memory directory implements real-time read/write semantics and revision control. The asynchronous gate only controls the test sequence, without reflecting the uncommitted state.
 ///
 /// @author kongweiguang
 struct DragDirectory {
@@ -303,7 +303,7 @@ impl HostManagementRepository for DragDirectory {
     }
 }
 
-/// 构造完整远端目录快照，凭据与环境均不参与导航移动。
+/// Create a complete snapshot of the remote directory. Neither credentials nor the environment are involved in this process.
 fn remote(id: &str, group_id: Option<&str>) -> ManagedHost {
     ManagedHost {
         id: HostId::parse(id).expect("合法远端 ID"),
@@ -334,7 +334,7 @@ fn remote(id: &str, group_id: Option<&str>) -> ManagedHost {
     }
 }
 
-/// 本地列表只暴露启动元数据，移动不需要环境 resolver。
+/// The local list only exposes the startup metadata. Moving objects does not require a environment resolver.
 fn local(id: &str, group_id: Option<&str>) -> ManagedLocalHost {
     ManagedLocalHost {
         id: HostId::parse(id).expect("合法本地 ID"),
@@ -362,7 +362,7 @@ fn group(id: &str) -> HostGroup {
     }
 }
 
-/// 只负责把生产导航与外部 payload 源挂进同一真实窗口，不实现任何移动逻辑。
+/// It only responsible for integrating the production navigation components with the external payload sources into a single unified interface. It does not implement any movement-related logic.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ForeignPayload {
     None,
@@ -429,7 +429,7 @@ type HostFixture<'a> = (
     &'a mut VisualTestContext,
 );
 
-/// 挂载生产导航并等待真实目录读取完成；订阅只用于证明没有创建连接。
+/// Mount the production navigation and wait for the real directory to be read completely; subscriptions are only used to prove that no connections were created.
 fn fixture(
     app: &mut TestAppContext,
     hosts: Vec<ManagedHost>,
@@ -589,7 +589,7 @@ fn assert_no_connection(events: &[HostNavigationEvent]) {
     );
 }
 
-/// 多分组首次收起；搜索展开结果并保留普通视图的展开和滚动状态。
+/// The multiple groups are folded back for the first time. Search results are displayed, and the expanded and scrollable state of the results is maintained.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn search_projection_restores_normal_expansion_and_scroll(app: &mut TestAppContext) {
@@ -658,7 +658,7 @@ fn search_projection_restores_normal_expansion_and_scroll(app: &mut TestAppConte
     });
 }
 
-/// 外部定位必须显露目标所在分组，同时保留其他分组的折叠选择。
+/// The external positioning should clearly indicate the group containing the target object. At the same time, the option to collapse other groups should still be available.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn external_host_selection_reveals_collapsed_group(app: &mut TestAppContext) {
@@ -685,7 +685,7 @@ fn external_host_selection_reveals_collapsed_group(app: &mut TestAppContext) {
     bounds(visual, "host-navigation-host-remote-a");
 }
 
-/// 恢复仅使用当前目录中的分组，并在真实列表完成布局后还原有效滚动位置。
+/// Restoration only uses the groups in the current directory, and restores the effective scrolling position after the layout is completed in the actual list.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn saved_navigation_state_restores_only_current_groups(app: &mut TestAppContext) {
@@ -713,8 +713,10 @@ fn saved_navigation_state_restores_only_current_groups(app: &mut TestAppContext)
     });
     visual.simulate_resize(size(px(440.), px(300.)));
     draw(visual);
-    // 无头测试没有平台帧循环，必须显式投递 production 排到下一帧的滚动恢复回调；
-    // 先画一帧让真实列表完成布局，再恢复偏移，才能验证列表可滚动时不会被夹回顶部。
+    // Headless testing does not involve platform frame loops. It is necessary to explicitly deliver
+    // the data from production to the next frame for scrolling recovery callbacks. First, draw one
+    // frame to ensure that the real list is properly laid out, and then restore the offset to
+    // verify that the list can be scrolled without being stuck at the top.
     visual.update(|window, app| {
         assert!(window.simulate_next_frame(app) > 0);
     });
@@ -731,7 +733,7 @@ fn saved_navigation_state_restores_only_current_groups(app: &mut TestAppContext)
     });
 }
 
-/// 远端到空组、本地到折叠组以及最后一台主机回空根层都通过真实鼠标落点提交。
+/// Actions such as moving objects to the empty group, moving local objects to the collapsed group, and setting the last host back to the root level are all performed based on the actual mouse position.
 #[gpui_kit::test]
 fn remote_local_and_empty_root_drop_commit_once(app: &mut TestAppContext) {
     let (runtime, directory, navigation, events, _subscription, visual) = fixture(
@@ -781,7 +783,7 @@ fn remote_local_and_empty_root_drop_commit_once(app: &mut TestAppContext) {
     assert_no_connection(&events.borrow());
 }
 
-/// 同组、树外释放和只读均不写入；普通单击与双击仍沿用既有选择和打开行为。
+/// Actions such as releasing within the same group, releasing outside the tree structure, and read-only operations do not result in any actual data being written to the system. For regular single-click and double-click operations, the existing selection and opening behaviors will still be applied.
 #[gpui_kit::test]
 fn invalid_gestures_never_write_and_click_behavior_is_preserved(app: &mut TestAppContext) {
     let (runtime, directory, _navigation, events, _subscription, visual) = fixture(
@@ -892,7 +894,7 @@ fn invalid_gestures_never_write_and_click_behavior_is_preserved(app: &mut TestAp
     assert_eq!(directory.move_calls(), 0);
 }
 
-/// 根层提示只对真能改变归属的拖动显示，未分组源不应承诺一次无效移动。
+/// The root-level hints only apply to those drag operations that actually change the destination. Sources that are not grouped together should not be expected to successfully move objects in such cases.
 #[gpui_kit::test]
 fn root_drop_hint_is_limited_to_actionable_sources(app: &mut TestAppContext) {
     let expected = crate::locale::text("移到未分组", "Move to Ungrouped").to_string();
@@ -936,7 +938,7 @@ fn root_drop_hint_is_limited_to_actionable_sources(app: &mut TestAppContext) {
     assert_eq!(grouped_label.as_deref(), Some(expected.as_str()));
 }
 
-/// 过期源 revision 与已删除目标都在释放时拒绝提交，不能误转到未分组。
+/// Both expired source revisions and deleted targets refuse to be committed during the release process. Please avoid transferring them to ungrouped objects.
 #[gpui_kit::test]
 fn stale_source_and_deleted_destination_do_not_move(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -982,7 +984,7 @@ fn stale_source_and_deleted_destination_do_not_move(app: &mut TestAppContext) {
     assert_eq!(directory.group_of("remote-a"), Some(None));
 }
 
-/// 30 个组的窄视口通过真实底部边缘计时滚动到达末组，纯几何同时覆盖反向和夹紧。
+/// The narrow viewport of 30 groups scrolls to the last group by using the actual bottom edge as a timer. This approach involves both geometric calculations and techniques for handling reverse scrolling and clamping effects.
 #[gpui_kit::test]
 fn edge_scroll_reaches_offscreen_group_and_clamps_offsets(app: &mut TestAppContext) {
     let groups = (0..30)
@@ -1071,7 +1073,7 @@ fn edge_scroll_reaches_offscreen_group_and_clamps_offsets(app: &mut TestAppConte
     );
 }
 
-/// 取消同步释放唯一计时任务和预览，随后推进时钟及 MouseUp 都不会提交。
+/// Cancel the synchronization and release of the unique timer task as well as the preview. After that, neither the clock nor the MouseUp events will be submitted.
 #[gpui_kit::test]
 fn cancellation_releases_drag_resources_without_a_late_drop(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1146,7 +1148,7 @@ fn cancellation_releases_drag_resources_without_a_late_drop(app: &mut TestAppCon
     assert!(!cancelled_again);
 }
 
-/// 保存期间的旧读取即使迟到成功也不能覆盖目录或解锁，随后当前代次读回才结算。
+/// Even if old reads during the saving process are successful, they cannot overwrite directories or unlock them. The current generation of reads will be used for final settlement.
 #[gpui_kit::test]
 fn stale_readback_cannot_overwrite_or_unlock_a_pending_move(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1190,7 +1192,7 @@ fn stale_readback_cannot_overwrite_or_unlock_a_pending_move(app: &mut TestAppCon
     assert_eq!(directory.move_calls(), 1);
 }
 
-/// 保存后读失败保留缓存和 pending；显式重试成功后才解锁，未知结果不自动重写。
+/// After saving, if reading fails, the cache and pending states will be retained. Only after an explicit retry success will the lock be unlocked. Unknown results will not be automatically overwritten.
 #[gpui_kit::test]
 fn failed_and_unknown_readback_require_explicit_successful_retry(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1249,7 +1251,7 @@ fn failed_and_unknown_readback_require_explicit_successful_retry(app: &mut TestA
     visual.update(|_, app| assert!(navigation.read(app).pending_host_move.is_none()));
 }
 
-/// 拖动中目录开始刷新时，释放必须解释为何未移动，不能静默吞掉手势。
+/// When the directory starts to be refreshed during dragging, it’s necessary to explain why no movement occurred. The gesture should not be silently ignored.
 #[gpui_kit::test]
 fn drop_during_refresh_reports_no_move(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1283,7 +1285,7 @@ fn drop_during_refresh_reports_no_move(app: &mut TestAppContext) {
     });
 }
 
-/// 读取失败后投放必须提示先刷新，不能沿用“正在刷新”或静默失败。
+/// If the read operation fails, a prompt must be displayed asking the user to refresh the data. It is not allowed to continue using the “Refreshing in progress” message or to ignore the failure entirely.
 #[gpui_kit::test]
 fn drop_after_read_failure_reports_refresh_required(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1316,7 +1318,7 @@ fn drop_after_read_failure_reports_refresh_required(app: &mut TestAppContext) {
     });
 }
 
-/// 提交后主机被删除时，即使目标为未分组也不能把“缺失”误判成成功落点。
+/// When the host is deleted after submission, even if the target is not grouped, the failure cannot be misdiagnosed as a successful deployment.
 #[gpui_kit::test]
 fn deleted_host_after_move_is_not_reported_as_ungrouped_success(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1347,7 +1349,7 @@ fn deleted_host_after_move_is_not_reported_as_ungrouped_success(app: &mut TestAp
     });
 }
 
-/// 普通冲突读回旧归属并显示错误，不能把写入尝试当作真实提交。
+/// In normal conflicts, the old ownership values are read back and displayed as errors. Therefore, any attempt to write data cannot be considered a valid submission.
 #[gpui_kit::test]
 fn ordinary_conflict_preserves_source_and_does_not_commit(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1383,7 +1385,7 @@ fn ordinary_conflict_preserves_source_and_does_not_commit(app: &mut TestAppConte
     });
 }
 
-/// 未知结果但实际已提交时只核对真实位置，不能自动重写或重复提交。
+/// When the result is unknown, but the submission has already been completed, only the actual location needs to be verified. No automatic rewriting or re-submission is allowed.
 #[gpui_kit::test]
 fn unknown_committed_move_is_verified_without_replay(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1425,7 +1427,7 @@ fn unknown_committed_move_is_verified_without_replay(app: &mut TestAppContext) {
     });
 }
 
-/// 保存前旧读取即使迟到失败，也不能设置新代次错误或解除移动门禁。
+/// Even if the old read before saving fails due to lateness, it is not possible to set a new generation or remove the moved gate.
 #[gpui_kit::test]
 fn stale_failed_readback_is_ignored_until_current_read_succeeds(app: &mut TestAppContext) {
     let (runtime, directory, navigation, _events, _subscription, visual) = fixture(
@@ -1462,7 +1464,7 @@ fn stale_failed_readback_is_ignored_until_current_read_succeeds(app: &mut TestAp
     assert_eq!(directory.move_calls(), 1);
 }
 
-/// 两个真实导航实体之间拖动时，目标拒绝其它实体的 payload，双方均无写入。
+/// When two real navigation entities attempt to drag each other, the target entity refuses to accept the payload from the other entity. Neither entity achieves any successful writes.
 #[gpui_kit::test]
 fn another_navigation_payload_is_not_accepted(app: &mut TestAppContext) {
     app.update(|app| {
@@ -1530,13 +1532,13 @@ fn another_navigation_payload_is_not_accepted(app: &mut TestAppContext) {
     });
 }
 
-/// Tab 类型 payload 可真实拖动，但主机分组只接受 HostNavigationDrag，不会误提交。
+/// The Tab-type payload can be actually dragged around, but the host grouping only accepts HostNavigationDrag method, so no incorrect submissions will occur.
 #[gpui_kit::test]
 fn tab_payload_is_not_accepted_by_host_groups(app: &mut TestAppContext) {
     foreign_payload_is_not_accepted_by_host_groups(app, ForeignPayload::Tab);
 }
 
-/// 外部文件路径同样经过真实 mouse down/move/up，不得被解释成主机 ID。
+/// The external file path also undergoes the actual mouse down/move/up events. It should not be interpreted as a host ID.
 #[gpui_kit::test]
 fn file_payload_is_not_accepted_by_host_groups(app: &mut TestAppContext) {
     foreign_payload_is_not_accepted_by_host_groups(app, ForeignPayload::File);
@@ -1588,7 +1590,7 @@ fn foreign_payload_is_not_accepted_by_host_groups(
     assert_eq!(directory.group_of("remote-a"), Some(None));
 }
 
-/// 本地与远端菜单使用同一移动用例；菜单打开后的源 revision 变化不能覆盖新配置。
+/// The local and remote menus use the same use case. Any changes to the source revision after the menu is opened cannot override the new configuration.
 #[gpui_kit::test]
 fn local_menu_shares_move_path_and_rejects_stale_revision(app: &mut TestAppContext) {
     let (runtime, directory, _navigation, _events, _subscription, visual) = fixture(

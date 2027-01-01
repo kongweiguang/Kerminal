@@ -1,4 +1,4 @@
-//! 更新面板的 GPUI Kit 呈现层；所有颜色取自工作台主题令牌。
+//! GPUI Kit presentation layer of the update panel; all colors come from workbench theme tokens.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use super::{
 use crate::theme::ThemeTokens;
 
 impl Render for UpdatesPanel {
-    /// 使用 Kit 按钮和语义令牌表达当前更新操作，不把未配置 feed 绘成“没有更新”。
+    /// Uses Kit buttons and semantic tokens to express the current update action, never painting an unconfigured feed as "no updates".
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -309,7 +309,7 @@ impl Render for UpdatesPanel {
     }
 }
 
-/// 在既有更新面板末尾呈现运行版本、许可证与仓库入口，候选版本仍由上方更新状态显示。
+/// Renders the running version, license, and repository entry at the end of the existing update panel; candidate versions remain shown by the update status above.
 ///
 /// @author kongweiguang
 fn about_card(
@@ -430,7 +430,7 @@ fn about_card(
     card
 }
 
-/// 以独立卡片呈现候选版本、日期和发布说明，长说明允许在面板内滚动查看。
+/// Presents candidate version, date, and release notes in a separate card, with long notes scrollable inside the panel.
 fn candidate_card(candidate: &UpdateCandidate, theme: ThemeTokens) -> impl IntoElement {
     let published_at = candidate
         .published_at
@@ -474,7 +474,7 @@ fn candidate_card(candidate: &UpdateCandidate, theme: ThemeTokens) -> impl IntoE
     card
 }
 
-/// 复用同一提示卡片显示系统状态或进度，不引入额外的只读组件依赖。
+/// Reuses the same hint card to display system status or progress, avoiding an extra read-only component dependency.
 fn message_card(
     title: String,
     detail: String,

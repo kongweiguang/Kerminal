@@ -1,4 +1,4 @@
-//! Agent 终端的视图订阅与生命周期；会话资源仍由共享 SessionService 持有。
+//! The view subscription and lifecycle of the Agent terminal; session resources are still held by the shared SessionService.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use super::{
     RootView, command_blocks, preferences, terminal_open::lifecycle_retains_terminal_history,
 };
 
-/// 一次真实读取的投影；保留已知生命周期，避免快照失败反而使已退出进程恢复输入。
+/// A projection of a real read; retains the known lifecycle to avoid snapshot failures that could cause exiting processes to resume input.
 struct AgentTerminalFrame {
     lifecycle: Option<SessionLifecycle>,
     snapshot: Option<RenderSnapshot>,
@@ -49,7 +49,7 @@ enum AgentWatchProgress {
     Stop,
 }
 
-/// 创建回执只保留一个短期焦点请求；用户焦点意图由启动时的 pane generation 与 FocusHandle 锚定。
+/// Creating a receipt only retains one short-term focus request. The user’s focus is determined by the pane generation at the time of initiation, along with the FocusHandle.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -62,7 +62,7 @@ pub(super) struct PendingAgentFocusIntent {
     target: Option<(AgentSessionId, SessionId)>,
 }
 
-/// 创建异步期间重复投影原选择不代表用户改焦点；一旦选择离开基线或已就绪的新目标就撤销。
+/// The repetition of the selected projections during asynchronous creation does not indicate a change in the user’s focus. Once the selection moves away from the baseline or a new target is available, the previous selection is canceled.
 ///
 /// @author kongweiguang
 fn agent_creation_selection_matches(
@@ -77,7 +77,7 @@ fn agent_creation_selection_matches(
         && intent.selected_terminal_at_start.as_ref() == session_id
 }
 
-/// 请求必须命中同一 Agent、PTY 和固定 handler binding，防止迟到 watcher 借当前选择重定向。
+/// The request must match the same Agent, PTY, and fixed handler binding criteria. This ensures that late-watchers cannot be redirected to the currently selected alternative.
 ///
 /// @author kongweiguang
 fn agent_creation_focus_binding_matches(
@@ -95,7 +95,7 @@ fn agent_creation_focus_binding_matches(
         )
 }
 
-/// Running 和 Exited 保留可读快照订阅；其它生命周期不再查询引擎或等待终端变化。
+/// The `Running` and `Exited` states retain readable snapshot information; other lifecycle states no longer query the engine or wait for terminal changes.
 ///
 /// @author kongweiguang
 fn agent_lifecycle_allows_snapshot(lifecycle: SessionLifecycle) -> bool {
@@ -105,14 +105,14 @@ fn agent_lifecycle_allows_snapshot(lifecycle: SessionLifecycle) -> bool {
     )
 }
 
-/// Agent 退出后只保留最后输出与主题刷新，不能重新建立 PTY 输入上下文。
+/// After the agent exits, only the last output and any relevant topics are retained. It is not possible to re-establish the PTY input context.
 ///
 /// @author kongweiguang
 fn agent_lifecycle_allows_input(lifecycle: SessionLifecycle) -> bool {
     lifecycle == SessionLifecycle::Running
 }
 
-/// 只有主题代次、快照实际 palette 与 watcher 所有权都匹配时才允许提交，隔离迟到的底层重配。
+/// Only when the generation, the actual snapshot palette, and the ownership of the watcher all match, is a submission allowed. This prevents delayed underlying reconfigurations from occurring.
 ///
 /// @author kongweiguang
 fn agent_frame_acceptance(
@@ -132,22 +132,24 @@ fn agent_frame_acceptance(
     }
 }
 
-/// 画布结果只属于发起读取时的可见投影，隐藏再显示后必须重新读取。
+/// The results stored on the canvas are only visible during the time when the reading operation is in progress. Once they are hidden or displayed again, they need to be read once again.
 ///
 /// @author kongweiguang
 fn agent_snapshot_projection_is_current(captured: Option<u64>, current: Option<u64>) -> bool {
     captured.is_some() && captured == current
 }
 
-/// 按 theme revision 去重配色写入；新 watcher 和主题变更仍各自同步一次。
+/// Please perform color matching based on the theme settings. The changes made to the new watchers and themes will still be synchronized separately.
 ///
 /// @author kongweiguang
 fn agent_palette_update_required(applied_generation: Option<u64>, target_generation: u64) -> bool {
     applied_generation != Some(target_generation)
 }
 
-/// 只把 registry 中同 Agent、同 PTY 的真实 Exited 当作读取输入上下文期间的关闭竞态。
-/// Running 冲突、其它 owner 或旧 PTY 不得靠活动目标猜测消解，真实快照错误也不在此清除。
+/// Only the actual Exited events in the registry that correspond to the same Agent and PTY should
+/// be considered as race conditions during the reading of input context. Running conflicts, other
+/// owners, or old PTYs cannot be resolved through active targets; real snapshot errors are also not
+/// included in this clearance.
 ///
 /// @author kongweiguang
 fn agent_context_conflict_is_confirmed_exit(
@@ -162,9 +164,13 @@ fn agent_context_conflict_is_confirmed_exit(
     })
 }
 
-/// 首帧、主题代次变化和 Lifecycle 通知读取 registry；普通输出只取画布，避免逐字查询会话。
-/// 配色仅在 watcher 首次绑定或主题代次变化时写入；NotFound 收敛为 Closed，其它错误保留给 Agent 面板。
-/// list 与输入上下文读取之间可能正常退出，Conflict 须用同 owner/PTY 的真实退出再核对，不能误报运行故障。
+/// For the first frame, changes in generation and lifecycle notifications are read from the
+/// registry. For regular output, only the canvas is retrieved to avoid searching the session word
+/// by word. Color settings are only written when the watcher is bound for the first time or there
+/// is a change in generation. The "NotFound" status is resolved to "Closed", while other errors are
+/// reserved for the Agent panel. It is possible to exit normally between reading the list and input
+/// context. Conflicts must be checked again using the same owner/PTY to prevent false reports of
+/// operational issues.
 ///
 /// @author kongweiguang
 async fn read_agent_terminal_frame(
@@ -253,7 +259,7 @@ async fn read_agent_terminal_frame(
 }
 
 impl RootView {
-    /// 代次、Agent 与 PTY 身份必须同时匹配；迟到结果不能按当前焦点寻找替代目标。
+    /// The generation, Agent, and PTY identities must all match simultaneously. Late results cannot be used to find alternative targets.
     ///
     /// @author kongweiguang
     fn agent_terminal_watch_is_current(
@@ -267,7 +273,7 @@ impl RootView {
             && self.agent_terminal_session_id.as_ref() == Some(session_id)
     }
 
-    /// 创建开始时只接受可见 Agent 工具面板与非模态界面，并记录原焦点和 pane 意图代次。
+    /// At the beginning of creation, only visible Agent tool panels and non-modal interfaces are accepted. The original focus and pane intentions are also recorded.
     ///
     /// @author kongweiguang
     pub(super) fn begin_agent_creation_focus_intent(
@@ -290,8 +296,10 @@ impl RootView {
         });
     }
 
-    /// 新建回执只补齐同代次的精确 PTY；共享抽屉焦点不代表用户未导航，必须同时核对既有导航代次。
-    /// 如果 handler 已就绪则立即走一次消费路径，不重新绑定目标。
+    /// The newly created receipt only fills in the precise PTY for the same generation. The shared
+    /// drawer focus does not indicate that the user has not navigated; it is necessary to check
+    /// both the existing navigation generations simultaneously. If the handler is ready, the
+    /// consumption path will be executed immediately, without re-binding the target.
     ///
     /// @author kongweiguang
     pub(super) fn complete_agent_creation_focus_intent(
@@ -351,7 +359,7 @@ impl RootView {
         );
     }
 
-    /// 失败或显式取消只撤销对应创建请求，迟到的旧取消不会清除后续焦点意图。
+    /// Failing or explicit cancellation only revokes the corresponding creation request. Late cancellations do not cancel subsequent focus intentions.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_agent_creation_focus_intent(&mut self, request_generation: u64) {
@@ -364,7 +372,7 @@ impl RootView {
         }
     }
 
-    /// 普通 Agent 选择会撤销未完成焦点请求；只保留 Ready 已精确指向的新建 Agent 与 PTY。
+    /// When an ordinary agent makes a selection, any unfinished focus requests will be canceled. Only those newly created agents that are marked as “Ready” and those with no available agents will be retained.
     ///
     /// @author kongweiguang
     pub(super) fn retain_agent_creation_focus_for_selection(
@@ -383,8 +391,11 @@ impl RootView {
         }
     }
 
-    /// handler 安装或 Ready 回执后仅消费确切 owner/PTY 的 Running watcher；共享焦点下的后续导航也会作废请求。
-    /// 失焦、隐藏和模态仍按既有门禁拒绝，不为迟到回执恢复用户已经离开的面板。
+    /// After the handler is installed or the Ready receipt is issued, only the Running watcher of
+    /// the exact owner/PTY will be consumed. Subsequent navigation under shared focus will also
+    /// result in requests being invalidated. Blur, hide, and modal actions will still be rejected
+    /// according to the existing gate rules. Users who have left the panel due to late receipts
+    /// will not be able to resume their activities.
     ///
     /// @author kongweiguang
     pub(super) fn try_consume_agent_creation_focus_intent(
@@ -440,8 +451,11 @@ impl RootView {
         self.focus_agent_terminal(handler, window, cx);
     }
 
-    /// 自动创建焦点要求窗口仍激活；退出归还只改本窗口内部 focus，不激活 OS 窗口，故可在后台精确归还原 Agent 焦点。
-    /// 工具面板必须真实可见，modal、prompt、关闭意图和停机状态均阻断；投影查询可能刷新布局缓存，保留可变借用。
+    /// The automatic creation of focus requires the window to remain active. When exiting, only the
+    /// focus within the window is changed, not the OS window itself. Therefore, the focus can be
+    /// accurately restored to the original Agent in the background. The tool panel must be truly
+    /// visible; modal, prompt, closing intentions, and shutdown states all block this process.
+    /// Projection queries may refresh the layout cache, resulting in variable borrowing situations.
     ///
     /// @author kongweiguang
     fn agent_focus_surface_available(
@@ -463,7 +477,7 @@ impl RootView {
             )
     }
 
-    /// PTY watcher 已报告错误或终态时撤销对应新建焦点请求，不留下可被后续无关 handler 消费的意图。
+    /// The PTY watcher has reported errors or canceled the creation of new focus requests during certain states. No intentions are retained for subsequent processing by other handlers.
     ///
     /// @author kongweiguang
     fn clear_agent_creation_focus_for_terminal(&mut self, session_id: &SessionId) {
@@ -481,7 +495,7 @@ impl RootView {
         }
     }
 
-    /// watcher 明确失败时只撤销同 Agent 的创建焦点请求，不改变其他终端或 Agent 的反馈状态。
+    /// When the watcher encounters an explicit failure, it only cancels the request to establish a focus with the agent involved. This does not affect the status of other terminals or agents.
     ///
     /// @author kongweiguang
     fn clear_agent_creation_focus_for_agent(&mut self, agent_session_id: &AgentSessionId) {
@@ -499,7 +513,7 @@ impl RootView {
         }
     }
 
-    /// 运行态错误归属于明确 Agent；中央工作区不承担另一会话的失败提示。
+    /// Errors in the running state are attributed to the specific Agent; the central workspace does not handle failure notifications from other sessions.
     ///
     /// @author kongweiguang
     pub(super) fn report_agent_terminal_failure(
@@ -519,8 +533,10 @@ impl RootView {
         }
     }
 
-    /// 输入/控制项的拒绝与 watcher 读取故障分开投影；只有真实退出确认才能消解关闭竞态的拒绝。
-    /// 保留错误码而非匹配本地化字符串，Unknown 或基础设施失败不能被成功退出掩盖。
+    /// The rejection of input/output operations is separated from the watcher's read failures; only
+    /// a genuine exit confirmation can resolve the race condition. Error codes are retained instead
+    /// of matching localized strings, so issues like Unknown errors or infrastructure failures
+    /// cannot be successfully resolved.
     ///
     /// @author kongweiguang
     pub(super) fn report_agent_terminal_operation_failure(
@@ -544,9 +560,13 @@ impl RootView {
         }
     }
 
-    /// 结束时保留最后可读快照和只读 view binding，同时撤销输入与待发命令；不对已退出 PTY 补发 blur 或 resize。
-    /// 只有精确 Agent/PTY binding 仍占焦点时才归还到紧凑宿主或 Workspace，不重绑会话。
-    /// 历史只读退役复用当前窗口核对物理焦点，避免丢弃 handler 后把焦点留在失效输入实体上。
+    /// At the end, only the last readable snapshot and the read-only view binding are retained. The
+    /// input and pending commands are canceled. No blur or resizing operations are performed on
+    /// inputs that have already exited the PTY state. Only when there is an exact Agent/PTY binding
+    /// still in focus, will the window be returned to the compact host or workspace. Session
+    /// re-binding is not performed. The historical read-only state is used to check the physical
+    /// focus, preventing the focus from remaining on invalid input entities after the handler is
+    /// discarded.
     ///
     /// @author kongweiguang
     fn complete_agent_terminal_watch(
@@ -626,7 +646,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 选择只替换订阅和画布投影；折叠、重新显示与普通 Tab 切换不重启 CLI 或修改绑定。
+    /// Choose to replace only the subscription and canvas projections. Folding, reshowing, and normal tab switching do not require restarting the CLI or modifying any bindings.
     ///
     /// @author kongweiguang
     pub(super) fn select_agent_terminal(
@@ -676,10 +696,13 @@ impl RootView {
         cx.notify();
     }
 
-    /// 先订阅并同步当前 palette；终态更新回到所属 Window 线程，以便只在旧 Agent 仍聚焦时归还父级焦点。
-    /// Exited 仅保留快照订阅，关闭、失败及其它非运行态停止。
-    /// 搜索重查跟随已接受的新网格；复制模式在同一 binding 的新视口确认后恢复跨页动作。
-    /// 画布读取取决于面板是否挂载；窗口失焦只影响焦点与附属工具，不中断终端输出投影。
+    /// Subscribe to and synchronize the current palette first; the final state is updated back to
+    /// the corresponding window thread, so that the parent focus is restored only when the old
+    /// agent is still focused. Exited only retains the snapshot subscription; closes, fails, and
+    /// other non-running stops are not retained. Search and recheck follows the newly accepted new
+    /// grid; the copy mode resumes cross-page actions after confirmation in the same binding.
+    /// Canvas reading depends on whether the panel is mounted; window blur affects only the focus
+    /// and associated tools, without interrupting the terminal output projection.
     ///
     /// @author kongweiguang
     fn start_agent_terminal_watch(
@@ -756,7 +779,7 @@ impl RootView {
                                     palette: root.current_terminal_palette(),
                                     generation: root.palette_update_generation,
                                 },
-                                // 冻结本帧读取启动时的确认水位，避免 watcher 迟到帧撤销读取后到达的新 ACK。
+                                // Freeze the acknowledgment level at the time when this frame is read, to prevent new ACKs from being received after the watcher delays in canceling the read operation.
                                 super::terminal_tools_runtime::selection_reconcile_target(
                                     root,
                                     root.agent_terminal_tools.as_ref(),
@@ -1116,9 +1139,13 @@ impl RootView {
         .detach();
     }
 
-    /// 可见画布在失焦时也补取脏帧；迟到结果仍须匹配挂载代次、主题与 watcher，NotFound 由对应窗口收敛关闭和焦点。
-    /// 同代次但实际配色仍旧时保留脏标记，交由已订阅的配色变更刷新，避免 render 通知形成即时重试环。
-    /// 新网格接受后重查当前搜索，复制模式也在此恢复；resize ACK 不使用旧尺寸坐标。
+    /// It can be seen that the canvas still attempts to retrieve dirty frames even when there is a
+    /// blur. The results must still match the generation, theme, and watcher. The NotFound state is
+    /// resolved by closing the corresponding window and resetting the focus. Dirty markers are
+    /// retained if the colors remain the same within the same generation. These markers are updated
+    /// by the subscribed color changes, preventing immediate retries due to render notifications.
+    /// After accepting a new grid, the current search is rechecked, and the copy mode is also
+    /// restored. The resize ACK does not use the old size coordinates.
     ///
     /// @author kongweiguang
     pub(super) fn request_agent_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -1154,7 +1181,7 @@ impl RootView {
                 since_revision: Some(snapshot.revision),
             })
             .unwrap_or_default();
-        // 在 spawn 前冻结确认水位：之后到达的选择 ACK 不能被这次读取的无选区结果撤销。
+        // Freeze the water level before spawning: Any choices made after this step cannot be undone due to the incorrect results obtained during this process.
         let selection_target = super::terminal_tools_runtime::selection_reconcile_target(
             self,
             self.agent_terminal_tools.as_ref(),
@@ -1191,7 +1218,7 @@ impl RootView {
                         AgentFrameAcceptance::StopStaleWatch => return,
                         AgentFrameAcceptance::RetryWithCurrentPalette => {
                             root.agent_needs_snapshot = true;
-                            // 代次变化意味着 Root 已切到另一主题，调度一次当前帧；同代次的旧 palette 会由 set_palette 的订阅事件刷新。
+                            // A change in generation means that the Root has been moved to another topic, and the current frame is scheduled again. The old palette of the same generation will be refreshed by the subscription event of set_palette.
                             if palette_target.generation != root.palette_update_generation {
                                 cx.notify();
                             }
@@ -1277,8 +1304,11 @@ enum AgentTerminalExitFocusReturnTarget {
     Workspace,
 }
 
-/// 只在同一终态 Agent PTY 仍真实聚焦且面板可用时归还父级焦点；退出中的旧 watcher 不能抢焦点。
-/// 后台 Window::focus 仅更新窗口内焦点，不激活 OS 窗口；紧凑抽屉保留其 Escape/快捷键接收者。
+/// The focus will only be reverted to the parent level when the Agent PTY is still truly focused
+/// and the panel is available in the same final state. Old watchers who have exited cannot take
+/// over the focus. The background operation of Window::focus only updates the focus within the
+/// window, without activating the OS window. The compact drawer retains its escape/shortcut
+/// receivers.
 ///
 /// @author kongweiguang
 fn agent_terminal_exit_focus_return_target(
@@ -1304,7 +1334,7 @@ fn agent_terminal_exit_focus_return_target(
     })
 }
 
-/// compact 主机与工具复用物理句柄，因此焦点相等不能替代用户导航代次；两个条件必须同时成立。
+/// Compact hosts and tools reuse the same physical handle, so equal focus cannot replace the user's navigation generation; both conditions must be met simultaneously.
 ///
 /// @author kongweiguang
 fn agent_creation_focus_source_is_current(

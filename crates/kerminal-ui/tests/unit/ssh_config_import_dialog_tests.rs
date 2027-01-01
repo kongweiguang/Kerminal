@@ -1,4 +1,4 @@
-//! SSH Config 导入选择、异步回执与未知结果门禁回归。
+//! SSH Config import options, asynchronous acknowledgment, and handling of unknown results during regression.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use tokio::sync::Semaphore;
 use super::super::panel::connections_editor_dirty_tests::{fixture, update_panel};
 use super::{Phase, available, merge_selection_after_scan, resolve_import_path, selected_entries};
 
-/// 使用非秘密主机数据，验证别名与端点不会被界面选择改变。
+/// By using non-secret host data, it can be ensured that the alias and endpoint remain unchanged, regardless of any interface modifications.
 /// @author kongweiguang
 fn entry(name: &str) -> SshConfigImportEntry {
     SshConfigImportEntry {
@@ -50,7 +50,7 @@ fn entry(name: &str) -> SshConfigImportEntry {
     }
 }
 
-/// 默认配置路径始终由后端定位；普通绝对路径不会被替换成用户主目录。
+/// The default configuration path is always determined by the backend system. Ordinary absolute paths will not be replaced with the user’s home directory.
 /// @author kongweiguang
 #[test]
 fn ssh_config_import_default_and_explicit_paths_are_distinct() {
@@ -63,7 +63,7 @@ fn ssh_config_import_default_and_explicit_paths_are_distinct() {
     assert!(resolve_import_path("~other/.ssh/config").is_err());
 }
 
-/// 冲突条目即使与选择集同名也不会被误提交。
+/// Conflict entries will not be mistakenly submitted, even if they have the same name as the selected items.
 /// @author kongweiguang
 #[test]
 fn ssh_config_import_selection_never_includes_conflicts() {
@@ -87,7 +87,7 @@ struct TestService {
 
 #[async_trait::async_trait]
 impl SshConfigImportService for TestService {
-    /// 默认路径用 None 表示，避免测试读取宿主真实 SSH 文件。
+    /// The default path is represented by None, to avoid testing the actual SSH files of the host.
     /// @author kongweiguang
     async fn preview(
         &self,
@@ -108,7 +108,7 @@ impl SshConfigImportService for TestService {
         })
     }
 
-    /// 模拟结果未知时不写文件，验证界面不会允许盲目重放。
+    /// If the simulation results are unknown, no file will be created. The verification interface will not allow blind playback of the results.
     /// @author kongweiguang
     async fn import(
         &self,
@@ -141,7 +141,7 @@ impl SshConfigImportService for TestService {
     }
 }
 
-/// 未注入服务时隐藏入口；注入后只在同一窗口查询到可用的面板。
+/// The entry point is hidden when the service is not enabled. Only panels that are available can be found in the same window after the service is activated.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_availability_follows_injection(app: &mut TestAppContext) {
@@ -158,7 +158,7 @@ fn ssh_config_import_availability_follows_injection(app: &mut TestAppContext) {
     });
 }
 
-/// 在真实面板、窗口模态和共享执行器上验证选择后只提交所勾选别名。
+/// Verify that only the selected aliases are submitted when making choices on real panels, window modes, and shared executors.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_dialog_scans_and_submits_only_selected(app: &mut TestAppContext) {
@@ -208,7 +208,7 @@ fn ssh_config_import_dialog_scans_and_submits_only_selected(app: &mut TestAppCon
     assert!(calls.iter().any(|call| call == "import:beta"));
 }
 
-/// Escape 只关闭导入弹框并恢复原编辑控件焦点，不能丢弃背景主机草稿。
+/// “Escape” only closes the import dialog box and restores the focus to the original editing control. It does not attempt to discard any background host drafts.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_escape_restores_previous_focus(app: &mut TestAppContext) {
@@ -252,7 +252,7 @@ fn ssh_config_import_escape_restores_previous_focus(app: &mut TestAppContext) {
     });
 }
 
-/// 编辑路径会使旧扫描和勾选失效，重新扫描只使用用户刚填写的路径。
+/// Editing the path will make previous scans and selections ineffective. All new scans will use the path that the user has entered.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_path_edit_invalidates_preview(app: &mut TestAppContext) {
@@ -311,7 +311,7 @@ fn ssh_config_import_path_edit_invalidates_preview(app: &mut TestAppContext) {
     );
 }
 
-/// 已取得稳定 HostId 的未知结果必须先定向读回，且读回不自动重放导入。
+/// For unknown results where a stable HostId has been obtained, it is necessary to read the data back explicitly. Additionally, the read-back data should not be automatically replayed again.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_readback_clears_gate_without_replaying(app: &mut TestAppContext) {
@@ -385,7 +385,7 @@ fn ssh_config_import_readback_clears_gate_without_replaying(app: &mut TestAppCon
     );
 }
 
-/// 未知提交结果保持对话框及面板的写入封锁，即使用户再次点击也不能重放。
+/// The submission result is unknown. The write lock on the dialog box and panel remains active, meaning even if the user clicks again, the result cannot be replayed.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_unknown_result_blocks_retry(app: &mut TestAppContext) {
@@ -452,7 +452,7 @@ struct ControlledImportService {
 
 #[async_trait::async_trait]
 impl SshConfigImportService for ControlledImportService {
-    /// 支持挂起第二次扫描并在放行后返回新增条目，验证扫描期间不清空旧快照。
+    /// It supports pausing the second scan and returning new entries after release, ensuring that old snapshots are not cleared during the scanning process.
     /// @author kongweiguang
     async fn preview(
         &self,
@@ -483,7 +483,7 @@ impl SshConfigImportService for ControlledImportService {
         })
     }
 
-    /// 记录目标分组并返回真实构造的已导入主机，覆盖成功自动关闭闭环。
+    /// Record the target group and return the actually constructed imported host. If the operation is successful, the end-to-end process will automatically terminate.
     /// @author kongweiguang
     async fn import(
         &self,
@@ -537,7 +537,7 @@ impl SshConfigImportService for ControlledImportService {
     }
 }
 
-/// 同路径重扫期间保留旧预览与用户取消勾选，不清空列表；新出现的候选默认勾选。
+/// During the same-path re-scroll process, the old preview will be retained, and users can cancel the selection. The list will not be cleared; newly appearing candidates will be selected by default.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_rescan_preserves_preview_and_selection_without_clearing(
@@ -613,7 +613,7 @@ fn ssh_config_import_rescan_preserves_preview_and_selection_without_clearing(
     });
 }
 
-/// 换路径合并策略全选新快照，同路径合并策略保留既有偏好并勾选新增项。
+/// Select the new snapshot for the path merging policy. Keep the existing preferences for the same-path merging policy, and check the newly added items.
 /// @author kongweiguang
 #[test]
 fn ssh_config_import_merge_selection_distinguishes_same_and_different_source() {
@@ -636,7 +636,7 @@ fn ssh_config_import_merge_selection_distinguishes_same_and_different_source() {
     );
 }
 
-/// 全部选中项导入成功时透传目标分组、自动关闭弹框并解绑 panel，允许后续再次打开。
+/// When all selected items are successfully imported, the target group is passed through, the pop-up window automatically closes, and the panel is unbound, allowing it to be reopened later.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_successful_import_passes_group_and_closes_dialog(app: &mut TestAppContext) {
@@ -695,7 +695,7 @@ fn ssh_config_import_successful_import_passes_group_and_closes_dialog(app: &mut 
     );
 }
 
-/// 筛选可见集的全选/取消全选只作用可见主机，不破坏被筛选隐藏主机的勾选态。
+/// The option to select all or deselect all the visible hosts only affects the visible hosts. It does not affect the selected status of the hidden hosts that have been filtered out.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_filter_preserves_hidden_selection_and_visible_select_all(
@@ -733,7 +733,7 @@ fn ssh_config_import_filter_preserves_hidden_selection_and_visible_select_all(
     });
 }
 
-/// 在路径输入框按 Enter 立即触发对应路径的扫描。
+/// Press Enter in the path input field to immediately start scanning the specified path.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ssh_config_import_press_enter_triggers_scan(app: &mut TestAppContext) {

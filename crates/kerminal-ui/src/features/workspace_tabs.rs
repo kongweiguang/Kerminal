@@ -1,4 +1,4 @@
-//! 工作区标签与标签组的纯投影视图，只向 Root 发布用户交互事件。
+//! The pure projection views of the workspace tags and tag groups are only published to the Root for user interaction events.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use kerminal_domain::{identity::TabId, workspace::TerminalLayoutNode};
 
 use crate::{features::connections::HostNavigation, theme::ThemeTokens};
 
-/// Root 提供稳定 Tab 身份、名称、分组、选中态与布局树；组件不持有会话资源。
+/// Root provides stable Tab identities, names, groups, selected states, and layout trees; components do not hold session resources.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceTabProjection {
     pub id: TabId,
@@ -37,7 +37,7 @@ pub struct WorkspaceTabProjection {
     pub layout: Option<TerminalLayoutNode>,
 }
 
-/// 标签组只读投影让空组也有可见且可拖放的目标，不在 UI 维护第二份领域状态。
+/// The tag group’s read-only projection feature allows empty groups to still have visible and draggable targets. This does not require any additional UI efforts to maintain a second level of state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTabGroupProjection {
     pub id: String,
@@ -47,23 +47,23 @@ pub struct WorkspaceTabGroupProjection {
     pub order: usize,
 }
 
-/// 组件仅展示已知 tab 类型；未来类型保留名称而不伪装成终端或文件标签。
+/// The component only displays the types of tabs that are known. Future possible types will retain their original names, without being disguised as either terminals or file labels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceTabKind {
     Terminal,
     SftpTransfer,
     SftpWorkbench,
-    /// 宿主不代表某个可变的活动文档，文件操作必须由内部标签冻结身份。
+    /// The host does not represent any variable activity documents. File operations must be frozen using internal tags to identify the identity.
     FileWorkspace,
     WorkspaceFile,
-    /// 单例窗口临时设置标签；只存在于当前窗口投影，不持久化至工作区快照。
+    /// The single window temporarily sets a label; it only exists in the current window’s projection and is not persisted to the workspace snapshot.
     Preferences,
     Extension(SharedString),
     Unsupported(SharedString),
 }
 
 impl WorkspaceTabKind {
-    /// 统一标识仅存活于当前窗口投影的临时标签，约束其不可拖拽、不可分组、不可重命名与不拆出新窗口。
+    /// The unified identifier only exists as a temporary label within the current window. It cannot be dragged, grouped with other elements, renamed, or moved to another window.
     ///
     /// @author kongweiguang
     pub(crate) fn is_transient(&self) -> bool {
@@ -71,7 +71,7 @@ impl WorkspaceTabKind {
     }
 }
 
-/// 自动滚动任务绑定真实拖拽源；源失效、拖动终止或窗口失焦时即可停止唯一计时循环。
+/// The automatic scrolling task is bound to a real drag source. It will stop the unique timing loop when the source becomes invalid, the dragging stops, or the window becomes blurred.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,7 +80,7 @@ enum WorkspaceTabDragSource {
     Group(String),
 }
 
-/// Tab 拖放相对目标项的插入方向；由视图按目标边界计算，controller 再按稳定 ID 校验提交。
+/// Use the Tab key to drag and drop the item in the desired position. The insertion direction is determined based on the boundaries of the target area. The controller then verifies this position using the stable ID for confirmation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,7 +89,7 @@ pub enum TabDropPlacement {
     After,
 }
 
-/// 文件标签菜单只发出瞬时 UI 意图，操作目标始终是菜单打开时捕获的稳定 TabId。
+/// The file tag menu only indicates immediate UI intentions. The target of the operation is always the stable TabId captured when the menu is opened.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,7 +98,7 @@ pub enum WorkspaceFileTabAction {
     Reload,
 }
 
-/// 标签组件只描述用户意图；Root 验证并通过 WorkspaceService 修改真实工作区。
+/// The tag component only describes the user's intentions; the Root validation is passed, and the actual workspace is modified through WorkspaceService.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceTabEvent {
     FileAction {
@@ -106,7 +106,7 @@ pub enum WorkspaceTabEvent {
         action: WorkspaceFileTabAction,
     },
     Activate(TabId),
-    /// 固定右键时的终端标签身份，窗口角色由 Root 决定目标。
+    /// The terminal’s label identity remains fixed during right-click operations. The window’s role is determined by the “Root” entity.
     TransferWindow(TabId),
     Close(TabId),
     CloseBatch(WorkspaceCloseBatchIntent),
@@ -165,7 +165,7 @@ pub enum WorkspaceTabEvent {
     Ungroup(String),
 }
 
-/// 单标签确认在弹层打开前捕获原焦点，随后只确认或撤销同一请求票据。
+/// Single-label confirmation captures the original focus before the popover opens, and then only confirms or cancels the same request ticket.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -182,7 +182,7 @@ pub(crate) enum WorkspaceTabCloseConfirmationFocusTarget {
     Batch(WorkspaceCloseBatchIntent),
 }
 
-/// 同步回调把确认生命周期交给 Root，避免依赖 GPUI 事件在弹层打开前完成派发；可变 Window 用于真实 dialog 门禁。
+/// The synchronous callback hands over the confirmation lifecycle to Root, avoiding reliance on GPUI events to complete the distribution before the popover opens. The variable Window is used for real dialog gate operations.
 pub(crate) type WorkspaceTabCloseConfirmationFocusHook = Rc<
     dyn Fn(
         WorkspaceTabCloseConfirmationFocusPhase,
@@ -193,7 +193,7 @@ pub(crate) type WorkspaceTabCloseConfirmationFocusHook = Rc<
     ),
 >;
 
-/// 关闭确认弹框内“不再提示”钩子；权限检查只读独立偏好实体，写入在确认退出借用后执行，避免重入 Root 或标签实体。
+/// Close the confirmation dialog box by checking the “No further notifications” checkbox. The permission check is performed on read-only independent preference entities, and writing operations are carried out after confirming the end of the borrow period. This prevents reentrancy of Root or tag entities.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -202,8 +202,10 @@ pub(crate) struct WorkspaceTabCloseConfirmationPreferenceHook {
     pub(crate) disable: Rc<dyn Fn(&mut gpui_kit::App)>,
 }
 
-/// 当前在屏关闭确认的代次化状态；绑定请求代次、焦点目标与“不再提示”勾选态，
-/// 保证确认、取消或外部关闭最多结算一次，不会留下卡死门禁。
+/// The current generation-based status of confirmation for closing the screen; binding the request
+/// generation, focus target, and the "no further prompts" option ensures that confirmations,
+/// cancellations, or external closures are processed at most once, preventing any deadlocks in the
+/// gate system.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,7 +215,7 @@ struct ActiveCloseConfirmation {
     dont_ask_again: bool,
 }
 
-/// 追加窗口级临时标签投影；激活时独占选中态而不改写持久快照，重复 ID 直接忽略。
+/// Add window-level temporary tags for projection; when activated, it occupies the selected state without overwriting the persistent snapshot. Duplicate IDs are ignored directly.
 ///
 /// @author kongweiguang
 fn append_transient_tab_projection(
@@ -242,7 +244,7 @@ fn append_transient_tab_projection(
     true
 }
 
-/// 共享 SFTP 工作台只属于当前窗口视图；激活时它必须独占选中态，不能连带改写持久快照。
+/// The shared SFTP workspace is only visible in the current window. When activated, it must occupy the selected state exclusively and cannot overwrite the persistent snapshot.
 ///
 /// @author kongweiguang
 pub(crate) fn append_shared_sftp_workbench_projection(
@@ -259,7 +261,7 @@ pub(crate) fn append_shared_sftp_workbench_projection(
     )
 }
 
-/// 设置页以当前窗口的单例临时标签呈现；激活时独占选中态，不持久化至工作区快照。
+/// The settings page is displayed as a singleton temporary label of the current window. When activated, it occupies the selected state permanently, but does not persist to the workspace snapshot.
 ///
 /// @author kongweiguang
 pub(crate) fn append_preferences_tab_projection(
@@ -276,9 +278,12 @@ pub(crate) fn append_preferences_tab_projection(
     )
 }
 
-/// 批量关闭可包含多个窗口级临时标签，但持久 reducer 只接收持久标签；
-/// 临时标签既不能作为 ToRight / Others / GroupOthers / OutsideGroup 的保留锚点，也不能归属 Group / GroupOthers。
-/// 从持久关闭意图中精确剔除命中的临时标签，并按原顺序返回被剔除的临时 TabId 列表。
+/// Batch deletion can involve multiple temporary tabs at the window level. However, only permanent
+/// tabs are considered for deletion. Temporary tabs cannot be designated as anchors for ToRight,
+/// Others, GroupOthers, or OutsideGroup categories, nor can they be assigned to Group or
+/// GroupOthers categories. The system accurately identifies the temporary tabs that are affected by
+/// this deletion process, and returns a list of those deleted temporary tabs in their original
+/// order.
 ///
 /// @author kongweiguang
 pub(crate) fn partition_transient_tabs_close_batch(
@@ -365,7 +370,7 @@ pub(crate) fn partition_transient_tabs_close_batch(
     Some((removed_transient_ids, filtered))
 }
 
-/// 标识需要由 Root 临时视图处理的事件目标，避免 reducer 对 synthetic Tab 伪报成功或无关失败。
+/// The event targets that require processing by the Root temporary view should be identified properly, to prevent reducers from falsely reporting successes or failures that aren’t actually relevant.
 ///
 /// @author kongweiguang
 pub(crate) fn workspace_tab_event_targets(event: &WorkspaceTabEvent, tab_id: &TabId) -> bool {
@@ -411,7 +416,7 @@ pub(crate) fn workspace_tab_event_targets(event: &WorkspaceTabEvent, tab_id: &Ta
     }
 }
 
-/// 新建终端意图单独于工作区 reducer 事件，Root 可先复核导航快照再准入资源创建。
+/// The intention to create a new terminal is handled separately from the workspace reducer events. The Root can first review the navigation snapshot before admitting resources for creation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq)]
@@ -420,7 +425,7 @@ pub enum WorkspaceTabsCreateEvent {
     Target(WorkspaceTargetRef),
 }
 
-/// 只为文件标签生成路径操作事件，避免终端或未来未知标签伪装成文件目标。
+/// Only generate path-related events for file labels, to prevent terminals or unknown labels from being used as targets for files.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_file_context_action_events(
@@ -443,7 +448,7 @@ pub(super) fn workspace_file_context_action_events(
     .collect()
 }
 
-/// 组内菜单只表达相邻移动方向，不携带会因拖动或异步刷新而过期的数组索引。
+/// The menu within the group only indicates adjacent movement directions. It does not contain array indices that may become invalid due to dragging or asynchronous updates.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -452,7 +457,7 @@ pub enum GroupTabMoveDirection {
     Later,
 }
 
-/// 批量关闭携带用户点击时的目标快照，异步确认和重试都不会扩大范围。
+/// Batchly disable the target snapshot when the user clicks. Asynchronous confirmation and retries will not expand the scope of the issue.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspaceCloseBatchIntent {
     Group {
@@ -480,7 +485,7 @@ pub enum WorkspaceCloseBatchIntent {
 }
 
 impl WorkspaceCloseBatchIntent {
-    /// 返回事件携带的原始目标快照，controller 仅按这些 ID 逐项执行关闭。
+    /// Return the original target snapshots carried by the event. The controller will only perform the closure based on these IDs individually.
     ///
     /// @author kongweiguang
     pub fn tab_ids(&self) -> &[TabId] {
@@ -494,10 +499,10 @@ impl WorkspaceCloseBatchIntent {
     }
 }
 
-/// 标签视图只保存 Root 的只读投影和临时表单，不复制 active tab 或持久化业务状态。
+/// The Tag View only saves the read-only projections and temporary forms of the Root node. It does not copy the active tab or persist the business state.
 pub struct WorkspaceTabs {
     projection: Vec<WorkspaceTabProjection>,
-    /// 仅存本窗口后台标签的临时提示，不进入工作区持久化。
+    /// It only provides temporary prompts for the background tabs in this window, without persisting in the workspace.
     attention_tabs: HashSet<TabId>,
     groups: Vec<WorkspaceTabGroupProjection>,
     host_navigation: Option<Entity<HostNavigation>>,
@@ -514,21 +519,21 @@ pub struct WorkspaceTabs {
     name_edit_target: Option<WorkspaceNameEditTarget>,
     name_edit_generation: u64,
     confirm_terminal_close: bool,
-    /// 菜单只消费窗口角色，不自行推断活动工作区的所有权。
+    /// The menu only consumes the window's role, without attempting to infer the ownership of the active workspace.
     secondary_window: bool,
     active_close_confirmation: Option<ActiveCloseConfirmation>,
     close_confirmation_generation: u64,
     close_confirmation_focus_hook: Option<WorkspaceTabCloseConfirmationFocusHook>,
     close_confirmation_preference_hook: Option<WorkspaceTabCloseConfirmationPreferenceHook>,
-    /// 稳定焦点句柄与 TabId 一一对应，重绘和重排不会把键盘焦点转移给另一会话。
+    /// The handle of the stable focus corresponds one-to-one with the TabId. Repainting and rearrangement will not shift the keyboard focus to another session.
     tab_focus_handles: HashMap<TabId, gpui_kit::FocusHandle>,
-    /// 组头折叠按钮使用按组 ID 绑定的稳定焦点句柄，保证整块组头胶囊原生支持键盘聚焦与 Enter/Space 切换。
+    /// The fold button for the group head uses the stable focus handle bound to the group ID, ensuring that the entire group head capsule natively supports keyboard focus and Enter/Space key combinations.
     group_focus_handles: HashMap<String, gpui_kit::FocusHandle>,
-    /// 键盘导航焦点独立于活动 Tab；仅影响 roving tab stop，不发布业务切换事件。
+    /// The focus of keyboard navigation is independent of the currently active tab. This only affects the roving tab position, and no events related to business switching are triggered.
     roving_focus_tab_id: Option<TabId>,
-    /// 用于让悬停标签两侧的分隔线与当前面板底色衔接。
+    /// Used to ensure that the dividing lines around the hovered labels match the background color of the current panel.
     hovered_tab_id: Option<TabId>,
-    /// 同一拖动只保留一个边缘滚动任务，换源/取消时丢弃句柄并增加代次。
+    /// Only one edge scrolling task is retained for the same drag operation. When the source is changed/canceled, the handle is discarded and the generation is incremented.
     drag_scroll_task: Option<Task<()>>,
     drag_scroll_generation: u64,
     drag_scroll_source: Option<WorkspaceTabDragSource>,
@@ -538,14 +543,14 @@ pub struct WorkspaceTabs {
     pending_tab_reveal: Option<PendingTabReveal>,
 }
 
-/// 将活动项或键盘焦点的显式可见请求绑定稳定 TabId、代次与起始偏移。
+/// Bind explicit visibility requests for active items or keyboard focus to the stable TabId, generation, and initial offset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TabRevealReason {
     ActiveSelection,
     KeyboardFocus,
 }
 
-/// 将显式可见请求绑定目标、原因与起始偏移，迟到回调不能覆盖新选择或用户滚动。
+/// The explicit visible requests are bound to their targets, reasons, and initial offsets. Late callbacks cannot override the newly selected settings or user-defined configurations.
 #[derive(Clone)]
 struct PendingTabReveal {
     tab_id: TabId,
@@ -554,7 +559,7 @@ struct PendingTabReveal {
     reason: TabRevealReason,
 }
 
-/// 共用单一名称草稿编辑组和标签，避免切换操作时留下多个不可见输入实体。
+/// Use a common draft editing group and tags to avoid leaving multiple invisible input entities after switching between different operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum WorkspaceNameEditTarget {
     CreateGroup { tab_id: TabId },
@@ -562,7 +567,7 @@ enum WorkspaceNameEditTarget {
     RenameGroup { group_id: String },
 }
 
-/// 编辑快捷键只在输入处理前捕获组合状态，避免 IME 先清除标记后误触发表单动作。
+/// The editing shortcuts only capture the combination state before processing the input data. This prevents the IME from clearing the markers prematurely, thereby avoiding accidental execution of document-related actions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct WorkspaceNameEditKeySnapshot {
     generation: u64,
@@ -570,14 +575,14 @@ struct WorkspaceNameEditKeySnapshot {
     was_composing: bool,
 }
 
-/// 单行重命名仅将 Enter/Escape 解释为保存/取消，其余键仍完全交给输入组件。
+/// Single-line renaming only interprets Enter/Escape as save/cancel, while other keys are still fully handled by the input component.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WorkspaceNameEditKeyAction {
     Submit,
     Cancel,
 }
 
-/// 把 key listener 收到的键名映射成有限编辑动作，不改变输入组件的按键分发。
+/// Map the key names received by the key listener to specific editing actions. This does not affect the button pressing behavior of the input components.
 ///
 /// @author kongweiguang
 fn workspace_name_edit_key_action(key: &str) -> Option<WorkspaceNameEditKeyAction> {
@@ -588,7 +593,7 @@ fn workspace_name_edit_key_action(key: &str) -> Option<WorkspaceNameEditKeyActio
     }
 }
 
-/// 在全局 action 分发前记录焦点输入的组合状态；interceptor 只观察、不消费按键。
+/// Record the combined state of focus inputs before the global action is dispatched. The interceptor only monitors these inputs, without consuming them.
 ///
 /// @author kongweiguang
 fn capture_workspace_name_edit_key(
@@ -609,7 +614,7 @@ fn capture_workspace_name_edit_key(
     }));
 }
 
-/// 仅让同一编辑代次中、非组合态按下的 Enter/Escape 结束名称编辑。
+/// Only those in the same generation who are not in a combined state can end name editing by pressing Enter/Escape.
 ///
 /// @author kongweiguang
 fn take_workspace_name_edit_key_action(
@@ -623,7 +628,7 @@ fn take_workspace_name_edit_key_action(
         .then_some(action)
 }
 
-/// 将编辑目标与已验证名称绑定成原始操作意图，避免编辑期间投影刷新时改到另一标签。
+/// Bind the edited target with the validated name, so that changes during editing are not transferred to another tag. This helps prevent issues when projections are refreshed.
 ///
 /// @author kongweiguang
 fn workspace_name_edit_event(target: WorkspaceNameEditTarget, title: String) -> WorkspaceTabEvent {
@@ -640,7 +645,7 @@ fn workspace_name_edit_event(target: WorkspaceNameEditTarget, title: String) -> 
     }
 }
 
-/// 将拖放两端都绑定到捕获时的稳定身份，避免投影重排后用旧数组索引猜目标。
+/// Bind both ends of the drag-and-drop operation to the stable identity at the time of capture, thereby avoiding issues caused by changes in projection order or incorrect use of old array indices to determine the target.
 ///
 /// @author kongweiguang
 fn tab_drop_event(
@@ -655,8 +660,10 @@ fn tab_drop_event(
     }
 }
 
-/// 末尾空白只携带源身份，避免把合成临时标签误当持久化落点或拆成两次保存。
-/// 过期投影或临时标签源静默忽略；只携带源身份，避免临时标签成为不可持久化的落点。
+/// The trailing blank characters only carry the source identity, thereby preventing temporary tags
+/// from being mistaken for permanent storage points or being saved twice. Expired projections or
+/// temporary tags are silently ignored; only the source identity is carried, ensuring that
+/// temporary tags cannot become permanent storage points.
 ///
 /// @author kongweiguang
 pub(super) fn trailing_tab_drop_event(
@@ -678,7 +685,7 @@ pub(super) fn trailing_tab_drop_event(
     Some(WorkspaceTabEvent::MoveToUngroupedEnd(tab_id.clone()))
 }
 
-/// 将指针映射到目标标签的前后半区，左右边界都由该帧实测 bounds 决定。
+/// Map the pointer to the first half of the target tag’s range. The left and right boundaries of this range are determined by the actual bounds of that frame.
 ///
 /// @author kongweiguang
 pub(super) fn tab_drop_placement(
@@ -692,8 +699,11 @@ pub(super) fn tab_drop_placement(
     }
 }
 
-/// 组头拖放到其它组头时统一翻译为 `DropGroupOnTab`：左半区落到目标组首成员前，右半区落到末成员后，
-/// 避免穿插模式中跨越中间未分组标签或命中遗留空组导致位置跳变/拒绝。
+/// When dragging an item from one group to another, it should be translated as `DropGroupOnTab`.
+/// The left half of the item should be placed in front of the member at the head of the target
+/// group, while the right half should be placed behind the last member of the target group. This
+/// prevents any unexpected position changes or rejects due to crossing ungrouped labels or
+/// encountering empty groups during the dragging process.
 ///
 /// @author kongweiguang
 pub(super) fn group_header_drop_event(
@@ -717,7 +727,7 @@ pub(super) fn group_header_drop_event(
     })
 }
 
-/// 键盘方向键只移动焦点，Enter/Space 仍由标签事件单独激活当前目标。
+/// The keyboard direction keys only change the focus of the cursor. Enter or Space keys are still used to activate the current target, as determined by the corresponding label events.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_tab_keyboard_target_index(
@@ -744,8 +754,10 @@ pub(super) fn workspace_tab_keyboard_target_index(
     }
 }
 
-/// 在滚动视口两侧按指针距离分级推进偏移，并夹在 GPUI 的有效负向滚动范围内。
-/// 每个计时步只推进有限距离；指针离开视口、拖动结束或窗口失焦都会停止推进。
+/// Move the pointer along both sides of the scroll viewport, advancing the offset based on the
+/// distance between the pointer and the viewport. The movement is limited to a certain distance at
+/// each step; the advancement stops when the pointer leaves the viewport, the dragging ends, or the
+/// window becomes blurred.
 ///
 /// @author kongweiguang
 pub(super) fn next_tab_drag_scroll_offset(
@@ -778,8 +790,11 @@ pub(super) fn next_tab_drag_scroll_offset(
     (next != current_offset).then_some(next)
 }
 
-/// 以实测标签与视口 bounds 计算刚好露出 active tab 的水平偏移，不猜组宽、不滚到末尾。
-/// 每个标签的 bounds 由所在行的 GPUI prepaint 回调提供，避免 ScrollHandle 只测到外层 wrapper。
+/// Calculate the horizontal offset at which the active tab becomes visible, based on actual
+/// measurements of labels and viewport boundaries. Avoid guessing the width of groups or scrolling
+/// to the end. The bounds of each label are obtained through the GPUI prepaint callback for that
+/// row, thereby ensuring that ScrollHandle only measures the outer wrapper without affecting other
+/// elements.
 ///
 /// @author kongweiguang
 fn minimal_active_tab_reveal_offset(
@@ -797,8 +812,10 @@ fn minimal_active_tab_reveal_offset(
     gpui_kit::point(current_offset.x + delta, current_offset.y)
 }
 
-/// 拓扑或活动身份变化使旧 prepaint 测量失效；只有 active TabId 改变才创建活动项 reveal。
-/// 同一拓扑的标题等元数据更新会递增代次并保留有效请求，让新帧重新测量且旧回调失效。
+/// Topological or active identity changes can render old prepaint measurements ineffective. Only
+/// when the active TabId changes does an active item reveal occur. Updates to metadata such as
+/// titles within the same topology will increment the generation number and retain valid requests,
+/// allowing new frames to re-measure the status, while old callbacks become invalid.
 ///
 /// @author kongweiguang
 fn reconcile_active_tab_reveal_projection(
@@ -849,8 +866,11 @@ fn reconcile_active_tab_reveal_projection(
     }
 }
 
-/// 分组拓扑变化会移动或隐藏标签行，所以清除旧测量且不新增自动滚动请求。
-/// 调用方应先更新组投影再更新标签投影，使同一批次中的 active 变化最后建立新请求。
+/// Group-based topology changes may result in the movement or hiding of tag rows. Therefore, it’s
+/// necessary to remove old measurements and avoid generating new automatic scrolling requests. The
+/// caller should update the group projections first, then update the tag projections, so that
+/// changes to the active status within the same batch are reflected in the creation of new
+/// requests.
 ///
 /// @author kongweiguang
 fn invalidate_tab_reveal_for_group_change(
@@ -864,7 +884,7 @@ fn invalidate_tab_reveal_for_group_change(
     }
 }
 
-/// 递增测量代次并丢弃请求；迟到 callback 必须同时匹配稳定 TabId 与此代次。
+/// Incremental measurement generation and discarding of requests; the late callback must also match the stable TabId with this generation.
 ///
 /// @author kongweiguang
 fn invalidate_tab_reveal(generation: &mut u64, pending: &mut Option<PendingTabReveal>) {
@@ -879,7 +899,7 @@ impl EventEmitter<WorkspaceTabsCreateEvent> for WorkspaceTabs {}
 mod render;
 
 impl WorkspaceTabs {
-    /// 初始视图不依赖窗口构建输入控件，避免 Root 的现有 constructor 需要第二种装配路径。
+    /// The initial view does not rely on window-based construction of control elements. This prevents the need for a second assembly path in the Root’s constructor.
     ///
     /// @author kongweiguang
     pub fn new(projection: Vec<WorkspaceTabProjection>) -> Self {
@@ -920,14 +940,14 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 角色由 Root 在创建时注入，保证右键动作只描述本窗口的实际目标。
+    /// The role of these components is set during the creation process by the Root. This ensures that the right-click actions only refer to the actual target of this window.
     ///
     /// @author kongweiguang
     pub(crate) fn set_secondary_window(&mut self, secondary: bool) {
         self.secondary_window = secondary;
     }
 
-    /// 标签投影来自 controller；真实拓扑变化先使旧测量失效，只有 active ID 改变才请求一次 reveal。
+    /// The tag projections come from the controller. Any real topology changes will first cause the old measurements to become invalid. Only when the active ID changes does a reveal operation need to be performed.
     ///
     /// @author kongweiguang
     pub fn set_projection(
@@ -948,7 +968,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 后台信号只点亮真实存在且未选中的标签，重复信号合并；激活或关闭在投影刷新时清除。
+    /// Only those tags that actually exist and are not selected will be highlighted in the background. Duplicate signals will be merged. Tags that are activated or disabled will be cleared during projection updates.
     ///
     /// @author kongweiguang
     pub(crate) fn mark_background_attention(&mut self, tab_id: &TabId, cx: &mut Context<Self>) {
@@ -962,7 +982,7 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 用 controller 的完整组投影刷新空组和组标题；实际组变化会让旧标签 bounds 测量失效。
+    /// Using the complete set of controllers to refresh the empty groups and their titles. Any actual changes to the groups will cause the old label bounds measurements to become invalid.
     ///
     /// @author kongweiguang
     pub fn set_groups(&mut self, groups: Vec<WorkspaceTabGroupProjection>, cx: &mut Context<Self>) {
@@ -976,7 +996,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 仅在用户明确用键盘移动焦点时请求同一套真实边界测量，普通重绘不改用户滚动位置。
+    /// Only requests the same real boundary measurements when the user explicitly moves the focus using the keyboard. Regular repaints do not change the user’s scrolling position.
     ///
     /// @author kongweiguang
     fn request_keyboard_tab_reveal(&mut self, tab_id: TabId) {
@@ -992,7 +1012,7 @@ impl WorkspaceTabs {
         });
     }
 
-    /// 创建菜单在打开时读取同一个主机导航快照，避免 UI 复制主机目录或使用过期目标。
+    /// When creating a menu, read the same host navigation snapshot at the time of opening, to avoid UI duplication of host directories or using expired targets.
     ///
     /// @author kongweiguang
     pub fn set_host_navigation(
@@ -1004,7 +1024,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 延迟创建一份持久搜索输入，避免标签栏重绘时丢失焦点、IME 组合态或筛选内容。
+    /// Delay creating a persistent search input to prevent losing focus, IME state, or filtering content during the repaint of the tag bar.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_create_target_search_input(
@@ -1032,8 +1052,11 @@ impl WorkspaceTabs {
         input
     }
 
-    /// 右键 popover 的受控状态由标签栏 owner 管理；关闭清空旧查询，重开时始终从完整目录开始。
-    /// 焦点由 Popover 在真实开关时统一转移，避免键盘打开前先聚焦搜索框而丢失返回触发器的基线。
+    /// The controlled state of the right-click popover is managed by the tag bar owner. When the
+    /// popover is closed and the old query is cleared, it always starts from the complete directory
+    /// upon reopening. The focus is transferred uniformly by the popover when it is turned on or
+    /// off, preventing the search box from being focused before the keyboard is opened, which could
+    /// cause the baseline of the return trigger to be lost.
     ///
     /// @author kongweiguang
     pub(super) fn set_create_target_picker_open(
@@ -1060,14 +1083,14 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// Root 需要识别此非模态输入面板，避免全局快捷键把搜索键送到背景终端。
+    /// Root needs to recognize this modal input panel, so as to prevent the search key from being used as a global shortcut and going to the background terminal.
     ///
     /// @author kongweiguang
     pub(crate) fn is_create_target_picker_open(&self) -> bool {
         self.create_target_picker_open
     }
 
-    /// 关闭偏好来自 Root 已加载的设置快照；视图本身不再读取配置仓储。
+    /// The preferences for snapshots originating from the Root have been disabled; the view itself no longer reads the configuration repository.
     pub fn set_confirm_terminal_close(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.confirm_terminal_close != enabled {
             self.confirm_terminal_close = enabled;
@@ -1075,7 +1098,7 @@ impl WorkspaceTabs {
         }
     }
 
-    /// Root 提供同步确认回调；弹层打开前捕获，确认/取消只更新同一请求的状态。
+    /// Root provides a synchronization confirmation callback. It captures the state before the popover opens, and only updates the status of the same request during confirmation/cancel operations.
     ///
     /// @author kongweiguang
     pub(crate) fn set_close_confirmation_focus_hook(
@@ -1087,7 +1110,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// Root 注入“关闭时不再提示”偏好钩子；弹框通过偏好单一写者落盘，不绕过 CAS 与只读门禁。
+    /// The Root injects the "no further prompts when closed" preference hook; the pop-up window is persisted to disk through a single writer, without bypassing the CAS or read-only gate.
     ///
     /// @author kongweiguang
     pub(crate) fn set_close_confirmation_preference_hook(
@@ -1099,7 +1122,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 主题设置只控制展示，不改变 tab 顺序、快捷键或持久化快照。
+    /// The theme settings only control the display, and do not affect the tab order, shortcut keys, or persistent snapshots.
     pub fn set_show_tab_numbers(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.show_tab_numbers != enabled {
             self.show_tab_numbers = enabled;
@@ -1107,8 +1130,10 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 按 Chrome/Edge 穿插顺序把连续同组标签聚成一段、普通未分组标签原地排布；
-    /// 仅外部历史文件残留的空组按原序附于末尾，避免丢弃其可见清理入口。
+    /// Sort the consecutive tags within the same group together in a sequential manner using
+    /// Chrome/Edge. Tags that are not grouped together will be arranged in their original order.
+    /// Any empty groups that remain from previous sessions will be appended at the end, ensuring
+    /// that those tags can still be used for cleaning purposes.
     ///
     /// @author kongweiguang
     fn grouped_indices(&self) -> Vec<(Option<String>, Vec<usize>)> {
@@ -1147,7 +1172,7 @@ impl WorkspaceTabs {
         sections
     }
 
-    /// 计算分组在顶层块序列中能否继续向左或向右移动，与 controller 的 `MoveGroupStep` 判定完全一致。
+    /// Determining whether a grouped element can continue to move left or right within the top-level block sequence is based on the same logic as determined by the `MoveGroupStep` property of the controller.
     ///
     /// @author kongweiguang
     fn can_move_group_step(&self, group_id: &str) -> (bool, bool) {
@@ -1180,7 +1205,7 @@ impl WorkspaceTabs {
         (position > 0, position + 1 < blocks.len())
     }
 
-    /// 将显示序号附加在排序投影上，避免按分组或可见区域重新编号造成快捷操作歧义。
+    /// The sequence numbers will be displayed alongside the sorted projections, thereby avoiding any confusion regarding the renumbering based on groups or visible areas. This ensures that quick navigation is not affected by such changes.
     fn display_title(&self, index: usize) -> SharedString {
         let title = &self.projection[index].title;
         if self.show_tab_numbers {
@@ -1190,7 +1215,7 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 为溢出标签列表补齐所属分组颜色投影，使折叠或屏外分组成员在下拉菜单中同样一眼可辨。
+    /// The color projection of the group members is adjusted to match that of the overflow list labels. This makes it easy for users to identify the members who are not visible on the screen, even when viewing from the dropdown menu.
     ///
     /// @author kongweiguang
     pub(super) fn tab_picker_entries_with_groups(
@@ -1222,7 +1247,7 @@ impl WorkspaceTabs {
             .collect()
     }
 
-    /// 编辑目标从当前稳定投影捕获，后续保存由 controller 验证 ID 是否仍有效；临时标签不支持重命名。
+    /// The edited target is obtained from the currently stable projection. Subsequent saves will be verified by the controller to ensure that the IDs remain valid. Temporary tags cannot be renamed.
     ///
     /// @author kongweiguang
     fn begin_tab_rename(&mut self, tab_id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1247,7 +1272,7 @@ impl WorkspaceTabs {
         );
     }
 
-    /// 组改名单独使用已选组 ID，编辑中投影变化时仍只提交原目标。
+    /// When renaming a group, only the selected group ID is used. Even if the projection changes during editing, only the original target will be updated.
     fn begin_group_rename(
         &mut self,
         group_id: String,
@@ -1276,7 +1301,7 @@ impl WorkspaceTabs {
         );
     }
 
-    /// 名称输入固定替换 36px 标签行，避免在标题栏裁剪区下方追加不可见表单；键盘观察只绑定本次聚焦输入与编辑代次。
+    /// The name input fixes the replacement of the 36px tag row, avoiding adding invisible forms below the clip area of the title bar. The keyboard observation is only bound to the input and editing of the generation for this focus.
     ///
     /// @author kongweiguang
     fn begin_name_edit(
@@ -1338,7 +1363,7 @@ impl WorkspaceTabs {
         });
     }
 
-    /// 名称校验在发事件前完成；失败时保留焦点和草稿，实际组唯一性和过期 ID 仍由 controller 再验证。
+    /// Name verification is performed before sending events. If it fails, both the focus and draft versions will be retained. However, the final confirmation of uniqueness and validity of the group ID will still be carried out by the controller.
     ///
     /// @author kongweiguang
     fn submit_name_edit(&mut self, cx: &mut Context<Self>) {
@@ -1378,7 +1403,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 取消只释放名称草稿与快捷键观察，不发工作区事件，也不触碰已有标签组或标签。
+    /// The cancel operation only releases the name draft and shortcut keys. It does not trigger any workspace events, nor does it affect any existing tag groups or tags.
     ///
     /// @author kongweiguang
     fn cancel_name_edit(&mut self, cx: &mut Context<Self>) {
@@ -1392,8 +1417,10 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 当窗口已无活动弹层但内部仍残留旧确认状态时立即自愈并按需释放焦点票据，
-    /// 避免外部关闭弹层导致后续所有终端标签永远无法关闭。
+    /// When the window no longer has any active popovers, but there are still old confirmation
+    /// states remaining inside, it will automatically recover and release the focus accordingly.
+    /// This prevents the window from being closed, which could result in all terminal tabs being
+    /// unable to be closed permanently.
     ///
     /// @author kongweiguang
     fn reconcile_stale_close_confirmation(
@@ -1425,7 +1452,7 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
-    /// 只有精确匹配当前代次的弹层可以结算状态，保证确认、取消与外部关闭不会重复触发。
+    /// Only the popovers that exactly match the current generation can be settled, ensuring that confirmations, cancellations, and external closures are not triggered repeatedly.
     ///
     /// @author kongweiguang
     fn settle_close_confirmation(&mut self, request_id: u64) -> Option<ActiveCloseConfirmation> {
@@ -1440,7 +1467,7 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 仅更新当前在屏确认框的“不再提示”勾选态；取消或关闭后自然丢弃，不提前写入设置。
+    /// Only the checked state of “No more notifications” in the current confirmation box will be updated. After canceling or disabling it, the settings will be discarded automatically, without any prior writing to the settings.
     ///
     /// @author kongweiguang
     fn set_active_close_confirmation_dont_ask_again(
@@ -1455,7 +1482,7 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 仅在偏好草稿已加载且当前可写时开放弹框内“不再提示”，只读或冲突态不伪造可保存交互。
+    /// The pop-up window will only appear when the draft preferences have been loaded and it is currently possible to save changes. In read-only or conflicting states, no attempts will be made to simulate saveable interactions.
     ///
     /// @author kongweiguang
     fn can_disable_confirm_terminal_close(&self, app: &gpui_kit::App) -> bool {
@@ -1464,9 +1491,12 @@ impl WorkspaceTabs {
             .is_some_and(|hook| (hook.can_disable)(app))
     }
 
-    /// 终端关闭遵循偏好确认；批量焦点票据绑定冻结目标列表，并在 menu dismiss 后、alert 获取焦点前捕获。
-    /// 确认由此入口同步关闭弹层，避免 Kit 延迟恢复旧输入焦点覆盖资源 ACK 的后续移交；
-    /// 同时以代次化状态与 on_close 兜底防止弹层状态卡死或焦点票据泄漏。
+    /// The terminal closure follows preference confirmation; batch focus tickets are bound to the
+    /// freeze target list, and captured before the menu is dismissed and the alert takes focus.
+    /// This ensures that the popover is closed synchronously through this entry, preventing delays
+    /// in restoring the previous focus and avoiding subsequent transfers of ACK resources. At the
+    /// same time, the generation-based approach and on-close fallback mechanisms prevent the
+    /// popover from becoming stuck or causing focus tickets to be leaked.
     ///
     /// @author kongweiguang
     fn request_close_event(
@@ -1658,7 +1688,7 @@ impl WorkspaceTabs {
                         cx.notify();
                         disable
                     });
-                    // 偏好写入必须在释放 WorkspaceTabs 借用后执行，避免 SettingsPreview 同步回写本实体引发重入借用。
+                    // The preference for writing must be executed after releasing the borrow of WorkspaceTabs. This prevents reentrancy issues caused by the synchronization of SettingsPreview back to this entity.
                     if let Some(disable) = disable_preference {
                         disable(app);
                     }
@@ -1708,7 +1738,7 @@ impl WorkspaceTabs {
         Some(request_id)
     }
 
-    /// 确认说明按捕获 ID 区分终端、文件与临时标签；临时工作台和设置只关闭视图，不承诺终止传输或改动已保存设置。
+    /// It should be noted that terminals, files, and temporary tags are identified by their capture IDs. The temporary workbench and settings are only disabled; there is no guarantee that the transmission will be stopped or that any saved settings will be changed.
     ///
     /// @author kongweiguang
     fn close_confirmation_description(
@@ -1825,7 +1855,7 @@ impl WorkspaceTabs {
         )
     }
 
-    /// UI 菜单路径在打开确认框前同步捕获焦点；Root 持有可变借用时必须调用 prepared-focus 入口，避免 hook 重入。
+    /// The UI menu path should capture the focus before opening the confirmation box. When the Root holds a variable amount of resources that need to be borrowed, it is necessary to call the prepared-focus entry to prevent reentrancy through hooks.
     ///
     /// @author kongweiguang
     fn request_close_tab(&mut self, tab_id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1838,7 +1868,7 @@ impl WorkspaceTabs {
         );
     }
 
-    /// Root 自身已可变借用时应先捕获焦点，再用返回代次关联弹层，避免同步重入 Root Entity。
+    /// When the Root itself is in a state where it can be borrowed, it should first capture the focus. Then, it can associate with the popover using the returned generation, thereby avoiding synchronous reentrancy of the Root Entity.
     ///
     /// @author kongweiguang
     pub(crate) fn request_close_tab_from_root_with_prepared_focus(
@@ -1856,7 +1886,7 @@ impl WorkspaceTabs {
         )
     }
 
-    /// 批量关闭始终使用构造时捕获的目标列表，并在 menu dismiss 后先捕获焦点再打开确认框。
+    /// Batch deletion always uses the list of targets captured during construction. After the menu is dismissed, the focus is first set on the desired item, followed by the appearance of the confirmation dialog box.
     ///
     /// @author kongweiguang
     fn request_close_batch(
@@ -1875,7 +1905,7 @@ impl WorkspaceTabs {
         );
     }
 
-    /// 获取当前标签栏按穿插排布后的稳定显示顺序，与 controller 的 `ordered_tab_indices` 一致。
+    /// Get the stable display order of the current tag bar, which corresponds to the `ordered_tab_indices` value in the controller.
     ///
     /// @author kongweiguang
     fn displayed_tab_ids(&self) -> Vec<TabId> {
@@ -1889,7 +1919,7 @@ impl WorkspaceTabs {
             .collect()
     }
 
-    /// 将“关闭组”目标固定为该组当前成员的显示顺序快照。
+    /// Fix the "close group" target to the display order snapshot of the current members of that group.
     ///
     /// @author kongweiguang
     fn close_group_intent(&self, group_id: &str) -> Option<WorkspaceCloseBatchIntent> {
@@ -1907,7 +1937,7 @@ impl WorkspaceTabs {
         })
     }
 
-    /// 固定组内保留锚点与其余成员，供既有批量关闭确认和逐项 ACK 流程复用；临时标签不可作为锚点。
+    /// Anchor points within a group are reserved for use by other members, allowing reuse in both batch disconnection processes and individual acknowledgment procedures. Temporary labels cannot be used as anchor points.
     ///
     /// @author kongweiguang
     fn close_group_others_intent(&self, keep_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
@@ -1932,7 +1962,7 @@ impl WorkspaceTabs {
         })
     }
 
-    /// 捕获完整保留组快照与组外关闭目标，防止确认期间组成员变化扩大或缩小范围。
+    /// Capture the snapshot of the entire retention group and the target outside the group, to prevent changes in group members during confirmation from expanding or narrowing the scope.
     ///
     /// @author kongweiguang
     fn close_outside_group_intent(&self, group_id: &str) -> Option<WorkspaceCloseBatchIntent> {
@@ -1956,7 +1986,7 @@ impl WorkspaceTabs {
         })
     }
 
-    /// 为固定锚点构造后续标签关闭意图，分组折叠状态不会改变其包含的标签集合；临时标签不可作为保留锚点。
+    /// To establish fixed anchor points, subsequent tags are created. The grouping and folding behavior does not affect the set of tags they contain. Temporary tags cannot be used as permanent anchor points.
     ///
     /// @author kongweiguang
     fn close_right_intent(&self, anchor_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
@@ -1977,7 +2007,7 @@ impl WorkspaceTabs {
         })
     }
 
-    /// “关闭其他标签”排除被右键的锚点，并在操作前固定其余目标列表；临时标签不可作为保留锚点。
+    /// “Close other tags” will exclude the anchors that were right-clicked, and fix the remaining target list before proceeding with the operation. Temporary tags cannot be used as retained anchors.
     ///
     /// @author kongweiguang
     fn close_others_intent(&self, keep_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
@@ -2002,7 +2032,7 @@ impl WorkspaceTabs {
     }
 }
 
-/// 标签组名称校验只约束用户新建的名称，读取旧 v3 组仍由既有 codec 无损兼容。
+/// The validation for tag group names only applies to names created by users. Reading old v3 groups is still possible, as they remain fully compatible with existing codecs without any loss in quality.
 fn validate_group_title(
     raw_title: &str,
     groups: &[WorkspaceTabGroupProjection],
@@ -2019,7 +2049,7 @@ fn validate_group_title(
     Ok(title)
 }
 
-/// 标签与分组名称共用空名和控制字符约束；标签标题本身允许重复。
+/// Tag names and group names must follow the constraints regarding empty names and control characters. Tag titles themselves can be repeated.
 fn validate_workspace_title(raw_title: &str) -> Result<String, GroupTitleError> {
     let title = raw_title.trim();
     if title.is_empty() {
@@ -2038,7 +2068,7 @@ enum GroupTitleError {
     Duplicate,
 }
 
-/// 将校验原因直接映射为本地化表单反馈，避免无效创建被静默忽略。
+/// The reasons for verification are directly translated into localized form feedback, ensuring that invalid creations are not ignored silently.
 fn workspace_name_error_text(error: GroupTitleError) -> SharedString {
     match error {
         GroupTitleError::Empty => crate::locale::text("请填写名称。", "Enter a name."),
@@ -2053,7 +2083,7 @@ fn workspace_name_error_text(error: GroupTitleError) -> SharedString {
     }
 }
 
-/// 将冻结 v3 预设色与自定义 `#rrggbb` 映射为浅深主题均可见的强调色，未知值仍保留中性外观。
+/// Map the frozen v3 preset colors to a highlight color that is visible in both light and dark themes. Unknown values will remain with their neutral appearances.
 ///
 /// @author kongweiguang
 fn tab_group_color_tint(
@@ -2079,7 +2109,7 @@ fn tab_group_color_tint(
     }
 }
 
-/// 将取色器中的 HSLA 颜色规范化为 6 位小写十六进制 `#rrggbb`，供自定义分组颜色持久化。
+/// Normalizes an HSLA picker color into a 6-digit lowercase hex string `#rrggbb` for persisting custom group colors.
 ///
 /// @author kongweiguang
 pub(super) fn hsla_to_custom_hex(color: gpui_kit::Hsla) -> String {
@@ -2090,7 +2120,7 @@ pub(super) fn hsla_to_custom_hex(color: gpui_kit::Hsla) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// 组颜色预设的单一定义源，供颜色圆点渲染、勾选态核对与持久化事件共用。
+/// A single definition of group color preset, used for rendering color dots, checking status verification, and sharing with persistent events.
 ///
 /// @author kongweiguang
 pub(super) fn group_color_presets()
@@ -2108,7 +2138,7 @@ pub(super) fn group_color_presets()
     ]
 }
 
-/// 只有真实命名组才显示分组标题；未分组标签始终以普通标签呈现，不生成“未分组”伪组头。
+/// Only those groups with a real name will display a group title. Tags that are not grouped will always be displayed as regular tags, without any special “ungrouped” headers being generated.
 ///
 /// @author kongweiguang
 fn should_show_workspace_group_header(
@@ -2120,15 +2150,16 @@ fn should_show_workspace_group_header(
     group_id.is_some()
 }
 
-/// 空白未分组区域只在存在命名组且任意拖拽期间扩展，防止空闲标签栏持续占空间。
-/// GPUI 不暴露活动 drag payload 类型，因此实际 hover/drop handler 仍严格使用 TabId。
+/// The blank ungrouped areas only expand when there is a named group available, thereby preventing
+/// idle tab bars from occupying unnecessary space. GPUI does not expose information about the
+/// currently dragged object, so the actual hover/drop handling still relies strictly on TabId.
 ///
 /// @author kongweiguang
 fn should_enable_ungrouped_drop_target(has_groups: bool, has_active_drag: bool) -> bool {
     has_groups && has_active_drag
 }
 
-/// 描述滚动轨道宽度预算需要的可见组头、固定宽标签和末尾投放区。
+/// Described are the visible group headers required for budgeting the width of the scrolling track, as well as the fixed-width labels and the space allocated at the end of the display area.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2139,10 +2170,17 @@ pub(super) struct WorkspaceTabTrackSection {
     pub(super) is_ungrouped_drop_target: bool,
 }
 
-/// 按标签实际固定宽度及组头保守预算设置内容轨道，避免后代溢出脱离 GPUI 的直接子项滚动测量。
-/// 普通态预算完整可见内容，`min_w_full` 负责视口下限；仅活动拖拽把末尾 72px 投放区计入预算。
-/// 组头预算按每 UTF-16 单元 16px 并含按钮/标记固定留量，覆盖宽字符且避免文本溢出截断末尾命中区。
-/// 组内已移除横向留白，预算同步去掉旧的 16px，防止末端出现没有对应内容的滚动空槽。
+/// The content of the track is arranged according to the actual width of the tags and the
+/// conservative budget set by the group header. This helps prevent overflow from occurring, thereby
+/// avoiding issues with scrolling around direct children of the GPUI. For normal states, the entire
+/// content is included in the budget; `min_w_full` is responsible for determining the lower
+/// boundary of the viewport. Only when dragging does the remaining 72px space at the end of the
+/// text is included in the budget. For group headers, a budget of 16px per UTF-16 unit is
+/// allocated, with additional space reserved for buttons/marks. Wide characters are handled
+/// accordingly, and text is prevented from overflowing and cutting off the ending area of the
+/// viewport. Any horizontal whitespace that was previously present within the group has been
+/// removed, and the old 16px budget has also been eliminated, preventing empty spaces at the end of
+/// the viewport.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_tab_track_width_budget(sections: &[WorkspaceTabTrackSection]) -> f32 {

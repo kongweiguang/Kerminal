@@ -1,4 +1,4 @@
-//! 设置下拉选项的稳定 ID 映射测试。
+//! Perform a test to verify the stable ID mapping for dropdown options.
 //!
 //! @author kongweiguang
 

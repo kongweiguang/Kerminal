@@ -1,4 +1,4 @@
-//! 连接导航、主机摘要和可见操作的 GPUI 绘制。
+//! It combines navigation, host summary information, and details of available operations into a single graphical interface.
 //!
 //! @author kongweiguang
 
@@ -29,8 +29,11 @@ use super::{
 };
 
 impl ConnectionsPanel {
-    /// 无编辑器时 Root 直接承载全部已提升为 Root 模态的确认层（远端/本地主机删除、分组删除与外部凭据），
-    /// 无需把中央工作区切到空白连接页。层顺序与面板内 Render 共用同一枚举，最外层拦截点击并保持焦点陷阱稳定。
+    /// When there is no editor, the Root directly handles all confirmation layers that have been
+    /// elevated to Root mode (deletion of remote/local hosts, group deletion, and external
+    /// credentials). There is no need to switch the central workspace to a blank connection page.
+    /// The order of layers is the same as that of the Render in the panel. The outermost layer
+    /// intercepts clicks and maintains a stable focus trap.
     /// @author kongweiguang
     pub(crate) fn render_root_confirmation_overlay(
         &mut self,
@@ -53,8 +56,9 @@ impl ConnectionsPanel {
     }
 }
 
-/// 确认层类型以固定顺序集中定义；面板 Render 取全部层，Root prompt-only overlay
-/// 只取其中能触发 Root 模态的子集，避免把面板内的远端/分组删除误当成 Root 模态。
+/// The layer types are defined in a fixed order. The “Render” panel includes all layers, while the
+/// “Root prompt-only overlay” only includes those layers that can trigger the Root modal state.
+/// This prevents accidentally deleting layers that are not part of the Root modal state.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,7 +70,7 @@ pub(super) enum ConnectionsConfirmationLayer {
     ExternalUsername,
 }
 
-/// 按固定顺序返回面板 Render 应显示的全部确认层；条件与渲染 helper 保持同一来源。
+/// Return to the panel of Render in a fixed order, showing all the confirmation layers that should be displayed. The conditions and rendering helpers remain from the same source.
 ///
 /// @author kongweiguang
 pub(super) fn confirmation_layer_plan(
@@ -95,8 +99,9 @@ pub(super) fn confirmation_layer_plan(
     layers
 }
 
-/// Root prompt-only overlay 承载所有已提升为 Root 模态的确认层：本地/远端主机、分组删除
-/// 与两类外部凭据。切到其它页面时确认仍可见，Escape 由面板统一取消。
+/// The Root prompt-only overlay carries all confirmation layers that have been elevated to Root
+/// mode: local/remote hosts, group deletion, and two types of external credentials. When switching
+/// to other pages, the confirmation remains visible. The Escape function is canceled by the panel.
 ///
 /// @author kongweiguang
 pub(super) fn root_confirmation_layer_plan(
@@ -115,8 +120,10 @@ pub(super) fn root_confirmation_layer_plan(
     )
 }
 
-/// 确认层只在待删目标仍存在于当前 rows/groups 时出现；主机名与删除范围直接取自 pending 行，
-/// 不再依赖 selected_host，避免 active=true 而确认层为空形成隐形模态。
+/// The confirmation layer only appears when the target to be deleted is still present in the
+/// current rows/groups. The host names and deletion range are directly taken from the pending list,
+/// without relying on selected_host. This prevents situations where active=true is true while the
+/// confirmation layer is empty, thereby avoiding any hidden modal states.
 ///
 /// @author kongweiguang
 fn confirmation_layers(
@@ -175,11 +182,16 @@ fn confirmation_layers(
 }
 
 impl Render for ConnectionsPanel {
-    /// 编辑时表单占用独立工作区；普通模式不绘制远端主机详情页，目录选择留在左侧。
-    /// 无编辑器时的未知本地主机写入提示挂在面板层，避免切换选择后丢失唯一核对入口。
-    /// 从 Kit 全局主题取色，确保编辑页与左侧导航保持相同的浅深主题语义。
-    /// 编辑器内分组作为最上层小弹层呈现，原表单实体和草稿持续保留，Tab 不越过当前弹层。
-    /// 主机与分组的删除确认同样挂在面板最上层，以居中弹层出现，不参与内容流排版。
+    /// During editing, the form occupies a separate workspace. In normal mode, details of the
+    /// remote host are not displayed, and the directory selection remains on the left side. When
+    /// there is no editor available, prompts for writing to the unknown local host appear on the
+    /// panel popover, preventing loss of the unique entry point after switching selections. Colors
+    /// are taken from the Kit global theme to ensure that the editing page maintains the same light
+    /// and dark color scheme as the left-side navigation. The groups within the editor are
+    /// presented as small popovers at the top layer. The original form elements and drafts are
+    /// continuously retained, and Tab keys do not override the current popover. Confirmations for
+    /// deleting hosts and groups also appear on the top of the panel, with the popovers positioned
+    /// centrally, without participating in the content flow layout.
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
@@ -278,17 +290,22 @@ impl Render for ConnectionsPanel {
             panel = panel.child(render_status(status, theme));
         }
 
-        // 删除确认统一挂在面板最上层的居中弹层里，确认卡不再参与内容流排版，
-        // 避免在主机空状态下把整块工作区拉成横跨窗口的大弹框。远端/分组/本地与外部凭据
-        // 都留在面板 Render 内；Root 只额外承载会触发 Root 模态的本地删除与外部凭据子集。
+        // The confirmation button is integrated into the popover located at the top of the panel.
+        // This ensures that the confirmation card no longer participates in the content flow
+        // layout, preventing the entire workspace from being displayed as a large popover when the
+        // host is not in use. Remote/group/local and external credentials are all kept within the
+        // panel’s Render section. The Root component only handles local deletions and subsets of
+        // external credentials that trigger a Root modal dialog.
         panel = panel.children(confirmation_layers(self, theme, false, cx));
 
         panel
     }
 }
 
-/// 本地主机详情只提供与主机有关的操作；默认启动模板由 Profile 设置页管理。
-/// 环境变量只展示名称以免把令牌值暴露在连接目录中；写入仍受共享配置门禁保护。
+/// The details of the local host only provide operations related to the host. The default startup
+/// template is managed through the Profile settings page. Environment variables are displayed only
+/// with their names to prevent token values from being exposed in the connection directory. Writing
+/// data is still protected by the shared configuration gate.
 ///
 /// @author kongweiguang
 fn render_local_host_details(
@@ -410,7 +427,7 @@ fn render_local_host_details(
     detail.child(actions)
 }
 
-/// 未知的 Profile 写入必须先读回真实配置；独立横幅不依赖当前选中项，并阻止重复读回。
+/// For unknown profiles, the write operation must first read back the actual configuration. Independent banners do not depend on the currently selected items, and prevent duplicate reads.
 /// @author kongweiguang
 fn render_local_host_unknown_banner(
     panel: &mut ConnectionsPanel,
@@ -464,7 +481,7 @@ fn render_local_host_unknown_banner(
         )
 }
 
-/// 异步读取所选本地主机期间保留明确的加载反馈，避免把暂时空快照误显示为无选择。
+/// Asynchronous reading of the selected local host preserves clear loading feedback, preventing the accidental display of temporarily empty snapshots as unselected.
 ///
 /// @author kongweiguang
 fn local_host_loading_state(theme: ThemeTokens) -> impl IntoElement {
@@ -483,7 +500,7 @@ fn local_host_loading_state(theme: ThemeTokens) -> impl IntoElement {
         ))
 }
 
-/// 详情卡片把启动参数逐项显示，并隐藏环境变量值，避免把它们误当作安全的配置摘要。
+/// The details card displays the startup parameters item by item, while hiding the values of environment variables. This prevents users from misunderstanding these values as part of a secure configuration summary.
 ///
 /// @author kongweiguang
 fn local_host_configuration_card(
@@ -568,7 +585,7 @@ fn local_host_configuration_card(
     card
 }
 
-/// 用统一的标签列对齐本地主机详情，长路径由父级纵向滚动区域承载。
+/// Use unified tags to align the details of local hosts. Long paths are displayed in a vertical scroll area at the parent level.
 ///
 /// @author kongweiguang
 fn local_host_detail_row(
@@ -593,7 +610,7 @@ fn local_host_detail_row(
         )
 }
 
-/// 固定标签宽度以便不同本地启动字段保持可扫读的纵向层级。
+/// Fixed the width of tags, ensuring that different local startup fields remain readable across various vertical levels.
 ///
 /// @author kongweiguang
 fn local_host_detail_label(
@@ -609,7 +626,7 @@ fn local_host_detail_label(
         .child(label)
 }
 
-/// 分组创建可嵌在主机编辑弹层内；两种入口共用输入、CAS 和未知结果核对流程。
+/// The group creation can be integrated into the host editing popover; both entry points share the same input, CAS, and unknown result verification processes.
 ///
 /// @author kongweiguang
 fn render_group_rename_editor(
@@ -767,11 +784,14 @@ fn render_group_rename_editor(
         )
 }
 
-/// 删除确认的共用弹层外壳：居中、限定宽度、超出可滚动。
-/// 确认卡脱离面板内容流，避免空状态工作区被整块撑成横跨窗口的弹框。
-/// 两个 id 均为静态字符串，绘制路径不再为每帧拼装 ElementId。
-/// 卡片提供稳定身份后才能持有滚动状态，避免无状态 Div 无法调用滚动 API。
-/// 点击遮罩等同取消；卡片内部吞掉点击，避免操作正文时误触关闭。
+/// Delete the shared popover shell with the following settings: centered, fixed width, and visible
+/// only when scrolled. Ensure that the confirmation card does not merge with the panel content
+/// flow, preventing empty workpaces from becoming popovers that span the entire window. Both IDs
+/// are static strings, and the drawing path no longer requires assembling the ElementId for each
+/// frame. Cards can only maintain a scrollable state after being assigned a stable identity,
+/// avoiding situations where non-stateful Divs cannot call the scroll API. Clicking on the mask is
+/// equivalent to canceling; the card internally handles clicks to prevent accidental cancellation
+/// when interacting with the main content.
 ///
 /// @author kongweiguang
 fn deletion_confirmation_overlay(
@@ -813,7 +833,7 @@ fn deletion_confirmation_overlay(
         .into_any_element()
 }
 
-/// 删除确认卡片统一骨架，避免远端主机、分组与本地主机重复编写同一布局与标题排版。
+/// Delete the confirmation card's unified skeleton to avoid duplicate formatting of the same layout and title between remote hosts, groups, and local hosts.
 /// @author kongweiguang
 fn confirmation_card_shell(
     id: &'static str,
@@ -835,8 +855,10 @@ fn confirmation_card_shell(
         )
 }
 
-/// 分组删除确认按真实组内主机总数展示影响范围：非空分组默认勾选连同主机一并删除，
-/// 并允许用户明确取消勾选以仅删除分组并将主机归入未分组；失败错误直接呈现在确认卡内。
+/// When canceling group deletion, the impact range is displayed based on the total number of hosts
+/// within the actual group. For non-empty groups, deletion will be performed along with all hosts.
+/// Users can also explicitly uncheck the option to delete only the group, leaving the hosts
+/// ungrouped. Any failure errors will be directly displayed on the confirmation page.
 /// @author kongweiguang
 fn render_group_deletion_confirmation(
     panel: &mut ConnectionsPanel,
@@ -983,7 +1005,7 @@ fn render_group_deletion_confirmation(
     )
 }
 
-/// 删除主机前确认精确名称和配置后果；凭据是否可清理由回执单独说明，失败错误在确认卡内直接展示。
+/// Before deleting the host, ensure that the exact name and configuration settings have been confirmed. The reason for the deletion will be explained separately in the confirmation form. Any errors or failures during the deletion process will be displayed directly on the confirmation card.
 /// @author kongweiguang
 fn render_host_deletion_confirmation(
     panel: &mut ConnectionsPanel,
@@ -1059,7 +1081,7 @@ fn render_host_deletion_confirmation(
     )
 }
 
-/// 删除确认绑定同一 versioned 快照，按钮门禁跟随真实写入状态，未知回执只允许读回。
+/// Confirming deletion will bind the same versioned snapshot. The button's state will follow the actual write operation. Unknown acknowledgments only allow reading back the data.
 /// @author kongweiguang
 fn render_local_host_deletion_confirmation(
     panel: &mut ConnectionsPanel,
@@ -1172,7 +1194,7 @@ fn render_local_host_deletion_confirmation(
     )
 }
 
-/// 无主机选中时提供明确信息，而不是隐藏或显示未接线的占位按钮。
+/// When no host is selected, clear information should be displayed instead of hiding or showing the placeholder buttons for unconnected lines.
 fn empty_selection(theme: ThemeTokens) -> impl IntoElement {
     div()
         .id("connections-empty-state")
@@ -1200,7 +1222,7 @@ fn empty_selection(theme: ThemeTokens) -> impl IntoElement {
         )
 }
 
-/// 仅展示应用确认的状态或错误；无本地状态时留空，避免与 Root 全局状态栏重复显示“就绪”。
+/// Only the status or errors of the application are displayed. If there is no local status, leave the field empty to avoid overlapping with the “Ready” status indicated in the Root global status bar.
 fn render_status(status: Option<String>, theme: ThemeTokens) -> impl IntoElement {
     match status {
         Some(status) => div()

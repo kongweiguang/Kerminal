@@ -1,4 +1,4 @@
-//! 插件进程到所属窗口的有界交接；视图身份由应用层提供并由窗口生命周期登记。
+//! The plugin process undergoes a bounded transition to the corresponding window; the view identity is provided by the application layer and registered during the window’s lifecycle.
 //!
 //! @author kongweiguang
 
@@ -44,20 +44,20 @@ struct UiCommand {
     cancellation: CancellationToken,
 }
 
-/// 一个桥接实例绑定一个明确的主窗口；视图请求必须先按完整身份登记。
+/// A bridging instance is associated with a specific main window. View requests must be registered with complete information beforehand.
 pub struct PluginUiBridge {
     main_sender: UiSender,
     main_receiver: Mutex<Option<UiReceiver>>,
     routes: PluginUiRoutes<PluginViewIdentity, UiCommand, UiResult>,
 }
 
-/// 实例拥有此句柄；关闭或释放它会取消该实例尚未提交的请求。
+/// The instance owns this handle. Closing or releasing it will cancel any requests that have not yet been submitted for the instance.
 pub struct PluginUiRegistration {
     guard: UiGuard,
 }
 
 impl PluginUiBridge {
-    /// 桥接器只建立有界内存队列，窗口接收任务由 Root 生命周期持有。
+    /// The bridge only creates bounded memory queues. Window-related tasks are managed by the Root lifecycle mechanism.
     pub fn new() -> AppResult<Arc<Self>> {
         let (main_sender, main_receiver) = plugin_ui_queue(UI_QUEUE_CAPACITY)
             .map_err(|_| AppError::conflict("插件界面队列初始化失败"))?;
@@ -68,7 +68,7 @@ impl PluginUiBridge {
         }))
     }
 
-    /// 身份只能登记到此桥接器所属的主窗口；重复身份不能覆盖现有实例。
+    /// The identity can only be registered for the main window to which this bridge belongs. Duplicate identities cannot overwrite existing instances.
     pub fn register_instance(
         &self,
         identity: PluginViewIdentity,
@@ -80,7 +80,7 @@ impl PluginUiBridge {
         Ok(PluginUiRegistration { guard })
     }
 
-    /// 只允许一个 Root 消费该窗口队列，防止两个窗口竞争同一个插件请求。
+    /// Only one root consumer is allowed to process this window queue, to prevent two windows from competing for the same plugin requests.
     fn take_receiver(&self) -> AppResult<UiReceiver> {
         self.main_receiver
             .lock()
@@ -91,14 +91,14 @@ impl PluginUiBridge {
 }
 
 impl PluginUiRegistration {
-    /// 显式关闭与释放的效果相同，但可在视图资源异步回收之前撤销请求权限。
+    /// Explicitly disabling and releasing resources has the same effect, but it allows you to revoke permissions before the view resources are reclaimed asynchronously.
     pub fn close(&mut self) {
         self.guard.close();
     }
 }
 
 impl PluginUiPort for PluginUiBridge {
-    /// 权限由应用层校验；这里继续核对实例归属、原窗口路由和取消生命周期。
+    /// Permissions are verified at the application layer; here, we continue to check the instance ownership, original window routing, and cancel lifecycle.
     fn invoke<'life0, 'life1, 'life2, 'life3, 'async_trait>(
         &'life0 self,
         plugin: &'life1 PluginId,
@@ -145,7 +145,7 @@ impl PluginUiPort for PluginUiBridge {
     }
 }
 
-/// 已提交结果优先于取消；取消先取得门禁时窗口不能再提交同步副作用。
+/// The results that have been submitted will take precedence over those that have been canceled. Once the cancel operation is performed, no further submissions can be made through the gate window.
 async fn await_response(
     mut response: PluginUiResponse<UiResult>,
     cancellation: CancellationToken,
@@ -167,7 +167,7 @@ async fn await_response(
     .await
 }
 
-/// 内部同步错误不暴露细节，过载和实例失效保留可处理的协议分类。
+/// Internal synchronization errors are not disclosed in detail. Overloads and instance failures are handled according to established protocols.
 fn queue_error(error: PluginUiQueueError) -> PluginHostError {
     let code = match error {
         PluginUiQueueError::Full => error_code::OVERLOADED,
@@ -179,7 +179,7 @@ fn queue_error(error: PluginUiQueueError) -> PluginHostError {
     host_error(code)
 }
 
-/// 仅返回稳定文案，避免把宿主内部错误、用户数据或路径带入插件协议。
+/// Only stable copywriting will be returned to avoid introducing internal errors of the host, user data, or paths into the plugin protocol.
 fn host_error(code: i32) -> PluginHostError {
     let message = match code {
         error_code::INVALID_PARAMS => "invalid params",
@@ -195,7 +195,7 @@ fn host_error(code: i32) -> PluginHostError {
     }
 }
 
-/// 只返回真正的文本条目；空文本与没有文本不同，文件路径不能冒充剪贴板文本。
+/// Only actual text entries are returned; empty texts are different from those without any text at all. File paths cannot be used to replace text from the clipboard.
 fn clipboard_text(item: Option<ClipboardItem>) -> Option<String> {
     let item = item?;
     let mut text = None::<String>;
@@ -208,7 +208,7 @@ fn clipboard_text(item: Option<ClipboardItem>) -> Option<String> {
 }
 
 impl RootView {
-    /// 接收循环绑定本 Root 与窗口；调用方必须保存返回的 Task，释放时自动关闭接收端。
+    /// The receiving side is bound to this root node and the corresponding window. The caller must save the returned task; upon release, the receiving side will automatically close down.
     pub fn install_plugin_ui(
         &mut self,
         bridge: &PluginUiBridge,
@@ -238,7 +238,7 @@ impl RootView {
         }))
     }
 
-    /// 同步能力只在原窗口的回复门禁内提交；交互能力需要单独协调弹层与取消生命周期。
+    /// The synchronization capability is only submitted within the popover of the original window; the interaction capability requires separate coordination between the popover and the cancel lifecycle.
     fn dispatch_plugin_ui(
         &mut self,
         mut request: UiRequest,

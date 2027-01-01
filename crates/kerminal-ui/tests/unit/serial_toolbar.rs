@@ -1,4 +1,4 @@
-//! 串口发送输入与领域行尾的边界回归。
+//! Serial port sends input and regresses to the boundary at the end of the field.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use crate::theme::ThemeTokens;
 use gpui_kit::{TestAppContext, Window, base::test_support::find};
 use kerminal_domain::sessions::{SerialLineControl, SerialLineEnding};
 
-/// 合法格式与后端解析器保持一致，错误半字节和非 ASCII 不得触发发送。
+/// The legal format must be consistent with that of the backend parser. Errors in certain bytes or characters that are not part of the ASCII range should not trigger any transmissions.
 /// @author kongweiguang
 #[test]
 fn hex_input_accepts_whole_bytes_and_rejects_invalid_tokens() {
@@ -19,7 +19,7 @@ fn hex_input_accepts_whole_bytes_and_rejects_invalid_tokens() {
     }
 }
 
-/// 行尾展示不依赖本地化，确保发送方收到的领域选项与用户看到的一致。
+/// The end-of-line display method does not depend on localization settings. This ensures that the domain options received by the sender are consistent with those displayed to the user.
 /// @author kongweiguang
 #[test]
 fn line_endings_keep_distinct_labels() {
@@ -28,7 +28,7 @@ fn line_endings_keep_distinct_labels() {
     assert_eq!(line_ending_label(SerialLineEnding::CrLf), "CRLF");
 }
 
-/// 未知线路首次明确设为开启，切换一路时必须保留另一路的设备状态。
+/// The unknown route was explicitly set to be enabled for the first time. When switching one route, it is necessary to maintain the status of the devices on the other route as well.
 /// @author kongweiguang
 #[test]
 fn line_control_handles_unknown_state_and_only_changes_the_selected_line() {
@@ -62,7 +62,7 @@ fn line_control_handles_unknown_state_and_only_changes_the_selected_line() {
     );
 }
 
-/// 对照实际按钮边界，校验失败只在 RTS 后出现，发送与行尾之间始终只留一个组内间距。
+/// When comparing with the actual button boundaries, any verification failures occur only after the RTS phase has started. Only one space between each element and the end of the line is allowed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -127,7 +127,7 @@ mod events {
     }
 
     impl Harness {
-        /// 订阅真实工具条事件，设备服务由测试保留在边界外。
+        /// Subscribe to events related to real tools. Device services are kept in a test environment, away from the main system.
         /// @author kongweiguang
         fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
             let toolbar = cx.new(|cx| SerialDebugToolbar::new(window, cx));
@@ -146,14 +146,14 @@ mod events {
     }
 
     impl Render for Harness {
-        /// 挂载真实工具条以执行输入订阅和 GPUI 事件分发。
+        /// Mount the real toolbar to execute input subscriptions and GPUI event distribution.
         /// @author kongweiguang
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.toolbar.clone()
         }
     }
 
-    /// 无效和禁用状态都不能发送；修正后只发布一次原始 Hex 数据。
+    /// Both invalid and disabled statuses prevent messages from being sent. After correction, only the original Hex data will be published once.
     /// @author kongweiguang
     #[gpui_kit::test]
     fn invalid_disabled_and_valid_sends_have_distinct_outcomes(app: &mut TestAppContext) {

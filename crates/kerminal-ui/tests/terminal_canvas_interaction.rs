@@ -1,4 +1,4 @@
-//! 终端画布鼠标命中与稀疏快照契约测试。
+//! Testing the mouse click on the terminal canvas with sparse snapshot contracts.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use interaction::{
 };
 use kerminal_terminal::snapshot::TerminalRow;
 
-/// 夹取只依赖行身份，链接边界交由生产 links 命中测试覆盖，避免这里维护另一套映射。
+/// The process of picking up objects relies solely on the row identity. The boundaries between different links are handled during production testing, thereby avoiding the need to maintain another set of mappings.
 ///
 /// @author kongweiguang
 fn row(viewport_row: u16) -> TerminalRow {
@@ -37,7 +37,7 @@ fn row(viewport_row: u16) -> TerminalRow {
     }
 }
 
-/// 稀疏快照只接受实际存在的视口行，不能把缺失行猜成邻近的绝对行。
+/// The sparse snapshot only accepts the actual viewport lines; it cannot guess missing lines as adjacent absolute lines.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,7 +58,7 @@ fn pointer_cell_clamps_column_but_requires_exact_viewport_row() {
     );
 }
 
-/// 普通点击与拖动不打开链接；显式修饰键必须覆盖完整的单击手势。
+/// Normal click and drag operations do not open links; explicit modifier keys must override any default click gestures.
 ///
 /// @author kongweiguang
 #[test]
@@ -70,7 +70,7 @@ fn osc8_links_require_modifier_for_press_and_release_and_single_click() {
     assert!(allows_osc8_click(true, true, 1));
 }
 
-/// 普通未修饰单击不论点击字形或空白都延迟清除；TUI 由另一条鼠标路由处理。
+/// For regular, unmodified clicks, no delay occurs whether the click is on a character or on an empty area. The TUI is handled by another mouse event route.
 ///
 /// @author kongweiguang
 #[test]

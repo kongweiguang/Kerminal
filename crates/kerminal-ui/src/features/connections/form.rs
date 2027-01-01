@@ -1,4 +1,4 @@
-//! 主机编辑器的输入状态与边界转换；GPUI 输入只产生 application 用例草稿。
+//! The input state and boundary transitions of the host editor; GPUI inputs only generate draft applications for use cases.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use super::{
     panel::ConnectionsPanel,
 };
 
-/// 集中保存主机、认证、串口与代理表单输入；秘密在 host 草稿之外单独转换为 vault 用例。
+/// Centralize the storage of host information, authentication data, serial port settings, and proxy form inputs; store secrets separately in a vault, outside of the host draft.
 pub(super) struct HostEditor {
     pub(super) original: Option<ManagedHost>,
     pub(super) protocol: RemoteProtocol,
@@ -64,15 +64,15 @@ pub(super) struct HostEditor {
     pub(super) serial_flow_control: SerialFlowControl,
     pub(super) inputs: HostEditorInputs,
     pub(super) jumps: Vec<JumpInputs>,
-    /// 用户本次明确选择文件来源；仅在路径非空时替换旧的 Vault 私钥引用。
+    /// The user has explicitly chosen the source of the file. The old Vault private key reference will be replaced only if the path is not empty.
     pub(super) private_key_file_source: bool,
-    /// 从 Vault 解密回显的已保存凭据基线；用于区分未改动、修改与清空，关闭表单时清零。
+    /// Decrypts the saved credential baseline stored in the vault. This is useful for distinguishing between unchanged, modified, and cleared credentials. The value is reset to zero when the form is closed.
     loaded_target_password: Option<Zeroizing<String>>,
     loaded_target_private_key: Option<Zeroizing<String>>,
     loaded_target_passphrase: Option<Zeroizing<String>>,
     loaded_rdp_password: Option<Zeroizing<String>>,
     loaded_proxy_password: Option<Zeroizing<String>>,
-    /// 记录异步解密返回前已被用户主动编辑过的秘密输入框，避免迟到回填覆盖用户输入。
+    /// The system records the secret input field that was edited by the user before the asynchronous decryption result was returned. This prevents any late-backfill operations from overwriting the user’s input.
     touched_secret_inputs: HashSet<EntityId>,
     pub(super) group_select: Entity<SelectState<Vec<HostGroupOption>>>,
     pub(super) serial_data_bits_select:
@@ -88,14 +88,14 @@ pub(super) struct HostEditor {
     _serial_select_subscriptions: Vec<Subscription>,
 }
 
-/// 来源选择只控制当前输入入口，不增加持久化字段；保存仍使用文件路径或加密私钥引用。
+/// The source selection only controls the current input interface, and does not add any persistent fields. The file path or encrypted private key is still used for reference during saving.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PrivateKeyInputMode {
     File,
     Paste,
 }
 
-/// 让 Kit 搜索式下拉保存稳定分组 ID；显示名称变化不会污染主机草稿值。
+/// Let Kit search for stable group IDs through dropdown menus. This ensures that changes in names do not contaminate the host’s draft values.
 #[derive(Clone)]
 pub(super) struct HostGroupOption {
     id: Option<String>,
@@ -105,20 +105,20 @@ pub(super) struct HostGroupOption {
 impl SearchableListItem for HostGroupOption {
     type Value = Option<String>;
 
-    /// 搜索和辅助技术读取可独立理解的分组名称，未分组项使用本地化标签。
+    /// Search and accessibility technologies allow for the independent interpretation of group names. Ungrouped items are identified using localized labels.
     /// @author kongweiguang
     fn title(&self) -> SharedString {
         self.name.clone()
     }
 
-    /// 用可空 ID 表示未分组，不引入易冲突的哨兵字符串。
+    /// Using an empty ID indicates that the item is not grouped, thereby avoiding the introduction of potentially conflicting sentinel strings.
     /// @author kongweiguang
     fn value(&self) -> &Self::Value {
         &self.id
     }
 }
 
-/// 固定将“未分组”放在第一项，后续选项直接映射当前已验证的配置分组。
+/// “Ungrouped” is set as the first item in the list. The subsequent options correspond to the currently verified grouped configurations.
 /// @author kongweiguang
 pub(super) fn group_select_options(groups: &[HostGroup]) -> Vec<HostGroupOption> {
     let mut options = Vec::with_capacity(groups.len() + 1);
@@ -133,7 +133,7 @@ pub(super) fn group_select_options(groups: &[HostGroup]) -> Vec<HostGroupOption>
     options
 }
 
-/// 编辑器导航只描述当前可见分区，不进入主机草稿或脏状态基线。
+/// The editor’s navigation only shows the currently visible partitions, and does not access the host’s draft or dirty state baseline.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum HostEditorSection {
@@ -148,7 +148,7 @@ pub(super) enum HostEditorSection {
 }
 
 impl HostEditorSection {
-    /// 返回侧栏实际可达的表单分区；认证归入属性，网络与传输保留独立入口避免隐藏能力。
+    /// Returns the form partitions that are actually accessible. Authentication is handled through specific attributes, while network and transmission processes maintain separate entries to avoid any potential concealment issues.
     /// @author kongweiguang
     pub(super) fn for_protocol(protocol: RemoteProtocol) -> &'static [Self] {
         match protocol {
@@ -173,7 +173,7 @@ impl HostEditorSection {
         }
     }
 
-    /// 协议切换后只保留当前协议支持的分区，否则回到主机基础信息。
+    /// After the protocol is switched, only those partitions supported by the current protocol will be retained. Otherwise, the system will revert to the basic information of the host.
     /// @author kongweiguang
     pub(super) fn normalize(protocol: RemoteProtocol, section: Self) -> Self {
         if Self::for_protocol(protocol).contains(&section) {
@@ -184,7 +184,7 @@ impl HostEditorSection {
     }
 }
 
-/// 字段错误只绑定当前编辑器输入，不修改 HostDraft 的领域校验或持久化契约。
+/// Field errors only bind the input from the current editor, without modifying the domain validation or persisting the contract in HostDraft.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum HostEditorField {
@@ -209,7 +209,7 @@ pub(super) enum HostEditorField {
     Tags,
 }
 
-/// 应用边界仍是错误权威；UI 只把稳定公开错误就近投影到对应输入或高级分区。
+/// The application boundary still represents an error authority. The UI only projects the stable, publicly accessible errors onto the corresponding inputs or advanced partitions.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HostEditorValidationIssue {
@@ -219,7 +219,7 @@ pub(super) struct HostEditorValidationIssue {
 }
 
 impl HostEditorValidationIssue {
-    /// 未知错误保留在表单状态栏，不猜测字段归属或隐藏更宽范围的失败。
+    /// Unknown errors are retained in the form status bar. No attempts are made to guess the ownership of fields, or to hide information related to failed operations.
     /// @author kongweiguang
     pub(super) fn from_error(error: &AppError, message: String) -> Option<Self> {
         let (field, section) = match error.public_message() {
@@ -316,14 +316,14 @@ impl HostEditorValidationIssue {
     }
 }
 
-/// 表单基线只保存非秘密字段；一次性凭据输入只以“是否非空”参与脏状态判断。
+/// The form baseline only saves non-secret fields. For one-time credentials, the “empty or not” attribute is used to determine the dirty status.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HostEditorBaseline {
     common: HostEditorCommonBaseline,
     protocol: HostProtocolBaseline,
 }
 
-/// 名称、标签、分组和收藏跨协议共用，必须始终与打开编辑器时的同一基线比较。
+/// Names, tags, groups, and favorites are shared across protocols. They must always be compared to the same baseline when the editor is opened.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HostEditorCommonBaseline {
     name: String,
@@ -331,7 +331,7 @@ struct HostEditorCommonBaseline {
     selected_group: Option<String>,
 }
 
-/// 隐藏协议只缓存其独有字段的脏态，共用字段恢复原值不能被历史标记阻断关闭。
+/// The hidden protocol only caches the dirty states of its own fields. Shared fields are restored to their original values, and cannot be blocked or disabled by historical markers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HostProtocolBaseline {
     protocol: RemoteProtocol,
@@ -356,7 +356,7 @@ struct HostProtocolBaseline {
     jumps: Vec<JumpEditorBaseline>,
 }
 
-/// 仅聚合协议独有字段的脏态；共用字段由编辑器按当前值统一判断，不能缓存历史变化。
+/// Only those fields unique to the aggregation protocol are considered “dirty” states. Shared fields are determined by the editor based on current values, and historical changes cannot be cached.
 /// @author kongweiguang
 fn has_unsaved_protocol_draft(
     current_protocol_dirty: bool,
@@ -365,13 +365,13 @@ fn has_unsaved_protocol_draft(
     current_protocol_dirty || cached_protocol_dirty.any(|dirty| dirty)
 }
 
-/// 手动或原生文件选择只有在非空路径上且确有旧私钥引用时才标记替换来源。
+/// Manual or native file selection only marks as a replacement source if the path is not empty and there is indeed an reference to the old private key.
 /// @author kongweiguang
 pub(super) fn private_key_file_source_selected(path: &str, has_saved_private_key: bool) -> bool {
     !path.trim().is_empty() && has_saved_private_key
 }
 
-/// 防止清空路径后继续清除旧凭据；文件来源意图还必须对应非空路径和已保存私钥。
+/// Ensures that old credentials are not cleared after the path is emptied. The file source must also point to a non-empty path and a valid private key.
 /// @author kongweiguang
 fn should_clear_saved_private_key_for_file_source(
     file_source_selected: bool,
@@ -381,14 +381,14 @@ fn should_clear_saved_private_key_for_file_source(
     file_source_selected && !path.trim().is_empty() && has_saved_private_key
 }
 
-/// 跳板脏状态基线跳过口令正文，避免为了比较而复制凭据到长期 UI 状态。
+/// Skip the text describing the dirty state of the jump slice. This prevents the need to copy credentials into the long-term UI interface for comparison purposes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct JumpEditorBaseline {
     authentication_mode: HostAuthenticationMode,
     inputs: Vec<String>,
 }
 
-/// 主目标的通用字段、一次性认证秘密和串口波特率输入，不存储已解密的 vault 内容。
+/// Common fields for the main target, secrets for one-time authentication, and serial port baud rate values are entered here. The contents of the decrypted vault are not stored here.
 #[derive(Clone)]
 pub(super) struct HostEditorInputs {
     pub(super) name: Entity<InputState>,
@@ -417,7 +417,7 @@ pub(super) struct HostEditorInputs {
     pub(super) rdp_height: Entity<InputState>,
 }
 
-/// 新建协议切换时缓存控件实体句柄，保留输入法/选中状态且不复制秘密正文到 Rust 字符串。
+/// When creating a new protocol, the cache of the control entity handle is retained, including the input method/selected state, without copying the secret text to the Rust string.
 #[derive(Clone)]
 struct HostProtocolDraft {
     inputs: HostEditorInputs,
@@ -444,7 +444,7 @@ struct HostProtocolDraft {
 }
 
 impl HostProtocolDraft {
-    /// 只缓存协议独有字段的离开时脏态，共用输入会在其它协议继续变化，不能在此冻结判断。
+    /// Only the dirty state at the time of departure, which is specific to this protocol, is cached. The shared input will continue to change under other protocols, so it cannot be frozen for evaluation at this point.
     /// @author kongweiguang
     fn capture(editor: &HostEditor, cx: &gpui_kit::App) -> Self {
         Self {
@@ -472,7 +472,7 @@ impl HostProtocolDraft {
         }
     }
 
-    /// 恢复协议字段与其独立基线，使切回旧协议后继续按原始值判断改动。
+    /// The Recovery Protocol field corresponds to its independent baseline. This allows the system to resume using the original values after switching back to the old protocol.
     /// @author kongweiguang
     fn apply(self, editor: &mut HostEditor) {
         editor.inputs = self.inputs;
@@ -498,7 +498,7 @@ impl HostProtocolDraft {
     }
 }
 
-/// 串口下拉项以领域枚举作为稳定值，翻译标签只用于展示和搜索。
+/// For the serial port dropdown menu, “domain enumeration” is used as the default value. The translation labels are only used for display and searching purposes.
 /// @author kongweiguang
 #[derive(Clone)]
 pub(super) struct SerialSelectOption<T> {
@@ -509,20 +509,20 @@ pub(super) struct SerialSelectOption<T> {
 impl<T: Clone + PartialEq> SearchableListItem for SerialSelectOption<T> {
     type Value = T;
 
-    /// 返回短标签，避免四个参数控件在窄窗口内被长枚举名挤压。
+    /// Return to the short label format, to avoid the four-parameter controls being obscured by the long list of options in narrow windows.
     /// @author kongweiguang
     fn title(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 确认后返回领域枚举，不从中文或英文显示文案反解析配置值。
+    /// After confirmation, the system returns a list of domains. The configuration values are displayed in their original language, without any reverse parsing of the text.
     /// @author kongweiguang
     fn value(&self) -> &Self::Value {
         &self.value
     }
 }
 
-/// 每个跳板保留独立身份和认证字段，顺序直接对应 schema v3 的 jump-N 凭据作用域。
+/// Each jump server retains its own unique identity and authentication credentials. The order of these jump servers corresponds directly to the jump-N credential scope defined in schema v3.
 #[derive(Clone)]
 pub(super) struct JumpInputs {
     pub(super) name: Entity<InputState>,
@@ -533,14 +533,14 @@ pub(super) struct JumpInputs {
     pub(super) key_path: Entity<InputState>,
     pub(super) passphrase: Entity<InputState>,
     pub(super) authentication_mode: HostAuthenticationMode,
-    /// 打开编辑器时在原主机跳板数组中的下标，用于重排或删除后仍精准回填异步解密的凭据。
+    /// When the editor is opened, the index in the original host’s bootstrap array is used to accurately restore the encrypted credentials after any rearrangements or deletions have been performed.
     original_index: Option<usize>,
     loaded_secret: Option<Zeroizing<String>>,
     loaded_passphrase: Option<Zeroizing<String>>,
     original_authentication: Option<SshAuthentication>,
 }
 
-/// 构造默认/编辑共用的表单输入集合，避免新建与协议切换维护两套占位文案与默认值。
+/// Create a common form input collection for default/editor settings, to avoid having two sets of placeholder texts and default values when creating new agreements and switching between them.
 /// @author kongweiguang
 fn create_host_editor_inputs(
     protocol: RemoteProtocol,
@@ -774,7 +774,7 @@ fn create_host_editor_inputs(
     }
 }
 
-/// 统一构造保留 Tab 导航的多行输入实体。
+/// Maintains multi-line input entities with a tab-based navigation structure.
 /// @author kongweiguang
 fn create_textarea(
     window: &mut Window,
@@ -784,7 +784,7 @@ fn create_textarea(
 ) -> Entity<TextareaState> {
     let placeholder = placeholder.into();
     let textarea = cx.new(|cx| {
-        // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
+        // Form fields with fixed heights ensure that tab/shift-tab navigation is preserved, preventing the loss of tab navigation after switching between PlainText formats.
         TextareaState::new(window, cx)
             .placeholder(placeholder)
             .tab_indent(false)
@@ -797,7 +797,7 @@ fn create_textarea(
     textarea
 }
 
-/// 四个串口下拉共享创建、初值回填与变更失效订阅逻辑。
+/// The logic for creating shared connections among four serial ports, resetting initial values, and changing invalid subscriptions is also included.
 /// @author kongweiguang
 fn create_serial_select<T: Copy + PartialEq + 'static>(
     items: Vec<SerialSelectOption<T>>,
@@ -828,7 +828,7 @@ fn create_serial_select<T: Copy + PartialEq + 'static>(
     (select, subscription)
 }
 
-/// 清空一组主机输入控件中暂存的密码、私钥正文与口令。
+/// Clear the cached passwords, private keys, and other credentials stored in the input fields of the host controls.
 /// @author kongweiguang
 fn clear_input_secrets(
     inputs: &HostEditorInputs,
@@ -841,10 +841,13 @@ fn clear_input_secrets(
     clear_input(&inputs.proxy_password, window, cx);
 }
 
-/// 将已保存主机映射成可编辑输入；已保存密码、私钥和口令通过异步 Vault 解密回填到对应控件。
+/// The saved host mappings can now be edited and used as input sources. Saved passwords, private keys, and other credentials are decrypted using the asynchronous Vault system, and then displayed in the corresponding controls.
 impl HostEditor {
-    /// 创建新或已保存主机表单；空的新建表单折叠低频元信息，有保存值时展开以便核对和编辑。
-    /// 高级项仍使用同一输入/脏状态链路，不维护绕过 CAS 的配置副本；已存 Vault 私钥优先于历史路径显示来源。
+    /// Create a new or existing host form; the empty blank form hides infrequent metadata, while
+    /// those with saved values are displayed for verification and editing purposes. The advanced
+    /// options still use the same input/dirty status mechanism; no configuration copies that bypass
+    /// the CAS layer are maintained. Previously stored vault private keys are prioritized over
+    /// historical paths when displaying their sources.
     /// @author kongweiguang
     pub(super) fn new(
         host: Option<ManagedHost>,
@@ -855,7 +858,7 @@ impl HostEditor {
         Self::new_with_protocol(host, groups, RemoteProtocol::Ssh, window, cx)
     }
 
-    /// 新建入口使用所选协议，编辑沿用持久协议；密码占位不声称存在已保存凭据。
+    /// The new entry uses the selected protocol, and the existing persistent protocol will be used for editing. The placeholder password does not claim to contain any saved credentials.
     ///
     /// @author kongweiguang
     pub(super) fn new_with_protocol(
@@ -1042,7 +1045,7 @@ impl HostEditor {
         editor
     }
 
-    /// 切换语言时就地更新中性的占位文本，保留输入实体与草稿内容。
+    /// When switching languages, the neutral placeholder text is updated in-place, while the input entities and draft content remain intact.
     /// @author kongweiguang
     pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut Context<ConnectionsPanel>) {
         let placeholders = [
@@ -1110,7 +1113,7 @@ impl HostEditor {
         }
     }
 
-    /// 复制主机时先复用同一字段映射，再断开旧 aggregate 和全部 vault 引用，避免重复凭据所有权。
+    /// When copying hosts, it is necessary to reuse the same field mappings. Additionally, the old aggregate and all references to the vault should be removed to prevent duplicate credentials ownership issues.
     /// @author kongweiguang
     pub(super) fn duplicate(
         host: &ManagedHost,
@@ -1137,7 +1140,7 @@ impl HostEditor {
         editor
     }
 
-    /// 连接字段使 probe 失效，元数据仅清理本字段错误；路径与正文互斥并保留原输入实体。
+    /// The connection field causes the probe to become ineffective. Metadata is only cleared for errors related to this field. The path and body remain intact, and the original input entity is preserved.
     /// @author kongweiguang
     pub(super) fn subscribe_probe_invalidations(
         &mut self,
@@ -1276,7 +1279,7 @@ impl HostEditor {
         self._probe_subscriptions = subscriptions;
     }
 
-    /// 显式切换时清掉另一来源输入，确保界面、探测与保存只有一种生效材料，并把焦点交给可见控件。
+    /// When switching explicitly, the input from the other source is cleared. This ensures that only one type of material is effective in the interface, and the focus is placed on the visible controls.
     /// @author kongweiguang
     pub(super) fn select_private_key_input_mode(
         &mut self,
@@ -1317,7 +1320,7 @@ impl HostEditor {
         window.focus(&focus, cx);
     }
 
-    /// 认证错误与私钥字段错误定位到当前可见来源，避免焦点落入已卸载的输入实体。
+    /// Identify the errors related to authentication issues and private key fields, and direct the focus to the currently visible sources. This helps prevent the focus from falling on the unmounted input entities.
     /// @author kongweiguang
     pub(super) fn private_key_focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
         match self.private_key_input_mode {
@@ -1326,7 +1329,7 @@ impl HostEditor {
         }
     }
 
-    /// 只清当前实体的元数据错误，迟到事件不能影响新草稿，也不撤销与连接参数无关的测试结果。
+    /// Only the metadata of the current entity is corrected. Late events do not affect new drafts, and test results related to connection parameters are not revoked.
     /// @author kongweiguang
     fn clear_metadata_validation(
         &mut self,
@@ -1350,8 +1353,10 @@ impl HostEditor {
         self.validation_issue.take().map(|issue| issue.message)
     }
 
-    /// 将从 Vault 解密出的已保存凭据回填到对应控件并记录为基线；
-    /// 若用户在异步加载返回前已编辑该字段，则只更新基线而不覆盖用户输入。
+    /// The credentials that have been decrypted from the vault will be restored to the
+    /// corresponding fields, and recorded as a baseline. If the user has already edited the field
+    /// before the data is loaded asynchronously, only the baseline will be updated, without
+    /// overwriting the values entered by the user.
     /// @author kongweiguang
     pub(super) fn apply_loaded_credentials(
         &mut self,
@@ -1458,7 +1463,7 @@ impl HostEditor {
         }
     }
 
-    /// 返回当前协议下主密码框对应的已回显基线，SSH/SFTP 与 RDP 共享同一输入控件。
+    /// Returns the echoed baseline corresponding to the master password field under the current protocol. SSH/SFTP and RDP use the same input controls.
     /// @author kongweiguang
     fn loaded_primary_secret(&self) -> Option<&Zeroizing<String>> {
         match self.protocol {
@@ -1468,7 +1473,7 @@ impl HostEditor {
         }
     }
 
-    /// 判断变更事件是否来自刚回填的已保存秘密，避免程序性回显触发探测重置或覆盖记录。
+    /// Determine whether the change event comes from a saved secret that has just been restored. This helps prevent procedural echoes from triggering resets or overwriting of records.
     /// @author kongweiguang
     fn is_echoed_secret_input(
         &self,
@@ -1500,7 +1505,7 @@ impl HostEditor {
         false
     }
 
-    /// 记录用户主动编辑过的秘密控件，防止迟到的异步 Vault 解密回填覆盖正在输入的密码。
+    /// It records the secret controls that have been actively edited by the user, thereby preventing delays in asynchronous Vault decryption processes from overwriting the passwords being entered.
     /// @author kongweiguang
     fn record_touched_secret_input(&mut self, changed_input: &Entity<InputState>) {
         let changed_id = changed_input.entity_id();
@@ -1515,7 +1520,7 @@ impl HostEditor {
         }
     }
 
-    /// 返回所有会影响探测目标或认证材料的输入实体，导航状态不参与探测失效判断。
+    /// Returns all input entities that may affect the detection of targets or the validation of credentials. The navigation state is not considered in the determination of detection failures.
     /// @author kongweiguang
     fn input_entities(&self) -> Vec<Entity<InputState>> {
         let mut inputs = vec![
@@ -1554,7 +1559,7 @@ impl HostEditor {
         inputs
     }
 
-    /// 左栏“在此分组中新建”只设置草稿初值，并重置基线以免被误判为用户修改。
+    /// In the left-hand column, there is a button labeled “Create in this group”. This button only sets initial values for the draft version of the project, and resets the baseline so that it cannot be mistaken for something that was modified by users.
     /// @author kongweiguang
     pub(super) fn preselect_group(
         &mut self,
@@ -1569,7 +1574,7 @@ impl HostEditor {
         self.baseline = self.snapshot(cx);
     }
 
-    /// 新建分组回到主机表单时只替换可选项和选中 ID，不能把正在填写的其它字段重置为干净基线。
+    /// When creating a new group and returning to the host form, only the optional fields and selected IDs will be updated. Other fields that are still being filled in will not be reset to a clean state.
     /// @author kongweiguang
     pub(super) fn select_group_after_inline_create(
         &mut self,
@@ -1587,7 +1592,7 @@ impl HostEditor {
         self.validation_issue = None;
     }
 
-    /// 共用字段实时比较最初基线，协议独有字段聚合各自脏态；改回原值即可直接关闭。
+    /// Common fields are compared with the initial baseline in real time, while protocol-specific fields reflect their respective states. Simply returning these fields to their original values will allow the process to be terminated.
     /// @author kongweiguang
     pub(super) fn is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.common_snapshot(cx) != self.baseline.common
@@ -1599,7 +1604,7 @@ impl HostEditor {
             )
     }
 
-    /// 隐藏期间只有共用字段能继续变化，因此离开时仅冻结本协议独有字段和秘密操作的差异。
+    /// During the hiding period, only the shared fields remain susceptible to changes. Therefore, when the process ends, only the differences between the fields unique to this agreement and those involving confidential operations will be preserved.
     /// @author kongweiguang
     fn current_protocol_is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.protocol_snapshot(cx) != self.baseline.protocol
@@ -1625,7 +1630,7 @@ impl HostEditor {
             })
     }
 
-    /// 捕获字段基线时跳过秘密输入，串口枚举按类型比较，避免翻译标签参与脏状态。
+    /// When capturing the baseline of a field, secret inputs should be skipped. Serial port enumeration should be performed based on type, to avoid any interference from translation tags that could lead to incorrect state representations.
     /// @author kongweiguang
     fn snapshot(&self, cx: &gpui_kit::App) -> HostEditorBaseline {
         HostEditorBaseline {
@@ -1634,7 +1639,7 @@ impl HostEditor {
         }
     }
 
-    /// 仅读取本协议独有配置，隐藏草稿的比较不受共用名称或分组变化影响。
+    /// Only the configurations specific to this agreement are read into the system. The status of “draft” remains unchanged, regardless of changes in group names or other settings.
     /// @author kongweiguang
     fn protocol_snapshot(&self, cx: &gpui_kit::App) -> HostProtocolBaseline {
         HostProtocolBaseline {
@@ -1698,7 +1703,7 @@ impl HostEditor {
         }
     }
 
-    /// 共用元数据只读取当前实体，不把协议切换时的用户值误当作新的未修改初值。
+    /// Shared metadata only reads the values of the current entity. It avoids treating the user-defined values during protocol switching as new, unmodified initial values.
     /// @author kongweiguang
     fn common_snapshot(&self, cx: &gpui_kit::App) -> HostEditorCommonBaseline {
         HostEditorCommonBaseline {
@@ -1708,9 +1713,13 @@ impl HostEditor {
         }
     }
 
-    /// 仅投影当前协议生效的高级字段；外部 RDP 隐藏的无效目录保留在编辑器而不阻断保存。
-    /// SFTP 只编辑终端选项里的密钥策略，沿用其余原值或默认值。串口 endpoint 只由设备路径投影。
-    /// SFTP-only 能力固定开启，所选私钥来源未完成时不退用隐藏材料。
+    /// Only the advanced fields that are applicable according to the current protocol are
+    /// displayed; invalid directories hidden by external RDP protocols are retained in the editor,
+    /// without causing any save operations to be interrupted. For SFTP, only the key policies in
+    /// the terminal settings are modified; all other values remain unchanged or defaulted. The
+    /// serial port endpoint is represented solely by its device path. The “SFTP-only” option is
+    /// always enabled; if the source of the selected private key has not been determined, these
+    /// hidden options will still be available.
     /// @author kongweiguang
     pub(super) fn to_draft(
         &self,
@@ -1984,7 +1993,7 @@ impl HostEditor {
                         "RDP 高度必须为 480 到 8192",
                     )?;
                 } else if self.original.is_none() {
-                    // 副本没有原主机引用；只恢复完整且有效的隐藏尺寸，不让无效草稿阻断全屏保存。
+                    // The copy does not have any references to the original host. Only the complete and valid hidden dimensions are restored, while any invalid drafts are prevented from interfering with the full-screen saving process.
                     let width = parse_option_number(
                         &read_input(&self.inputs.rdp_width, cx),
                         640,
@@ -2014,7 +2023,7 @@ impl HostEditor {
         })
     }
 
-    /// 仅将相对已回显基线发生新增、替换或清空的秘密交给 Vault 组合用例；未改动的回显值保持原引用。
+    /// Only those secrets that have been updated, replaced, or cleared from the baseline are transferred to the Vault. The unchanged values remain as they were before the transfer.
     /// @author kongweiguang
     pub(super) fn credential_changes(
         &mut self,
@@ -2119,8 +2128,9 @@ impl HostEditor {
         changes
     }
 
-    /// 代理和跳板只在 SSH/SFTP 有效；明文不进入草稿，空输入保留 vault 引用。
-    /// 该映射只读取表单并构造路由值，保持 `&self` 以避免无关放宽调用方的可变借用。
+    /// The proxy and jump server are only valid for SSH/SFTP. Plaintext does not enter the draft,
+    /// and empty inputs are retained in the vault. This mapping only reads the form and constructs
+    /// the routing value. `&self` is kept to avoid unnecessary calls by the caller.
     /// @author kongweiguang
     fn build_route(
         &self,
@@ -2171,7 +2181,7 @@ impl HostEditor {
         Ok(HostRouteSettings { proxy, jump_hosts })
     }
 
-    /// 将已输入和已回显的密钥与口令字段立即清空，缩短秘密在界面组件状态中的驻留时间。
+    /// Clear the entered and displayed key and password fields immediately, thereby reducing the duration for which these secrets remain stored in the interface components.
     /// @author kongweiguang
     pub(super) fn clear_secrets(
         &mut self,
@@ -2196,8 +2206,11 @@ impl HostEditor {
         }
     }
 
-    /// 新协议仅为独有默认值建基线，共用字段沿用打开时基线，切换不能使用户编辑变成初值。
-    /// 编辑态锁定持久协议，避免误改 schema 语义。
+    /// The new protocol only sets default values as a baseline. Shared fields continue to use the
+    /// values from the baseline when the application is open. Switching between states prevents
+    /// users from making changes to these values, thus keeping them as initial values. This ensures
+    /// that the persistent protocol remains unchanged, avoiding any misinterpretation of the
+    /// schema’s semantics.
     /// @author kongweiguang
     pub(super) fn switch_new_protocol(
         &mut self,
@@ -2255,7 +2268,7 @@ impl HostEditor {
         true
     }
 
-    /// 首次切换到其他协议时沿用名称和标签，其余字段从各协议的默认值和空凭据开始。
+    /// When switching to a different protocol for the first time, use the same name and tags as before. For all other fields, start with the default values of each protocol, or use empty credentials.
     /// @author kongweiguang
     fn new_protocol_inputs(
         &self,
@@ -2272,7 +2285,7 @@ impl HostEditor {
         )
     }
 
-    /// 只报告已保存私钥正文的 opaque vault 引用，供私钥来源切换与无 Vault 夹具保持既有引用。
+    /// Only those opaque vault references that involve saved private key texts are reported. This allows for easy switching between different sources of private keys, while maintaining the same references as those without a vault.
     /// @author kongweiguang
     pub(super) fn has_target_private_key(&self) -> bool {
         self.original.as_ref().is_some_and(|host| {
@@ -2286,7 +2299,7 @@ impl HostEditor {
         })
     }
 
-    /// 判断代理密码是否仍对应原路由的已保存 Vault 引用，用于路由变更时决定是否按回显值重新密封。
+    /// Determines whether the proxy password still corresponds to the saved Vault reference associated with the original route. This is important for deciding whether to re-encrypt the data using the original value during route changes.
     pub(super) fn has_proxy_password(&self, cx: &mut Context<ConnectionsPanel>) -> bool {
         let original_proxy = self
             .original
@@ -2303,7 +2316,7 @@ impl HostEditor {
     }
 }
 
-/// 保存主机的协议不可被入口覆盖；只有新建草稿采用入口请求的默认协议。
+/// The protocols used by the host should not be overridden by any entry points. Only when creating a new draft, can the default protocol requested by the entry point be used.
 ///
 /// @author kongweiguang
 pub(super) fn initial_host_editor_protocol(
@@ -2313,8 +2326,10 @@ pub(super) fn initial_host_editor_protocol(
     saved_protocol.unwrap_or(requested_protocol)
 }
 
-/// 复制认证模式与公开 key path，但剥离所有 vault 引用，要求用户为副本重新录入秘密。
-/// 缺少凭据时只阻止密码认证进入草稿用例，不覆盖已经保存的 Vault 引用。
+/// Copy the authentication mode and the public key path, but remove all vault references. Users are
+/// required to re-enter the secret for the copy. When credentials are missing, only password
+/// authentication is allowed to access the draft use case; existing vault references are not
+/// overwritten.
 /// @author kongweiguang
 fn authentication_without_credentials(
     authentication: Option<SshAuthentication>,
@@ -2332,7 +2347,7 @@ fn authentication_without_credentials(
     }
 }
 
-/// 只有代理协议、地址、端口和用户名全匹配时才沿用旧 ref，避免编辑路由后误复用密码。
+/// Only when all parameters such as the proxy protocol, address, port, and username match exactly with the original values will the old reference be retained. This prevents the situation where passwords are accidentally reused after routing settings are modified.
 fn proxy_password_matches_route(
     original: Option<&ProxyProfile>,
     protocol: ProxyProtocol,
@@ -2349,12 +2364,14 @@ fn proxy_password_matches_route(
     })
 }
 
-/// 按已回显基线与当前输入投影 Replace/Clear：
-/// - 存在已回显基线且值未变：`keep_existing_when_unchanged` 为真时保持原 Vault 引用，
-///   否则（如代理路由标识变化）用当前可见密码重新密封；
-/// - 存在已回显基线且用户清空输入：提交 `Clear` 清除已保存凭据；
-/// - 存在已回显基线且用户改写为新值，或无基线时输入非空值：提交 `Replace`；
-/// - 无已回显基线且输入为空：不提交变更，避免无解析器或解密失败时误删已有引用。
+/// Replace/Clear: Based on the previously displayed baseline, with the current input projection.
+/// - If the baseline has been updated, but the values remain unchanged: When
+/// `keep_existing_when_unchanged` is true, the original Vault reference is retained. Otherwise
+/// (e.g., if the proxy routing identifier changes), the system will use the current valid password
+/// to re-encrypt the data.
+/// - The baseline has been echoed, and the user has cleared the input fields. Please submit `Clear` to remove the saved credentials.
+/// - If there is already a baseline that has been reflected in the output, and the user has manually updated it to a new value; or if no baseline exists at all, and a non-empty value is entered: submit `Replace`;
+/// - No baseline is displayed, and the input is empty: No changes will be committed to avoid accidentally deleting existing references in case of parser or decryption failures.
 ///
 /// @author kongweiguang
 fn append_secret_credential_change(
@@ -2381,7 +2398,7 @@ fn append_secret_credential_change(
     }
 }
 
-/// 仅 RDP 草稿继承原 RDP 凭据；协议转换要从新主机引用集中移除不适用的旧引用。
+/// Only the RDP draft version inherits the original RDP credentials. For protocol conversion, any outdated references that are not applicable should be removed from the new host’s reference set.
 /// @author kongweiguang
 fn project_rdp_password(
     protocol: RemoteProtocol,
@@ -2399,7 +2416,7 @@ fn project_rdp_password(
 mod tests;
 
 impl JumpInputs {
-    /// 刷新已存在跳板输入的占位文本，不改变用户正在编辑的地址或秘密。
+    /// Refresh the placeholder text entered in the existing jumpstart, without changing the address or secrets that the user is currently editing.
     /// @author kongweiguang
     fn refresh_locale(&self, window: &mut Window, cx: &mut Context<ConnectionsPanel>) {
         let placeholders = [
@@ -2434,7 +2451,7 @@ impl JumpInputs {
         }
     }
 
-    /// 映射跳板公开路径与认证模式，并记录原下标以便异步回填对应的 Vault 密码与口令。
+    /// The mapped jump server’s public path and authentication mode are specified, along with the original credentials, which are used for asynchronously submitting the corresponding Vault passwords and tokens.
     /// @author kongweiguang
     fn from_model(
         index: usize,
@@ -2445,12 +2462,12 @@ impl JumpInputs {
         Self::build(Some((index, jump)), window, cx)
     }
 
-    /// 新跳板从 Agent 和空凭据开始，认证方式切换时不会显示已有密码的提示。
+    /// The new “jump board” starts with the Agent and empty credentials. When the authentication method is changed, no prompt for existing passwords will be displayed.
     pub(super) fn empty(window: &mut Window, cx: &mut Context<ConnectionsPanel>) -> Self {
         Self::build(None, window, cx)
     }
 
-    /// 统一装配跳板输入控件，避免新建与回显路径的占位提示漂移。
+    /// Unify the placeholder input control for assembly, to avoid drift in placeholder prompts when creating new paths and displaying them again.
     /// @author kongweiguang
     fn build(
         model: Option<(usize, &ManagedJumpHost)>,
@@ -2557,7 +2574,7 @@ impl JumpInputs {
         }
     }
 
-    /// 只有新文件路径替换原 Vault 私钥；清空或改回原路径时保持原引用，便于保存前撤销。
+    /// Only the new file path is replaced with the original Vault private key. If you decide to restore the original path, the existing references will still be maintained, allowing for easy undo before saving.
     /// @author kongweiguang
     fn uses_replacement_key_file(&self, cx: &gpui_kit::App) -> bool {
         let path = read_input(&self.key_path, cx);
@@ -2575,7 +2592,7 @@ impl JumpInputs {
         }
     }
 
-    /// 草稿与凭据用例共用文件来源判定，防止新路径在探测时仍被旧 Vault 私钥遮蔽。
+    /// The draft and credentials use cases share the same file source determination mechanism, ensuring that new paths are not obscured by the old Vault private key during detection.
     /// @author kongweiguang
     fn to_model(&self, cx: &mut Context<ConnectionsPanel>) -> Result<ManagedJumpHost, AppError> {
         let name = read_input(&self.name, cx).trim().to_owned();
@@ -2626,7 +2643,7 @@ impl JumpInputs {
         })
     }
 
-    /// 清空跳板表单中仍持有的秘密文本及回显基线，避免删除路由后暂存凭据继续留在 UI。
+    /// Clear the secret texts and echoed baselines still stored in the jumpstart form. This ensures that credentials remaining in the cache after the route is deleted will not remain on the UI interface.
     /// @author kongweiguang
     pub(super) fn clear_secrets(
         &mut self,
@@ -2640,7 +2657,7 @@ impl JumpInputs {
     }
 }
 
-/// 刷新已有输入的占位文字；只改显示提示，不重建或清空输入状态。
+/// Refresh the placeholder text that has been entered. Only the display prompt will be changed, and the input state will not be recreated or cleared.
 /// @author kongweiguang
 pub(super) fn set_input_placeholder(
     input: &Entity<InputState>,
@@ -2653,7 +2670,7 @@ pub(super) fn set_input_placeholder(
     });
 }
 
-/// 可选数字只接受十进制整数；空值保留继承语义，错误不静默替换用户输入。
+/// The optional number field only accepts decimal integers. Empty values retain their inherited semantics. Errors will not be silently replaced with the user’s input.
 ///
 /// @author kongweiguang
 fn parse_option_number(
@@ -2674,7 +2691,7 @@ fn parse_option_number(
         .ok_or_else(|| AppError::invalid(message))
 }
 
-/// 空白高级字段表示继承；非空值只去掉表单边界空格，路径合法性仍由用例统一判断。
+/// Blank advanced fields indicate inheritance; non-empty values only remove the form boundary spaces. The validity of the paths is still determined by the use cases.
 ///
 /// @author kongweiguang
 fn optional_option_text(value: &str) -> Option<String> {
@@ -2682,7 +2699,7 @@ fn optional_option_text(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// 创建带占位文本的 GPUI Kit 输入，秘密字段在 native editor state 中立即进入掩码呈现。
+/// Create a GPUI Kit with placeholder text. The secret fields will immediately be masked in the native editor state.
 pub(super) fn create_input(
     window: &mut Window,
     cx: &mut Context<ConnectionsPanel>,
@@ -2702,12 +2719,12 @@ pub(super) fn create_input(
     input
 }
 
-/// 读取一个输入值时只创建一次短生命周期副本，调用方不得将其写入日志或 host draft。
+/// Only one short-lived copy of the input value is created when it is read. The caller must not attempt to write this copy to logs or as a host draft.
 pub(super) fn read_input(input: &Entity<InputState>, cx: &gpui_kit::App) -> String {
     input.read(cx).value().to_string()
 }
 
-/// 比较秘密文本与已回显基线，避免未改动的回填值被误判为脏态。
+/// Compare the secret text with the previously displayed baseline, to avoid misjudging unchanged values as being “dirty” states.
 /// @author kongweiguang
 fn secret_value_is_dirty(value: &str, loaded: Option<&Zeroizing<String>>) -> bool {
     match loaded {
@@ -2716,7 +2733,7 @@ fn secret_value_is_dirty(value: &str, loaded: Option<&Zeroizing<String>>) -> boo
     }
 }
 
-/// 按已回显基线比较单行秘密输入是否发生变化，未改动的回显密码不触发脏态。
+/// Compare the single-line secret input with the baseline value that was displayed earlier. If there is no change, the displayed password will not trigger a dirty state.
 /// @author kongweiguang
 fn secret_input_is_dirty(
     input: &Entity<InputState>,
@@ -2726,7 +2743,7 @@ fn secret_input_is_dirty(
     secret_value_is_dirty(input.read(cx).value().as_ref(), loaded)
 }
 
-/// 按已回显基线比较私钥多行输入是否发生变化，避免回填私钥后误判为未保存修改。
+/// Compare the multiple lines of private key inputs with those from the baseline. This helps ensure that any changes are recognized properly, preventing incorrect judgments due to accidental overwriting of the private key.
 /// @author kongweiguang
 fn secret_textarea_is_dirty(
     input: &Entity<TextareaState>,
@@ -2736,7 +2753,7 @@ fn secret_textarea_is_dirty(
     secret_value_is_dirty(input.read(cx).value().as_ref(), loaded)
 }
 
-/// 保存完成或表单取消后清空输入组件内仍持有的秘密文本。
+/// After the save is completed or the form is canceled, any secret text still stored in the input component will be cleared.
 /// @author kongweiguang
 pub(super) fn clear_input(
     input: &Entity<InputState>,
@@ -2746,7 +2763,7 @@ pub(super) fn clear_input(
     input.update(cx, |state, cx| state.set_value(String::new(), window, cx));
 }
 
-/// 清理多行秘密控件，避免关闭或保存后私钥正文继续留在输入实体中。
+/// Clean up multiple secret controls to prevent the private key text from remaining in the input field after the application is closed or saved.
 /// @author kongweiguang
 pub(super) fn clear_textarea(
     input: &Entity<TextareaState>,
@@ -2756,7 +2773,7 @@ pub(super) fn clear_textarea(
     input.update(cx, |state, cx| state.set_value(String::new(), window, cx));
 }
 
-/// 忽略空白占位，只有新输入的秘密才会触发 unique-scope vault 写入。
+/// Ignore empty placeholders. Only the newly entered secrets will trigger the write operation to the unique-scope vault.
 /// @author kongweiguang
 fn push_replace(changes: &mut Vec<HostCredentialChange>, slot: HostCredentialSlot, secret: String) {
     if !secret.is_empty() {
@@ -2767,7 +2784,7 @@ fn push_replace(changes: &mut Vec<HostCredentialChange>, slot: HostCredentialSlo
     }
 }
 
-/// 端口字段留空时使用各网络协议冻结默认值；Serial 不使用网络端口。
+/// When the port field is left blank, the default values specified by each network protocol will be used. The Serial interface does not utilize network ports.
 fn parse_port(value: &str, protocol: RemoteProtocol) -> Result<u16, AppError> {
     if protocol == RemoteProtocol::Serial {
         return Ok(0);
@@ -2779,7 +2796,7 @@ fn parse_port(value: &str, protocol: RemoteProtocol) -> Result<u16, AppError> {
         .ok_or_else(|| AppError::invalid("连接端口必须为 1 到 65535"))
 }
 
-/// 只保存公开的 key path，不通过 UI 读取或记录私钥正文。
+/// Only the public key path is saved; the private key’s actual content is not accessed or recorded through the UI.
 fn optional_path(value: &str) -> Result<Option<PathBuf>, AppError> {
     let value = value.trim();
     if value.chars().any(char::is_control) {
@@ -2788,7 +2805,7 @@ fn optional_path(value: &str) -> Result<Option<PathBuf>, AppError> {
     Ok((!value.is_empty()).then(|| PathBuf::from(value)))
 }
 
-/// 约束当前串口表单的波特率范围，避免 adapter 收到平台驱动拒绝的数值。
+/// This setting restricts the baud rate range for the current serial port, preventing the adapter from receiving values that are rejected by the platform driver.
 fn parse_baud(value: &str) -> Result<u32, AppError> {
     let baud = value
         .parse::<u32>()
@@ -2798,7 +2815,7 @@ fn parse_baud(value: &str) -> Result<u32, AppError> {
     Ok(baud)
 }
 
-/// 返回协议默认端口，旧文件已显式保存的值仍优先回显。
+/// Return to the default port used by the protocol. Values from previous files that have been explicitly saved will still be prioritized for return.
 /// @author kongweiguang
 fn default_port(protocol: RemoteProtocol) -> String {
     match protocol {
@@ -2810,7 +2827,7 @@ fn default_port(protocol: RemoteProtocol) -> String {
     .to_owned()
 }
 
-/// 按协议提示用户名必填性，避免 SSH/SFTP 字段错误暗示可以留空。
+/// Follow the instructions in the agreement regarding the required username field. Avoid leaving the SSH/SFTP fields empty, as this could lead to incorrect settings.
 /// @author kongweiguang
 pub(super) fn username_input_placeholder(protocol: RemoteProtocol) -> SharedString {
     match protocol {
@@ -2824,7 +2841,7 @@ pub(super) fn username_input_placeholder(protocol: RemoteProtocol) -> SharedStri
     }
 }
 
-/// 按协议提示主机地址或串口设备路径；协议切换只变更占位提示，不改用户输入。
+/// Enter the host address or serial device path as prompted by the protocol; switching protocols only changes the placeholder prompt, without affecting the user input.
 /// @author kongweiguang
 pub(super) fn host_input_placeholder(protocol: RemoteProtocol) -> SharedString {
     match protocol {
@@ -2836,7 +2853,7 @@ pub(super) fn host_input_placeholder(protocol: RemoteProtocol) -> SharedString {
     }
 }
 
-/// 串口数据位选项使用短数字标签，减少下拉菜单和紧凑表单的横向占用。
+/// The serial data bit options use short numerical labels, thereby reducing the horizontal space required by the dropdown menus and compact forms.
 /// @author kongweiguang
 fn serial_data_bits_options() -> Vec<SerialSelectOption<SerialDataBits>> {
     [
@@ -2853,7 +2870,7 @@ fn serial_data_bits_options() -> Vec<SerialSelectOption<SerialDataBits>> {
     .collect()
 }
 
-/// 串口停止位只允许冻结配置中的整数选项，避免 UI 输入平台不支持的浮点值。
+/// The serial port stop bit only allows the use of integer values in the configuration settings. This prevents the UI from displaying floating-point values that are not supported by the platform.
 /// @author kongweiguang
 fn serial_stop_bits_options() -> Vec<SerialSelectOption<SerialStopBits>> {
     [(SerialStopBits::One, "1"), (SerialStopBits::Two, "2")]
@@ -2865,7 +2882,7 @@ fn serial_stop_bits_options() -> Vec<SerialSelectOption<SerialStopBits>> {
         .collect()
 }
 
-/// 校验下拉显示短本地化名称，但确认后传递稳定领域枚举。
+/// The dropdown menu displays the short localized name for verification purposes. However, after confirmation, the stable list of domains is transmitted instead.
 /// @author kongweiguang
 fn serial_parity_options() -> Vec<SerialSelectOption<SerialParity>> {
     [
@@ -2878,7 +2895,7 @@ fn serial_parity_options() -> Vec<SerialSelectOption<SerialParity>> {
     .collect()
 }
 
-/// 流控下拉保留 none/software/hardware 领域值，只本地化用户可读短标签。
+/// For flow control dropdown menus, only the values for “none”, “software”, and “hardware” are retained. These values are localized into user-friendly labels.
 /// @author kongweiguang
 fn serial_flow_options() -> Vec<SerialSelectOption<SerialFlowControl>> {
     [
@@ -2900,7 +2917,7 @@ fn serial_flow_options() -> Vec<SerialSelectOption<SerialFlowControl>> {
     .collect()
 }
 
-/// 新建 SSH/SFTP 优先密码认证，编辑时由已保存模式覆盖；其它协议保留其既有模式。
+/// For new SSH/SFTP connections, priority is given to password authentication. Existing configurations will be overwritten by the saved settings during editing. Other protocols remain unaffected.
 /// @author kongweiguang
 pub(super) fn default_authentication(protocol: RemoteProtocol) -> HostAuthenticationMode {
     match protocol {

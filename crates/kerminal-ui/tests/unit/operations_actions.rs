@@ -1,4 +1,4 @@
-//! 运维动作结果文案测试。
+//! Testing the wording of operational action results.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use super::{
 use kerminal_application::{AppError, operations::TmuxCapability};
 use kerminal_domain::{files::FileEndpoint, identity::HostId};
 
-/// 原表单仍在时可报告其在途错误；另一表单或已切走的工作区不能接收旧回执。
+/// If the original form is still available, an error during transmission can be reported; however, another form or a workspace that has been deleted cannot receive the old receipt.
 ///
 /// @author kongweiguang
 #[test]
@@ -23,7 +23,7 @@ fn forward_save_errors_follow_original_form_or_active_target() {
     assert!(!forward_save_error_is_relevant(false, false, false));
 }
 
-/// 自动核对前不提示未知保存；确认失败和普通保存失败仍需要直接提示。
+/// During automatic verification, there is no prompt for unknown saved files. However, if the verification fails or the save operation fails, a prompt should still be displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -40,7 +40,7 @@ fn forward_unknown_save_waits_for_readback_before_feedback() {
     ));
 }
 
-/// 隐藏确定成功反馈不能吞掉刷新失败或未知结果；后者仍需用户回读原会话。
+/// The hidden confirmation feedback cannot be ignored in case of refresh failure or unknown results; in such cases, the user still needs to read-back the original session.
 #[test]
 fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
     use kerminal_domain::operations::{TmuxMutationReceipt, TmuxSession};
@@ -79,7 +79,7 @@ fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
     );
 }
 
-/// 只对目标主机中新进入 Failed 的隧道提示，重复清单读取不再次发出提示。
+/// Only those tunnels that have been successfully established on the target host will be notified. Repeated notifications for the same tunnels will be avoided.
 ///
 /// @author kongweiguang
 #[test]
@@ -119,7 +119,7 @@ fn forward_failure_notice_is_scoped_and_emitted_only_on_transition() {
     assert!(new_forward_failure_message(None, &[row], true, Some(&other_host)).is_none());
 }
 
-/// 应用层明确返回未删除时，界面必须说明没有执行结束操作。
+/// When the application layer clearly indicates that the item has not been deleted, the interface must display an indication that no deletion operation has been performed.
 #[test]
 fn missing_tmux_session_is_not_reported_as_killed() {
     let message = kill_session_result_message(Ok(false));
@@ -128,7 +128,7 @@ fn missing_tmux_session_is_not_reported_as_killed() {
     assert!(!message.contains("tmux session 已结束"));
 }
 
-/// 只有应用层确认删除后，界面才报告 session 已结束。
+/// Only after the application layer confirms the deletion will the interface report that the session has been terminated.
 #[test]
 fn killed_tmux_session_uses_success_result() {
     let message = kill_session_result_message(Ok(true));
@@ -136,7 +136,7 @@ fn killed_tmux_session_uses_success_result() {
     assert!(message.contains("已结束") || message.contains("session ended"));
 }
 
-/// 应用层错误保持其公共脱敏说明，不被 bool 分支转成成功。
+/// Application layer errors retain their default masking behavior; they are not considered successful in the case of a boolean branch.
 #[test]
 fn tmux_kill_error_is_preserved() {
     let message = kill_session_result_message(Err(AppError::unsupported("test")));
@@ -145,7 +145,7 @@ fn tmux_kill_error_is_preserved() {
     assert!(!message.contains("已结束"));
 }
 
-/// 创建动作必须同时有有效目标与正向能力探测；未知/不可用、busy 或无效目标均 fail closed。
+/// To create an action, both a valid target and positive capability detection are required. Targets that are unknown/inaccessible, busy, or invalid will not be accepted.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,9 +178,9 @@ fn tmux_create_requires_confirmed_available_capability() {
     ));
 }
 
-/// Local Compose 相对路径绑定到当前主机的原生绝对工作目录，再交给 FilesPane 预览。
+/// The “Local Compose” method binds the relative path to the native absolute working directory of the current host, and then presents it to the FilesPane for previewing.
 ///
-/// 使用平台临时目录作为路径样本，避免在 Linux 上把 Windows 盘符字符串误认成绝对路径。
+/// Use the platform’s temporary directory as a path reference to avoid confusing Windows drive letters with absolute paths on Linux systems.
 ///
 /// @author kongweiguang
 #[test]
@@ -202,7 +202,7 @@ fn local_compose_config_resolves_against_absolute_working_directory() {
     );
 }
 
-/// Remote 根目录本身是有效的工作目录，不能因移除尾部斜线而误拒配置路径。
+/// The remote root directory itself is a valid working directory. Removing the trailing slash does not cause any configuration paths to become invalid.
 #[test]
 fn remote_compose_config_resolves_from_root_directory() {
     let host = HostId::parse("compose-root-test").expect("valid host id");
@@ -221,7 +221,7 @@ fn remote_compose_config_resolves_from_root_directory() {
     );
 }
 
-/// 没有可确认的本机或远端工作目录时，相对 Compose 路径不猜测预览目标。
+/// When there is no valid local or remote working directory available, the preview target will not be guessed based on the Compose path.
 #[test]
 fn relative_compose_config_without_working_directory_is_rejected() {
     assert!(compose_config_endpoint(None, "compose.yaml", None).is_none());
@@ -235,7 +235,7 @@ fn relative_compose_config_without_working_directory_is_rejected() {
     );
 }
 
-/// SSH 标签中出现 Windows 客户端路径时，不得将它偷偷解析到运行 GPUI 的本机文件。
+/// When the Windows client path is mentioned in the SSH tags, it must not be secretly resolved to the local files where GPUI is running.
 ///
 /// @author kongweiguang
 #[test]
@@ -251,7 +251,7 @@ fn remote_compose_windows_label_is_not_reinterpreted_as_local_file() {
     );
 }
 
-/// 命令成功但刷新失败仍需恢复，未知回执在刷新后也不能显示成成功。
+/// The command was successful, but the refresh operation failed. It’s still necessary to restore the state to its original condition. Additionally, any unknown response messages cannot be displayed as successful after the refresh process.
 ///
 /// @author kongweiguang
 #[test]
@@ -268,7 +268,7 @@ fn container_feedback_preserves_unknown_and_failed_refresh() {
     assert!(!error);
 }
 
-/// 根确认必须匹配原代次和最新持久定义，修改、消失或换主机都不能继续删除。
+/// The root must match the original generation and the latest persistent definition. Any modifications, deletions, or changes to the host cannot continue the deletion process.
 ///
 /// @author kongweiguang
 #[test]
@@ -331,7 +331,7 @@ fn forward_delete_confirmation_rejects_stale_target_and_definition() {
     ));
 }
 
-/// 脱敏主机名依次回退已保存名称、副标题与通用标签，绝不暴露裸 UUID。
+/// The masked host names will sequentially revert to their original names, subtitles, and common tags. The bare UUID will never be exposed.
 ///
 /// @author kongweiguang
 #[test]
@@ -350,7 +350,7 @@ fn desensitized_host_label_never_exposes_raw_uuid() {
     assert!(fallback == "SSH 主机" || fallback == "SSH host");
 }
 
-/// 容器右栏重显门禁仅在未加载、存在待核对写入或存在脏标记时才触发重拉。
+/// The right rail of the container reappears the gate only when it is not loaded, there are pending write operations, or there are dirty flags.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! SSH 画布拖放固定原会话、输入实体和 OSC 7 目录，再交给现有传输服务。
+//! Drag and drop the original session onto the SSH canvas, enter the entities and OSC 7 directory, and then pass it to the existing transmission service.
 //!
 //! @author kongweiguang
 
@@ -42,7 +42,7 @@ enum SshDropChoice {
     Unavailable,
 }
 
-/// 上传必须同时有当前目录和服务；插入路径不依赖远端目录。
+/// To upload files, both the current directory and the service must be available. The insertion path does not depend on the remote directory.
 ///
 /// @author kongweiguang
 fn drop_choice(upload: bool, has_directory: bool, has_services: bool) -> SshDropChoice {
@@ -59,7 +59,7 @@ fn drop_choice(upload: bool, has_directory: bool, has_services: bool) -> SshDrop
 #[path = "../../tests/unit/root_ssh_file_drop_wp3b.rs"]
 mod tests;
 
-/// 准备文件可能跨越重连；每次入队前再次确认会话 owner 和代次。
+/// The preparation of files may involve reconnects; it is necessary to confirm the session owner and generation again before each insertion.
 ///
 /// @author kongweiguang
 async fn ensure_ssh_drop_binding(
@@ -78,7 +78,7 @@ async fn ensure_ssh_drop_binding(
     Ok(())
 }
 
-/// 路径必须是安全 Unicode 且使用会话实际 shell 方言引用，不能按本机平台猜测。
+/// The path must be a secure Unicode string, and it should use the actual shell dialect referenced in the session. It cannot be guessed based on the local platform.
 ///
 /// @author kongweiguang
 fn quote_dropped_paths(
@@ -98,7 +98,7 @@ fn quote_dropped_paths(
     Ok(quoted.join(" "))
 }
 
-/// 气泡持有拖放时的身份、目录和临时连接租约；用户选择后不能切换到其他 pane。
+/// Bubbles retain their identity, directory information, and temporary connection leases during the drag-and-drop process. Once selected, users cannot switch to another panel.
 pub(super) struct PendingSshDrop {
     binding: UiSessionBinding,
     input: Entity<PaneTerminalInputHandler>,
@@ -111,7 +111,7 @@ pub(super) struct PendingSshDrop {
     lease: Option<ExternalTargetLease>,
 }
 
-/// 用固定输入实体创建画布回调，避免在组件层依赖 SSH 服务或猜目标。
+/// Create canvas callbacks using fixed-input entities, thereby avoiding dependencies on SSH services or complex calculations at the component level.
 ///
 /// @author kongweiguang
 #[allow(
@@ -143,7 +143,7 @@ pub(super) fn handler(
 }
 
 impl RootView {
-    /// 拖放时先聚焦原画布并冻结 OSC 7 目录；缺失目录只禁用上传，不影响路径插入。
+    /// When dragging and dropping, first focus on the original canvas and freeze the OSC 7 directory. If the directory is missing, only the upload function will be disabled, but it will not affect the path insertion.
     ///
     /// @author kongweiguang
     fn begin_ssh_drop(
@@ -208,7 +208,7 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 气泡只放在原 pane 内，固定尺寸与共享主题避免覆盖其他分屏或造成布局抖动。
+    /// Bubbles should be placed only within the original split pane. They should have fixed sizes and share the same theme to avoid covering other split panes or causing layout jitter.
     ///
     /// @author kongweiguang
     pub(super) fn render_ssh_drop_overlay(
@@ -316,7 +316,7 @@ impl RootView {
         Some(overlay.into_any_element())
     }
 
-    /// Escape 和显式取消都只关闭当前气泡，并把焦点还给原绑定的终端。
+    /// Both “Escape” and explicit cancellation only close the current bubble and return the focus to the original terminal.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_ssh_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -336,7 +336,7 @@ impl RootView {
         true
     }
 
-    /// 只有来源 pane 持有当前气泡时才将 Escape 解释为关闭；切走后直接丢弃旧投影。
+    /// The Escape function is only interpreted as “close” when the source panel still holds a current bubble. After the switch occurs, any old projections are discarded immediately.
     ///
     /// @author kongweiguang
     pub(super) fn ssh_drop_belongs_to(&mut self, binding: &UiSessionBinding) -> bool {
@@ -350,7 +350,7 @@ impl RootView {
         self.pending_ssh_drop.is_some()
     }
 
-    /// 关闭或重连时立刻丢弃旧气泡；迟到按钮不再持有其他 pane 的目标。
+    /// Discard old bubbles immediately when closing or reconnecting; the late button no longer holds the target of any other pane.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_ssh_drop(
@@ -366,7 +366,7 @@ impl RootView {
         }
     }
 
-    /// 点击后重新验证输入实体、会话和目标目录；异步传输只提交用户选择的固定目标。
+    /// After clicking, re-verify the input entity, session, and target directory. Asynchronous transmission only submits the fixed target selected by the user.
     ///
     /// @author kongweiguang
     fn finish_ssh_drop(&mut self, upload: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -431,7 +431,7 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 后台检查文件类型并为每项创建有归属的队列任务；冲突默认重命名，部分失败如实报告。
+    /// The system will check the file types in the background, and create a corresponding queue task for each file. Files with conflicts will be renamed by default, while those that fail will be reported as such.
     ///
     /// @author kongweiguang
     fn enqueue_ssh_drop(&mut self, pending: PendingSshDrop, cx: &mut Context<Self>) {

@@ -1,11 +1,11 @@
-//! 文件编辑器额外粘贴快捷键的输入边界测试。
+//! File editor includes additional shortcut keys for pasting objects. Testing the boundaries of these shortcuts is necessary.
 //!
 //! @author kongweiguang
 
 use super::is_shift_insert_paste;
 use gpui_kit::{KeyDownEvent, Keystroke};
 
-/// 构造携带 AltGr/IME 优先语义的按键事件，验证是否由编辑器快捷键接管。
+/// Construct key events that carry the semantic information related to AltGr/IME preferences, and verify whether these events are actually handled by the editor’s shortcut functions.
 ///
 /// @author kongweiguang
 fn key_event(binding: &'static str, prefer_character_input: bool) -> KeyDownEvent {
@@ -16,7 +16,7 @@ fn key_event(binding: &'static str, prefer_character_input: bool) -> KeyDownEven
     }
 }
 
-/// 仅纯 Shift+Insert 映射到 Paste；IME 字符、额外修饰键和其它键保持原路由。
+/// Only those actions performed by pure Shift+Insert keys are mapped to the “Paste” function. IME characters, additional modifier keys, and other keys remain under their original routing schemes.
 ///
 /// @author kongweiguang
 #[test]

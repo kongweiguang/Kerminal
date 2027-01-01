@@ -1,4 +1,4 @@
-//! 文件面板内与操作系统文件管理器之间的拖放传输入口。
+//! A drag-and-drop interface between the file panel and the operating system’s file manager.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::{
     endpoint_name, parent_endpoint, valid_item_name,
 };
 
-/// 拖动载荷冻结来源面板、目录代次与选中根项，避免鼠标移动期间改用新目录。
+/// Drag the load freeze source panel, the directory generation, and the selected root item to avoid using a new directory during mouse movement.
 #[derive(Clone)]
 pub(super) struct FileTransferDrag {
     source_pane_id: u64,
@@ -42,7 +42,7 @@ enum DraggedEntries {
 }
 
 impl FileTransferDrag {
-    /// 复用同一份选择快照，列表多选时避免每行重新复制整组条目。
+    /// Reuse the same snapshot when making multiple selections in the list, avoiding the need to copy the entire set of entries for each row.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -64,7 +64,7 @@ impl FileTransferDrag {
         }
     }
 
-    /// 单行拖动直接把行快照放入载荷，避免为每个可见文件行分配临时 Vec。
+    /// Single-row dragging allows for directly placing the row snapshot into the payload, thereby avoiding the need to allocate temporary Vecs for each visible file row.
     ///
     /// @author kongweiguang
     pub(super) fn single(
@@ -85,7 +85,7 @@ impl FileTransferDrag {
         }
     }
 
-    /// 借用统一切片视图，使单项和多选路径共用同一组校验与队列逻辑。
+    /// By using a unified slice view, single-item and multiple-item paths can share the same set of validation and queue logic.
     ///
     /// @author kongweiguang
     fn entries(&self) -> &[FileEntry] {
@@ -95,8 +95,10 @@ impl FileTransferDrag {
         }
     }
 
-    /// 内部复制保留完整树选区，以便目标不安全的父目录不会吞掉可复制的已选子项。
-    /// 外部拖出仍使用原有根项，避免向操作系统重复暴露父子路径。
+    /// Internal replication preserves the entire tree structure of the selected items, ensuring
+    /// that the target’s insecure parent directories do not overwrite the copied child items.
+    /// External dragging still uses the original root structure, preventing the need to expose
+    /// parent-child paths multiple times to the operating system.
     ///
     /// @author kongweiguang
     pub(super) fn with_tree_selection(mut self, entries: Arc<Vec<FileEntry>>) -> Self {
@@ -104,7 +106,7 @@ impl FileTransferDrag {
         self
     }
 
-    /// 内部复制使用完整树选区；列表和单行仍使用冻结的普通拖动条目。
+    /// Internal replication uses a full tree-based selection method; lists and single lines still utilize the traditional drag-and-drop interface.
     ///
     /// @author kongweiguang
     fn copy_entries(&self) -> &[FileEntry] {
@@ -112,7 +114,7 @@ impl FileTransferDrag {
             .as_deref()
             .map_or_else(|| self.entries(), |entries| entries.as_slice())
     }
-    /// 预览优先展示原选择数量，树选择的已折叠子项也会计入用户提交的项目数。
+    /// The preview mode will display the number of items selected originally. The collapsed sub-items selected in the tree structure will also be counted towards the total number of items submitted by the user.
     ///
     /// @author kongweiguang
     pub(super) fn selected_count(&self) -> usize {
@@ -120,7 +122,7 @@ impl FileTransferDrag {
     }
 }
 
-/// 拖拽预览只显示项目数量并沿用当前主题令牌，不在跨窗口拖动时重建文件行。
+/// The drag-and-drop preview only displays the number of items, and continues to use the current theme’s tokens. It does not re-create the file lines when dragging across different windows.
 pub(super) struct FileDragPreview {
     label: String,
     theme: ThemeTokens,
@@ -128,8 +130,10 @@ pub(super) struct FileDragPreview {
 }
 
 impl FileDragPreview {
-    /// 保存 GPUI 相对整行的抓取偏移；紧凑预览需抵消它，才能始终贴近鼠标而非原行左缘。
-    /// 预览只表达数量，英文按单复数呈现，避免单项拖动出现错误文案。
+    /// Save the grabber offset relative to the entire line. The compact preview needs to compensate
+    /// for this offset, so that it remains close to the mouse pointer, rather than the left edge of
+    /// the original line. The preview only shows quantities; singular and plural forms are used
+    /// accordingly, to avoid errors when dragging individual items.
     ///
     /// @author kongweiguang
     pub(super) fn new(count: usize, cursor_offset: Point<Pixels>, theme: ThemeTokens) -> Self {
@@ -146,8 +150,10 @@ impl FileDragPreview {
 }
 
 impl Render for FileDragPreview {
-    /// GPUI 按鼠标减抓取偏移绘制根节点；偏移放在子节点，因为根布局会忽略自身的相对定位。
-    /// 子节点抵消整行抓取偏移并留出间距，让紧凑预览贴近鼠标且不遮挡落点。
+    /// GPUI draws the root node based on the mouse's grip offset. The offset is applied to child
+    /// nodes, as the root layout ignores its own relative positioning. Child nodes offset the
+    /// entire row's grip offset and leave space between them, allowing the compact preview to be
+    /// close to the mouse without obstructing the drop point.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -183,14 +189,14 @@ pub(super) enum DropRejection {
     InvalidDestination,
 }
 
-/// 内部拖放计划保留逐项错误，使部分有效选择能继续入队并显式报告被拒项目。
+/// The internal drag-and-drop process retains detailed error records. This allows some valid selections to continue being added to the queue, while rejected items are explicitly reported as such.
 struct InternalDropPlan {
     items: Vec<(String, TransferRequest)>,
     issues: Vec<String>,
     included_descendants: usize,
 }
 
-/// 列表快照同时绑定 endpoint 与 generation，阻止用户切换目录后旧拖动误投到新视图。
+/// The snapshot is bound to both the endpoint and the generation, preventing users from accidentally dragging old items into the new view after switching directories.
 #[derive(Clone, Copy)]
 pub(super) struct DropDirectorySnapshot<'a> {
     pub(super) endpoint: &'a FileEndpoint,
@@ -199,7 +205,7 @@ pub(super) struct DropDirectorySnapshot<'a> {
     pub(super) listing_directory: Option<&'a FileEndpoint>,
 }
 
-/// 判断系统文件管理器拖入的本机路径是否能进入当前远端或容器目录。
+/// Determine whether the local path dragged into by the system file manager can be accessed from the current remote or container directory.
 ///
 /// @author kongweiguang
 pub(super) fn external_paths_drop_is_allowed(
@@ -211,7 +217,7 @@ pub(super) fn external_paths_drop_is_allowed(
     directory_ready && !busy && has_paths && !matches!(destination, FileEndpoint::Local { .. })
 }
 
-/// 判断单个源条目是否能复制到目标目录；相同目录、同一对象和目录自包含均不允许。
+/// Determine whether a single source entry can be copied to the target directory. Copies to the same directory, the same object, or directories that are self-contained are not allowed.
 ///
 /// @author kongweiguang
 fn validate_drop_entry(
@@ -251,7 +257,7 @@ fn validate_drop_entry(
     Ok((name, kind))
 }
 
-/// 只在没有任何可复制项时返回原因；混合选区仍可提交安全项目并报告其余拒绝项。
+/// It only returns reasons for failures when there are no replicable items available. Mixed electoral votes can still be submitted, along with any remaining reasons for rejection.
 ///
 /// @author kongweiguang
 pub(super) fn copy_target_rejection<'a>(
@@ -272,7 +278,7 @@ pub(super) fn copy_target_rejection<'a>(
     rejection
 }
 
-/// 仅由安全的已选目录覆盖后代；被拒绝的父目录不能使其安全子项从批次消失。
+/// Only those safe, selected directories can be used to overwrite descendants. Parent directories that are rejected cannot cause their safe subdirectories to disappear from the list.
 ///
 /// @author kongweiguang
 pub(super) fn copy_selection_roots(
@@ -306,7 +312,7 @@ pub(super) fn copy_selection_roots(
     (roots, included_descendants)
 }
 
-/// 父目录迭代只比较同一逻辑文件系统，覆盖本机 PathBuf 与 POSIX RemotePath 两种路径语义。
+/// The parent directory iteration only compares paths within the same logical file system. It takes into account both the local PathBuf and POSIX RemotePath path semantics.
 ///
 /// @author kongweiguang
 fn endpoint_is_same_or_descendant(candidate: &FileEndpoint, ancestor: &FileEndpoint) -> bool {
@@ -330,7 +336,7 @@ fn endpoint_is_same_or_descendant(candidate: &FileEndpoint, ancestor: &FileEndpo
     false
 }
 
-/// 内部跨面板拖放校验上下文，收拢来源/目标快照与忙态，避免长参数列表掩盖字段含义。
+/// Internal cross-panel drag-and-drop validation context ensures that source/target snapshots and active states are properly organized, preventing long parameter lists from obscuring the meaning of fields.
 ///
 /// @author kongweiguang
 pub(super) struct InternalDropCheck<'a> {
@@ -343,8 +349,10 @@ pub(super) struct InternalDropCheck<'a> {
     pub(super) busy: bool,
 }
 
-/// 只有至少一个安全复制项、跨面板且两侧目录都已读取时，GPUI 才把内部拖动标成可放置。
-/// 资格函数显式接收来源身份与两侧渲染快照，不为一次拖放增加另一份可变状态。
+/// Only when there is at least one safe copy item, across panels, and both directories have been
+/// read, does GPUI mark the internal drag area as available for placement. The qualification
+/// function explicitly receives the source identity and the render snapshots on both sides, without
+/// adding another variable state to the drag and drop operation.
 ///
 /// @author kongweiguang
 pub(super) fn internal_drop_is_allowed(
@@ -371,7 +379,7 @@ pub(super) fn internal_drop_is_allowed(
     })
 }
 
-/// 将拖动快照规划成统一传输请求；过滤项留在 issues 中供用户看见，而不是静默丢弃。
+/// Convert the dragged snapshot into a unified transfer request; the filter items remain in the issues for users to see, rather than being silently discarded.
 ///
 /// @author kongweiguang
 fn plan_internal_drop(
@@ -401,7 +409,7 @@ fn plan_internal_drop(
     }
 }
 
-/// 菜单、工具栏和拖放共用逐项计划，避免同目录或目录自包含请求进入冲突预检。
+/// Menus, toolbars, and drag-and-drop operations all share the same planning mechanism. This ensures that requests from the same directory or self-contained directories do not conflict with each other during preprocessing stages.
 ///
 /// @author kongweiguang
 pub(super) fn plan_copy_entries(
@@ -453,7 +461,7 @@ pub(super) fn plan_copy_entries(
     (plan.items, plan.issues)
 }
 
-/// 只有拖动开始时记录的目录和代次仍显示对应列表时，拖放才可在释放时提交。
+/// The drag-and-drop operation can be completed only when the directories and generations recorded at the beginning of the dragging process are still displayed in the corresponding lists.
 ///
 /// @author kongweiguang
 fn drop_directory_is_current(
@@ -467,8 +475,10 @@ fn drop_directory_is_current(
         && current.listing_directory == Some(expected_endpoint)
 }
 
-/// 面板在拖动释放时重新核对来源与目标代次，过期列表不能触发对旧路径的隐式操作。
-/// 只在拖动开始时的来源与释放时的目标仍是原目录代次时接受内部复制。
+/// When the panel is dragged and released, the source and target generations are rechecked. Expired
+/// lists cannot trigger implicit operations on old paths. Internal copying is only allowed when the
+/// source is at the beginning of the drag operation and the target is still in the original
+/// directory generation.
 ///
 /// @author kongweiguang
 fn drop_targets_are_current(
@@ -515,7 +525,7 @@ fn drop_targets_are_current(
 }
 
 impl FilesPane {
-    /// 冻结一次内部拖放的目标后交给统一队列；来源始终保留，操作语义为复制。
+    /// After freezing the target that was dragged or dropped internally, it is sent to the unified queue. The source data remains intact, and this operation is essentially considered a copy operation.
     ///
     /// @author kongweiguang
     pub(super) fn handle_internal_file_drop(
@@ -601,7 +611,7 @@ impl FilesPane {
     }
 }
 
-/// 将单项拖放拒绝原因投影为中英文可操作反馈，失败条目不会悄悄消失。
+/// The reasons for rejecting individual items can now be presented in both Chinese and English, making it easier for users to understand the reasons for failure. The failed items will not disappear silently without any notification.
 ///
 /// @author kongweiguang
 pub(super) fn drop_rejection_message(rejection: DropRejection) -> String {
@@ -634,7 +644,7 @@ pub(super) fn drop_rejection_message(rejection: DropRejection) -> String {
     .to_string()
 }
 
-/// 同一目标是否已有可见读取结果，过期列表不接受操作系统拖入的文件。
+/// Has there already been any visible read results for this target? Expired lists do not support files dragged in by the operating system.
 ///
 /// @author kongweiguang
 pub(super) fn external_drop_directory_ready(

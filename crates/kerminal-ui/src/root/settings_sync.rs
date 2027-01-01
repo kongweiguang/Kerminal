@@ -1,11 +1,11 @@
-//! 应用执行器状态订阅、外部激活队列、设置快照同步、调色板与广播控制模块。
+//! Application executor status subscription, external activation queue, setting snapshot synchronization, palette and broadcast control module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 订阅共享 executor 的关闭快照；它只撤下工作台，不启动或代替 host 的清理事务。
+    /// The snapshot of the subscribed shared executor is disabled. It only removes the workbench, without initiating or replacing the cleanup transactions of the host.
     ///
     /// @author kongweiguang
     pub(super) fn observe_application_executor(&mut self, cx: &mut Context<Self>) {
@@ -31,7 +31,7 @@ impl RootView {
         .detach();
     }
 
-    /// executor intake 一旦关闭就单向屏蔽工作台；失败与成功仍由原 host lifecycle 回执决定。
+    /// Once the executor intake is closed, the workbench will be blocked in one-way mode. Whether it fails or succeeds will still be determined by the original host lifecycle notification system.
     ///
     /// @author kongweiguang
     pub(super) fn apply_application_task_snapshot(
@@ -51,9 +51,13 @@ impl RootView {
         cx.notify();
     }
 
-    /// 从 controller 的活动终端布局与 Ready runtime pane 生成 Agent 首选目标候选；不从焦点外的 Tab 推断目标。
-    /// 候选只用于新建或显式绑定，候选变化不重读历史；历史由会话归属 scope 筛选。
-    /// 收尾及标签实体尚未换挂时不刷新旧面板，避免新标签目标清除旧标签的选择和历史筛选。
+    /// Generate candidate target options for the agent based on the layout of the controller’s
+    /// active terminal and the Ready runtime pane. Do not infer targets from tabs outside the focus
+    /// area. Candidate options are only used for new creations or explicit bindings. Changes to
+    /// candidate options do not reload historical data; historical data is filtered by the
+    /// session’s scope. The old panels are not refreshed when the cleanup and tag entities have not
+    /// yet been updated, to avoid clearing old tag choices and historical filters with new tag
+    /// targets.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_agent_target_candidate(&mut self, cx: &mut Context<Self>) {
@@ -80,8 +84,11 @@ impl RootView {
         }
     }
 
-    /// 摘要描述整个 Tab 的首选上下文，与 Agent 会话绑定分离；分屏增减时即使候选未变也需刷新数量。
-    /// 按 main 优先使用存活 pane 数，恢复尚未挂载 runtime 时回退到布局数量，不显示内部身份。
+    /// The summary describes the preferred context of the entire Tab. It separates the binding with
+    /// the Agent session; when the number of split panes changes, the count needs to be refreshed
+    /// even if the candidates remain unchanged. The number of surviving panes is prioritized over
+    /// the main pane. When the runtime has not been mounted yet, it reverts to the layout number,
+    /// and internal identities are not displayed.
     ///
     /// @author kongweiguang
     pub(super) fn current_agent_target_summary(&self) -> String {
@@ -118,7 +125,7 @@ impl RootView {
         }
     }
 
-    /// 只投影活动 Terminal tab 中完整 Ready 的目标；相同 Pane/Tab 标题只去重显示，不改变绑定。
+    /// Only those targets that are marked as “Ready” in the active Terminal tab will be displayed. The same pane/tab headers will be shown again, but the bindings remain unchanged.
     pub(super) fn current_agent_target_candidate(
         &self,
     ) -> Option<crate::features::agents::AgentTargetCandidate> {
@@ -184,12 +191,12 @@ impl RootView {
         })
     }
 
-    /// 记录组合根确认的托盘 owner；没有真实 owner 时，窗口关闭必须经过退出门禁。
+    /// The tray that records the combination root confirmation of the tray owner; when there is no real owner, the window must be closed by exiting the gate.
     pub fn set_tray_owner_installed(&mut self, installed: bool, _cx: &mut Context<Self>) {
         self.tray_owner_installed = installed;
     }
 
-    /// 组合根只能回投已脱敏的运行态提示；正文不作为业务状态机输入。
+    /// The combined root can only be used to return prompts related to the operational state of processes that have been masked. The text content is not considered part of the business state information.
     pub fn report_host_status(
         &mut self,
         safe_message: impl Into<SharedString>,
@@ -199,7 +206,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// MCP 自动恢复完成后刷新已挂载的设置，避免使用者须关闭重开才能看到结果。
+    /// After the automatic recovery is completed, the mounted settings will be refreshed to prevent users from having to close and reopen the application in order to see the results.
     ///
     /// @author kongweiguang
     pub fn refresh_mcp_runtime(&mut self, cx: &mut Context<Self>) {
@@ -209,7 +216,7 @@ impl RootView {
         }
     }
 
-    /// 把首次启动和单实例转发的 activation 送进同一应用用例，并合并尚未完成的完全相同请求。
+    /// Send the activation process for initial startup and single-instance forwarding to the same use case, and merge any unfinished requests that are identical to each other.
     ///
     /// @author kongweiguang
     pub fn queue_external_activation(
@@ -293,8 +300,10 @@ impl RootView {
         true
     }
 
-    /// 启动参数先同步当前调色板，再串行重配已有会话，防止自动启动 CLI 首次查询到旧底色。
-    /// 仅刷新可见搜索，避免主题变化遗留旧 revision 坐标。
+    /// The startup parameter first synchronizes the current palette, and then serially reconfigures
+    /// existing sessions. This prevents the automatic startup of the CLI from encountering old
+    /// background colors during the initial query. Only the visible search results are refreshed to
+    /// avoid leaving behind old revision coordinates due to changes in topics.
     ///
     /// @author kongweiguang
     pub(super) fn queue_terminal_palette_update(&mut self, cx: &mut Context<Self>) {
@@ -346,7 +355,7 @@ impl RootView {
                                 failures.push(error.public_message().to_owned());
                                 continue;
                             }
-                            // 调色板已推进绘制 revision；后续历史容量更新失败也必须刷新搜索坐标。
+                            // The palette has been updated for the drawing revision. If subsequent historical data updates fail, it’s necessary to refresh the search coordinates as well.
                             updated_sessions.push(session_id.clone());
                             if let Err(error) = sessions_for_task
                                 .set_scrollback_limit(session_id, scrollback)
@@ -386,7 +395,7 @@ impl RootView {
         .detach();
     }
 
-    /// 同一设置快照驱动画布与 OSC 色盘；尚未加载设置时保留既有预置色回退。
+    /// The same settings are applied to the snapshot driver canvas and the OSC color palette; if the settings have not been loaded yet, the existing preset colors will remain as a fallback.
     ///
     /// @author kongweiguang
     pub(super) fn current_terminal_palette(&self) -> TerminalPalette {
@@ -405,8 +414,11 @@ impl RootView {
         }
     }
 
-    /// 同一快照驱动工作台与命令建议预览；应用配色只刷新外观，保留输入、会话和建议上下文。
-    /// 布局变化只同步几何与持久基线，不重配终端或刷新右栏；未确认手势继续由原布局 owner 管理。
+    /// The same snapshot drives the workbench and command suggestions in preview mode; the applied
+    /// color scheme only refreshes the appearance, while retaining the input, session, and
+    /// suggestion context. Changes to the layout only synchronize the geometry and persistent
+    /// baseline, without reconfiguring the terminal or refreshing the right rail; unconfirmed
+    /// gestures continue to be managed by the original layout owner.
     ///
     /// @author kongweiguang
     pub(super) fn apply_settings_snapshot(
@@ -493,7 +505,7 @@ impl RootView {
         self.remap_tool_rail_settings(window, cx);
         self.refresh_tool_rail_panel_theme(cx);
         self.refresh_context_panel_projection(cx);
-        // 引擎具备 OSC 133 投影能力；子视图仍要求当前会话提供真实命令块才展示轨道。
+        // The engine has the capability of OSC 133 projection; sub-views still require the current session to provide actual command blocks before displaying tracks.
         let command_block_rail_visible = preferences::interaction_policy(self)
             .is_some_and(|policy| policy.command_block_rail_visible(true));
         let tools = self
@@ -510,7 +522,7 @@ impl RootView {
         self.sync_all_terminal_pane_views(cx);
     }
 
-    /// 按已加载的关键词规则刷新工具投影；规则编译失败时保留上一份有效匹配器。
+    /// Refresh the tool’s projection based on the loaded keyword rules. If the rule compilation fails, the previous valid matcher will be retained.
     pub(super) fn refresh_terminal_keyword_rules(
         &mut self,
         window: &mut Window,
@@ -519,7 +531,7 @@ impl RootView {
         preferences::refresh_keyword_rules(self, window, cx);
     }
 
-    /// 为广播目标校验创建新代次，并撤销旧代次尚未发送的输入。
+    /// Create a new generation for the broadcast target verification, and cancel the inputs from the old generation that have not been sent yet.
     ///
     /// @author kongweiguang
     pub(super) fn begin_broadcast_start(&mut self) -> u64 {
@@ -539,14 +551,14 @@ impl RootView {
         generation
     }
 
-    /// 只接受仍然最新的广播验证回执，避免 Stop 或新一轮 Start 被迟到结果覆盖。
+    /// Only the most current broadcast verification receipts are accepted. This ensures that any delayed results from stops or new starts will not overwrite the latest valid records.
     pub(super) fn broadcast_start_is_current(&self, generation: u64) -> bool {
         self.broadcast_generation == generation
             && self.pending_broadcast_generation == Some(generation)
             && self.session_commands.broadcast_start_is_current(generation)
     }
 
-    /// 验证通过后固定目标的 UI owner/generation；队列与输入 CAS 共用这一份不可变绑定。
+    /// After verification, the UI owner/generation of the target is determined. This immutable binding between the queue and the input CAS is shared among all participants.
     pub(super) fn activate_broadcast(
         &mut self,
         generation: u64,
@@ -566,8 +578,10 @@ impl RootView {
         true
     }
 
-    /// 停止路由并撤销待发广播；仅 Root 子模块共享此入口，不向 crate 暴露队列内部统计类型。
-    /// 正在进行的一次写入允许完成，避免把停止操作误报为已撤销 transport 写入。
+    /// Stop the routing process and cancel any pending broadcasts. This entry is shared only by the
+    /// Root sub-module; no statistical data related to the queue is exposed to the crate. The
+    /// ongoing write operations can be completed without causing confusion, ensuring that the
+    /// “stop” operation isn’t mistakenly interpreted as an undo of the transport-related writes.
     ///
     /// @author kongweiguang
     pub(super) fn stop_broadcast(&mut self) -> session_queue::QueueDropSummary {
@@ -579,7 +593,7 @@ impl RootView {
         dropped
     }
 
-    /// 返回该 session 当前运行时持有的快照，不从焦点或旧标签镜像推断。
+    /// Return the snapshot currently held by the session during operation. It is not inferred from the focus or old tag images.
     pub(super) fn snapshot_for_session(&self, session_id: &SessionId) -> Option<&RenderSnapshot> {
         self.workspace_runtime
             .pane_for_session(session_id)

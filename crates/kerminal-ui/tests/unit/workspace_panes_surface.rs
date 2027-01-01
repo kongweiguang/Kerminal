@@ -1,4 +1,4 @@
-//! 分屏卡片表面样式回归：激活态只通过描边区分，不得在 pane 外壳叠底色蒙版。
+//! Split pane card surface style regression: In the active state, it is only distinguished by stroke drawing. No color masks should be applied over the pane shell.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::preferences::{AppColorScheme, ThemeMode};
 use super::PaneSurfaceStyle;
 use crate::theme::ThemeTokens;
 
-/// 浅色和深色下激活态只切换为 1px 淡强调描边，底色由页头与终端正文各自绘制。
+/// For both light and dark colors, the activated state only involves a 1px thick dashed line. The background color is still determined by the header and the main text respectively.
 #[test]
 fn active_pane_adds_subtle_border_without_overlay_surface() {
     for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
@@ -20,11 +20,11 @@ fn active_pane_adds_subtle_border_without_overlay_surface() {
         assert_eq!(active.border, theme.accent.opacity(0.55));
         assert_eq!(inactive.border, theme.border);
         assert_ne!(active.border, inactive.border);
-        // 1px 外框由 render_pane 的 border_1() 固定，样式解析不再携带底色或可漂移的线宽。
+        // The 1px outer border is determined by the border_1() function in render_pane. The style parameters no longer include any background colors or variable line widths.
     }
 }
 
-/// 透明窗口或壁纸下，激活态描边仍保持清晰且与非激活边框可区分。
+/// Below the transparent window or wallpaper, the animated border remains visible and can be distinguished from the non-animated borders.
 #[test]
 fn translucent_workspace_keeps_distinct_active_pane_border() {
     let mut theme = ThemeTokens::for_scheme(

@@ -1,4 +1,4 @@
-//! 文件弹框通过生产按钮验证实体借用、提交防重和失败后继续操作。
+//! The file pop-up verifies the entity borrowing, submits for anti-duplication, and allows continued operation in case of failure.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use tokio::runtime::Runtime;
 
 use super::{FileTargetNameLookup, FilesPane, action_test_support as support};
 
-/// 冲突计划只引用隔离端点，保留真实批次闩锁和目录代次，让策略按钮经过正常受理边界。
+/// The conflict plan only references isolated endpoints, retaining the actual batch locks and directory generations. This allows the policy buttons to be processed through the normal processing boundaries.
 fn seed_conflict(pane: &mut FilesPane, cx: &mut Context<FilesPane>) {
     use super::{
         BatchEnqueueLabels, PendingTransferConflict, TransferBatchPlan, TransferConflict,
@@ -71,7 +71,7 @@ struct DialogHarness {
 }
 
 impl Render for DialogHarness {
-    /// 使用生产弹框内容和真实按钮；宿主只提供窗口，避免直接调用 owner 掩盖事件重入。
+    /// Use production pop-up content and real buttons; the host only provides a window, avoiding direct calls to `owner` to conceal reentrancy of events.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dialog = self
             .pane
@@ -80,7 +80,7 @@ impl Render for DialogHarness {
     }
 }
 
-/// 所有文件端口拒绝真实 IO；窗口保留生产 Input 和 Button 的事件订阅与实体生命周期。
+/// All file ports reject actual I/O operations; windows retain the ability to subscribe to events related to inputs and button interactions, as well as manage the lifecycle of entities.
 fn fixture(
     app: &mut TestAppContext,
 ) -> (
@@ -121,7 +121,7 @@ fn fixture(
     (runtime, pane, mutations, visual)
 }
 
-/// 通过 Kit 观察到的真实按钮 bounds 派发鼠标，断言完整命中范围可见后再点击。
+/// The mouse is directed to the actual button bounds observed through the Kit. After confirming that the entire hit range is visible, click on the button.
 fn click(visual: &mut VisualTestContext, id: &str) {
     support::draw(visual);
     let bounds = visual.update(|window, _| {
@@ -137,7 +137,7 @@ fn click(visual: &mut VisualTestContext, id: &str) {
     support::draw(visual);
 }
 
-/// 显式推进隔离 runtime，让“等待中”和“回执已收尾”成为两个可控制阶段。
+/// Explicitly promote the isolation runtime, making "waiting" and "confirmation completed" two controllable stages.
 fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..8 {
         support::draw(visual);
@@ -146,7 +146,7 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     support::draw(visual);
 }
 
-/// 取消必须从生产按钮释放当前表单，且不能递归借用同一 FilesPane 或提交文件操作。
+/// To cancel, the current form must be released using the “Production” button. Additionally, it is not allowed to recursively borrow the same FilesPane or submit files again.
 #[gpui_kit::test]
 fn cancel_button_closes_each_file_form_without_submitting(app: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
@@ -187,7 +187,7 @@ fn cancel_button_closes_each_file_form_without_submitting(app: &mut TestAppConte
     }
 }
 
-/// 真正点击确认并连续重击，在端口失败后保留名称草稿，允许修正重试和取消。
+/// When the confirmation button is actually clicked and multiple hits are made, if the port attempt fails, the name draft will be retained. It allows for corrections, retries, and cancellations.
 #[gpui_kit::test]
 fn name_confirm_buttons_reject_reentry_and_keep_failed_drafts(app: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
@@ -257,7 +257,7 @@ fn name_confirm_buttons_reject_reentry_and_keep_failed_drafts(app: &mut TestAppC
     }
 }
 
-/// 删除确认必须从生产按钮受理一次请求；失败仍展示可理解的结果，不能在回调内实体重入。
+/// The confirmation for deletion must be processed through the production button once; even if it fails, a understandable result should be displayed. Reentrancy cannot be performed within the callback.
 #[gpui_kit::test]
 fn delete_confirm_button_submits_the_frozen_selection_once(app: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
@@ -306,7 +306,7 @@ fn delete_confirm_button_submits_the_frozen_selection_once(app: &mut TestAppCont
     });
 }
 
-/// 删除发出后保留用户的新导航代次；旧回执不能重读提交目录而废弃正在读取的新目录。
+/// After deletion, the new generation of navigation entries will be retained; the old acknowledgment cannot be reread, and the currently reading directory will be abandoned.
 #[gpui_kit::test]
 fn late_delete_receipt_preserves_pending_navigation(app: &mut TestAppContext) {
     let (runtime, pane, mutations, visual) = fixture(app);
@@ -342,7 +342,7 @@ fn late_delete_receipt_preserves_pending_navigation(app: &mut TestAppContext) {
     });
 }
 
-/// 名称操作在目录导航后撤销旧展示但保留受理中的所有权，迟到失败不能覆盖新目录。
+/// The operation related to the name will be canceled after the directory navigation is completed. However, the ownership still remains with the current owner. Any failures due to delays cannot overwrite the new directory.
 #[gpui_kit::test]
 fn late_name_receipts_preserve_new_navigation_and_release_busy(app: &mut TestAppContext) {
     let (runtime, pane, mutations, visual) = fixture(app);
@@ -393,7 +393,7 @@ fn late_name_receipts_preserve_new_navigation_and_release_busy(app: &mut TestApp
     }
 }
 
-/// 每种策略和取消都点击真实按钮，防止某一个闭包仍重入 owner；取消不受理任何队列任务。
+/// For each strategy and cancel operation, click the actual button to prevent any closure from reentrancing the owner; the cancel operation does not apply to any queue tasks.
 #[gpui_kit::test]
 fn transfer_conflict_buttons_release_the_dialog_without_entity_reentry(app: &mut TestAppContext) {
     let (runtime, pane, _, visual) = fixture(app);
@@ -411,7 +411,7 @@ fn transfer_conflict_buttons_release_the_dialog_without_entity_reentry(app: &mut
     }
 }
 
-/// 目标失效只撤销展示；旧创建/重命名回执必须释放独占状态，且不能覆盖新目标的错误。
+/// The target has become invalid, and only its display information needs to be removed. The old creation/renaming notifications must release their exclusive status, and no errors should be caused by the new target overriding the old one.
 #[gpui_kit::test]
 fn lost_target_name_receipts_release_busy_before_accepting_a_new_form(app: &mut TestAppContext) {
     let (runtime, pane, _, visual) = fixture(app);
@@ -472,7 +472,7 @@ fn lost_target_name_receipts_release_busy_before_accepting_a_new_form(app: &mut 
     }
 }
 
-/// 权限确认走真实按钮，离开目标后的迟到失败只收尾原请求，不改写当前选择或状态。
+/// Confirm permissions using the real button. After leaving the target, any failures due to lateness will only involve cleaning up the original request. The currently selected or status will not be changed.
 #[gpui_kit::test]
 fn stale_permission_receipt_keeps_new_target_state_and_releases_busy(app: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
@@ -527,8 +527,10 @@ fn stale_permission_receipt_keeps_new_target_state_and_releases_busy(app: &mut T
     });
 }
 
-/// 没有旧清单时目录错误只在列表内联卡片出现一次：底栏不复述，重试落在卡片上，
-/// 而且 TCP 失败不能被误当成 known_hosts 记录问题弹出额外确认。
+/// When there is no old list, the directory error only appears once, within the inline cards of the
+/// list. The footer information is omitted. If the retry fails, an additional confirmation will be
+/// displayed. Additionally, TCP failures cannot be mistaken for problems with the known_hosts
+/// records, thus requiring a separate confirmation step.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -571,7 +573,7 @@ fn directory_error_renders_single_inline_failure_with_retry(app: &mut TestAppCon
         );
         retry
     });
-    // 水平中心断言守住按钮被推到右缘的回归；垂直断言只确认按钮仍在卡片下半部。
+    // The horizontal center assertion ensures that the button is pushed to the right edge during regression; the vertical assertion only confirms that the button remains in the lower half of the card.
     let retry_bounds = retry.bounds();
     let list_bounds = visual
         .debug_bounds("files-browser-list-1")
@@ -601,7 +603,7 @@ fn directory_error_renders_single_inline_failure_with_retry(app: &mut TestAppCon
     });
 }
 
-/// 树视图根目录读取失败时沿用列表内联错误卡，错误和唯一重试入口与列表一致。
+/// When attempting to read the root directory in the tree view fails, an error message will be displayed. The error details and the entry for retrying are the same as those in the list.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -640,7 +642,7 @@ fn tree_view_reuses_inline_directory_error_and_retry(app: &mut TestAppContext) {
     });
 }
 
-/// 同任务摘要与恢复记录共用一张卡片；通过列表高度对照防止额外渲染孤儿卡。
+/// The summary of the same task and the recovery records share the same card; a high-level comparison with the list prevents additional rendering of orphan cards.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -703,7 +705,7 @@ fn linked_recovery_shares_the_summary_card_without_maintenance_buttons(app: &mut
     });
 }
 
-/// 孤儿恢复记录仍需形成非空列表；移除该记录后列表消失，证明卡片并非空占位。
+/// The placeholder still needs to form a non-empty list for the orphan recovery records. If this record is removed, the list disappears, indicating that the card is not a placeholder with no content.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -761,7 +763,7 @@ fn orphan_recovery_keeps_its_own_card(app: &mut TestAppContext) {
     });
 }
 
-/// 复用真实领域摘要并绑定测试面板来源，避免手工 DTO 绕过生产的归属规则。
+/// Reuse the real-world domain summaries and bind them to the test panel sources. This helps prevent manual Data Transfer Objects from bypassing the rules governing ownership within the production environment.
 ///
 /// @author kongweiguang
 fn transfer_card_fixture() -> (
@@ -804,7 +806,7 @@ fn transfer_card_fixture() -> (
     (summary, recovery)
 }
 
-/// 列表与树保留旧清单时，读取失败仍有真实重试入口；重试必须命中失败目录且不抹掉独立业务错误。
+/// When maintaining the old list of items, even if the read operation fails, there should still be a real retry entry. The retry mechanism must ensure that it reaches the failure directory, and no independent business errors should be overwritten during the retry process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -856,7 +858,7 @@ fn directory_retry_keeps_failed_target_and_independent_feedback(app: &mut TestAp
     }
 }
 
-/// 双击进入再返回父目录即使路径相同也已是新导航；旧写入只释放 busy，不能复活表单或覆盖新反馈。
+/// Double-click to enter, then return to the parent directory. Even if the path remains the same, it will still be considered a new navigation point. The old entries only release the “busy” status; they cannot resurrect any forms or overwrite the new feedback.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

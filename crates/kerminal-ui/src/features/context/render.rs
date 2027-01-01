@@ -1,4 +1,4 @@
-//! Context inspector 的主题化展示与只读导航。
+//! The Context Inspector offers customized displays and read-only navigation features.
 //!
 //! @author kongweiguang
 
@@ -15,10 +15,10 @@ use crate::theme::ThemeTokens;
 
 mod sections;
 
-/// 只有这个稳定的 typed machine ID 可安全翻译为用户熟悉的本机名称。
+/// Only this stable machine ID can be safely translated into a name that is familiar to users.
 pub(super) const LOCAL_MACHINE_ID: &str = "machine-local";
 
-/// 仅翻译已知本机身份，未知和远程机器标识保持原文，避免猜测主机名称。
+/// Only the local machine’s identity is translated; identities of unknown or remote machines remain unchanged to prevent speculation about the host name.
 ///
 /// @author kongweiguang
 pub(super) fn machine_display_label(machine_id: &str) -> gpui_kit::SharedString {
@@ -38,7 +38,7 @@ use super::{
 };
 
 impl ContextPanel {
-    /// 根层使用 shell 材质显示右栏壁纸，内部来源与状态内容仍由不透明卡片承载。
+    /// The right rail uses a shell material to display the right rail wallpaper. The internal content and status are still carried by an opaque card.
     ///
     /// @author kongweiguang
     pub(super) fn render_panel(
@@ -79,7 +79,7 @@ impl ContextPanel {
             .child(body)
     }
 
-    /// 显示 Context 状态并提供不改变目标绑定的手动刷新。
+    /// Display the context status and provide manual updates that do not affect the target binding.
     ///
     /// @author kongweiguang
     fn render_header(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -118,7 +118,7 @@ impl ContextPanel {
             )
     }
 
-    /// 首屏展示当前真实 target；失败或缺少目标时明确区分状态。
+    /// The first screen displays the current actual target. When there is a failure or the target is missing, the status can be clearly distinguished.
     fn render_target_section(
         &mut self,
         theme: ThemeTokens,
@@ -142,7 +142,7 @@ impl ContextPanel {
     }
 }
 
-/// 固定分区标题使用原生按钮，折叠只影响显示不重建任何应用服务。
+/// For fixed partition titles, native buttons are used. The folding mechanism only affects the display aspect; no actual application services are recreated as a result.
 fn section_header(
     section: ContextSection,
     title: gpui_kit::SharedString,
@@ -162,7 +162,7 @@ fn section_header(
         }))
 }
 
-/// 为各分区提供相同的背景、间距和圆角，保证浅深主题均由语义令牌绘制。
+/// All partitions will have the same background color, spacing, and rounded corners. This ensures that both light and dark themes are rendered using semantic tokens.
 fn section_container(id: &'static str, theme: ThemeTokens) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
@@ -175,7 +175,7 @@ fn section_container(id: &'static str, theme: ThemeTokens) -> gpui_kit::Stateful
         .bg(theme.panel)
 }
 
-/// 统一分区内部的留白，避免详情字段在高密度右栏中相互粘连。
+/// Unify the whitespace within each section to prevent detailed fields from overlapping in the dense right rail.
 fn section_content(
     id: &'static str,
     theme: ThemeTokens,
@@ -193,7 +193,7 @@ fn section_content(
         .child(content)
 }
 
-/// 展示标签与值时限制布局宽度，并允许长路径换行。
+/// Limit the layout width when displaying labels and values, and allow long paths to wrap automatically.
 ///
 /// @author kongweiguang
 fn detail_row(
@@ -224,7 +224,7 @@ fn detail_row(
         )
 }
 
-/// 明确的空态提示保留来源状态，不把加载失败或未接线写成无结果。
+/// It is important to clearly indicate the empty status, while still retaining information about the source of the data. Failure to do so could lead to results being marked as “no result”.
 ///
 /// @author kongweiguang
 fn empty_note(zh: &'static str, en: &'static str, theme: ThemeTokens) -> gpui_kit::Div {
@@ -237,7 +237,7 @@ fn empty_note(zh: &'static str, en: &'static str, theme: ThemeTokens) -> gpui_ki
         .child(crate::locale::text(zh, en))
 }
 
-/// Target 卡片的 host 导航只在有准确 HostId 时显示，不按名字匹配连接。
+/// The host navigation on the Target card only displays results when there is an accurate HostId available. Connections are not matched based on the name of the host.
 ///
 /// @author kongweiguang
 fn render_target_card(
@@ -313,7 +313,7 @@ fn render_target_card(
     card.into_any_element()
 }
 
-/// 各状态显示固定中英文字串，不透传底层错误和未知 enum debug。
+/// The display of each status uses fixed Chinese-English strings. Lower-level errors and unknown enums are not displayed in the debug mode.
 fn projection_status_label(status: ContextProjectionStatus) -> gpui_kit::SharedString {
     match status {
         ContextProjectionStatus::NoWorkspace => crate::locale::text("无工作区", "No workspace"),
@@ -324,7 +324,7 @@ fn projection_status_label(status: ContextProjectionStatus) -> gpui_kit::SharedS
     }
 }
 
-/// Agent 查询状态明确区分未装配、加载、真实空结果和错误。
+/// The Agent’s status query distinguishes clearly between results that have not been assembled yet, those that are currently being loaded, empty results, and any errors that occur.
 fn agent_index_label(state: &ContextAgentIndexState) -> gpui_kit::SharedString {
     match state {
         ContextAgentIndexState::Unavailable => crate::locale::text("不可用", "Unavailable"),
@@ -334,7 +334,7 @@ fn agent_index_label(state: &ContextAgentIndexState) -> gpui_kit::SharedString {
     }
 }
 
-/// 位置来源标签强调 snapshot 与实时 shell 状态的差异。
+/// The location tag emphasizes the differences between snapshot and real-time shell states.
 fn location_source_label(source: ContextLocationSource) -> gpui_kit::SharedString {
     match source {
         ContextLocationSource::LiveShellIntegration => {
@@ -351,7 +351,7 @@ fn location_source_label(source: ContextLocationSource) -> gpui_kit::SharedStrin
     }
 }
 
-/// 可信度作为独立状态呈现，避免用户把旧 cwd 当作最新事实。
+/// The credibility is presented as an independent status, ensuring that users do not treat old CWDs as valid information.
 fn location_confidence_label(confidence: ContextLocationConfidence) -> gpui_kit::SharedString {
     match confidence {
         ContextLocationConfidence::High => crate::locale::text("高", "High"),
@@ -361,7 +361,7 @@ fn location_confidence_label(confidence: ContextLocationConfidence) -> gpui_kit:
     }
 }
 
-/// 连接状态映射固定且中性，不展示异常正文或主机凭据信息。
+/// The connection status is fixed and neutral; no abnormal messages or host credentials are displayed.
 fn connection_status_label(status: ContextConnectionStatus) -> gpui_kit::SharedString {
     match status {
         ContextConnectionStatus::Ready => crate::locale::text("就绪", "Ready"),
@@ -373,7 +373,7 @@ fn connection_status_label(status: ContextConnectionStatus) -> gpui_kit::SharedS
     }
 }
 
-/// 列表来源的状态不会把 Stale 或 Error 与正常可用混在一起。
+/// The status of the list source ensures that “Stale” or “Error” entries are not mixed together with those that are still available.
 fn source_status_label(status: ContextSourceStatus) -> gpui_kit::SharedString {
     match status {
         ContextSourceStatus::Available => crate::locale::text("可用", "Available"),
@@ -384,7 +384,7 @@ fn source_status_label(status: ContextSourceStatus) -> gpui_kit::SharedString {
     }
 }
 
-/// Runtime 数据来源逐项展示，避免将未采集的 latency/tmux 状态补成默认值。
+/// The sources of Runtime data are listed individually, to avoid assigning default values to those states that have not been collected yet.
 fn render_sources(
     theme: ThemeTokens,
     sources: &[super::projection::ContextSourceSummary],
@@ -425,7 +425,7 @@ fn render_sources(
     content
 }
 
-/// 诊断按固定 severity 样式呈现，summary 仅来自 Root 的安全分类文案。
+/// Diagnoses are presented using a fixed severity scale. The summary information comes solely from the security classification descriptions related to the root element.
 ///
 /// @author kongweiguang
 fn render_diagnostics(
@@ -483,7 +483,7 @@ fn render_diagnostics(
     content
 }
 
-/// 安全索引状态采用明确文案，让“未接入”不会误导为“扫描后为空”。
+/// The status of the security index is clearly stated in the description. Thus, the value “not connected” will not be misinterpreted as “empty after scanning”.
 fn artifact_index_label(state: &ContextArtifactIndexState) -> gpui_kit::SharedString {
     match state {
         ContextArtifactIndexState::Available => crate::locale::text("可用", "Available"),
@@ -495,7 +495,7 @@ fn artifact_index_label(state: &ContextArtifactIndexState) -> gpui_kit::SharedSt
     }
 }
 
-/// 安全发现只显示类别与脱敏标题，不把命令正文或终端输出放入 Context。
+/// The safe discovery interface only displays categories and masked titles. The actual command text or terminal output is not included in the context information.
 fn artifact_category_label(category: ContextArtifactCategory) -> &'static str {
     match category {
         ContextArtifactCategory::Link => "链接",
@@ -503,7 +503,7 @@ fn artifact_category_label(category: ContextArtifactCategory) -> &'static str {
     }
 }
 
-/// 英文发现类型文案与中文标签一一对应。
+/// The English-designed typography styles correspond precisely to the Chinese-label descriptions.
 fn artifact_category_label_en(category: ContextArtifactCategory) -> &'static str {
     match category {
         ContextArtifactCategory::Link => "Link",
@@ -511,7 +511,7 @@ fn artifact_category_label_en(category: ContextArtifactCategory) -> &'static str
     }
 }
 
-/// Agent 生命周期文案与目标关联状态分开，target stale 不会改写 CLI lifecycle。
+/// The status of an agent’s lifecycle is separate from its association with a target. Therefore, the “target stale” status will not affect the CLI lifecycle settings.
 fn agent_lifecycle_label(lifecycle: ContextAgentLifecycle) -> gpui_kit::SharedString {
     match lifecycle {
         ContextAgentLifecycle::Running => crate::locale::text("运行中", "Running"),
@@ -550,7 +550,7 @@ fn connection_kind_label(kind: ContextConnectionKind) -> &'static str {
     }
 }
 
-/// 标签显示文案与持久化中使用的标识分离。
+/// The labels now display the text associated with each identifier, allowing for a clearer separation between the text itself and the identifiers used during persistence.
 fn connection_kind_label_en(kind: ContextConnectionKind) -> &'static str {
     match kind {
         ContextConnectionKind::Terminal => "Terminal",

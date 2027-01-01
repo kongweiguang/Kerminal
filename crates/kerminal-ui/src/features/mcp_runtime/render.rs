@@ -1,4 +1,4 @@
-//! MCP 状态卡片与生命周期按钮。
+//! MCP status cards and lifecycle buttons.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::ui_button::icon_button;
 use super::{McpRuntimePanel, RuntimeOperation};
 
 impl McpRuntimePanel {
-    /// 以状态、真实 endpoint、client JSON 和可重试动作组成独立 MCP 面板。
+    /// It consists of several independent components: status information, actual endpoint details, client JSON data, and retry-allowed actions.
     pub(super) fn render_panel(
         &mut self,
         window: &mut Window,
@@ -79,7 +79,7 @@ impl McpRuntimePanel {
     }
 }
 
-/// 顶部摘要保持状态语义明确，Synchronizing/Stopping 不被显示为 Running/Stopped。
+/// The summary at the top remains clear in terms of semantics. Options like “Synchronizing” and “Stopping” are not displayed as “Running” or “Stopped”.
 fn render_header(theme: ThemeTokens, snapshot: &McpRuntimeSnapshot) -> impl IntoElement {
     div()
         .id("mcp-runtime-header")
@@ -112,8 +112,10 @@ fn render_header(theme: ThemeTokens, snapshot: &McpRuntimeSnapshot) -> impl Into
         })
 }
 
-/// 仅将明确的刷新命令压缩为图标，启停及取消仍显示真实服务生命周期动作。
-/// 停止超时保留 owner 并把同一按钮变为重试，不能由图标化改变重试语义。
+/// Only the explicit refresh commands are compressed into icons. Start, stop, and cancel actions
+/// still display the actual service lifecycle actions. The stop timeout retains the “owner” status,
+/// and the same button becomes a retry option. The semantics of retry cannot be changed simply by
+/// changing the icon.
 ///
 /// @author kongweiguang
 fn render_controls(
@@ -191,7 +193,7 @@ fn render_controls(
         .bg(theme.background)
 }
 
-/// 显示由实际 socket owner 返回的 endpoint，停止中仍可排障但不会提供复制配置。
+/// Displays the endpoint returned by the actual socket owner. It can still be used for troubleshooting during the stopping process, but no replication capabilities are available.
 fn render_endpoint(theme: ThemeTokens, snapshot: &McpRuntimeSnapshot) -> impl IntoElement {
     let endpoint = snapshot
         .endpoint
@@ -231,7 +233,7 @@ fn render_endpoint(theme: ThemeTokens, snapshot: &McpRuntimeSnapshot) -> impl In
         })
 }
 
-/// 只呈现 controller 在完全 Running 时发布的 client JSON，endpoint 和复制按钮使用同一快照。
+/// Only the client JSON, endpoint, and copy button data published by the controller when it is fully running are displayed. All these data are based on the same snapshot.
 fn render_client_config(theme: ThemeTokens, config: String) -> impl IntoElement {
     div()
         .id("mcp-runtime-client-config")
@@ -260,7 +262,7 @@ fn render_client_config(theme: ThemeTokens, config: String) -> impl IntoElement 
         )
 }
 
-/// 稳定状态名称按 UI locale 映射，内部 enum 名称不直接暴露给界面。
+/// The names of stable states are mapped according to the UI locale. The internal enum names are not exposed to the interface directly.
 fn state_label(state: McpRuntimeState) -> gpui_kit::SharedString {
     match state {
         McpRuntimeState::Unavailable => crate::locale::text("不可用", "Unavailable"),
@@ -275,7 +277,7 @@ fn state_label(state: McpRuntimeState) -> gpui_kit::SharedString {
     }
 }
 
-/// 按语义令牌区分错误、运行中与过渡状态，不随应用品牌色板漂移。
+/// Distinguish between errors, running states, and transitional conditions based on semantic tokens. This distinction does not change with the application’s brand palette.
 ///
 /// @author kongweiguang
 fn state_color(theme: ThemeTokens, state: McpRuntimeState) -> gpui_kit::Hsla {

@@ -1,10 +1,10 @@
-//! 将偏好设置投影成终端键鼠与显示行为，不让事件处理器重复解释磁盘设置。
+//! The preferences are applied to terminal keyboard/mouse interactions and display behaviors, ensuring that event handlers do not need to repeatedly process disk settings.
 //!
 //! @author kongweiguang
 
 use kerminal_application::preferences::{SettingsSnapshot, TerminalRightClickBehavior};
 
-/// 纯粹的终端交互策略快照；视图切换不会改变它，设置保存后由 Root 替换整份投影。
+/// It is a pure terminal interaction-based snapshot. View switching does not affect it at all. After the settings are saved, the entire projection will be replaced by the Root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TerminalInteractionPolicy {
     mac_option_is_meta: bool,
@@ -14,7 +14,7 @@ pub(crate) struct TerminalInteractionPolicy {
     show_tab_numbers: bool,
 }
 
-/// 右键事件的动作决策；FocusOnly 仍由事件调用方负责把焦点交还终端。
+/// The action decisions for right-click events are handled by the event caller. The responsibility of returning focus to the terminal still lies with the event caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TerminalRightClickAction {
     FocusOnly,
@@ -23,7 +23,7 @@ pub(crate) enum TerminalRightClickAction {
 }
 
 impl TerminalInteractionPolicy {
-    /// 从成功加载的设置快照提取终端事件策略，保留字段原意而不读取配置或平台状态。
+    /// Extract terminal event policies from the successfully loaded snapshot. Keep the original meanings of the fields, without reading any configurations or platform status information.
     pub(crate) fn from_snapshot(settings: &SettingsSnapshot) -> Self {
         Self {
             mac_option_is_meta: settings.terminal.mac_option_is_meta,
@@ -34,7 +34,7 @@ impl TerminalInteractionPolicy {
         }
     }
 
-    /// 仅 macOS 输入边界使用旧配置原值；其它平台不编译无调用 getter，测试仍可核对原值投影。
+    /// On macOS, the boundary values are set using the old configuration values. On other platforms, no getter methods are compiled, but it’s still possible to verify the original values during testing.
     ///
     /// @author kongweiguang
     #[cfg(any(target_os = "macos", test))]
@@ -42,12 +42,12 @@ impl TerminalInteractionPolicy {
         self.mac_option_is_meta
     }
 
-    /// 返回选择变化后是否自动复制非空文本；空选择处理由剪贴板调用方负责。
+    /// Whether to automatically copy non-empty text after the selection is changed. Handling empty selections is the responsibility of the clipboard caller.
     pub(crate) const fn copy_on_selection(self) -> bool {
         self.selection_copy
     }
 
-    /// 命令块轨道还受 shell integration 能力门控，避免设置强行显示空轨道。
+    /// The command block tracks are also subject to the shell integration functionality’s settings, thereby preventing the display of empty tracks when necessary.
     pub(crate) const fn command_block_rail_visible(self, shell_assist_enabled: bool) -> bool {
         self.show_command_block_rail && shell_assist_enabled
     }

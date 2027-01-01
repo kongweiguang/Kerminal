@@ -1,4 +1,4 @@
-//! 共享 SFTP 工作区复用通用主机列表，端点选择和连接流程仍由 Root 管理。
+//! The shared SFTP workspace shares a common host list. The endpoint selection and connection process is still managed by Root.
 //!
 //! @author kongweiguang
 
@@ -30,14 +30,14 @@ use crate::{
 
 use super::super::{FilePaneSide, FilesPane};
 
-/// 本机与保存主机共用列表，但只有远端身份需要交给 Root 预检。
+/// This machine shares the list with the saved host. However, only the remote identities need to be verified by Root.
 #[derive(Clone)]
 enum SftpHostPickerTarget {
     Local,
     Remote(HostId),
 }
 
-/// 冻结 SFTP 目录和搜索状态，使共享列表展示与当前 FilesPane owner 保持一致。
+/// Freeze the SFTP directories and search status, ensuring that the shared list reflects the current owner of the FilesPane.
 ///
 /// @author kongweiguang
 struct SftpHostPickerListProjection {
@@ -55,7 +55,7 @@ struct SftpHostPickerListProjection {
     theme: ThemeTokens,
 }
 
-/// 每侧标签带独立保存滚动和上次显露原因，普通重绘不会抢走用户手动滚动的位置。
+/// Each label strip stores information about scrolling actions and the reasons behind last-minute changes. Regular redraws will not interfere with the positions that the user has manually adjusted during scrolling.
 #[derive(Default)]
 struct HostTabStripState {
     scroll: gpui_kit::ScrollHandle,
@@ -65,7 +65,7 @@ struct HostTabStripState {
     scale_factor: Option<f32>,
 }
 
-/// 宽栏保持紧凑搜索框，窄栏让输入随外层收缩；高度随密度缩放并与标签 chip 严格等高对齐。
+/// Wide columns are designed to create a compact search box, while narrow columns allow for more comfortable inputting as the surrounding area shrinks. The height of each column adjusts accordingly based on the density of elements, and all columns are precisely aligned with the “chip” label.
 ///
 /// @author kongweiguang
 fn render_trigger(
@@ -96,15 +96,18 @@ fn render_trigger(
         })
 }
 
-/// 主机条内搜索框与标签外框共享高度，随密度和 `rem` 缩放并在 `toolbar_height` 内保留上下留白。
+/// The search box within the host bar shares the same height as the label box. It scales automatically with the size of the interface, and maintains a certain amount of whitespace at the top and bottom of the box.
 ///
 /// @author kongweiguang
 fn host_strip_control_height(theme: ThemeTokens) -> gpui_kit::Pixels {
     (theme.metrics.control_height - px(4.)).max(theme.metrics.icon_size + theme.metrics.gap)
 }
 
-/// 主机标签带透出浏览器阅读面，选中标签以轻叠层标记；外框统一绘制焦点边界并约束视口、选择和焦点显露。
-/// 关闭按钮保留独立键盘焦点；刷新消息与键盘行号使用同一过滤结果，避免列表跳动和索引错位。
+/// The host tags are displayed within the browser interface. The selected tags are marked with a
+/// light overlay layer. The outer border is designed to clearly define the focus area, ensuring
+/// that the viewport, selection area, and focus are properly visible. The close button retains its
+/// own focus on the keyboard. Refresh messages and keyboard line numbers use the same filtering
+/// results, preventing any issues with list scrolling or index misalignment.
 ///
 /// @author kongweiguang
 pub(super) fn render_selector_header(
@@ -226,7 +229,7 @@ pub(super) fn render_selector_header(
         .clone();
     let scroll = strip_state.borrow().scroll.clone();
     let max_tab_width = strip_state.borrow().viewport_width.map(|width| {
-        // 百分比宽度与视口边缘分别按设备像素取整，两端各留一像素可避免标签略宽于视口。
+        // The percentage width and viewport margins are rounded to the nearest device pixel value. An additional 1 pixel is reserved at both ends to ensure that the labels never exceed the boundaries of the viewport.
         let pixel_margin = 2. / window.scale_factor().max(f32::EPSILON);
         px((width - pixel_margin).max(0.))
     });
@@ -299,7 +302,7 @@ pub(super) fn render_selector_header(
         }
         let activate_on_click = activate_focus.clone();
         let control_height = host_strip_control_height(theme);
-        // 外框 chip 含上下 1px 焦点预留边框，内部按钮减去 2px 保证标签总高与右侧搜索框齐平。
+        // The outer border of the chip has a 1-pixel margin at both the top and bottom. The internal buttons also have a 2-pixel margin, ensuring that the total height of the buttons is equal to that of the search box on the right side.
         let tab_button_height = (control_height - px(2.)).max(theme.metrics.icon_size);
         let close_button_size = (theme.metrics.icon_size + px(4.)).min(tab_button_height);
         let mut activate = Button::new(activate_selector.clone())
@@ -571,7 +574,7 @@ pub(super) fn render_selector_header(
                         app.stop_propagation();
                     }
                 })
-                // 输入框自行根据焦点和输入展开，使用原生 Popup 组合的受控弹层，点击输入框定位光标不会关闭结果。
+                // The input box automatically expands based on the focus and input. It uses a controlled popover combination, and clicking on the input box does not close the result window.
                 .child(
                     ControlledPopup::new(
                         format!("files-sftp-host-picker-popover-{index}"),
@@ -599,7 +602,7 @@ pub(super) fn render_selector_header(
         .into_any_element()
 }
 
-/// 组装 HostId 列表与 SFTP owner 操作；刷新保留已有选项几何并在原按钮展示真实忙态。
+/// Assembling the HostId list and performing SFTP operations; refreshing the displayed status information, and showing the actual busy status via the corresponding buttons.
 ///
 /// @author kongweiguang
 fn sftp_host_picker_list(
@@ -710,8 +713,9 @@ fn sftp_host_picker_list(
     list.footer(footer)
 }
 
-/// 未选目标侧复用共享内容面与结构化空态，并提供一键聚焦顶部主机搜索框的轻量入口，
-/// 避免在透明/壁纸模式下与已加载侧出现材质断层或仅有孤立文案。
+/// For unselected targets, reuse shared content areas and structured empty states. Provide a
+/// lightweight entry to the top search box with one click, thereby avoiding material gaps or
+/// isolated text in transparent/wallpaper modes when compared to the loaded side.
 ///
 /// @author kongweiguang
 pub(super) fn render_empty_target(

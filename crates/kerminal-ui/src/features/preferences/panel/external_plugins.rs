@@ -1,4 +1,4 @@
-//! 外部设置页由偏好面板持有，导航切换不能释放草稿或绕过关闭回执。
+//! External settings pages are owned by the preferences panel; navigation switching must not release drafts or bypass close receipts.
 //! @author kongweiguang
 
 use super::{PreferencesEvent, PreferencesPanel};
@@ -27,7 +27,7 @@ pub(in crate::features::preferences) struct ExternalPreferencesState {
 }
 
 impl PreferencesPanel {
-    /// 验收只复用正常设置导航，仍由真实表单接收键鼠事件。
+    /// Acceptance only reuses normal settings navigation; real forms still receive keyboard and mouse events.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn external_plugin_acceptance_open(
         &mut self,
@@ -48,7 +48,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 快照只暴露活动页和其现有门禁，避免验收直接改写用户设置。
+    /// The snapshot only exposes the active page and its existing gate, avoiding acceptance tests rewriting user settings directly.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn external_plugin_acceptance_snapshot(&self, cx: &App) -> serde_json::Value {
         let page = self
@@ -64,7 +64,7 @@ impl PreferencesPanel {
         })
     }
 
-    /// 只注入启动期冻结的资源；实体按需建立，避免在绘制时访问磁盘或重建草稿。
+    /// Only inject resources frozen at startup; entities are created on demand, avoiding disk access or draft rebuilding during painting.
     pub(crate) fn with_external_plugin_settings(
         mut self,
         plugins: Vec<Arc<PreparedPlugin>>,
@@ -80,7 +80,7 @@ impl PreferencesPanel {
         self
     }
 
-    /// 以稳定插件身份缓存页面，切换时通知旧实例失焦，保留其草稿。
+    /// Cache pages by stable plugin identity; on switching, notify the old instance to lose focus while keeping its draft.
     pub(in crate::features::preferences) fn open_external_plugin(
         &mut self,
         id: &PluginId,
@@ -124,7 +124,7 @@ impl PreferencesPanel {
             Ok(page) => {
                 self.hide_external_plugin(cx);
                 self.cancel_shortcut_capture(cx);
-                // 外部插件页接管正文后扩展页不再可见，迟到的预检确认必须在窗口级弹层之前失效。
+                // Once the external plugin page takes over the content, the extensions page is no longer visible; a late pre-flight confirmation must expire before the window-level overlay.
                 self.extensions.deactivate(cx);
                 self.external_plugins.selected = Some(id.clone());
                 self.selected_navigation_target = None;
@@ -135,7 +135,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 页面缓存与可见选择分开，离开时仅通知显隐，避免误丢未保存输入。
+    /// Page caching and visible selection are separate; leaving only notifies visibility changes, avoiding discarding unsaved input by mistake.
     pub(in crate::features::preferences) fn hide_external_plugin(
         &mut self,
         cx: &mut Context<Self>,
@@ -148,7 +148,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 汇总所有已打开页面；在途或待核对状态优先于普通草稿确认。
+    /// Collect all open pages; in-flight or pending-review state takes precedence over ordinary draft confirmation.
     pub(super) fn external_close_state(&self, cx: &App) -> ExternalSettingsCloseState {
         if self.external_plugins.closing {
             return ExternalSettingsCloseState::Working;
@@ -170,7 +170,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 先冻结全部页面，再以同一截止时间等关闭回执；失败保留未关闭实体并明确提示。
+    /// Freeze all pages first, then wait for close receipts with the same deadline; failures keep un-closed entities and report clearly.
     pub(super) fn close_external_pages(
         &mut self,
         discard: bool,

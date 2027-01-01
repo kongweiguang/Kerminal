@@ -1,4 +1,4 @@
-//! main 右栏菜单的共享表面与交互态样式；条目内容和动作仍归各自功能模块维护。
+//! The right rail represents the shared interface and interactive style of the main menu. The content and actions of each item are still maintained by their respective functional modules.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use crate::{theme::ThemeTokens, ui_backdrop};
 #[path = "../tests/unit/context_menu_dispatch.rs"]
 mod context_menu_dispatch;
 
-/// 为 Kerminal 浮层菜单表面统一附加测试调试选择器，避免在 vendored `gpui-component` 中硬编码业务标识。
+/// A test and debugging selector has been added to the Kerminal overlay menu interface, afin preventing the hardcoding of business-specific identifiers within the vendored `gpui-component` code.
 ///
 /// @author kongweiguang
 fn with_popup_menu_debug_selector(surface: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
@@ -35,7 +35,7 @@ fn with_popup_menu_debug_selector(surface: gpui_kit::AnyElement) -> gpui_kit::An
         .into_any_element()
 }
 
-/// 下拉菜单通过勾选和选中底色表达持久选择，悬停保持中性，键盘行为仍由 Kit 管理。
+/// The drop-down menu allows for persistent selection by checking or selecting options. Hovering over an option keeps it in a neutral state. The keyboard interactions are still managed by the Kit.
 ///
 /// @author kongweiguang
 pub(crate) fn dropdown_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
@@ -58,7 +58,7 @@ pub(crate) fn dropdown_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
         })
 }
 
-/// Agent 选择器随文字缩放调整宽度与高度上限，在窄右栏不越界；条目左边距与触发器图标对齐。
+/// The width and height of the Agent Selector adjust accordingly as the text scales, ensuring it does not exceed the boundaries of the narrow right rail. The left margin of each entry is aligned with the trigger icon.
 ///
 /// @author kongweiguang
 pub(crate) fn agent_launcher_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
@@ -78,7 +78,7 @@ pub(crate) fn agent_launcher_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupM
         )
 }
 
-/// 右键命令复用共享字号、行高和中性悬停，保留调用方的对象范围与宽度约束。
+/// Right-click to reuse shared font size, line height, and neutral hover effects. This ensures that the object’s range and width constraints remain unchanged during calls.
 ///
 /// @author kongweiguang
 pub(crate) fn context_menu(
@@ -103,7 +103,7 @@ pub(crate) fn context_menu(
     }
 }
 
-/// 书签保留标题和嵌套删除动作，文字放大时宽度同步增长，但不越过当前视口。
+/// Bookmarks retain both the title and any nested delete actions. When the text is enlarged, the width also increases accordingly, but this increase does not exceed the boundaries of the current viewport.
 ///
 /// @author kongweiguang
 pub(crate) fn file_bookmark_menu(
@@ -127,7 +127,7 @@ pub(crate) fn file_bookmark_menu(
         })
 }
 
-/// 文件视图使用普通菜单几何和右侧勾选，避免同一区域的选项突然放大字号。
+/// The file view uses a standard menu layout, with options being displayed on the right side. This prevents the font size from suddenly becoming too large when multiple options are displayed in the same area.
 ///
 /// @author kongweiguang
 pub(crate) fn file_view_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
@@ -149,7 +149,7 @@ pub(crate) fn file_view_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
         })
 }
 
-/// 上传动作共享普通菜单的文字与命中区，不增加无意义的持久勾选列。
+/// The upload action shares the text from the regular menu with the hit areas. This does not result in the creation of any unnecessary persistent checkboxes.
 ///
 /// @author kongweiguang
 pub(crate) fn file_upload_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
@@ -169,7 +169,7 @@ pub(crate) fn file_upload_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu
         })
 }
 
-/// 菜单的玻璃背景、边界和文字层级集中在一个 refinement 中以避免覆盖焦点布局。
+/// The glass background, borders, and text levels of the menu are all grouped under one refinement to avoid overlapping with the main layout.
 ///
 /// @author kongweiguang
 fn surface_style(theme: ThemeTokens, background: Hsla) -> StyleRefinement {
@@ -187,14 +187,14 @@ fn surface_style(theme: ThemeTokens, background: Hsla) -> StyleRefinement {
         .clone()
 }
 
-/// 统一菜单内边距和行间距，保留容器自有宽度与滚动行为。
+/// The margins and line spacing within the unified menu have been adjusted to ensure that the containers maintain their natural width and scrolling behavior.
 ///
 /// @author kongweiguang
 fn items_style(padding: Pixels) -> StyleRefinement {
     div().p(padding).gap_y(px(0.)).style().clone()
 }
 
-/// 选择和命令菜单共享密度行高，允许多行内容自然增长，不挤压右侧勾选空间。
+/// The selection and command menus share the same row height, allowing for natural expansion of multiple lines of content without squeezing the space allocated for checkboxes on the right side.
 ///
 /// @author kongweiguang
 fn dropdown_item_style(theme: ThemeTokens) -> StyleRefinement {
@@ -211,14 +211,14 @@ fn dropdown_item_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// Agent 菜单仅保留图标复合内容需要的空间，外围留白跟随其它菜单的密度。
+/// The Agent menu reserves only the space needed for its icon compound content; outer padding matches other menus' density.
 ///
 /// @author kongweiguang
 fn agent_items_style(theme: ThemeTokens) -> StyleRefinement {
     items_style(theme.metrics.gap / 2.)
 }
 
-/// 命令项采用共享密度和自适应行高，文字放大后保留完整命中区。
+/// Command items use a shared density and adaptive line height. When text is enlarged, the entire hit area remains intact.
 ///
 /// @author kongweiguang
 fn context_item_style(theme: ThemeTokens) -> StyleRefinement {
@@ -235,14 +235,14 @@ fn context_item_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// 文件视图项复用普通命令行几何，避免固定行高裁掉放大的文字。
+/// The file view item uses the same geometry as the standard command line interface, thereby avoiding the need to reduce the size of enlarged text due to fixed line heights.
 ///
 /// @author kongweiguang
 fn file_view_item_style(theme: ThemeTokens) -> StyleRefinement {
     context_item_style(theme)
 }
 
-/// 选中项复用当前主题语义，不以品牌色文字替代菜单的勾选与键盘焦点。
+/// The selected items use the same semantic structure as the current theme. No brand-specific colors are used to indicate checked items or focus on certain parts of the menu.
 ///
 /// @author kongweiguang
 fn active_item_style(theme: ThemeTokens) -> StyleRefinement {
@@ -253,7 +253,7 @@ fn active_item_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// 文件菜单悬停保持 main 的中性底色，让勾选值单独表达持久选择。
+/// When the File menu item is hovered over, it maintains its neutral background color. This allows the selected values to stand out clearly.
 ///
 /// @author kongweiguang
 fn file_hover_style(theme: ThemeTokens) -> StyleRefinement {
@@ -264,7 +264,7 @@ fn file_hover_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// 视图模式选中态沿用主题选中色和前景色，避免被鼠标 hover 状态覆盖。
+/// The view mode continues to use the same theme for selected colors and foreground color, so that it doesn’t get overwritten by the mouse hover effect.
 ///
 /// @author kongweiguang
 fn file_view_selected_style(theme: ThemeTokens) -> StyleRefinement {
@@ -275,7 +275,7 @@ fn file_view_selected_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// 右键操作只使用浅/深主题中性的低透明 hover，不把普通命令表现为主操作。
+/// Right-clicking only triggers a subtle, theme-neutral hover effect; regular commands are not considered as actual actions.
 ///
 /// @author kongweiguang
 fn context_hover_style(theme: ThemeTokens) -> StyleRefinement {
@@ -286,12 +286,12 @@ fn context_hover_style(theme: ThemeTokens) -> StyleRefinement {
         .clone()
 }
 
-/// 静态下拉选项达到该阈值时默认开启搜索，避免短列表多出搜索栏而长列表翻找困难。
+/// When the number of static dropdown options reaches this threshold, searching will be enabled automatically. This prevents unnecessary search bars from appearing in short lists, thereby making it easier to navigate through long lists.
 ///
 /// @author kongweiguang
 pub(crate) const SEARCHABLE_STATIC_SELECT_THRESHOLD: usize = 6;
 
-/// 构造统一的可搜索下拉状态；动态数据（如主机、网卡、密钥）和长静态列表共享同一组件体验。
+/// A unified searchable dropdown interface is provided for easy access to various options. Dynamic data elements (such as hosts, network cards, keys) are integrated with static lists, allowing users to work with both types of information in a consistent manner.
 ///
 /// @author kongweiguang
 pub(crate) fn select_state<T>(
@@ -307,7 +307,7 @@ where
     SelectState::new(SearchableVec::new(items), None, window, cx).searchable(searchable)
 }
 
-/// 统一渲染下拉选择器：开启搜索时自动注入本地化搜索占位符与关键字高亮，单一来源控制交互规范。
+/// Unified render dropdown selector: Automatically inject localized search placeholders and keyword highlights when searching, with standardized interaction controls for single-source interactions.
 ///
 /// @author kongweiguang
 pub(crate) fn searchable_select<T>(
@@ -325,7 +325,7 @@ where
     })
 }
 
-/// 按空白分词执行不区分大小写的“全部词项命中”匹配，支持同时搜索名称、IP、分组或值字段。
+/// Perform case-insensitive “all-term-match” searches by using empty fields as keywords. It supports searching for values based on names, IP addresses, groups, or other fields simultaneously.
 ///
 /// @author kongweiguang
 pub(crate) fn matches_multi_term_query(
@@ -348,7 +348,7 @@ pub(crate) fn matches_multi_term_query(
     })
 }
 
-/// 分隔线沿用 main 的细边界和 4px 上下间距。
+/// The separator line uses the same thin border as the main text, with a 4px spacing between elements.
 ///
 /// @author kongweiguang
 fn separator_style(theme: ThemeTokens) -> StyleRefinement {
@@ -366,8 +366,10 @@ type ControlledPopupDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 type ControlledPopupContent =
     Box<dyn FnOnce(&Entity<ControlledPopupState>, &mut Window, &mut App) -> AnyElement>;
 
-/// 由业务方管理展开状态与触发交互的受控弹层状态；基于原生 `gpui_base::Popup` 组合，
-/// 持有 `DeferredPopover` 登记与前置焦点恢复，并在 element state 销毁时自动释放。
+/// The popover status managed by the business side and the controlled popover status that triggers
+/// interactions; based on the native `gpui_base::Popup` combination, it holds `DeferredPopover`
+/// registration and pre-focus restoration, and is automatically released when the element state is
+/// destroyed.
 ///
 /// @author kongweiguang
 pub(crate) struct ControlledPopupState {
@@ -380,7 +382,7 @@ pub(crate) struct ControlledPopupState {
 }
 
 impl ControlledPopupState {
-    /// 初始化关闭态受控弹层，仅分配自身焦点容器而不提前登记全局 deferred context。
+    /// Initialize the popover in a closed state, allocating only its own focus container without registering a global deferred context in advance.
     ///
     /// @author kongweiguang
     fn new(cx: &mut App) -> Self {
@@ -394,8 +396,10 @@ impl ControlledPopupState {
         }
     }
 
-    /// 事件回调（外部点击、Escape、`PopupMenu` DismissEvent）调用此方法同步收起弹层并归还前置焦点，
-    /// 保证后续 deferred 路由动作（如打开模态框）在焦点恢复之后再接管焦点。
+    /// Event callbacks (external clicks, Escape, `PopupMenu` DismissEvent) call this method to
+    /// synchronize the popover's hiding and regain the previous focus. This ensures that subsequent
+    /// deferred routing actions (such as opening modal windows) can take over the focus after the
+    /// focus is restored.
     ///
     /// @author kongweiguang
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -404,14 +408,14 @@ impl ControlledPopupState {
         }
     }
 
-    /// 在 render 期与外部受控 `open` 同步；焦点转移延后到帧尾执行，避免与本帧无障碍树上报冲突。
+    /// Synchronized with the external controlled `open` during the rendering period. Focus transfer is delayed until the end of the frame, to avoid conflicts with data reporting in this frame.
     ///
     /// @author kongweiguang
     fn sync_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.transition_to(open, false, window, cx);
     }
 
-    /// 统一处理展开/收起转换、`DeferredPopover` 生命周期及前置焦点恢复。
+    /// It handles the expansion/collapse conversion, `DeferredPopover` lifecycle, and focus restoration processes uniformly.
     ///
     /// @author kongweiguang
     fn transition_to(
@@ -460,7 +464,7 @@ impl ControlledPopupState {
         cx.notify();
     }
 
-    /// 仅在业务方显式绑定目标句柄时于展开后移动焦点，避免抢走 `PopupMenu` 等自聚焦内容的键盘焦点。
+    /// The focus will be moved after expansion only when the target handle is explicitly bound by the business side, to avoid taking away the keyboard focus from self-focusing content such as `PopupMenu`.
     ///
     /// @author kongweiguang
     fn move_focus(
@@ -493,7 +497,7 @@ impl ControlledPopupState {
         }
     }
 
-    /// 内容区内按 Escape 时收起受控弹层。
+    /// When the Escape key is pressed within the content area, the controlled popover will be hidden.
     ///
     /// @author kongweiguang
     fn on_action_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -501,8 +505,10 @@ impl ControlledPopupState {
     }
 }
 
-/// 基于原生 `gpui_base::Popup` 的受控锚定弹层：不向触发器注入 `on_mouse_down` 切换，
-/// 适用于输入框搜索锚点（点击输入框定位光标不关闭）与可拖拽工具栏按钮（按下拖动不误弹菜单）。
+/// Based on the native `gpui_base::Popup` controlled popover: No `on_mouse_down` switching is
+/// performed when triggering events. This feature is suitable for search anchors in input boxes
+/// (the cursor remains positioned after clicking the input box) and draggable toolbar buttons (the
+/// menu does not pop up accidentally when the button is pressed).
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -522,7 +528,7 @@ pub(crate) struct ControlledPopup {
 }
 
 impl ControlledPopup {
-    /// 以原生触发元素创建受控锚定弹层；触发器完全保留自身的鼠标按下、点击、拖拽与输入焦点交互。
+    /// Create a controlled popover using the original trigger element; the trigger retains all interactions such as mouse down, click, drag, and focus input.
     ///
     /// @author kongweiguang
     pub(crate) fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> Self {
@@ -542,7 +548,7 @@ impl ControlledPopup {
         }
     }
 
-    /// 设置弹层锚定角，默认 `Anchor::TopLeft`（位于触发器下方并左对齐）。
+    /// Set the popover anchor angle. The default value is `Anchor::TopLeft` (located below the trigger and aligned to the left).
     ///
     /// @author kongweiguang
     pub(crate) fn anchor(mut self, anchor: Anchor) -> Self {
@@ -550,7 +556,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 设置弹层与触发器之间的间距（像素）。
+    /// Set the spacing between the popover and the trigger (in pixels).
     ///
     /// @author kongweiguang
     pub(crate) fn offset(mut self, offset: Pixels) -> Self {
@@ -558,7 +564,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 空间不足时允许沿锚定边翻转到触发器相反侧。
+    /// When there is insufficient space, it is allowed to flip along the anchored edge to the side opposite to the trigger.
     ///
     /// @author kongweiguang
     pub(crate) fn auto_flip(mut self) -> Self {
@@ -566,7 +572,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 绑定外部受控展开状态。
+    /// Bind the external controlled expansion state.
     ///
     /// @author kongweiguang
     pub(crate) fn open(mut self, open: bool) -> Self {
@@ -574,7 +580,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 控制是否应用 `gpui-component` 标准 popover 表面与内边距；挂载自带表面的 `PopupMenu` 时设为 `false`。
+    /// Controls whether to apply the `gpui-component` standard for popover surfaces and padding; set it to `false` when using the `PopupMenu` surface.
     ///
     /// @author kongweiguang
     pub(crate) fn appearance(mut self, appearance: bool) -> Self {
@@ -582,7 +588,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 控制是否在内容容器上监听外部点击收起；点击落在触发器自身区域内时自动放行，不打断输入光标定位。
+    /// Controls whether to listen for external click events on the content container. If the click occurs within the trigger’s own area, it will be allowed to proceed without interrupting the cursor position.
     ///
     /// @author kongweiguang
     pub(crate) fn overlay_closable(mut self, closable: bool) -> Self {
@@ -590,7 +596,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 指定展开后应聚焦的焦点句柄（如外置搜索输入框）；未设置时由内容组件自行管理焦点。
+    /// Specify the handle of the focus that should be set after expansion (such as an external search input box); if not specified, the content component will manage the focus itself.
     ///
     /// @author kongweiguang
     pub(crate) fn track_focus(mut self, handle: &FocusHandle) -> Self {
@@ -598,7 +604,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 注册外部点击或 Escape 触发收起时的业务同步回调。
+    /// Register an event handler that triggers a business synchronization callback when external clicks or Escape events occur.
     ///
     /// @author kongweiguang
     pub(crate) fn on_dismiss(mut self, callback: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -606,7 +612,7 @@ impl ControlledPopup {
         self
     }
 
-    /// 提供展开时渲染的内容构建器，仅在 `open == true` 时调用。
+    /// Provides a builder for rendering content when expanded, and is called only when `open == true` is true.
     ///
     /// @author kongweiguang
     pub(crate) fn content<F, E>(mut self, content: F) -> Self
@@ -628,7 +634,7 @@ impl Styled for ControlledPopup {
 }
 
 impl RenderOnce for ControlledPopup {
-    /// 复用原生 `gpui_base::Popup` 完成触发器测量、延迟绘制与视口边界约束，并隔离触发器内部点击。
+    /// Reusing the native `gpui_base::Popup` mechanism allows for precise measurement of triggers, delayed rendering, and constraints based on viewport boundaries. This also helps to isolate any clicks that occur within the trigger itself.
     ///
     /// @author kongweiguang
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

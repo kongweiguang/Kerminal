@@ -1,4 +1,4 @@
-//! 工作台布局与工具投影测试；不创建 GPUI Entity 或真实终端进程。
+//! Test the layout of the workbench and tools; do not create GPUI Entities or actual terminal processes.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use crate::root::workbench::{
     tool_rail_label,
 };
 
-/// 只在原隧道表单最上层时抬高通知；认证等更高优先级界面仍遮住并暂停提示。
+/// Notification is displayed only when the original tunnel form is at its topmost level. Other, higher-priority interfaces such as those related to authentication continue to be obscured, and notifications are paused during their operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn forward_form_status_respects_modal_ownership_and_priority() {
     assert!(!forward_form_status_on_top(true, true, true));
 }
 
-/// 状态浮层避开表单单行和窄窗双行页脚，不改变表单布局高度。
+/// The status overlay avoids the single-line form and the double-line footer in narrow windows, without changing the height of the form layout.
 ///
 /// @author kongweiguang
 #[test]
@@ -42,7 +42,7 @@ fn forward_form_status_clears_the_footer_in_wide_and_narrow_layouts() {
     assert_eq!(forward_form_status_bottom(360.), 124.);
 }
 
-/// 展开主机栏导致空间不足时必须立即给出目录抽屉，显式收起或宽窗不会补开。
+/// When there is not enough space to expand the host column, the directory drawer must be displayed immediately. Any attempt to collapse the column or use a wider window will not resolve the issue.
 ///
 /// @author kongweiguang
 #[test]
@@ -53,7 +53,7 @@ fn sidebar_expansion_in_compact_budget_opens_a_reachable_drawer() {
     assert!(!sidebar_expansion_needs_drawer(true, false));
 }
 
-/// 窄窗工具抽屉使用已记录宽度并夹紧到 440px 上限与剩余区域，不改写用户偏好。
+/// The narrow window tool drawer will use the recorded width, and will be constrained to a maximum of 440px. This does not require any changes to user preferences.
 ///
 /// @author kongweiguang
 #[test]
@@ -68,7 +68,7 @@ fn compact_drawer_keeps_side_width_and_fits_the_actual_viewport() {
     assert_eq!(tool_drawer_width(2000., 52., 44., 2000.), 440.);
 }
 
-/// 文件与容器保留旧配置兼容，同时允许用户将其放到 main 支持的任一停靠位置。
+/// Files and containers retain the old configuration, allowing users to place them in any of the supported locations.
 ///
 /// @author kongweiguang
 #[test]
@@ -107,7 +107,7 @@ fn file_and_container_tools_follow_the_configured_panel_slot_without_rewriting_s
     }
 }
 
-/// 建立两个叶子的递归布局，验证工具栏定位依赖 focus 而非 pane 列表顺序。
+/// Create a recursive layout with two leaves, and verify that the positioning of the toolbar depends on focus rather than the order of the panes.
 fn split_layout(first: PaneId, second: PaneId) -> TerminalLayoutNode {
     TerminalLayoutNode::Split {
         id: "workbench-test-split".to_owned(),
@@ -120,7 +120,7 @@ fn split_layout(first: PaneId, second: PaneId) -> TerminalLayoutNode {
     }
 }
 
-/// 创建终端 tab 与测试中的 typed 工作区快照，避免靠 JSON 再实现 codec 逻辑。
+/// Create a terminal tab and a snapshot of the typed workspace used in testing, to avoid implementing codec logic through JSON.
 fn terminal_tab(id: TabId, layout: TerminalLayoutNode) -> WorkspaceSessionTab {
     WorkspaceSessionTab::Terminal {
         id,
@@ -131,7 +131,7 @@ fn terminal_tab(id: TabId, layout: TerminalLayoutNode) -> WorkspaceSessionTab {
     }
 }
 
-/// 仅构造焦点解析所需的最小快照；其余应用校验由 WorkspaceSessionDocument 覆盖。
+/// Only the minimum snapshot required for focus parsing is created; other application verifications are handled by WorkspaceSessionDocument.
 /// @author kongweiguang
 fn snapshot(
     active_tab_id: Option<TabId>,
@@ -149,7 +149,7 @@ fn snapshot(
     }
 }
 
-/// 文件工具采用协议中性的名称，但内部 SFTP ToolId 保持原样以兼容保存布局。
+/// The file tools use protocol-neutral names, but the internal SFTP ToolId remains unchanged to ensure compatibility with the saved layout.
 ///
 /// @author kongweiguang
 #[test]
@@ -158,7 +158,7 @@ fn file_tool_rail_label_is_transport_neutral() {
     assert!(matches!(label.as_str(), "文件" | "Files"));
 }
 
-/// 容器入口使用独立可访问身份、专属图标和与 Files 相同的 360px 默认内容宽度。
+/// The container's entry point uses a separate, accessible identity, custom icons, and the same 360px default content width as those used for Files.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ fn container_tool_rail_uses_container_identity_and_default_width() {
     assert_eq!(attached_dock_default_width(1500.0), px(320.));
 }
 
-/// Dock 默认外框宽度复用 main 的 24% 总宽规则，并单独保留 rail 和 gutter 的单位。
+/// The default width of the dock’s outer border is set to 24% of the main panel’s total width. Additionally, the units used for the rail and gutter elements are retained separately.
 ///
 /// @author kongweiguang
 #[test]
@@ -197,7 +197,7 @@ fn tool_panel_default_width_uses_main_viewport_ratio_and_bounds() {
     assert_eq!(main_attached_dock_total_to_gpui_content_width(360.0), 316.0);
 }
 
-/// 活动终端 split 的显式焦点 pane 应独占底部工具，不随渲染顺序切回第一 pane。
+/// The explicitly focused pane of the split active terminal should exclusively occupy the bottom tools, and should not switch back to the first pane during the render process.
 #[test]
 fn focused_pane_selects_matching_leaf_in_active_terminal_tab() {
     let tab_id = TabId::parse("tab-active").expect("valid tab ID");
@@ -212,7 +212,7 @@ fn focused_pane_selects_matching_leaf_in_active_terminal_tab() {
     assert_eq!(focused_workspace_pane(&state), Some(focused));
 }
 
-/// 焦点若属于非活动 tab，底部工具栏不得误绑另一个可见或历史 session。
+/// If the focus is on a non-active tab, the bottom toolbar should not accidentally be attached to another visible tab or from a previous session.
 #[test]
 fn focus_from_another_tab_is_not_reused() {
     let active_tab = TabId::parse("tab-active").expect("valid tab ID");
@@ -231,7 +231,7 @@ fn focus_from_another_tab_is_not_reused() {
     assert_eq!(focused_workspace_pane(&state), None);
 }
 
-/// 文件/SFTP 活动标签没有 pane focus，不能让旧终端工具栏留在底部。
+/// The file/SFTP activity tab doesn’t have any focus area, which means the old terminal toolbar cannot be displayed at the bottom.
 #[test]
 fn nonterminal_active_tab_has_no_terminal_tools_focus() {
     let active_tab = TabId::parse("tab-files").expect("valid tab ID");
@@ -257,7 +257,7 @@ fn nonterminal_active_tab_has_no_terminal_tools_focus() {
     assert_eq!(focused_workspace_pane(&state), None);
 }
 
-/// 没有明确 focusedPaneId 时不猜一个默认 pane，避免把工具动作落到错误终端。
+/// If the focusedPaneId is not specified, a default panel will be used to avoid causing tool actions to be applied to the wrong terminal.
 #[test]
 fn missing_focus_does_not_fall_back_to_first_pane() {
     let tab_id = TabId::parse("tab-active").expect("valid tab ID");
@@ -271,7 +271,7 @@ fn missing_focus_does_not_fall_back_to_first_pane() {
     assert_eq!(focused_workspace_pane(&state), None);
 }
 
-/// 工具入口顺序、隐藏/贴底与四向宿主分别生效；文件位置显式配置，不依赖旧版强制右侧行为。
+/// The order of tool entries, as well as whether they are hidden or placed at the bottom, take effect separately for the four-way host. The file location is explicitly configured, and does not rely on the old version's mandatory right-side behavior.
 ///
 /// @author kongweiguang
 #[test]
@@ -360,7 +360,7 @@ fn tool_rail_settings_project_entries_and_distinct_panel_hosts() {
     );
 }
 
-/// 文件参与正常位置投影，设置移动后同方向只保留最近打开项，不把被替换项藏在右侧。
+/// Files are projected to their normal positions. After the movement is performed, only the most recently opened items will be retained in the same direction. The replaced items will not be hidden on the right side.
 ///
 /// @author kongweiguang
 #[test]
@@ -380,7 +380,7 @@ fn tool_rail_reprojects_open_panels_after_settings_move() {
         state.project(&settings).panels.left,
         Some(ToolRailToolId::Sftp)
     );
-    // 两个已打开工具移到同方向时保留较新者；不会凭空生成第二个宿主。
+    // When two opened tools are moved in the same direction, the newer one will be retained; no new host will be created.
     settings
         .panel_placements
         .insert(ToolRailToolId::Sftp, ToolRailPanelPlacement::Left);
@@ -395,7 +395,7 @@ fn tool_rail_reprojects_open_panels_after_settings_move() {
     assert_eq!(state.open_order, [ToolRailToolId::Snippets]);
 }
 
-/// 文件与其它工具遵循同方向替换；关闭当前工具不复活已被替换的面板，不影响其它方向。
+/// Files and other tools are replaced in the same direction. Closing the current tool does not restore the panel that has been replaced; this has no impact on other directions.
 ///
 /// @author kongweiguang
 #[test]
@@ -429,7 +429,7 @@ fn tool_rail_toggle_preserves_other_zones_and_closes_current() {
     );
 }
 
-/// 用户隐藏面板入口后，已打开工具仍可见于入口列表并能通过同一动作关闭。
+/// After the user hides the panel entry, the already opened tools can still be seen in the list of entries and can be closed using the same action.
 ///
 /// @author kongweiguang
 #[test]
@@ -467,7 +467,7 @@ fn hidden_open_tool_remains_projected_until_closed() {
     );
 }
 
-/// 首次进入工作区让终端独占中央空间；Agent 仍保留在 Rail 中并可由用户主动打开。
+/// When entering the workspace for the first time, the terminal is isolated from the central space. The Agent remains in the Rail and can be activated by the user at any time.
 ///
 /// @author kongweiguang
 #[test]
@@ -494,7 +494,7 @@ fn default_tool_rail_starts_terminal_first_without_attached_panel() {
     );
 }
 
-/// 旧配置中的 Context 工具身份仍可解析，但不进入 UI 投影或打开面板。
+/// The Context tool credentials from the old configuration can still be used, but users will not be able to access the UI or open any panels.
 ///
 /// @author kongweiguang
 #[test]
@@ -557,7 +557,7 @@ fn context_tool_is_ignored_in_legacy_rail_settings() {
     assert_eq!(layout.panels.center, None);
 }
 
-/// 所有工具栏项均隐藏或移出右栏时，右轨投影为空以便自动隐藏右栏并将宽度归还工作区，不改写用户偏好。
+/// When all toolbar items are hidden or removed from the right rail, the right rail becomes empty, allowing the right rail to automatically hide and restore its width to the workspace, without changing user preferences.
 ///
 /// @author kongweiguang
 #[test]
@@ -581,7 +581,7 @@ fn hiding_all_right_rail_tools_projects_empty_rail_without_mutating_settings() {
     assert_eq!(settings.hidden, hidden_before_projection);
 }
 
-/// 所有右侧工具共享一个默认宽度，Agent 运行态变化也不再改变工作区几何。
+/// All tools on the right side share a default width, and changes in the running state of the Agent do not affect the geometry of the workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -592,7 +592,7 @@ fn attached_tool_defaults_keep_sftp_and_agent_width_rules() {
     assert_eq!(attached_dock_default_width(1500.0), px(320.));
 }
 
-/// 密度令牌同时驱动右工具轨按钮高度，并与溢出槽位预算保持一致。
+/// The density token also determines the height of the buttons on the right side of the interface. This height is kept consistent with the budget allocated for overflow slots.
 ///
 /// @author kongweiguang
 #[test]
@@ -618,7 +618,7 @@ fn rail_button_height_matches_density_and_overflow_budgets() {
     }
 }
 
-/// 自定义宽度在所有工具间共享；切换宿主不改变尺寸，拖回默认值会清除共享覆盖。
+/// The custom width is shared among all hosts. Changing the host does not affect the size, and dragging back to the default value will clear any shared overrides.
 ///
 /// @author kongweiguang
 #[test]
@@ -650,7 +650,7 @@ fn attached_width_memory_is_shared_across_tools_and_default_resets_it() {
     assert_eq!(state.attached_width(ToolRailToolId::AgentLauncher), None);
 }
 
-/// 每个 workspace tab 独立记住打开工具；切换时恢复原顺序并清理已关闭标签缓存。
+/// Each workspace tab remembers the tools it has opened. When switching between tabs, the original order is restored, and any cached data from closed tabs is cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -724,7 +724,7 @@ fn tool_open_order_is_cached_per_tab_and_pruned_when_tabs_close() {
     );
 }
 
-/// 窄屏抽屉跟随当前 Tab 的活动工具；宽转窄、Tab 恢复和显式关闭都由同一打开集合投影决定。
+/// The narrow-screen drawer follows the activities of the current Tab. Whether the screen switches from wide to narrow, the Tab is restored to its original state, or it is explicitly closed—all of these actions are determined by the same opening mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -814,7 +814,7 @@ fn compact_tool_drawer_tracks_viewport_tab_and_explicit_close_state() {
     assert_eq!(compact_target(&mut state, 832.0), None);
 }
 
-/// Main 的浮窗以 Shell 内居中为首态，拖动超出可视区域时保留标题栏和面板边缘。
+/// The floating window of Main is centered within the Shell. When it is dragged beyond the visible area, the title bar and panel edges remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -892,7 +892,7 @@ fn floating_panel_starts_centered_and_drag_stays_inside_the_workbench() {
     assert!(!state.floating_drag_is_active());
 }
 
-/// 只有当前活动宿主的显式拖动能写入宽度记忆，旧工具的迟到回调不会污染另一个工具。
+/// Only the explicitly dragged data of the current active host can be written into the memory width. The late callbacks from older tools will not contaminate another tool.
 ///
 /// @author kongweiguang
 #[test]
@@ -928,7 +928,7 @@ fn attached_width_memory_accepts_only_current_user_resize() {
     );
 }
 
-/// Agent 生命周期变化不再改变共享右栏尺寸，用户覆盖与默认值仍按同一基准记忆。
+/// The changes in the agent's lifecycle no longer affect the size of the right rail. The user settings and default values remain consistent.
 ///
 /// @author kongweiguang
 #[test]
@@ -956,7 +956,7 @@ fn agent_default_width_updates_without_erasing_custom_widths() {
     assert_eq!(state.attached_width(ToolRailToolId::AgentLauncher), None);
 }
 
-/// 工具默认宽度统一；运行态变化不会再触发尺寸回填，明确拖动仍更新共享尺寸。
+/// The width of the tools is set uniformly by default. Changes during operation will no longer trigger reallocation of dimensions; however, dragging the elements will still update the shared dimensions.
 ///
 /// @author kongweiguang
 #[test]
@@ -977,7 +977,7 @@ fn agent_content_width_transition_requests_one_default_restore() {
     assert_eq!(state.attached_width(tool), Some(px(392.)));
 }
 
-/// 持久尺寸使用逻辑内容 px；两侧去 4px 槽而底部不减，非法测量不能成为保存意图。
+/// The persistent dimensions are specified in pixels. Four pixels are removed on both sides, while no reduction is applied to the bottom side. Any illegal measurements cannot be accepted as valid for storage purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -1012,7 +1012,7 @@ fn persisted_layout_dimensions_exclude_only_horizontal_gutters() {
     }
 }
 
-/// 旧 A 收据只推进配置基线，不领取新 B；其它设置字段与末意图保持原样。
+/// The old A receipts are simply pushed to the configuration baseline, without being downloaded as new B. Other settings and fields remain unchanged from the original plan.
 ///
 /// @author kongweiguang
 #[test]
@@ -1065,7 +1065,7 @@ fn old_layout_receipt_updates_only_baseline_until_latest_receipt() {
     assert!(!workbench_layout_receipts_complete(&pending, true));
 }
 
-/// 启动及外部读回可恢复布局，但任何未确认本地手势都优先于旧的完整 settings 回执。
+/// The layout can be restored by starting the process and performing external read-back operations. However, any unconfirmed local gestures will take precedence over the old, complete settings responses.
 ///
 /// @author kongweiguang
 #[test]
@@ -1083,7 +1083,7 @@ fn settings_layout_restore_never_overwrites_pending_ram_intent() {
     assert!(!should_restore_workbench_layout(None, &a, true));
 }
 
-/// 副窗口只在首次加载且尚未进行本窗手势时继承磁盘布局，后续主窗口布局变更不得串扰副窗口。
+/// The secondary window only inherits the disk layout when it is loaded for the first time and no gestures have been performed on this window yet. Any changes to the main window’s layout should not affect the secondary window.
 ///
 /// @author kongweiguang
 #[test]
@@ -1125,7 +1125,7 @@ fn secondary_window_only_restores_initial_workbench_layout_before_local_gesture(
     ));
 }
 
-/// 恢复仅把稀疏配置的逻辑宽度转换为 Kit 槽宽，不把未设置工具的动态默认补成覆盖。
+/// The recovery process only converts the logical width of sparse configurations into the appropriate format for Kit slots. Any dynamic defaults that were not set by tools will be ignored.
 ///
 /// @author kongweiguang
 #[test]
@@ -1158,7 +1158,7 @@ mod windows_title_bar_hitboxes {
     struct TitleBarHarness;
 
     impl Render for TitleBarHarness {
-        /// 只用可伸缩内容夹具，隔离标题栏自身的拖动和系统控件几何。
+        /// Use the scalable content fixture to separate the dragging of the title bar itself from the geometry of system controls.
         ///
         /// @author kongweiguang
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1187,7 +1187,7 @@ mod windows_title_bar_hitboxes {
         }
     }
 
-    /// 使用生产标题栏组件和 GPUI 测试窗口，让命中区域回归读取真实布局边界。
+    /// Use the production title bar component and GPUI test windows to ensure that the hit area regresses to reading the actual layout boundaries.
     ///
     /// @author kongweiguang
     fn fixture(cx: &mut TestAppContext) -> &mut VisualTestContext {
@@ -1203,7 +1203,7 @@ mod windows_title_bar_hitboxes {
         visual
     }
 
-    /// 绘制后再读取 debug selector，避免把未挂载或尚未测量的区域误判为零尺寸。
+    /// After drawing, read the debug selector to avoid misjudging unmounted or unmeasured areas as having zero size.
     ///
     /// @author kongweiguang
     fn draw(cx: &mut VisualTestContext) {
@@ -1211,7 +1211,7 @@ mod windows_title_bar_hitboxes {
         cx.update(|window, app| window.draw(app).clear(app));
     }
 
-    /// 窄窗口先压缩标题内容，保底拖动区与系统按钮仍保持独立、完整的命中边界。
+    /// The narrow window first compresses the title content. The minimum drag area and system buttons are still maintained as separate, distinct areas with clear boundaries.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1277,7 +1277,7 @@ mod windows_title_bar_hitboxes {
     }
 }
 
-/// Agent 终端必须跟随唯一实际挂载的 Launcher 宿主，换到左/底/浮窗或窄窗抽屉都不能丢失。
+/// The Agent terminal must always be connected to the uniquely actual Mounted Launcher host. It cannot be moved to the left/lower/floating window or narrow window drawer without losing its connection to the host.
 ///
 /// @author kongweiguang
 #[test]
@@ -1356,7 +1356,7 @@ fn agent_terminal_follows_every_launcher_dock_and_compact_drawer() {
     );
 }
 
-/// Agent 停靠栈在没有右栏时仍让入口区按内容定高，终端占用其余高度，而不是只留下标题。
+/// The Agent docking stack still maintains the entrance area according to its content when there is no right rail. The terminal occupies the remaining space, rather than leaving only the title visible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1414,7 +1414,7 @@ fn agent_launcher_host_reserves_terminal_height(app: &mut gpui_kit::TestAppConte
     );
 }
 
-/// 顶部命令面板按钮的悬停提示实时反映生效快捷键，用户禁用快捷键后仅保留动作名称。
+/// The hover prompts in the top command panel reflect the currently active shortcut keys. When a user disables a shortcut key, only the name of the action is displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1440,7 +1440,7 @@ fn command_palette_tooltip_reflects_live_and_disabled_shortcut() {
     }
 }
 
-/// 上边停靠宿主支持独立槽位投影、同方向替换、Agent 终端跟随与垂直最小高度规则。
+/// The docking of hosts above supports independent slot projection, directionally aligned replacement, Agent terminal following, and vertical minimum height rules.
 ///
 /// @author kongweiguang
 #[test]
@@ -1481,7 +1481,7 @@ fn top_panel_host_projects_slot_follows_agent_terminal_and_vertical_min_height()
     assert_eq!(super::vertical_tool_min_height(ToolRailToolId::Logs), 180.0);
 }
 
-/// 实景工具栏拖拽取消释放预览实体后立即失效，即使后续出现标签/主机/分屏拖拽也不会误判为工具栏拖拽。
+/// The real-time toolbar's drag-and-drop cancel function becomes ineffective immediately after releasing the preview entity. Even if subsequent drag-and-drop operations involving tags/hosts/split panes occur, they will not be misidentified as toolbar drag-and-drop operations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1562,9 +1562,11 @@ fn cancelled_toolbar_drag_does_not_leak_into_subsequent_unrelated_drags(
         assert!(!active.is_live(false));
     });
 
-    // 模拟 GPUI 取消拖拽并释放预览实体：
-    // 1) 在 flush_effects 之前弱引用已立即失效，即使后续另有无关拖拽 (`has_active_drag = true`) 也不得复活旧状态；
-    // 2) 进入下一次 App 更新周期后 `observe_release` 自动清理并通知重绘。
+    // Canceling the simulation of GPUI while dragging and releasing the preview entity: 1) The weak
+    // reference becomes invalid immediately before flush_effects, and the old state cannot be
+    // restored even if there are other unrelated drag operations (`has_active_drag = true`). 2)
+    // After entering the next App update cycle, `observe_release` will automatically clean up and
+    // notify re-drawing.
     drop(preview);
     cx.read(|app| {
         let active = observer

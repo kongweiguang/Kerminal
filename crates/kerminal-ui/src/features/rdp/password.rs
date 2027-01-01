@@ -1,4 +1,4 @@
-//! 一次性认证输入：窗口内只持有有界、可清零的密码缓冲。
+//! One-time authentication input: the window only holds a bounded, zeroizable password buffer.
 //!
 //! @author kongweiguang
 
@@ -18,13 +18,13 @@ const MAX_PASSWORD_BYTES: usize = 4096;
 #[path = "../../../tests/unit/rdp_password.rs"]
 mod tests;
 
-/// 明确的提交事件使父视图复用按钮的重试流程，不在输入控件中持有会话。
+/// An explicit submit event lets the parent view reuse the button's retry flow without holding the session inside the input control.
 #[derive(Clone, Copy)]
 pub(super) struct RdpPasswordSubmit;
 
 impl EventEmitter<RdpPasswordSubmit> for RdpPasswordInput {}
 
-/// 避免通用输入组件保留撤销历史或未清零的字符串副本。
+/// Avoids generic input components that keep undo history or non-zeroized string copies.
 pub(super) struct RdpPasswordInput {
     bytes: Zeroizing<Vec<u8>>,
     focus: FocusHandle,
@@ -32,7 +32,7 @@ pub(super) struct RdpPasswordInput {
 }
 
 impl RdpPasswordInput {
-    /// 一次分配足够的空间，避免密码增长时旧分配被直接释放。
+    /// Allocates enough space once, so growing the password never frees the old allocation directly.
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             bytes: Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_BYTES)),
@@ -41,14 +41,14 @@ impl RdpPasswordInput {
         }
     }
 
-    /// 清空前覆盖缓冲中的每个字节，取消和关闭不保留上次密码。
+    /// Overwrites every byte in the buffer before clearing; cancel and close never retain the previous password.
     pub(super) fn clear(&mut self) {
         self.bytes.as_mut_slice().zeroize();
         self.bytes.clear();
         self.marked = false;
     }
 
-    /// 转移唯一分配给零化字符串；空输入表示继续使用已保存凭据。
+    /// Transfers the unique allocation into the zeroizing string; empty input means continue using the saved credential.
     pub(super) fn take(&mut self) -> Option<Zeroizing<String>> {
         self.marked = false;
         if self.bytes.is_empty() {
@@ -65,7 +65,7 @@ impl RdpPasswordInput {
         }
     }
 
-    /// 粘贴按 UTF-8 字符逐个截断并过滤控制字符，避免额外明文字符串或超过预分配容量。
+    /// Paste truncates per UTF-8 character and filters control characters, avoiding extra plaintext strings or exceeding preallocated capacity.
     fn paste(&mut self, text: &str) {
         self.marked = false;
         for ch in text.chars().filter(|ch| !ch.is_control()) {
@@ -79,7 +79,7 @@ impl RdpPasswordInput {
         }
     }
 
-    /// 删除末尾完整 UTF-8 字符时先覆盖其字节，避免截断后残留明文。
+    /// When deleting the trailing complete UTF-8 character, its bytes are overwritten first so truncation leaves no plaintext residue.
     fn backspace(&mut self) {
         let Some(index) = std::str::from_utf8(&self.bytes)
             .ok()
@@ -93,7 +93,7 @@ impl RdpPasswordInput {
 }
 
 impl Render for RdpPasswordInput {
-    /// 掩码、占位符与焦点使用不同主题状态，IME 只在密码控件获得焦点时生效。
+    /// Mask, placeholder, and focus use different theme states; the IME only takes effect while the password control has focus.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = std::str::from_utf8(&self.bytes).map_or(0, |s| s.chars().count());
         let label = if count == 0 {
@@ -174,7 +174,7 @@ impl Render for RdpPasswordInput {
 }
 
 impl EntityInputHandler for RdpPasswordInput {
-    /// 不向平台导出密码正文或缓存副本。
+    /// Neither the password body nor cached copies are exported to the platform.
     fn text_for_range(
         &mut self,
         _: Range<usize>,
@@ -184,7 +184,7 @@ impl EntityInputHandler for RdpPasswordInput {
     ) -> Option<String> {
         None
     }
-    /// 输入始终追加在末尾；此处只报告位置，不报告秘密内容。
+    /// Input always appends at the end; only positions are reported here, never secret content.
     fn selected_text_range(
         &mut self,
         _: bool,
@@ -197,15 +197,15 @@ impl EntityInputHandler for RdpPasswordInput {
             reversed: false,
         })
     }
-    /// 组合中的密码不进入缓冲，只有最终提交可使用。
+    /// In-progress composition never enters the buffer; only the final commit may be used.
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.marked.then_some(0..0)
     }
-    /// 平台取消组合时不生成密码字符。
+    /// Platform composition cancellation generates no password characters.
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.marked = false;
     }
-    /// 只接受有界 UTF-8 文本，不触发超过预分配容量的隐式复制。
+    /// Only bounded UTF-8 text is accepted; no implicit copies beyond preallocated capacity are triggered.
     fn replace_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
@@ -221,7 +221,7 @@ impl EntityInputHandler for RdpPasswordInput {
             cx.notify();
         }
     }
-    /// 不缓存输入法候选，等待平台的最终提交。
+    /// IME candidates are never cached; the platform's final commit is awaited.
     fn replace_and_mark_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
@@ -232,7 +232,7 @@ impl EntityInputHandler for RdpPasswordInput {
     ) {
         self.marked = true;
     }
-    /// 用控件边界作为输入法候选锚点，不暴露密码字符位置。
+    /// The control bounds are used as the IME candidate anchor without exposing password character positions.
     fn bounds_for_range(
         &mut self,
         _: Range<usize>,
@@ -242,7 +242,7 @@ impl EntityInputHandler for RdpPasswordInput {
     ) -> Option<Bounds<Pixels>> {
         Some(bounds)
     }
-    /// 此控件只支持末尾输入，不提供密码索引命中。
+    /// This control only supports appending at the end and provides no password index hit-testing.
     fn character_index_for_point(
         &mut self,
         _: Point<Pixels>,

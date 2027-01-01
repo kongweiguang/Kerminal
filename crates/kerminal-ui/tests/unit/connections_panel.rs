@@ -1,4 +1,4 @@
-//! 连接面板详情与独立管理目录的展示模式回归。
+//! The display mode for connecting panel details and managing directories independently has returned to normal.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ use super::{
     unified_editor_requires_discard, upsert_saved_host_row,
 };
 
-/// 无认证保存门禁允许无秘密输入；普通密码留空仍被拦截，避免把 NoAuth 当成缺凭据。
+/// No authentication is required for gate access; no secret input is needed. Leaving the password empty still results in an interruption, to avoid mistaking NoAuth for a lack of credentials.
 /// @author kongweiguang
 #[test]
 fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
@@ -73,7 +73,7 @@ fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
     );
 }
 
-/// 粘贴密钥在 Vault 写入前没有引用；预校验必须同时考虑待写入材料与明确清除意图。
+/// The key is not referenced in the Vault before it is written to there. Pre-checking must take into account both the materials to be written to the vault and any intentions to permanently delete those materials.
 /// @author kongweiguang
 #[test]
 fn private_key_save_accepts_paste_and_rejects_cleared_saved_material() {
@@ -124,7 +124,7 @@ fn private_key_save_accepts_paste_and_rejects_cleared_saved_material() {
     ));
 }
 
-/// 关闭统一表单必须汇总远程与本地主机缓存草稿，远程未知结果也不能静默丢弃。
+/// When disabling unified form generation, it is necessary to merge the drafts from both remote and local hosts. Additionally, any unknown results from the remote servers must not be discarded silently.
 /// @author kongweiguang
 #[test]
 fn unified_editor_discard_gate_aggregates_both_cached_forms_and_unknown_remote_save() {
@@ -134,7 +134,7 @@ fn unified_editor_discard_gate_aggregates_both_cached_forms_and_unknown_remote_s
     assert!(!unified_editor_requires_discard(false, false, false));
 }
 
-/// 本地脏导航的确认继续待执行动作；统一表单取消没有导航动作时必须关闭全部编辑缓存。
+/// The confirmation of local dirty navigation remains pending execution actions; when canceling a unified form without navigation actions, it is necessary to close all editing caches.
 /// @author kongweiguang
 #[test]
 fn discard_continues_only_an_active_local_navigation_action() {
@@ -147,9 +147,11 @@ fn discard_continues_only_an_active_local_navigation_action() {
     ));
 }
 
-/// 面板 Render 覆盖远端、分组、本地删除与两类外部凭据；Root prompt-only
-/// overlay 只取能触发 Root 模态的本地删除和外部凭据子集，顺序与面板一致。
-/// 真实 workbench prompt-only DOM 断言仍需 Root harness，见交付说明中的未覆盖项。
+/// The panel's Render function covers two types of external credentials: remote, grouped, and local
+/// deletion. The Root prompt-only overlay only triggers local deletion and a subset of external
+/// credentials that can trigger the Root modal. The order is consistent with that of the panel.
+/// However, the actual workbench prompt-only DOM assertion still requires the Root harness. For
+/// details, please refer to the uncovered items in the delivery instructions.
 /// @author kongweiguang
 #[test]
 fn confirmation_layer_plan_matches_panel_and_overlay_order() {
@@ -188,8 +190,9 @@ fn confirmation_layer_plan_matches_panel_and_overlay_order() {
     );
 }
 
-/// 在途插件主机校验持有旧请求世代；容器入口必须取消旧回调和令牌，
-/// 只发出容器连接动作一次，并保留侧栏容器意图供 Root 绑定结果。
+/// The in-transit plugin host verification indicates the existence of old request generations. The
+/// container entry must cancel the old callbacks and tokens. Only one container connection action
+/// should be performed, and the container intention should be retained for binding with the Root.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn container_entry_invalidates_inflight_host_validation_and_opens_once(app: &mut TestAppContext) {
@@ -204,7 +207,7 @@ fn container_entry_invalidates_inflight_host_validation_and_opens_once(app: &mut
             recorded.borrow_mut().push(event.clone());
         })
     });
-    // 模拟插件主机校验已经开始时捕获的世代与令牌。
+    // Captured generations and tokens when the simulation plugin host verification process begins.
     let (generation, request) =
         visual.update(|_, app| panel.update(app, |panel, _| panel.begin_connection_request()));
     visual.update(|_, app| {
@@ -219,7 +222,7 @@ fn container_entry_invalidates_inflight_host_validation_and_opens_once(app: &mut
                 !panel.connection_request.is_current(generation, &request),
                 "旧回调世代必须失效"
             );
-            // 重复执行生产回调门禁：只有仍 current 时才允许再发一次连接。
+            // Repeated execution of production callback gate: Only when it is still in the current state, can a connection be sent again.
             if panel.connection_request.is_current(generation, &request) {
                 panel.connect_selected_with_destination_direct(
                     false,
@@ -253,7 +256,7 @@ fn container_entry_invalidates_inflight_host_validation_and_opens_once(app: &mut
     runtime.block_on(tokio::task::yield_now());
 }
 
-/// 构造有稳定 ID/revision 的主机快照，覆盖真实目录替换与新建两种回执形态。
+/// Construct a host snapshot with a stable ID/revision, covering both real directory replacement and new creation scenarios.
 ///
 /// @author kongweiguang
 fn managed_host_snapshot(id: HostId, name: &str, revision: &str) -> ManagedHost {
@@ -286,7 +289,7 @@ fn managed_host_snapshot(id: HostId, name: &str, revision: &str) -> ManagedHost 
     }
 }
 
-/// 提供方返回必须对应同一主机和协议，异步目录版本变化不能借旧快照继续连接。
+/// The response from the provider must correspond to the same host and protocol. Changes in the asynchronous directory version cannot allow the use of old snapshots for continued connections.
 #[test]
 fn builtin_provider_intent_and_snapshot_require_original_identity() {
     let id = HostId::new();
@@ -337,8 +340,10 @@ fn builtin_provider_intent_and_snapshot_require_original_identity() {
     ));
 }
 
-/// 驱动与面板回调相同的代次门禁：保存注入行后旧回执被丢弃，新读取才可替换目录快照。
-/// 覆盖插入新 HostId 与更新既有 HostId，避免只验证代次相等比较而遗漏列表回写。
+/// The generation of the gate that triggers the same callback as the panel callback: After saving
+/// the injected row, the old receipt is discarded, and only after a new read can the directory
+/// snapshot be replaced. This overwrites the newly inserted HostId and updates the existing HostId,
+/// preventing the omission of list rewrites due to simply verifying that the generations are equal.
 ///
 /// @author kongweiguang
 #[test]
@@ -384,7 +389,7 @@ fn confirmed_host_save_rejects_stale_directory_read_before_fresh_read() {
         let stale_group_revision = Some(ConfigRevision::from_sha256("stale-groups".to_owned()));
         let mut group_revision = current_group_revision.clone();
 
-        // finish_save 的成功路径调用这两个生产 helper，再发回投事件并请求刷新。
+        // Successfully invoke these two production helpers after completing the save operation. Then, send back the investment event and request a refresh.
         generation.invalidate_after_confirmed_save();
         let saved_host = managed_host_snapshot(host_id.clone(), saved_name, saved_revision);
         upsert_saved_host_row(&mut rows, saved_host.clone());
@@ -442,7 +447,7 @@ fn confirmed_host_save_rejects_stale_directory_read_before_fresh_read() {
     }
 }
 
-/// 菜单捕获目标只允许匹配当前快照中的同一主机与协议，重载后的协议变化必须拒绝。
+/// The menu capture target only allows matching the same host and protocol as those in the current snapshot. Any changes to the protocol after reloading must be rejected.
 /// @author kongweiguang
 #[test]
 fn connect_request_requires_current_host_protocol_match() {
@@ -471,7 +476,7 @@ fn connect_request_requires_current_host_protocol_match() {
     ));
 }
 
-/// SFTP 文件选择等待恢复的仍是原待处理动作，因此开始回执不会为同一请求生成新 ID。
+/// For SFTP file selection, the action that still needs to be resumed remains unchanged. Therefore, the receipt generated during the process will not include a new ID for the same request.
 /// @author kongweiguang
 #[test]
 fn sftp_started_event_preserves_request_id_when_pending_action_is_resumed() {
@@ -488,7 +493,7 @@ fn sftp_started_event_preserves_request_id_when_pending_action_is_resumed() {
     assert_eq!(resumed_action.sftp_started_event(), expected);
 }
 
-/// TransferTab 的外部凭据重试沿用同一请求身份，便于 Root 在用户切页后仅后台插入结果。
+/// The external credentials used by TransferTab continue to use the same request identity. This makes it easier for Root to insert results behind the scenes, after the user has navigated to another page.
 /// @author kongweiguang
 #[test]
 fn sftp_transfer_tab_started_event_preserves_request_id() {
@@ -506,7 +511,7 @@ fn sftp_transfer_tab_started_event_preserves_request_id() {
     );
 }
 
-/// picker 回执绑定原流程；独立 SFTP 不受历史可选开关影响，SSH 仍尊重用户禁用意图。
+/// The “picker” receipt binding process is still the original one. Independent SFTP operations are not affected by any historical configuration options. SSH still respects the user’s decisions to disable certain features.
 /// @author kongweiguang
 #[test]
 fn sftp_host_creation_receipt_is_scoped_and_capability_checked() {
@@ -535,7 +540,7 @@ fn sftp_host_creation_receipt_is_scoped_and_capability_checked() {
     assert!(host_sftp_capable(RemoteProtocol::Ssh, true));
 }
 
-/// 主机选择对应普通展示态；完整目录由左侧导航独立承载。
+/// The host is selected for normal display purposes; the complete directory is presented independently in the left-side navigation panel.
 ///
 /// @author kongweiguang
 #[test]
@@ -548,7 +553,7 @@ fn host_presentation_has_no_duplicate_directory_mode() {
     assert_eq!(presentation, ConnectionsPresentation::HostSelection);
 }
 
-/// 分组编辑不因主机选择而关闭，结束时统一回到普通展示态，由 Root generation 恢复原工作区。
+/// Group editing does not stop due to host selection. When it ends, everything returns to the normal display state, and the original workspace is restored by Root generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -569,7 +574,7 @@ fn group_rename_uses_full_width_mode_and_returns_to_selection() {
     assert_eq!(presentation, ConnectionsPresentation::HostSelection);
 }
 
-/// 保存失败或旧组回执不得关闭当前草稿；只有同一重命名的成功回执结束编辑。
+/// Save failed or old group notifications cannot be closed while the draft status remains active. Editing can only be completed once successful notifications after renaming have been processed.
 ///
 /// @author kongweiguang
 #[test]
@@ -616,8 +621,10 @@ fn group_editor_failure_and_stale_receipt_preserve_current_draft() {
     ));
 }
 
-/// 普通或早期刷新的成功回执不能确认未知保存；显式核对失败仍保持门禁。
-/// 用户确认只解除门禁，不证明上一次事务成功。
+/// The successful receipts from ordinary or early refresh operations cannot confirm unknown saves;
+/// explicit verification failures still result in the gate remaining closed. Users can only be
+/// relieved of the gate restriction, but this does not prove that the previous transaction was
+/// successful.
 /// @author kongweiguang
 #[test]
 fn ordinary_or_early_reload_does_not_advance_unknown_group_save() {
@@ -669,7 +676,7 @@ fn ordinary_or_early_reload_does_not_advance_unknown_group_save() {
     );
 }
 
-/// 核对只显示与草稿有关的当前事实，长列表有界且不会将同名项判定为上次成功。
+/// The verification only displays the facts related to the draft. Long lists are limited in length, and items with the same name will not be considered as successful from previous attempts.
 /// @author kongweiguang
 #[test]
 fn group_save_review_facts_are_relevant_and_bounded() {
@@ -705,7 +712,7 @@ fn group_save_review_facts_are_relevant_and_bounded() {
     assert!(not_found.contains("No group named") || not_found.contains("未找到"));
 }
 
-/// 新建缺失或编辑 baseline revision 未变只允许保留草稿重试；候选和第三方版本分开处理。
+/// If the new baseline version is missing, or if the edited version remains unchanged, only the draft version can be retained. Candidate and third-party versions will be processed separately.
 /// @author kongweiguang
 #[test]
 fn unknown_host_save_readback_requires_explicit_evidence_before_retry_or_adoption() {
@@ -758,7 +765,7 @@ fn unknown_host_save_readback_requires_explicit_evidence_before_retry_or_adoptio
     );
 }
 
-/// 即使私钥/密码引用变成新值，UI 也不能证明密文对应本次明文输入，必须让用户采用读回。
+/// Even if the reference to the private key/password changes to a new value, the UI cannot ensure that the ciphertext corresponds exactly to the original plaintext input. Users are therefore required to perform a rechecking process.
 /// @author kongweiguang
 #[test]
 fn unknown_host_save_with_replaced_credential_requires_adoption() {
@@ -794,7 +801,7 @@ fn unknown_host_save_with_replaced_credential_requires_adoption() {
     );
 }
 
-/// 恢复确认页只展示同 ID 最新读回中的普通连接字段，不把 vault 引用送进 UI 摘要。
+/// The recovery confirmation page only displays information related to the most recent regular connections with the same ID. Information regarding the vault is not included in the UI summary.
 /// @author kongweiguang
 #[test]
 fn unknown_host_save_readback_summary_is_generation_scoped_and_non_secret() {
@@ -836,7 +843,7 @@ fn unknown_host_save_readback_summary_is_generation_scoped_and_non_secret() {
     assert!(missing_summary.name.is_none());
 }
 
-/// 只有同 HostId 的最新显式读回回执可改变恢复状态，入口覆盖必须继续被 unknown 门禁拦截。
+/// Only the most recent explicit read-back of the receipt related to HostId can change the recovery status. The entry override must continue to be intercepted by the unknown gate.
 /// @author kongweiguang
 #[test]
 fn unknown_host_save_blocks_replacement_and_rejects_late_readback() {
@@ -886,7 +893,7 @@ fn unknown_host_save_blocks_replacement_and_rejects_late_readback() {
     ));
 }
 
-/// 冲突重读只在存在稳定目标且无保存、探测或其它事务时开放。
+/// Conflict rereading is only available when there are stable targets available, and there are no savepoints, detection operations, or other transactions occurring at the same time.
 /// @author kongweiguang
 #[test]
 fn conflicted_editor_reload_gate_requires_current_conflict_target_and_idle_state() {
@@ -896,7 +903,7 @@ fn conflicted_editor_reload_gate_requires_current_conflict_target_and_idle_state
     assert!(!conflict_editor_reload_enabled(true, true, true));
 }
 
-/// 确认或读取阶段禁止其它动作，以免有效的冲突回执覆盖后来输入。
+/// The confirmation or reading phase prohibits any other actions, to prevent effective conflict reports from overwriting the data that has been entered later.
 /// @author kongweiguang
 #[test]
 fn conflicted_editor_reload_blocks_mutations_until_cancelled_or_finished() {
@@ -906,7 +913,7 @@ fn conflicted_editor_reload_blocks_mutations_until_cancelled_or_finished() {
     assert!(conflict_reload_blocks_editor_mutation(true, true));
 }
 
-/// 远程冲突读取只接受仍绑定原 HostId 的同代回执。
+/// Remote conflict reading only accepts return receipts that are still bound to the original HostId.
 /// @author kongweiguang
 #[test]
 fn conflicted_editor_reload_rejects_late_or_retargeted_remote_readback() {
@@ -938,7 +945,7 @@ fn conflicted_editor_reload_rejects_late_or_retargeted_remote_readback() {
     ));
 }
 
-/// 保存确认事件携带精确远端或本地稳定 ID，Root 据此选择对应导航行。
+/// The saved events include precise remote or local IDs, allowing the Root to select the appropriate navigation options.
 /// @author kongweiguang
 #[test]
 fn saved_selection_event_preserves_host_and_profile_identity() {
@@ -955,7 +962,7 @@ fn saved_selection_event_preserves_host_and_profile_identity() {
     );
 }
 
-/// 组装带合法 revision 的远端主机，供删除确认状态回归复用。
+/// Assemble the remote host with valid revisions, so that the confirmation status of deletion can be reused after regression.
 ///
 /// @author kongweiguang
 fn deletion_test_host(name: &str) -> ManagedHost {
@@ -988,8 +995,9 @@ fn deletion_test_host(name: &str) -> ManagedHost {
     }
 }
 
-/// 删除确认渲染直接使用 pending 目标行；selected_host 漂移后 Root active 与面板层
-/// 必须仍然一致，不能出现 active=true 但确认层为空。
+/// For the delete confirmation render, directly use the pending target row. After the selected_host
+/// changes, the Root active status must remain consistent with that of the panel layer. It is not
+/// allowed for the active=true status to exist while the confirmation layer is empty.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1024,8 +1032,9 @@ fn host_deletion_confirmation_uses_pending_row_after_selection_drift(app: &mut T
     });
 }
 
-/// 读回后的新快照不再包含删除目标时，必须清 pending 与确认层，并允许退出；
-/// 提交在途时保留 pending 但给出可见提示，由回执收尾。
+/// The new snapshot after reading back no longer includes the pending and confirmed layers that
+/// must be cleaned up before exiting. When submitting, the pending state is retained, but a visible
+/// prompt is displayed, and the process is finalized by the receipt.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1056,7 +1065,7 @@ fn deletion_confirmation_reconciles_targets_removed_by_reload(app: &mut TestAppC
             });
             assert!(panel.root_confirmation_active());
 
-            // 模拟一次成功 reload 已经应用的新 rows/groups：两个目标都不在其中。
+            // Simulated a successful reload process, but both the expected new rows/groups and targets were not present in the results.
             panel.rows.clear();
             panel.groups.clear();
             let status = panel.reconcile_pending_deletions_after_reload(cx);
@@ -1120,7 +1129,7 @@ fn deletion_confirmation_reconciles_targets_removed_by_reload(app: &mut TestAppC
     });
 }
 
-/// Escape 取消删除确认必须给出明确状态；提交在途时保留确认并说明不能取消。
+/// Cancel: It is necessary to provide a clear status when canceling the deletion. When submitting, keep the confirmation and indicate that it cannot be canceled.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1170,7 +1179,7 @@ fn escape_deletion_confirmation_reports_cancellation_or_in_flight_reason(app: &m
     });
 }
 
-/// 分组删除确认默认勾选同时删除组内全部主机（含远端与本地/插件主机），且支持切换为仅删分组。
+/// When confirming group deletion, all hosts within the group are automatically deleted (including those located remotely and local/plugin hosts). However, it is also possible to choose to delete only the groups themselves.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1223,7 +1232,7 @@ fn group_deletion_confirmation_defaults_to_cascade_and_counts_all_member_types(
                     .delete_hosts
             );
 
-            // 已有删除确认打开时，再次发起另一删除请求必须被门禁拦截，不得叠开第二个弹层。
+            // When a deletion request has already been confirmed and is being initiated again, the second deletion request must be intercepted by the gate. No additional popovers should be displayed.
             panel.request_delete_host(&panel.rows[0].id.clone(), cx);
             assert!(
                 panel.pending_host_deletion.is_none(),
@@ -1237,8 +1246,10 @@ fn group_deletion_confirmation_defaults_to_cascade_and_counts_all_member_types(
     });
 }
 
-/// 面板正在刷新或缓存尚未包含刚创建的分组时，右键删除必须等待最新快照再打开确认卡，
-/// 不能用旧缓存误报“分组已不存在”。
+/// When the panel is refreshing or caching data that does not include the newly created group,
+/// right-click to delete it. You must wait for the latest snapshot before opening the confirmation
+/// card. Do not use the old cache, as it may lead to an error message stating "Group no longer
+/// exists".
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1346,7 +1357,7 @@ fn group_deletion_waits_for_fresh_reload_when_cache_is_stale(app: &mut TestAppCo
     }
     visual.update(|_, app| {
         panel.update(app, |panel, cx| {
-            // 模拟创建分组后 ConnectionsPanel 尚未拿到最新快照的瞬间窗口。
+            // After simulating the creation of a group, the ConnectionsPanel still does not have access to the latest snapshot of that moment.
             panel.groups.clear();
             panel.group_revision = None;
             panel.request_delete_group("fresh-group", cx);
@@ -1372,8 +1383,11 @@ fn group_deletion_waits_for_fresh_reload_when_cache_is_stale(app: &mut TestAppCo
     });
 }
 
-/// 当较早的一轮目录刷新尚在途时触发分组删除，待删查询必须等到新排队的刷新真正落定，
-/// 不能被旧快照提前消费而误报“分组已不存在”；且在核对/删除期间拦截分组编辑与重复删除。
+/// Group deletion is triggered when the earlier round of directory refreshes is still in progress.
+/// Queries that need to delete groups must wait for the new queued refreshes to complete before the
+/// deletion can be performed. This prevents false reports indicating that the group no longer
+/// exists due to premature consumption by the old snapshot. Additionally, group editing and
+/// duplicate deletions are prevented during the verification/deletion process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1425,7 +1439,7 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
         async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
             let call = self.calls.fetch_add(1, Ordering::SeqCst);
             if call == 0 {
-                // 第一次刷新模拟在分组创建之前发出且较晚返回。
+                // The first refresh request is sent before the group is created, and the response is received later on.
                 self.first_load_gate.notified().await;
                 Ok(HostGroupSnapshot {
                     groups: Vec::new(),
@@ -1489,7 +1503,7 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
             cx,
         )
     });
-    // 驱动到首次 reload(call=0) 挂起在 first_load_gate 上，此时 panel.loading 仍为 true。
+    // The driver becomes suspended at first_load_gate after the first reload (call=0). At this time, panel.loading remains true.
     for _ in 0..4 {
         visual.run_until_parked();
         runtime.block_on(tokio::task::yield_now());
@@ -1499,7 +1513,7 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
             assert!(panel.loading, "initial stale reload must be in flight");
             panel.request_delete_group("race-group", cx);
             assert!(panel.has_active_or_pending_deletion());
-            // 核对中发起创建分组或另一删除请求必须被门禁拒绝。
+            // The creation of a group or another deletion request must be rejected by the gate.
             assert!(
                 !panel.begin_create_group(window, cx),
                 "group creation must be blocked while a delete lookup is pending"
@@ -1508,7 +1522,7 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
             assert!(panel.pending_host_deletion.is_none());
         });
     });
-    // 放行旧快照(call=0)，它必须触发排队中的新快照(call=1)，最终成功打开确认卡。
+    // Release the old snapshot (call=0). It must trigger the new snapshot in the queue (call=1), and finally, the confirmation card can be successfully opened.
     gate.notify_one();
     for _ in 0..16 {
         visual.run_until_parked();
@@ -1526,7 +1540,7 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
             ConfigRevision::from_sha256("rev-new".into())
         );
 
-        // 顺带验证本地删除提交在途时经统一 cancel_root_confirmation 给出明确状态提示且不取消。
+        // By the way, when local deletion and submission are in progress, a clear status message is provided through the unified cancel_root_confirmation process, and the operation is not canceled.
         panel.update(app, |panel, cx| {
             panel.pending_group_deletion = None;
             panel.local_hosts.pending_delete =

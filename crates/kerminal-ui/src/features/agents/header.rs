@@ -1,4 +1,4 @@
-//! Agent 运行态顶栏、目标绑定展示、快捷会话切换与状态行投影。
+//! The agent’s running state is displayed in the top bar, with target binding shown, quick session switching, and status information displayed on the status line.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use super::{
     },
 };
 
-/// 历史 terminal 的退出分类只从 typed 生命周期与回执导出，不解析错误文案。
+/// The exit mechanism for the historical terminal only involves exporting data from the typed lifecycle and receipt phase. No error messages are parsed during this process.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,7 +45,7 @@ pub(super) enum TerminalExitProjection {
     Failed,
 }
 
-/// 顶栏摘要保持短小，详细错误留在状态行和 tooltip 中，不再与面板底部反馈重复绘制。
+/// The summary text in the top bar should be kept concise. Detailed error messages can be displayed in the status line and tooltips, thereby avoiding duplication with the information at the bottom of the panel.
 ///
 /// @author kongweiguang
 pub(super) struct TerminalHeaderStatus {
@@ -53,7 +53,7 @@ pub(super) struct TerminalHeaderStatus {
     pub(super) tone: TerminalStatusTone,
 }
 
-/// 终端成功退出、待核对与真实故障分别使用中性、警示和错误语义色。
+/// When the terminal successfully exits, the status of “Pending Verification” and “Actual Failure” is represented by neutral, warning, and error colors respectively.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,7 +63,7 @@ pub(super) enum TerminalStatusTone {
     Error,
 }
 
-/// 运行态顶栏标题不做 18 字硬截断，交由弹性容器省略并在 Tooltip 呈现完整标题。
+/// For the title in the running state, there is no mandatory 18-character limit. Instead, it can be omitted using flexible container techniques, with the full title displayed in the tooltip.
 ///
 /// @author kongweiguang
 pub(super) fn header_session_title(view: &AgentSessionView) -> String {
@@ -75,8 +75,9 @@ pub(super) fn header_session_title(view: &AgentSessionView) -> String {
     }
 }
 
-/// 从会话持久化的首选目标构造面向用户的简洁目标文案；优先复用当前匹配的候选标签，
-/// 避免直接暴露内部工作目录路径或假装失效目标仍可用。
+/// Construct user-friendly target descriptions from the preferred targets for session persistence.
+/// Prioritize reusing currently matching candidate tags to avoid directly exposing internal working
+/// directory paths or pretending that ineffective targets are still usable.
 ///
 /// @author kongweiguang
 pub(super) fn bound_target_label(
@@ -140,7 +141,7 @@ pub(super) fn bound_target_label(
     }
 }
 
-/// 运行态顶栏副标题展示“当前绑定目标 · 启动器名”，替代冗长的内部会话目录路径。
+/// In the running state, the subheading at the top of the interface displays "Current Bound Target · Launcher Name", replacing the lengthy internal session directory path.
 ///
 /// @author kongweiguang
 pub(super) fn header_subtitle(
@@ -157,8 +158,10 @@ pub(super) fn header_subtitle(
     format!("{target} · {launcher}")
 }
 
-/// 仅在候选终端活跃、归属允许且与当前会话已绑定目标不同时开放显式重绑；
-/// 普通切 Tab 不会自动改写目标，必须由用户点击顶栏重绑按钮提交。
+/// Explicit rebinding is only allowed when the candidate terminal is active, ownership permission
+/// is granted, and the target has not been bound to the current session. In contrast, when
+/// switching to a different tab, the target will not be automatically updated; users must click the
+/// rebinding button at the top bar to submit the request.
 ///
 /// @author kongweiguang
 pub(super) fn rebind_target_for_selected(
@@ -183,8 +186,10 @@ pub(super) fn rebind_target_for_selected(
 }
 
 impl AgentsPanel {
-    /// 已进入的 Agent 复用共享 `ui_surface::panel_header`，提供返回、身份、快捷切换、
-    /// 显式重绑、退出态继续及“更多”管理菜单；状态行是运行态终端反馈的唯一展示归属。
+    /// The entered agent is reused for shared use `ui_surface::panel_header`. It provides functions
+    /// such as return, identity verification, quick switching, explicit re-binding, continuation in
+    /// exit state, and access to the “More” management menu. The status bar serves as the only
+    /// display of the terminal’s current operating state.
     ///
     /// @author kongweiguang
     pub(super) fn render_header(
@@ -656,7 +661,7 @@ impl AgentsPanel {
     }
 }
 
-/// ExitStatus 成功位不能替代明确零码；缺码/矛盾回执保持待确认，真实非零或 signal 显示失败。
+/// The ExitStatus success flag cannot replace the explicit zero code. Incomplete or contradictory receipts remain pending confirmation. A true non-zero value or “signal” indicates a failure.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_exit_projection(view: &AgentSessionView) -> Option<TerminalExitProjection> {
@@ -681,7 +686,7 @@ pub(super) fn terminal_exit_projection(view: &AgentSessionView) -> Option<Termin
     }
 }
 
-/// 将 typed 退出分类映射为短状态；非零细节保留退出码或 signal，不隐藏真实失败。
+/// The “typed” exit category mapping is converted into a short description; non-zero exit codes or signals are retained, ensuring that the actual failure reasons are not hidden.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_exit_message(
@@ -741,7 +746,7 @@ pub(super) fn terminal_exit_message(
     Some((message, tone))
 }
 
-/// 真实 runtime 错误优先于派生退出提示；只有无 runtime 反馈时才呈现生命周期摘要。
+/// Real runtime errors are given priority over derived exit messages. Lifecycle summaries are only displayed when there are no runtime errors reported.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_header_status(
@@ -758,7 +763,7 @@ pub(super) fn terminal_header_status(
     Some(TerminalHeaderStatus { message, tone })
 }
 
-/// 正常运行由终端画布表达，不再占据额外状态行；退出、故障及待恢复状态仍保留明确提示。
+/// During normal operation, the process is represented through the terminal canvas, without requiring any additional status lines. In cases of exit, failures, or pending recovery, clear notifications are still provided.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_header_status_row(
@@ -789,7 +794,7 @@ pub(super) fn terminal_header_status_row(
     })
 }
 
-/// Continue 只在现有恢复门禁开放时出现；Pending/Unknown 仍只能核对原事务。
+/// “Continue” only appears when the gate is reopened after the current process is completed. “Pending/Unknown” still only allows for verification of the original transaction.
 ///
 /// @author kongweiguang
 pub(super) fn should_render_continue(view: Option<&AgentSessionView>) -> bool {

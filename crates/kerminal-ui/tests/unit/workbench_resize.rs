@@ -1,10 +1,10 @@
-//! 局部反馈几何边界回归，不创建窗口或终端进程。
+//! Local feedback geometric boundary regression, without creating windows or terminal processes.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 指针移出槽或窗口过短时，反馈仍限定在原槽范围，避免负尺寸和光效跳到其它栏。
+/// When the pointer moves out of the slot or window too quickly, the feedback remains limited to the original slot range. This prevents negative dimensions and lighting effects from spreading to other columns.
 #[test]
 fn glow_stays_on_original_axis_at_edges_and_in_short_panels() {
     let bounds = Bounds::new(point(px(100.), px(20.)), size(px(1.), px(40.)));
@@ -21,7 +21,7 @@ fn glow_stays_on_original_axis_at_edges_and_in_short_panels() {
     assert_eq!(glow.size.width, px(40.));
 }
 
-/// 正常高度的反馈只覆盖指针附近，防止重新退化为整条亮线。
+/// The feedback at normal heights only covers the area around the pointer, preventing the line from regressing back to its original state.
 #[test]
 fn glow_is_local_to_pointer_in_full_height_panel() {
     let bounds = Bounds::new(point(px(200.), px(0.)), size(px(1.), px(1000.)));

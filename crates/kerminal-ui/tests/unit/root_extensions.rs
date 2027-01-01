@@ -1,4 +1,4 @@
-//! 扩展重启确认使用真实会话身份，不把关闭后的残留会话计作活动连接。
+//! The extended restart confirms the use of the actual session identity. Any remaining sessions after shutdown are not counted as active connections.
 //! @author kongweiguang
 
 use super::active_session_ids;
@@ -11,7 +11,7 @@ use kerminal_domain::{
 };
 use std::{collections::BTreeMap, ffi::OsString};
 
-/// 样本复用领域会话结构，测试确认统计不依赖可见标签。
+/// In the domain of session reuse, the session structure ensures that testing and confirmation statistics do not depend on visible labels.
 fn sample(id: &str, target: SessionTarget, lifecycle: SessionLifecycle) -> SessionInfo {
     SessionInfo {
         session_id: SessionId::parse(id).unwrap(),
@@ -23,7 +23,7 @@ fn sample(id: &str, target: SessionTarget, lifecycle: SessionLifecycle) -> Sessi
     }
 }
 
-/// 结果以身份排序并区分 SSH；状态变化可触发确认后重新核对。
+/// Results are sorted by status, and any differences between SSH versions are indicated. Changes in status can trigger rechecks after confirmation.
 #[test]
 fn counts_all_live_owners_and_excludes_closed_sessions() {
     let local = || {
@@ -56,7 +56,7 @@ fn counts_all_live_owners_and_excludes_closed_sessions() {
     );
 }
 
-/// 路由数量相同时代次变化仍要求重新确认，防止新连接继承旧授权。
+/// When the number of routes is the same, generation changes still require reconfirmation to prevent new connections from inheriting old authorizations.
 #[test]
 fn changed_ssh_route_generation_invalidates_confirmation() {
     use super::RestartActivity;

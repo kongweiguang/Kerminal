@@ -1,4 +1,4 @@
-//! 设置中的原生色盘外观；颜色值与提交事件仍由共享 ColorPickerState 持有。
+//! Native color well appearance in settings; color values and commit events are still owned by the shared ColorPickerState.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ const POPUP_WIDTH: f32 = 234.;
 const POPUP_HEIGHT: f32 = 252.;
 const PLANE_HEIGHT: f32 = 138.;
 
-/// Root 将平台取色器作为能力注入，视图本身不依赖基础设施实现。
+/// Root injects the platform color picker as a capability; the view itself does not depend on infrastructure implementations.
 pub(super) type ScreenColorPickerCallback =
     Rc<dyn Fn(Entity<ColorPickerState>, &mut Window, &mut App)>;
 
@@ -43,7 +43,7 @@ enum PickerFormat {
 }
 
 impl PickerFormat {
-    /// 固定三种与 Main 原生色盘相同的数字表示，并将未知索引收敛到安全默认值。
+    /// Fix the three numeric representations identical to Main's native color well, converging unknown indexes to a safe default.
     fn from_tab(tab: usize) -> Self {
         match tab {
             1 => Self::Hsl,
@@ -52,7 +52,7 @@ impl PickerFormat {
         }
     }
 
-    /// 返回格式菜单使用的稳定索引，使展示模式继续复用原 picker 的轻量状态位。
+    /// Return the stable index used by the format menu, letting display mode keep reusing the original picker's lightweight state bits.
     fn tab(self) -> usize {
         match self {
             Self::Rgb => 0,
@@ -61,7 +61,7 @@ impl PickerFormat {
         }
     }
 
-    /// 返回输入字段下方的通道标签，保持不同表示与数值顺序一致。
+    /// Return the channel labels below the input fields, keeping different representations consistent with value order.
     fn labels(self) -> [&'static str; 3] {
         match self {
             Self::Rgb => ["R", "G", "B"],
@@ -77,8 +77,8 @@ enum DragTarget {
     Hue,
 }
 
-/// 共享原生 HSV 色盘视图；业务颜色仍由调用方持有的 ColorPickerState 唯一写入。
-/// 设置页使用触发器弹层模式，标签组自定义颜色弹框复用其内联模式避免重复维护色盘逻辑。
+/// Shared native HSV color well view; business colors are still written solely by the caller-owned ColorPickerState.
+/// The settings page uses the trigger popover mode, while the tag-group custom color dialog reuses its inline mode, avoiding duplicated color well logic.
 ///
 /// @author kongweiguang
 pub(crate) struct ColorPickerView {
@@ -92,7 +92,7 @@ pub(crate) struct ColorPickerView {
 }
 
 impl ColorPickerView {
-    /// 固定数字输入实体和观察订阅，避免颜色拖动或格式切换时丢失输入焦点。
+    /// Fix the numeric input entities and observation subscriptions, avoiding input focus loss during color drags or format switches.
     pub(super) fn new(
         picker: Entity<ColorPickerState>,
         on_pick_screen_color: Option<ScreenColorPickerCallback>,
@@ -102,7 +102,7 @@ impl ColorPickerView {
         Self::new_with_mode(picker, on_pick_screen_color, false, window, cx)
     }
 
-    /// 内联模式直接渲染色域、色相条与数值输入，供独立决策弹框复用而不额外套一层 Popover。
+    /// Inline mode directly renders the color field, hue bar, and numeric inputs, letting standalone decision dialogs reuse it without an extra Popover layer.
     ///
     /// @author kongweiguang
     pub(crate) fn new_inline(
@@ -113,7 +113,7 @@ impl ColorPickerView {
         Self::new_with_mode(picker, None, true, window, cx)
     }
 
-    /// 弹层与内联模式共用同一套输入订阅与通道同步，避免两条分支在焦点或格式切换上漂移。
+    /// Popover and inline modes share the same input subscriptions and channel sync, avoiding the two branches drifting on focus or format switching.
     ///
     /// @author kongweiguang
     fn new_with_mode(
@@ -123,7 +123,7 @@ impl ColorPickerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // 固定数字正则只编译一次，避免每次打开取色器重复构建或依赖 `expect`。
+        // Compile the fixed numeric regex only once, avoiding rebuilding it on every color-picker open or relying on `expect`.
         static NUMERIC_PATTERN: std::sync::LazyLock<Option<regex::Regex>> =
             std::sync::LazyLock::new(|| regex::Regex::new(r"^[0-9]{0,3}$").ok());
         let numeric_inputs = (0..3)
@@ -184,7 +184,7 @@ impl ColorPickerView {
         view
     }
 
-    /// 按当前表示刷新非聚焦字段；聚焦字段保留编辑中间态，失焦后再规范化。
+    /// Refresh non-focused fields per the current representation; the focused field keeps its intermediate editing state and is normalized after losing focus.
     fn sync_numeric_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let color = self.current_color(cx);
         let format = self.format(cx);
@@ -203,7 +203,7 @@ impl ColorPickerView {
         }
     }
 
-    /// 解析一个完整且范围有效的通道值，忽略输入法、删除过程和超范围中间态。
+    /// Parse one complete and in-range channel value, ignoring IME input, deletion-in-progress, and out-of-range intermediate states.
     fn apply_numeric_input(
         &mut self,
         index: usize,
@@ -245,7 +245,7 @@ impl ColorPickerView {
         self.update_color(next, window, cx);
     }
 
-    /// 读取外部 picker 当前预览值；未赋值时用不透明红色保持色盘和字段可操作。
+    /// Read the external picker's current preview value; when unset, use opaque red so the color well and fields stay operable.
     fn current_color(&self, cx: &App) -> Hsla {
         self.picker
             .read(cx)
@@ -253,12 +253,12 @@ impl ColorPickerView {
             .unwrap_or_else(|| hsla(0., 1., 0.5, 1.))
     }
 
-    /// 读取由同一 ColorPickerState 持有的表示模式，避免 renderer 维护第二个真值。
+    /// Read the representation mode held by the same ColorPickerState, avoiding the renderer maintaining a second source of truth.
     fn format(&self, cx: &App) -> PickerFormat {
         PickerFormat::from_tab(self.picker.read(cx).active_tab())
     }
 
-    /// 将交互结果写回原 picker，让现有颜色事件订阅和草稿保存链保持不变。
+    /// Write interaction results back into the original picker, keeping existing color event subscriptions and the draft save chain unchanged.
     fn update_color(&mut self, color: Hsla, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.read(cx).displayed_color() == Some(color) {
             return;
@@ -267,7 +267,7 @@ impl ColorPickerView {
             .update(cx, |picker, cx| picker.update_color(color, window, cx));
     }
 
-    /// 按 HSV 平面位置更新颜色，并转回共享模型使用的 HSLA 表示。
+    /// Update the color by HSV plane position, converting back to the HSLA representation used by the shared model.
     fn update_plane(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -282,7 +282,7 @@ impl ColorPickerView {
         self.update_color(hsv_to_hsla(hsv.0, saturation, value, 1.), window, cx);
     }
 
-    /// 按色相条位置更新色相，同时保留当前 HSV 饱和度和亮度。
+    /// Update the hue by hue-bar position while preserving the current HSV saturation and brightness.
     fn update_hue(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -296,8 +296,8 @@ impl ColorPickerView {
         self.update_color(hsv_to_hsla(hue, hsv.1, hsv.2, 1.), window, cx);
     }
 
-    /// 绘制符合 Main 尺寸的固定色盘弹层，颜色、模式和外部关闭状态均来自共享状态。
-    /// 系统色盘表面独立于工作台材料透明度，保证深浅主题下取色预览稳定。
+    /// Paint the fixed-size color well popover matching Main dimensions; color, mode, and external close state all come from shared state.
+    /// The system color well surface is independent of workbench material transparency, keeping the pick preview stable across light and dark themes.
     fn render_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let popup_background =
             crate::theme::ThemeTokens::current(window, cx).settings_native_color_picker_surface();
@@ -361,7 +361,7 @@ impl ColorPickerView {
             .child(self.render_value_fields(cx.entity().downgrade(), cx))
     }
 
-    /// 注册平面或色相条的窗口级鼠标事件，使按住拖动越过指示器仍连续更新。
+    /// Register window-level mouse events for the plane or hue bar, so press-and-drag past the indicator still updates continuously.
     fn pointer_layer(&self, target: DragTarget, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let drag_target = self.drag_target.clone();
@@ -415,7 +415,7 @@ impl ColorPickerView {
         .inset_0()
     }
 
-    /// 排列色相渐变、预览色和可选平台吸管；无采样能力时保留原生槽位但不画假按钮。
+    /// Arrange the hue gradient, preview color, and optional platform eyedropper; without sampling capability, keep the native slot but paint no fake button.
     fn render_controls_row(
         &self,
         color: Hsla,
@@ -518,7 +518,7 @@ impl ColorPickerView {
         }
     }
 
-    /// 渲染 Main 原生色盘中的三个数值框或单个 HEX 框，并保留原格式下拉菜单；内联模式使用对称留白自适应弹框宽度。
+    /// Render Main's native color well three numeric boxes or single HEX box, keeping the original format dropdown; inline mode uses symmetric padding adapting to dialog width.
     ///
     /// @author kongweiguang
     fn render_value_fields(
@@ -611,7 +611,7 @@ impl ColorPickerView {
             )
     }
 
-    /// 使用独立的小下拉按钮选择 RGB、HSL 或 HEX，不增加 Main 中不存在的格式入口。
+    /// Use a separate small dropdown button to select RGB, HSL, or HEX, adding no format entries absent from Main.
     fn render_format_menu(
         &self,
         format: PickerFormat,
@@ -655,7 +655,7 @@ impl ColorPickerView {
 }
 
 impl Render for ColorPickerView {
-    /// 保留共享 picker 的键盘、焦点与 open 状态，让自绘 UI 不另造弹层行为；内联模式直接渲染色盘表面。
+    /// Keep the shared picker's keyboard, focus, and open state, so the custom-painted UI creates no separate popover behavior; inline mode renders the color well surface directly.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.picker
             .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
@@ -705,7 +705,7 @@ impl Render for ColorPickerView {
     }
 }
 
-/// 将屏幕轴坐标夹到矩形范围并归一化，保证拖动越界时颜色仍有限且可预期。
+/// Clamp screen-axis coordinates into the rectangle and normalize, keeping colors finite and predictable when dragging out of bounds.
 fn normalized(value: Pixels, start: Pixels, end: Pixels) -> f32 {
     let extent = (end - start).as_f32();
     if extent <= f32::EPSILON {
@@ -714,7 +714,7 @@ fn normalized(value: Pixels, start: Pixels, end: Pixels) -> f32 {
     ((value - start).as_f32() / extent).clamp(0., 1.)
 }
 
-/// 判断桌面指针是否位于指定色盘平面或色相条的当前 hitbox 内。
+/// Decide whether the desktop pointer is inside the current hitbox of the given color well plane or hue bar.
 fn bounds_contains(bounds: Bounds<Pixels>, position: Point<Pixels>) -> bool {
     position.x >= bounds.left()
         && position.x <= bounds.right()
@@ -722,7 +722,7 @@ fn bounds_contains(bounds: Bounds<Pixels>, position: Point<Pixels>) -> bool {
         && position.y <= bounds.bottom()
 }
 
-/// 把 UI 使用的 HSLA 转成 HSV 平面坐标，并保留灰阶颜色的既有色相。
+/// Convert the UI's HSLA into HSV plane coordinates, preserving grayscale colors' existing hue.
 fn hsla_to_hsv(color: Hsla) -> (f32, f32, f32) {
     let rgba = Rgba::from(color);
     let max = rgba.r.max(rgba.g).max(rgba.b);
@@ -741,7 +741,7 @@ fn hsla_to_hsv(color: Hsla) -> (f32, f32, f32) {
     (hue, saturation, max)
 }
 
-/// 把 HSV 平面值转换成共享 HSLA 值，供平面、色相条和 RGB 输入共用。
+/// Convert HSV plane values into the shared HSLA value, shared by plane, hue bar, and RGB inputs.
 fn hsv_to_hsla(hue: f32, saturation: f32, value: f32, alpha: f32) -> Hsla {
     let value = value.clamp(0., 1.);
     let saturation = saturation.clamp(0., 1.);
@@ -754,7 +754,7 @@ fn hsv_to_hsla(hue: f32, saturation: f32, value: f32, alpha: f32) -> Hsla {
     hsla(hue, hsl_saturation, lightness, alpha)
 }
 
-/// 返回三个文本框对应的整数值；HEX 使用共享 picker 自己的完整精度输入实体。
+/// Return the integer values for the three text boxes; HEX uses the shared picker's own full-precision input entity.
 fn numeric_values(color: Hsla, format: PickerFormat) -> [Option<u16>; 3] {
     match format {
         PickerFormat::Rgb => {

@@ -1,10 +1,10 @@
-//! 宿主列表分页必须与真实 renderer 的身份和关闭边界一致。
+//! The pagination of the host list must be consistent with the identity and boundary settings of the actual renderer.
 //! @author kongweiguang
 
 use super::*;
 use std::time::Duration;
 
-/// 验收适配器不借用外部插件进程，身份只表示当前宿主实例。
+/// The acceptance adapter does not borrow external plugin processes; its identity only represents the current host instance.
 fn fixture() -> HostListRuntime {
     HostListRuntime {
         identity: PluginViewIdentity {
@@ -20,7 +20,7 @@ fn fixture() -> HostListRuntime {
     }
 }
 
-/// 每次请求显式固定身份、期限和代次，测试不能依赖默认成功。
+/// Each request explicitly specifies the identity, duration, and generation. Tests cannot rely on default success.
 fn request(
     runtime: &HostListRuntime,
     method: &str,
@@ -37,7 +37,7 @@ fn request(
     }
 }
 
-/// 行只按半开范围生成；关闭后旧实例不能继续读取或伪造回执。
+/// Only those messages that are partially opened can be generated. Once it is closed, the old instance will no longer be able to read or forge acknowledgments.
 #[tokio::test]
 async fn pages_and_close_enforce_instance_lifecycle() {
     let runtime = fixture();
@@ -104,7 +104,7 @@ async fn pages_and_close_enforce_instance_lifecycle() {
     );
 }
 
-/// 取消、过期和错误实例都不应产生任何成功遥测。
+/// Canceling, expiration, and faulty instances should not result in any successful telemetry data.
 #[tokio::test]
 async fn cancelled_expired_and_stale_requests_are_rejected() {
     let runtime = fixture();
@@ -120,7 +120,7 @@ async fn cancelled_expired_and_stale_requests_are_rejected() {
     assert_eq!(runtime.telemetry.lock().unwrap()["phase"], "created");
 }
 
-/// 挂载前先占位；失败可回滚重试，并发或重复创建在挂载前被拒绝，打开可先于确认到达。
+/// Place the placeholder before mounting; if it fails, you can roll back and try again. Concurrent or repeated creations that are rejected before mounting will be opened before confirmation.
 #[tokio::test]
 async fn creation_reservation_rolls_back_and_rejects_duplicates() {
     let telemetry = Arc::new(Mutex::new(
@@ -133,7 +133,7 @@ async fn creation_reservation_rolls_back_and_rejects_duplicates() {
     assert_eq!(telemetry.lock().unwrap()["phase"], "creating");
     assert_eq!(telemetry.lock().unwrap()["instanceEpoch"], epoch_a);
     assert!(creation.reserve("instance-b").is_err());
-    // 旧世代不能确认或回滚当前占位；两者都必须保持 no-op 或失败。
+    // The old generation cannot confirm or roll back the current placeholder; both must remain no-op or fail.
     assert!(creation.confirm("instance-b", epoch_a).is_err());
     creation.rollback("instance-b", epoch_a).unwrap();
     assert_eq!(telemetry.lock().unwrap()["instance"], "instance-a");
@@ -153,7 +153,7 @@ async fn creation_reservation_rolls_back_and_rejects_duplicates() {
         epoch: epoch_b,
         telemetry: Arc::clone(&telemetry),
     };
-    // 打开请求可能在挂载返回前到达；确认必须接受已打开状态而不是丢弃实例。
+    // The request may arrive before the mount response is returned; it is necessary to accept the opened state instead of discarding the instance.
     runtime
         .request(request(&runtime, "view.open", None, json!({})))
         .await
@@ -165,11 +165,12 @@ async fn creation_reservation_rolls_back_and_rejects_duplicates() {
     assert_eq!(telemetry.lock().unwrap()["phase"], "open");
 }
 
-/// 正常关闭后同一工厂必须能按新身份重开；旧实例回执和错误代次仍不能命中新状态。
+/// After normal shutdown, the same factory must be able to reopen under a new identity. The old instance receipts and errors still cannot reach the new state.
 ///
-/// 该用例特别覆盖旧 runtime 在“新实例已占位但尚未打开”的 creating/created 窗口
-/// 发送迟到 open/close/notify 的场景：只核对自身 identity 的实现会让这些回执污染
-/// 新实例，因此必须依赖共享遥测的实例世代。
+/// This use case specifically covers scenarios where the old runtime sends open/close/notify
+/// requests to the "new instance is occupied but not yet opened" window. Checking only the
+/// implementation of one's own identity will cause these receipts to contaminate the new instance.
+/// Therefore, it is necessary to rely on instances that share telemetry data across generations.
 #[tokio::test]
 async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
     let telemetry = Arc::new(Mutex::new(
@@ -215,7 +216,7 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
     assert_eq!(telemetry.lock().unwrap()["phase"], "closed");
     assert!(runtime_a.subscribe(&runtime_a.identity).is_err());
 
-    // 挂载失败的回滚也必须回到可重试状态，且不保留上一实例的分页证据。
+    // The rollback of the failed mount operations must also return to a retryable state, and no pagination evidence from the previous instance will be retained.
     let epoch_b = creation.reserve("instance-b").unwrap();
     assert!(epoch_b > epoch_a);
     creation.rollback("instance-b", epoch_b).unwrap();
@@ -249,8 +250,10 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
         telemetry: Arc::clone(&telemetry),
     };
 
-    // creating/created 窗口最危险：旧 open 若只比较自身 identity，会把新实例
-    // 直接推进到 open；它必须因世代不符失败，且不能改变新实例阶段。
+    // The most dangerous situation occurs when the “creating/created” state is reached. In this
+    // case, if the old instance only compares its own identity with the new instance, it will
+    // directly promote the new instance to the “open” state. However, this process must fail due to
+    // a mismatch in generations, and the new instance cannot be changed in any way.
     assert!(
         runtime_a
             .request(request(&runtime_a, "view.open", None, json!({})))
@@ -268,7 +271,7 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
         .unwrap();
     assert_eq!(telemetry.lock().unwrap()["phase"], "open");
 
-    // 旧实例的打开、分页、关闭与显隐回执都带旧身份和旧世代，不能影响新实例。
+    // Opening, paginating, closing, and enabling/disableding delivery receipts for old instances will still use the old identity and generation information. This has no impact on new instances.
     for (method, generation, params) in [
         ("view.open", None, json!({})),
         (
@@ -296,13 +299,13 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
             .await
             .is_err()
     );
-    // 旧 close 不能关闭新实例，旧显隐也不能写入新实例的证据。
+    // The old instance cannot be closed, and the data from the old display cannot be written into the new instance.
     let after_stale = telemetry.lock().unwrap().clone();
     assert_eq!(after_stale["phase"], "open");
     assert_eq!(after_stale["instance"], "instance-b");
     assert!(after_stale["visibility"].is_null());
     assert_eq!(after_stale["fetches"].as_array().unwrap().len(), 0);
-    // 新实例仍拒绝错误进程代次，旧代次不能伪装成新实例回执。
+    // The new instance still refuses to process the error-generated generations. The old generations cannot be disguised as new instance responses.
     assert!(
         runtime_b
             .request(request(
@@ -314,7 +317,7 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
             .await
             .is_err()
     );
-    // 旧回执被拒后，新实例仍能正常分页并留下属于新实例的证据。
+    // After the old instance is rejected, the new instance can still function properly, and evidence of the new instance will be retained.
     assert!(
         runtime_b
             .request(request(
@@ -337,8 +340,9 @@ async fn closed_creation_reopens_without_accepting_stale_instance_replies() {
     assert!(creation.reserve("instance-c").is_err());
 }
 
-/// 活动标签、内容作用域、注册表提供方和内容身份必须同时指向本轮外部列表；
-/// 标签切换、宿主 fixture 或其它提供方都不能返回可用来源。
+/// Activity tags, content scope, registry provider, and content identity must all point to the
+/// external list for this round. Neither tag switching, host fixtures, nor other providers can
+/// return available sources.
 #[test]
 fn list_source_binding_requires_active_scope_and_external_provider() {
     let expected = TabId::parse("tab-list").expect("tab id");

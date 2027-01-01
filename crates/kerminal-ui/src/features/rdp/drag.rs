@@ -1,4 +1,4 @@
-//! RDP 画布接收系统文件拖放的坐标与反馈。
+//! System file drag-and-drop coordinates and feedback for the RDP canvas.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,8 @@ use kerminal_application::connections::rdp_session::RdpInputCommand;
 
 use super::{RdpSessionView, map_pointer};
 
-/// 文件落点与画面缩放共用几何；黑边或尚未测量时回退到最近指针或桌面中心。
+/// File drop positions share geometry with the viewport scaling; falls back to the latest pointer or desktop center when over the black bars or before measurement.
+
 pub(super) fn drop_files(
     view: &mut RdpSessionView,
     paths: &ExternalPaths,

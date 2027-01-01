@@ -1,4 +1,4 @@
-//! 按稳定 TabId 恢复非终端工作区资源，避免不同文件面板共享可变目录状态。
+//! Press the stable TabId to restore non-terminal workspace resources, preventing different file panels from sharing the same variable directory state.
 //!
 //! @author kongweiguang
 
@@ -32,7 +32,7 @@ use crate::features::{
     workspace_controller::{WorkspaceRestoreFailure, WorkspaceRestoreItemId},
     workspace_tabs::WorkspaceFileTabAction,
 };
-// 子测试模块经 glob 复用同一取消令牌类型；仅在测试构建中显式 re-export。
+// The sub-test module reuses the same cancel token type through glob; it is explicitly re-exported only during testing.
 #[cfg(test)]
 pub(super) use tokio_util::sync::CancellationToken;
 
@@ -42,7 +42,7 @@ use super::{CenterPanel, RootView};
 mod host_file_workspace;
 pub(super) use host_file_workspace::workspace_origins;
 
-/// 中央共享工作台与独立传输标签显式区分，避免后台活动标签覆盖用户刚打开的工作台。
+/// The Central Shared Workbench clearly distinguishes between independent transmission tags, ensuring that active tags in the background do not overwrite the workbench that the user has just opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum FilesWorkspaceSelection {
     #[default]
@@ -51,7 +51,7 @@ pub(super) enum FilesWorkspaceSelection {
 }
 
 impl FilesWorkspaceSelection {
-    /// 关闭 ACK 后只修正已移除的展示来源；后继来自 reducer 快照，后台标签关闭不抢共享工作台。
+    /// After disabling ACK, only the removed display sources will be corrected. Subsequent data from reducer snapshots will not be shared with the shared workbench due to the disabled backend tags.
     ///
     /// @author kongweiguang
     fn reconcile_removed_tab(
@@ -78,7 +78,7 @@ impl FilesWorkspaceSelection {
     }
 }
 
-/// 弹框只持有原面板的弱引用，关闭标签会立即撤销续接资格。
+/// The pop-up window only holds a weak reference to the original panel. Closing the tab will immediately revoke any remaining connectivity rights.
 #[derive(Clone)]
 struct FileHostKeyRetry {
     pane: gpui_kit::WeakEntity<FilesPane>,
@@ -88,7 +88,7 @@ struct FileHostKeyRetry {
 }
 
 impl super::host_key::HostKeyRetryTarget for FileHostKeyRetry {
-    /// 原面板须仍归本窗口持有，窗口退出或导航换代都撤销弹框及回读的回投资格。
+    /// The original panel must still be held within the current window. Any exit from the window or change of navigation will result in the cancellation of the pop-up message and the read-back of the investment data.
     fn is_current(&self, root: &RootView, cx: &Context<RootView>) -> bool {
         self.pane.upgrade().is_some_and(|pane| {
             !root.host_shutdown_requested
@@ -106,7 +106,7 @@ impl super::host_key::HostKeyRetryTarget for FileHostKeyRetry {
         })
     }
 
-    /// 成功回读后仅重开捕获的端点，不能跟随当前活动侧或选中的主机。
+    /// After a successful read-back, only the captured endpoints will be reopened. It cannot follow the current active side or the selected host.
     fn resume(self, _: &mut RootView, _: &mut Window, cx: &mut Context<RootView>) {
         if let Some(pane) = self.pane.upgrade() {
             pane.update(cx, |pane, cx| {
@@ -116,28 +116,28 @@ impl super::host_key::HostKeyRetryTarget for FileHostKeyRetry {
     }
 }
 
-/// 每个非终端 tab 保留自己的 descriptor、加载状态与 SFTP 面板实体。
+/// Each non-terminal tab retains its own descriptor, loading status, and SFTP panel entity.
 #[derive(Default)]
 pub(super) struct WorkspaceFileRuntime {
     tabs: BTreeMap<TabId, WorkspaceFileTabRuntime>,
-    /// 内部文档与顶层身份分离，迁移沿用旧 TabId 时也不会覆盖宿主。
+    /// Internal documents are separated from the top-level identity. When migration is performed using the old TabId, it will not overwrite the host information.
     documents: BTreeMap<(TabId, TabId), WorkspaceFileTabRuntime>,
-    /// 每个目录独占浏览实体与订阅，切文档不重建目录状态。
+    /// Each directory requires a separate entity for browsing and subscription purposes. The directory state is not recreated when documents are updated.
     directories: BTreeMap<(TabId, TabId), (Entity<FilesPane>, FilesPaneSubscriptions)>,
     host_tab_scroll_handles: BTreeMap<TabId, gpui_kit::ScrollHandle>,
-    /// 只保留仍对应原文档与宿主目录的一次性交接，不共享终端 binding 或写操作 owner。
+    /// Only the one-time transfer between the original document and the host directory is retained. Terminal bindings or write operations by the owner are not shared.
     right_browser_contexts: BTreeMap<TabId, RightBrowserContextHandoff>,
     snapshot_installed: bool,
 }
 
-/// 用文档与目录身份限定纯浏览值的有效期，不保留来源面板或异步操作所有权。
+/// Use documents and directories to define the expiration period of pure browsing privileges. The source panel or ownership for asynchronous operations is not retained.
 struct RightBrowserContextHandoff {
     snapshot: crate::features::files::FileBrowserContextSnapshot,
     document: FileEndpoint,
     directory: FileEndpoint,
 }
 
-/// 运行态只持有该 tab 的资源，不复制文件服务或改变 snapshot 中的业务身份。
+/// In the running state, only the resources related to that tab are occupied. There is no copying of files, nor any changes to the business entities within the snapshot.
 struct WorkspaceFileTabRuntime {
     tab: WorkspaceSessionTab,
     status: WorkspaceFileRestoreState,
@@ -146,12 +146,12 @@ struct WorkspaceFileTabRuntime {
     files_subscriptions: Option<FilesPaneSubscriptions>,
     external_target_lease: Option<ExternalTargetLease>,
     transient: bool,
-    /// 保存门禁占用时保留最新的双侧意图，不让目录已经变化却悄悄丢失恢复位置。
+    /// When the gate is in use, it retains the latest bilateral intentions so that the directory does not change but still recovers its original position.
     pending_transfer_endpoints: Option<(FileEndpoint, Option<FileEndpoint>)>,
 }
 
 impl WorkspaceFileTabRuntime {
-    /// 有真实运行态端点时只比较该端点；尚未装配时才解析可恢复描述，避免临时目标被误当成本机文件。
+    /// Only those endpoints that are actually running will be compared. Resumable descriptions are only parsed when they have not yet been assembled, to prevent temporary targets from being mistakenly identified as permanent files.
     ///
     /// @author kongweiguang
     fn matches_file_endpoint(&self, endpoint: &FileEndpoint) -> bool {
@@ -172,7 +172,7 @@ impl WorkspaceFileTabRuntime {
     }
 }
 
-/// 一个 FilesPane 的 Root 桥接和删除观察器同生共灭，避免工作区标签漏接安全边界。
+/// The root bridging and deletion observers of a FilesPane coexist and disappear together, ensuring that the workspace tab does not miss the security boundary.
 pub(super) struct FilesPaneSubscriptions {
     _open_file: Subscription,
     _open_directory: Subscription,
@@ -184,7 +184,7 @@ pub(super) struct FilesPaneSubscriptions {
     _pane_events: Subscription,
 }
 
-/// 显式区分尚未打开、可用和失败；失败的原始 typed tab 仍留在 runtime/snapshot。
+/// It explicitly distinguishes between tabs that are not yet open, those that are available, and those that have encountered errors. Tabs that encountered errors remain in the runtime/snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkspaceFileRestoreState {
     Pending,
@@ -195,7 +195,7 @@ pub(super) enum WorkspaceFileRestoreState {
     },
 }
 
-/// 双面板 SFTP 恢复所需的已验证 endpoint；缺少初始本地目录的旧 tab 延续工作区默认目录。
+/// The verified endpoint required for double-sided SFTP recovery; the default directory of the old tab continuation workspace, which lacks the initial local directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SftpTransferEndpoints {
     pub left: FileEndpoint,
@@ -204,7 +204,7 @@ pub(super) struct SftpTransferEndpoints {
     pub initial_right_selection: Option<String>,
 }
 
-/// 恢复失败类型保持稳定，UI 提示不泄露 host 配置或本地文件系统错误正文。
+/// The type of recovery failure remains stable. The UI does not display any information about host configuration or errors related to the local file system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WorkspaceFileRestoreIssue {
     MissingTarget,
@@ -215,7 +215,7 @@ enum WorkspaceFileRestoreIssue {
 }
 
 impl WorkspaceFileRuntime {
-    /// 按原 snapshot 建立非终端 tab 的待恢复索引，不在无 Window 的数据回调里造 UI Entity。
+    /// Create the index to be restored based on the original snapshot. Avoid creating UI entities during the data callback process when there is no window available.
     pub fn from_snapshot(snapshot: &WorkspaceSessionSnapshot) -> Self {
         let mut tabs = BTreeMap::new();
         for tab in &snapshot.terminal_tabs {
@@ -240,10 +240,10 @@ impl WorkspaceFileRuntime {
             tabs.iter()
                 .map(|(id, runtime)| {
                     let handle = gpui_kit::ScrollHandle::new();
-                    // 冷恢复的活动文档也需在首帧显露，不让长标签带把实际内容藏在屏外。
+                    // The active documents during the cold recovery process also need to be displayed in the first frame. This ensures that long labels don’t hide the actual content from view.
                     if let WorkspaceSessionTab::FileWorkspace { state, .. } = &runtime.tab
                         && let Some(index) = state.active_item_id.as_ref().and_then(|active| {
-                            // 宿主标签带只渲染文档，冷恢复的滚动索引同样必须使用文档序号。
+                            // The host tag only renders documents. For cold recovery of scroll indexes, document numbers must also be used.
                             state
                                 .items
                                 .iter()
@@ -289,7 +289,7 @@ impl WorkspaceFileRuntime {
         self.register_pending_file_tab(tab)
     }
 
-    /// 登记与快照提交分开，允许 Root 在 CAS 失败时撤销本轮描述而不重建已有文件面板。
+    /// Registration and snapshot submission are separated. This allows the Root to cancel the current round of operations when the CAS fails, without having to rebuild the existing file panel.
     ///
     /// @author kongweiguang
     fn register_pending_file_tab(&mut self, tab: WorkspaceSessionTab) -> bool {
@@ -313,7 +313,7 @@ impl WorkspaceFileRuntime {
         true
     }
 
-    /// 完整 endpoint 决定导航身份；已恢复、待恢复和失败描述都不能按来源创建新的别名。
+    /// The complete endpoint determines the navigation identity. No new aliases can be created based on states such as “restored”, “pending restoration”, or “failed”.
     ///
     /// @author kongweiguang
     pub(super) fn tab_for_endpoint(&self, endpoint: &FileEndpoint) -> Option<TabId> {
@@ -327,7 +327,7 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// 仅把已经装配成功的文件别名交给关闭协调，尚未恢复的标签不能被空投影误删。
+    /// Only those file aliases that have been successfully assembled should be handed over to the closing coordinator. Tags that have not yet been restored cannot be accidentally deleted due to empty projections.
     ///
     /// @author kongweiguang
     pub(super) fn ready_file_endpoints(&self) -> Vec<(TabId, FileEndpoint)> {
@@ -347,7 +347,7 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 本机容器没有可恢复的宿主身份；与 external 文件一起从唯一持久化投影排除。
+    /// The local container does not have a recoverable host identity; it is excluded from the unique persistent projection along with the external files.
     ///
     /// @author kongweiguang
     pub(super) fn transient_tab_ids(&self) -> BTreeSet<TabId> {
@@ -358,7 +358,7 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 返回尚未执行的 ID，顺序固定以便启动恢复可复现且不依赖 HashMap 随机迭代。
+    /// Returns the IDs that have not been executed yet. The order is fixed, allowing for reliable recovery processes, and this approach does not rely on random iterations of the HashMap.
     ///
     /// @author kongweiguang
     pub fn pending_tab_ids(&self) -> Vec<TabId> {
@@ -369,12 +369,12 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 供 Root 渲染活动 SFTP tab；每个 tab 的目录和任务视图拥有独立 FilesPane Entity。
+    /// Provide a SFTP tab for the Root render activity; each tab's directory and task view have independent FilesPane Entities.
     pub fn files_pane(&self, tab_id: &TabId) -> Option<Entity<FilesPane>> {
         self.tabs.get(tab_id)?.files_pane.clone()
     }
 
-    /// 每个独立传输标签拥有不同 FilesPane；通过实体身份定位，不能使用后台活动标签猜测。
+    /// Each independent transfer label corresponds to a different FilesPane. It’s not possible to use the background active label to make guesses about its identity.
     ///
     /// @author kongweiguang
     fn transfer_tab_for_pane(&self, pane: &Entity<FilesPane>) -> Option<TabId> {
@@ -388,7 +388,7 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// 收集当前已恢复的文件面板实体，供语言切换更新缓存控件而不重建每个 workspace tab。
+    /// Collects the entities of currently restored file panels, afin to update the cache during language switching without requiring the reconstruction of each workspace tab.
     ///
     /// @author kongweiguang
     pub(super) fn files_panes(&self) -> Vec<Entity<FilesPane>> {
@@ -399,8 +399,10 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 供 Root 激活对应的共享原生编辑器文档，不把 FileEndpoint 写成新的领域身份。
-    /// 当前目录不冒充文档；文档缓冲和宿主的真实连接锚点分别维护。
+    /// Provide the Root with the corresponding shared native editor documents. Do not use
+    /// FileEndpoint as a new domain identity. The current directory does not impersonate the
+    /// document; the document buffer and the host's actual connection anchor are maintained
+    /// separately.
     /// @author kongweiguang
     pub fn file_endpoint(&self, tab_id: &TabId) -> Option<FileEndpoint> {
         if matches!(
@@ -412,8 +414,10 @@ impl WorkspaceFileRuntime {
         self.tabs.get(tab_id)?.endpoint.clone()
     }
 
-    /// 文件 Tab 为右栏提供父目录及自身连接所有权，不借用已关闭的来源终端或重建 session binding。
-    /// 紧凑浏览器仅支持本机与 SFTP；容器仍使用专用浏览入口，临时目标必须持有精确匹配的 lease。
+    /// The File Tab provides the right rail with parent directory information and its own
+    /// connection ownership. It does not borrow any closed source terminals or re-establish session
+    /// bindings. The compact browser only supports local connections via SFTP; containers still use
+    /// dedicated browsing entries, and temporary targets must have an exact match to the lease.
     ///
     /// @author kongweiguang
     pub(super) fn file_browser_target(
@@ -448,7 +452,7 @@ impl WorkspaceFileRuntime {
         ))
     }
 
-    /// 关闭一个 workspace 别名前确认是否仍有其它标签引用同一编辑文档。
+    /// Before closing a workspace alias, make sure that there are no other tags that still reference the same edited document.
     pub fn has_other_workspace_file_endpoint(
         &self,
         closing_tab_id: &TabId,
@@ -459,7 +463,7 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// 多个 tab 共享同一 endpoint 时只读策略取最严格值，且与导航使用相同的端点识别边界。
+    /// When multiple tabs share the same endpoint, the read-only policy takes the most restrictive value. Additionally, the endpoint identification boundaries used for navigation remain unchanged.
     ///
     /// @author kongweiguang
     pub fn workspace_file_requires_readonly(&self, endpoint: &FileEndpoint) -> bool {
@@ -480,12 +484,12 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// Root 可把待恢复项和可见失败映射到对应 workspace tab 的状态提示。
+    /// Root allows us to map the items that need to be restored and any failed attempts to the corresponding status indicators in the workspace tabs.
     pub fn restore_state(&self, tab_id: &TabId) -> Option<&WorkspaceFileRestoreState> {
         self.tabs.get(tab_id).map(|tab| &tab.status)
     }
 
-    /// 首次读取后只安装一次快照；没有已完成的关闭门禁时拒绝替换活动 Entity。
+    /// The snapshot is installed only once after the first read; replacing active entities is not allowed when the gate is not closed.
     pub fn install_snapshot(&mut self, snapshot: &WorkspaceSessionSnapshot) -> AppResult<()> {
         if self.snapshot_installed {
             return Err(AppError::conflict(
@@ -496,7 +500,7 @@ impl WorkspaceFileRuntime {
         Ok(())
     }
 
-    /// 只有显式重试才能重新装配；临时文件必须保留不可由持久 descriptor 重建的原始端点。
+    /// Only explicit retries can restore the proper configuration; temporary files must be retained as they are, and cannot be reconstructed using persistent descriptors.
     pub fn retry_failed_tab(&mut self, tab_id: &TabId) -> bool {
         let Some(tab) = self.tabs.get_mut(tab_id) else {
             return false;
@@ -511,7 +515,7 @@ impl WorkspaceFileRuntime {
         true
     }
 
-    /// 更新恢复结果并保留 tab DTO，供失败原因显示和显式重试使用。
+    /// Update the recovery results and keep tab DTO available for indicating the reasons for failures, as well as for initiating explicit retries.
     fn set_result(
         &mut self,
         tab_id: &TabId,
@@ -531,7 +535,7 @@ impl WorkspaceFileRuntime {
         }
     }
 
-    /// 安装独立 FilesPane 并保活其 Root 事件组，避免恢复的 SFTP 面板漏接文件与编辑器同步。
+    /// Install the independent FilesPane component and ensure that its root event group is properly activated. This helps prevent issues where the restored SFTP panel fails to synchronize files with the editor.
     ///
     /// @author kongweiguang
     fn set_files_pane(
@@ -550,7 +554,7 @@ impl WorkspaceFileRuntime {
 }
 
 impl RootView {
-    /// 文件面板上报的是完整双端点；共享工作台不属于可持久标签，因此只同步对应的独立实例。
+    /// The file panel indicates that both endpoints are being synchronized. Since the shared workspace does not belong to any persistent tags, only the individual instances involved are synchronized.
     ///
     /// @author kongweiguang
     fn sync_sftp_transfer_endpoints(
@@ -577,7 +581,7 @@ impl RootView {
         }
     }
 
-    /// 只在 controller 允许普通变更时同步待保存端点；关闭标签后不会重建描述或重试未知提交。
+    /// Only those endpoints that allow normal changes are synchronized during the synchronization process. After the tag is disabled, neither the description nor any retries for unknown submissions will be attempted.
     ///
     /// @author kongweiguang
     pub(super) fn flush_pending_sftp_transfer_endpoints(&mut self, cx: &mut Context<Self>) -> bool {
@@ -672,10 +676,14 @@ impl RootView {
         changed
     }
 
-    /// 为每个文件视图绑定同一组 typed Root 桥接；缓存中的右栏面板不能回投导航或开启根确认。
-    /// 主机选择复用连接预检并绑定发起的共享工作台或独立标签，不让文件视图自行建连接。
-    /// 新建主机同样交给 Root 捕获来源身份，保存成功不依赖当时的后台活动传输标签。
-    /// 仅当前紧凑 SFTP 抽屉的成功文件导航收起目标标签遮罩，目录、失败及其它来源保留原视图。
+    /// Bind the same group of typed Root bridges to each file view. The right rail panel in the
+    /// cache cannot be used for navigation or root confirmation. The host selection reuses the
+    /// connection pre-check and binds the shared workbench or independent tags, preventing the file
+    /// view from establishing connections on its own. When creating a new host, the Root captures
+    /// the source identity, and successful saves do not depend on the background activity
+    /// transmission tags at that time. Only for successfully navigated files in the compact SFTP
+    /// drawer, the target tag mask is dismissed; directories, failed operations, and other sources
+    /// remain in their original views.
     ///
     /// @author kongweiguang
     pub(super) fn subscribe_files_pane_events(
@@ -838,8 +846,10 @@ impl RootView {
         }
     }
 
-    /// 已接受的文件导航只隐藏目标标签的临时遮罩；旧面板、失败和宽窗不改变工具状态。
-    /// 菜单焦点结束后仅向当前编辑器或工作区交接，不能恢复到打开抽屉前的旧终端。
+    /// The navigation of accepted files only hides the temporary mask of the target tags; old
+    /// panels, failures, and wide windows do not change the tool state. After the menu focus is
+    /// lost, it is only transferred to the current editor or workspace. It cannot be restored to
+    /// the previous terminal state before the drawer was opened.
     ///
     /// @author kongweiguang
     fn reveal_file_from_compact_sftp(
@@ -885,7 +895,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 将编辑器的当前投影同步到标签导航；最后一个编辑页关闭后只返回原本选中的终端，不创建或改绑会话。
+    /// Synchronize the current projection of the editor with the tag navigation. After the last editing page is closed, only the originally selected terminal will be returned, without creating or re-binding any sessions.
     ///
     /// @author kongweiguang
     pub(super) fn push_editor_workspace_projection(
@@ -918,7 +928,7 @@ impl RootView {
         }
     }
 
-    /// 只切换仍存在的编辑器 endpoint；关闭后的 Files 列表项不会重开文件或更换中心页。
+    /// Only the existing editor endpoints are switched. The files listed in the list will not be reopened, nor will the central page be changed after the switch.
     ///
     /// @author kongweiguang
     pub(super) fn activate_open_editor_file(
@@ -955,7 +965,7 @@ impl RootView {
         }
     }
 
-    /// 在无副作用的 workspace load 回调中仅建立 ID 索引，Window Entity 留给真实 render 生命周期。
+    /// In the workspace load callback, which has no side effects, only the ID index is created. The Window Entity is left to handle the actual rendering process during its natural lifecycle.
     pub(super) fn install_workspace_file_snapshot(
         &mut self,
         snapshot: &WorkspaceSessionSnapshot,
@@ -963,7 +973,7 @@ impl RootView {
         self.workspace_files.install_snapshot(snapshot)
     }
 
-    /// 恢复全部非终端 tab 时只在真实 Window 上创建 UI；已完成或失败项不被重复启动。
+    /// When all non-terminal tabs are restored, the UI is only created on the actual Windows instance. Completed or failed operations are not re-launched.
     pub(super) fn restore_workspace_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pending = self.workspace_files.pending_tab_ids();
         for tab_id in pending {
@@ -971,8 +981,10 @@ impl RootView {
         }
     }
 
-    /// 延迟创建资源时仅由当前主导航决定活动缓冲；后台恢复不抢导航，失败保留原 descriptor。
-    /// 扩展内容由独立内容宿主管理，不能被文件恢复路径重复实例化。
+    /// When creating resources with delay, only the current navigation tab determines the active
+    /// buffer. When restored in the background, the navigation is not interrupted; if there is a
+    /// failure, the original descriptor is retained. Extended content is managed by independent
+    /// content hosts and cannot be instantiated repeatedly through the file restoration path.
     pub(super) fn ensure_workspace_file_tab(
         &mut self,
         tab_id: &TabId,
@@ -1092,7 +1104,7 @@ impl RootView {
         }
     }
 
-    /// 失败项只有经用户显式触发才重跑，避免渲染循环反复连接无效目标。
+    /// Failed items are only rerun when explicitly triggered by the user, to avoid rendering loops that repeatedly connect to invalid targets.
     pub(super) fn retry_workspace_file_tab(
         &mut self,
         tab_id: &TabId,
@@ -1104,8 +1116,10 @@ impl RootView {
         }
     }
 
-    /// 只有 Root 完成 editor/传输/外部 lease 清理后才能移除 TabId 的运行态资源。
-    /// 同时依据 reducer 的关闭后快照校准文件来源，失败或取消不会走这里，也不影响共享工作台。
+    /// Only after the Root completes the cleanup of the editor/transmission/external lease can the
+    /// running resources of the TabId be removed. Additionally, based on the calibration file
+    /// source from the snapshot taken after the reducer is shut down, any failures or cancellations
+    /// will not affect this process, and it will not impact the shared workbench either.
     ///
     /// @author kongweiguang
     pub(super) fn remove_workspace_file_tab_after_close(&mut self, tab_id: &TabId) {
@@ -1126,7 +1140,7 @@ impl RootView {
         );
     }
 
-    /// 激活共享编辑器中该 workspace 文件的 endpoint，readonly aliases 仍使用最严格策略。
+    /// Activated the endpoint for editing the workspace file in the shared editor. The readonly aliases still follow the most restrictive policy.
     pub(super) fn activate_workspace_file_tab(&mut self, tab_id: &TabId, cx: &mut Context<Self>) {
         let Some(runtime) = self.workspace_files.tabs.get(tab_id) else {
             return;
@@ -1155,7 +1169,7 @@ impl RootView {
         }
     }
 
-    /// 把业务结果同步到 controller 与 tab runtime；恢复失败不修改持久化 workspace snapshot。
+    /// Synchronize the business results with the controller and Tab Runtime. If the recovery fails, do not modify the persistent workspace snapshot.
     ///
     /// @author kongweiguang
     fn finish_workspace_file_restore(
@@ -1183,7 +1197,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 恢复完整双面板 SFTP 布局；临时 external launch 仍保持明确不可恢复状态。
+    /// Restore the complete dual-panel SFTP layout; the temporary external launch remains in a state that cannot be restored.
     ///
     /// @author kongweiguang
     fn restore_sftp_transfer_tab(
@@ -1237,7 +1251,7 @@ impl RootView {
 
         let executor = self.services.executor.clone();
         let right_endpoint = endpoints.right.clone();
-        // 空右侧只为实体构造提供内部占位，open_workspace_transfer 不加载该路径。
+        // The right side is only used to provide internal placeholders for entity construction. The open_workspace_transfer does not load this path.
         let initial_endpoint = right_endpoint
             .clone()
             .unwrap_or_else(|| FileEndpoint::Local {
@@ -1286,7 +1300,7 @@ impl RootView {
 }
 
 impl RootView {
-    /// 文件标签动作只接受当前快照与已 Ready runtime 对应的精确 endpoint；成功不占用根层错误栏。
+    /// The file tag action only accepts the exact endpoint corresponding to the current snapshot and the already ready runtime. Successful operations do not occupy the root-level error column.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_file_tab_action(
@@ -1364,7 +1378,7 @@ impl RootView {
     }
 }
 
-/// 将已冻结的 WorkspaceFile target 映射到 FileService endpoint；先保留损坏目标的原始原因，再校验来源协议。
+/// Map the frozen WorkspaceFile targets to the FileService endpoint. It’s necessary to retain the original reasons for the corruption of these targets, and then verify the source protocol used during the transfer.
 ///
 /// @author kongweiguang
 fn workspace_file_endpoint_parts(
@@ -1375,7 +1389,7 @@ fn workspace_file_endpoint_parts(
     if path.trim().is_empty() || path.chars().any(char::is_control) {
         return Err(WorkspaceFileRestoreIssue::InvalidPath);
     }
-    // 解码器已经识别出目标不可用的原因；协议不匹配检查不能覆盖这条更具体的失效信息。
+    // The decoder has identified the reason why the target is unavailable. However, the protocol mismatch check cannot cover this specific failure message.
     if let WorkspaceTargetRef::Unavailable { reason, .. } = target {
         return Err(WorkspaceFileRestoreIssue::Unavailable(*reason));
     }
@@ -1441,7 +1455,7 @@ fn workspace_file_endpoint_parts(
     }
 }
 
-/// 持久描述只接受可恢复的本机和已保存 SFTP 目标；临时连接与容器不得借用旧主机身份。
+/// Persistent descriptions only accept recoverable local and saved SFTP targets; temporary connections and containers cannot borrow the identity of an old host.
 ///
 /// @author kongweiguang
 fn stored_sftp_transfer_endpoint(endpoint: &FileEndpoint) -> AppResult<(Option<HostId>, String)> {
@@ -1462,7 +1476,7 @@ fn stored_sftp_transfer_endpoint(endpoint: &FileEndpoint) -> AppResult<(Option<H
     }
 }
 
-/// 更新已有 v3 字段并清除旧锁定；标签标题、分组和用户未涉及的快照字段均由原描述持有。
+/// Update the existing v3 fields and remove the old locks; the snapshot fields related to tag titles, groups, and users remain as described originally.
 ///
 /// @author kongweiguang
 fn update_sftp_transfer_descriptor(
@@ -1509,7 +1523,7 @@ fn update_sftp_transfer_descriptor(
     Ok(())
 }
 
-/// 按可选左右起始路径构造端点；旧快照缺少左路径时保留原有本地工作区根目录语义。
+/// Construct endpoints based on the optional left or right starting paths; retain the original local workspace root directory semantics when the old snapshot lacks the left path.
 ///
 /// @author kongweiguang
 fn sftp_transfer_endpoints(
@@ -1583,7 +1597,7 @@ fn sftp_transfer_endpoints(
     })
 }
 
-/// 临时 external HostId 在进程退出后没有可解析凭据，禁止按同名普通主机尝试重连。
+/// The temporary external HostId has no valid credentials after the process exits. Therefore, reconnecting to an ordinary host with the same name is not allowed.
 fn ensure_persisted_host(host_id: &HostId) -> Result<(), WorkspaceFileRestoreIssue> {
     if host_id.as_str().starts_with("external:") {
         Err(WorkspaceFileRestoreIssue::ExternalTarget)
@@ -1592,7 +1606,7 @@ fn ensure_persisted_host(host_id: &HostId) -> Result<(), WorkspaceFileRestoreIss
     }
 }
 
-/// 构造可恢复的本地到指定 SSH 主机标签；主机默认本地目录随标签保存以避免重启后丢失。
+/// It creates a recoverable local connection to the specified SSH host. The default local directory of the host will be saved along with the tag, thereby preventing loss after a restart.
 ///
 /// @author kongweiguang
 pub(super) fn sftp_transfer_tab_for_host(
@@ -1617,7 +1631,7 @@ pub(super) fn sftp_transfer_tab_for_host(
     }
 }
 
-/// 只允许 Files 激活仍存在于当前 Editor 工作区的 endpoint，拦截关闭后的迟到点击。
+/// Only endpoints that are still active in the current Editor workspace can be activated. Clicking on such endpoints after the inhibition period has ended will be intercepted.
 ///
 /// @author kongweiguang
 fn editor_projection_contains_endpoint(
@@ -1627,7 +1641,7 @@ fn editor_projection_contains_endpoint(
     projection.tabs.iter().any(|tab| &tab.endpoint == endpoint)
 }
 
-/// 只有快照、恢复 descriptor 和 Ready runtime 三者都指向同一 TabId/endpoint 才允许菜单操作。
+/// Only when the snapshot, recovery descriptor, and Ready runtime all point to the same TabId/endpoint are menu operations allowed.
 ///
 /// @author kongweiguang
 fn workspace_file_action_endpoint(
@@ -1682,7 +1696,7 @@ fn workspace_file_action_endpoint(
     (runtime_tab.endpoint.as_ref() == Some(&endpoint)).then_some(endpoint)
 }
 
-/// 剪贴板只复制文件路径，不附加 host/container 身份；非 UTF-8 本地路径拒绝有损复制。
+/// The clipboard only copies file paths, without attaching any information about the host/container identity. Local paths that are not in UTF-8 format are not allowed to be copied.
 ///
 /// @author kongweiguang
 fn workspace_file_full_path(endpoint: &FileEndpoint) -> Option<String> {
@@ -1694,7 +1708,7 @@ fn workspace_file_full_path(endpoint: &FileEndpoint) -> Option<String> {
     }
 }
 
-/// 空编辑器投影不是导航指令；仅在当前临时编辑页已耗尽且原选中项仍为终端时恢复视图。
+/// The "Empty Editor Projection" function does not serve as a navigation command. It only restores the view when the current temporary editing page is exhausted, and the selected items remain at their original state.
 ///
 /// @author kongweiguang
 fn should_return_to_terminal_after_editor_close(
@@ -1706,7 +1720,7 @@ fn should_return_to_terminal_after_editor_close(
 }
 
 impl WorkspaceFileRestoreIssue {
-    /// 将文件恢复失败转换成 workspace reducer 使用的稳定业务分类。
+    /// Successfully convert the failures in file restoration into a stable business category that can be used by the workspace reducer.
     fn restore_failure(self) -> WorkspaceRestoreFailure {
         match self {
             Self::MissingTarget | Self::ExternalTarget => WorkspaceRestoreFailure::MissingTarget,
@@ -1718,7 +1732,7 @@ impl WorkspaceFileRestoreIssue {
         }
     }
 
-    /// 将协议、路径和临时目标错误映射为脱敏的中英双语反馈。
+    /// Map protocol errors, path errors, and temporary target errors into masked feedback in both English and Chinese.
     ///
     /// @author kongweiguang
     fn message(self) -> SharedString {

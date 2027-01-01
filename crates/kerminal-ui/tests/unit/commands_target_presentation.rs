@@ -1,4 +1,4 @@
-//! Commands 目标名称不得脱离其不可变 UI binding 或 session generation。
+//! The name of the Command target must not be separated from its immutable UI bindings or session-related mechanisms.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// 构造真实类型的 UI pane binding，确保测试覆盖 generation 比较而非字符串标签。
+/// Create UI pane bindings for real-world scenarios. Ensure that testing covers generation processes rather than just string-based comparisons.
 ///
 /// @author kongweiguang
 fn binding(
@@ -25,7 +25,7 @@ fn binding(
     }
 }
 
-/// 旧的展示名称在重连 generation 变化后立即不可见，避免沿用旧 pane 资料。
+/// The old display name becomes invisible immediately after the reconnect generates a new version of it. This helps to avoid using the same old panel information.
 ///
 /// @author kongweiguang
 #[test]

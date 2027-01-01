@@ -1,4 +1,4 @@
-//! 运维表单只收集有明确边界的输入，结构化命令参数不经 shell 拼接。
+//! The operation form only collects inputs that have clear boundaries. Structured command parameters are not concatenated through the shell.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use std::net::IpAddr;
 
 use super::OperationsView;
 
-/// 监听范围保存语义选项，输入文本只承载自定义地址，避免下拉标签与请求地址漂移。
+/// The monitoring range supports semantic-based options. The input text only carries custom addresses, ensuring that the dropdown list matches the actual address being monitored. This helps prevent discrepancies between the displayed options and the actual requested addresses.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub(super) enum ForwardBindScope {
 }
 
 impl ForwardBindScope {
-    /// 已知回环和未指定地址归入固定选项；其它内容作为用户显式指定的地址保留。
+    /// Known loops and addresses not specified are treated as fixed options. All other addresses are retained as explicitly designated by the user.
     ///
     /// @author kongweiguang
     pub(super) fn from_host(host: &str) -> Self {
@@ -48,7 +48,7 @@ impl ForwardBindScope {
         }
     }
 
-    /// 固定范围映射为规范地址；空的自定义草稿沿用 main 的 loopback 安全默认值。
+    /// Fixed-range mappings are converted to standard addresses; empty custom drafts use the default loopback security settings defined in the main configuration.
     ///
     /// @author kongweiguang
     pub(super) fn resolve_host(self, custom_host: &str) -> String {
@@ -67,7 +67,7 @@ impl ForwardBindScope {
     }
 }
 
-/// 保留 main 中互相独立的本机、主机和 SOCKS 端点草稿，切换场景时不覆盖用户输入。
+/// Keep the draft versions of local endpoints, host endpoints, and SOCKS endpoints that are independent of each other in the main list. This ensures that user inputs during scenario switching are not overwritten.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ struct ForwardFormDrafts {
 }
 
 impl ForwardFormDrafts {
-    /// 端口和目标初值与 main 的表单一致；远端 SOCKS 与远端服务共用主机监听状态。
+    /// The initial values for both the port and target are consistent with those in the main configuration. The remote SOCKS server shares the same listening status as the remote service.
     ///
     /// @author kongweiguang
     fn main_defaults() -> Self {
@@ -110,7 +110,7 @@ impl ForwardFormDrafts {
     }
 }
 
-/// 下拉项携带稳定语义值，显示标签只负责中英文展示和搜索。
+/// The drop-down options carry stable semantic values. The displayed labels are only used for display and search purposes in both Chinese and English.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -122,14 +122,14 @@ pub(super) struct ForwardBindScopeOption {
 impl SearchableListItem for ForwardBindScopeOption {
     type Value = ForwardBindScope;
 
-    /// 搜索和辅助技术使用完整范围说明，避免单独的地址数字难以辨认。
+    /// Instructions for using search and accessibility technologies should be provided in a comprehensive manner, to avoid any confusion caused by individual address numbers.
     ///
     /// @author kongweiguang
     fn title(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 选择器把范围枚举交给表单，不从本地化文字反解析状态。
+    /// The selector hands over the range enumeration to the form, instead of attempting to reverse-parse the localized text.
     ///
     /// @author kongweiguang
     fn value(&self) -> &Self::Value {
@@ -137,7 +137,7 @@ impl SearchableListItem for ForwardBindScopeOption {
     }
 }
 
-/// 监听范围选项与 main 的表单一致，固定选项使用安全且可预测的绑定地址。
+/// The listening range options are consistent with those in the main form. Fixed options use secure and predictable binding addresses.
 ///
 /// @author kongweiguang
 fn forward_bind_scope_options() -> Vec<ForwardBindScopeOption> {
@@ -160,7 +160,7 @@ fn forward_bind_scope_options() -> Vec<ForwardBindScopeOption> {
     .collect()
 }
 
-/// 输入控件在首次绘制后持久化，避免重绘时丢失正在编辑的端口或 session 名称。
+/// The input control is persisted after its first rendering, preventing loss of the port or session name during re-drawing operations.
 pub(super) struct OperationsInputs {
     pub(super) container_search: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
@@ -178,23 +178,25 @@ pub(super) struct OperationsInputs {
 }
 
 impl OperationsInputs {
-    /// 表单关闭、归档或重新打开编辑前统一清空端口转发草稿，防止残留草稿锁死窗口迁移。
+    /// Before a form is closed, archived, or reopened, the port forwarding draft should be cleared to prevent any remaining drafts from causing issues during window migration.
     ///
     /// @author kongweiguang
     pub(super) fn reset_forward_drafts(&mut self) {
         self.forward_drafts = ForwardFormDrafts::main_defaults();
     }
 
-    /// 仅在端口转发表单实际打开时阻止窗口迁移；
-    /// tmux 新建/改名弹窗的打开态已由 `OperationsView::window_transfer_blocked` 直接门禁，
-    /// 避免关闭弹窗后残留的预填文本永久锁死窗口迁移。
+    /// Window migration is only prevented when the port forwarding configuration page is actually
+    /// enabled. The pop-up window for creating or renaming a tmux session is directly controlled by
+    /// `OperationsView::window_transfer_blocked` through the gate mechanism, thereby avoiding the
+    /// possibility of leaving any pre-filled text behind after closing the pop-up window, which
+    /// could potentially lock out window migration permanently.
     ///
     /// @author kongweiguang
     pub(super) fn window_transfer_blocked(&self, _cx: &gpui_kit::App) -> bool {
         self.forward_form_open
     }
 
-    /// 只替换既有控件的 placeholder；Entity 与订阅不变，草稿和焦点继续由原输入状态持有。
+    /// It only replaces the placeholder of the existing controls. The entity and subscriptions remain unchanged, and the draft state as well as the focus are still maintained by the original input state.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut Context<OperationsView>) {
@@ -238,7 +240,7 @@ impl OperationsInputs {
     }
 }
 
-/// 容器搜索输入框占位文案，单一定义源防止初始化与语言切换产生文案漂移。
+/// The placeholder text for the container search input field should be defined separately to prevent text drift during initialization or language changes.
 ///
 /// @author kongweiguang
 pub(super) fn container_search_placeholder() -> SharedString {
@@ -248,14 +250,14 @@ pub(super) fn container_search_placeholder() -> SharedString {
     )
 }
 
-/// 隧道名称输入框占位文案；提示留空可自动命名，减少首次创建时的填写负担。
+/// The placeholder text is for the tunnel name input field. It indicates that leaving it empty will allow the system to automatically assign a name, thereby reducing the burden of filling in the information during the first creation.
 ///
 /// @author kongweiguang
 pub(super) fn forward_name_placeholder() -> SharedString {
     crate::locale::text("可选，留空自动命名", "Optional, auto-named if empty")
 }
 
-/// 表单字段错误以稳定短信息返回，避免把未校验输入交给远程用例。
+/// Form field errors are returned in a stable format to prevent unvalidated inputs from being sent to remote use cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OperationsFormError {
     EmptyProgram,
@@ -269,7 +271,7 @@ pub(super) enum OperationsFormError {
 }
 
 impl OperationsFormError {
-    /// 错误提示说明修复方向，不暴露基础设施错误或输入中的控制字符。
+    /// The error message indicates the direction of repair. It ensures that no errors related to infrastructure or special characters in input are exposed.
     pub(super) fn message(self) -> String {
         let (zh, en) = match self {
             Self::EmptyProgram => (
@@ -309,7 +311,7 @@ impl OperationsFormError {
     }
 }
 
-/// 端口转发表单的可见性事件；输入 Entity 保留在 Inputs 中，不随页面切换重建。
+/// Events related to the visibility of the port forwarding configuration form. The entered entities remain in the “Inputs” section, and do not reappear when the page is switched between pages.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,7 +322,7 @@ pub(super) enum ForwardFormTransition {
     CreateFailed,
 }
 
-/// 只切换列表/表单可见状态，失败保留草稿，成功或取消回列表。
+/// Only the visibility status of the list/form is changed. If it fails, the draft remains. If successful or cancel is clicked, the list is returned.
 ///
 /// @author kongweiguang
 pub(super) fn next_forward_form_open(
@@ -335,7 +337,7 @@ pub(super) fn next_forward_form_open(
 }
 
 impl OperationsView {
-    /// 输入和 Enter 订阅只创建一次并由视图持有；统一确认入口保留原目标及未知保存核对门禁。
+    /// The input and Enter operations for subscription are only created once and are held by the view. It is necessary to confirm that the entry retains the original target and any unknown data, while also checking the gate.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -449,7 +451,7 @@ impl OperationsView {
             forward_drafts: ForwardFormDrafts::main_defaults(),
             forward_form_open: false,
         };
-        // tmux 弹窗名称输入变更必须驱动重绘，避免提交按钮禁用态停留在旧值。
+        // The change in the tmux window title must be reflected immediately, to prevent the submission button from remaining disabled due to the previous value being retained.
         for input in [inputs.tmux_name.clone(), inputs.tmux_rename.clone()] {
             inputs
                 ._subscriptions
@@ -494,7 +496,7 @@ impl OperationsView {
         self.inputs = Some(inputs);
     }
 
-    /// 修改 session 名称前显式初始化输入实体并恢复当前目标名。
+    /// Before changing the session name, initialize the input entities explicitly and restore the current target name.
     pub(super) fn prepare_tmux_rename(
         &mut self,
         session_id: String,
@@ -512,7 +514,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 新建表单清空旧草稿并冻结打开时的 SSH HostId，目标栏随后切换也不改变定义归属。
+    /// When a new form is created, all previous drafts are cleared, and the SSH HostId value remains frozen. Even if the target column is switched between different forms, the definition of the SSH HostId still remains unchanged.
     ///
     /// @author kongweiguang
     pub(crate) fn prepare_forward_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -554,8 +556,12 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 编辑只允许原主机和原 ID，保留字段取值后再显示表单，防止编辑变成隐式重绑。
-    /// 开头重置草稿避免前次编辑残留污染其它类型与窗口迁移门禁；记录原运行态以防已停止项被强启。
+    /// Editing is only allowed for the original host and with the original ID. The values of
+    /// reserved fields should be set before displaying the form, to prevent implicit re-binding
+    /// during editing. Resetting the draft at the beginning helps to avoid residual effects from
+    /// previous edits affecting other types of operations and window migrations. Recording the
+    /// original operating state is necessary to prevent items that have been stopped from being
+    /// restarted unexpectedly.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_forward_edit(
@@ -628,7 +634,7 @@ impl OperationsView {
         self.capture_forward_form_draft(forward.forward.config.kind, cx);
     }
 
-    /// 监听范围下拉是请求语义的唯一来源；空名称仅在提交时映射为脱敏主机名和 SSH flag。
+    /// The dropdown menu for the listening range is the only source of request semantics. Empty entries are only mapped to masked host names and SSH flags during submission.
     ///
     /// @author kongweiguang
     pub(super) fn input_value(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> String {
@@ -658,7 +664,7 @@ impl OperationsView {
         scope.resolve_host(&value)
     }
 
-    /// 切换转发类型前保存当前端点，目标类型恢复自己的 main 默认值或尚未提交的草稿。
+    /// Save the current endpoint before switching the forwarding type. The target type will revert to its default value or the unsubmitted drafts.
     ///
     /// @author kongweiguang
     pub(super) fn switch_forward_kind(
@@ -676,7 +682,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 只在每种转发共用同一组端点时同步草稿，远端 -R/SOCKS 共用主机监听值。
+    /// Only syncs the drafts when each type of forwarding uses the same set of endpoints. The remote-R/SOCKS shares the host listening address values.
     ///
     /// @author kongweiguang
     fn capture_forward_form_draft(&mut self, kind: ForwardKind, cx: &mut Context<Self>) {
@@ -746,7 +752,7 @@ impl OperationsView {
         }
     }
 
-    /// 恢复当前类型对应的独立草稿；共享的远端 listener 保持 -R 与远端 SOCKS 一致。
+    /// Restores the independent draft corresponding to the current type. The shared remote listener remains consistent with the remote SOCKS configuration.
     ///
     /// @author kongweiguang
     fn restore_forward_form_draft(
@@ -807,7 +813,7 @@ impl OperationsView {
     }
 }
 
-/// 空名称沿用 main 的后端命名约定，远端动态 SOCKS 使用 OpenSSH 的 `-R` 标识。
+/// Empty names follow the same naming convention as those in the “main” section. For remote dynamic SOCKS connections, OpenSSH uses the `-R` identifier to distinguish them.
 ///
 /// @author kongweiguang
 pub(super) fn default_forward_name(host_name: &str, kind: ForwardKind) -> String {
@@ -819,7 +825,7 @@ pub(super) fn default_forward_name(host_name: &str, kind: ForwardKind) -> String
     format!("{} {flag}", host_name.trim())
 }
 
-/// 校验容器程序与 argv 的边界，避免把整行用户文本误当成 shell command。
+/// Verify the boundaries between the container program and the argv array, to prevent mistakenly interpreting entire lines of user input as shell commands.
 pub(super) fn container_command(
     program: &str,
     arguments: Vec<String>,
@@ -843,7 +849,7 @@ pub(super) fn container_command(
     Ok(command)
 }
 
-/// 四类端口转发共享一份经过验证的配置；远程监听只默认要求 loopback 范围。
+/// The four types of port forwarding involve sharing a verified configuration. For remote monitoring, it is recommended to use the loopback range by default.
 pub(super) fn forward_config(
     host_id: Option<HostId>,
     name: &str,
@@ -888,7 +894,7 @@ pub(super) fn forward_config(
     })
 }
 
-/// 远程监听范围由用户输入的 bind 地址归一化，避免 Loopback 元数据与外部监听地址矛盾。
+/// The remote listening range is determined based on the bind address provided by the user. This ensures that the Loopback metadata aligns properly with the external listening addresses.
 ///
 /// @author kongweiguang
 fn remote_access_scope(kind: ForwardKind, bind_host: &str) -> Option<RemoteAccessScope> {
@@ -914,7 +920,7 @@ fn remote_access_scope(kind: ForwardKind, bind_host: &str) -> Option<RemoteAcces
     })
 }
 
-/// 端点只接受显式主机和非零 16 位端口，不猜测默认监听范围，并按监听侧/目标侧返回明确错误。
+/// Endpoints only accept explicit host names and non-zero 16-bit port numbers. The default listening range is not dynamically determined, and clear errors are returned based on whether the request comes from the listener side or the target side.
 ///
 /// @author kongweiguang
 fn endpoint(

@@ -1,7 +1,9 @@
-//! 扩展中心页头、状态气泡与全局搜索筛选工具栏。
+//! Expand the center header, status bubbles, and global search filter toolbar.
 //!
-//! 页头固定尺寸槽位承载目录刷新、更多操作与活动取消，状态变化不改变工具栏和
-//! 列表位置；工具栏复用 `ThemeTokens` 与 `UiMetrics`，保证跨密度和缩放稳定对齐。
+//! The fixed-size slots at the page header are used to carry directory updates, additional
+//! operations, and cancellations of activities. Changes in status do not affect the position of the
+//! toolbar and list; the toolbar can be reused with `ThemeTokens` and `UiMetrics` to ensure stable
+//! alignment across different densities and scales.
 //!
 //! @author kongweiguang
 
@@ -29,8 +31,9 @@ use kerminal_application::extensions::ExternalPluginStartupMode;
 use std::collections::BTreeSet;
 
 impl ExtensionsPage {
-    /// 紧凑页头只保留对象、来源状态和低频动作；刷新与更多菜单使用固定控制槽位，
-    /// 避免状态变化或错误出现时挤动下方工具栏与列表。
+    /// The compact header only displays information related to objects, sources, and infrequent
+    /// actions. The refresh and more menus utilize fixed slots, ensuring that toolbar elements and
+    /// lists remain undisturbed during state changes or errors.
     ///
     /// @author kongweiguang
     pub(super) fn render_header(
@@ -245,8 +248,9 @@ impl ExtensionsPage {
             .into_any_element()
     }
 
-    /// 页头只说明来源状态；副标题不随目录刷新失败或 stale 回退出现/消失，
-    /// 避免状态变化时页头高度和下方列表位置跳动。
+    /// The header only indicates the source status; the subtitle does not refresh when the catalog
+    /// fails or when the fallback version appears/dissappears, to avoid sudden changes in the
+    /// height of the header and the position of the list below it.
     ///
     /// @author kongweiguang
     pub(super) fn header_status(&self) -> Option<SharedString> {
@@ -265,7 +269,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 工具栏只放全局搜索、目录分类和批量更新；统一从 `ThemeTokens` 与 `UiMetrics` 取度量。
+    /// The toolbar only includes options for global search, directory classification, and batch updates. The metrics are obtained from `ThemeTokens` and `UiMetrics`.
     ///
     /// @author kongweiguang
     pub(super) fn render_toolbar(
@@ -400,7 +404,7 @@ impl ExtensionsPage {
         toolbar.into_any_element()
     }
 
-    /// 停用原因只在例外会话出现，并独立于目录错误和持久启用状态，避免刷新时提示消失。
+    /// The reason for disabling the session is only when exceptional sessions occur, and it is independent of directory errors and persistent enabled status. This helps to avoid the disappearance of prompts during refreshes.
     ///
     /// @author kongweiguang
     fn render_startup_mode(
@@ -428,8 +432,11 @@ impl ExtensionsPage {
         )
     }
 
-    /// 页头右侧固定尺寸状态槽位：加载 `overview` 时展示同尺寸 Spinner，存在可恢复或需关注状态时
-    /// 展示固定尺寸图标按钮并打开原因与恢复/关闭气泡；不再插入额外副标题整行导致页面跳动。
+    /// Fixed-sized status icon slot on the right side of the page header: When loading `overview`,
+    /// a spinner of the same size will be displayed. If there are any recoverable or critical
+    /// statuses, fixed-sized icon buttons will be shown, along with details regarding the issue and
+    /// methods to restore/disable the status. No longer allows additional subtitles to be inserted,
+    /// thereby preventing the page from becoming unresponsive.
     ///
     /// @author kongweiguang
     fn render_header_status_slot(
@@ -455,14 +462,14 @@ impl ExtensionsPage {
         None
     }
 
-    /// 状态、drop-in 和操作失败没有其他可见恢复载体，必须在页头保留可点击入口。
+    /// There are no other visible methods for restoring the system to a normal state, and any attempts at recovery will fail. It’s necessary to include a clickable link at the top of the page to facilitate such recovery efforts.
     ///
     /// @author kongweiguang
     fn has_recoverable_status(&self) -> bool {
         self.state_error.is_some() || self.drop_in_error.is_some() || self.status.is_some()
     }
 
-    /// 触发文字直接说明当前最重要的问题；操作警告与错误使用不同语气。
+    /// The trigger text clearly indicates the most important issue at hand. Warning messages and error notifications are presented in different tones.
     ///
     /// @author kongweiguang
     fn status_trigger_label(&self) -> SharedString {
@@ -479,7 +486,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 状态弹层只承载状态、drop-in 与操作失败；目录失败由固定刷新按钮独立承载。
+    /// The popover only carries information related to status, drop-ins, and operation failures. Directory failures are independently handled by a fixed refresh button.
     ///
     /// @author kongweiguang
     pub(super) fn status_messages(&self) -> Vec<(SharedString, String)> {
@@ -511,7 +518,7 @@ impl ExtensionsPage {
         messages
     }
 
-    /// 页头状态弹层：触发器使用固定尺寸图标槽位，气泡内按情况提供重试/刷新与关闭清除按钮。
+    /// Header popover status: The trigger uses a fixed-sized icon slot. Inside the bubble, buttons for retrying, refreshing, and clearing are provided depending on the situation.
     ///
     /// @author kongweiguang
     fn status_popover(

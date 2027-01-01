@@ -1,4 +1,4 @@
-//! 文件编辑器的异步读取、revision 保存及应用服务协调。
+//! The file editor features asynchronous reading, revision-based saving, and coordinated operation with other services.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     editor_save_success_action,
 };
 
-/// 保存失败后的 UI 决策与读取关闭意图保持同一回执边界。
+/// After the save operation fails, the UI interface display and the intention to stop reading data remain within the same boundaries of the notification message.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SaveFailureDecision {
     action: EditorSaveFailureAction,
@@ -27,7 +27,7 @@ struct SaveFailureDecision {
     cancel_followup_intents: bool,
 }
 
-/// 保存成功但用户已请求取消时保留标签，避免迟到的成功回执触发关闭。
+/// The save is successful, but if the user has requested cancellation, the tag should be retained to avoid late success notifications causing the system to close.
 fn save_success_action(
     cancel_requested: bool,
     close_after_success: bool,
@@ -47,7 +47,7 @@ fn save_success_action(
     }
 }
 
-/// 取消请求优先撤销关闭后续动作，未知提交只有未取消的显式关闭才绑定读回。
+/// Cancel requests take precedence over canceling subsequent actions. For unknown submissions, only those explicitly canceled without cancellation are bound for read-back.
 fn save_failure_decision(
     cancel_requested: bool,
     conflict: bool,
@@ -68,7 +68,7 @@ fn save_failure_decision(
 }
 
 impl FileEditorWorkspace {
-    /// 重试首读或执行用户确认的读回；加载及有效只读状态发布给 Files，关闭意图仍只绑定该 generation。
+    /// Retry the initial read operation or execute the read operation that requires user confirmation. The loaded and valid read-only states are sent to Files. The intention remains bound to that specific generation.
     ///
     /// @author kongweiguang
     pub(super) fn start_load(
@@ -111,14 +111,14 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 为每次加载分配单调变化的本地令牌，迟到结果不能覆盖更新后的文本缓冲。
+    /// A monotonically increasing local token is allocated for each load operation. Late results cannot overwrite the updated text buffer.
     pub(super) fn reserve_load_generation(&mut self) -> u64 {
         let generation = self.next_load_generation;
         self.next_load_generation = self.next_load_generation.wrapping_add(1).max(1);
         generation
     }
 
-    /// 网络和磁盘读取交给 application runtime，结果回到创建它的窗口；关闭 tab 或窗口后安全忽略迟到结果。
+    /// Network and disk operations are handled by the application runtime. The results are then returned to the window where the application was created. If the tab or window is closed, any delayed results will be ignored safely.
     ///
     /// @author kongweiguang
     pub(super) fn spawn_load(
@@ -154,7 +154,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 仅接收当前 generation；失败读回清关闭意图并为原 Root close owner 回报 false。
+    /// Only messages from the current generation are received. Any failed read operations will result in an abort message, and false results will be returned for the original Root node.
     ///
     /// @author kongweiguang
     pub(super) fn finish_load(
@@ -206,7 +206,7 @@ impl FileEditorWorkspace {
                             let mut state = EditorState::new(window, cx)
                                 .default_value(initial_content)
                                 .searchable(false)
-                                // 框架原生菜单走平台 NativeMenu；右键菜单由外层 GPUI Kit PopupMenu 统一绘制主题。
+                                // The framework’s native menu uses NativeMenu for its implementation. Right-click menus, on the other hand, are styled using the GPUI Kit’s PopupMenu component.
                                 .context_menu(false);
                             if let Some(language) = language {
                                 state = state.language(language);
@@ -280,7 +280,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 编辑器变化仅重算对应 tab 的 dirty 投影，且只在布尔脏状态改变时广播，不复制正文。
+    /// The changes made by the editor only require recalculating the dirty projections for the corresponding tabs. These changes are only broadcast when the boolean dirty status changes, and no text is copied during this process.
     ///
     /// @author kongweiguang
     pub(super) fn update_dirty(
@@ -298,7 +298,7 @@ impl FileEditorWorkspace {
         self.publish_workspace_projection_if_changed(cx);
     }
 
-    /// 保存当前文件时只提交编辑组件的快照，领域聚合负责 revision 与 dirty 基线。
+    /// When saving the current file, only the snapshot of the editing components is submitted. The domain aggregation is responsible for managing revisions and dirty baselines.
     pub(super) fn save_active(
         &mut self,
         resolution: SaveResolution,
@@ -318,7 +318,7 @@ impl FileEditorWorkspace {
         );
     }
 
-    /// 保存快照沿用 revision CAS；组代次使被抢占的迟到保存只结算写入，不再物理关闭正文。
+    /// The snapshot is saved using the revision CAS; the generation of groups ensures that only the writes of the snapshots that are preempted are settled, without physically closing the main text.
     ///
     /// @author kongweiguang
     pub(super) fn save_endpoint(
@@ -397,7 +397,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 取消只传播到当前文件的业务 token；等待真实写入收据期间继续保持 Saving 状态。
+    /// The cancel operation only affects the business tokens of the current file. The saving state will remain active during the period when the actual write receipt is processed.
     ///
     /// @author kongweiguang
     pub(super) fn request_save_cancellation(
@@ -430,7 +430,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 只消费相同文件和保存代次的实际回执；取消后的结果也必须经过统一后续动作决策。
+    /// Only the actual receipts of the same files and saved generations are consumed; the results after cancellation must also be processed through unified follow-up actions.
     ///
     /// @author kongweiguang
     pub(super) fn finish_save(
@@ -648,7 +648,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 保存取消已收到真实终态后撤销同一关闭/退出后续动作，不能自动关闭刚保存的文件。
+    /// Cancel the saved operation after receiving the actual final state. This will prevent any subsequent actions such as closing or exiting the process. The file that was just saved will not be automatically closed.
     fn cancel_save_followup_intents(
         &mut self,
         endpoint: &FileEndpoint,
@@ -669,7 +669,7 @@ impl FileEditorWorkspace {
 #[path = "../../../tests/unit/editor_save_receipt.rs"]
 mod save_receipt_tests;
 
-/// 将稳定错误类别映射为双语 UI 文案，同时沿用应用层已脱敏的中文摘要。
+/// The stable error categories have been mapped to appropriate bilingual user interfaces. At the same time, the Chinese summaries used at the application level have also been masked accordingly.
 fn public_error_message(error: &AppError) -> String {
     let english = match error.public_code() {
         PublicErrorCode::Invalid => "The file request is invalid.",

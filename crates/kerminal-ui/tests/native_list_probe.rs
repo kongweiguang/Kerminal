@@ -1,4 +1,4 @@
-//! 分页探针的状态回归，可独立于桌面和 GPU 运行。
+//! State regression of the paging probe, runnable independently of desktop and GPU.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ mod state;
 
 use state::{PageCache, PageRequest, PageResponse, ProbeRow};
 
-/// 构造来源明确的页面，覆盖跨页时的真实旧数据。
+/// Build pages with explicit provenance, covering real stale data across page turns.
 fn page(id: u64, range: std::ops::Range<usize>) -> PageResponse {
     let rows = range
         .clone()
@@ -16,7 +16,7 @@ fn page(id: u64, range: std::ops::Range<usize>) -> PageResponse {
     PageResponse::new(PageRequest::new(id, range), rows)
 }
 
-/// 在请求完成前保留完整旧页，并在下一次请求使用最新视口。
+/// Keep the complete old page before the request completes, and use the latest viewport for the next request.
 #[test]
 fn preserves_previous_rows_and_coalesces_the_latest_viewport() {
     let mut cache = PageCache::new(100_000, page(0, 0..4)).unwrap();
@@ -39,7 +39,7 @@ fn preserves_previous_rows_and_coalesces_the_latest_viewport() {
     );
 }
 
-/// 迟到、缺行和错误身份都不能覆盖之前已展示的真实页面。
+/// Late, line-missing and wrong-identity data must never override a real page already displayed.
 #[test]
 fn rejects_stale_and_invalid_pages_without_losing_existing_rows() {
     let mut cache = PageCache::new(100_000, page(0, 0..3)).unwrap();
@@ -72,7 +72,7 @@ fn rejects_stale_and_invalid_pages_without_losing_existing_rows() {
     );
 }
 
-/// 范围必须落在十万行内，首屏也必须是已完成的真实数据。
+/// Ranges must stay within one hundred thousand lines, and the first screen must also be completed real data.
 #[test]
 fn validates_boundaries_and_initial_data() {
     assert!(PageCache::new(100_000, page(0, 0..0)).is_err());
@@ -89,7 +89,7 @@ fn validates_boundaries_and_initial_data() {
     );
 }
 
-/// 视口扩大时保留已有行，不用重复身份冒充尚未收到的新数据。
+/// When the viewport grows, keep existing rows; never impersonate not-yet-received new data with duplicate identities.
 #[test]
 fn expanding_viewport_does_not_duplicate_the_last_cached_row() {
     let mut cache = PageCache::new(100_000, page(0, 0..2)).unwrap();

@@ -1,6 +1,6 @@
-//! 原生启动恢复窗口；在日志、设置与普通运行态服务之前独立渲染。
+//! Native startup recovery window; independently rendered before logging, setting, and normal running services.
 //!
-//! 视图只消费应用层纯展示输入并发出用户意图，不直接访问文件系统、进程或迁移仓储。
+//! The view only processes data related to display purposes, without directly accessing the file system, processes, or migration repositories. It simply conveys the user’s intentions through its output.
 //!
 //! @author kongweiguang
 
@@ -33,43 +33,43 @@ mod presentation;
 
 pub(crate) use presentation::{RecoveryHeadline, RecoveryTone};
 
-/// 启动恢复时数据目录的真实变更状态；文案必须跟随状态，不能把部分变更说成完全未修改。
+/// It indicates the actual changes made to the data directory during the recovery process. The description must reflect this reality; any claims of no changes at all should be avoided.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum StartupRecoveryDataState {
-    /// 尚未移动、覆盖或初始化任何原始数据。
+    /// No original data has been moved, overwritten, or initialized yet.
     #[default]
     Untouched,
-    /// 自动恢复或事务已产生部分变更，可能已有文件移入恢复目录。
+    /// Automatic recovery has been performed, and some changes have been made to the transaction data. It is possible that some files have been moved into the recovery directory.
     PartialMutation { backup_location: Option<String> },
-    /// 原目录已整体移到同级备份目录，但后续初始化尚未完成。
+    /// The original directory has been completely moved to the backup directory of the same level. However, the subsequent initialization processes are not yet complete.
     PreviousRootBackedUp { backup_directory_name: String },
 }
 
-/// 恢复窗口展示所需的纯展示输入，不包含文件系统句柄或内部路径变更计划。
+/// Restores the necessary display inputs for window display, without any changes to file system handles or internal paths.
 #[derive(Clone, Debug, Default)]
 pub struct StartupRecoveryPresentation {
-    /// 面向用户的数据目录展示文本，例如 `~/.kerminal`。
+    /// The data directory displayed to users contains text such as `~/.kerminal`.
     pub data_root_display: String,
-    /// 预检结果；预检自身失败时为 `None`，由 `headline_error` 提供人话原因。
+    /// Pre-check result: If the pre-check fails, the value will be `None`. The reason for the failure is provided by `headline_error`.
     pub inspection: Option<DataMigrationInspection>,
-    /// 预检失败时的可读原因，例如目录被占用或读取失败。
+    /// The reasons for pre-check failures, such as occupied directories or read errors.
     pub headline_error: Option<String>,
-    /// 已脱敏、可复制与滚动查看的诊断 JSON。
+    /// Diagnostic JSON data that has been anonymized and can be copied or viewed in a scrollable format.
     pub diagnostic_json: String,
-    /// 仅当数据根归属已确认时才允许“备份并全新启动”。
+    /// The "Back up and restart" option is only available when the ownership of the data has been confirmed.
     pub allow_backup_and_initialize: bool,
-    /// 数据目录的真实变更状态；默认 `Untouched` 只用于确实尚未变更的场景。
+    /// The actual status of changes to the data directory. By default, `Untouched` is used only in scenarios where there have been no changes at all.
     pub data_state: StartupRecoveryDataState,
-    /// 宿主是否允许用户显式选择独立数据目录；为 true 时始终提供该安全出口。
+    /// Does the host allow users to explicitly select independent data directories? If it is true, this security outlet will always be available.
     pub allow_isolated_workspace: bool,
-    /// 启动前已读取的主题偏好；缺失时跟随系统，避免恢复窗口读取设置文件。
+    /// Theme preferences that were read before the startup process began are retained. If these preferences are missing, they will be set according to the system’s defaults, thereby avoiding the need to read the configuration files during the recovery process.
     pub preferred_theme_mode: Option<ThemeMode>,
-    /// 启动前已读取的语言偏好；缺失时跟随系统语言。
+    /// Language preferences that were read before the system started running; if these preferences are missing, the system’s default language will be used.
     pub preferred_language: Option<InterfaceLanguage>,
 }
 
 impl StartupRecoveryPresentation {
-    /// 沿用既有五个必需输入构造展示 DTO，新字段使用安全默认值，便于宿主逐步接线。
+    /// Continue to use the existing five required input fields to display the DTO. The new fields will use default values, making it easier for hosts to set up the connections gradually.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -90,7 +90,7 @@ impl StartupRecoveryPresentation {
     }
 }
 
-/// 恢复操作在途状态；非空闲时禁用重入并在对应按钮上显示加载指示器。
+/// The recovery operation is in progress; reentrancy is disabled when not idle, and a loading indicator is displayed on the corresponding button.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StartupRecoveryBusyState {
     #[default]
@@ -101,14 +101,14 @@ pub enum StartupRecoveryBusyState {
     BackingUpAndInitializing,
 }
 
-/// 恢复窗口向桌面协调器发出的用户意图；窗口不自行关闭进程或改写磁盘。
+/// The recovery window attempts to reconcile user intentions with those of the desktop coordinator. Windows will not automatically close processes or modify disk settings on their own.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartupRecoveryEvent {
     ActionRequested(RecoveryAction),
     OpenDirectoryRequested,
 }
 
-/// 宿主注入的内联反馈；错误与确认共用固定高度槽位，避免出现/消失挤动布局。
+/// The inline feedback injected by the host; errors and confirmations share a fixed height slot, avoiding or eliminating crowded layouts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartupRecoveryFeedback {
     Error(String),
@@ -116,14 +116,14 @@ pub enum StartupRecoveryFeedback {
 }
 
 impl StartupRecoveryFeedback {
-    /// 以可读失败原因构造内联反馈。
+    /// Constructing inline feedback based on the reasons for failure.
     ///
     /// @author kongweiguang
     pub fn error(message: impl Into<String>) -> Self {
         Self::Error(message.into())
     }
 
-    /// 以非阻塞确认信息构造内联反馈。
+    /// Constructing inline feedback using non-blocking confirmation messages.
     ///
     /// @author kongweiguang
     pub fn info(message: impl Into<String>) -> Self {
@@ -131,7 +131,7 @@ impl StartupRecoveryFeedback {
     }
 }
 
-/// 独立启动恢复视图；可独立于普通工作台、日志和设置服务创建。
+/// Independent recovery view can be launched separately. It can be created independently of the regular workbench, logs, and settings services.
 pub struct StartupRecoveryView {
     presentation: StartupRecoveryPresentation,
     busy: StartupRecoveryBusyState,
@@ -143,15 +143,15 @@ pub struct StartupRecoveryView {
     focus_handle: FocusHandle,
     primary_focus_handle: FocusHandle,
     backup_cancel_focus: FocusHandle,
-    /// 次级页脚中的备份按钮独立持有焦点，取消确认时可精确回到触发按钮。
+    /// The backup button in the secondary footer retains focus independently. When canceling confirmation, it can accurately return to the trigger button.
     backup_trigger_focus_handle: FocusHandle,
-    /// 记录本次确认确实由主按钮还是次级按钮打开，避免取消后焦点跳到无关控件。
+    /// Record whether this confirmation was initiated by the main button or a secondary button, to prevent the focus from jumping to irrelevant controls after cancellation.
     backup_confirmation_trigger: Option<FocusHandle>,
     _appearance_subscription: Subscription,
 }
 
 impl StartupRecoveryView {
-    /// 创建独立恢复视图；优先使用宿主已读取的偏好，缺失时才回退系统外观与语言。
+    /// Create a separate fallback view; prioritize using the preferences already read by the host, and only fall back to the system appearance and language when they are missing.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -213,7 +213,7 @@ impl StartupRecoveryView {
         }
     }
 
-    /// 用最新预检结果刷新窗口；旧确认步骤立即作废，避免对已变化的目录提交备份。
+    /// Refresh the window with the latest pre-check results. Any previous confirmation steps are voided immediately, preventing the submission of backups for directories that have changed.
     ///
     /// @author kongweiguang
     pub fn update_presentation(
@@ -239,7 +239,7 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 同步宿主侧操作进度；进入或切换忙态时收起旧确认与旧错误，空闲后由宿主显式反馈结果。
+    /// Synchronize the progress of operations on the host side; when entering or switching to the busy state, discard old confirmations and errors. After becoming idle, the host will explicitly provide feedback on the results.
     ///
     /// @author kongweiguang
     pub fn set_busy(&mut self, busy: StartupRecoveryBusyState, cx: &mut Context<Self>) {
@@ -255,7 +255,7 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 设置宿主级内联反馈，例如重试失败原因或备份前校验错误。
+    /// Set up host-level inline feedback, such as the reasons for retry failures or errors during backup verification.
     ///
     /// @author kongweiguang
     pub fn set_inline_feedback(
@@ -267,42 +267,42 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 当前展示输入的只读访问器，供宿主核对迟到回执与窗口状态。
+    /// The currently displayed read-only accessor is used by the host to verify the late receipts and window status.
     ///
     /// @author kongweiguang
     pub fn presentation(&self) -> &StartupRecoveryPresentation {
         &self.presentation
     }
 
-    /// 当前忙态只读访问器；空闲才允许派发新的恢复动作。
+    /// Currently in busy state, only read-only access is allowed. New recovery actions can be initiated only when the system is idle.
     ///
     /// @author kongweiguang
     pub fn busy_state(&self) -> StartupRecoveryBusyState {
         self.busy
     }
 
-    /// 当前内联反馈只读访问器。
+    /// The current inline feedback is accessible only through read-only access.
     ///
     /// @author kongweiguang
     pub fn inline_feedback(&self) -> Option<&StartupRecoveryFeedback> {
         self.inline_feedback.as_ref()
     }
 
-    /// 技术详情是否展开；默认折叠以保持首屏安静。
+    /// Should the technical details be displayed? By default, they are hidden to keep the homepage clean and tidy.
     ///
     /// @author kongweiguang
     pub fn is_details_expanded(&self) -> bool {
         self.details_expanded
     }
 
-    /// 备份确认条是否展开；用于宿主或测试确认两步门禁状态。
+    /// Whether the backup confirmation bar is expanded; used by the host or for testing to confirm the status of the two-step gate.
     ///
     /// @author kongweiguang
     pub fn is_backup_confirmation_open(&self) -> bool {
         self.backup_confirmation_open
     }
 
-    /// 从窗口关闭按钮或系统关闭事件发起退出；操作在途时忽略，防止中断写事务。
+    /// Exit can be initiated through the window close button or system shutdown events. Operations during transmission process are ignored to prevent interruption of the writing transaction.
     ///
     /// @author kongweiguang
     fn request_exit_from_window(&mut self, cx: &mut Context<Self>) {
@@ -312,7 +312,7 @@ impl StartupRecoveryView {
         cx.emit(StartupRecoveryEvent::ActionRequested(RecoveryAction::Exit));
     }
 
-    /// 统一处理主按钮与次级按钮；备份动作只打开内联确认，不直接发出写请求。
+    /// Both primary and secondary buttons are processed in the same way. The backup action only triggers an inline confirmation process; no actual write request is sent.
     ///
     /// @author kongweiguang
     fn request_action(
@@ -361,7 +361,7 @@ impl StartupRecoveryView {
         }
     }
 
-    /// 确认备份并全新启动；关闭确认条后才把明确意图交给桌面协调器执行。
+    /// Confirm the backup and start the process anew. Wait until the confirmation message is dismissed before handing over the instructions to the desktop coordinator for execution.
     ///
     /// @author kongweiguang
     fn confirm_backup_and_initialize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,7 +380,7 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 取消内联确认并回到触发前的键盘位置，不产生任何文件变更意图。
+    /// Cancel the inline confirmation and return to the keyboard position before the trigger occurred. No file changes will be made as a result.
     ///
     /// @author kongweiguang
     fn cancel_backup_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -397,7 +397,7 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 写入系统剪贴板并显示短暂确认；分代计时器防止迟到关闭清掉新的复制结果。
+    /// The data is written to the system clipboard and a temporary confirmation message is displayed. The generation timer prevents the system from closing new copies due to time constraints.
     ///
     /// @author kongweiguang
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
@@ -423,7 +423,7 @@ impl StartupRecoveryView {
         cx.notify();
     }
 
-    /// 绘制原生标题栏；Windows 使用与工作台一致的系统按钮命中区，其余平台沿用 Kit TitleBar。
+    /// The native title bar is also rendered. Windows uses the same system button placement as found in the workbench interface. For other platforms, the Kit TitleBar framework is used instead.
     ///
     /// @author kongweiguang
     fn render_title_bar(
@@ -476,7 +476,7 @@ impl StartupRecoveryView {
         }
     }
 
-    /// 标题区只呈现人话说明与原始文件保留声明，不把内部错误码放进主标题。
+    /// The title area only displays the text descriptions and a statement indicating that the original file remains intact. Any error codes related to the internal processing are not included in the main title.
     ///
     /// @author kongweiguang
     fn render_header(&self, theme: &ThemeTokens, headline: &RecoveryHeadline) -> AnyElement {
@@ -534,7 +534,7 @@ impl StartupRecoveryView {
             .into_any_element()
     }
 
-    /// 摘要区使用单一弱表面承载目录与状态，路径等宽截断并保留完整 tooltip。
+    /// In the summary area, a single weak surface is used to store directories, states, paths, etc. The content is truncated at equal widths, while the tooltips remain intact.
     ///
     /// @author kongweiguang
     fn render_summary(&self, theme: &ThemeTokens, mono_font: &SharedString) -> AnyElement {
@@ -617,7 +617,7 @@ impl StartupRecoveryView {
             .into_any_element()
     }
 
-    /// 工具动作行保持轻量；复制确认占用固定宽度槽位，不因出现或消失挤动按钮。
+    /// Tool actions should be performed in a lightweight manner. The process of confirmation for copying requires a fixed width slot; no buttons may be displaced due to the appearance or disappearance of this slot.
     ///
     /// @author kongweiguang
     fn render_utility_row(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -679,7 +679,7 @@ impl StartupRecoveryView {
             .into_any_element()
     }
 
-    /// 技术详情默认折叠；展开后结构化问题列表与有界诊断块独立滚动，不把整窗撑出视口。
+    /// Technical details are folded by default. When expanded, the structured problem list and bounded diagnostic blocks will scroll independently, ensuring that the entire window does not occupy too much space within the viewport.
     ///
     /// @author kongweiguang
     fn render_details(
@@ -865,7 +865,7 @@ impl StartupRecoveryView {
         column.into_any_element()
     }
 
-    /// 宿主反馈保留固定高度槽位，长错误在内部滚动，绝不挤动居中的底部动作区。
+    /// The host has feedback that retains a fixed height for the slots. The error is displayed on the inside, and the bottom area in the middle is never squeezed.
     ///
     /// @author kongweiguang
     fn render_feedback(&self, theme: &ThemeTokens) -> AnyElement {
@@ -900,7 +900,7 @@ impl StartupRecoveryView {
         slot.into_any_element()
     }
 
-    /// 内联确认条解释“移动原目录而非删除”的真实后果，取消与确认均保持键盘可达。
+    /// The inline confirmation message explains the true consequences of “moving the original directory instead of deleting it”. Both canceling and confirming remain accessible via the keyboard.
     ///
     /// @author kongweiguang
     fn render_confirmation(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -975,7 +975,7 @@ impl StartupRecoveryView {
             .into_any_element()
     }
 
-    /// 动作按钮共用同一图标槽位与加载规则；主按钮使用真实默认提交语义，其余保持安静。
+    /// Action buttons share the same icon slots and loading rules. The main button uses the standard semantics for triggering actions, while the rest remain inactive.
     ///
     /// @author kongweiguang
     fn render_action_button(
@@ -1010,7 +1010,7 @@ impl StartupRecoveryView {
         }
     }
 
-    /// 底部动作区保持“左侧次级、右侧唯一主提交”，窄窗自动换行且不隐藏恢复路径。
+    /// The bottom action area remains configured as “left-side secondary, right-side primary submission”. The narrow window will automatically wrap text when necessary, and the recovery path is not hidden.
     ///
     /// @author kongweiguang
     fn render_footer(
@@ -1062,7 +1062,7 @@ impl StartupRecoveryView {
 impl EventEmitter<StartupRecoveryEvent> for StartupRecoveryView {}
 
 impl Render for StartupRecoveryView {
-    /// 根视图只组合标题栏、居中滚动内容列与固定底部动作；首帧不读取设置或运行态服务。
+    /// The root view only includes the title bar, the content column that is centered horizontally, and the fixed bottom buttons. The first frame does not read any settings or invoke any services.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1144,7 +1144,7 @@ impl Render for StartupRecoveryView {
     }
 }
 
-/// 动作按钮的稳定身份不随主/次位置变化而改变，避免焦点与元素状态在刷新后重建。
+/// The stable position of the action buttons remains unchanged, regardless of whether they are in the primary or secondary position. This prevents the focus and element state from being re-established after updates.
 ///
 /// @author kongweiguang
 fn action_button_id(action: RecoveryAction) -> &'static str {
@@ -1159,8 +1159,9 @@ fn action_button_id(action: RecoveryAction) -> &'static str {
     }
 }
 
-/// 恢复窗口创建前没有注入的系统语言来源；Windows 直接读取用户默认 BCP-47 locale，
-/// 其余平台读取标准 locale 环境变量，最终回退到当前 Kit locale。
+/// Restore the system language source that was not injected before the window creation. Windows
+/// directly reads the user's default BCP-47 locale, while other platforms read the standard locale
+/// environment variables. Ultimately, it reverts to the current Kit locale.
 ///
 /// @author kongweiguang
 fn startup_system_locale() -> String {
@@ -1171,7 +1172,7 @@ fn startup_system_locale() -> String {
             fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
         }
         let mut buffer = [0u16; 85];
-        // SAFETY: 缓冲区长度固定为 Windows LOCALE_NAME_MAX_LENGTH，系统调用只写入该范围。
+        // SECURITY: The length of the buffer is fixed at Windows’ LOCALE_NAME_MAX_LENGTH. System calls only write within this range.
         let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
         if length > 0 {
             let end = (length as usize).saturating_sub(1).min(buffer.len());

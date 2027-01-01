@@ -22,7 +22,7 @@ use kerminal_domain::{
 use kerminal_terminal::input::TerminalInputEvent;
 use kerminal_ui::features::commands::inline_suggestions::InlineSuggestionController;
 
-/// 构造只包含 runtime 可验证数据的 UI owner context，避免测试用 screen text 伪造 prompt。
+/// Build a UI owner context containing only runtime-verifiable data, so tests never forge prompts with screen text.
 fn available_context(
     session_name: &str,
     session_generation: u64,
@@ -47,7 +47,7 @@ fn available_context(
     }
 }
 
-/// 创建允许 inline 和 menu 展示的普通建议，测试可聚焦 controller 而非 provider 排序。
+/// Create plain suggestions allowed to show both inline and menu, so tests focus on the controller rather than provider ordering.
 fn candidate() -> CommandSuggestionCandidate {
     CommandSuggestionCandidate {
         id: "spec:git:checkout".to_owned(),
@@ -69,7 +69,7 @@ fn candidate() -> CommandSuggestionCandidate {
     }
 }
 
-/// 绑定版本中的全部三个 generation，迟到 batch 不覆盖新输入或重连后的同 ID 会话。
+/// Bind all three generations in the version; a late batch must not override newer input or same-ID sessions after reconnect.
 fn batch(
     query: &kerminal_application::commands::TerminalSuggestionQuery,
     candidates: Vec<CommandSuggestionCandidate>,
@@ -82,7 +82,7 @@ fn batch(
     }
 }
 
-/// 菜单和 ghost 共同拒绝 writer 必定拒绝的整行或 UTF-8 后缀，边界内 emoji 仍可接受。
+/// Menu and ghost jointly reject whole lines or UTF-8 suffixes the writer is bound to reject; emoji within boundaries are still acceptable.
 #[test]
 fn candidates_respect_shell_append_size_limits_before_display() {
     let context = available_context("session-size", 3, 12, 4);
@@ -108,7 +108,7 @@ fn candidates_respect_shell_append_size_limits_before_display() {
     }
 }
 
-/// 行尾分段接受只发送缺失后缀，保留原命令并且不生成执行按键。
+/// End-of-line partial acceptance sends only the missing suffix, preserving the original command and generating no execution key.
 #[test]
 fn partial_accept_builds_a_versioned_edit_plan() {
     let context = available_context("session-test", 3, 12, 4);
@@ -141,7 +141,7 @@ fn partial_accept_builds_a_versioned_edit_plan() {
     assert!(controller.accept("spec:git:checkout", false).is_none());
 }
 
-/// 新输入代次取消旧查询，并拒绝该查询之后才返回的 provider batch。
+/// A new input generation cancels the old query and rejects provider batches returned only after that query.
 #[test]
 fn newer_input_cancels_and_rejects_stale_batch() {
     let context = available_context("session-test", 3, 12, 4);
@@ -172,7 +172,7 @@ fn newer_input_cancels_and_rejects_stale_batch() {
     assert!(controller.apply_batch(batch(&current_query, vec![candidate()])));
 }
 
-/// 输入入队即可撤销候选；迟到结果即使携带原始代次，也不能重新开放接受权限。
+/// Candidates can be revoked as soon as input is enqueued; even a late result carrying the original generation must not reopen acceptance.
 #[test]
 fn pending_input_suspends_query_and_rejects_late_results() {
     let context = available_context("session-pending", 3, 12, 4);
@@ -208,7 +208,7 @@ fn pending_input_suspends_query_and_rejects_late_results() {
     assert_ne!(query.request_generation, next.request_generation);
 }
 
-/// session 切换、raw 输入或不可信 prompt 状态清除所有候选与临时输入。
+/// Session switch, raw input or untrusted prompt state clears all candidates and transient input.
 #[test]
 fn unavailable_context_cannot_accept_a_previous_candidate() {
     let context = available_context("session-test", 3, 12, 4);
@@ -234,7 +234,7 @@ fn unavailable_context_cannot_accept_a_previous_candidate() {
     assert!(controller.accept("spec:git:checkout", false).is_none());
 }
 
-/// session_generation 变化会隔离相同 SessionId 的重连结果。
+/// A session_generation change isolates reconnection results of the same SessionId.
 #[test]
 fn reconnect_generation_invalidates_a_batch() {
     let context = available_context("session-test", 3, 12, 4);
@@ -255,7 +255,7 @@ fn reconnect_generation_invalidates_a_batch() {
     assert!(controller.accept("spec:git:checkout", false).is_none());
 }
 
-/// 不把输入缓冲光标之外的控制字符或超长候选转成可写终端事件。
+/// Control characters outside the input buffer cursor or overlong candidates are never converted into writable terminal events.
 #[test]
 fn invalid_input_and_control_candidate_are_rejected() {
     let context = available_context("session-test", 3, 12, 4);
@@ -285,7 +285,7 @@ fn invalid_input_and_control_candidate_are_rejected() {
     assert!(controller.candidates().is_empty());
 }
 
-/// 即使 provider 的展示白名单有误，危险候选也只能出现在用户主动打开的菜单。
+/// Even if the provider's display whitelist is wrong, dangerous candidates may only appear in a menu the user actively opens.
 #[test]
 fn dangerous_candidate_is_never_inline() {
     let context = available_context("session-test", 3, 12, 4);
@@ -304,7 +304,7 @@ fn dangerous_candidate_is_never_inline() {
     assert!(controller.candidates().is_empty());
 }
 
-/// 行中光标和非前缀候选均不能改写既有输入。
+/// Neither mid-line cursors nor non-prefix candidates may rewrite existing input.
 #[test]
 fn non_tail_and_non_prefix_candidates_are_rejected() {
     let context = available_context("session-test", 3, 12, 4);
@@ -331,7 +331,7 @@ fn non_tail_and_non_prefix_candidates_are_rejected() {
     assert!(controller.candidates().is_empty());
 }
 
-/// 组合字符边界使用 Unicode 字素而非字节或单独的 combining mark，且接受结果只追加一次。
+/// Combining-character boundaries use Unicode graphemes rather than bytes or lone combining marks, and acceptance results append only once.
 #[test]
 fn unicode_partial_accept_preserves_grapheme_clusters() {
     let context = available_context("session-test", 3, 12, 4);
@@ -355,7 +355,7 @@ fn unicode_partial_accept_preserves_grapheme_clusters() {
     );
 }
 
-/// 建议查询使用的 context version 与终端 UI 写请求共享同一字段顺序和值类型。
+/// The context version used by suggestion queries shares the same field order and value types as terminal UI write requests.
 #[test]
 fn binding_context_version_is_the_acceptance_write_version() {
     let context = available_context("session-test", 7, 5, 9);

@@ -1,18 +1,18 @@
-//! 全窗口共用的双语文案选择入口，界面统一消费 GPUI Kit locale。
+//! Bilingual copy selection entry shared by the whole window; the UI uniformly consumes the GPUI Kit locale.
 //!
 //! @author kongweiguang
 
 use gpui_kit::SharedString;
 use kerminal_application::preferences::InterfaceLanguage;
 
-/// 当前应用实际选中的简体中文或美式英语。
+/// The Simplified Chinese or American English actually selected by the application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiLanguage {
     ZhCn,
     EnUs,
 }
 
-/// 应用设置和已解析的系统 locale 在一个入口合并后写入 Kit 全局 locale。
+/// Application settings and the resolved system locale are merged at one entry point and written into the Kit global locale.
 pub fn apply_interface_language(preference: InterfaceLanguage, system_locale: &str) -> UiLanguage {
     let language = resolve_language(preference, system_locale);
     let locale = match language {
@@ -23,7 +23,7 @@ pub fn apply_interface_language(preference: InterfaceLanguage, system_locale: &s
     language
 }
 
-/// 读取 Kit 当前 locale，使所有 feature 共用同一语言选择而不各自探测系统。
+/// Reads the Kit's current locale so all features share the same language choice instead of probing the system individually.
 pub fn current_language() -> UiLanguage {
     let locale = gpui_kit::component::locale();
     if locale.to_ascii_lowercase().starts_with("zh") {
@@ -33,7 +33,7 @@ pub fn current_language() -> UiLanguage {
     }
 }
 
-/// 选择一组双语文本并返回 GPUI 可直接渲染的字符串。
+/// Selects one of a pair of bilingual texts and returns a string GPUI can render directly.
 pub fn text(zh_cn: impl Into<SharedString>, en_us: impl Into<SharedString>) -> SharedString {
     match current_language() {
         UiLanguage::ZhCn => zh_cn.into(),
@@ -41,7 +41,8 @@ pub fn text(zh_cn: impl Into<SharedString>, en_us: impl Into<SharedString>) -> S
     }
 }
 
-/// 映射设置和系统语言到当前仅维护的两种产品语言。
+/// Maps settings and system language to the only two product languages currently maintained.
+
 fn resolve_language(preference: InterfaceLanguage, system_locale: &str) -> UiLanguage {
     match preference {
         InterfaceLanguage::ZhCn => UiLanguage::ZhCn,

@@ -1,9 +1,13 @@
-//! 选区原生视觉探针：在屏幕外窗口中用生产几何与文字颜色绘制样张，读取真实 renderer 像素。
+//! Probe for native visual data in the selected area: Draw samples using generated geometry and text colors in a window outside the screen, to read the actual renderer pixels.
 //!
-//! 探针不创建终端会话、不读取用户配置、不聚焦窗口（窗口放到屏幕外并允许显示一帧，
-//! 退出前移除）；PNG 只作为人工复核材料，不把截图等同于审美验收或真实终端功能验收。
-//! DirectX 需要可创建渲染目标的桌面环境：若平台把窗口夹回可见区域会短暂露出并立即关闭；
-//! 隐藏窗口在本机可能一直返回 1×1 render target，失败时 report 记录真实尺寸且不写占位图。
+//! The probe does not create terminal sessions, does not read user configurations, and does not
+//! focus the window (the window is placed outside the screen and allowed to display for one frame,
+//! then removed before exiting). PNG is only used as a reference material for review purposes;
+//! screenshots are not considered equivalent to aesthetic acceptance or actual terminal function
+//! acceptance. DirectX requires a desktop environment with rendering capabilities. If the window is
+//! brought back into view on the platform, it will briefly appear and then close immediately. For
+//! hidden windows, the system may always return a 1×1 rendering target. In case of failure, the
+//! real size will be recorded in the report, and no placeholder images will be generated.
 //!
 //! @author kongweiguang
 
@@ -40,7 +44,7 @@ use crate::theme::{
     terminal_selection_style,
 };
 
-/// 探针样张的固定物理像素尺寸；窗口按逻辑尺寸渲染后统一归一到该尺寸保存。
+/// The fixed physical pixel size of the probe sample; windows are rendered according to logical sizes and then saved within that size.
 const OUTPUT_WIDTH: u32 = 900;
 const OUTPUT_HEIGHT: u32 = 520;
 const FONT_SIZE: f32 = 14.0;
@@ -55,10 +59,10 @@ const CURSOR_ROW: u16 = 14;
 const CURSOR_COLUMN: u16 = 80;
 const CHECKER_A: u32 = 0xE4572E;
 const CHECKER_B: u32 = 0x2E86AB;
-/// 渲染器读回值与理论色值允许的抗锯齿/色彩管理误差。
+/// The renderer returns values that allow for a certain level of anti-aliasing/color management error compared to the theoretical color values.
 const PIXEL_TOLERANCE: i16 = 4;
 
-/// Canvas 预览状态只保存已准备待绘制的几何和文字，不创建任何终端资源。
+/// The Canvas preview only saves the geometries and text that are ready to be drawn, without creating any underlying resources.
 struct SelectionNativeHarness {
     palette: TerminalPalette,
     selection: TerminalSelectionStyle,
@@ -67,7 +71,7 @@ struct SelectionNativeHarness {
 }
 
 impl Render for SelectionNativeHarness {
-    /// 每帧按当前终端 palette 重新生成样张，测试 runner 更新状态后可立即截图。
+    /// Each frame is re-generated according to the current terminal’s palette. After the test runner updates its state, screenshots can be taken immediately.
     ///
     /// @author kongweiguang
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -86,7 +90,7 @@ impl Render for SelectionNativeHarness {
     }
 }
 
-/// 一帧场景的绘制顺序在构建阶段固定，paint 只按该顺序提交，和生产相机一致。
+/// The order in which frames are drawn is fixed during the construction phase. The paint process is carried out in accordance with this order, which is consistent with the production camera’s settings.
 struct SelectionScene {
     background: Hsla,
     checker: Vec<(Bounds<Pixels>, Hsla)>,
@@ -96,13 +100,13 @@ struct SelectionScene {
     cursor: Option<(Bounds<Pixels>, Hsla)>,
 }
 
-/// 已 shape 的字形和其网格原点；paint 阶段不再重新排版。
+/// The shaped characters and their grid origins have been determined; no reformatting is necessary during the painting phase.
 struct ShapedText {
     origin: Point<Pixels>,
     line: ShapedLine,
 }
 
-/// 供 runner 计算采样点的实际 Canvas 几何，避免测试重复猜测布局。
+/// It provides the runner with the actual Canvas geometry of the sampling points, thereby avoiding repeated guesses about the layout during testing.
 #[derive(Clone, Copy, Default)]
 struct SceneFacts {
     origin_x: f32,
@@ -118,7 +122,7 @@ struct SceneFacts {
     window_active: bool,
 }
 
-/// 与生产 `TerminalMetrics::cell_origin` 同源的样张网格，仅用于探针坐标换算。
+/// A sample grid that is homologous to the `TerminalMetrics::cell_origin` production, used solely for probe coordinate conversion.
 #[derive(Clone, Copy)]
 struct SceneLayout {
     content: Bounds<Pixels>,
@@ -127,7 +131,7 @@ struct SceneLayout {
 }
 
 impl SceneLayout {
-    /// 从真实 Canvas bounds 和终端度量建立内容网格。
+    /// The content grid is established based on the actual boundaries of the canvas and terminal measurements.
     ///
     /// @author kongweiguang
     fn new(bounds: Bounds<Pixels>, cell_width: Pixels, line_height: Pixels, inset: Pixels) -> Self {
@@ -145,7 +149,7 @@ impl SceneLayout {
         }
     }
 
-    /// 与终端 Canvas 相同的 cell 原点公式，保证样张文字和选区落在同一网格。
+    /// The origin formula for cells is the same as that used in the Canvas interface, ensuring that text and selected areas are positioned on the same grid.
     ///
     /// @author kongweiguang
     fn cell_origin(&self, row: u16, column: u16) -> Point<Pixels> {
@@ -155,7 +159,7 @@ impl SceneLayout {
         )
     }
 
-    /// 返回整格边界；用于棋盘色块，不做裁剪以外的小数缩放。
+    /// Return to the entire grid boundary; used for the color blocks on the chessboard, without any clipping or decimal scaling.
     ///
     /// @author kongweiguang
     fn cell_bounds(&self, row: u16, column: u16) -> Bounds<Pixels> {
@@ -165,7 +169,7 @@ impl SceneLayout {
         )
     }
 
-    /// 内容区可容纳的整列数，限制棋盘不会绘制到 inset 之外。
+    /// The content area can accommodate a certain number of rows. It’s important to ensure that the chessboard doesn’t extend beyond the inset boundaries.
     ///
     /// @author kongweiguang
     fn columns(&self) -> u16 {
@@ -175,7 +179,7 @@ impl SceneLayout {
     }
 }
 
-/// 探针使用的选区样张：单行、贴左边界的三行阶梯、以及隔行不相交的第二区域。
+/// The sample regions used by the probe include: a single line, three lines aligned with the left boundary, and a second region where the lines do not intersect.
 ///
 /// @author kongweiguang
 fn sample_spans() -> Vec<SelectionRowSpan> {
@@ -205,7 +209,7 @@ fn sample_spans() -> Vec<SelectionRowSpan> {
     spans
 }
 
-/// 按 2×2 cell 棋盘周期选择模拟图片的颜色，确保未选中区域仍明显可见。
+/// Select the colors of the simulation image based on a 2×2 grid pattern. Make sure that the unselected areas remain clearly visible.
 ///
 /// @author kongweiguang
 fn checker_hex(row: u16, column: u16) -> u32 {
@@ -216,7 +220,7 @@ fn checker_hex(row: u16, column: u16) -> u32 {
     }
 }
 
-/// 构建样张：终端底色 → 棋盘材料 → 生产选区路径 → 生产文字色 → 可选 cursor。
+/// Create sample layouts: Background color of the terminal → Material used for the board pattern → Path for producing text colors → Optional cursor color.
 ///
 /// @author kongweiguang
 fn build_scene(
@@ -290,7 +294,7 @@ fn build_scene(
     }
 }
 
-/// 一行样张文字的描述；选中与否决定是否走生产 Selection overlay 的颜色分支。
+/// A description of the text in the line format. Whether to select this text or not determines whether the production process will proceed or not. The color of the selection overlay also affects this decision.
 struct TextSpec {
     row: u16,
     column: u16,
@@ -299,7 +303,7 @@ struct TextSpec {
     selected: bool,
 }
 
-/// 覆盖默认色、ANSI 红/蓝、选区内的空白 cell 与低对比 ANSI 色。
+/// It covers the default color, ANSI red/bluish colors, the blank cells within the selection area, as well as low-contrast ANSI colors.
 ///
 /// @author kongweiguang
 fn sample_text() -> Vec<TextSpec> {
@@ -384,7 +388,7 @@ fn sample_text() -> Vec<TextSpec> {
     ]
 }
 
-/// 逐 cell shape 样张文字，真实复用生产样式与选区文字色，不手写颜色常量。
+/// Text is displayed according to the shape of each cell. Realistic production styles and selected text colors are used, without using hand-written color constants.
 ///
 /// @author kongweiguang
 fn push_text_cells(
@@ -434,7 +438,7 @@ fn push_text_cells(
     }
 }
 
-/// 验证贴左侧内容边界的三行选区在左边界上的顶点全部保持直角。
+/// Verify that the three regions marked on the left side of the content boundary all maintain a right angle at their vertices located on the left boundary.
 ///
 /// @author kongweiguang
 fn left_boundary_corners_sharp(
@@ -478,7 +482,7 @@ fn left_boundary_corners_sharp(
     saw_left_edge
 }
 
-/// 按生产顺序提交样张：底色、棋盘、选中轮廓、文字、cursor。
+/// Submit samples in the order of production: background color, chessboard pattern, selected contours, text, and cursor.
 ///
 /// @author kongweiguang
 fn paint_scene(bounds: Bounds<Pixels>, scene: SelectionScene, window: &mut Window, cx: &mut App) {
@@ -536,7 +540,7 @@ struct ImageReport {
 }
 
 impl ImageReport {
-    /// 汇总几何和像素失败，回报包含实际值以便区分渲染问题与采样问题。
+    /// Failed to aggregate geometry and pixels. The report includes actual values to distinguish between render issues and sampling issues.
     ///
     /// @author kongweiguang
     fn failure_summary(&self) -> Option<String> {
@@ -562,7 +566,7 @@ impl ImageReport {
     }
 }
 
-/// 显式 ignored 入口只由视觉验收 runner 调用，普通测试不创建原生窗口。
+/// Explicitly ignored entries are only called by the visual inspection runner. Normal tests do not create any native windows.
 ///
 /// @author kongweiguang
 #[test]
@@ -588,8 +592,10 @@ fn terminal_selection_native_acceptance() {
         .run(move |cx| {
             crate::init(cx);
             let window_options = WindowOptions {
-                // 隐藏窗口不会收到 WM_PAINT；测试性放到屏幕外并允许显示一帧，
-                // 让平台创建真实渲染目标。若系统夹回可见区域，测试会立即关闭窗口。
+                // Hiding a window will not trigger the WM_PAINT message. The test is performed by
+                // moving the window out of view and allowing it to be displayed for one frame,
+                // thereby enabling the platform to create a real rendering target. If the window
+                // reappears within the visible area, the test will immediately close the window.
                 window_bounds: Some(WindowBounds::Windowed(gpui_kit::bounds(
                     point(px(-4000.0), px(-4000.0)),
                     size(px(900.0), px(520.0)),
@@ -673,7 +679,7 @@ fn terminal_selection_native_acceptance() {
     assert_eq!(reports.len(), 8, "one image for each scheme and mode");
 }
 
-/// 串行覆盖四套终端配色与浅深外观，每张图都基于同一屏幕外窗口的真实场景。
+/// The serial version features four different color schemes and appearances for the terminals. Each image is based on real-world scenarios where the same screen window is used across various devices.
 ///
 /// @author kongweiguang
 async fn run_native_selection(
@@ -685,7 +691,7 @@ async fn run_native_selection(
 ) -> Result<(), Box<dyn std::error::Error>> {
     window.update(cx, |_, window, app| {
         window.resize(size(px(900.0), px(520.0)));
-        // 先绘制并模拟两帧，让平台处理 WM_SIZE 后再读取渲染目标。
+        // First, draw and simulate two frames. Let the platform process WM_SIZE before reading the rendered target.
         draw_simulated_frames(window, app);
         window.refresh();
     })?;
@@ -714,7 +720,7 @@ async fn run_native_selection(
                 });
                 draw_simulated_frames(window, app);
             })?;
-            // 平台在下一帧消费 resize 请求；等待后再次绘制，截图才对应目标尺寸。
+            // The platform consumes the resize request in the next frame. After waiting, it redraws the image, ensuring that the screenshot matches the desired size.
             cx.background_executor()
                 .timer(Duration::from_millis(60))
                 .await;
@@ -751,7 +757,7 @@ async fn run_native_selection(
     Ok(())
 }
 
-/// 生成 PNG、采样真实像素并记录期望值；任何采样失败返回可读的完整差异。
+/// Generate PNG files by sampling actual pixels and recording expected results. Any sampling failures will result in a readable description of the differences between the original and updated images.
 ///
 /// @author kongweiguang
 fn render_report(
@@ -772,8 +778,9 @@ fn render_report(
     if facts.width <= 0.0 || facts.height <= 0.0 || facts.cell_width <= 0.0 {
         return Err("scene facts missing or invalid".to_owned());
     }
-    // 隐藏窗口若没有收到 paint，渲染目标会停在 1×1；此时保存得到的只是拉伸色块，
-    // 必须直接失败而不是生成看似有效的占位 PNG。
+    // If the window is hidden and no paint is received, the render target will stop at a 1×1 size.
+    // In this case, what is saved is just stretched color blocks. It must fail directly, rather
+    // than generating a seemingly valid placeholder PNG file.
     let logical_aspect = facts.width / facts.height;
     let image_aspect = image.width() as f32 / image.height() as f32;
     if image.width() < 2 || image.height() < 2 || (image_aspect - logical_aspect).abs() > 0.01 {
@@ -897,7 +904,7 @@ fn render_report(
     })
 }
 
-/// 像素样本记录实际与期望值；失败信息由 ImageReport 汇总后统一打印。
+/// The pixel samples serve as records of actual versus expected values. Any failure-related information is collected by ImageReport and then printed out in a unified manner.
 ///
 /// @author kongweiguang
 fn sample(
@@ -918,7 +925,7 @@ fn sample(
     }
 }
 
-/// 从真实 RGBA 图像按逻辑坐标读取像素，支持非 1.0 DPI 缩放。
+/// Read pixels from the real RGBA image based on logical coordinates. Supports scaling at resolutions other than 1.0 DPI.
 ///
 /// @author kongweiguang
 fn sample_pixel(image: &RgbaImage, logical: (f32, f32), scale_x: f32, scale_y: f32) -> [u8; 4] {
@@ -929,7 +936,7 @@ fn sample_pixel(image: &RgbaImage, logical: (f32, f32), scale_x: f32, scale_y: f
     image.get_pixel(x, y).0
 }
 
-/// 逐通道比较读回颜色；容差只吸收抗锯齿、DPI 缩放和色彩管理误差。
+/// Compare the colors read back per channel; the tolerance only accounts for anti-aliasing, DPI scaling, and color management errors.
 ///
 /// @author kongweiguang
 fn close_rgba(actual: [u8; 4], expected: [u8; 4]) -> bool {
@@ -938,7 +945,7 @@ fn close_rgba(actual: [u8; 4], expected: [u8; 4]) -> bool {
     })
 }
 
-/// 保持 DPI 缩放不影响交付文件尺寸；采样仍读取原始 renderer 图像。
+/// Ensuring that the DPI scaling does not affect the size of the delivered files; the sampling process still reads from the original renderer image.
 ///
 /// @author kongweiguang
 fn save_normalized(image: &RgbaImage, path: &FilePath) -> Result<(), String> {
@@ -952,7 +959,7 @@ fn save_normalized(image: &RgbaImage, path: &FilePath) -> Result<(), String> {
         .map_err(|error| format!("save {}: {error}", path.display()))
 }
 
-/// 同步绘制一帧并模拟两次下一帧回调，给平台机会消费尺寸事件和重建渲染目标。
+/// Render a frame synchronously and simulate the callback for the next two frames, giving the platform time to handle size-related events and reconstruct the rendering targets.
 ///
 /// @author kongweiguang
 fn draw_simulated_frames(window: &mut Window, app: &mut App) {
@@ -962,7 +969,7 @@ fn draw_simulated_frames(window: &mut Window, app: &mut App) {
     window.simulate_next_frame(app);
 }
 
-/// 同一帧的布局脏标记只服务测试；清理后返回，避免 arena 在后续断言期间累积。
+/// The dirty markers in the same layout only serve for testing purposes; they are cleared after the test is completed to prevent accumulation in subsequent assertions.
 ///
 /// @author kongweiguang
 fn draw_frame(window: &mut Window, app: &mut App) {
@@ -970,7 +977,7 @@ fn draw_frame(window: &mut Window, app: &mut App) {
     clear.clear(app);
 }
 
-/// 保留首次失败，后续清理错误不覆盖最初原因。
+/// The first failure will be retained. Any subsequent corrections to errors will not overwrite the original causes of the problems.
 ///
 /// @author kongweiguang
 fn record_failure(failure: &Mutex<Option<String>>, message: String) {
@@ -982,14 +989,14 @@ fn record_failure(failure: &Mutex<Option<String>>, message: String) {
     }
 }
 
-/// 终端 RGB 是报告与期望像素的稳定来源，避免通过 Hsla 往返引入误差。
+/// The terminal RGB value serves as a reliable source for reporting the actual pixel values, thereby avoiding errors that may occur due to frequent conversions between different color spaces.
 ///
 /// @author kongweiguang
 fn rgb_bytes(color: TerminalRgb) -> [u8; 4] {
     [color.red, color.green, color.blue, 0xff]
 }
 
-/// 棋盘色块以同一个十六进制来源生成绘制色和报告期望色。
+/// The color blocks on the chessboard are generated from the same hexadecimal source, resulting in colors that meet the requirements for both the visualization and reporting purposes.
 ///
 /// @author kongweiguang
 fn hex_bytes(hex: u32) -> [u8; 4] {
@@ -1001,7 +1008,7 @@ fn hex_bytes(hex: u32) -> [u8; 4] {
     ]
 }
 
-/// 文件命名直接体现配色和明暗，便于视觉验收时快速定位。
+/// The file names directly reflect the color scheme and lighting effects, which makes it easy to identify them during visual inspection.
 ///
 /// @author kongweiguang
 fn scheme_name(scheme: TerminalColorScheme) -> &'static str {
@@ -1018,7 +1025,7 @@ fn scheme_name(scheme: TerminalColorScheme) -> &'static str {
     }
 }
 
-/// 文件命名直接体现配色和明暗，便于视觉验收时快速定位。
+/// The file names directly reflect the color scheme and lighting effects, which makes it easy to identify them during visual inspection.
 ///
 /// @author kongweiguang
 fn mode_name(mode: ThemeMode) -> &'static str {

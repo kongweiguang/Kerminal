@@ -1,4 +1,4 @@
-//! 原生集合只按稳定业务键选择，并为 RPC 查询保留分页源坐标。
+//! The native collections are selected based on stable business keys, and serve as the source for pagination queries in RPC requests.
 //!
 //! @author kongweiguang
 
@@ -11,14 +11,14 @@ use serde_json::{Value, json};
 use super::{NativeCollection, activation_action, inline_rows, resolve_binding, row_key};
 use crate::plugins::external::{renderer::NativeCollectionConfig, state::ViewState};
 
-/// 从真实协议解析器建立集合节点，测试数据不会绕过视图字段校验。
+/// A collection node is created using the real protocol parser. The test data will not bypass the validation checks related to view fields.
 fn node_from(source: &str) -> kerminal_plugin_protocol::native::NativeNode {
     parse_native_view(source.as_bytes())
         .expect("test native view must validate")
         .root
 }
 
-/// 通过父键路径读取集合数据，缺失对象或非数组都不会合成插件行。
+/// Collection data is retrieved using the parent key path. Objects that are missing or not arrays at all will not be considered for processing by the plugin.
 #[test]
 fn resolves_inline_rows_from_declared_binding() {
     let node = node_from(
@@ -29,7 +29,7 @@ fn resolves_inline_rows_from_declared_binding() {
     assert!(resolve_binding(&json!({"panel": 4}), "$panel.rows").is_none());
 }
 
-/// 菜单与激活身份来自真实节点类型，行顺序变化不会改变选择键。
+/// The menu and the activated identity are derived from real node types. Any changes in the order of the items on the menu will not affect the selected key.
 #[test]
 fn uses_stable_item_keys_and_declared_activation_action() {
     let node = node_from(
@@ -42,7 +42,7 @@ fn uses_stable_item_keys_and_declared_activation_action() {
     assert_eq!(activation_action(&node), Some("open"));
 }
 
-/// RPC 投影复用 ViewState 的 PageRow 坐标，普通数据补丁不清除分页行的稳定选择。
+/// RPC projects and reuses the PageRow coordinates of ViewState. It’s a reliable choice for situations where regular data patches do not need to clear the pagination rows.
 #[gpui_kit::test]
 fn applies_rpc_pages_and_preserves_selection_on_data_sync(app: &mut TestAppContext) {
     let node = node_from(
@@ -103,7 +103,7 @@ fn applies_rpc_pages_and_preserves_selection_on_data_sync(app: &mut TestAppConte
     });
 }
 
-/// 本地化使用集合冻结的翻译映射，未声明的标记保留原文方便定位缺失资源。
+/// The translation mappings are stored in a localized manner. Undeclared tags remain in their original form, making it easy to locate missing resources.
 #[test]
 fn localizes_declared_collection_labels() {
     let node = node_from(
@@ -124,7 +124,7 @@ fn localizes_declared_collection_labels() {
     assert_eq!(collection.localized("%missing%"), "%missing%");
 }
 
-/// 长距离往返不能永久累积已浏览行；淘汰仅影响数据缓存，业务选择和源坐标保持稳定。
+/// Long-distance travel does not allow permanent accumulation of viewed rows. This limitation only affects the data cache, while the business selection and source coordinates remain stable.
 #[test]
 fn rpc_cache_budget_preserves_viewport_new_page_and_stable_selection() {
     use std::rc::Rc;
@@ -179,8 +179,10 @@ fn rpc_cache_budget_preserves_viewport_new_page_and_stable_selection() {
     );
 }
 
-/// 展开父行 JSON 可以淘汰，但轻量结构元数据必须继续保留子树槽位和稳定滚动长度。
-/// RPC 节点 ID 与查询目标一致，避免无效样本在缓存断言前被协议拒绝。
+/// The JSON data of the parent row can be discarded, but the lightweight structure metadata must
+/// still retain the subtree slots and the stable rolling length. The RPC node ID should match the
+/// query target to prevent invalid samples from being rejected by the protocol before the cache
+/// assertion is completed.
 #[test]
 fn cache_budget_is_shared_across_queries_and_protects_expanded_ancestors() {
     use std::rc::Rc;
@@ -224,7 +226,7 @@ fn cache_budget_is_shared_across_queries_and_protects_expanded_ancestors() {
     assert!((4900..5000).all(|index| collection.pages[1].1.rows.contains_key(&index)));
 }
 
-/// 绘制帧共享相同 RPC JSON 快照，随后到达的页更新不能反向改变已经捕获的行。
+/// The frames are drawn with the same RPC JSON snapshot. Any subsequent page updates cannot reverse the changes made to the captured data.
 #[test]
 fn rpc_render_snapshots_share_storage_until_page_mutation() {
     let node = node_from(
@@ -258,7 +260,7 @@ fn rpc_render_snapshots_share_storage_until_page_mutation() {
     );
 }
 
-/// 十万行固定尺寸只在行数或实际字体行高变化时重建，普通帧复用同一分配。
+/// The 100,000 lines of fixed size are only recreated when the number of lines or the actual line height changes. For ordinary frames, the same allocation is reused.
 #[test]
 fn fixed_row_geometry_reuses_allocation_until_count_or_height_changes() {
     let node = node_from(
@@ -286,8 +288,11 @@ fn fixed_row_geometry_reuses_allocation_until_count_or_height_changes() {
     assert!(!Rc::ptr_eq(&scaled, &shrunk));
 }
 
-/// 两个父查询的叶行同时可见时，超预算分页回执不能只保护最后查询并淘汰另一子树的屏幕行。
-/// RPC 节点 ID 与分页目标一致，确保测试覆盖真实分页而非提前触发协议拒绝。
+/// When both leaf rows of the two parent queries are visible at the same time, the pagination
+/// feedback message should not only protect the results of the last query and discard the rows from
+/// the other subtree. The RPC node ID must match the target of the pagination operation, to ensure
+/// that tests actually cover real-world pagination scenarios, rather than triggering protocol
+/// failures prematurely.
 #[gpui_kit::test]
 fn tree_cache_eviction_preserves_all_visible_parent_query_ranges(app: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme as _;
@@ -355,7 +360,7 @@ fn tree_cache_eviction_preserves_all_visible_parent_query_ranges(app: &mut TestA
             assert!((2050..2150).all(|index|collection.pages[1].1.rows.contains_key(&index)));
             #[cfg(feature = "right-rail-acceptance")]
             {
-                // 新页回执尚未经过行构造，不能把 incoming 缓存认作已绘制业务行。
+                // The new page receipt has not yet been processed, so the incoming data cannot be considered as having been rendered as a valid transaction row.
                 assert_eq!(collection.rendered_visible_rows, vec![(0,"a-2047".into()),(1,"b-0".into())]);
                 let before = collection.external_plugin_acceptance_snapshot();
                 assert!(!before["visible_rows"].as_array().unwrap().iter().any(|row|row["key"] == json!("b-2050")));
@@ -368,7 +373,7 @@ fn tree_cache_eviction_preserves_all_visible_parent_query_ranges(app: &mut TestA
     });
 }
 
-/// 超过预算的展开集合只保留轻量结构，不以展开标记无限固定完整行 JSON，也不丢用户展开意图。
+/// For deployments that exceed the budget limit, only the lightweight structure will be retained. The complete JSON data will not be altered beyond the limits set by the expansion markers, and the user’s expansion intentions will also be preserved.
 #[test]
 fn many_expanded_branches_keep_structure_without_pinning_json() {
     let node = node_from(
@@ -392,7 +397,7 @@ fn many_expanded_branches_keep_structure_without_pinning_json() {
     assert_eq!(collection.flatten_tree().len(), 6000);
 }
 
-/// 收起祖先后保留后代展开意图，但隐藏后代不再固定完整 JSON，重新展开时仍按元数据恢复槽位。
+/// Hide the ancestry information while retaining the intention to generate descendants. However, the structure of the descendants will no longer be in a complete JSON format. When re-expanding, the slots will still be restored based on the metadata.
 #[test]
 fn collapsed_ancestor_does_not_pin_expanded_descendant_payloads() {
     let node = node_from(
@@ -469,8 +474,8 @@ fn collapsed_ancestor_does_not_pin_expanded_descendant_payloads() {
     assert_eq!(collection.flatten_tree().len(), 11_000);
 }
 
-/// RPC 集合在首屏拉取等待期间或首次分页失败时必须抑制 `"没有项目"` 空态占位，
-/// 直到至少收到一页确认结果（包含总数为 0）且当前无错误才展示空态。
+/// RPC collections must suppress the empty-list placeholder during initial fetch loading or first-page failure,
+/// showing the empty state only after at least one confirmed page (including total 0) arrives with no error.
 ///
 /// @author kongweiguang
 #[test]

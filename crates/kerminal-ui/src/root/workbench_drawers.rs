@@ -1,4 +1,4 @@
-//! 紧凑工作台的抽屉绘制；焦点门禁和内容 Entity 生命周期仍由 Root 负责。
+//! Drawer rendering for the compact workbench; focus gating and content entity lifecycles remain owned by Root.
 //!
 //! @author kongweiguang
 
@@ -20,14 +20,14 @@ use crate::{features::connections::HostNavigation, theme::ThemeTokens};
 
 use super::{RootView, workbench::tool_rail_label};
 
-/// 左右留白作为同一布局快照传入，不读取或修改用户保存的停靠宽度。
+/// Left and right clearances arrive as part of the same layout snapshot; user-saved dock widths are neither read nor modified.
 pub(super) struct ToolDrawerLayout {
     pub left: f32,
     pub right: f32,
     pub width: f32,
 }
 
-/// 主机抽屉的宽度与右侧避让留白来自同一布局快照，不改写用户持久化的侧栏宽度。
+/// The host drawer's width and its right-side clearance come from the same layout snapshot, without rewriting the user's persisted sidebar width.
 ///
 /// @author kongweiguang
 pub(super) struct HostDrawerLayout {
@@ -35,9 +35,9 @@ pub(super) struct HostDrawerLayout {
     pub right_inset: f32,
 }
 
-/// 主机抽屉避开工具 Rail；关闭使用无折叠箭头的面板图标，并核对主机 owner。
-/// 底部复刻常驻侧栏底栏（设置与 `+` 新建/导入菜单），避免窄窗下丢失新增与导入入口。
-/// Escape 仍让搜索和菜单先消费，避免抽屉抢走子控件的键盘交互。
+/// The host drawer avoids the tool rail; closing uses the panel icon without a collapse arrow and verifies the host owner.
+/// The bottom replicates the resident sidebar's bottom bar (settings and the `+` new/import menu), so narrow windows do not lose the add/import entries.
+/// Escape still lets search and menus consume first, preventing the drawer from stealing child controls' keyboard interactions.
 ///
 /// @author kongweiguang
 pub(super) fn render_compact_host_drawer(
@@ -139,9 +139,9 @@ pub(super) fn render_compact_host_drawer(
         .into_any_element()
 }
 
-/// 抽屉以原 ToolId 约束 X、遮罩和 Escape 的关闭 owner；只接冒泡按键，Agent PTY 和子输入优先消费。
-/// 遮罩覆盖标题栏下方整个 body；仅面板按密度令牌留间距，避免把 Rail 或边缘露成可操作区域。
-/// 验收 feature 单独记录实际表面边界，普通元素 id 不承担原生绘制可观测性的契约。
+/// The drawer constrains the close owner of X, the scrim and Escape by the original ToolId; it only takes bubbling keystrokes, since the Agent PTY and child inputs consume first.
+/// The scrim covers the whole body below the title bar; only panels receive density-token spacing, so the rail or edges are not exposed as operable regions.
+/// The acceptance feature separately records actual surface bounds; ordinary element ids carry no contract of native-paint observability.
 ///
 /// @author kongweiguang
 pub(super) fn render_compact_tool_drawer(
@@ -237,7 +237,7 @@ pub(super) fn render_compact_tool_drawer(
     )
 }
 
-/// 抽屉复用右栏共享宽度并夹紧到真实剩余视口，非有限测量不进入用户布局偏好。
+/// The drawer reuses the right rail's shared width clamped to the real remaining viewport; non-finite measurements never enter user layout preferences.
 ///
 /// @author kongweiguang
 pub(super) fn tool_drawer_width(

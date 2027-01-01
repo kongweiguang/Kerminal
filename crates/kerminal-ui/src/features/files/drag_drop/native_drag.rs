@@ -1,4 +1,4 @@
-//! 为 Windows 外部文件拖放冻结文件选择与受管暂存任务。
+//! For Windows systems, dragging and dropping files requires selecting the appropriate file type, along with enabling the managed caching task.
 //!
 //! @author kongweiguang
 
@@ -52,7 +52,7 @@ struct DragProvider {
     completion: Mutex<Option<oneshot::Sender<DragCompletion>>>,
 }
 
-/// 只有暂存确实保留时才向原面板传递本机恢复目录。
+/// The local recovery directory is only passed back to the original panel when it is indeed saved temporarily.
 struct DragCompletion {
     outcome: ExternalFileDragOutcome,
     preserved_directory: Option<PathBuf>,
@@ -61,7 +61,7 @@ struct DragCompletion {
 struct DragOwner(Arc<DragOutSession>);
 
 impl ExternalFileDragOwner for DragOwner {
-    /// 未收到目标完成回执时保留原暂存目录，不能在释放鼠标后提前删除。
+    /// If the confirmation message indicating that the task has been completed is not received, the original temporary directory will be retained. However, it cannot be deleted before releasing the mouse button.
     ///
     /// @author kongweiguang
     fn preserve(&self) {
@@ -70,7 +70,7 @@ impl ExternalFileDragOwner for DragOwner {
 }
 
 impl DeferredFileDragProvider for DragProvider {
-    /// 首次按需读取目录清单，后续格式探测复用同一冻结快照。
+    /// The directory list is read for the first time as needed, and the same frozen snapshot is reused for format detection in subsequent processes.
     ///
     /// @author kongweiguang
     fn describe(&self) -> Result<Vec<ExternalFileDescriptor>, String> {
@@ -89,7 +89,7 @@ impl DeferredFileDragProvider for DragProvider {
             .collect())
     }
 
-    /// 队列任务在共享应用执行器运行，延迟准备仍沿用发起拖动时冻结的工作区来源。
+    /// Queue tasks are executed on the shared application executor. The delay in preparation still uses the workspace source from when the drag-and-drop operation was initiated.
     ///
     /// @author kongweiguang
     fn prepare(&self) -> Result<PreparedExternalFileDrag, String> {
@@ -159,21 +159,21 @@ impl DeferredFileDragProvider for DragProvider {
         ))
     }
 
-    /// 鼠标释放或 Escape 协作取消正在执行的应用任务及队列传输。
+    /// Release the mouse or use Escape to cancel the currently executing application tasks and queue transmissions.
     ///
     /// @author kongweiguang
     fn cancel(&self) {
         self.cancellation.cancel();
     }
 
-    /// OLE 只对已取消且未能收尾的准备使用异常截止。
+    /// OLE only applies exceptional deadlines to those tasks that have been canceled and still haven’t been cleaned up.
     ///
     /// @author kongweiguang
     fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
     }
 
-    /// 结果只回送原始面板；窗口关闭时接收端自然丢弃，不重新选择活动目标。
+    /// As a result, only the original panel is sent back. When the window closes, the received data is naturally discarded, and no new target is selected again.
     ///
     /// @author kongweiguang
     fn finish(&self, outcome: ExternalFileDragOutcome) {
@@ -224,7 +224,7 @@ impl DeferredFileDragProvider for DragProvider {
 }
 
 impl DragProvider {
-    /// 清单使用原始来源与 lease，在应用执行器中读取且只生成一次。
+    /// The list uses the original source and lease information. It is read during application execution, and generated only once.
     ///
     /// @author kongweiguang
     fn manifest(&self) -> Result<Arc<DragManifest>, String> {
@@ -253,8 +253,10 @@ impl DragProvider {
 }
 
 impl FilesPane {
-    /// 在系统接管前重验原目录代次并冻结工作区来源，延迟回执不能污染切换后的面板。
-    /// 入口仅供文件功能内的列表和树渲染调用，不向其它功能暴露拖拽状态。
+    /// Before the system takes over, recheck the generation of the original directory and freeze
+    /// the source of the workspace. Delays in acknowledgment should not contaminate the panel after
+    /// the switch. The interface is only used for list and tree rendering within file functions;
+    /// the drag-and-drop state is not exposed to other functions.
     ///
     /// @author kongweiguang
     pub(in crate::features::files) fn external_drag_payload(

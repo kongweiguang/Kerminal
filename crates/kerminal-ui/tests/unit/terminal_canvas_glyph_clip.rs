@@ -1,4 +1,4 @@
-//! 单列非 ASCII 字形右侧溢出裁剪回归：真实引擎快照、run 边界与安全分支。
+//! Single-column non-ASCII glyphs with overflow clipping in the right side, regression: real engine snapshots, run boundaries, and safe branches.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::*;
 const ICON_A: &str = "\u{f114}";
 const ICON_B: &str = "\u{f017}";
 
-/// 用真实终端引擎生成快照，确保空白、宽字尾列和 run 边界走与生产相同的解码路径。
+/// Generate snapshots using the real terminal engine. Ensure that the blank, wide trailing columns, and run boundaries follow the same decoding path as in production.
 ///
 /// @author kongweiguang
 fn snapshot_with_output(output: &str, columns: u16) -> RenderSnapshot {
@@ -34,7 +34,7 @@ fn snapshot_with_output(output: &str, columns: u16) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 读取指定 cell 列的真实文本 span，确认测试覆盖空白、宽字与组合簇分支。
+/// Read the actual text contained in the specified cell column. Ensure that the test covers cases involving empty cells, wide cells, and combined cluster branches.
 ///
 /// @author kongweiguang
 fn cell_text(row: &TerminalRow, column: u16) -> Option<&str> {
@@ -46,7 +46,7 @@ fn cell_text(row: &TerminalRow, column: u16) -> Option<&str> {
     })
 }
 
-/// 构造与生产 `cell_clip` 同源的最小网格，避免重复几何脚手架遮盖裁剪规则断言。
+/// Construct the smallest grid that is homologous to `cell_clip` for production purposes, to avoid overlapping geometric scaffolding covering the clip rules assertion.
 ///
 /// @author kongweiguang
 fn test_grid(metrics: &TerminalMetrics, columns: u16) -> TerminalPaintGrid<'_> {
@@ -65,7 +65,7 @@ fn test_grid(metrics: &TerminalMetrics, columns: u16) -> TerminalPaintGrid<'_> {
     }
 }
 
-/// 按单列字形调用生产裁剪判定，避免每个用例重复构造原始与可见列范围。
+/// Call the production clip judgment based on the single column character shape, to avoid repeatedly constructing the original and visible column ranges for each use case.
 ///
 /// @author kongweiguang
 fn clip_for(row: &TerminalRow, glyph: &str, column: u16, columns: u16) -> Range<u16> {
@@ -73,7 +73,7 @@ fn clip_for(row: &TerminalRow, glyph: &str, column: u16, columns: u16) -> Range<
     glyph_clip_columns(row, glyph, range.clone(), range, columns)
 }
 
-/// 单列图标只借用紧邻空白格；下一格有文字时停在图标右缘，ASCII 快路径不进入借用逻辑。
+/// Single icons only borrow from the adjacent empty space; when there is text in the next cell, the icon stops at the right edge of that cell. ASCII fast paths do not participate in the borrowing logic.
 ///
 /// @author kongweiguang
 #[test]
@@ -104,7 +104,7 @@ fn single_icon_borrows_one_blank_cell_without_covering_following_text() {
     assert_eq!(clip.size.width, grid.cell_width * 2.0);
 }
 
-/// 相邻图标、ASCII、中文、组合字符和跨 run 样式都按真实占用判定，仅显式空格允许借用。
+/// Adjacent icons, ASCII characters, Chinese characters, combined characters, and cross-run styles are all determined based on their actual usage. Only explicit spaces are allowed to be borrowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn occupied_neighbors_and_run_boundaries_prevent_or_allow_overhang() {
     assert_eq!(clip_for(row, ICON_A, 0, 8), 0..1);
 }
 
-/// 视口末列没有可确认右邻，缺失覆盖或宽字 spacer 不视为空白，扩展不越过可见列。
+/// In the last column of the viewport, there are no adjacent elements that can be considered as “right neighbors”. Any missing elements or wide spaces between them are not considered empty. The expansion does not exceed the visible columns.
 ///
 /// @author kongweiguang
 #[test]
@@ -214,7 +214,7 @@ fn viewport_edge_and_unproven_blank_cells_stay_strict() {
     assert!(!terminal_cell_is_blank(&spacer_neighbor, 1));
 }
 
-/// 背景、选区与高亮仍严格按逻辑列绘制；字形裁剪放宽不扩张任何背景宽度。
+/// The background, selection area, and highlighted regions are still drawn in a logical order; the clipping of characters does not expand any background width.
 ///
 /// @author kongweiguang
 #[test]
@@ -292,7 +292,7 @@ fn backgrounds_selection_and_highlights_keep_logical_cell_width() {
     assert_eq!(clip_for(row, ICON_A, 0, 8), 0..2);
 }
 
-/// 额外测量仅覆盖通用私用区单码位（含补充平面），Powerline 接缝段、多码位与普通字符均不参与。
+/// The additional measurements only apply to single-bit areas within the general private zone (including supplementary planes). Powerline joints, multi-bit areas, and ordinary characters are not included in these measurements.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,12 +314,12 @@ fn private_use_gate_covers_supplementary_planes_and_excludes_powerline() {
     }
 }
 
-/// 只有实际墨迹超出单元格才返回最小等比缩放；已装下、仅需平移与无效尺寸分支保持安全。
+/// Only when the actual amount of text exceeds the boundaries of the cell will a minimum scale adjustment be applied. Text that has already been placed in its correct positions can remain unchanged, while branches with invalid sizes will not be scaled at all.
 ///
 /// @author kongweiguang
 #[test]
 fn icon_fit_scale_uses_actual_ink_bounds_and_minimal_scale() {
-    // 官方 Maple Mono NF 20px 下的 F114 墨迹框：宽 18.48px 高于 12px 单元格。
+    // According to the official specifications for Maple Mono NF 20px, the F114 ink box should have a width of 18.48px, with the cell height being greater than 12px.
     let ink = Bounds {
         origin: point(px(0.0), px(6.92)),
         size: size(px(18.48), px(16.16)),
@@ -374,8 +374,10 @@ fn icon_fit_scale_uses_actual_ink_bounds_and_minimal_scale() {
     }
 }
 
-/// Linux 设备像素定位对 1×/1.5× 与分数格边界保留量化余量：放不下返回收缩比例，
-/// 放得下时基线对齐整数设备像素并夹紧在格内安全区间。
+/// For Linux devices, pixel positioning for 1×/1.5× formats and fractional grid boundaries requires
+/// some quantization margins. If there isn’t enough space to accommodate the return contraction
+/// ratio, the baseline will be aligned with integer device pixels, and the values will be clamped
+/// within the safe range of the grid.
 ///
 /// @author kongweiguang
 #[test]

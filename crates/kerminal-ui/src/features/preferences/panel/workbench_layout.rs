@@ -1,4 +1,4 @@
-//! 工作台布局的有界末意图队列；写入仍由同一个 settings 草稿及 CAS owner 承担。
+//! Bounded last-intent queue for workbench layout; writes are still carried out by the same settings draft and CAS owner.
 //!
 //! @author kongweiguang
 
@@ -8,25 +8,25 @@ use gpui_kit::Context;
 use kerminal_application::{PublicErrorCode, preferences::WorkbenchLayoutSettings};
 use kerminal_domain::preferences::ConfigurationMode;
 
-/// request 只关联原意图和回执，不表示保存已经开始或成功。
+/// A request only associates the original intent with its receipt; it does not mean saving has started or succeeded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WorkbenchLayoutIntent {
     request_id: u64,
     layout: WorkbenchLayoutSettings,
 }
 
-/// 最多保留一个在途值和一个末意图；保存资格始终读取现有 ConfigDraft 状态。
+/// Keep at most one in-flight value and one last intent; save eligibility always reads the existing ConfigDraft state.
 #[derive(Default)]
 pub(super) struct WorkbenchLayoutRequests {
     next_request_id: u64,
     pending: Option<WorkbenchLayoutIntent>,
     in_flight: Option<WorkbenchLayoutIntent>,
-    /// 读回 Ready 不是重放授权；只有新显式意图或相等事实核对可以解除此 fence。
+    /// Reading back Ready is not a replay authorization; only a new explicit intent or an equal-fact verification can lift this fence.
     blocked_after_failure: bool,
 }
 
 impl WorkbenchLayoutRequests {
-    /// 新显式手势覆盖尚未发送的旧意图，但绝不改变原在途请求的关联。
+    /// A new explicit gesture overrides an unsent older intent, but never changes the association of the original in-flight request.
     ///
     /// @author kongweiguang
     fn request(&mut self, layout: WorkbenchLayoutSettings) -> u64 {
@@ -37,7 +37,7 @@ impl WorkbenchLayoutRequests {
         request_id
     }
 
-    /// 取走末意图之前同时检查在途 owner 和失败 fence，避免创建并行写或自动重试。
+    /// Before taking the last intent, check both the in-flight owner and the failure fence, avoiding parallel writes or automatic retries.
     ///
     /// @author kongweiguang
     fn begin(&mut self) -> Option<WorkbenchLayoutIntent> {
@@ -49,7 +49,7 @@ impl WorkbenchLayoutRequests {
         Some(intent)
     }
 
-    /// 回执只结束原在途值；失败时保留更晚意图，并锁住后续自动 flush。
+    /// A receipt only concludes the original in-flight value; on failure, keep the newer intent and lock subsequent automatic flush.
     ///
     /// @author kongweiguang
     fn finish(&mut self, succeeded: bool) -> Option<WorkbenchLayoutIntent> {
@@ -63,7 +63,7 @@ impl WorkbenchLayoutRequests {
         Some(intent)
     }
 
-    /// 普通设置写入的未知或冲突同样保护尚未发送的布局，读回不得变成隐式提交授权。
+    /// Unknown or conflict outcomes of ordinary settings writes likewise protect unsent layout intents; read-back must not become an implicit commit authorization.
     ///
     /// @author kongweiguang
     fn block_on_settings_error(&mut self, code: PublicErrorCode) {
@@ -77,7 +77,7 @@ impl WorkbenchLayoutRequests {
         }
     }
 
-    /// 明确核对只确认当前读回事实与末意图相等，差异不触发写入或清除失败 fence。
+    /// Explicit verification only confirms the current read-back fact equals the last intent; differences neither trigger writes nor clear the failure fence.
     ///
     /// @author kongweiguang
     fn confirm_readback(
@@ -97,7 +97,7 @@ impl WorkbenchLayoutRequests {
         self.pending.take()
     }
 
-    /// 退出与更新须检查实际待办，而不能把干净草稿误认为布局队列也已落盘。
+    /// Exit and update must check actual pending work, rather than mistaking a clean draft for the layout queue already being persisted.
     ///
     /// @author kongweiguang
     fn has_pending(&self) -> bool {
@@ -105,7 +105,7 @@ impl WorkbenchLayoutRequests {
     }
 }
 
-/// 自动布局提交只接受干净 Ready 草稿，不携带其它未保存输入跨过 settings CAS。
+/// Automatic layout commits only accept clean Ready drafts, never carrying other unsaved inputs across the settings CAS.
 ///
 /// @author kongweiguang
 fn workbench_layout_save_ready(
@@ -119,8 +119,8 @@ fn workbench_layout_save_ready(
 }
 
 impl PreferencesPanel {
-    /// Root 只从显式布局手势提交逻辑内容尺寸；返回序号供 Root 拒收会回滚新布局的旧收据。
-    /// busy/dirty 时仅合并末意图，不修改或提交用户草稿。
+    /// Root only commits logical content sizes from explicit layout gestures; the returned sequence lets Root reject stale receipts that would roll back newer layouts.
+    /// When busy/dirty, only merge the last intent without modifying or committing the user draft.
     ///
     /// @author kongweiguang
     pub fn request_workbench_layout(
@@ -134,8 +134,8 @@ impl PreferencesPanel {
         request_id
     }
 
-    /// Root 在普通保存、加载或显式丢弃后可再次尝试；失败后的 Ready 不构成重放授权。
-    /// 不直接安装应用快照，避免覆盖其它未保存输入，也不建立第二个 settings 写入 owner。
+    /// Root may retry after ordinary saving, loading, or explicit discarding; a Ready after failure is not a replay authorization.
+    /// Never install application snapshots directly, avoiding overwriting other unsaved inputs or creating a second settings write owner.
     ///
     /// @author kongweiguang
     pub fn flush_pending_workbench_layout(&mut self, cx: &mut Context<Self>) {
@@ -185,23 +185,23 @@ impl PreferencesPanel {
         self.fail_workbench_layout_save(PublicErrorCode::Invalid, message, cx);
     }
 
-    /// Root 必须在普通退出与更新安装的最终 Preferences 门禁前检查，不能静默丢弃队列。
+    /// Root must check before the final Preferences gate of ordinary exit and update installation; the queue must not be silently dropped.
     ///
     /// @author kongweiguang
     pub fn has_pending_workbench_layout(&self) -> bool {
         self.workbench_layout_requests.has_pending()
     }
 
-    /// 退出只等待实际布局写入的收据；未发送的 dirty/失败队列仍须经过原草稿门禁。
-    /// 此处只投影唯一 owner 的在途事实，不在 Root 复制保存状态。
+    /// Exit only waits for receipts of actual layout writes; unsent dirty/failed queues must still pass the original draft gate.
+    /// This only projects the unique owner's in-flight facts, never duplicating save state in Root.
     ///
     /// @author kongweiguang
     pub fn is_workbench_layout_save_in_flight(&self) -> bool {
         self.workbench_layout_requests.in_flight.is_some()
     }
 
-    /// 仅供用户明确读回核对后的动作调用，不能由 watcher 自动调用或在差异时重放。
-    /// 相等只确认当前配置已具备目标事实，不宣称原未知写入必然成功。
+    /// Only callable by actions after explicit user read-back verification; never invoked automatically by the watcher or replayed on differences.
+    /// Equality only confirms the current configuration already holds the target fact, never claiming the original unknown write necessarily succeeded.
     ///
     /// @author kongweiguang
     pub fn confirm_workbench_layout_readback(&mut self, cx: &mut Context<Self>) -> bool {
@@ -232,7 +232,7 @@ impl PreferencesPanel {
         true
     }
 
-    /// 成功路径使用应用确认的布局值，允许后端校验规范化；Root 自行按序号保护更晚 RAM 意图。
+    /// The success path uses the application-confirmed layout value, allowing backend validation normalization; Root protects newer RAM intents by sequence itself.
     ///
     /// @author kongweiguang
     pub(super) fn finish_workbench_layout_saved(
@@ -250,7 +250,7 @@ impl PreferencesPanel {
         true
     }
 
-    /// 失败只回报原 request 并保留末意图；现有草稿继续负责 Failed/Conflict/Unknown 门禁。
+    /// Failure only reports the original request and keeps the last intent; the existing draft continues to own the Failed/Conflict/Unknown gates.
     ///
     /// @author kongweiguang
     pub(super) fn fail_workbench_layout_save(

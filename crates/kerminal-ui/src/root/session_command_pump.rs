@@ -1,4 +1,4 @@
-//! 按会话 FIFO 调度终端输入与控制命令，并在真实 ACK 后推进界面状态。
+//! Scheduling terminal input and control commands based on sessions, and advancing the interface state after actual acknowledgment.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use kerminal_domain::{
 };
 use kerminal_terminal::{input::TerminalInputEvent, snapshot::RenderSnapshotRequest};
 
-/// 同一次 writer 回执的状态与证据一起传递，避免将不同代次的提交证明或 Shell 回读混用。
+/// The state of the read-back from the same generation is transmitted together with the evidence, to avoid mixing submissions from different generations or Shell read-back operations.
 struct UiInputAcknowledgement {
     request: UiTerminalInputRequest,
     context: TerminalCommandContext,
@@ -36,8 +36,10 @@ struct UiInputAcknowledgement {
     has_later_batch_input: bool,
 }
 
-/// 准入拒绝或失败回执只抑制同一 session 的同一尺寸；改变布局后允许新尝试，不建立重绘重试循环。
-/// 绑定失效时由 Root 清理条目，旧 session 的失败不会阻断重连或其它 pane。
+/// Admission rejection or failure receipts only suppress the same size for the same session. After
+/// the layout is changed, new attempts are allowed without creating a redrawing retry cycle. When
+/// the binding becomes invalid, the Root cleans up the entries. Failures of old sessions do not
+/// prevent reconnection or other panes.
 ///
 /// @author kongweiguang
 pub(super) fn allow_canvas_resize_after_failure(
@@ -55,7 +57,7 @@ pub(super) fn allow_canvas_resize_after_failure(
     }
 }
 
-/// 只有同一 binding 的权威观测能证明 resize 目标已结束；缺失或错代观测保留原有错误路径。
+/// Only authoritative observations from the same binding can confirm that the resizing process has been completed. Missing or incorrect observations will retain the original error paths.
 ///
 /// @author kongweiguang
 pub(super) fn observation_proves_session_not_running(
@@ -68,8 +70,9 @@ pub(super) fn observation_proves_session_not_running(
     })
 }
 
-/// 仅吞掉精确 UI binding 已被 pane、目标和 generation 观测为 ended 后的迟到 Focus 回执。
-/// 普通输入、缺失观测、Running 状态或任何错代结果都继续显示真实 writer 错误。
+/// Only those Focus receipts that have been marked as “ended” due to incorrect UI bindings are
+/// considered to be processed. Normal input messages, observations that are missing, messages in
+/// the “Running” state, and any other errors will still display the actual writer’s error message.
 ///
 /// @author kongweiguang
 pub(super) fn focus_failure_is_proven_ended(
@@ -90,14 +93,14 @@ pub(super) fn focus_failure_is_proven_ended(
         && observation_proves_session_not_running(receipt_binding, observation)
 }
 
-/// 焦点报告是自动事件，传输占用拒绝不应与已有传输面板重复提示；其他失败仍需可见。
+/// The "Focus Report" is an automatic event. The refusal to transmit due to certain reasons should not be considered as a duplicate notification compared to existing transmission panels. All other failures still need to be indicated clearly.
 ///
 /// @author kongweiguang
 pub(super) fn zmodem_focus_busy_is_silent(focus_report: bool, error: &AppError) -> bool {
     focus_report && matches!(error, AppError::Conflict { context } if *context == ZMODEM_INPUT_BUSY)
 }
 
-/// 只从当前 owner 对应的 pane 读取同目标服务观测，供 resize 与焦点回执共用同一身份门禁。
+/// Only reads the same target service observations from the pane corresponding to the current owner, so that the resize and focus notifications can share the same identity gate.
 ///
 /// @author kongweiguang
 fn panel_observation_for_receipt(
@@ -120,7 +123,7 @@ fn panel_observation_for_receipt(
         .then(|| (target.clone(), observation))
 }
 
-/// 队列项派发时固定真实 owner 与已知 binding，回执不再跟随活动 Tab 或物理焦点。
+/// When tasks are distributed through the queue system, the actual owner of the task and the associated binding are fixed. Therefore, no more notifications are displayed along with the activity tab or physical focus of the task.
 struct SessionCommandReceipt {
     session_id: SessionId,
     owner: SessionOwner,
@@ -129,7 +132,7 @@ struct SessionCommandReceipt {
     selection_scroll: Option<SelectionScrollReceipt>,
 }
 
-/// 边缘滚动回执固定派发时的手势与请求代次，不能被后续拖选覆盖。
+/// The gestures used for fixed distribution during generation cannot be overwritten by subsequent drag-and-drop operations.
 #[derive(Clone)]
 struct SelectionScrollReceipt {
     binding: UiSessionBinding,
@@ -145,7 +148,7 @@ enum SessionCommandBindingSource {
 }
 
 impl SessionCommandReceipt {
-    /// 输入与运行态 resize 沿用 live binding；视口滚动使用只读 view binding并保留边缘手势回执身份。
+    /// For input and runtime resizing operations, the same live binding method is used. For viewport scrolling, read-only view-binding is employed, while the identity of the edge gestures remains intact.
     ///
     /// @author kongweiguang
     fn capture(
@@ -206,7 +209,7 @@ impl SessionCommandReceipt {
     }
 }
 
-/// 可见性不是 owner 生命周期；仅真实关闭、移除或当前 Agent 视图换绑才撤销该路由。
+/// Visibility isn’t part of the owner’s lifecycle. The route is only revoked when the agent is actually closed, removed, or has its view changed.
 ///
 /// @author kongweiguang
 fn session_command_owner(
@@ -258,7 +261,7 @@ fn session_command_view_owner(
     )
 }
 
-/// 只读滚动/历史重排只依赖 view binding；运行态 resize 同时要求 live 与 view binding 相同。
+/// Read-only scrolling/historical rearrangement only rely on view binding. In the case of runtime resizing, both live binding and view binding are required.
 ///
 /// @author kongweiguang
 fn session_work_binding_is_current(
@@ -282,7 +285,7 @@ fn session_work_binding_is_current(
     }
 }
 
-/// 先判定派发 owner 和 binding 是否仍有效，再保留原始结果；不按错误码吞掉当前 owner 的失败。
+/// First, determine whether the assignments of “owner” and “binding” are still valid. If they are valid, then keep the original results. If not, do not ignore the current “owner” due to incorrect error codes.
 ///
 /// @author kongweiguang
 fn accept_session_command_result(
@@ -302,9 +305,9 @@ fn accept_session_command_result(
     Some(result)
 }
 
-/// 将可信 command context 压成固定有限数字码；日志只保留状态类别，不格式化正文或上下文对象。
+/// The trusted command context is compressed into a fixed number of digits. Only the status categories are retained in the log; the text and context details are not formatted at all.
 ///
-/// 0 表示可用，1..=11 对应当前 unavailable reason 枚举，255 表示没有匹配 binding 的缓存上下文。
+/// 0 indicates that the resource is available. Values from 1 to 11 correspond to various reasons for resource unavailability. The value 255 indicates that there are no matching cache contexts for this resource.
 /// @author kongweiguang
 fn terminal_command_unavailable_reason_code(context: Option<&TerminalCommandContext>) -> i64 {
     let Some(context) = context else {
@@ -328,7 +331,7 @@ fn terminal_command_unavailable_reason_code(context: Option<&TerminalCommandCont
     }
 }
 
-/// 只有会写入终端的按键、文本和粘贴会回到底部；焦点与鼠标报告不能改变阅读位置。
+/// Only those buttons, texts, and pastes that are written to the terminal will be moved to the bottom of the list. The focus and mouse position cannot be changed during this process.
 ///
 /// @author kongweiguang
 fn input_returns_viewport_to_bottom(event: &TerminalInputEvent) -> bool {
@@ -341,7 +344,7 @@ fn input_returns_viewport_to_bottom(event: &TerminalInputEvent) -> bool {
     )
 }
 
-/// 只有当前 UI pane 的完整 binding 匹配时才废弃旧 viewport 绘制回执。
+/// The old viewport notification display will be abandoned only when the current UI panel’s configuration matches exactly.
 ///
 /// @author kongweiguang
 fn invalidate_workspace_snapshot_for_scroll(
@@ -369,7 +372,7 @@ fn invalidate_workspace_snapshot_for_scroll(
 }
 
 impl RootView {
-    /// 焦点报告与队列共用实际 owner 判定；Agent 未 Running 时拒绝旧请求及迟到回执。
+    /// Focus reports and queue operations use the same method for determining the actual owner of the resource. Requests are rejected when the agent is not running, as well as those with overdue acknowledgments.
     ///
     /// @author kongweiguang
     pub(super) fn session_command_owner(&self, session_id: &SessionId) -> Option<SessionOwner> {
@@ -387,7 +390,7 @@ impl RootView {
         )
     }
 
-    /// 只为历史视口读取 owner，不应用 Agent 写入态门禁；精确 view binding 仍在队列与回执处验证。
+    /// Only the owner is read from the historical viewport. The gate should not be written by the agent; the precise view binding is still verified in the queue and acknowledgment.
     ///
     /// @author kongweiguang
     pub(super) fn session_command_view_owner(
@@ -402,9 +405,13 @@ impl RootView {
         )
     }
 
-    /// 只用真实 FIFO ACK 推进建议和命令行投影；后续 CAS work 各自单次装箱并按 ACK 串行入队。
-    /// 焦点报告只刷新真实上下文，不把无编辑语义的通知交给正文/建议编辑器。
-    /// 批内前序 ACK 先推进投影，建议探测只在最新 ACK 后考虑启动，以免读取中间状态。
+    /// Only real FIFO ACKs are used to advance suggestions and command-line projections. Subsequent
+    /// CAS operations are processed individually, with each operation being enqueued in serial
+    /// order based on the corresponding ACK. Focus reports only refresh the actual context;
+    /// notifications without editorial significance are not passed to the text/suggestion editor.
+    /// Pre-acknowledgments within a batch are used to advance projections first. Suggestions are
+    /// considered only after the latest ACK has been processed, to avoid reading intermediate
+    /// states.
     ///
     /// @author kongweiguang
     fn complete_ui_input_ack(
@@ -457,7 +464,7 @@ impl RootView {
                     .apply_ack(ticket, &request, &context);
             }
         } else if acceptance.is_some() {
-            // 建议替换由自己的 CAS 计划驱动，Root 不把多事件替换伪装成逐键行编辑。
+            // It is recommended to replace the current behavior, which is driven by the user’s own CAS plan. The Root should avoid disguising multiple-event replacements as individual key-based edits.
             self.command_line_projection
                 .invalidate_binding(&request.binding);
         }
@@ -590,9 +597,13 @@ impl RootView {
         }
     }
 
-    /// 同一次后台任务按原 writer 逐项发送已经排队的字符，以免每个字符都往返 GPUI 才能派发下一项。
-    /// 仍先核对精确绑定再按序处理真实回执。关闭时只有已经取得派发资格的一项可以继续。
-    /// 批次直接交接已收集的输入，保留逐项回执所需的上下文。
+    /// In the same background task, the characters that have already been queued will be sent one
+    /// by one using the original writer. This prevents each character from having to go through
+    /// multiple trips to the GPUI before the next item can be dispatched. The system still checks
+    /// for accurate bindings before processing the actual receipts in order. When shutting down,
+    /// only the item that has already received dispatching permission can continue to be processed.
+    /// The batch of data is directly transferred to the next stage, while the context required for
+    /// each individual receipt remains intact.
     ///
     /// @author kongweiguang
     fn dispatch_plain_text_batch(
@@ -681,7 +692,7 @@ impl RootView {
                             }
                         }
                     }
-                    // 批内的快照可能早于末次回底。收尾补读一次，确保中间视口不会成为最终画面。
+                    // The snapshots within a batch may be earlier than the last snapshot. It’s necessary to perform a final cleanup to ensure that the intermediate viewports won’t become the final image.
                     if invalidate_workspace_snapshot_for_scroll(root, &binding)
                         && let SessionOwner::Ui { tab_id, pane_id } = &binding.owner
                         && root
@@ -702,7 +713,7 @@ impl RootView {
         .detach();
     }
 
-    /// 已确认追加才后台记录排序反馈；目标失配或存储故障不改变终端输入和回执。
+    /// It has been confirmed that any additional changes will be recorded in the backend for sorting purposes. Any target mismatches or storage failures will not affect the terminal inputs and acknowledgments.
     fn record_confirmed_suggestion_feedback(
         &self,
         acceptance: &command_suggestions::TerminalSuggestionAcceptance,
@@ -739,7 +750,7 @@ impl RootView {
         .detach();
     }
 
-    /// 一个固定 binding 的广播目标拒绝 CAS 后，停止其余待发项并同步清除工具视图的活动态。
+    /// When a broadcast target with a fixed binding rejects a CAS request, all remaining pending tasks will be stopped, and any active states in the tool view will be cleared simultaneously.
     fn fail_broadcast_input(&mut self, generation: u64, message: String, cx: &mut Context<Self>) {
         if self.broadcast_generation != generation || self.broadcast_session_ids.is_none() {
             return;
@@ -774,16 +785,26 @@ impl RootView {
         cx.notify();
     }
 
-    /// 从按会话 FIFO 启动有限并发任务；SelectionScroll 以真实快照 revision 回 ACK，避免旧画面确认新滚动。
-    /// UiInput work 在执行端解箱，避免重复复制可能较大的输入正文。
-    /// 运行态 PTY resize 只有成功 ACK 才更新确认尺寸，失败后抑制同尺寸的重绘重试。
-    /// 搜索坐标绑定渲染 revision；失败补偿保留快照时重查，成功重排交由新快照接受后刷新。
-    /// Exited/Failed 的 pane 用只读 view binding 滚动和重排历史；回执只更新 view grid，不记作 PTY ACK。
-    /// 可靠的 tracked Enter 保留原命令块 writer；历史在它返回 ACK 后独立追加，失败不回滚或重放输入。
-    /// 普通 Enter 仅输出静态诊断码与有界状态数字，不记录命令、字符、目标标识或上下文 Debug。
-    /// 回执固定派发时的视图 owner；换 Agent 视图不撤销已受理的后台工作，只拒收旧视图结果。
-    /// 关闭通过独立门禁撤销待发项，已经派发的旧结果只释放 FIFO 槽位，不覆盖当前全局状态。
-    /// 持续广播项若在出队时发现固定 binding 失效，按捕获代次停止并反馈，不能静默丢弃或影响新代。
+    /// Start limited concurrent tasks based on the session FIFO; SelectionScroll rolls back to the
+    /// real snapshot revision to avoid confirming new scrolling with old images. UiInput processing
+    /// is performed on the execution side to prevent duplicate copying of input text. In the
+    /// running state, PTY resizing updates the size only after successful acknowledgment; if it
+    /// fails, it suppresses retries for the same size. Search coordinates are bound to the render
+    /// revision; if it fails, the snapshot is rechecked; if successful, the arrangement is updated
+    /// after being accepted by the new snapshot. For panes that have exited/failed, the history is
+    /// scrolled and rearranged using a read-only view binding; the acknowledgment only updates the
+    /// view grid, not recorded as a PTY acknowledgment. Reliable tracked Enter retains the original
+    /// command block writer; historical data is appended independently after it returns an
+    /// acknowledgment; failures do not roll back or replay the input. Regular Enter only outputs
+    /// static diagnostic codes and bounded status numbers, without recording commands, characters,
+    /// target identifiers, or context Debug. The acknowledgment always assigns the view owner at
+    /// the time of distribution; when switching agents, the already processed background tasks are
+    /// not canceled, only the old view results are rejected. Closing an item through the
+    /// independent gate cancels pending items. Existing old results that have been distributed are
+    /// only freed from the FIFO slot, without overwriting the current global state. If a
+    /// continuously broadcast item encounters a fixed binding failure during dequeuing, it stops
+    /// according to the captured generation and provides feedback. It cannot be silently discarded
+    /// or affect new generations.
     ///
     /// @author kongweiguang
     fn start_session_command_pump(&mut self, cx: &mut Context<Self>) {
@@ -824,7 +845,7 @@ impl RootView {
                 })
                 .map(|owner| SessionCommandReceipt::capture(&ready, owner, input_binding));
             let Some(receipt) = receipt else {
-                // 持续广播的 binding 失效必须停掉同代剩余目标并反馈；代次门禁保护新一轮广播。
+                // The continuous broadcast of the binding must be stopped for the remaining targets in the same generation, and feedback should be provided. The generation gate protection is necessary to enable a new round of broadcasting.
                 if let session_queue::SessionWork::UiInput(work) = &ready.work
                     && let session_queue::InputOrigin::Broadcast(generation) = work.origin
                 {
@@ -834,7 +855,7 @@ impl RootView {
                         cx,
                     );
                 }
-                // 其它退出或换代 work 只释放 FIFO 槽位，绝不尝试旧写入或旧滚动。
+                // Other exit or replacement operations only release the FIFO slots. They never attempt to write data to existing slots or perform any scrolling operations.
                 self.session_commands.complete(&ready.session_id);
                 continue;
             };
@@ -904,7 +925,7 @@ impl RootView {
                 }
                 _ => None,
             };
-            // 只在该 session FIFO 真正出队后读取已 ACK 的投影，避免快打时提前绑定旧 input_generation。
+            // Only read the projections that have been acknowledged after they are actually dequeued from the session FIFO. This prevents premature binding of old inputs during fast processing.
             let is_direct_enter = matches!(
                 &ready.work,
                 session_queue::SessionWork::UiInput(work)
@@ -941,7 +962,7 @@ impl RootView {
                         .map(|(before, submission)| {
                             let mut input = work.request.clone();
                             input.expected_context = Some(submission.expected_context);
-                            // 应用端仅在 Tracked/plain Enter 完整 ACK 后关联已过滤命令正文。
+                            // The application side only associates the filtered command text after receiving a complete ACK response from Tracked/Plain Enter.
                             input.projection = UiInputProjection::Tracked;
                             (input, submission.command, before)
                         })
@@ -1439,7 +1460,7 @@ impl RootView {
                             false
                         }
                     };
-                    // 先处理 ACK/失败并在需要时将接受计划的下一事件放到同一 lane 队首，再释放当前 in-flight。
+                    // First, handle any ACK/failure cases. When necessary, place the next scheduled event at the head of the same queue. Then, release the currently processing tasks.
                     root.session_commands.complete(&completion_session_id);
                     root.start_pending_suggestion_snapshot(cx);
                     if !succeeded {
@@ -1500,7 +1521,7 @@ impl RootView {
                         }
                     } else if let Some(size) = resize_size {
                         if ended_resize_is_observed {
-                            // ended 的 live resize 失败不锁住后续只读历史重排。
+                            // The attempt to resize the live version failed. No locking mechanism is applied during subsequent read-only operations for historical data rearrangement.
                             root.failed_session_resizes.remove(&completion_session_id);
                         } else {
                             root.failed_session_resizes
@@ -1563,7 +1584,7 @@ impl RootView {
         }
     }
 
-    /// 仅对精确 UI view binding 排队 ended pane 的网格重排，并沿用 session FIFO 保序。
+    /// Only the grid layout of the “Queue Ended” panel for precise UI view bindings is modified. The order preservation mechanism based on session FIFO is still applied.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_history_view_resize(
@@ -1642,7 +1663,7 @@ impl RootView {
         true
     }
 
-    /// 仅接受仍由原只读 owner 持有的拖选滚动，并让请求代次随 FIFO 回执原样往返。
+    /// Only those selections still held by the original read-only owner are accepted. The request generation is allowed to travel back and forth along with the FIFO acknowledgment.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_terminal_selection_scroll(
@@ -1672,12 +1693,17 @@ impl RootView {
         )
     }
 
-    /// 将输入和控制项放入唯一 session FIFO；准入覆盖来源与票据后移动同一 work Box，正文仅在 ACK 后推进。
-    /// 只接收仍由明确 owner 持有的会话，避免已经移除的 pane 使旧焦点或 resize 绕过关闭门禁。
-    /// 滚动/SelectionScroll/HistoryResize 只需精确只读 view binding；运行态 resize 要求 live 与 view binding 同代。
-    /// 固定绑定的焦点通知不参与命令行编辑票据；其真实 writer ACK 仍在同一 lane 返回。
-    /// committed Text 只有经精确已知行 edit ticket 核验后才改为 Tracked，未知输入保留失效语义。
-    /// 滚轮批次不签发行编辑票据，但入队前仍须失效绑定投影，避免旧命令行状态被后续 Enter 复用。
+    /// The input and control items are placed in a unique session FIFO; admission covers the source
+    /// and tickets, and then the same work box is moved. The main content is only advanced after
+    /// ACK. Only sessions still held by explicit owners are accepted, to avoid old focus or
+    /// resizing from being bypassed by closing the gate. Scroll/SelectionScroll/HistoryResize only
+    /// require precise read-only view binding; live resize requires the same generation as the view
+    /// binding. Fixed focus notifications do not participate in command line editing of tickets;
+    /// their actual writer ACK is still returned on the same lane. Committed Text is only marked as
+    /// Tracked after precise verification of the edit ticket; unknown inputs remain with an invalid
+    /// semantic state. Rollover batches do not sign off on edit tickets, but the binding projection
+    /// must be invalidated before being enqueued, to prevent the old command line state from being
+    /// reused later.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_session_command(
@@ -1764,7 +1790,7 @@ impl RootView {
                     || self.terminal_view_bindings.get(session_id) != Some(binding)
             }),
         };
-        // 结束会话只留只读视口 binding；所有 shell 写入仍要求活动输入 handler 和 Running owner。
+        // End the session, leaving only read-only viewbindings; all shell writes still require an active input handler and a running owner.
         let unavailable = owner_unavailable || binding_unavailable;
         if broadcast_input {
             if let Some(targets) = self.broadcast_session_ids.as_ref() {
@@ -1811,7 +1837,7 @@ impl RootView {
                         .promote_registered_committed_text(&mut work.request, ticket.as_ref());
                     command_line_ticket = ticket.clone();
                     work.command_line_ticket = ticket;
-                    // 生产者不能预置来源或票据来授权命令行跟踪写入。
+                    // Producers cannot specify sources or tickets to authorize command-line tracking.
                     work.origin = session_queue::InputOrigin::Direct;
                     let session_id = work.request.binding.session_id.clone();
                     if work.wheel_input {
@@ -1856,7 +1882,7 @@ impl RootView {
         };
 
         if let Err(error) = result {
-            // 未进入 FIFO 的尺寸也不能随 notify 反复准入；这里只抑制重绘，不提交 pending 或伪造 PTY ACK。
+            // Dimensions that do not enter the FIFO cannot be admitted again through notify; this only prevents repainting, without submitting pending requests or creating fake PTY ACKs.
             if let Some((session_id, size)) = resize_target.as_ref() {
                 self.failed_session_resizes
                     .insert(session_id.clone(), *size);

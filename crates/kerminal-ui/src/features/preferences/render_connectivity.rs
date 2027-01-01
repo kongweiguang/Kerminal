@@ -1,4 +1,4 @@
-//! 设置页内的外部启动与协议注册状态。
+//! External-launch and protocol registration state inside the settings page.
 //!
 //! @author kongweiguang
 
@@ -101,8 +101,8 @@ const LAUNCH_SOURCES: [(ExternalLaunchToolSetting, &str, &str); 7] = [
 ];
 
 impl PreferencesPanel {
-    /// 外部启动页采用统一限宽表单原语：顶部说明与安全提示、扁平分组开关与协议注册、
-    /// 紧凑来源切换网格以及可折叠的一键复制命令示例，断点按真实可读宽度决策。
+    /// The external-launch page uses the unified width-limited form primitives: top description and security hints, flat grouped switches and protocol registration,
+    /// a compact source picker grid, and collapsible one-click-copy command examples; breakpoints are decided by the real readable width.
     ///
     /// @author kongweiguang
     pub(super) fn render_external_launch(
@@ -585,8 +585,8 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 搜索定位应展开命中的原生 disclosure，而密钥编辑区始终可见，不维护重复展开状态。
-    /// 展开 MCP 连接信息时同步触发网卡地址刷新，确保搜索直达局域网配置时能立即列出可用地址。
+    /// Search targeting should expand the hit native disclosure, while the key editing area is always visible; no duplicate expansion state is maintained.
+    /// Expanding the MCP connection info also triggers a network-address refresh, ensuring a search jumping straight to LAN configuration can immediately list available addresses.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn reveal_connectivity_target(
@@ -615,7 +615,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 命令模板以紧凑等宽代码行呈现，每行提供一键复制入口并在页尾安静回显复制状态。
+/// Command templates are rendered as compact monospace code lines, each with a one-click copy entry; copy status is quietly echoed at the page footer.
 ///
 /// @author kongweiguang
 fn launch_command_rows(theme: ThemeTokens, cx: &Context<PreferencesPanel>) -> impl IntoElement {

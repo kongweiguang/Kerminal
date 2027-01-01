@@ -1,8 +1,8 @@
-//! 端到端加密配置同步的“首次引导 / 编辑连接”向导视图。
+//! "First-time onboarding / edit connection" wizard views for end-to-end encrypted configuration sync.
 //!
-//! 从 `render_sync.rs` 拆出以保持每个视图文件职责单一、结构简洁；
-//! 支持窄窗单栏/宽窗双栏响应式网格、WebDAV / S3（含 Path-Style 开关）/ 同步文件夹三选一、
-//! 连通性与远端空间自动探测，以及高熵恢复码明文展示与一键复制。
+//! Split out of `render_sync.rs` to keep each view file single-purpose and structurally simple;
+//! supports narrow single-column / wide two-column responsive grids, a choice of WebDAV / S3 (with Path-Style toggle) / sync folder,
+//! connectivity and remote-space auto probing, plus high-entropy recovery-code plaintext display and one-click copy.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use super::{
     },
 };
 
-/// 引导/编辑同步连接卡片底部内联反馈槽的唯一解析结果（按严格优先级最多展示一条）。
+/// The single resolved result of the inline feedback slot at the bottom of the onboarding/edit sync connection card (at most one entry by strict priority).
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,21 +47,21 @@ pub(super) enum SyncSetupFeedback {
     ProbeSuccess(SharedString),
 }
 
-/// 按严格优先级从多组状态中选出最需要用户关注的单一反馈，避免多条矛盾提示并存。
+/// Pick the single feedback most needing user attention from multiple state groups by strict priority, avoiding contradictory hints coexisting.
 ///
-/// 优先级顺序：
-/// 1. `service_missing`（同步服务未装配）
-/// 2. `sync_error`（启用/保存/同步等提交阶段错误）
-/// 3. `probe_error`（测试连接错误）
-/// 4. `sync_outcome_unknown`（上次同步结果未知，需先核对）
-/// 5. `sync_run_result`（单次同步结果报告）
-/// 6. `probe_result`（测试连接成功提示）
+/// Priority order:
+/// 1. `service_missing` (sync service not assembled)
+/// 2. `sync_error` (commit-phase errors of enable/save/sync etc.)
+/// 3. `probe_error` (test-connection errors)
+/// 4. `sync_outcome_unknown` (last sync outcome unknown; verification required first)
+/// 5. `sync_run_result` (single sync run report)
+/// 6. `probe_result` (test-connection success hint)
 ///
-/// 刻意不在 `sync_error` 发生时清空 `probe_result`，以保留 `remote_initialized`
-/// 口令提示语义；此处仅在存在更高优先级反馈时抑制过期的绿色探测成功条。
-/// 当 `sync_outcome_unknown` 为真且本次回执本身就是带具体说明的 `OutcomeUnknown` 报告时，
-/// 复用 `report.summary` 并以警告色呈现，既保留“远端清单/本地应用/密钥信封”具体原因，
-/// 又与第 4 级警告语义保持一致；无具体摘要时按是否已启用同步给出当前页面真实可执行的操作。
+/// Deliberately do not clear `probe_result` when `sync_error` occurs, preserving the `remote_initialized`
+/// passphrase-hint semantics; here only the stale green probe-success bar is suppressed when higher-priority feedback exists.
+/// When `sync_outcome_unknown` is true and the receipt itself is an `OutcomeUnknown` report with concrete details,
+/// reuse `report.summary` in warning color, both preserving the concrete reasons "remote manifest / local application / key envelope"
+/// and staying consistent with the level-4 warning semantics; without a concrete summary, present the page's truly executable action depending on whether sync is enabled.
 ///
 /// @author kongweiguang
 pub(super) fn resolve_sync_setup_feedback(
@@ -114,7 +114,7 @@ pub(super) fn resolve_sync_setup_feedback(
         .map(|probe| SyncSetupFeedback::ProbeSuccess(SharedString::from(probe.summary.clone())))
 }
 
-/// 渲染引导/编辑同步连接卡片底部按钮正上方的唯一内联反馈条；无反馈时不占用任何空间。
+/// Render the single inline feedback bar directly above the bottom buttons of the onboarding/edit sync connection card; takes no space when there is no feedback.
 ///
 /// @author kongweiguang
 fn render_sync_setup_feedback(
@@ -151,7 +151,7 @@ fn render_sync_setup_feedback(
 }
 
 impl PreferencesPanel {
-    /// 引导配置与编辑连接卡片：选后端 -> 填连接信息 + 测试连接 -> 口令/恢复码 -> 启用并同步。
+    /// Onboarding configuration and edit-connection card: pick backend -> fill connection info + test connection -> passphrase/recovery code -> enable and sync.
     ///
     /// @author kongweiguang
     pub(super) fn render_sync_setup_card(
@@ -250,7 +250,7 @@ impl PreferencesPanel {
                         )
                     }),
             )
-            // 1. 简洁分段提供方选择（无冗长括号，下方提供 1 行清晰说明）
+            // 1. Clean segmented provider selection (no verbose parentheses; a one-line clear explanation below)
             .child(
                 div()
                     .w_full()
@@ -315,7 +315,7 @@ impl PreferencesPanel {
                     ),
             );
 
-        // 2. 按所选后端渲染极简响应式表单
+        // 2. Render the minimal responsive form per selected backend
         card = match selected_kind {
             SyncBackendKind::WebDav => {
                 let password_label = if configured_enabled {
@@ -505,7 +505,7 @@ impl PreferencesPanel {
             ),
         };
 
-        // 3. 端到端加密口令 / 恢复码
+        // 3. End-to-end encryption passphrase / recovery code
         let passphrase_hint = if remote_initialized {
             crate::locale::text(
                 "检测到远端已有同步数据，请输入原同步口令或恢复码以自动解锁并对齐本机凭据库。",
@@ -653,11 +653,11 @@ impl PreferencesPanel {
                             .child(passphrase_hint),
                     ),
             )
-            // 统一内联反馈槽（按严格优先级在操作行正上方最多展示一条）
+            // Unified inline feedback slot (at most one entry by strict priority directly above the action row)
             .when_some(render_sync_setup_feedback(feedback, theme), |c, banner| {
                 c.child(banner)
             })
-            // 4. 底部明确操作行
+            // 4. Bottom explicit action row
             .child(
                 div()
                     .id("sync-setup-actions")

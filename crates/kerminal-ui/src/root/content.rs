@@ -1,12 +1,14 @@
-//! 中央内容的宿主渲染边界；导航和业务资源仍由原来的 owner 管理。
+//! The render boundary of the central content host; navigation and business resources are still managed by the original owner.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 变更动作携带宿主分配的实例代次；后台回执也只能保存它原有标签的状态。
-    /// 保存继续进入既有 CAS 与结果未知门禁，不因当前活动页面变化而重新绑定目标。
+    /// The change action carries the instance generation assigned by the host; the backend
+    /// confirmation also only preserves the original tag status. Continuing to save will enter the
+    /// existing CAS and result unknown gate, without re-binding the target due to changes in the
+    /// current active page.
     ///
     /// @author kongweiguang
     pub(super) fn plugin_content_state_changed(
@@ -44,8 +46,10 @@ impl RootView {
         }
     }
 
-    /// 初始加载只有数据上下文，视图工厂延至所属窗口生命周期执行；导航换代后放弃旧恢复。
-    /// 不聚焦后台窗口，也不为隐藏标签创建实例或启动网络读取。
+    /// During initial loading, only the data context is involved. The view factory is delayed until
+    /// the lifecycle of the associated window has completed. After navigation changes occur, the
+    /// old state is abandoned and restored. No background windows are focused, nor are instances
+    /// created for hidden tabs, or network requests initiated.
     ///
     /// @author kongweiguang
     pub(super) fn restore_active_plugin_tab(&mut self, cx: &mut Context<Self>) {
@@ -91,8 +95,9 @@ impl RootView {
         .detach();
     }
 
-    /// 新内容先进入工作区的同一校验与保存门禁，再按标签身份激活工厂。
-    /// 恢复失败仍留下可见标签和原始状态，允许用户重试或显式关闭。
+    /// The new content first enters the same verification and save gate of the workspace, and then
+    /// the factory is activated based on the tag identity. If the recovery fails, the visible tags
+    /// and original state will remain, allowing users to try again or explicitly close it.
     ///
     /// @author kongweiguang
     pub fn open_plugin_tab(
@@ -122,7 +127,7 @@ impl RootView {
             .ok_or_else(|| kerminal_application::AppError::conflict("工作区尚未就绪"))?;
         let tab_id = TabId::new();
         let mut snapshot = controller.snapshot().clone();
-        // 内置会话只接受 v1 的白名单字段；瞬时启动标记、秘密和帧数据都不能进入控制器快照。
+        // The built-in session only accepts the allowlist fields of version v1; transient startup markers, secrets, and frame data cannot be stored in the controller snapshot.
         let (persisted_state, rdp_auto_connect) =
             if request.content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID {
                 if request.state_version != 1 {
@@ -171,8 +176,10 @@ impl RootView {
         Ok(tab_id)
     }
 
-    /// 复用工作区的关闭候选与批次结果；内容资源回收成功之前不删除标签。
-    /// 所有阶段共用同一绝对截止时间，超时或迟到失败仍由原实例保留清理所有权。
+    /// Reclaim the candidates for closing the workspace and the batch results; do not delete tags
+    /// until the content resources are successfully reclaimed. All stages share the same absolute
+    /// deadline, and if there is a timeout or late submission, the original instance will still
+    /// retain the ownership for cleanup.
     ///
     /// @author kongweiguang
     pub(super) fn begin_plugin_tab_close(
@@ -218,7 +225,7 @@ impl RootView {
                 kerminal_application::executor::await_until(deadline, "关闭内容实例", close).await
             }).await;
             let _ = this.update(cx, |root, cx| {
-                // 资源回执仍需记录，但不让旧 controller 操作改写较新的批次或界面反馈。
+                // The resource acknowledgment is still required, but the old controller is not allowed to modify the latest batches or interface feedback.
                 let result = root.content_host.complete_close(token, result);
                 let current = root.workspace_controller.as_ref()
                     .and_then(|controller| controller.pending_resource_operation())
@@ -238,8 +245,10 @@ impl RootView {
         }).detach();
     }
 
-    /// 保存前逐项提取已打开标签的状态；失败立即阻止 CAS，避免用旧快照冒充保存成功。
-    /// 从未恢复或已关闭的实例沿用原始持久状态，不触发工厂或网络请求。
+    /// Before saving, extract the states of all opened tags one by one. If there is a failure,
+    /// immediately stop the CAS to prevent using an old snapshot as if it were a successful save.
+    /// Instances that have never been restored or have been closed will continue to use their
+    /// original persistent states, without triggering any factory or network requests.
     ///
     /// @author kongweiguang
     pub(super) fn capture_plugin_tab_states(
@@ -266,8 +275,11 @@ impl RootView {
         Ok(())
     }
 
-    /// 仅活动标签首次进入时建立实例；切回原标签复用 Entity 和订阅，不重新创建连接。
-    /// 创建、激活、显示和焦点均确认后才登记恢复成功；失败时保留原实例并撤销显示。
+    /// Instances are created only when the tag is accessed for the first time. When returning to
+    /// the original tag, the entity and subscriptions will be reused without needing to recreate
+    /// connections. Registration is confirmed only after all operations have been completed
+    /// successfully: if there are any failures, the original instance will remain intact, and the
+    /// object will not be displayed anymore.
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -282,7 +294,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> kerminal_application::AppResult<()> {
         let result = (|| {
-            // 禁用内容仍保留原标签和持久状态；这里只拒绝创建新实例，材料由工作区继续持有。
+            // The disabled content still retains its original tags and persistent status. Only the creation of new instances is prohibited here; the materials are still held by the workspace.
             if !self.services.plugins.content_type_enabled(content_id) {
                 return Err(kerminal_application::AppError::not_found(
                     "内容提供方不可用",
@@ -368,9 +380,13 @@ impl RootView {
         result
     }
 
-    /// 内置页面复用既有工作台实体与焦点门禁；扩展页已改由设置弹框持有，不再进入内容宿主。
-    /// 文件宿主只接受控制器的当前活动身份；目录无须伪造编辑 endpoint，文档仍核对真实缓冲。
-    /// 页面单独确认完整生命周期；失败保留实体与草稿，不能沿用前次就绪状态遮住重试入口。
+    /// The built-in page reuses the existing workbench entity and focus gate. The extended page is
+    /// now handled by a setting pop-up window, no longer containing content hosted by hosts. File
+    /// hosts only accept the current active identity of the controller. There is no need to forge
+    /// the editing endpoint for directories, and documents are still verified as genuine. Each page
+    /// has its own confirmation process for the entire lifecycle. If there is a failure, the entity
+    /// and draft versions are retained, and the retry entry cannot be blocked using the previous
+    /// ready state.
     ///
     /// @author kongweiguang
     pub fn open_plugin_page(
@@ -403,7 +419,7 @@ impl RootView {
                         return Err(AppError::not_found("文件编辑服务尚未配置"));
                     }
                     self.set_center_panel(CenterPanel::Editor, window, cx);
-                    // 独立编辑页仍保留原文档导航；文件宿主只使用外层一条标签带。
+                    // The independent editing page still retains the original document navigation; the file host only uses one outer tag bar.
                     let embedded = self.workspace_controller.as_ref().is_some_and(|controller| {
                         let snapshot = controller.snapshot();
                         snapshot.terminal_tabs.iter().any(|tab| snapshot.active_tab_id.as_ref() == Some(tab.id()) && matches!(tab, kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace { .. }))
@@ -570,8 +586,9 @@ impl RootView {
         result
     }
 
-    /// 标签以恢复回执决定挂载，快照保存失败不会误隐藏仍可编辑的草稿。
-    /// 页面使用自身生命周期回执，ContentHost 再核对实际窗口的显示确认。
+    /// The tags are used to mount the snapshot back to the decision. If the snapshot saving fails,
+    /// the draft that can still be edited will not be hidden. The page uses its own lifecycle
+    /// notifications, and the ContentHost checks the actual display of the window to confirm.
     pub(super) fn plugin_content_is_ready(
         &self,
         scope: &crate::plugins::content::ContentScope,
@@ -591,8 +608,10 @@ impl RootView {
         }
     }
 
-    /// 显隐跟随实际中央挂载和窗口激活，通知失败仍保留实例以便诊断与重试。
-    /// 未就绪实例保持隐藏；同步由导航和窗口生命周期触发，不用重绘重试失败激活。
+    /// The visibility follows the actual central mount and window activation. If the notification
+    /// fails, the instance remains intact for diagnosis and retrying. Incomplete instances remain
+    /// hidden. Synchronization is triggered by navigation and window lifecycle; no repainting is
+    /// required for failed retries.
     ///
     /// @author kongweiguang
     pub(super) fn sync_plugin_content_visibility(&mut self, cx: &mut Context<Self>) {

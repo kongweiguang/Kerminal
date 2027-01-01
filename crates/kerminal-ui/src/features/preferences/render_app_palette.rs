@@ -1,4 +1,4 @@
-//! 应用色板选择与轻量预览；终端色盘由其独立设置页负责。
+//! Application palette selection and lightweight preview; the terminal palette is handled by its own settings page.
 //!
 //! @author kongweiguang
 
@@ -19,14 +19,14 @@ use crate::theme::ThemeTokens;
 
 use super::panel::PreferencesPanel;
 
-/// 常规宽度下每列基准占 30%（稳定三列两行）；极窄视口下放宽到 46%（两列三行），避免名称被挤扁。
+/// At regular widths each column baseline takes 30% (stable three columns in two rows); very narrow viewports relax to 46% (two columns in three rows) so names are not squeezed.
 ///
 /// @author kongweiguang
 const PALETTE_COLUMN_BASIS_THREE: f32 = 0.30;
 const PALETTE_COLUMN_BASIS_TWO: f32 = 0.46;
 
-/// 使用稳定的内置色板顺序和 Kit 单选语义，所有选择都进入现有草稿及保存流程。
-/// 横向组按列基准换行后均分本行剩余宽度，三列与应用外观选项卡同列，末列不再留白。
+/// Use the stable built-in palette order and Kit radio semantics; every selection enters the existing draft and save flow.
+/// After wrapping by column baselines, the horizontal group evenly distributes the remaining row width; the three columns align with the appearance tab and the last column no longer leaves whitespace.
 ///
 /// @author kongweiguang
 pub(super) fn app_color_scheme_choices(
@@ -51,8 +51,8 @@ pub(super) fn app_color_scheme_choices(
             let selected_here = scheme == selected;
             Radio::new(scheme.as_str())
                 .debug_selector(move || format!("app-color-{}", scheme.as_str()))
-                // 基准宽度保证常规视口稳定三列、极窄视口稳定两列，本行剩余宽度再按列均分，
-                // 使最右列与同一表单内的整行控件共用一条右边界。
+                // The baseline width guarantees stable three columns at regular viewports and stable two columns at very narrow ones; the remaining row width is then evenly distributed per column,
+                // so the rightmost column shares one right edge with the full-row controls in the same form.
                 .flex_basis(relative(column_basis))
                 .flex_grow(1.)
                 .max_w(relative(1.))
@@ -107,7 +107,7 @@ pub(super) fn app_color_scheme_choices(
         }))
 }
 
-/// 名称只用于界面展示；稳定身份和配置存储均由枚举自身提供。
+/// The name is display-only; stable identity and configuration storage are both provided by the enum itself.
 ///
 /// @author kongweiguang
 fn color_scheme_name(scheme: AppColorScheme) -> &'static str {
@@ -121,8 +121,8 @@ fn color_scheme_name(scheme: AppColorScheme) -> &'static str {
     }
 }
 
-/// 缩略图只投影真实语义色，不读取图片、启动新窗口或更改当前全局主题。
-/// 补一层轻边框防止浅色模式下纯白面板预览融进白色设置卡片。
+/// Thumbnails only project real semantic colors; they do not read images, open new windows, or change the current global theme.
+/// Add a light border so pure-white panel previews do not blend into the white settings card in light mode.
 ///
 /// @author kongweiguang
 fn palette_preview(theme: ThemeTokens) -> impl IntoElement {

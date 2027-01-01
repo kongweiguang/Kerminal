@@ -1,4 +1,4 @@
-//! 原生偏好、profile 与快捷键页面的本地交互模型。
+//! Local interaction model for native preferences, profiles, and shortcut pages.
 //!
 //! @author kongweiguang
 

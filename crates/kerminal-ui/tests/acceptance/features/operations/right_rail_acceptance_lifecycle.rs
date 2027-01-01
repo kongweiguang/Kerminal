@@ -1,4 +1,4 @@
-//! 仅允许验收驱动创建并回读本轮唯一 tmux session，不触碰预置会话。
+//! Only the acceptance driver is allowed to create and read-back a unique tmux session for this round, without affecting the pre-set session.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{identity::HostId, operations::TmuxSession};
 use super::{OperationsSection, OperationsView, ToolRailOperationTarget, state::SectionPhase};
 
 impl OperationsView {
-    /// 在固定 SSH 快照中确认名称未占用后，经生产弹框和确认回调提交唯一验收 session。
+    /// After confirming that the name is not already occupied in the fixed SSH snapshot, submit a unique acceptance session through the production dialog and confirmation callback.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_create_tmux_session(
@@ -59,7 +59,7 @@ impl OperationsView {
         }
     }
 
-    /// 返回 Ready 快照中目标匹配的唯一会话 ID；写请求或读取未完成时让驱动继续等待。
+    /// Returns the unique session ID in the snapshot that matches the target. It allows the driver to continue waiting until the write request or reading operation is completed.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_created_session_id(
@@ -85,7 +85,7 @@ impl OperationsView {
         self.acceptance_tmux_operation_error().map_or(Ok(None), Err)
     }
 
-    /// 仅对本轮唯一名称所指向的 session ID 打开正式改名确认，并提交派生的新名称。
+    /// Only the session ID pointed to by the unique name in this round will be officially approved for renaming. The new name will then be submitted for acceptance.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_rename_tmux_session(
@@ -130,7 +130,7 @@ impl OperationsView {
         }
     }
 
-    /// 只有指定 ID 已在目标 Ready 快照中改成派生名称时才报告重命名完成。
+    /// The renaming is only reported as completed if the specified ID has been renamed in the target Ready snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_rename_ready(
@@ -158,7 +158,7 @@ impl OperationsView {
             .map_or(Ok(false), Err)
     }
 
-    /// 仅对仍以本轮 `rr-ui-` 名称标识的 session ID 提交生产结束确认。
+    /// Only those session IDs still identified by the `rr-ui-` name in this round can be submitted for confirmation of production completion.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_kill_tmux_session(
@@ -193,7 +193,7 @@ impl OperationsView {
         }
     }
 
-    /// 仅在目标 Ready 快照确认指定 ID 消失后报告结束成功，失败回执会向 driver 返回错误。
+    /// The process will only be considered successful after the specified ID disappears in the target Ready snapshot. In case of failure, an error message will be returned to the driver.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_kill_ready(
@@ -220,7 +220,7 @@ impl OperationsView {
         Ok(true)
     }
 
-    /// 拒绝本机、dashboard、其他 section、其他 SSH host 和非固定 tmux 目标。
+    /// Reject this machine, the dashboard, other sections, other SSH hosts, and any non-fixed TMUX targets.
     ///
     /// @author kongweiguang
     pub(super) fn validate_acceptance_tmux_target(&self, host_id: &HostId) -> Result<(), String> {
@@ -242,7 +242,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 区分未就绪快照与失败回执；旧快照不能作为 mutation 的成功回读。
+    /// It is necessary to distinguish between snapshots that are not ready and those with failed read-back responses. Old snapshots cannot be considered as successful read-back results of mutations.
     ///
     /// @author kongweiguang
     fn acceptance_tmux_snapshot(
@@ -277,7 +277,7 @@ impl OperationsView {
         }
     }
 
-    /// 读取失败表单保留在生产确认态；以其原始反馈终止验收等待并留给 fixture 清理。
+    /// The form failed to be read, and remains in the production confirmation state. Acceptance procedures will be terminated based on the original feedback provided, and time will be reserved for cleaning up the fixtures.
     ///
     /// @author kongweiguang
     fn acceptance_tmux_operation_error(&self) -> Option<String> {
@@ -287,7 +287,7 @@ impl OperationsView {
     }
 }
 
-/// 只接受本轮随机 fixture 命名空间中的 tmux session，阻止验收入口引用种子会话。
+/// Only tmux sessions within the random fixture namespace of this round are accepted. Inputs from the input interface are not allowed to reference seed sessions.
 ///
 /// @author kongweiguang
 fn validate_acceptance_session_name(name: &str) -> Result<(), String> {
@@ -303,7 +303,7 @@ fn validate_acceptance_session_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 改名仅可派生为同一 fixture ID 的 `-renamed` 名称，避免把验收能力借给任意 session。
+/// The renaming can only result in the same `-renamed` name for the same fixture ID, thereby avoiding the situation where acceptance capabilities are shared between different sessions.
 ///
 /// @author kongweiguang
 fn validate_acceptance_renamed_session_name(current: &str, next: &str) -> Result<(), String> {
@@ -315,7 +315,7 @@ fn validate_acceptance_renamed_session_name(current: &str, next: &str) -> Result
     Ok(())
 }
 
-/// 回读阶段只接收 fixture 约定的改名结果，不把自由输入作为预期状态。
+/// During the read-back phase, only the renaming results specified by the fixture are accepted, and any freely entered values are not considered as expected states.
 ///
 /// @author kongweiguang
 fn validate_acceptance_renamed_session_name_from_suffix(name: &str) -> Result<(), String> {
@@ -325,7 +325,7 @@ fn validate_acceptance_renamed_session_name_from_suffix(name: &str) -> Result<()
     validate_acceptance_session_name(current)
 }
 
-/// 清理允许使用创建名或其唯一派生名，保留失败后由 driver 清理本轮资源的路径。
+/// Cleanup allows the use of the original name or its unique derived name. If cleanup fails, the driver will handle the cleanup of the resources involved in this round.
 ///
 /// @author kongweiguang
 fn validate_acceptance_owned_session_name(name: &str) -> Result<(), String> {
@@ -336,7 +336,7 @@ fn validate_acceptance_owned_session_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// 在写入前确认 session ID、fixture 名称和 server scope 同时匹配快照中的同一行。
+/// Before writing, ensure that the session ID, fixture name, and server scope match the same row in the snapshot.
 ///
 /// @author kongweiguang
 fn require_fixture_session<'a>(

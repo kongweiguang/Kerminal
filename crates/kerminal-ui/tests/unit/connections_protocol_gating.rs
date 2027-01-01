@@ -1,6 +1,6 @@
-//! 禁用协议在连接面板内部直接启动与新建表单入口的门禁回归。
+//! The disabled protocol is activated directly within the connection panel, along with the creation of new form entries.
 //!
-//! 这些入口不经过 Root 的 ConnectRequested，因此必须在本层复查冻结启用视图。
+//! These entries do not go through Root’s ConnectRequested process. Therefore, it is necessary to check and enable the freeze view at this level.
 //!
 //! @author kongweiguang
 
@@ -25,10 +25,11 @@ use crate::features::connections::ConnectionsEvent;
 
 use super::*;
 
-/// 构造只关闭指定主机类型的冻结目录，其余内置主机类型保持以 `kerminal` 静态启用。
+/// This configuration only applies to frozen directories of the specified host type. All other built-in host types remain permanently enabled using `kerminal`.
 ///
-/// 核心内置提供方不可关闭，测试将禁用协议的主机类型归属到默认停用的外部测试提供方，
-/// 使 `host_type_enabled` 返回 `false` 且保留完整主机类型声明。
+/// The core built-in provider cannot be disabled. During testing, the protocol’s host types will be
+/// assigned to the default disabled external testing provider. As a result, `host_type_enabled`
+/// will return `false`, while the complete host type declaration remains intact.
 ///
 /// @author kongweiguang
 fn registry_disabling(units: &[&str]) -> Arc<PluginRegistry> {
@@ -70,7 +71,7 @@ fn registry_disabling(units: &[&str]) -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
-/// 只在被真正调用时累加，门禁回归据此证明禁用 RDP 没有创建启动请求。
+/// It is only accumulated when actually called. The gate regression proves that disabling RDP does not create any startup requests.
 struct CountingRdpLauncher(Arc<AtomicUsize>);
 
 #[async_trait]
@@ -85,7 +86,7 @@ impl RdpPlatformLauncher for CountingRdpLauncher {
     }
 }
 
-/// 启动前读取主机同样应被门禁挡住；计数让测试能区分“未启动”和“读取后失败”。
+/// Before starting the process, reading the host information should also be prevented by the gate. The counting mechanism allows the test to distinguish between situations where the system is not started and those where the reading fails after starting the process.
 struct CountingHostConnections(Arc<AtomicUsize>);
 
 #[async_trait]
@@ -96,7 +97,7 @@ impl HostConnectionRepository for CountingHostConnections {
     }
 }
 
-/// 禁用路径不需要解析凭据；真正被调用说明门禁发生得太晚。
+/// The disabled path does not require credential resolution; the fact that it is actually called indicates that the gate was triggered too late.
 struct UnusedCredentialResolver;
 
 #[async_trait]
@@ -110,7 +111,7 @@ impl CredentialResolver for UnusedCredentialResolver {
     }
 }
 
-/// 复制现有禁用协议主机不能打开新编辑器，避免生成永远无法连接的副本。
+/// If you try to copy an existing host that is blocked from using certain protocols, the new editor will not be able to open properly. This prevents the creation of copies that will never be able to connect to the original host.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_protocol_duplicate_is_rejected(app: &mut TestAppContext) {
@@ -131,7 +132,7 @@ fn disabled_protocol_duplicate_is_rejected(app: &mut TestAppContext) {
     });
 }
 
-/// “复制为 SSH”会创建 SSH 草稿；SSH 禁用时即使源 SFTP 主机可用也必须拒绝。
+/// “Copy to SSH” will create a temporary SSH copy. If SSH is disabled, requests will be rejected, even if the source SFTP host is still available.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_ssh_copy_as_ssh_is_rejected(app: &mut TestAppContext) {
@@ -154,7 +155,7 @@ fn disabled_ssh_copy_as_ssh_is_rejected(app: &mut TestAppContext) {
     });
 }
 
-/// 表单打开后协议被外部禁用，保存必须在本地停住，不分配新主机 ID、不写仓储。
+/// After the form is opened, the protocol becomes disabled from external sources. Saving the form requires local processing; no new host IDs are assigned, and no data is written to the storage system.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_protocol_save_keeps_editor_without_persisting(app: &mut TestAppContext) {
@@ -178,7 +179,7 @@ fn disabled_protocol_save_keeps_editor_without_persisting(app: &mut TestAppConte
     });
 }
 
-/// 默认新建主机跳过禁用协议，避免表单初值指向无法连接的传输。
+/// By default, new hosts are created without disabling any protocols. This ensures that the form’s initial values do not lead to unconnected transmissions.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_protocols_redirect_new_host_to_first_enabled(app: &mut TestAppContext) {
@@ -194,7 +195,7 @@ fn disabled_protocols_redirect_new_host_to_first_enabled(app: &mut TestAppContex
     });
 }
 
-/// 全部远端协议禁用时没有可创建目标，不能打开一个随后无法保存或连接的表单。
+/// When all remote protocols are disabled, no targets can be created. As a result, it’s not possible to open a form that later cannot be saved or connected to.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn all_disabled_protocols_do_not_open_the_editor(app: &mut TestAppContext) {
@@ -220,7 +221,7 @@ fn all_disabled_protocols_do_not_open_the_editor(app: &mut TestAppContext) {
     });
 }
 
-/// RDP 禁用时面板直接启动分支必须在生成请求和启动进程前返回。
+/// When RDP is disabled, the panel should directly initiate the branch process before generating any requests or starting any processes.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_rdp_never_reaches_launcher(app: &mut TestAppContext) {
@@ -261,8 +262,9 @@ fn disabled_rdp_never_reaches_launcher(app: &mut TestAppContext) {
     );
 }
 
-/// SFTP 单元禁用时共享工作台的选择必须在面板内停住：不占用 request id、不投递
-/// SftpSelectionReady，Root 队列可立即推进到后续意图，远端目录也不会被读取。
+/// When SFTP is disabled, the option to use the shared workspace must be paused within the panel.
+/// No request ID is generated, and SftpSelectionReady is not sent. The Root queue can be advanced
+/// to the next stage immediately, and the remote directory will not be accessed at all.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -311,8 +313,8 @@ fn disabled_sftp_selection_is_rejected_before_pending(app: &mut TestAppContext) 
     drop(subscription);
 }
 
-/// SSH 主机上的 SFTP 还依赖 SSH 连接能力；只有 SFTP 启用时也必须拒绝，避免面板
-/// 把无法连接的远程目录放进待办队列。
+/// SFTP on the SSH host also relies on an SSH connection. Therefore, SFTP must be disabled as well.
+/// This prevents the panel from adding inaccessible remote directories to the pending tasks queue.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

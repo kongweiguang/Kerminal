@@ -1,4 +1,4 @@
-//! 独立原生窗口使用的十万行虚拟列表与真实 GPUI 帧探针。
+//! The 100,000 virtual lists used in the independent native windows are similar to the real GPUI frame probes.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-/// 与 P0.4 对齐，长度是逻辑行数而不是内存中的预生成行。
+/// Align with P0.4. The length refers to the number of logical lines, not the number of pre-generated lines in memory.
 pub const ROW_COUNT: usize = 100_000;
 const WARMUP_TICKS: usize = 20;
 const SCROLL_TICKS: usize = 300;
@@ -33,10 +33,10 @@ const MAX_SETTLE_TICKS: usize = 180;
 const MIN_FRAME_SAMPLES: usize = 120;
 const FRAME_LIMIT_NS: u64 = 16_700_000;
 
-/// 进程结果经内存交还桌面组合根，UI 本身不做磁盘和进程等待。
+/// The process results are returned to the desktop through memory transfer. The UI itself does not handle any disk or process-related waits.
 pub type ProbeResult = Arc<Mutex<Option<Value>>>;
 
-/// 测量视图独占分页、滚动与帧采样状态；关闭应用会释放全部句柄。
+/// Measure the state of paging, scrolling, and frame sampling in the view; disabling the application will release all handles.
 pub struct NativeListProbe {
     cache: Rc<RefCell<PageCache>>,
     visible: Rc<RefCell<Option<Range<usize>>>>,
@@ -56,7 +56,7 @@ pub struct NativeListProbe {
 }
 
 impl NativeListProbe {
-    /// 在首帧之前固定预热页面与 RPC 通道，避免绘制路径承担 I/O。
+    /// Fix the preheating page and RPC channel before the first frame, to avoid the drawing path from handling I/O.
     pub fn new(
         cache: PageCache,
         requests: mpsc::Sender<PageRequest>,
@@ -85,7 +85,7 @@ impl NativeListProbe {
         }
     }
 
-    /// 帧回调只收取已经完成的数据；真正的 JSON-RPC I/O 由桌面后台线程负责。
+    /// The frame callback only processes data that has already been processed. The actual JSON-RPC I/O operations are handled by the background threads of the desktop application.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.warmup >= WARMUP_TICKS && self.scroll_ticks > 0 && self.settle_ticks == 0 {
             self.collect_frames(window);
@@ -175,7 +175,7 @@ impl NativeListProbe {
         cx.on_next_frame(window, |probe, window, cx| probe.tick(window, cx));
     }
 
-    /// 只记录指定窗口真正发生的 draw/present 事件，不把页面生成耗时当作帧。
+    /// It only records the actual draw/present events that occur in the specified window. The time taken to generate the page is not considered as a frame.
     fn collect_frames(&mut self, window: &Window) {
         let window_id = window.window_handle().window_id();
         for event in self.collector.collect_unseen() {
@@ -204,7 +204,7 @@ impl NativeListProbe {
         }
     }
 
-    /// 保留原始帧与分页请求；采样不足和软件 GPU 必须单独标示而不能冒充通过。
+    /// Keep the original frames and pagination requests intact. Insufficient sampling and issues related to software-based GPUs must be identified separately, and cannot be mixed with other data.
     fn finish(&mut self, window: &Window, cx: &mut Context<Self>, error: Option<String>) {
         let draw_ns = self
             .frames
@@ -272,7 +272,7 @@ impl NativeListProbe {
 }
 
 impl Render for NativeListProbe {
-    /// 列表由 GPUI 决定可视范围；回调只投影已有行并记录该范围，不发 RPC。
+    /// The visible range of the list is determined by GPUI. The callback only projects existing rows and records this range, without sending any RPC messages.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cache = Rc::clone(&self.cache);
         let visible = Rc::clone(&self.visible);
@@ -314,7 +314,7 @@ impl Render for NativeListProbe {
     }
 }
 
-/// 使用 GPUI 提供的当前窗口和渲染设备信息，保留采样边界而不推测平台环境。
+/// Utilize the current window and rendering device information provided by GPUI, while retaining the sampling boundaries to avoid inferring the platform environment.
 fn window_environment(window: &Window, cx: &App) -> Value {
     let bounds = window.bounds();
     let viewport = window.viewport_size();
@@ -341,12 +341,12 @@ fn window_environment(window: &Window, cx: &App) -> Value {
     })
 }
 
-/// 保留纳秒整数以便外部复算，饱和转换避免极端值截断。
+/// Retain whole nanoseconds for external calculations; avoid truncation of extreme values during saturation transitions.
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// 最近秩定义与原始数据一起输出，空样本不能被报告为零延迟。
+/// Recently, the rank values were output along with the original data. Empty samples cannot be reported as having zero latency.
 fn percentile_95(mut samples: Vec<u64>) -> Option<u64> {
     if samples.is_empty() {
         return None;

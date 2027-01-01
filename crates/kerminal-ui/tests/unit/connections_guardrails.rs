@@ -1,4 +1,4 @@
-//! 连接错误恢复提示的展示契约测试。
+//! The display of the contract for error recovery prompts during connection testing.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::{AppError, AuthenticationFailureDetail, Authentication
 
 use crate::features::connections::panel::localized_error;
 
-/// 私钥无法读取、无法解码及服务端拒绝认证需要不同的恢复提示，且不能显示诊断中的秘密。
+/// When the private key cannot be read, cannot be decoded, or when the server refuses to authenticate it, different recovery prompts are required. Additionally, any information related to the diagnosis process should not be displayed.
 /// @author kongweiguang
 #[test]
 fn ssh_key_errors_explain_recovery_without_exposing_source() {
@@ -28,7 +28,7 @@ fn ssh_key_errors_explain_recovery_without_exposing_source() {
     assert!(!invalid.contains("fixture-secret-path"));
 }
 
-/// 无认证失败与 partial_success 必须说明服务器方法或额外认证，不能误导用户检查凭据。
+/// There should be no failures in authentication, and any reported “partial successes” must be accompanied by detailed descriptions of the server methods or additional certifications required. It is important to avoid misleading users regarding the verification of credentials.
 /// @author kongweiguang
 #[test]
 fn no_auth_and_partial_success_errors_explain_server_methods_without_credential_blame() {
@@ -59,7 +59,7 @@ fn no_auth_and_partial_success_errors_explain_server_methods_without_credential_
     assert!(!partial.contains("检查用户名和凭据"));
 }
 
-/// RDP 依赖错误展示固定安装提示，不把底层执行路径或诊断 source 透给用户。
+/// RDP relies on error messages to provide fixed-installation-related warnings. However, the underlying execution paths or diagnostic sources are not disclosed to users.
 /// @author kongweiguang
 #[test]
 fn rdp_missing_client_errors_keep_actionable_safe_messages() {

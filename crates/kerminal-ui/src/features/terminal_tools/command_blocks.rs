@@ -1,4 +1,4 @@
-//! OSC 133 命令块卡片与有界转录投影；不改写终端网格或推测输出来源。
+//! OSC 133 command-block cards and bounded transcript projection; the terminal grid is never rewritten and output sources are never guessed.
 //!
 //! @author kongweiguang
 
@@ -28,14 +28,14 @@ const MAX_OUTPUT_BYTES: usize = 12 * 1024;
 const MAX_COPY_BYTES: usize = 256 * 1024;
 const TRUNCATION_MARKER: &str = "\n… 输出已裁切 …";
 
-/// 按来源命令块和目标 Agent 保存未知结果提示，不绑定会变化的输出 revision。
+/// Stores unknown-result hints per source command block and target Agent, without binding to changing output revisions.
 #[derive(Clone, Default)]
 struct AgentSubmissionUnknowns {
     by_block: HashMap<CommandBlockId, HashSet<AgentSessionId>>,
 }
 
 impl AgentSubmissionUnknowns {
-    /// 记录目标 Agent 的未知结果；源输出变化不能证明先前输入是否送达。
+    /// Records an unknown result for the target Agent; changes in source output cannot prove whether the earlier input was delivered.
     fn mark(&mut self, block_id: CommandBlockId, agent_session_id: AgentSessionId) {
         self.by_block
             .entry(block_id)
@@ -43,18 +43,18 @@ impl AgentSubmissionUnknowns {
             .insert(agent_session_id);
     }
 
-    /// 仅当来源快照驱逐区块时释放其未知提示。
+    /// Releases a block's unknown hint only when the source snapshot evicts that block.
     fn retain_live_blocks(&mut self, live_blocks: &HashSet<CommandBlockId>) {
         self.by_block
             .retain(|block_id, _| live_blocks.contains(block_id));
     }
 
-    /// 来源会话或连接代次切换时丢弃旧视图投影。
+    /// Drops stale view projections when the source session or connection generation changes.
     fn clear(&mut self) {
         self.by_block.clear();
     }
 
-    /// 为卡片提供所有仍待核验的目标，不影响这些 Agent 以外的发送动作。
+    /// Provides all targets still pending verification for a card, without affecting send actions for other Agents.
     fn agents_for(&self, block_id: CommandBlockId) -> Vec<AgentSessionId> {
         self.by_block
             .get(&block_id)
@@ -63,7 +63,7 @@ impl AgentSubmissionUnknowns {
     }
 }
 
-/// 当前已知的输出文本只能来自独立 transcript 查询，绝不从屏幕行或命令块正文推导。
+/// Currently known output text comes only from an independent transcript query, never derived from screen lines or command-block body text.
 #[derive(Clone, Eq, PartialEq)]
 pub enum CommandBlockContent {
     NotRequested,
@@ -83,7 +83,7 @@ pub enum CommandBlockContent {
     Unavailable(CommandBlockContentUnavailable),
 }
 
-/// 内容查询无可复制正文时给出的稳定原因；对外部错误仅保存已脱敏的 public message。
+/// Stable reason when a content query yields no copyable body; only the sanitized public message is kept for external errors.
 #[derive(Clone, Eq, PartialEq)]
 pub enum CommandBlockContentUnavailable {
     NotCaptured,
@@ -95,7 +95,7 @@ pub enum CommandBlockContentUnavailable {
     QueryFailed(String),
 }
 
-/// 命令块的真实元数据和独立输出转录，供卡片操作按稳定领域 ID 关联。
+/// Real metadata of a command block and its independent output transcript, for card actions to correlate by stable domain ID.
 #[derive(Clone, Eq, PartialEq)]
 pub struct CommandBlockProjection {
     pub id: CommandBlockId,
@@ -104,7 +104,7 @@ pub struct CommandBlockProjection {
     pub content: CommandBlockContent,
 }
 
-/// 最新可安全预填的已提交命令块身份；Root 必须按其 block ID 读取 transcript。
+/// Identity of the latest committed command block safe to prefetch; Root must read the transcript by its block ID.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -116,7 +116,7 @@ pub(crate) struct LatestSubmittedCommandBlock {
 }
 
 impl fmt::Debug for LatestSubmittedCommandBlock {
-    /// 诊断只保留命令块身份和 revision，不把终端命令正文写进格式化输出。
+    /// Diagnostics keep only command-block identity and revision, never writing terminal command body into formatted output.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -130,7 +130,7 @@ impl fmt::Debug for LatestSubmittedCommandBlock {
     }
 }
 
-/// 用户在某个卡片上明确发起的操作；Root 会再次验证来源和资源代次。
+/// An operation explicitly initiated by the user on a card; Root re-verifies the source and resource generations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandBlockAction {
     ToggleExpanded { expanded: bool },
@@ -139,7 +139,7 @@ pub enum CommandBlockAction {
     SendToAgent,
 }
 
-/// 子控件发布的意图始终绑定创建它的会话和 OSC 命令块 ID。
+/// Intents emitted by child controls always bind to the session and OSC command-block ID that created them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandBlockEvent {
     pub session_id: SessionId,
@@ -148,21 +148,21 @@ pub struct CommandBlockEvent {
     pub action: CommandBlockAction,
 }
 
-/// 仅供命令块卡片显示的 UTF-8 byte range；range 会在渲染前校正字符边界。
+/// UTF-8 byte range for display on a command card only; ranges are corrected to character boundaries before rendering.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextHighlightRange {
     pub start_byte: usize,
     pub end_byte: usize,
 }
 
-/// 一个经 UTF-8 边界校验的展示片段。
+/// A display fragment validated on UTF-8 boundaries.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextSegment {
     pub text: String,
     pub highlighted: bool,
 }
 
-/// 命令卡片保留折叠状态，但只保存被当前有界快照引用的条目。
+/// Command cards keep collapsed state, but only for entries still referenced by the current bounded snapshot.
 pub struct CommandBlockTimeline {
     session_id: Option<SessionId>,
     session_generation: Option<u64>,
@@ -177,7 +177,7 @@ pub struct CommandBlockTimeline {
 impl EventEmitter<CommandBlockEvent> for CommandBlockTimeline {}
 
 impl CommandBlockTimeline {
-    /// 以空快照启动；没有已知 session 和 OSC 数据时不显示占位内容。
+    /// Starts with an empty snapshot; no placeholder content is shown before session and OSC data are known.
     pub fn new() -> Self {
         Self {
             session_id: None,
@@ -191,7 +191,7 @@ impl CommandBlockTimeline {
         }
     }
 
-    /// session 或 OSC generation 改变时清除旧卡片，避免重连后复用命令块身份。
+    /// Clears old cards on session or OSC generation change, avoiding reuse of command-block identities across reconnects.
     pub fn set_session(&mut self, session_id: Option<SessionId>, cx: &mut Context<Self>) {
         if self.session_id == session_id {
             return;
@@ -207,7 +207,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 仅接受本 session 的新快照，保留仍存在 block 的异步正文和用户折叠状态。
+    /// Accepts new snapshots only for this session, preserving async bodies and user collapse state for blocks still present.
     pub fn set_blocks(
         &mut self,
         session_id: &SessionId,
@@ -268,7 +268,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 内容异步返回时同时核对 session generation 和仍保留的 block ID。
+    /// When async content returns, checks both session generation and still-retained block ID.
     pub fn set_content(
         &mut self,
         session_id: &SessionId,
@@ -289,7 +289,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 保存目标 Agent 的未知结果提示；新 transcript 和后续 ACK 都不能将其当作已核验。
+    /// Stores the unknown-result hint for the target Agent; neither new transcripts nor subsequent ACKs may treat it as verified.
     pub fn mark_agent_submission_unknown(
         &mut self,
         session_id: &SessionId,
@@ -309,7 +309,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 操作回执只写回仍在当前 generation 的卡片，不把旧失败显示到新 session。
+    /// Operation receipts are written back only to cards still in the current generation, so old failures never show up in a new session.
     pub fn set_notice(
         &mut self,
         session_id: &SessionId,
@@ -332,7 +332,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 快照查询失败时保留可见诊断，避免空 rail 看起来像查询成功但无命令。
+    /// Keeps visible diagnostics when a snapshot query fails, so an empty rail never looks like a successful query with no commands.
     pub fn set_snapshot_error(
         &mut self,
         session_id: &SessionId,
@@ -346,52 +346,52 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// Refresh 事件只重新读取已展开块的转录，避免将 session 全部历史正文载入 UI。
+    /// Refresh events only re-read transcripts of expanded blocks, avoiding loading the session's entire history body into the UI.
     pub fn expanded_block_ids(&self) -> Vec<CommandBlockId> {
         self.expanded.iter().copied().collect()
     }
 
-    /// 返回此视图的权威 session/generation，供 Root 绑定异步任务 owner。
+    /// Returns this view's authoritative session/generation for Root to bind async task owners.
     pub fn binding(&self) -> Option<(&SessionId, u64)> {
         Some((self.session_id.as_ref()?, self.session_generation?))
     }
 
-    /// 命令块列表为空时隐藏整个 rail，不创建伪执行记录。
+    /// Hides the entire rail when the command-block list is empty, never creating fake execution records.
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty() && self.snapshot_error.is_none()
     }
 
-    /// 返回仍属于当前快照的区块，供 Root 在复制或异步动作前重新校验内容。
+    /// Returns blocks still belonging to the current snapshot, for Root to re-validate content before copying or async actions.
     pub(crate) fn block(&self, block_id: CommandBlockId) -> Option<&CommandBlockProjection> {
         self.blocks.iter().find(|block| block.id == block_id)
     }
 
-    /// 明确校验卡片 ID 属于当前有界快照，避免过期按钮触发无意义的领域查询。
+    /// Explicitly verifies that a card ID belongs to the current bounded snapshot, avoiding stale buttons triggering meaningless domain queries.
     pub(crate) fn contains_block(&self, block_id: CommandBlockId) -> bool {
         self.block(block_id).is_some()
     }
 
-    /// 只将当前卡片已有的真实转录组成 payload，未读取或未知正文保持不可导出。
+    /// Builds payload only from real transcripts already present on the current card; unread or unknown bodies stay non-exportable.
     pub(crate) fn export_text(&self, block_id: CommandBlockId) -> Option<String> {
         block_export_text(self.block(block_id)?)
     }
 
-    /// 返回该卡片当前可导出的 transcript 代次，操作事件据此拒绝过期内容。
+    /// Returns the exportable transcript generation of this card, so operation events can reject stale content.
     pub(crate) fn export_revision(&self, block_id: CommandBlockId) -> Option<u64> {
         block_export_revision(self.block(block_id)?)
     }
 
-    /// 读取当前 session/generation 内卡片的扩展状态，供 Root 只查询明确展开的转录。
+    /// Reads extended state of a card in the current session/generation, so Root only queries explicitly expanded transcripts.
     pub(crate) fn is_expanded(&self, block_id: CommandBlockId) -> bool {
         self.expanded.contains(&block_id)
     }
 
-    /// 只暴露当前有界快照的稳定身份，让 Root 回收被驱逐块的异步请求。
+    /// Exposes only stable identities from the current bounded snapshot, letting Root cancel async requests for evicted blocks.
     pub(crate) fn block_ids(&self) -> Vec<CommandBlockId> {
         self.blocks.iter().map(|block| block.id).collect()
     }
 
-    /// 与 main 一样从最近已提交的非空块取值；最新块正文未知时不回退旧命令。
+    /// Like main, takes the latest committed non-empty block; never falls back to an old command when the latest block body is unknown.
     ///
     /// @author kongweiguang
     pub(crate) fn latest_submitted_command_block(&self) -> Option<LatestSubmittedCommandBlock> {
@@ -419,7 +419,7 @@ impl CommandBlockTimeline {
         })
     }
 
-    /// 用安全状态覆盖旧正文，避免内容查询失败时继续暴露过期输出。
+    /// Overwrites old body with a safe state, so continued exposure of stale output is avoided when a content query fails.
     pub(crate) fn set_content_state(
         &mut self,
         session_id: &SessionId,
@@ -431,7 +431,7 @@ impl CommandBlockTimeline {
         self.set_content(session_id, session_generation, block_id, content, cx);
     }
 
-    /// 用户只在显式展开时读取输出，异步查询由 Root 负责取消和 owner 校验。
+    /// Output is read only when explicitly expanded by the user; Root handles async query cancellation and owner verification.
     fn toggle_expanded(&mut self, block_id: CommandBlockId, cx: &mut Context<Self>) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -457,7 +457,7 @@ impl CommandBlockTimeline {
         cx.notify();
     }
 
-    /// 事件保持稳定 session 与 block 目标，Root 再核对真实 pane/Agent owner。
+    /// Events keep stable session and block targets; Root then verifies the real pane/Agent owner.
     fn emit_action(
         &self,
         session_id: SessionId,
@@ -474,12 +474,12 @@ impl CommandBlockTimeline {
     }
 }
 
-/// 只有策略启用且存在真实命令块时才展示时间线，避免空面板或伪占位内容。
+/// The timeline is shown only when the policy is enabled and real command blocks exist, avoiding empty panels or fake placeholders.
 pub fn command_block_timeline_visible(rail_visible: bool, has_blocks: bool) -> bool {
     rail_visible && has_blocks
 }
 
-/// 只接受当前 OSC generation 的非倒退 revision；新 generation 可从较小 revision 重启。
+/// Accepts only non-regressing revisions for the current OSC generation; a new generation may restart from a smaller revision.
 pub(crate) fn should_accept_snapshot(
     current_generation: Option<u64>,
     current_revision: u64,
@@ -490,14 +490,14 @@ pub(crate) fn should_accept_snapshot(
 }
 
 impl Default for CommandBlockTimeline {
-    /// 默认 timeline 必须为空，直到 Root 提供有来源的命令块投影。
+    /// The default timeline must stay empty until Root supplies a sourced command-block projection.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Render for CommandBlockTimeline {
-    /// 显示独立折叠卡片和有来源的内容；状态与错误使用统一可读字号，窄卡片可换行，终端正文保持原有紧凑字号。
+    /// Displays independent collapsible cards with sourced content; status and errors use a uniform readable font size, narrow cards may wrap, while terminal body keeps its original compact font size.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -677,7 +677,7 @@ impl Render for CommandBlockTimeline {
     }
 }
 
-/// 生成脱敏状态文本；未知命令正文不会进入元素树或 Debug 输出。
+/// Generates sanitized status text; unknown command bodies never enter the element tree or Debug output.
 fn command_label(command: &CommandBlockText) -> String {
     match command {
         CommandBlockText::Known(command) => {
@@ -700,7 +700,7 @@ fn command_label(command: &CommandBlockText) -> String {
     }
 }
 
-/// 退出码保留真实值；Unknown 的原因也显式展示，不把断线伪装成失败或成功。
+/// Exit codes keep their real values; the reason for Unknown is also shown explicitly, so disconnects are never disguised as failure or success.
 fn outcome_label(state: CommandBlockState) -> String {
     match state {
         CommandBlockState::Running => crate::locale::text("执行中", "Running").to_string(),
@@ -721,7 +721,7 @@ fn outcome_label(state: CommandBlockState) -> String {
     }
 }
 
-/// 将状态未知原因映射成短提示，避免静默降级为普通运行状态。
+/// Maps status-unknown reasons to short hints, avoiding silent degradation to a normal running state.
 fn unknown_state_label(reason: CommandBlockUnknownReason) -> String {
     match reason {
         CommandBlockUnknownReason::Superseded => {
@@ -745,7 +745,7 @@ fn unknown_state_label(reason: CommandBlockUnknownReason) -> String {
     }
 }
 
-/// 仅拼接命令与已知/部分已知转录，敏感或被驱逐正文不能被复制或送给 Agent。
+/// Concatenates only the command and known/partially known transcripts; sensitive or evicted bodies cannot be copied or sent to an Agent.
 pub(crate) fn block_export_text(block: &CommandBlockProjection) -> Option<String> {
     let CommandBlockText::Known(command) = &block.command else {
         return None;
@@ -803,7 +803,7 @@ pub(crate) fn block_export_text(block: &CommandBlockProjection) -> Option<String
     Some(payload)
 }
 
-/// 缺少应用层 capture revision 时，正文虽可显示但不能被复制或提交到 Agent。
+/// When the application-layer capture revision is missing, the body may be displayed but cannot be copied or submitted to an Agent.
 pub(crate) fn block_export_revision(block: &CommandBlockProjection) -> Option<u64> {
     match &block.content {
         CommandBlockContent::Available {
@@ -818,12 +818,12 @@ pub(crate) fn block_export_revision(block: &CommandBlockProjection) -> Option<u6
     }
 }
 
-/// 事件发出后若同一命令块已获得新 transcript revision，必须丢弃旧动作。
+/// If the same command block has gained a newer transcript revision after the event was emitted, the old action must be discarded.
 pub(crate) fn capture_revision_matches(expected: Option<u64>, current: Option<u64>) -> bool {
     expected.is_some() && expected == current
 }
 
-/// 限制复制和预览共用的文本预算，避免异常采集内容占满剪贴板或图像编码内存。
+/// Caps the text budget shared by copy and preview, so abnormal captured content never fills the clipboard or image-encoding memory.
 fn truncate_with_marker(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
@@ -840,7 +840,7 @@ fn truncate_with_marker(text: &str, max_bytes: usize) -> String {
     format!("{}{}", &text[..end], TRUNCATION_MARKER)
 }
 
-/// 区分预览裁切和后端截断，且不对未知内容拼出占位正文。
+/// Distinguishes preview clipping from backend truncation, and never fabricates placeholder body for unknown content.
 fn render_content(content: &CommandBlockContent, theme: &ThemeTokens) -> gpui_kit::AnyElement {
     let (text, notice) = match content {
         CommandBlockContent::NotRequested => (
@@ -918,7 +918,7 @@ fn render_content(content: &CommandBlockContent, theme: &ThemeTokens) -> gpui_ki
     output.into_any_element()
 }
 
-/// 映射缺失、敏感或被驱逐的转录原因；不以空字符串冒充成功查询。
+/// Maps missing, sensitive, or evicted transcript reasons; never masquerades as a successful query with an empty string.
 fn content_unavailable_label(reason: &CommandBlockContentUnavailable) -> String {
     match reason {
         CommandBlockContentUnavailable::NotCaptured => {
@@ -952,7 +952,7 @@ fn content_unavailable_label(reason: &CommandBlockContentUnavailable) -> String 
     }
 }
 
-/// 规范化不可信 byte range，保证分段永远不切开 UTF-8 字符且重叠命中只绘制一次。
+/// Normalizes untrusted byte ranges so segments never split UTF-8 characters and overlapping hits are drawn only once.
 pub fn normalized_text_segments(text: &str, ranges: &[TextHighlightRange]) -> Vec<TextSegment> {
     if text.is_empty() {
         return Vec::new();
@@ -1006,7 +1006,7 @@ pub fn normalized_text_segments(text: &str, ranges: &[TextHighlightRange]) -> Ve
     segments
 }
 
-/// UTF-8 安全裁剪展示文本，不改变真实输出或复制 payload。
+/// Clips display text safely on UTF-8 boundaries without changing real output or copy payload.
 fn truncate_at_boundary(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
@@ -1015,7 +1015,7 @@ fn truncate_at_boundary(text: &str, max_bytes: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-/// 向前定位字符边界，用于安全裁剪未对齐 UTF-8 偏移。
+/// Moves forward to a character boundary for safely trimming misaligned UTF-8 offsets.
 fn previous_char_boundary(text: &str, mut offset: usize) -> usize {
     while offset > 0 && !text.is_char_boundary(offset) {
         offset -= 1;
@@ -1023,7 +1023,7 @@ fn previous_char_boundary(text: &str, mut offset: usize) -> usize {
     offset
 }
 
-/// 向后定位字符边界，保证命中范围不会产生非法字符串切片。
+/// Moves backward to a character boundary, ensuring hit ranges never produce illegal string slices.
 fn next_char_boundary(text: &str, mut offset: usize) -> usize {
     while offset < text.len() && !text.is_char_boundary(offset) {
         offset += 1;
@@ -1031,7 +1031,7 @@ fn next_char_boundary(text: &str, mut offset: usize) -> usize {
     offset
 }
 
-/// 生成 DOM 稳定键，避免依赖 Debug 格式作为 UI 身份。
+/// Generates stable DOM keys, avoiding reliance on Debug formatting as UI identity.
 fn block_dom_id(block_id: CommandBlockId) -> String {
     format!(
         "{}-{}-{}",

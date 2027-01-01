@@ -1,4 +1,4 @@
-//! 固定右栏容器工具的目标上下文与读写边界。
+//! Fix the target context and read-write boundaries of the right rail container tool.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{
     operations::{ContainerRuntime, ContainerTarget},
 };
 
-/// 容器工具无法执行时保留 Root 判定出的原因，视图不根据标题或选择状态猜目标。
+/// When the container tools fail to execute, the reason for retaining the Root determination is preserved. The view does not attempt to guess the target based on the title or selection state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContainerPanelUnavailableReason {
     NoTerminal,
@@ -19,7 +19,7 @@ pub enum ContainerPanelUnavailableReason {
 }
 
 impl ContainerPanelUnavailableReason {
-    /// 不可用状态沿用 main 的无 SSH 宿主说明，不为本机或非 SSH 目标增加特殊引导。
+    /// The unavailable status follows the same description as for the main host without SSH. No special settings are added for this host, either for this machine or for non-SSH targets.
     ///
     /// @author kongweiguang
     pub(super) fn label(self) -> (&'static str, &'static str) {
@@ -45,7 +45,7 @@ impl ContainerPanelUnavailableReason {
     }
 }
 
-/// Root 校验后的显式面板上下文；文件 Tab 用真实 tab/host 身份，不伪造会话 binding。
+/// The explicit panel context after root verification; the file tab uses the actual tab/host identity, without faking session binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContainerPanelContext {
     Unavailable {
@@ -66,7 +66,7 @@ pub enum ContainerPanelContext {
     },
 }
 
-/// 只读容器页面的按需读取类型；Overview 使用 inspect，其他页分别请求 stats 和 logs。
+/// For the "Read-Only Container" page, the "On-Demand Reading" type is used. The Overview section uses the inspect method, while other sections require requesting stats and logs respectively.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContainerReadKind {
     Inspect,
@@ -74,7 +74,7 @@ pub enum ContainerReadKind {
     Logs,
 }
 
-/// UI 回调创建时冻结目标/runtime/上下文代次，旧菜单不能在面板切换后提交新操作。
+/// When the UI callback is created, the target/runtime/context generation is frozen. As a result, the old menu cannot submit new operations after the panel switch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ContainerPanelActionTicket {
     pub(super) context: Option<ContainerPanelContext>,
@@ -83,7 +83,7 @@ pub(super) struct ContainerPanelActionTicket {
     pub(super) target: Option<ContainerTarget>,
 }
 
-/// 判断两个 ContainerInfo 投影是否仅改变了终端运行状态，以便保留同一对象快照。
+/// Determine whether the projections of two ContainerInfo have only changed the terminal running status, so as to retain the same object snapshot.
 ///
 /// @author kongweiguang
 pub(super) fn same_container_info_identity(
@@ -107,7 +107,7 @@ pub(super) fn same_container_info_identity(
     )
 }
 
-/// 运行状态边沿只更新提示；同一容器目标或宿主（包括文件 Tab）的在途读取仍有效。
+/// The status information is only updated during runtime; the in-transit read operations for the same container target or host (including file tabs) remain valid.
 ///
 /// @author kongweiguang
 pub(super) fn same_read_context_scope(
@@ -125,7 +125,7 @@ pub(super) fn same_read_context_scope(
     }
 }
 
-/// 跨 pane 或文件 Tab 时可复用同宿主读取；写操作仍比较完整上下文身份。
+/// When switching between panes or files using the Tab key, the same host can be reused for reading; however, write operations still maintain a complete context.
 ///
 /// @author kongweiguang
 pub(super) fn same_host_context_scope(
@@ -171,7 +171,7 @@ pub(super) fn same_host_context_scope(
     }
 }
 
-/// 限定宿主管理请求只能命中 Root 绑定的 host 与当前 Docker/Podman runtime。
+/// It is limited that the host management requests can only be processed by the host associated with Root and the current Docker/Podman runtime.
 ///
 /// @author kongweiguang
 pub(super) fn host_context_matches_target(

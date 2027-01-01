@@ -1,4 +1,4 @@
-//! 插件设置表单：使用声明的 schema 和应用层 CAS，不在窗口线程访问配置文件。
+//! Plugin settings form: uses the declared schema and application-layer CAS, never touching configuration files on the window thread.
 //!
 //! @author kongweiguang
 
@@ -30,9 +30,9 @@ use gpui_kit::{
     px, rems,
 };
 
-/// 外部插件设置行内下拉控件的统一可读宽度（随 `rem` 缩放）。
+/// Uniform readable width for external plugin settings inline dropdown controls (scales with `rem`).
 const CHOICE_CONTROL_WIDTH_REMS: f32 = 13.5;
-/// 外部插件设置行内数字输入框的统一紧凑宽度（随 `rem` 缩放）。
+/// Uniform compact width for external plugin settings inline number inputs (scales with `rem`).
 const NUMBER_CONTROL_WIDTH_REMS: f32 = 8.5;
 use kerminal_application::{
     AppError, AppResult, PublicErrorCode,
@@ -74,11 +74,11 @@ struct Choice {
 }
 impl SearchableListItem for Choice {
     type Value = String;
-    /// 选项值与文案分离，切换语言不会改变保存的 JSON。
+    /// Option values are separated from copy, so language switches never change the saved JSON.
     fn value(&self) -> &String {
         &self.index
     }
-    /// 未提供单独标签时展示协议枚举值。
+    /// Displays the protocol enum value when no separate label is provided.
     fn title(&self) -> SharedString {
         self.label.clone()
     }
@@ -88,7 +88,7 @@ enum Control {
     Choice(Entity<SelectState<Vec<Choice>>>),
 }
 
-/// 设置 schema 在包校验时已冻结，原生插件不要求将它重复放入网页资源快照。
+/// The settings schema is frozen during package validation; native plugins are not required to duplicate it in the web resource snapshot.
 fn settings_schema(package: &ValidatedPackage, path: &str) -> AppResult<ConfigurationSchema> {
     package
         .configuration_schemas
@@ -97,7 +97,7 @@ fn settings_schema(package: &ValidatedPackage, path: &str) -> AppResult<Configur
         .ok_or_else(|| AppError::not_found("插件设置 schema 资源"))
 }
 
-/// 按已回显秘密基线计算提交动作：未改动保持原引用，清空则删除，新值则替换。
+/// Computes the submit action from the echoed secret baseline: unchanged keeps the original reference, cleared deletes, new value replaces.
 /// @author kongweiguang
 fn secret_edit(
     secret: Zeroizing<String>,
@@ -118,7 +118,7 @@ fn secret_edit(
     }
 }
 
-/// 先保留有符号范围，再接受 JSON 数字支持的较大无符号整数，避免浮点精度损失。
+/// Try the signed range first, then accept the larger unsigned integers JSON numbers support, avoiding floating-point precision loss.
 pub(super) fn parse_integer(text: &str) -> Option<Value> {
     text.parse::<i64>()
         .map(Number::from)
@@ -127,7 +127,7 @@ pub(super) fn parse_integer(text: &str) -> Option<Value> {
         .map(Value::Number)
 }
 
-/// 收集表单可以准确编辑的结构；复杂组合显式报错而不是悄悄丢弃字段。
+/// Collects structures the form can edit accurately; complex compositions report explicit errors instead of silently dropping fields.
 pub(super) fn collect_fields(
     schema: &Value,
     segments: &mut Vec<String>,
@@ -238,7 +238,7 @@ pub(super) fn collect_fields(
     Ok(())
 }
 
-/// 只为缺失的对象键创建父对象，遇到非对象拒绝覆盖已有设置。
+/// Only creates parent objects for missing object keys; refuses to overwrite existing settings when a non-object is encountered.
 pub(super) fn set_field(value: &mut Value, segments: &[String], new_value: Value) -> AppResult<()> {
     let Some((last, parents)) = segments.split_last() else {
         return Err(AppError::invalid("设置字段路径为空"));
@@ -259,7 +259,7 @@ pub(super) fn set_field(value: &mut Value, segments: &[String], new_value: Value
     Ok(())
 }
 
-/// 翻译只解析完整占位符，不把设置字段值当作翻译键。
+/// Translation resolves only complete placeholders and never treats setting field values as translation keys.
 pub(super) fn localized(prepared: &PreparedPlugin, text: &str) -> String {
     let Some(key) = text
         .strip_prefix('%')
@@ -282,14 +282,14 @@ pub(super) fn localized(prepared: &PreparedPlugin, text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
-/// 冲突和未知提交都必须读回，但前者不能被错误报告成已发生未知提交。
+/// Both conflict and unknown-commit outcomes must be read back, but the former must never be misreported as an unknown commit having occurred.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SettingsReadbackReason {
     Conflict,
     OutcomeUnknown,
 }
 
-/// 实际表单实体可嵌在插件自定义视图，也可作为独立默认页面。
+/// The actual form entity may be embedded in the plugin custom view or serve as a standalone default page.
 struct SettingsForm {
     prepared: Arc<PreparedPlugin>,
     schema: ConfigurationSchema,
@@ -313,8 +313,8 @@ struct SettingsForm {
 }
 
 impl SettingsForm {
-    /// 加载前先按 schema 建立禁用态输入控件，避免快照到达时才插入控件造成页面跳动；
-    /// 完成读取后再就地同步值并解除禁用。
+    /// Before loading, build disabled input controls per the schema, avoiding layout jumps from inserting controls only when the snapshot arrives;
+    /// after reading completes, sync values in place and clear the disabled state.
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -354,8 +354,8 @@ impl SettingsForm {
         form
     }
 
-    /// 一次性创建输入与下拉控件实体并绑定事件；保存或刷新后仅同步值而不重建实体，
-    /// 从而保留用户光标位置、聚焦状态与撤销历史。
+    /// Create input and dropdown control entities once and bind events; after save or refresh only sync values without rebuilding entities,
+    /// preserving the user's caret position, focus state and undo history.
     ///
     /// @author kongweiguang
     fn init_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -455,7 +455,7 @@ impl SettingsForm {
         }
     }
 
-    /// 就地同步既有控件显示值与选中项，不销毁输入实体，保留输入焦点与撤销栈。
+    /// Syncs existing controls' display values and selections in place without destroying input entities, preserving focus and undo stacks.
     ///
     /// @author kongweiguang
     fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -498,7 +498,7 @@ impl SettingsForm {
         }
     }
 
-    /// 按当前草稿与已保存秘密基线重算脏态，确保秘密清空或回退后正确归零。
+    /// Recomputes dirty state from the current draft and saved secret baseline, ensuring correct zeroing after secrets are cleared or reverted.
     ///
     /// @author kongweiguang
     fn recompute_dirty(&mut self, cx: &App) {
@@ -524,8 +524,8 @@ impl SettingsForm {
         self.dirty = draft_dirty || secret_dirty;
     }
 
-    /// 读取使用共享执行器；未知提交和冲突之后必须由用户显式要求读回。
-    /// 置忙并清空旧错误后立即通知视图，保证禁用态与加载指示在首帧就生效。
+    /// Reads use the shared executor; after unknown-commit or conflict, read-back must be explicitly requested by the user.
+    /// Set busy and clear old errors, then notify the view immediately, so the disabled state and loading indicator take effect on the first frame.
     ///
     /// @author kongweiguang
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -560,8 +560,8 @@ impl SettingsForm {
         .detach();
     }
 
-    /// 读取确认后才替换草稿与基线；schema 默认值与已保存秘密均作为展示基线回显，
-    /// 就地同步既有控件而不销毁输入实体，保留焦点与撤销历史。
+    /// Only after the read is confirmed are draft and baseline replaced; schema defaults and saved secrets echo back as the display baseline,
+    /// syncing existing controls in place without destroying input entities, preserving focus and undo history.
     /// @author kongweiguang
     fn apply_snapshot(
         &mut self,
@@ -595,7 +595,7 @@ impl SettingsForm {
         cx.notify();
     }
 
-    /// 更新枚举文案时保留同一控件和原选中值，语言不参与设置数据。
+    /// When updating enum copy, keep the same control and original selection; language never participates in settings data.
     fn refresh_translations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in &self.fields {
             let (FieldKind::Choice(values), Some(Control::Choice(state))) =
@@ -625,7 +625,7 @@ impl SettingsForm {
         }
     }
 
-    /// 普通编辑只修改内存草稿并重算脏态，最终合法性仍交由完整 JSON Schema 验证。
+    /// Ordinary edits only modify the in-memory draft and recompute dirty state; final validity is still decided by full JSON Schema validation.
     fn edit(&mut self, field: &FieldSpec, value: Value, cx: &mut Context<Self>) {
         match set_field(&mut self.draft, &field.segments, value) {
             Ok(()) => {
@@ -640,7 +640,7 @@ impl SettingsForm {
         cx.notify();
     }
 
-    /// 明文只在提交时进入 Zeroizing，用户未改的秘密继续沿用已保存引用。
+    /// Plaintext enters Zeroizing only at submission time; secrets the user did not change keep using their saved references.
     fn save(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.require_readback.is_some() || !self.errors.is_empty() {
             return;
@@ -711,13 +711,13 @@ impl SettingsForm {
 }
 
 impl Drop for SettingsForm {
-    /// 释放页面时取消未提交的读取；已开始提交的真实结果由应用仓储判定。
+    /// Releasing the page cancels uncommitted reads; real results of already-started submissions are adjudicated by the application repository.
     fn drop(&mut self) {
         self.cancellation.cancel();
     }
 }
 
-/// 按当前界面语言解析插件清单中的多语言名称或描述，缺省回退英文或首条记录。
+/// Resolves the plugin manifest's multilingual name or description per current UI language, falling back to English or the first entry.
 ///
 /// @author kongweiguang
 fn resolve_manifest_text(map: &BTreeMap<String, String>, fallback: &str) -> String {
@@ -733,8 +733,8 @@ fn resolve_manifest_text(map: &BTreeMap<String, String>, fallback: &str) -> Stri
 }
 
 impl Render for SettingsForm {
-    /// 复用主偏好设置页的限宽画布、单层分组表面与标准设置行，避免插件设置在超宽窗口中贴边拉伸；
-    /// 开关/下拉/数字采用左右对齐行，文本与秘密字段在分组行内独占输入宽度，底部对齐操作栏。
+    /// Reuses the main preferences page's width-limited canvas, single-layer group surface and standard settings rows, avoiding edge-stretched plugin settings in ultra-wide windows;
+    /// switches/dropdowns/numbers use left-right aligned rows, text and secret fields own the input width inside group rows, with a bottom-aligned action bar.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -991,7 +991,7 @@ impl Render for SettingsForm {
     }
 }
 
-/// 标量保持原有 JSON 类型，仅转换为输入可编辑的展示文本。
+/// Scalars keep their original JSON type, only converted into display text editable by inputs.
 fn super_value(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -1000,14 +1000,14 @@ fn super_value(value: &Value) -> String {
     }
 }
 
-/// 设置页面负责组合自定义原生视图与同一个应用层设置表单。
+/// The settings page composes the custom native view with the same application-layer settings form.
 pub struct ExternalSettingsPage {
     form: Entity<SettingsForm>,
     custom: Option<Entity<NativeRenderer>>,
     _registration: Option<PluginUiRegistration>,
 }
 
-/// 设置页关闭前区分在途工作、未知写入和未保存草稿，供宿主选择等待或确认丢弃。
+/// Before closing, the settings page distinguishes in-flight work, unknown writes and unsaved drafts, letting the host choose to wait or confirm discarding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExternalSettingsCloseState {
     Ready,
@@ -1018,7 +1018,7 @@ pub enum ExternalSettingsCloseState {
 }
 
 impl ExternalSettingsCloseState {
-    /// 优先保留在途写入和未知结果；只有普通草稿允许用户显式选择丢弃。
+    /// In-flight writes and unknown results take precedence; only ordinary drafts allow the user to explicitly discard.
     fn for_form(
         busy: bool,
         require_readback: Option<SettingsReadbackReason>,
@@ -1036,7 +1036,7 @@ impl ExternalSettingsCloseState {
         }
     }
 
-    /// 丢弃草稿不能绕过在途事务或未知提交回读，避免把未确认写入当成已关闭。
+    /// Discarding drafts must never bypass in-flight transactions or unknown-commit read-back, avoiding treating unconfirmed writes as closed.
     fn ensure_allowed(self, discard_draft: bool) -> AppResult<()> {
         match self {
             Self::Ready => Ok(()),
@@ -1052,7 +1052,7 @@ impl ExternalSettingsCloseState {
 }
 
 impl ExternalSettingsPage {
-    /// 验收观察真实表单与自定义视图；秘密字段只暴露类型，不返回输入或引用。
+    /// Acceptance observes the real form and custom view; secret fields only expose their type, never returning input or references.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn external_plugin_acceptance_snapshot(&self, cx: &App) -> Value {
         let form = self.form.read(cx);
@@ -1096,7 +1096,7 @@ impl ExternalSettingsPage {
         })
     }
 
-    /// schema 和视图均从已冻结资源构造，无法正确表示的 schema 明确拒绝。
+    /// Both schema and view are constructed from frozen resources; schemas that cannot be represented correctly are explicitly rejected.
     pub fn new(
         prepared: Arc<PreparedPlugin>,
         contribution: SettingsContribution,
@@ -1165,7 +1165,7 @@ impl ExternalSettingsPage {
         }))
     }
 
-    /// 页面切换时复用实例并通知插件实际显隐，隐藏页面不能保留焦点状态。
+    /// Page switches reuse instances and notify the plugin of actual visibility; hidden pages must not retain focus state.
     pub fn visibility_changed(&self, visible: bool, focused: bool, cx: &mut App) {
         if let Some(renderer) = &self.custom {
             renderer.update(cx, |renderer, cx| {
@@ -1174,7 +1174,7 @@ impl ExternalSettingsPage {
         }
     }
 
-    /// 对外暴露表单的关闭门禁，宿主不得在回执前丢弃页面或其秘密草稿。
+    /// Exposes the form's close gate; the host must not drop the page or its secret drafts before the receipt.
     pub fn close_state(&self, cx: &App) -> ExternalSettingsCloseState {
         let form = self.form.read(cx);
         let custom = self.custom.as_ref().map(|renderer| renderer.read(cx));
@@ -1186,7 +1186,7 @@ impl ExternalSettingsPage {
         )
     }
 
-    /// 普通关闭保留草稿；宿主须在回执前保留页面并冻结该页交互。
+    /// Normal close keeps drafts; the host must keep the page until the receipt and freeze its interaction.
     pub fn begin_close(
         &self,
         deadline: std::time::Instant,
@@ -1195,7 +1195,7 @@ impl ExternalSettingsPage {
         self.begin_close_with_policy(deadline, false, cx)
     }
 
-    /// 用户确认丢弃后才关闭；在途事务和未知提交仍必须先完成或读回。
+    /// Close only after the user confirms discarding; in-flight transactions and unknown commits must still complete or be read back first.
     pub fn begin_close_discarding_draft(
         &self,
         deadline: std::time::Instant,
@@ -1204,7 +1204,7 @@ impl ExternalSettingsPage {
         self.begin_close_with_policy(deadline, true, cx)
     }
 
-    /// 表单检查发生在创建关闭 future 时，避免先发送关闭再发现无法安全释放页面。
+    /// Form checking happens when creating the close future, avoiding sending close before discovering the page cannot be safely released.
     fn begin_close_with_policy(
         &self,
         deadline: std::time::Instant,
@@ -1221,7 +1221,7 @@ impl ExternalSettingsPage {
     }
 }
 impl Render for ExternalSettingsPage {
-    /// 自定义视图通过 Form 节点使用同一实体；缺省页面直接显示该表单。
+    /// The custom view uses the same entity through the Form node; the default page displays the form directly.
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let content: AnyView = self
             .custom
@@ -1232,7 +1232,7 @@ impl Render for ExternalSettingsPage {
     }
 }
 
-/// 页面缓存属于偏好设置宿主；跨导航保留草稿和实例，不能用临时渲染值持有。
+/// The page cache belongs to the preferences host; drafts and instances survive navigation and must not be held by transient render values.
 #[derive(Default)]
 pub struct ExternalSettingsPages {
     pages: BTreeMap<PluginId, SettingsPageEntry>,
@@ -1244,7 +1244,7 @@ struct SettingsPageEntry {
     closing: Option<u64>,
 }
 
-/// 关闭令牌绑定插件和本次操作；迟到回执不能释放后续创建的页面。
+/// Close tokens bind the plugin and this operation; late receipts cannot release pages created later.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExternalSettingsCloseTicket {
     plugin: PluginId,
@@ -1252,7 +1252,7 @@ pub struct ExternalSettingsCloseTicket {
 }
 
 impl ExternalSettingsPages {
-    /// 按冻结的插件身份复用页面；关闭进行中拒绝重新展示同一实例。
+    /// Pages are reused per frozen plugin identity; re-displaying the same instance is refused while a close is in progress.
     pub fn get_or_open(
         &mut self,
         prepared: Arc<PreparedPlugin>,
@@ -1287,7 +1287,7 @@ impl ExternalSettingsPages {
         Ok(page)
     }
 
-    /// 关闭操作不可交互；宿主重绘时不再获取该实例作为活动页面。
+    /// Instances being closed are non-interactive; host repaints never pick them up as the active page again.
     pub fn page(&self, plugin: &PluginId) -> Option<Entity<ExternalSettingsPage>> {
         self.pages
             .get(plugin)
@@ -1295,12 +1295,12 @@ impl ExternalSettingsPages {
             .map(|entry| entry.page.clone())
     }
 
-    /// 宿主退出时枚举所有仍持有的页面，逐个执行相同截止时间的关闭流程。
+    /// On host exit, enumerate all still-held pages and run the same-deadline close flow for each.
     pub fn mounted_plugins(&self) -> Vec<PluginId> {
         self.pages.keys().cloned().collect()
     }
 
-    /// 表单门禁通过后才登记关闭；调用方须立即撤下活动页面并等待对应回执。
+    /// Register the close only after the form gate passes; the caller must immediately remove the active page and await the matching receipt.
     pub fn begin_close(
         &mut self,
         plugin: &PluginId,
@@ -1336,7 +1336,7 @@ impl ExternalSettingsPages {
         ))
     }
 
-    /// 成功回执才释放页面；失败保留同一实体，由宿主提示并决定恢复路径。
+    /// Only a successful receipt releases the page; failures keep the same entity, letting the host notify and decide the recovery path.
     pub fn finish_close(
         &mut self,
         ticket: &ExternalSettingsCloseTicket,

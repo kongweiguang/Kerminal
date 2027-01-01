@@ -1,8 +1,9 @@
-//! 统一模态焦点边界与表面外壳：接管焦点、防重入关闭、Escape 逐层退出与前置焦点归还。
+//! Unify the modal focus boundary with the surface shell: take over the focus, disable reentrancy guard, allow layer-by-layer exit of Escape, and restore the previous focus.
 //!
-//! 遵循 Pure Render Law：`ModalBoundary` 本身是无副作用的 `RenderOnce` 外壳，
-//! 绝不在 `render()` 内调用实体 `.update()` 或修改焦点；所有状态转换显式发生在
-//! 事件回调或命令处理器中，由 `ModalBoundaryState` 持有。
+//! Follow the Pure Render Law: `ModalBoundary` is a `RenderOnce` shell with no side effects. It
+//! never calls entities within `render()`, nor modifies the focus of any elements. All state
+//! transitions occur explicitly during event callbacks or command processors, and are managed by
+//! `ModalBoundaryState`.
 //!
 //! @author kongweiguang
 
@@ -17,7 +18,7 @@ use crate::{theme::ThemeTokens, ui_backdrop};
 
 type ModalDismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 模态层的焦点与防重入生命周期状态，由打开该模态的视图实体持有。
+/// The focus of the modal layer and the reentrancy lifecycle state are held by the view entity that opens this modal.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -29,7 +30,7 @@ pub(crate) struct ModalBoundaryState {
 }
 
 impl ModalBoundaryState {
-    /// 创建处于关闭态的模态边界状态并分配专属 `FocusHandle`。
+    /// Create a modal boundary state in the closed state, and assign it a unique `FocusHandle` identifier.
     ///
     /// @author kongweiguang
     pub(crate) fn new(cx: &mut App) -> Self {
@@ -41,28 +42,28 @@ impl ModalBoundaryState {
         }
     }
 
-    /// 借用模态容器的焦点句柄，供 `.focus_trap` 与初始聚焦共用。
+    /// Borrow the focus handle of the modal container for sharing with `.focus_trap` and the initial focus.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
     }
 
-    /// 当前是否处于打开态。
+    /// Whether it is currently in the open state.
     ///
     /// @author kongweiguang
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }
 
-    /// 防重入镜像标志：关闭流程进行中时拒绝重复触发关闭或重新抢焦点。
+    /// Reentrancy guard: Prevents repeated triggers of the close or focus reclamation process while the process is in progress.
     ///
     /// @author kongweiguang
     pub(crate) fn is_closing(&self) -> bool {
         self.closing
     }
 
-    /// 记录触发前焦点并打开模态；若已打开或正在关闭则忽略并返回 `false`。
+    /// Record the focus before the event occurs, and activate the modal interface. If the modal is already open or being closed, ignore this request and return `false`.
     ///
     /// @author kongweiguang
     pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -76,7 +77,7 @@ impl ModalBoundaryState {
         true
     }
 
-    /// 用于带脏稿确认或异步门禁的关闭第一步：锁定防重入镜像而不提前卸载界面。
+    /// The first step in closing for reentrancy guard and asynchronous gate scenarios: locking the reentrancy image without unmounting the interface in advance.
     ///
     /// @author kongweiguang
     pub(crate) fn try_begin_close(&mut self) -> bool {
@@ -87,14 +88,14 @@ impl ModalBoundaryState {
         true
     }
 
-    /// 取消未完成的异步关闭（如用户放弃退出），允许后续继续交互或再次请求关闭。
+    /// Cancel unfinished asynchronous closures (such as when a user decides to stop exiting). This allows for continued interaction or re-requesting of closure later on.
     ///
     /// @author kongweiguang
     pub(crate) fn abort_close(&mut self) {
         self.closing = false;
     }
 
-    /// 完成模态关闭并安全归还焦点；若原焦点已卸载则仅清空无效焦点，避免抢走外部控件。
+    /// Complete the modal closure and safely return the focus; if the original focus has been unmounted, only clear the invalid focus to avoid taking away external controls.
     ///
     /// @author kongweiguang
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -115,7 +116,7 @@ impl ModalBoundaryState {
         true
     }
 
-    /// 读取将要归还的前置焦点是否仍存在（主要用于无障碍与单元测试核验）。
+    /// Check whether the previous focus that will be returned still exists. This is mainly used for accessibility checks and unit test verification purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn has_saved_focus(&self) -> bool {
@@ -123,7 +124,7 @@ impl ModalBoundaryState {
     }
 }
 
-/// 统一模态遮罩、背景模糊、表面圆角、焦点陷阱与 Escape 处理的无状态外壳。
+/// A stateless shell that combines unified modal masks, background blurting, rounded corners on surfaces, focus trapping, and Escape handling.
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -141,7 +142,7 @@ pub(crate) struct ModalBoundary {
 }
 
 impl ModalBoundary {
-    /// 基于调用方持有的 `FocusHandle` 与当前 `ThemeTokens` 创建模态边界外壳。
+    /// Creates a modal boundary shell based on the `FocusHandle` held by the caller and the current `ThemeTokens`.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -165,7 +166,7 @@ impl ModalBoundary {
         }
     }
 
-    /// 显式覆盖焦点陷阱元素 ID，兼容既有验收选择器。
+    /// Explicitly overrides the focus trap element ID, compatible with existing acceptance selectors.
     ///
     /// @author kongweiguang
     pub(crate) fn trap_id(mut self, id: impl Into<SharedString>) -> Self {
@@ -173,7 +174,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 设置模态主体最大宽度。
+    /// Set the maximum width of the modal body.
     ///
     /// @author kongweiguang
     pub(crate) fn max_width(mut self, width: Pixels) -> Self {
@@ -181,7 +182,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 设置模态主体固定高度（内容区内部自行滚动）。
+    /// Set the fixed height of the modal body (the content area will scroll automatically within it).
     ///
     /// @author kongweiguang
     pub(crate) fn height(mut self, height: Pixels) -> Self {
@@ -189,7 +190,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 设置模态主体最大高度，配合窄/矮窗口避免越界。
+    /// Set the maximum height of the modal body. This helps prevent overflow when used with narrow/wide windows.
     ///
     /// @author kongweiguang
     pub(crate) fn max_height(mut self, height: Pixels) -> Self {
@@ -197,7 +198,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 控制点击遮罩空白处是否触发关闭；涉及不可逆确认或未保存门禁时可设为 `false`。
+    /// Determines whether clicking on the blank area of the mask will trigger the closure. This setting should be set to `false` when irreversible confirmation is required or when the gate cannot be saved.
     ///
     /// @author kongweiguang
     pub(crate) fn overlay_closable(mut self, closable: bool) -> Self {
@@ -205,7 +206,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 绑定 Escape 或遮罩点击的统一关闭请求回调；回调内应继续遵守脏稿确认与防重入规则。
+    /// Unbind the unified request callback for Escape or mask clicks; the callback should continue to comply with the dirty draft confirmation and reentrancy guard rules.
     ///
     /// @author kongweiguang
     pub(crate) fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -213,7 +214,7 @@ impl ModalBoundary {
         self
     }
 
-    /// 设置模态内容树。
+    /// Set the modal content tree.
     ///
     /// @author kongweiguang
     pub(crate) fn child(mut self, child: impl IntoElement) -> Self {
@@ -223,7 +224,7 @@ impl ModalBoundary {
 }
 
 impl RenderOnce for ModalBoundary {
-    /// 纯声明式渲染模态遮罩、表面、焦点陷阱与 Escape 拦截，绝不在 render 期变更实体状态。
+    /// Pure declarative render modal masks, surfaces, focus traps, and Escape interceptions will never change the state of entities during the render phase.
     ///
     /// @author kongweiguang
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {

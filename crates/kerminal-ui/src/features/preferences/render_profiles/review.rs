@@ -1,4 +1,4 @@
-//! Profile 扫描建议的对照视图。
+//! Comparison view for profile scan suggestions.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_application::preferences::ProfileScanConflict;
 use crate::{features::preferences::panel::PreferencesPanel, theme::ThemeTokens};
 
 impl PreferencesPanel {
-    /// 对照只展示会被覆盖的字段；淡入服从减少动态效果设置，关闭和 Esc 由 Kit 恢复焦点。
+    /// The comparison only shows fields that would be overwritten; fade-in honors the reduced-motion setting, and close and Esc focus restoration are handled by Kit.
     /// @author kongweiguang
     pub(super) fn review_profile_scan(
         &self,
@@ -87,7 +87,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 对照区使用同一组内边距；多项核对时按钮跟随各自对象，单项由对话框底部承载操作。
+/// The comparison area uses the same padding group; with multiple items buttons follow their own object, while a single item is handled by the dialog footer actions.
 /// @author kongweiguang
 fn scan_conflict_row(
     conflict: &ProfileScanConflict,
@@ -138,7 +138,7 @@ fn scan_conflict_row(
         })
 }
 
-/// 确认操作绑定到正在核对的 Profile 和原 revision，避免多个建议间误写。
+/// Confirmation binds to the profile being reviewed and the original revision, avoiding writes crossing between multiple suggestions.
 /// @author kongweiguang
 fn scan_overwrite_button(
     conflict: &ProfileScanConflict,
@@ -165,7 +165,7 @@ fn scan_overwrite_button(
         })
 }
 
-/// 路径与参数分行；逐个保留引号与转义，便于辨认空参数和参数边界。
+/// Path and arguments are rendered on separate lines, each preserving quotes and escaping, making empty arguments and argument boundaries easy to spot.
 /// @author kongweiguang
 fn scan_launch_values(
     label: SharedString,

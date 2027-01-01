@@ -1,11 +1,11 @@
-//! 内部目录的打开、关闭和位置回执始终绑定原宿主及原浏览实体。
+//! The opening, closing, and location notification of internal directories are always associated with the original host and the original browsing entity.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 显式目录入口才新增目录标签，普通下钻沿 FilesPane 原导航更新路径。
+    /// Only explicit directory entries will have additional tags. For regular drill-down operations, the path will remain the same as that of the original navigation in the FilesPane.
     pub(in crate::root) fn open_directory_in_host_workspace(
         &mut self,
         endpoint: FileEndpoint,
@@ -117,8 +117,11 @@ impl RootView {
         }
     }
 
-    /// 以 owner 与内部身份区分共享缓冲：未装配描述只改导航，已装配文档仍须经过编辑器关闭授权。
-    /// 目录和未装配文档都先通过完整快照事务，成功后才释放资源；失败不得取消仍在途的准备。
+    /// Distinguish shared buffers based on the owner and internal identities: Descriptions that are
+    /// not assembled only need to be updated in the navigation, while assembled documents still
+    /// require authorization from the editor. Both directories and unassembled documents must first
+    /// go through a complete snapshot transaction; resources will only be released after success.
+    /// If there is a failure, the preparations that are still in progress cannot be canceled.
     /// @author kongweiguang
     pub(in crate::root) fn close_host_file_item(
         &mut self,
@@ -268,7 +271,7 @@ impl RootView {
         }
     }
 
-    /// 迟到目录回执只能更新原 Entity 对应项，不能切换宿主或写入其它主机路径。
+    /// The late receipt for the directory can only be updated for the original entity. It cannot be switched to another host or written to other host paths.
     pub(in crate::root) fn host_file_directory_changed(
         &mut self,
         source: &Entity<FilesPane>,
@@ -309,7 +312,7 @@ impl RootView {
             })
         });
         if let Err(error) = result {
-            // Entity 保留最新成功目录，门禁解除后从原 Entity 回投，不能重放旧请求。
+            // The entity retains the latest successful directory. After the gate is lifted, it will be re-allocated from the original entity. Old requests cannot be replayed.
             self.editor_navigation_sync_pending = true;
             self.status = Some(error.public_message().into());
         } else {

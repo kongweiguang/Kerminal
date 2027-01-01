@@ -1,11 +1,11 @@
-//! 原生窗口多显示器恢复几何测试。
+//! Native window multi-monitor restoration geometry test.
 //!
 //! @author kongweiguang
 
 use kerminal_application::platform::window_state::WindowRect;
 use kerminal_ui::window_state::restore_rect_for_displays;
 
-/// 从已拔除的屏幕恢复时，将窗口尺寸限制到主屏并居中到可操作区域。
+/// When restoring from a removed screen, the window size will be adjusted to fit on the main screen, and the window will be centered within the operable area.
 #[test]
 fn offscreen_window_is_centered_on_primary_display() {
     let primary = WindowRect {
@@ -35,7 +35,7 @@ fn offscreen_window_is_centered_on_primary_display() {
     );
 }
 
-/// 保留副屏上可拖动的标题栏，不因主屏在列表首位而错误搬移当前窗口。
+/// The draggable title bar on the secondary screen remains intact, ensuring that the current window isn’t accidentally moved to the top of the list due to the primary screen being at the top.
 #[test]
 fn visible_secondary_display_keeps_its_window_position() {
     let primary = WindowRect {
@@ -60,7 +60,7 @@ fn visible_secondary_display_keeps_its_window_position() {
     assert_eq!(restore_rect_for_displays(rect, &[primary, secondary]), rect);
 }
 
-/// 极端持久化尺寸不得跨越所有显示器最大范围，避免窗口恢复后不可操作。
+/// The duration of these elements must not exceed the maximum allowed range on all monitors. This ensures that the window remains functional even after resizing.
 #[test]
 fn restored_window_is_bounded_by_available_display_area() {
     let display = WindowRect {

@@ -1,4 +1,4 @@
-//! 宿主退出失败的持久提示、准备阶段隔离与安全关闭策略回归。
+//! The host fails to exit successfully, resulting in a persistent prompt. Additionally, the isolation during the preparation phase and the security shutdown strategy also resume.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ fn host_shutdown_presentation(
     host_shutdown_presentation_for_role(requested, lifecycle, intent, failure, false)
 }
 
-/// Stopping 也包含 CAS 准备阶段，未派发收尾前不得遮住确认弹层或取消后恢复的工作台。
+/// The cleanup process also includes the CAS preparation phase. No popovers should be hidden or the workstations restored after cancellation before the cleanup is completed.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +38,7 @@ fn preparing_or_cancelled_quit_keeps_the_normal_workbench() {
     );
 }
 
-/// 扩展重启失败后保留原操作，重试开始后不再展示旧错误或接收重复提交。
+/// After the extended restart fails, the original operations will be retained. No more error messages will be displayed, and duplicate submissions will not be accepted.
 ///
 /// @author kongweiguang
 #[test]
@@ -71,7 +71,7 @@ fn extension_restart_failure_offers_the_original_operation_until_retry_starts() 
     assert!(quit_failed.retry_exit);
 }
 
-/// 真实恢复屏必须把重启按钮接回原宿主事件，防止只改按钮文字却仍然执行退出。
+/// For the real recovery screen, it is necessary to reconnect the restart button back to the original host event, to prevent the exit process from still being executed even if only the button text is changed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -112,7 +112,7 @@ fn restart_recovery_button_emits_the_original_host_intent(app: &mut gpui_kit::Te
     ));
 }
 
-/// 所有现有失败终态均能显式退出，结果未知仍保持停止投影而非重新使用普通服务。
+/// All existing failed states can be explicitly terminated. The outcome remains unknown, and the system continues to operate in a stopped state, rather than attempting to resume normal service.
 ///
 /// @author kongweiguang
 #[test]
@@ -147,7 +147,7 @@ fn every_failed_host_terminal_state_can_retry_exit_without_becoming_usable() {
     }
 }
 
-/// 已派发事实不可由生命周期误写 Running 清除，保护部分停止服务不会被投影成可继续工作。
+/// The distributed tasks cannot be accidentally cleared during the lifecycle process. This ensures that some services are not interrupted, allowing them to continue operating as normal.
 ///
 /// @author kongweiguang
 #[test]
@@ -161,7 +161,7 @@ fn a_committed_shutdown_never_projects_a_usable_workbench() {
     );
 }
 
-/// 更新仍在收尾时显示该操作的进度，更新结果未知时也不能冒充仍在等待或允许重放。
+/// When the cleanup is still in progress, it will display the progress of the operation. When the update results are unknown, it cannot be presented as if it is still waiting or allowed for replay.
 ///
 /// @author kongweiguang
 #[test]
@@ -181,7 +181,7 @@ fn update_shutdown_progress_is_distinct_from_an_unknown_installation_result() {
     assert!(!unknown.retry_restart);
 }
 
-/// 更新重试仅保留原确定失败的句柄，未知结果、启动失败和监听恢复失败均不能重放安装。
+/// Update retries only retain the handles that failed to be determined. Results that are unknown, startup failures, and listening recovery failures cannot be replayed during installation.
 ///
 /// @author kongweiguang
 #[test]
@@ -212,7 +212,7 @@ fn retry_update_retains_exact_identity_and_rejects_unknown_terminal_states() {
     }
 }
 
-/// 模拟布局收据先于原 workspace CAS 返回；纯阶段门禁必须保留退出意图，不能派发宿主事件。
+/// The simulated layout receipt is returned before the original workspace CAS; pure stage gate operations must retain the intention to exit and cannot trigger host events.
 ///
 /// @author kongweiguang
 #[test]
@@ -224,7 +224,7 @@ fn late_layout_receipt_waits_for_original_workspace_cas() {
     if quit_preparation_is_running(lifecycle, false) && pending.is_some() {
         resumed += 1;
     }
-    // 编辑器/Preferences 的迟到入口也复用 emit 前的同一 CAS fence。
+    // The late-entry point for the Editor/Preferences menu also uses the same CAS fence as before emitting.
     if !workspace_quit_preparation_in_flight(lifecycle, false) {
         let _ = pending.take();
         emitted += 1;
@@ -233,14 +233,14 @@ fn late_layout_receipt_waits_for_original_workspace_cas() {
     assert_eq!(emitted, 0);
     assert_eq!(pending, Some(super::QuitIntent::Exit));
 
-    // 只有原 CAS 回执可结束 Stopping；成功后才允许重新通过普通准备门禁。
+    // Only the original CAS receipt can be terminated. Only after successful completion is it allowed to re-pass through the regular gate.
     lifecycle = RootHostLifecycle::Running;
     assert!(quit_preparation_is_running(lifecycle, false));
     assert!(!workspace_quit_preparation_in_flight(lifecycle, false));
     assert!(!quit_preparation_is_running(lifecycle, true));
 }
 
-/// 普通回执只属于 Running/未派发，CAS fence 不改变已经提交的失败重试或收尾事实。
+/// Normal cleanup only applies to cases that are still in the running state or have not been distributed yet. The CAS fence does not affect any failed retries or cleanup actions that have already been initiated.
 ///
 /// @author kongweiguang
 #[test]
@@ -268,7 +268,7 @@ fn quit_receipt_phase_policy_covers_every_existing_lifecycle() {
     }
 }
 
-/// Busy 和保存失败保持可用工作台及原错，X 必须重试退出，不能静默隐藏或冒充 host 已提交。
+/// The task is still active, but the save operation failed. The workbench remains available, and any previous errors can be resumed from there. X must be retried; it cannot be silently hidden or used as a substitute for the submitted host.
 ///
 /// @author kongweiguang
 #[test]
@@ -302,7 +302,7 @@ fn blocked_workspace_quit_keeps_failure_visible_and_prevents_tray_hide() {
     );
 }
 
-/// 成功准备没有失败提示；用户取消后恢复普通托盘策略，已提交的退出仍不能隐藏。
+/// Successfully prepared without any cancellation alerts; when the user cancels, the normal tray policy is restored. Submitted exits cannot be hidden after cancellation.
 ///
 /// @author kongweiguang
 #[test]

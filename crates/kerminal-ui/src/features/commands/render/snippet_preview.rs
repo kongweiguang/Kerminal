@@ -1,4 +1,4 @@
-//! 目录行展开的安全预览与操作；业务状态继续由 CommandsView 唯一持有。
+//! The security preview and related operations are displayed in the directory row. The business status is still exclusively managed by CommandsView.
 //!
 //! @author kongweiguang
 
@@ -27,9 +27,14 @@ use super::super::super::{
 };
 
 impl CommandsView {
-    /// 预览从表单实体读取模板，与发送共享同一未保存正文，避免编辑器关闭后展示旧定义。
-    /// 宽工作台仍保留独立的草稿填入入口；动作按管理与终端操作分组，避免宽面板撑开按钮。
-    /// 加载由列表行尾图标反馈，不创建临时详情行挤动相邻内容；失败才展开原因和原目标重试入口。
+    /// The preview function reads the template from the form entity. It shares the same unsaved
+    /// content with the actual submission, thereby avoiding the display of outdated definitions
+    /// after the editor is closed. The wide workspace still retains a separate interface for
+    /// entering draft information. Actions are organized by category, such as management and
+    /// terminal operations, to prevent overcrowding of buttons on the wide panel. Loading
+    /// operations is indicated by icons at the end of the list. No temporary detail rows are
+    /// created to interfere with adjacent content. Only when an error occurs will the reasons for
+    /// the failure and alternative solutions be displayed.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_inline_preview(
@@ -462,7 +467,7 @@ impl CommandsView {
     }
 }
 
-/// 元素 ID 仅区分预览宿主；业务身份仍由完整 origin+snippet_id 键验证。
+/// The element ID only distinguishes between preview hosts; the business identity is still verified using the complete origin+snippet_id key.
 ///
 /// @author kongweiguang
 fn preview_origin(key: &SnippetPreferenceKey) -> &'static str {
@@ -472,7 +477,7 @@ fn preview_origin(key: &SnippetPreferenceKey) -> &'static str {
     }
 }
 
-/// Fill 与应用层都先 trim，再检查变量展开后的正文 CR/LF；尾随换行不会造成错误禁用。
+/// Both Fill and the application layer perform trimming operations first, then check the text after variable expansion for any CR/LF characters. The behavior of trailing line breaks is such that it does not cause any errors.
 ///
 /// @author kongweiguang
 fn terminal_fill_command_is_valid(command: &str) -> bool {
@@ -480,7 +485,7 @@ fn terminal_fill_command_is_valid(command: &str) -> bool {
     !command.is_empty() && !command.contains(['\r', '\n'])
 }
 
-/// 只对 trim 后的变量展开正文提示多行限制，文案与主分支展开预览保持一致。
+/// Only those variables that have been trimmed are displayed with multiple lines of text for context information. The display of these variables remains consistent with the preview of the main branch.
 ///
 /// @author kongweiguang
 fn terminal_fill_command_is_multiline(command: &str) -> bool {

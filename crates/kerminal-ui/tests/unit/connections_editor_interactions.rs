@@ -1,4 +1,4 @@
-//! 协议返回、嵌套确认焦点及字段门禁的生产表单回归。
+//! The production form for the gate and fields related to protocol return, nested confirmation, and regression.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::connections::SshAuthentication;
 use super::super::super::local_hosts::LocalHostEditorSection;
 use super::*;
 
-/// 短表单没有可滚动范围，换到长分类后仍由同一个正文视口承接溢出。
+/// Short forms do not have a scrollable area. When switched to the long classification mode, the content still remains in the same text viewport, with any overflow content being displayed there.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn host_editor_scroll_range_follows_the_visible_form(app: &mut TestAppContext) {
@@ -41,7 +41,7 @@ fn host_editor_scroll_range_follows_the_visible_form(app: &mut TestAppContext) {
     });
 }
 
-/// 用真实控件边界检查端口对齐与窄窗宽度，确保字段错误也不会挤压表单。
+/// Use the actual control boundaries to check whether the port alignment matches the narrow window width. This ensures that even if there are errors in the fields, the form will not be distorted.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn endpoint_port_aligns_with_general_fields_in_wide_and_compact_editors(app: &mut TestAppContext) {
@@ -94,7 +94,7 @@ fn endpoint_port_aligns_with_general_fields_in_wide_and_compact_editors(app: &mu
     }
 }
 
-/// 私钥文件按钮和粘贴输入应沿常规字段的右缘，错误详情位不能再挤窄一格。
+/// The “Private Key File” button and the “Paste Input” field should be positioned along the right edge of the regular fields. The error details section cannot be compressed further.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn private_key_inputs_share_the_general_field_right_edge(app: &mut TestAppContext) {
@@ -157,7 +157,7 @@ fn private_key_inputs_share_the_general_field_right_edge(app: &mut TestAppContex
     }
 }
 
-/// 窄窗的分类入口应能通过指针开启、键盘选择，并将焦点交给实际渲染的字段。
+/// The category entry for narrow windows should be accessible via the pointer and keyboard selection, and the focus should be moved to the field that is actually being rendered.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn compact_section_pickers_support_pointer_and_keyboard(app: &mut TestAppContext) {
@@ -171,7 +171,7 @@ fn compact_section_pickers_support_pointer_and_keyboard(app: &mut TestAppContext
         .unwrap();
     visual.simulate_click(remote_picker.center(), Default::default());
     draw(visual);
-    // gpui-component 1.2.0 打开下拉菜单时自动高亮已勾选首项，单次 down 即到达第二项。
+    // In gpui-component 1.2.0, when the dropdown menu is opened, the first option automatically gets highlighted. If the user selects another option, the second option will be displayed immediately.
     visual.simulate_keystrokes("down enter");
     draw(visual);
     visual.update(|_, app| {
@@ -214,7 +214,7 @@ fn compact_section_pickers_support_pointer_and_keyboard(app: &mut TestAppContext
     );
 }
 
-/// 占位文案来自同一组中性提示，协议切换或语言刷新不能把空凭据误报为已保存。
+/// The placeholder text comes from the same set of neutral prompts. Protocol switching or language refresh should not falsely report empty credentials as saved.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn new_credential_placeholders_remain_accurate_when_switching_protocols(app: &mut TestAppContext) {
@@ -251,7 +251,7 @@ fn new_credential_placeholders_remain_accurate_when_switching_protocols(app: &mu
     });
 }
 
-/// 本地两页应和远端共用标题位置，切换分类时首行起点和固定底栏保持稳定。
+/// The two pages on the local side should share the same title position as those on the remote side. When switching between categories, the starting point of the first line and the fixed footer should remain unchanged.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_and_remote_share_section_heading_and_footer_geometry(app: &mut TestAppContext) {
@@ -300,7 +300,7 @@ fn local_and_remote_share_section_heading_and_footer_geometry(app: &mut TestAppC
     );
 }
 
-/// 五种远端协议共用标签投影；既有逗号、引号及空标签在仅改名称后必须保持同一数组。
+/// Five remote protocols share the same tagging mechanism. Whether it involves commas, quotes, or empty tags, they all need to remain in the same array after renaming.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn rename_preserves_tags_with_commas_in_all_remote_protocols(app: &mut TestAppContext) {
@@ -358,7 +358,7 @@ fn rename_preserves_tags_with_commas_in_all_remote_protocols(app: &mut TestAppCo
     }
 }
 
-/// 展开代理后直接断言真实输入框的可读宽度和纵向分离，防止宽窗与窄窗只剩控件边框。
+/// After expanding the proxy, directly determine the readable width of the actual input box and its vertical separation, to prevent wide windows from having only the control borders visible.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn enabled_proxy_fields_remain_readable_in_wide_and_narrow_editors(app: &mut TestAppContext) {
@@ -411,7 +411,7 @@ fn enabled_proxy_fields_remain_readable_in_wide_and_narrow_editors(app: &mut Tes
     }
 }
 
-/// 真实来源单选须卸载另一入口、清理互斥材料并把焦点交给可见输入，不能只改变外观。
+/// For real sources, it is necessary to unmount another entry point, clear any conflicting materials, and shift the focus to the visible input. The appearance cannot be changed alone.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn private_key_source_radios_keep_one_input_and_transfer_focus(app: &mut TestAppContext) {
@@ -484,8 +484,10 @@ fn private_key_source_radios_keep_one_input_and_transfer_focus(app: &mut TestApp
     }
 }
 
-/// 新建默认仍为密码模式；下拉选择无认证后显示指定说明、隐藏秘密输入并交接焦点，
-/// 保存草稿和凭据动作都不产生秘密字段。
+/// The default mode for creating a new entry is still password mode. After selecting “No
+/// Authentication” from the dropdown menu, a description is displayed, while the need to enter
+/// secrets is omitted. Both saving a draft and storing credentials do not generate any secret
+/// fields.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn no_auth_picker_renders_hint_and_produces_no_credential_changes(app: &mut TestAppContext) {
@@ -560,7 +562,7 @@ fn no_auth_picker_renders_hint_and_produces_no_credential_changes(app: &mut Test
     close_clean_editor(&panel, visual);
 }
 
-/// 已保存无认证主机与跳板回显、复制和格式化草稿都不产生凭据变更。
+/// Saved unauthenticated hosts, as well as copied and formatted draft configurations, do not result in any changes to credentials.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn no_auth_saved_host_and_jump_copy_without_credential_changes(app: &mut TestAppContext) {
@@ -636,7 +638,7 @@ fn no_auth_saved_host_and_jump_copy_without_credential_changes(app: &mut TestApp
     close_clean_editor(&panel, visual);
 }
 
-/// 历史配置可同时保留路径和 Vault 正文，来源展示须与运行时优先使用 Vault 的规则一致且不改写旧值。
+/// Historical configurations can retain both the path and the actual content of the file. However, the source information must remain consistent with the rules that prioritize using the Vault during runtime operations. Additionally, the old values should not be overwritten.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn saved_private_key_source_matches_vault_priority(app: &mut TestAppContext) {
@@ -664,7 +666,7 @@ fn saved_private_key_source_matches_vault_priority(app: &mut TestAppContext) {
     });
 }
 
-/// 改选跳板文件必须同时改变探测草稿与 Vault 操作；清空、撤销及重排均保持同一凭据归属。
+/// The re-election of the “jump file” requires simultaneous changes to both the detection draft and Vault operations. Actions such as clearing, canceling, and rearranging still maintain the same ownership of the credential.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn jump_key_file_replacement_and_reorder_use_the_current_credential_slot(app: &mut TestAppContext) {
@@ -752,7 +754,7 @@ fn jump_key_file_replacement_and_reorder_use_the_current_credential_slot(app: &m
     });
 }
 
-/// 主机编辑器标题栏只保留关闭动作，不再渲染收藏入口。
+/// The title bar of the host editor only retains the close action; no rendering of the favorite entries is performed anymore.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn host_editor_header_renders_close_without_favorite(app: &mut TestAppContext) {
@@ -779,7 +781,7 @@ fn host_editor_header_renders_close_without_favorite(app: &mut TestAppContext) {
     );
 }
 
-/// 长反馈只能占用既有底栏；比较完整正文和按钮边界，防止只验证起点而漏掉正文被压缩。
+/// Long feedback should only occupy the existing sidebar space. It’s important to ensure that the text and button borders are properly aligned, so as to avoid verifying only the beginning of the text while missing any compressed portions of the text.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn host_editor_feedback_preserves_field_and_action_positions(app: &mut TestAppContext) {
@@ -847,7 +849,7 @@ fn host_editor_feedback_preserves_field_and_action_positions(app: &mut TestAppCo
     }
 }
 
-/// 字段错误的边框与详情不得改变行高或正文范围，避免定位之外的额外布局跳动。
+/// The border and details of incorrect fields should not change the line height or text range, to avoid additional layout fluctuations beyond the intended positioning.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn field_error_keeps_row_and_viewport_geometry(app: &mut TestAppContext) {
@@ -882,7 +884,7 @@ fn field_error_keeps_row_and_viewport_geometry(app: &mut TestAppContext) {
     assert_eq!(visual.debug_bounds("connections-editor-save"), Some(save));
 }
 
-/// 修正名称或标签只撤销相应校验反馈，已经完成且连接参数未变的测试仍然有效。
+/// Changing the name or label only cancels the corresponding verification checks. Tests that have already been completed and whose connection parameters remain unchanged will still be considered valid.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn metadata_edits_clear_their_error_without_invalidating_probe(app: &mut TestAppContext) {
@@ -922,7 +924,7 @@ fn metadata_edits_clear_their_error_without_invalidating_probe(app: &mut TestApp
     }
 }
 
-/// 迟到回执不能填隐藏表单；返回后的默认值须保护完整手动命令，不能混用其它 Shell 或 argv。
+/// The late arrival receipt cannot be filled in with hidden fields. The default values returned must be protected and handled manually. Other shells or argv should not be used together with these values.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn interrupted_local_defaults_resume_without_overwriting_edits(app: &mut TestAppContext) {
@@ -1003,7 +1005,7 @@ fn interrupted_local_defaults_resume_without_overwriting_edits(app: &mut TestApp
     }
 }
 
-/// 显式选择已保存 Profile 跨协议中断后仍是显式意图；重试不能退化为仅填初始空字段。
+/// The explicitly selected saved profile remains valid even after protocol interruptions. Retries cannot be reduced to simply filling in empty fields.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn interrupted_profile_selection_retains_request_snapshot(app: &mut TestAppContext) {
@@ -1070,7 +1072,7 @@ fn interrupted_profile_selection_retains_request_snapshot(app: &mut TestAppConte
     });
 }
 
-/// 默认项与显式 Profile 使用独立闸门，在窄窗口保留真实读取链路和几何约束以复现迟到投影。
+/// For both default settings and explicit profiles, separate gates are used to maintain the real-time read links and geometric constraints within narrow windows. This ensures that delayed projections can be accurately reproduced.
 /// @author kongweiguang
 fn pending_local_profile_fixture(
     app: &mut TestAppContext,
@@ -1118,7 +1120,7 @@ fn pending_local_profile_fixture(
     (runtime, panel, visual, release_selected)
 }
 
-/// 保存按钮和共用保存入口都须等待所选 Profile，不能先提交旧参数再用新参数刷新表单。
+/// Both the save button and the shared save interface require waiting for the selected profile to be processed. You cannot submit old parameters before using the new ones to refresh the form.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pending_local_profile_blocks_save_until_projection_finishes(app: &mut TestAppContext) {
@@ -1196,7 +1198,7 @@ fn pending_local_profile_blocks_save_until_projection_finishes(app: &mut TestApp
     );
 }
 
-/// 模拟持久化边界冻结后再交付真实 Profile 回执，核对草稿与未知结果提示均不被覆盖。
+/// After simulating the process of persistent boundary freezing, the actual receipt message is delivered again. It can be confirmed that both the draft version and any unknown results are not overwritten.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn late_local_profile_preserves_frozen_save_draft_and_status(app: &mut TestAppContext) {
@@ -1228,7 +1230,7 @@ fn late_local_profile_preserves_frozen_save_draft_and_status(app: &mut TestAppCo
     }
 }
 
-/// 继续编辑应返回用户刚离开的可见字段，不将焦点交给当前分区没有渲染的名称输入。
+/// Continuing the editing process should return to the visible fields that the user left just now, without focusing on any names that have not been rendered in the current partition.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn keep_editing_restores_visible_remote_and_local_input_focus(app: &mut TestAppContext) {
@@ -1311,7 +1313,7 @@ fn keep_editing_restores_visible_remote_and_local_input_focus(app: &mut TestAppC
     });
 }
 
-/// 先前焦点属于已卸载分区时，继续编辑应落在当前可见字段而不复活旧分区焦点。
+/// When the previous focus was on an unmounted partition, continued editing should be performed on the currently visible fields, rather than restoring the focus to the old partition.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn keep_editing_falls_back_to_current_section_after_focus_unmount(app: &mut TestAppContext) {

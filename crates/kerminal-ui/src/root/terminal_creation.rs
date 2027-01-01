@@ -1,11 +1,11 @@
-//! 终端会话创建入口、目标解析、未发布状态回滚与创建归属管理模块。
+//! Create a terminal session entry, target resolution, roll back the unpublished state, and create a home management module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 仅在用户明确新建终端时调用创建用例，并在首快照前订阅合并通知。
+    /// The use case is only called when the user explicitly creates a new terminal, and subscribes to merge notifications before the first snapshot.
     pub(super) fn create_local_terminal(
         &mut self,
         _: &ClickEvent,
@@ -15,9 +15,12 @@ impl RootView {
         self.create_terminal_for_target(TerminalTargetRequest::ProfileDefaultLocal, window, cx);
     }
 
-    /// 已加载目录名称只用于初始标签；默认 Profile 未就绪或缺失时回退，启动目标仍由既有用例解析。
-    /// 退出阶段在预留 pane 前拒绝新建，避免恢复用例早退后遗留无法完成的创建状态。
-    /// 异步主机预检可能晚于另一创建请求返回，复制本地会话也复用同一资源门禁并保留已确认的实际目标。
+    /// The name of the loaded directory is only used for initial labeling; by default, it falls
+    /// back when the Profile is not ready or missing. The launch target is still determined by
+    /// existing use cases. New creations are rejected before the reserved pane is created, to avoid
+    /// leaving unfinished creation states after the use case is terminated. Asynchronous host
+    /// pre-checks may be delayed compared to other creation requests. Copying local sessions also
+    /// reuses the same resource gate and retains the confirmed actual target.
     ///
     /// @author kongweiguang
     pub(super) fn create_terminal_for_target(
@@ -202,7 +205,7 @@ impl RootView {
                 cx.notify();
             }
         } else {
-            // Profile 默认目标只能由统一 resolver 读取；不会在 UI 中猜测或复制 profile 配置。
+            // By default, the profile can only be accessed through a unified resolver. The UI will not attempt to guess or copy the profile configuration.
             self.restore_workspace_pane(reservation.tab_id.clone(), reservation.pane, cx);
             let generation = self
                 .workspace_restore_generations
@@ -213,8 +216,10 @@ impl RootView {
         }
     }
 
-    /// 创建失败时仅移除当前代次的未发布 pane，并让迟到回执失去重新绑定该 pane 的机会。
-    /// 对已有 tab、分屏或仍有真实资源的失败只释放精确创建门，不接管其生命周期。
+    /// When creation fails, only the unpublished panes of the current generation are removed. This
+    /// prevents late receipt notifications from re-binding those panes. For failures involving
+    /// existing tabs, split panes, or real resources, only the precise creation gate is released;
+    /// their lifecycle is not taken over.
     ///
     /// @author kongweiguang
     pub(super) fn rollback_unpublished_terminal_creation(
@@ -247,7 +252,7 @@ impl RootView {
         rolled_back
     }
 
-    /// 绑定恢复代次后，迟到的旧终端回执不能结束后来创建的 tab。
+    /// After binding and restoring the generation, the late receipt from the old terminal cannot end the tab created later.
     ///
     /// @author kongweiguang
     pub(super) fn set_pending_terminal_creation_owner(
@@ -263,7 +268,7 @@ impl RootView {
         });
     }
 
-    /// 只接受与当前创建请求完整匹配的 ACK，避免清除新请求的忙状态。
+    /// Only ACKs that completely match the requested data will be accepted. This prevents the need to clear the busy status of new requests.
     ///
     /// @author kongweiguang
     pub(super) fn finish_pending_terminal_creation(
@@ -283,7 +288,7 @@ impl RootView {
         owns_creation
     }
 
-    /// 仅释放尚未预留 pane 的同步失败；已预留请求必须通过完整 owner 收尾。
+    /// Only those sync failures that have not yet reserved panes will be released. Requests that have been reserved must be finalized by the full owner.
     ///
     /// @author kongweiguang
     pub(super) fn finish_unreserved_terminal_creation(&mut self) {
@@ -292,10 +297,10 @@ impl RootView {
         }
     }
 
-    /// pane 取消会使其代次递增；同时收尾该 pane 的创建 owner，防止等待永远保留忙状态。
+    /// Canceling a pane will increase its generation. At the same time, the owner who created the pane needs to perform a cleanup to prevent it from remaining in a busy state indefinitely.
     ///
     /// @author kongweiguang
-    /// 只释放代次仍 current 的创建 owner，避免按 pane 清理旧回执时解除后来请求的忙状态。
+    /// Only the generation that is still in the current state will be released. This prevents the cancellation of the busy status for subsequent requests when cleaning up old receipts by pane.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_terminal_creation_for_pane(

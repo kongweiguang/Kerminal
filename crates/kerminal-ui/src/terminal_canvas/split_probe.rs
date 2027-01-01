@@ -1,7 +1,9 @@
-//! 终端恢复与分屏候选窗格的几何测量探针。
+//! Probe for geometric measurements of terminal restoration and split pane candidate panes.
 //!
-//! 探针只负责在 GPUI 同帧 `prepaint` 后验证网格有效性与祖先 split 路径稳定性，
-//! 并以有界失败计数过滤首帧布局收敛抖动，不持有终端会话资源。
+//! The probe is only responsible for verifying the validity of the grid and the stability of the
+//! ancestor split path after each frame `prepaint` in GPUI. It also filters out the jitter caused
+//! by the convergence of the first-frame layout using a bounded failure count. The probe does not
+//! hold terminal session resources.
 //!
 //! @author kongweiguang
 
@@ -24,7 +26,7 @@ const RESIZABLE_PANEL_MINIMUM: f64 = 100.0;
 const SPLIT_PROBE_FAILURE_REPEAT_THRESHOLD: u8 = 12;
 const SPLIT_PROBE_FAILURE_CACHE_LIMIT: usize = 24;
 pub(crate) const SPLIT_PROBE_RETRY_FRAME_LIMIT: u8 = 24;
-/// 分屏期间发生真实窗口/侧栏尺寸变化时允许重置重试预算的最大次数，防止振荡无限重试。
+/// During the split pane period, if there are changes in the actual size of the window/sidebar, the maximum number of retries can be reset to prevent infinite retries due to oscillations.
 const SPLIT_PROBE_RETRY_GEOMETRY_RESETS: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,7 +48,7 @@ pub(crate) struct SplitResizerGeometrySnapshot {
     pub state_sizes: Vec<f64>,
 }
 
-/// 几何校验失败按门禁类别区分，避免 UI 把所有失败都归因于窗口过窄。
+/// Geometric verification failed. This issue can be categorized by the type of gate used. This helps prevent the UI from attributing all failures to a narrow window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SplitCandidateGeometryFailure {
     EmptyPath,
@@ -68,7 +70,7 @@ pub(crate) enum SplitCandidateGeometryFailure {
     CanvasOutsideLeafSlot,
 }
 
-/// 测量诊断区分网格无效、祖先 prepaint 未完成与真实路径几何不匹配。
+/// The measurement and diagnosis indicate that the grid is invalid, the ancestor prepaint process is incomplete, and there are discrepancies between the actual path geometry and the expected path geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SplitCandidateProbeFailure {
     TerminalGridUnavailable,
@@ -95,9 +97,11 @@ struct SplitProbeFailureCache {
 
 static SPLIT_PROBE_FAILURE_CACHE: OnceLock<Mutex<SplitProbeFailureCache>> = OnceLock::new();
 
-/// 用无输入行为的 Canvas 测量真实首帧网格；弱 Root 与恢复代次阻止迟到 prepaint 复活旧 pane。
-/// 不以 `is_window_active()` 硬丢弃，避免窗口短暂失焦或自动化场景下永久卡在待恢复；
-/// 最小化/零尺寸仍由 `terminal_size_for_canvas` 拒绝。
+/// Measure the real first-frame grid using a Canvas with no input behavior; weak Root and
+/// generation recovery prevent late prepaint from resurrecting old panes. Avoid hard discarding
+/// with `is_window_active()`, to prevent temporary window blurs or permanent stuck states in
+/// automated scenarios during recovery. Minimally-sized/zero-size requests are still rejected by
+/// `terminal_size_for_canvas`.
 ///
 /// @author kongweiguang
 pub(crate) fn workspace_restore_size_probe(
@@ -137,10 +141,13 @@ pub(crate) fn workspace_restore_size_probe(
     .size_full()
 }
 
-/// 只为 view-only CreatePane candidate 发出同帧几何回执；延迟到本帧 effect 尾读取祖先几何。
-/// 不以 `is_window_active()` 硬丢弃测量：窗口短暂失焦或自动化点击期间仍可能具备合法几何，
-/// 若提前 return 会静默遗漏回执且不触发重试，导致分屏永久停留在“正在校验分屏布局”。
-/// 零尺寸、最小化或裁切异常统一由 `terminal_size_for_canvas` 与 `split_candidate_geometry_failure` 拦截。
+/// Only for view-only CreatePane candidates, send geometric notifications for the same frame; delay
+/// the reading of ancestor geometry until the end of this frame's effect. Do not forcibly discard
+/// measurements using `is_window_active()`: legitimate geometries may still exist during brief
+/// blurs or automated clicks. If a return is made prematurely, no notifications will be sent, and
+/// retries will not be triggered, resulting in the split pane remaining in the "Verifying SplitPane
+/// Layout" state permanently. Zero-sized, minimized, or abnormally cropped elements are uniformly
+/// intercepted by `terminal_size_for_canvas` and `split_candidate_geometry_failure`.
 ///
 /// @author kongweiguang
 pub(crate) fn workspace_split_candidate_size_probe(
@@ -282,7 +289,7 @@ pub(crate) fn workspace_split_candidate_size_probe(
     .size_full()
 }
 
-/// 仅同一操作和布局代次连续拒绝 12 帧才记录一次诊断，过滤正常首帧布局收敛。
+/// The diagnostic is only recorded once every 12 frames when the same operation and layout generation are continuously rejected, thereby filtering out the normal first-frame layout convergence.
 ///
 /// @author kongweiguang
 fn should_log_split_probe_failure(
@@ -331,7 +338,7 @@ fn should_log_split_probe_failure(
     }
 }
 
-/// 几何恢复稳定后释放该候选的临时失败计数，避免长期保存已完成目标。
+/// After the geometry stabilizes, the temporary failure count of this candidate can be released, preventing the completion of the task from being stored for too long.
 ///
 /// @author kongweiguang
 pub(crate) fn clear_split_probe_failure(operation_id: &str, layout_generation: u64) {
@@ -344,7 +351,7 @@ pub(crate) fn clear_split_probe_failure(operation_id: &str, layout_generation: u
     cache.order.retain(|candidate| candidate != &key);
 }
 
-/// Root 端拒绝已稳定几何时也复用同一有界计数，避免测量回调每帧刷日志。
+/// When the Root endpoint rejects stable geometries, it still uses the same bounded counter to avoid excessive logging during measurement callbacks.
 ///
 /// @author kongweiguang
 pub(crate) fn should_log_split_root_rejection(
@@ -359,7 +366,7 @@ pub(crate) fn should_log_split_root_rejection(
     )
 }
 
-/// 判断两个画布矩形是否存在超出布局容差的真实几何变化，用于区分窗口缩放与亚像素抖动。
+/// Determine whether there are any real geometric changes in the two canvas rectangles that exceed the layout tolerance, to distinguish between window scaling and sub-pixel jitter.
 ///
 /// @author kongweiguang
 fn split_probe_rect_changed(previous: SplitProbeRect, current: SplitProbeRect) -> bool {
@@ -369,14 +376,14 @@ fn split_probe_rect_changed(previous: SplitProbeRect, current: SplitProbeRect) -
         || (previous.height - current.height).abs() > SPLIT_GEOMETRY_TOLERANCE
 }
 
-/// 为候选的自然 GPUI prepaint 收敛请求有限重绘；超过预算后交给用户取消，避免常驻轮询。
+/// Cancel the rendering of candidate natural GPUIs when the convergence request exceeds the allowed number of redraws. If the budget is exceeded, the task will be handed over to the user for cancellation, thereby avoiding constant polling.
 ///
 /// @author kongweiguang
 pub(crate) fn should_request_split_probe_retry(operation_id: &str, layout_generation: u64) -> bool {
     should_request_split_probe_retry_for_bounds(operation_id, layout_generation, None)
 }
 
-/// 当分屏期间画布真实几何发生显著变化（如窗口缩放/侧栏开合）时有界重置重试预算。
+/// When there are significant changes to the real geometry of the canvas during the split pane period (such as window scaling/sidebar opening and closing), the boundary reset retry budget is reset.
 ///
 /// @author kongweiguang
 pub(crate) fn should_request_split_probe_retry_for_bounds(
@@ -435,7 +442,7 @@ pub(crate) fn should_request_split_probe_retry_for_bounds(
     true
 }
 
-/// 在拒绝采样后请求一次有限 Root 重绘，让 ResizableState 的 defer 可在新帧收敛。
+/// After refusing to sample, a limited root repaint is performed, allowing the ResizableState mechanism to converge in new frames.
 ///
 /// @author kongweiguang
 fn defer_split_probe_retry(
@@ -454,7 +461,7 @@ fn defer_split_probe_retry(
     });
 }
 
-/// 将 Canvas 的真实 GPUI bounds 保留为无窗口依赖的几何值，供延迟门禁使用。
+/// Keep the actual GPUI bounds of Canvas as geometric values that do not depend on any windows, for use in delayed gate operations.
 ///
 /// @author kongweiguang
 fn split_probe_rect_from_bounds(bounds: Bounds<Pixels>) -> SplitProbeRect {
@@ -466,7 +473,7 @@ fn split_probe_rect_from_bounds(bounds: Bounds<Pixels>) -> SplitProbeRect {
     }
 }
 
-/// 在整帧 prepaint 后读取一个祖先的 group、所有直系 slot 和 Kit 状态快照。
+/// After the entire frame is prepainted, read the snapshot of the ancestor’s group, all direct slots, and the Kit status.
 ///
 /// @author kongweiguang
 fn split_resizer_geometry_snapshot(
@@ -500,7 +507,7 @@ fn split_resizer_geometry_snapshot(
     })
 }
 
-/// 按具体失败阶段区分不完整 prepaint、Resizer 未收敛和坐标越界，供有界诊断复用。
+/// The system distinguishes between incomplete preprocessing, Resizer failing to converge, and coordinate out-of-bounds situations, based on the specific stage of failure. This information can be reused for bounded diagnosis purposes.
 ///
 /// @author kongweiguang
 pub(crate) fn split_candidate_geometry_failure(
@@ -593,7 +600,7 @@ pub(crate) fn split_candidate_geometry_failure(
     }
 }
 
-/// 验证 bounds 的坐标和两个 extent 有限且均为正值。
+/// The coordinates of the boundaries must be valid, and both of the extent values should be positive numbers.
 ///
 /// @author kongweiguang
 fn split_probe_rect_is_nonzero(bounds: SplitProbeRect) -> bool {
@@ -609,7 +616,7 @@ fn split_probe_rect_is_nonzero(bounds: SplitProbeRect) -> bool {
         && bounds.height > 0.0
 }
 
-/// 返回按该 Resizable 方向分配的实际轴向尺寸。
+/// Returns the actual axial dimensions allocated in the direction specified by the Resizable component.
 ///
 /// @author kongweiguang
 fn split_probe_extent(bounds: SplitProbeRect, direction: &SplitDirection) -> f64 {
@@ -619,7 +626,7 @@ fn split_probe_extent(bounds: SplitProbeRect, direction: &SplitDirection) -> f64
     }
 }
 
-/// 允许最多 1px 的布局舍入误差，避免嵌套 split 的亚像素边界积累永久拒绝候选。
+/// Allow a maximum layout rounding error of 1px to avoid the accumulation of sub-pixel boundaries in nested splits, which could lead to permanently rejected candidates.
 ///
 /// @author kongweiguang
 fn split_probe_rect_contains(parent: SplitProbeRect, child: SplitProbeRect) -> bool {

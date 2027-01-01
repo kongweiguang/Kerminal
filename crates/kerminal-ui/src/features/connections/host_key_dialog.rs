@@ -1,4 +1,4 @@
-//! 严格 SSH 主机密钥挑战的识别、确认与回读。连接续接由持有原握手的调用方负责。
+//! Strictly identify, confirm, and read-back the SSH host key challenges. The connection continuation is handled by the caller who held the original handshake.
 //!
 //! @author kongweiguang
 
@@ -10,14 +10,14 @@ use kerminal_application::{
     connections::{ChangedHostKey, HostKeyStatus, KnownHostsRepository, UnknownHostKey},
 };
 
-/// 保留握手提供的端点与公钥，只有首次未知的密钥可以提交信任记录。
+/// Keep the endpoints and public keys provided during the handshake. Only those keys that are new to us can be included in the trust record.
 #[derive(Clone, Debug)]
 pub(crate) enum HostKeyIssue {
     Unknown(UnknownHostKey),
     Changed(ChangedHostKey),
 }
 
-/// 取消优先于底层挑战，仅按错误来源的具体类型识别指纹问题，避免误弹确认框。
+/// Cancel takes precedence over underlying challenges. Only fingerprint issues related to specific error sources are identified, avoiding the unnecessary display of confirmation boxes.
 /// @author kongweiguang
 pub(crate) fn host_key_issue_from_error(error: &AppError) -> Option<HostKeyIssue> {
     if error.public_code() == PublicErrorCode::Cancelled {
@@ -36,7 +36,7 @@ pub(crate) fn host_key_issue_from_error(error: &AppError) -> Option<HostKeyIssue
     None
 }
 
-/// 写入成功或提交结果未知时都要对原端点和密钥严格回读，只有匹配才允许续接。
+/// When the write operation is successful or the submission result is unknown, it is necessary to perform a strict read-back on the original endpoint and key. Only when the results match can the process continue.
 /// @author kongweiguang
 pub(crate) async fn record_and_verify_unknown_host_key(
     known_hosts: &dyn KnownHostsRepository,
@@ -62,14 +62,14 @@ pub(crate) async fn record_and_verify_unknown_host_key(
     }
 }
 
-/// 变化指纹始终拒绝，不能复用首次未知密钥的信任动作。
+/// The change request is always rejected. It’s not possible to reuse the trust mechanism based on the initial unknown key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HostKeyChallengeKind {
     Unknown,
     Changed,
 }
 
-/// 所有字段都来自同一次握手挑战，调用方需自行绑定连接和代次。
+/// All fields originate from the same handshake challenge. The caller must manually bind the connection and generation.
 #[derive(Clone, Debug)]
 pub(crate) struct HostKeyChallenge {
     pub host: String,
@@ -79,14 +79,14 @@ pub(crate) struct HostKeyChallenge {
     pub kind: HostKeyChallengeKind,
 }
 
-/// 仅表达用户选择；信任与继续连接必须等调用方实际写入并核对。
+/// It only represents the choices made by the user. Trust and continued connection must be confirmed after the data is actually written and verified by the caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HostKeyDecision {
     TrustAndContinue,
     Cancel,
 }
 
-/// 使用 Kit 顶层模态并将关闭归一为取消，避免 Escape 留下悬挂的握手请求。
+/// Use the top-level modal of the Kit, and close the normalization to cancel it. This will prevent Escape from leaving behind any hanging handshake requests.
 /// @author kongweiguang
 pub(crate) fn open_host_key_dialog(
     challenge: HostKeyChallenge,

@@ -1,4 +1,4 @@
-//! 命令建议菜单的选择状态回归测试。
+//! Selection-state regression tests for the command-suggestion menu.
 //!
 //! @author kongweiguang
 
@@ -21,19 +21,19 @@ use super::{
     suggestion_tooltip_max_size,
 };
 
-/// 保留真实菜单事件订阅，避免只检查视图状态而漏掉错误的接受或重试意图。
+/// Keeps real menu event subscriptions, avoiding checking only view state while missing wrong accept or retry intents.
 struct MenuEventObserver {
     _subscription: gpui_kit::Subscription,
 }
 
-/// 为真实菜单保留终端焦点宿主，模拟非模态覆盖层与终端输入共享的焦点关系。
+/// Keeps a terminal focus host for the real menu, simulating the focus relationship shared between non-modal overlay and terminal input.
 struct MenuFocusHost {
     terminal: FocusHandle,
     menu: Entity<TerminalCommandSuggestionMenu>,
 }
 
 impl Render for MenuFocusHost {
-    /// 按生产树将菜单放进终端焦点范围，不能以独立按钮的焦点状态代替终端断言。
+    /// Places the menu inside the terminal focus scope per the production tree; a standalone button's focus state cannot substitute for terminal assertions.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
@@ -42,7 +42,7 @@ impl Render for MenuFocusHost {
     }
 }
 
-/// 构造只有菜单所需信息的候选，确保选择逻辑不依赖 provider 正文或业务副作用。
+/// Builds candidates carrying only menu-required information, ensuring selection logic depends on neither provider bodies nor business side effects.
 fn candidate(id: &str) -> CommandSuggestionCandidate {
     CommandSuggestionCandidate {
         id: id.to_owned(),
@@ -64,7 +64,7 @@ fn candidate(id: &str) -> CommandSuggestionCandidate {
     }
 }
 
-/// 只移除历史来源的固定重复说明，真实上下文及其他来源的同名描述仍应保留。
+/// Only fixed duplicate descriptions from history sources are removed; same-named descriptions from real context and other sources remain.
 #[test]
 fn redundant_history_description_is_hidden_without_discarding_context() {
     let mut item = candidate("git");
@@ -77,7 +77,7 @@ fn redundant_history_description_is_hidden_without_discarding_context() {
     assert_eq!(candidate_description(&item), Some("命令历史"));
 }
 
-/// 悬浮说明按 Unicode 标量限制长度，既不截断 UTF-8，也不因异常长输入无界膨胀。
+/// Hover descriptions cap length by Unicode scalars, neither truncating UTF-8 nor growing unboundedly on abnormally long input.
 #[test]
 fn tooltip_preview_is_unicode_safe_and_bounded() {
     assert_eq!(bounded_tooltip_text("中文"), "中文");
@@ -86,7 +86,7 @@ fn tooltip_preview_is_unicode_safe_and_bounded() {
     assert!(preview.ends_with('…'));
 }
 
-/// 长命令提示不能超出实际窗口；缩放文字时上限与界面尺度一起变化。
+/// Long command hints must not exceed the actual window; the cap scales with interface metrics when text is zoomed.
 ///
 /// @author kongweiguang
 #[test]
@@ -100,7 +100,7 @@ fn tooltip_size_respects_window_and_interface_scale() {
     assert_eq!(narrow, size(px(172.), px(102.)));
 }
 
-/// 同一请求更新候选时保留仍有效的高亮 ID，避免异步排序变化误选另一命令。
+/// Updating candidates for the same request preserves still-valid highlight IDs, avoiding async reordering mis-selecting another command.
 #[test]
 fn same_generation_preserves_selected_candidate_by_id() {
     let mut selection = MenuSelection::default();
@@ -120,7 +120,7 @@ fn same_generation_preserves_selected_candidate_by_id() {
     assert_eq!(selection.selected_id(), Some("second"));
 }
 
-/// 新查询代次重置旧高亮，防止菜单快速重开时以旧索引接受不同输入的候选。
+/// New query generations reset old highlights, preventing quick menu reopens from accepting candidates of different input at the stale index.
 #[test]
 fn new_generation_resets_highlight_to_first_candidate() {
     let mut selection = MenuSelection::default();
@@ -140,7 +140,7 @@ fn new_generation_resets_highlight_to_first_candidate() {
     assert_eq!(selection.selected_id(), Some("new-first"));
 }
 
-/// 键盘导航在列表首尾环绕，空结果时不创建虚假的可选项。
+/// Keyboard navigation wraps at list ends; empty results create no fake selectable items.
 #[test]
 fn navigation_wraps_and_empty_candidates_remain_unselected() {
     let mut selection = MenuSelection::default();
@@ -160,7 +160,7 @@ fn navigation_wraps_and_empty_candidates_remain_unselected() {
     assert_eq!(selection.selected_id(), None);
 }
 
-/// 同一追加内容被新来源替换时保留选择，同时将接受目标更新为新候选 ID。
+/// When the same append content is replaced by a new source, the selection is preserved while the accept target updates to the new candidate ID.
 #[test]
 fn same_generation_preserves_selection_when_provider_changes() {
     let mut selection = MenuSelection::default();
@@ -178,7 +178,7 @@ fn same_generation_preserves_selection_when_provider_changes() {
     assert_eq!(selection.selected_id(), Some("new"));
 }
 
-/// 候选 ID 被复用但追加内容变化时，不得把用户选择转移到不同命令。
+/// When candidate IDs are reused but append content changed, user selection must not transfer to a different command.
 #[test]
 fn same_id_with_changed_append_content_clears_explicit_selection() {
     let mut selection = MenuSelection::default();
@@ -192,7 +192,7 @@ fn same_id_with_changed_append_content_clears_explicit_selection() {
     assert_eq!(selection.selected_id(), Some("same-id"));
 }
 
-/// 后续高分结果挤掉用户已选中的末项时，不能把回车目标悄悄改成另一条。
+/// When later high-score results squeeze out the user's selected tail item, the Enter target must not silently change to another entry.
 #[test]
 fn same_generation_eviction_clears_explicit_selection_until_navigation() {
     let mut selection = MenuSelection::default();
@@ -218,7 +218,7 @@ fn same_generation_eviction_clears_explicit_selection_until_navigation() {
     assert_eq!(selection.selected_id(), Some("new-high-score"));
 }
 
-/// 用户尚未主动选择时，首项变化仍可自动高亮，避免影响常见的直接回车补全。
+/// Before the user actively selects, first-item changes may still auto-highlight, preserving common direct-Enter completion.
 #[test]
 fn same_generation_replaces_default_selection_when_untouched_candidate_disappears() {
     let mut selection = MenuSelection::default();
@@ -227,7 +227,7 @@ fn same_generation_replaces_default_selection_when_untouched_candidate_disappear
     assert_eq!(selection.selected_id(), Some("replacement"));
 }
 
-/// 每个候选使用真实菜单行，避免将不定行高简化成固定像素推算。
+/// Each candidate uses a real menu row, avoiding reducing variable row heights to fixed-pixel estimation.
 fn menu_projection(
     generation: u64,
     candidates: Vec<CommandSuggestionCandidate>,
@@ -246,14 +246,14 @@ fn menu_projection(
     }
 }
 
-/// 推进布局与 prepaint，使断言读取滚动请求生效后的实际子项几何。
+/// Advances layout and prepaint so assertions read actual child geometry after scroll requests take effect.
 fn draw_menu(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 结合滚动偏移检查真实候选行，防止高亮位于裁剪区域之外。
+/// Checks real candidate rows against scroll offsets, preventing highlights outside the clipped region.
 fn assert_selection_visible(
     menu: &Entity<TerminalCommandSuggestionMenu>,
     visual: &mut VisualTestContext,
@@ -273,7 +273,7 @@ fn assert_selection_visible(
     });
 }
 
-/// 没有可选项时方向键留给 Shell；回车与关闭仍由菜单处理，防止误执行。
+/// Without selectable items arrow keys stay with the Shell; Enter and close remain menu-handled to prevent misfires.
 #[gpui_kit::test]
 fn empty_and_pending_states_release_navigation_but_keep_enter_and_escape(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -309,7 +309,7 @@ fn empty_and_pending_states_release_navigation_but_keep_enter_and_escape(app: &m
     });
 }
 
-/// 菜单导航、增量重排和首尾环绕都必须把当前高亮留在真实滚动视口内。
+/// Menu navigation, incremental reordering, and end-wrapping must all keep the current highlight inside the real scroll viewport.
 #[gpui_kit::test]
 fn keyboard_selection_remains_visible_after_navigation_and_reordering(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -370,7 +370,7 @@ fn keyboard_selection_remains_visible_after_navigation_and_reordering(app: &mut 
     visual.update(|_, cx| assert_eq!(menu.read(cx).selection.selected_index, Some(0)));
 }
 
-/// 显式选择被增量结果挤出后回车只被消费；再次选择后才可发出接受事件。
+/// After an explicit selection is squeezed out by incremental results, Enter is only consumed; accept events fire only after re-selecting.
 #[gpui_kit::test]
 fn enter_after_selected_candidate_eviction_waits_for_new_selection(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -432,7 +432,7 @@ fn enter_after_selected_candidate_eviction_waits_for_new_selection(app: &mut Tes
     );
 }
 
-/// 重排时释放不能误选另一命令；后续正常点击仍必须接受当前行。
+/// Release during reordering must not mis-select another command; subsequent normal clicks must still accept the current row.
 #[gpui_kit::test]
 fn reorder_between_pointer_down_and_up_does_not_accept_another_candidate(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -502,7 +502,7 @@ fn reorder_between_pointer_down_and_up_does_not_accept_another_candidate(app: &m
     );
 }
 
-/// 按下后追加内容或查询代次改变时取消旧点击，随后新点击仍可正常接受。
+/// When append content or query generation changes after press, the old click cancels, while subsequent new clicks still accept normally.
 #[gpui_kit::test]
 fn changed_append_or_generation_cancels_inflight_pointer_click(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -573,7 +573,7 @@ fn changed_append_or_generation_cancels_inflight_pointer_click(app: &mut TestApp
     );
 }
 
-/// 候选列表达到最大高度时仍须保留来源失败提示和可实际点击的重试按钮。
+/// At maximum height the candidate list must still keep source failure hints and an actually clickable retry button.
 #[gpui_kit::test]
 fn partial_failure_retry_remains_visible_and_clickable_with_many_candidates(
     app: &mut TestAppContext,
@@ -639,7 +639,7 @@ fn partial_failure_retry_remains_visible_and_clickable_with_many_candidates(
     );
 }
 
-/// 窄 pane、长无空格文本和 DPI 缩放下，候选正文不得挤压来源或覆盖重试与关闭操作。
+/// Under narrow panes, long spaceless text, and DPI scaling, candidate bodies must not squeeze sources or cover retry and close operations.
 #[gpui_kit::test]
 fn narrow_menu_keeps_long_candidate_and_controls_inside_bounds(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -710,7 +710,7 @@ fn narrow_menu_keeps_long_candidate_and_controls_inside_bounds(app: &mut TestApp
     }
 }
 
-/// 放大界面字号后候选仍可滚动，重试和关闭操作不能被菜单高度裁切。
+/// With enlarged interface font, candidates still scroll, and retry/close operations must not be clipped by menu height.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -753,7 +753,7 @@ fn enlarged_interface_keeps_suggestion_actions_reachable(app: &mut TestAppContex
     }
 }
 
-/// 重试与关闭均通过真实鼠标事件派发，按钮不得夺走终端输入焦点。
+/// Retry and close both dispatch through real mouse events; buttons must not steal terminal input focus.
 #[gpui_kit::test]
 fn pointer_actions_preserve_terminal_focus(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -854,7 +854,7 @@ fn pointer_actions_preserve_terminal_focus(app: &mut TestAppContext) {
     visual.update(|window, cx| assert!(host.read(cx).terminal.is_focused(window)));
 }
 
-/// 能力不可用时只提供关闭与原因指引，回车不得冒充可恢复的查询重试。
+/// When capability is unavailable, only close and reason guidance are offered; Enter must not masquerade as a recoverable query retry.
 #[gpui_kit::test]
 fn unavailable_reasons_do_not_offer_or_emit_retry(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -918,7 +918,7 @@ fn unavailable_reasons_do_not_offer_or_emit_retry(app: &mut TestAppContext) {
     }
 }
 
-/// 超长输入必须先缩短再恢复，回车不得执行或触发对同一输入的重试。
+/// Overlong input must be shortened before retrying; Enter must not execute or trigger a retry of the same input.
 #[gpui_kit::test]
 fn oversized_input_does_not_offer_or_emit_retry(app: &mut TestAppContext) {
     app.update(crate::init);

@@ -1,12 +1,14 @@
-//! 发送状态回归覆盖操作启动、目标切换、旧回执和新操作的完整状态迁移；
-//! 另覆盖读取回执只结算自己写过的状态条，不能抹掉用户刚看到的目标切换或操作结果。
+//! The regression of the sending status covers the initiation of operations, target switching, the
+//! migration of old receipts, and the complete state transfer of new operations. Additionally, the
+//! reading of receipts only settles the states that have been written by oneself; it cannot erase
+//! the target switching or operation results that the user has just seen.
 //!
 //! @author kongweiguang
 
 use super::send_state::{SendOperationKind, SendOperationState};
 use super::{ReadStatusSlot, settle_panel_load_status};
 
-/// session 切换使旧令牌失效；其迟到完成不能解除新命令的 busy 状态。
+/// The switch between sessions causes the old tokens to become invalid. The busy state of the new commands cannot be resolved due to their delayed completion.
 ///
 /// @author kongweiguang
 #[test]
@@ -27,7 +29,7 @@ fn stale_completion_after_session_switch_keeps_the_new_send_active() {
     assert!(state.active.is_none());
 }
 
-/// 同一会话重连时保留在途写入锁；旧回执先收敛，随后新 generation 才能提交。
+/// When reconnecting to the same session, the in-transit write lock is retained. The old acknowledgment is first settled, and then the new generation can be committed.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +47,7 @@ fn reconnect_keeps_the_old_write_busy_until_its_receipt() {
     assert!(state.finish(reconnected_command));
 }
 
-/// 普通命令和广播不可并发，避免任一回执隐藏另一操作的忙状态或取消入口。
+/// Normal commands and broadcasts cannot occur simultaneously. This ensures that the busy status of one operation does not hide the cancel status of another operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,8 +68,10 @@ fn command_and_broadcast_cannot_own_the_send_slot_together() {
     assert!(state.active.is_none());
 }
 
-/// 回归：set_session 写入“旧命令结果可能未知、草稿已保留”后立即 reload_panel，
-/// 整页读取成功不能把它覆盖成 None 或配置冲突，否则用户看不到旧目标风险。
+/// Regression: After writing “The results of the old command may be unknown, and the draft is
+/// retained”, immediately reload_panel. If the entire page is successfully read, it should not be
+/// overwritten with None or cause configuration conflicts. Otherwise, users will not be able to see
+/// the risks associated with the old target.
 ///
 /// @author kongweiguang
 #[test]
@@ -84,20 +88,20 @@ fn panel_load_success_keeps_the_target_switch_warning() {
     );
 }
 
-/// 新交互接管状态条后，先前读取的迟到成功回执不能再清除它；A→B→A 也按此规则。
+/// After the new interface takes over control of the status bar, any previously retrieved delayed acknowledgments cannot be cleared anymore. The same rule applies to the sequence A→B→A.
 ///
 /// @author kongweiguang
 #[test]
 fn late_panel_success_does_not_clear_a_newer_operation_status() {
     let mut status = None;
     let mut slot = ReadStatusSlot::default();
-    // 第一次读取先发布失败并取得所有权。
+    // The first attempt at reading failed, and ownership was not acquired.
     settle_panel_load_status(&mut status, vec!["读取失败".to_owned()], None, &mut slot);
     assert_eq!(status.as_deref(), Some("读取失败"));
 
-    // 目标切换 A→B 接管状态条，随后的 B→A 又写入新的切换提示。
+    // The target has been switched from A to B, and the status bar has been updated accordingly. Subsequently, when the target is switched back from B to A, a new switch notification will be displayed.
     status = Some("终端目标已切换，旧广播已请求取消".to_owned());
-    // 读取 A→B 的提示，既验证它确实接管了状态条，也避免连续赋值让第一次写入成为死存储。
+    // The prompt for reading data from A to B ensures that it actually takes control of the status bar. This also prevents consecutive assignments from causing the first write operation to be lost.
     assert_eq!(
         status.as_deref(),
         Some("终端目标已切换，旧广播已请求取消"),
@@ -112,7 +116,7 @@ fn late_panel_success_does_not_clear_a_newer_operation_status() {
     );
 }
 
-/// 本读取自己的失败提示可在重试成功后清除；清除后不能连带清掉配置冲突回退提示。
+/// The failure prompts for this fallback can be cleared after a successful retry. However, clearing these prompts does not automatically clear the fallback prompts related to configuration conflicts.
 ///
 /// @author kongweiguang
 #[test]
@@ -134,7 +138,7 @@ fn panel_retry_clears_only_its_own_failure_and_restores_the_conflict_fallback() 
         Some("配置冲突"),
         "a clean load must still surface the panel's own conflict notice"
     );
-    // 冲突提示由本读取回退写入，后续成功可再次保持它而不是清空。
+    // The conflict prompt will be set back to the fallback state. If it is successfully processed later, it can be retained instead of being cleared.
     settle_panel_load_status(
         &mut status,
         Vec::new(),
@@ -144,7 +148,7 @@ fn panel_retry_clears_only_its_own_failure_and_restores_the_conflict_fallback() 
     assert_eq!(status.as_deref(), Some("配置冲突"));
 }
 
-/// 读取失败属于当前目标的真实结果，必须覆盖并接管切换警告；之后的成功也不能复活旧警告。
+/// The failure to read the data is the actual result of the current target. It is necessary to override and take control of any switching warnings that occur during this process. Even if there is a success later on, the old warnings cannot be restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +170,7 @@ fn panel_failure_replaces_the_switch_warning_and_keeps_ownership() {
     );
 }
 
-/// 历史读取成功只结算自己写过的提示；发送、广播、工作流或删除/清理刚写入的确认必须保留。
+/// Only those historical reads that were successful are considered valid. Any messages related to sending, broadcasting, processing workflows, or deleting/cleaning recently written data must be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -189,7 +193,7 @@ fn history_read_success_preserves_send_and_broadcast_confirmations() {
     }
 }
 
-/// 历史读取自己的失败仍覆盖显示；重试成功后清除该失败但保留其后新写入的操作结果。
+/// Even if the historical records show failures during read operations, those failures will still be displayed. After successful retries, such failed operations will be cleared, but any new operations performed thereafter will remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -207,7 +211,7 @@ fn history_read_settles_its_own_failure_only() {
     assert_eq!(status.as_deref(), Some("历史记录已删除"));
 }
 
-/// 用户主动搜索仍是新交互，允许替换旧提示；自动回读不能借同一成功路径清空目标切换警告。
+/// User-initiated searches are still considered new interactions, allowing for the replacement of old prompts. Automatic read-back cannot clear target switching warnings through the same successful path.
 ///
 /// @author kongweiguang
 #[test]
@@ -230,7 +234,7 @@ fn explicit_history_search_replaces_status_but_automatic_reload_does_not() {
     );
 }
 
-/// 整页读取成功只保持配置冲突回退；配置冲突属于面板自身提示，不能被读取成功清空。
+/// The entire page can be read successfully, but only if the configuration conflicts are handled in a fallback manner. Configuration conflicts are indicated by the panel itself and cannot be cleared simply by successful reading of the page.
 ///
 /// @author kongweiguang
 #[test]

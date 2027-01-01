@@ -1,4 +1,4 @@
-//! 将运行态临时工作区资源排除在 v3 持久化投影之外。
+//! Excludes runtime transient workspace resources from the v3 persistence projection.
 //!
 //! @author kongweiguang
 
@@ -15,10 +15,10 @@ use kerminal_domain::{
     workspace::TerminalLayoutNode,
 };
 
-/// 移除运行态临时 Tab/Pane 及所有 external HostId，得到可安全写回的快照副本。
+/// Removes runtime transient tabs/panes and all external HostIds, producing a snapshot copy that is safe to write back.
 ///
-/// 显式 transient ID 是 Root 运行态 owner 的权威标记；额外检查 typed HostId 是 fail-closed 防线，
-/// 避免新路径漏标后把进程退出即失效的 external profile ID 写进 `~/.kerminal`。
+/// The explicit transient ID is the authoritative marker of a Root runtime owner; the additional typed HostId check is a fail-closed line of defense,
+/// preventing a new path that forgot the marker from writing an external profile ID — invalid once the process exits — into `~/.kerminal`.
 ///
 /// @author kongweiguang
 pub(super) fn without_transient_resources(
@@ -84,7 +84,7 @@ pub(super) fn without_transient_resources(
     Ok(projected)
 }
 
-/// 用领域布局删除规则逐个剥离 transient pane，借此折叠单子节点 split 并重映射比例键。
+/// Strips transient panes one by one using domain layout removal rules, folding single-child splits and remapping ratio keys along the way.
 fn layout_without_panes(
     layout: &TerminalLayoutNode,
     removed_panes: &BTreeSet<PaneId>,
@@ -104,7 +104,7 @@ fn layout_without_panes(
     Ok(projected)
 }
 
-/// 重新选择合法活动对象；焦点 pane 必须属于活动终端标签，机器 ID 随活动对象更新。
+/// Re-selects a valid active object; the focused pane must belong to the active terminal tab, and the machine ID updates with the active object.
 fn normalize_selection(snapshot: &mut WorkspaceSessionSnapshot) {
     let active_tab_id = snapshot
         .active_tab_id
@@ -145,7 +145,7 @@ fn normalize_selection(snapshot: &mut WorkspaceSessionSnapshot) {
     }
 }
 
-/// 文件宿主保留自身 machine ID，临时项剥离后的选择不能回退到其它主机。
+/// File hosts keep their own machine ID; the selection after stripping transient items must not fall back to other hosts.
 /// @author kongweiguang
 fn tab_machine_id(tab: &WorkspaceSessionTab) -> Option<&str> {
     match tab {
@@ -158,7 +158,7 @@ fn tab_machine_id(tab: &WorkspaceSessionTab) -> Option<&str> {
     }
 }
 
-/// 文件宿主按明确 target 判断 external，运行态 transient IDs 另由 owner 标记，不能靠 machine 文案猜测。
+/// File hosts decide externality by explicit target; runtime transient IDs are separately marked by the owner and must never be guessed from machine copy.
 /// @author kongweiguang
 fn tab_has_external_target(tab: &WorkspaceSessionTab) -> bool {
     match tab {
@@ -183,7 +183,7 @@ fn tab_has_external_target(tab: &WorkspaceSessionTab) -> bool {
     }
 }
 
-/// 未来版 tab 保留原始 JSON 时，只检查明确表示主机身份的字段，避免猜测或改写未知业务数据。
+/// When a future-version tab retains raw JSON, only fields that explicitly express host identity are inspected, avoiding guessing or rewriting unknown business data.
 fn raw_contains_external_host_reference(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(fields) => fields.iter().any(|(name, value)| {
@@ -211,7 +211,7 @@ fn raw_contains_external_host_reference(value: &serde_json::Value) -> bool {
     }
 }
 
-/// 检查 pane 的所有可持久化连接引用，external registry 的主机凭据不得跨进程落盘。
+/// Checks all persistable connection references of a pane; host credentials in the external registry must never be written to disk across processes.
 fn pane_has_external_target(pane: &WorkspaceSessionPane) -> bool {
     pane.remote_host_id
         .as_ref()
@@ -219,12 +219,12 @@ fn pane_has_external_target(pane: &WorkspaceSessionPane) -> bool {
         || pane.target.as_ref().is_some_and(target_is_external)
 }
 
-/// 限定安全过滤到不可持久化的 external ID 前缀，不改变正常保存主机引用。
+/// Confines the safety filtering to non-persistable external ID prefixes, leaving normal saved host references unchanged.
 fn host_id_is_external(host_id: &kerminal_domain::identity::HostId) -> bool {
     host_id.as_str().starts_with("external:")
 }
 
-/// 统一判断所有 typed 远端目标中的 host identity，包括可能持有远端宿主的容器文件与插件主机引用。
+/// Uniformly detects host identity across all typed remote targets, including container files and plugin host references that may hold a remote host.
 ///
 /// @author kongweiguang
 fn target_is_external(target: &WorkspaceTargetRef) -> bool {

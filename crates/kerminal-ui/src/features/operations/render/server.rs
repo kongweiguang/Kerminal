@@ -1,4 +1,4 @@
-//! 服务器信息概览、资源明细、进程排行与零跳动状态页头。
+//! Server information overview, resource details, process rankings, and status pages for zero-detonation events.
 //!
 //! @author kongweiguang
 
@@ -47,14 +47,14 @@ use resources::server_resource_line;
 
 const HEADER_STATUS_DOT_SIZE_PX: f32 = 7.0;
 
-/// 服务器页签与筛选分段按钮的共享高度，随密度缩放替代散落的 `px(4.0)` 字面量。
+/// The server tab shares the same height as the filter segmentation button. This arrangement allows for smoother scaling of `px(4.0)` literals when the density changes.
 ///
 /// @author kongweiguang
 pub(super) fn server_segment_height(theme: ThemeTokens) -> gpui_kit::Pixels {
     theme.metrics.control_height - theme.metrics.gap * 0.5
 }
 
-/// 统一构建服务器分段页签与筛选按钮，避免多处复制选中态、圆角与字号样式。
+/// The "Server Segmentation" tab and filtering buttons have been unified, eliminating the need for multiple copies of selected items, rounded corners, and font sizes.
 ///
 /// @author kongweiguang
 pub(super) fn server_segment_button(
@@ -89,8 +89,10 @@ pub(super) fn server_segment_button(
 }
 
 impl OperationsView {
-    /// 页头在右栏与完整页使用同一目标和固定高度状态槽；已有快照时不挂载额外反馈条，
-    /// 彻底消除采样刷新、失败或取消时的正文 Y 坐标跳动。
+    /// The header in the right rail uses the same target and fixed height status bar as the full
+    /// page. When there is already a snapshot, no additional feedback bar is mounted, thereby
+    /// completely eliminating the Y-coordinate fluctuations during sampling refresh, failure, or
+    /// cancellation.
     ///
     /// @author kongweiguang
     pub(super) fn render_server(
@@ -126,7 +128,7 @@ impl OperationsView {
                     .render_server_processes(&snapshot, theme, cx)
                     .into_any_element(),
             };
-            // 只让采样正文入场；页头、目标状态、页签和刷新控件保持完整亮度。
+            // Only the sampled text should be displayed; the page header, target status, tabs, and refresh controls should remain with their original brightness levels.
             body = body.child(
                 div()
                     .w_full()
@@ -143,8 +145,11 @@ impl OperationsView {
         )
     }
 
-    /// 紧凑页头直接展示主机名/连接名（Tooltip 补齐端点与 HostId），状态点、单行状态/时间与
-    /// 刷新周期并排固定等高，后台静默轮询不闪灰且不禁用刷新，页签复用共享分段容器。
+    /// The compact header directly displays the host name/connection name (the tooltip provides
+    /// additional information such as the endpoint and HostId). The status indicators, single-line
+    /// status/time information, and refresh interval are all arranged horizontally at the same
+    /// height. Background polling occurs silently, without any visual disturbances or disabling of
+    /// the refresh mechanism. The tab uses shared segments for reuse.
     ///
     /// @author kongweiguang
     fn render_server_header(
@@ -274,7 +279,7 @@ impl OperationsView {
             )
             .child(refresh);
 
-        // 固定高度单行状态槽：失败、取消与后台刷新原地更新状态点与文案，正文 Y 坐标 0px 偏移。
+        // Fixed-height single-line status slot: Failed, cancel, and refresh the status points and text in place with an offset of 0px from the Y coordinate of the text.
         let status_row = div()
             .w_full()
             .h(theme.metrics.control_height)
@@ -347,8 +352,9 @@ impl OperationsView {
             )
     }
 
-    /// 无快照时在正文区使用共享 `panel_empty_state` 呈现首次加载、目标不可用或失败重试态，
-    /// 不把裸红字条挂在页头之下。
+    /// When there is no snapshot, a shared `panel_empty_state` is used in the main text area to
+    /// represent the first load, when the target is unavailable or a retry occurs. No raw text bar
+    /// is displayed below the page header.
     ///
     /// @author kongweiguang
     fn render_server_empty_state(
@@ -443,9 +449,11 @@ impl OperationsView {
         empty
     }
 
-    /// 概览页聚焦 2×2 动态趋势格（CPU/内存/下行/上行）、紧凑根磁盘与运行时间摘要、
-    /// 按需展示的 GPU/NPU 摘要卡以及默认折叠的系统信息卡。
-    /// 保留稳定 ID 供原生验收等待真实内容后截图。
+    /// On the overview page, there is a focus on 2×2 dynamic trend charts (for
+    /// CPU/memory/downloads/upload), a summary of compact root disks and runtime, summary cards for
+    /// GPUs/NPUs that are displayed as needed, as well as a system information card that is
+    /// collapsed by default. A stable ID is retained for native acceptance purposes, with
+    /// screenshots taken only after real data is available.
     ///
     /// @author kongweiguang
     fn render_server_overview(
@@ -476,8 +484,9 @@ impl OperationsView {
             .child(self.render_server_system_details(snapshot, theme, mono_font, cx))
     }
 
-    /// 2×2 核心动态趋势格：CPU（含 Load 1m/5m）、内存（含已用/总量）、下行与上行（含峰值标尺），
-    /// 彻底移除 Disk/GPU 空白虚线假图表占位。
+    /// 2×2 Core Dynamic Trend Grid: CPU (including Load 1m/5m), memory (including used/total
+    /// amount), downstream and upstream traffic (including peak scale). Completely eliminates the
+    /// placeholder charts with blank dashed lines for Disk/GPU metrics.
     ///
     /// @author kongweiguang
     fn render_server_history(
@@ -613,7 +622,7 @@ impl OperationsView {
             .child(server_metric_pair(receive, transmit, theme, true))
     }
 
-    /// 仅在探测到 GPU 或 NPU 设备时在概览页动态展示加速卡摘要；有历史读数时绘出真实曲线。
+    /// The summary of the acceleration card is dynamically displayed on the overview page only when a GPU or NPU device is detected. When there is historical data available, real-time curves will be shown.
     ///
     /// @author kongweiguang
     fn render_overview_accelerators(
@@ -798,8 +807,10 @@ impl OperationsView {
         card
     }
 
-    /// 系统静态信息卡使用 `Collapsible` 默认折叠，标题行展示紧凑 OS 摘要，
-    /// 展开后展示主机名、OS、架构与内核，值列截断并附 Tooltip 避免窄栏溢出。
+    /// The system static information card uses `Collapsible` for default folding. The title row
+    /// displays a concise summary of the operating system. When expanded, the host name, operating
+    /// system, architecture, and kernel are displayed. Values are truncated, and Tooltips are
+    /// provided to prevent overflow in narrow columns.
     ///
     /// @author kongweiguang
     fn render_server_system_details(
@@ -923,7 +934,7 @@ impl OperationsView {
             .content(details_content)
     }
 
-    /// 页签复用共享 `segmented_tab_bar` 与同心圆角；切页时清理离开页的临时筛选/排序。
+    /// Tab reuse and sharing `segmented_tab_bar` with rounded corners; temporary filtering/sorting mechanisms are cleared when pages are switched between.
     ///
     /// @author kongweiguang
     fn render_server_tabs(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -960,7 +971,7 @@ impl OperationsView {
         row
     }
 
-    /// 间隔触发器随界面缩放并与状态行等高；周期仍由原监控 driver 接管。
+    /// The interval trigger scales automatically with the size of the interface, and remains at the same height as the status bar. The periodic updates are still handled by the original monitoring driver.
     ///
     /// @author kongweiguang
     fn render_server_refresh_intervals(
@@ -1003,7 +1014,7 @@ impl OperationsView {
     }
 }
 
-/// 概览页紧凑根磁盘进度条（含已用/总量与水位色）及运行时间摘要卡。
+/// The overview page displays a compact progress bar for the root disk usage (including used space/total capacity and color indicators), along with a summary card showing the running time.
 ///
 /// @author kongweiguang
 fn render_overview_storage_and_uptime(

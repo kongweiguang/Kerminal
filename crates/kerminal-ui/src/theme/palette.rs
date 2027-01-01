@@ -1,11 +1,11 @@
-//! 应用色板的静态颜色数据；终端 ANSI 色盘由独立模块管理。
+//! It uses the static color data from the color palette. The terminal’s ANSI color palette is managed by a separate module.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{Hsla, Rgba, rgb};
 use kerminal_application::preferences::AppColorScheme;
 
-/// 各区域共享的实色角色；透明材料从这些基色投影，避免切换时累乘透明度。
+/// The solid-color characters are shared among different regions. Transparent materials are projected from these base colors, preventing any multiplication of transparency during the switching process.
 #[derive(Clone, Copy)]
 pub(super) struct AppPalette {
     pub background: Hsla,
@@ -28,7 +28,7 @@ pub(super) struct AppPalette {
     pub error: Hsla,
 }
 
-/// 十二套浅深色板只记录产品角色，不将外部产品的编辑器或终端主题直接当成界面契约。
+/// The twelve sets of light and dark panels only record the product roles, and do not directly consider the editors or terminal themes of external products as part of the interface contract.
 #[derive(Clone, Copy)]
 struct PaletteHex {
     background: u32,
@@ -45,11 +45,16 @@ struct PaletteHex {
     selected: u32,
 }
 
-/// 颜色锚点参考 Kerminal 翡翠青曜图标、JetBrains New UI、GMark 和 VS Code Modern；文字与按钮色按对比度适配。
-/// Kerminal 从图标冷翡翠提示符派生柔和强调色，既保持绿色基因，又与语义成功绿拉开层次，减少长滑块与多处选中态的视觉竞争。
-/// 浅色及白字按钮使用同色系深松石翡翠；深色中性底色带极微冷石墨调并收窄侧栏跨度，避免辅助区反客为主。
-/// 两侧辅助区保留足够的中性明暗差，避免材质叠加后与中央工作区近同色。
-/// VS Code 来源：microsoft/vscode extensions/theme-defaults/themes/{dark,light}_modern.json。
+/// Color anchor points are inspired by Kerminal Jade Greenish-Yellow icon, JetBrains New UI, GMark,
+/// and VS Code Modern. The colors of text and buttons are adapted for better contrast. Kerminal
+/// derives its soft accent colors from the cold jade icon prompt. This approach maintains the green
+/// theme while creating a distinct hierarchy from the semantic green, thereby reducing visual
+/// competition with long sliders and multiple selections. Light-colored buttons and text use the
+/// same dark turquoise jade color scheme. Dark neutral backgrounds feature a slightly cool graphite
+/// tone, with narrow sidebars to avoid overwhelming the auxiliary areas. The auxiliary areas on
+/// both sides retain sufficient tonal differences to prevent the materials from blending into the
+/// same color as the central workspace. VS Code’s style is derived from microsoft/vscode
+/// extensions/theme-defaults/themes/{dark,light}_modern.json.
 ///
 /// @author kongweiguang
 pub(super) fn palette(scheme: AppColorScheme, dark: bool) -> AppPalette {
@@ -245,7 +250,7 @@ pub(super) fn palette(scheme: AppColorScheme, dark: bool) -> AppPalette {
     }
 }
 
-/// 先在真实面板上合成半透明高亮，再按 WCAG 相对亮度选择可读前景。
+/// First, apply a semi-transparent highlight effect to the text on the real panel. Then, use the WCAG relative brightness settings to determine the appropriate foreground color for the text.
 ///
 /// @author kongweiguang
 pub(super) fn contrasting_foreground(
@@ -265,7 +270,7 @@ pub(super) fn contrasting_foreground(
     }
 }
 
-/// 计算两种不透明颜色的对比度；不能用 HSL 亮度代替线性 RGB 亮度。
+/// Calculate the contrast between two opaque colors. It is important to note that HSL brightness cannot be used as a substitute for linear RGB brightness.
 ///
 /// @author kongweiguang
 fn contrast_ratio(first: Rgba, second: Rgba) -> f32 {
@@ -274,7 +279,7 @@ fn contrast_ratio(first: Rgba, second: Rgba) -> f32 {
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
-/// 将 sRGB 组件转换为线性光，再按 WCAG 权重计算亮度。
+/// Convert the sRGB component into linear light intensity, then calculate the brightness based on WCAG guidelines.
 ///
 /// @author kongweiguang
 fn relative_luminance(color: Rgba) -> f32 {

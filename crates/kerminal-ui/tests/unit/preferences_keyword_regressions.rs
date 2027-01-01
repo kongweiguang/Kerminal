@@ -1,4 +1,4 @@
-//! 关键词规则滚动、草稿身份和保存回执的生产界面回归。
+//! The production interface for keyword rules, scrolling, draft identities, and saving receipts will also be restored.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_application::preferences::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cell::Cell, rc::Rc};
 
-/// 测试侧读取反馈文案，避免在生产 src 中保留仅供断言使用的测试专用方法。
+/// Test the feedback text to avoid keeping test-specific methods in the production source code that are only used for assertions.
 ///
 /// @author kongweiguang
 trait KeywordPresetNoticeMessage {
@@ -39,14 +39,14 @@ struct FailOnceSettingsRepository {
 
 #[async_trait]
 impl SettingsRepository for FailOnceSettingsRepository {
-    /// 读取沿用同一内存仓储，使重试验证保持真实 revision。
+    /// The reading process uses the same memory storage, ensuring that re-verification remains accurate, with the correct revision being maintained.
     ///
     /// @author kongweiguang
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         self.backing.load_settings().await
     }
 
-    /// 首次明确失败不写入，后续调用仍经过正常仓储 CAS。
+    /// It has been clearly stated that failures will not be recorded in the log. Subsequent calls will still proceed through the normal storage mechanism.
     ///
     /// @author kongweiguang
     async fn save_settings(
@@ -63,21 +63,21 @@ impl SettingsRepository for FailOnceSettingsRepository {
 
 #[async_trait]
 impl ConfigurationRepository for FailOnceSettingsRepository {
-    /// 将恢复状态交给底层仓储，失败注入只作用于一次设置保存。
+    /// The restored state is handed over to the underlying storage system. If there is a failure, the compensation mechanism only applies once during the saving process.
     ///
     /// @author kongweiguang
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         self.backing.recovery_state()
     }
 
-    /// 关键词测试不读取原始配置文档。
+    /// Key word testing does not involve reading the original configuration documents.
     ///
     /// @author kongweiguang
     async fn read(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         self.backing.read(path).await
     }
 
-    /// 关键词测试不通过原始文档接口写入。
+    /// The keyword test failed. Please try again or contact the original documentation interface for assistance.
     ///
     /// @author kongweiguang
     async fn write(
@@ -90,7 +90,7 @@ impl ConfigurationRepository for FailOnceSettingsRepository {
     }
 }
 
-/// 复用真实面板与内存仓储，只在设置保存边界注入一次可重试失败。
+/// Reuse of real panels and memory resources is achieved by injecting commands only once during the setting process. This allows for retries in case of failures.
 ///
 /// @author kongweiguang
 fn fixture_with_save_failure(
@@ -136,7 +136,7 @@ fn fixture_with_save_failure(
     (runtime, panel, repository, fail_next, visual)
 }
 
-/// 用规则内容查找稳定身份，避免把列表顺序误当成用户选择的对象。
+/// Use the rules to identify stable identities, avoiding confusion between the order of items in the list and the actual choices made by users.
 ///
 /// @author kongweiguang
 fn saved_keyword_id(rules: &[TerminalKeywordHighlightRule], pattern: &str) -> String {
@@ -148,7 +148,7 @@ fn saved_keyword_id(rules: &[TerminalKeywordHighlightRule], pattern: &str) -> St
         .clone()
 }
 
-/// 输入和选择必须同时落在预期身份及草稿上，避免后续断言掩盖未命中的 UI 操作。
+/// The input and selection must both occur on the expected identity and the draft. This helps prevent subsequent assertions from covering up failed UI operations.
 ///
 /// @author kongweiguang
 fn assert_keyword_session(
@@ -171,7 +171,7 @@ fn assert_keyword_session(
     );
 }
 
-/// 按真实规则按钮切换后立即核对身份，确保竞态测试不会把未命中当成回执覆盖。
+/// After pressing the "Race Condition" button, immediately verify the identity to ensure that the race condition test does not mistakenly overwrite unmatched results as valid responses.
 ///
 /// @author kongweiguang
 fn select_saved_keyword(
@@ -187,7 +187,7 @@ fn select_saved_keyword(
     assert_keyword_session(visual, panel, rule_id, pattern);
 }
 
-/// 已保存规则间切换必须保留各自的编辑内容，也不能把草稿提前写入仓储。
+/// When switching between saved rules, it is necessary to retain the editing contents of each rule. Additionally, draft rules cannot be written into the storage system prematurely.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -232,7 +232,7 @@ fn keyword_rule_switch_preserves_drafts_by_identity(app: &mut TestAppContext) {
     select_saved_keyword(visual, &panel, &second, "second-draft", -8.);
 }
 
-/// 新规则切走后仍由原 ID 恢复，避免重复点击新建产生不可找回的草稿。
+/// After the new rules are applied and removed, users can revert to their original IDs. This prevents the creation of duplicate drafts, which would be difficult to recover from.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -272,7 +272,7 @@ fn keyword_new_rule_draft_resumes_after_switch(app: &mut TestAppContext) {
     assert_eq!(current_pattern, "new-rule-draft");
 }
 
-/// 保存回执可能在切换规则后到达，必须只更新发起保存的会话。
+/// The receipt for saving may arrive after the switching of rules. Therefore, only the session that initiated the saving process needs to be updated.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -316,7 +316,7 @@ fn keyword_save_receipt_does_not_replace_switched_session(app: &mut TestAppConte
     select_saved_keyword(visual, &panel, &first, "saved-first", 8.);
 }
 
-/// 外部更新同一条规则后拒绝覆盖，用户草稿必须仍可见。
+/// After updating the same rule externally, overwriting is not allowed. The user’s draft version must remain visible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -356,7 +356,7 @@ fn keyword_external_change_keeps_draft_without_overwrite(app: &mut TestAppContex
     assert!(!pending);
 }
 
-/// 一次已知失败后的重试复用原规则 ID，不插入重复规则或丢弃修改。
+/// The original rule ID is reused after a failure has been detected. No duplicate rules are created, and any modified rules are not discarded.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -410,7 +410,7 @@ fn keyword_failed_new_rule_save_can_retry_without_duplicate(app: &mut TestAppCon
     assert_eq!(saved[0].pattern, "retried-rule");
 }
 
-/// 放弃失败的新规则时清除未确认的设置投影，避免后续普通自动保存意外提交。
+/// When abandoning the old rules associated with failures, it’s necessary to clear any unconfirmed settings. This helps prevent unexpected commits due to automatic saves during normal operations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -451,7 +451,7 @@ fn keyword_failed_new_rule_cancel_does_not_persist(app: &mut TestAppContext) {
     );
 }
 
-/// 外部字段导致 CAS 冲突时，失败规则只能留在局部草稿，不能借合并自动重提。
+/// When external fields cause conflicts with CAS identifiers, the failed rules can only remain in the local draft state. They cannot be merged or reissued automatically.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -514,8 +514,11 @@ fn keyword_conflict_does_not_resubmit_before_explicit_retry(app: &mut TestAppCon
     );
 }
 
-/// 达到上限后仍可恢复已有新草稿，但保存必须等待腾出容量。
-/// 本用例只验证容量与草稿身份，冻结撤销夹具期限，避免 debug 的 64 行布局耗时冒充产品到期行为。
+/// Even after reaching the upper limit, existing new drafts can still be restored. However, saving
+/// them requires waiting for sufficient storage space to be freed up. This use case only verifies
+/// the storage capacity and the status of the drafts. It also prevents the 64-line layout in the
+/// debug process from taking too long, thereby avoiding the situation where it resembles a product
+/// expiration behavior.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -580,7 +583,7 @@ fn keyword_parked_new_rule_remains_accessible_at_limit(app: &mut TestAppContext)
     assert!(!visual.update(|_, cx| panel.read(cx).keyword_editor.has_parked_new()));
 }
 
-/// 切换设置分组保留新建和已有规则的独立草稿，不提前写入仓储。
+/// You can switch the settings to keep both new and existing rules in a separate draft state, rather than being stored in the repository immediately.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -652,7 +655,7 @@ fn keyword_drafts_survive_settings_section_navigation(app: &mut TestAppContext) 
     );
 }
 
-/// 关闭设置必须确认放弃局部草稿，继续编辑保留输入，确认后才清空。
+/// To close the settings, you need to confirm that you want to abandon the local draft. If you continue editing, the input will be retained until you give further instructions to clear it.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -698,7 +701,7 @@ fn keyword_close_confirmation_preserves_or_discards_draft(app: &mut TestAppConte
     );
 }
 
-/// 测试窗口没有平台帧循环，显式交付一次下一帧队列并绘制结果。
+/// The testing window does not involve any platform-specific frame cycling. Instead, it explicitly delivers the next frame queue and renders the resulting image.
 ///
 /// @author kongweiguang
 fn deliver_confirmation_frame(visual: &mut VisualTestContext) {
@@ -713,7 +716,7 @@ fn deliver_confirmation_frame(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 确认层只在两个真实按钮之间循环 Tab，保证键盘不会触及遮罩后的表单。
+/// The confirmation layer only cycles between those two actual buttons via the Tab key, ensuring that the keyboard never touches the form that is covered by the mask.
 ///
 /// @author kongweiguang
 fn assert_leave_confirmation_tab_cycle(
@@ -737,7 +740,7 @@ fn assert_leave_confirmation_tab_cycle(
     }
 }
 
-/// 关闭确认使用独立焦点陷阱；Escape 保留规则草稿并恢复原输入焦点。
+/// Click “OK” to confirm the use of the independent focus trap. Click “Escape” to save the rule draft and restore the original input focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -790,7 +793,7 @@ fn keyword_close_confirmation_traps_focus_and_escape_restores_input(app: &mut Te
     );
 }
 
-/// 延迟的设置初始焦点不能覆盖退出确认，取消后回到原输入并保留草稿。
+/// The delayed setting’s initial focus cannot cover the confirmation button for exiting. After canceling, it will return to the original input state, and the draft will remain intact.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -856,7 +859,7 @@ fn keyword_quit_confirmation_traps_focus_and_escape_restores_input(app: &mut Tes
     );
 }
 
-/// 密集规则列表的焦点目标超过一百个时，关闭和退出确认仍必须双向循环并保留取消后的草稿。
+/// When the focus target in the dense rule list exceeds one hundred, closing and exiting confirmation still requires two-way cycling, and the canceled drafts must be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -944,7 +947,7 @@ struct NarrowKeywordFixtureView {
 }
 
 impl Render for NarrowKeywordFixtureView {
-    /// 复用生产工作区的 14px 继承字号，使行滚轮回归能暴露绘制期与事件期样式不同的问题。
+    /// Reuse the 14px inherited font size from the production workspace, so that the row wheel can still reveal differences in styles between the rendering period and the event period.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -959,7 +962,7 @@ impl Render for NarrowKeywordFixtureView {
     }
 }
 
-/// 单独构造继承生产字号的隔离面板，不改变其他设置回归的默认窗口和样式。
+/// Separate a panel for creating inherited font styles, without changing the default window and style settings of the regression.
 ///
 /// @author kongweiguang
 fn narrow_keyword_fixture(
@@ -1005,8 +1008,10 @@ fn narrow_keyword_fixture(
     (runtime, panel, repository, painted_line_height, visual)
 }
 
-/// 800×600 窗口中的弹层扣除边距后，规则列表和编辑器都必须容纳一个完整控件。
-/// 只有滚动区自身足够高，用户才有机会通过真实滚轮将输入框或规则行完整露出。
+/// In a 800×600 window, after removing the margins of the popover, both the rule list and the
+/// editor must be able to accommodate a complete control. Only when the scrolling area itself is
+/// high enough will users have the opportunity to fully display the input fields or rule rows using
+/// the actual scroll wheel.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1257,7 +1262,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
     );
 }
 
-/// 外层按真实可见边界滚动，将整个子区域或固定页脚放入正文，再进行子区交互。
+/// The outer layer scrolls according to the actual visible boundaries. The entire sub-area or fixed footer is placed within the main text area, allowing for interactive navigation between different sub-areas.
 ///
 /// @author kongweiguang
 fn reveal_narrow_keyword_outer(
@@ -1290,7 +1295,7 @@ fn reveal_narrow_keyword_outer(
     panic!("{selector} could not be brought into the narrow settings body");
 }
 
-/// 在编辑区内用真实滚轮定位字段，验证子滚动不会同时移动其外层页面。
+/// In the editing area, use the real-wheel scroll bar to position the fields. Verify that sub-scroll actions do not move the outer pages simultaneously.
 ///
 /// @author kongweiguang
 fn reveal_narrow_keyword_editor_field(
@@ -1337,7 +1342,7 @@ fn reveal_narrow_keyword_editor_field(
     panic!("{selector} could not be fully revealed in the narrow editor");
 }
 
-/// 真实完整可见包含四个边界，部分相交不能作为可操作结果。
+/// The actual and complete representation includes four boundaries. Some of these boundaries intersect with each other, but this cannot be considered a valid result.
 ///
 /// @author kongweiguang
 fn keyword_bounds_inside(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
@@ -1348,7 +1353,7 @@ fn keyword_bounds_inside(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
         && bounds.bottom() <= clip.bottom()
 }
 
-/// 在确认自身的延迟回调入队前交付旧帧，防止后续焦点修正掩盖旧回调抢焦点。
+/// Ensure that old frames are delivered before the delayed callback is placed back into the queue. This prevents any subsequent focus corrections from covering up the old callbacks, thereby avoiding issues related to focus stealing.
 ///
 /// @author kongweiguang
 fn assert_pending_frame_preserves_confirmation(
@@ -1385,7 +1390,7 @@ fn assert_pending_frame_preserves_confirmation(
     });
 }
 
-/// 导航仍在普通页面聚焦内容，已排队的导航焦点不得覆盖关闭确认。
+/// The navigation still focuses on the content of the regular pages. The focused navigation items in the queue cannot be covered by the closed confirmation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1412,7 +1417,7 @@ fn keyword_close_confirmation_blocks_deferred_navigation_focus(app: &mut TestApp
     assert_pending_frame_preserves_confirmation(visual, &panel, false);
 }
 
-/// 录制正常结束仍恢复原焦点，迟到的恢复回调不得覆盖退出确认。
+/// If the recording completes normally, the original focus should be restored. Any late restoration callbacks must not override the confirmation message for exiting the process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1459,7 +1464,7 @@ fn keyword_quit_confirmation_blocks_deferred_shortcut_focus(app: &mut TestAppCon
     assert_pending_frame_preserves_confirmation(visual, &panel, true);
 }
 
-/// 已提交规则仍等待回执时不误报未提交，关闭后继续保留用于确认的会话。
+/// Session that has been submitted but is still waiting for a receipt will not be reported as not submitted. After closing, the session will continue to be retained for confirmation purposes.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1488,7 +1493,7 @@ fn keyword_submitted_save_survives_close_without_discard_prompt(app: &mut TestAp
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.save_pending.is_none()));
 }
 
-/// 关闭时只丢弃其他草稿，提交失败后的退出确认和重开仍保留原请求内容。
+/// When it is closed, only the draft versions are discarded. The confirmation message from failed submissions, as well as the request content after reopening, remain intact.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1548,7 +1553,7 @@ fn keyword_close_discards_other_drafts_but_retains_pending_failure(app: &mut Tes
     select_saved_keyword(visual, &panel, &second, "retain-on-failure", -8.);
 }
 
-/// 仅暂存的规则草稿也参与退出确认，取消退出不能丢失该草稿。
+/// The draft of the rules that are only temporarily stored will also be involved in the exit confirmation. Canceling the exit will not result in the loss of this draft.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1597,7 +1602,7 @@ fn keyword_parked_draft_requires_quit_confirmation(app: &mut TestAppContext) {
     );
 }
 
-/// 撤销删除既恢复已保存规则，也恢复删除之前的未保存草稿。
+/// Revoking a deletion will restore both the saved rules and any unsaved drafts that were deleted previously.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1633,8 +1638,11 @@ fn keyword_delete_undo_restores_edited_draft(app: &mut TestAppContext) {
     );
 }
 
-/// 在生产字号、三种主题和宽窄布局中检查真实摘要几何，防止两行内容被单行按钮裁切。
-/// 同时覆盖单条与满列表、末行选择和操作区分离，不以按钮可点击代替内容完整可见。
+/// In the production font size, three themes, and wide/ Narrow layout settings, verify that the
+/// real summary geometry is correctly displayed. This ensures that two-line content is not cut off
+/// by single-line buttons. Additionally, ensure that single items are not overlapped with full
+/// lists, and the last row selection and operation area are separated from each other. Do not use
+/// clickable buttons to replace fully visible content.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1702,7 +1710,7 @@ fn keyword_rule_summary_fits_button_across_themes_and_list_sizes(app: &mut TestA
     }
 }
 
-/// 64 条规则通过独立列表滚动到末尾，选择后固定保存区仍在设置视口内。
+/// The 64 rules are displayed in a separate list at the bottom. After selecting them, the fixed storage area remains visible within the setup viewport.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1741,7 +1749,7 @@ fn keyword_rule_list_scrolls_to_last_without_hiding_save(app: &mut TestAppContex
     );
 }
 
-/// 通过生产入口触发预设导入，传真实窗口以覆盖空状态卸载后的焦点交接。
+/// Trigger the preset import through the production interface. Provide the actual window to handle the focus transfer after unmounting the empty state.
 ///
 /// @author kongweiguang
 fn import_keyword_preset(
@@ -1756,7 +1764,7 @@ fn import_keyword_preset(
     });
 }
 
-/// 空状态推荐入口应一次生成并保存日志级别规则，同时显示真实保存完成反馈并交接焦点。
+/// For the empty state, it is recommended to generate and save log-level rules at once. At the same time, a feedback message indicating successful saving should be displayed, thereby facilitating smooth transition to the next step.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1788,7 +1796,7 @@ fn keyword_empty_state_recommended_import_saves_log_levels(app: &mut TestAppCont
     );
     assert_rendered(visual, "keyword-preset-feedback");
     assert_not_rendered(visual, "keyword-empty-state");
-    // 测试平台没有系统帧循环；显式派发导入时登记的下一帧焦点交接。
+    // The testing platform does not have a system-based frame cycle. The next frame is explicitly assigned during the import process.
     visual.run_until_parked();
     visual.update(|window, cx| {
         assert!(window.simulate_next_frame(cx) > 0);
@@ -1806,7 +1814,7 @@ fn keyword_empty_state_recommended_import_saves_log_levels(app: &mut TestAppCont
     }));
 }
 
-/// 重复导入已存在分组应幂等返回提示且不产生额外写入。
+/// Repeated imports of already existing groups should return an idempotent prompt without any additional writes.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1836,7 +1844,7 @@ fn keyword_repeated_preset_import_is_idempotent_without_extra_save(app: &mut Tes
     );
 }
 
-/// 导入预设不能覆盖正在编辑的新规则草稿，也不能丢失已暂存的原有规则草稿。
+/// Importing a preset will not overwrite the new rule drafts that are currently being edited. Additionally, any previously saved rule drafts will not be lost.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1894,7 +1902,7 @@ fn keyword_preset_import_preserves_editing_and_parked_drafts(app: &mut TestAppCo
     assert_keyword_session(visual, &panel, &existing_id, "parked-draft");
 }
 
-/// 剩余容量不足时整批拒绝并保留原规则与保存次数，同时给出精确容量反馈。
+/// When the remaining capacity is insufficient, all requests will be rejected. The original rules and number of attempts will still be retained, along with an accurate indication of the available capacity.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1939,7 +1947,7 @@ fn keyword_preset_capacity_rejection_is_atomic_and_explained(app: &mut TestAppCo
     assert_rendered(visual, "keyword-preset-feedback");
 }
 
-/// 关闭全局总开关时导入只追加规则并保留关闭状态，反馈中提示开启后生效。
+/// When the global switch is turned off, only the imported rules will be applied, and the state of the switch will remain inactive. The feedback indicates that these rules will take effect once the switch is turned on again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1970,7 +1978,7 @@ fn keyword_preset_import_keeps_global_switch_off(app: &mut TestAppContext) {
     );
 }
 
-/// 立即保存快速失败后等待完整防抖周期也不静默重试，显式重试后只成功写入一次。
+/// Save immediately. Even if the operation fails quickly, wait for the complete debounce period before retrying. After explicit retrying, only one successful write will be performed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1981,7 +1989,7 @@ fn keyword_preset_save_failure_can_retry_without_duplicates(app: &mut TestAppCon
     click(visual, "keyword-empty-preset-recommended");
     pump_runtime(&runtime, visual);
 
-    // pump_runtime 推进超过 400ms 防抖周期；同代次防抖任务必须已被立即保存接管并失效。
+    // The pump_runtime exceeds 400ms in duration; debounce tasks of the same generation must have been immediately saved and taken over, otherwise they will become invalid.
     assert_eq!(repository.save_attempt_count(), 1);
     assert!(
         repository
@@ -2028,7 +2036,7 @@ fn keyword_preset_save_failure_can_retry_without_duplicates(app: &mut TestAppCon
     assert_not_rendered(visual, "preferences-retry-save");
 }
 
-/// 导入失败后的新分组操作覆盖旧失败反馈，并从保留草稿继续追加后保存成功。
+/// After the import fails, the new group operation will overwrite the previous failed results. If you decide to keep the draft version, you can continue adding items and save the changes successfully.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2044,7 +2052,7 @@ fn keyword_preset_retry_after_failure_and_new_group_overrides_notice(app: &mut T
         Some(KeywordPresetNotice::Error(_))
     ));
 
-    // 失败后重复点击同组：旧失败状态不遮挡幂等反馈，也不会偷偷再发起保存。
+    // Repeating clicks in the same group after failure: The old failed state does not block the idempotent feedback, and no additional save attempts are made.
     import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
     draw(visual);
     assert_eq!(repository.save_attempt_count(), 1);
@@ -2057,7 +2065,7 @@ fn keyword_preset_retry_after_failure_and_new_group_overrides_notice(app: &mut T
         "unexpected feedback: {notice:?}"
     );
 
-    // 再选其他分组：在保留草稿上追加并立即重试保存，成功回执更新为完成反馈。
+    // Select another group: Add it to the list of selected groups, and try saving again immediately. If successful, the confirmation message will indicate that the operation is complete.
     import_keyword_preset(
         visual,
         &panel,
@@ -2074,7 +2082,7 @@ fn keyword_preset_retry_after_failure_and_new_group_overrides_notice(app: &mut T
     assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
 }
 
-/// 取消规则编辑与外部重载都会清理预设本地反馈和未确认追踪。
+/// Both canceling rule editing and external reloading will clear any preset local feedback and unconfirmed tracking.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2127,7 +2135,7 @@ fn keyword_preset_notice_clears_on_cancel_and_reload(app: &mut TestAppContext) {
     );
 }
 
-/// 导入保存遇到 CAS 冲突后保留预设轨迹，读回合并续存成功才确认完成反馈。
+/// When importing and saving encounters causes conflicts with existing CAS records, the system retains the preset trajectory. Only after successful readback and continuation of the process will a confirmation be provided.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2173,7 +2181,7 @@ fn keyword_preset_conflict_readback_preserves_rules_and_confirms_success(app: &m
     assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
 }
 
-/// 导入失败后删掉一条新增规则再保存，反馈只按权威快照中仍存在的身份报真实新增数。
+/// After the import fails, delete one of the newly added rules and then try saving again. The feedback shows that only the identities that still exist in the authoritative snapshot are counted as truly new.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2231,7 +2239,7 @@ fn keyword_preset_failed_import_reports_persisted_added_after_draft_delete(
     );
 }
 
-/// 导入失败后删光新增规则再保存其他设置，保存回执不能伪报预设导入成功。
+/// After the import fails, delete all newly added rules and then save the remaining settings. However, attempting to falsely report the receipt as successful still won’t work.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2283,7 +2291,7 @@ fn keyword_preset_failed_import_with_removed_additions_never_reports_success(
             .is_empty()
     }));
 
-    // 修改其他设置触发后续成功保存；权威快照里没有本批新增规则，不能伪造成功反馈。
+    // Modifying other settings will trigger successful saving later. There are no new rules added in the authoritative snapshot, so a false success feedback cannot be created.
     visual.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.edit_settings(
@@ -2305,7 +2313,7 @@ fn keyword_preset_failed_import_with_removed_additions_never_reports_success(
     );
 }
 
-/// 关闭总开关时导入的提示必须随随后开启总开关消失，不能继续声称总开关当前关闭。
+/// When the main switch is turned off, the prompt for the import process must disappear once the main switch is turned on again. It is not possible to continue indicating that the main switch is still turned off.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2338,7 +2346,7 @@ fn keyword_preset_disabled_switch_notice_disappears_after_enabling(app: &mut Tes
     assert_rendered(visual, "keyword-preset-feedback");
 }
 
-/// 工具栏预设菜单可打开并复用共享浮层表面，打开菜单不改变草稿状态。
+/// The toolbar’s preset menu allows you to open and reuse the shared floating layer surface. Opening the menu does not affect the draft state of the interface.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

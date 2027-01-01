@@ -1,4 +1,4 @@
-//! FilesPane 请求回执、目录动作快照和取消生命周期回归。
+//! Snapshot requests, directory action snapshots, and cancel lifecycle regression.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ struct FileLeaseOwner {
 }
 
 impl ExternalTargetLeaseOwner for FileLeaseOwner {
-    /// 模拟临时目标关闭门禁，使测试能区分独立 owner 与普通克隆。
+    /// Simulate the temporary target to close the gate, so that the test can distinguish between independent owners and ordinary clones.
     ///
     /// @author kongweiguang
     fn retain_scope(&self, _host_id: &HostId) -> AppResult<()> {
@@ -37,7 +37,7 @@ impl ExternalTargetLeaseOwner for FileLeaseOwner {
         Ok(())
     }
 
-    /// 每个独立 scope 最后一次释放只减少一次计数，反映真实租约生命周期。
+    /// The last release of each independent scope is counted only once, which accurately reflects the actual lifecycle of the lease agreement.
     ///
     /// @author kongweiguang
     fn release_scope(&self, _host_id: &HostId) {
@@ -45,7 +45,7 @@ impl ExternalTargetLeaseOwner for FileLeaseOwner {
     }
 }
 
-/// 文件打开必须从同一临时目标取得独立租约，来源关闭不影响新标签。
+/// To open a file, it is necessary to obtain an independent lease from the same temporary target. Closing the source does not affect the new tags.
 ///
 /// @author kongweiguang
 #[test]
@@ -68,7 +68,7 @@ fn file_open_retains_the_matching_external_target() {
     assert_eq!(owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 缺失、错主机或已失效租约不能创建文件目标，保存主机不依赖临时 scope。
+/// File targets cannot be created if there are missing or corrupted hosts, or if the lease agreements are invalid. The selected host is not dependent on any temporary scopes.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn file_open_rejects_missing_mismatched_and_expired_external_lease() {
     assert_eq!(owner.scopes.load(Ordering::Acquire), 1);
 }
 
-/// 新建文件工作区与 main 一样默认显示隐藏项目，避免首次进入时遗漏配置文件。
+/// The new file workspace, like the main one, defaults to showing and hiding items. This helps prevent missing configuration files when accessing it for the first time.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -116,7 +116,7 @@ fn files_pane_defaults_to_showing_hidden_entries(app: &mut TestAppContext) {
     let _runtime = fixture.runtime;
 }
 
-/// 已弹出菜单的代次和目录必须同时匹配当前 FilesPane 面板快照。
+/// The generation and directory that have already appeared in the menu must match the snapshot of the current FilesPane panel.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -142,7 +142,7 @@ fn directory_action_snapshot_rejects_old_generation_and_directory(app: &mut Test
     let _runtime = fixture.runtime;
 }
 
-/// 紧凑右栏创建目录时预填简短默认目录名 new-folder，避免完整路径前缀干扰输入。
+/// When creating a directory on the right rail, it is recommended to pre-populate the short default directory name “new-folder” to avoid interference from the full path prefix during input.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -164,8 +164,10 @@ fn create_directory_dialog_defaults_to_current_directory_child(app: &mut TestApp
     let _runtime = runtime;
 }
 
-/// 同一密度值必须驱动虚拟行与真实行容器；显式种入当前终端目标以验证真实紧凑栏工具栏几何，
-/// 并且紧凑右栏列表去掉外层套卡，行高与 UiMetrics 统一对齐。
+/// The same density value must drive both virtual and real row containers. Explicitly insert the
+/// current terminal target to verify the geometry of the compact right rail toolbar. Additionally,
+/// remove the outer cover from the compact right rail list, ensuring that the row height is aligned
+/// with UiMetrics.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -224,7 +226,7 @@ fn compact_file_rows_and_toolbar_follow_reference_geometry(app: &mut TestAppCont
     let _runtime = runtime;
 }
 
-/// 紧凑工具栏在已有目录计数旁追加已选数量；选择变化不增加工具栏高度，也不挤走“…”入口。
+/// The compact toolbar displays the selected quantity next to the existing directory count. Changes in selection do not affect the height of the toolbar, nor do they remove the “…” button.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -289,7 +291,7 @@ fn compact_toolbar_keeps_selection_count_beside_directory_counts(app: &mut TestA
     let _runtime = runtime;
 }
 
-/// 同一帧的虚拟行、绘制和翻页必须使用放大后的行高，才能保留目录位置和键盘上下文。
+/// For the virtual lines, rendering, and page turning within the same frame, it is necessary to use a larger line height. This ensures that the directory positions and keyboard context are preserved.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -367,7 +369,7 @@ fn scaled_file_rows_keep_virtual_geometry_and_page_navigation_aligned(app: &mut 
     let _runtime = runtime;
 }
 
-/// 文件动作、目录计数和已选数量在窄栏与大字号下可以换行，但都必须留在工具栏内。
+/// File actions, directory counts, and selected items can be displayed on separate lines, both in the narrow columns and with larger font sizes. However, all these elements must remain within the toolbar.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -419,7 +421,7 @@ fn scaled_file_actions_remain_reachable_in_a_narrow_panel(app: &mut TestAppConte
     let _runtime = runtime;
 }
 
-/// 树的普通行、空目录和失败重试共享缩放高度，Kit 虚拟树才不会产生行内裁切。
+/// Regular tree nodes, empty directories, and failed retries all share the same scaling height. This ensures that no lines are cut off within the Kit virtual tree.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -490,8 +492,10 @@ fn scaled_tree_rows_keep_placeholder_and_retry_heights_aligned(app: &mut TestApp
     let _runtime = runtime;
 }
 
-/// 短面板展开多条任务时仍需保留可操作的目录区域，避免固定队列高度挤走文件内容。
-/// 两种窗口高度共用实际布局约束，任务数量与展开状态不随高度调整而丢失。
+/// When multiple tasks are displayed in a short panel, it is still necessary to maintain an
+/// operable directory area. This prevents the fixed queue height from squeezing out the file
+/// content. The heights of both types of windows are constrained by the actual layout. The number
+/// of tasks and their display state do not change with adjustments to the height.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -557,7 +561,7 @@ fn short_file_panel_keeps_browser_space_with_expanded_transfer_history(app: &mut
     let _runtime = runtime;
 }
 
-/// 紧凑栏失去当前目标时不挂载传输区，重新绑定后可以恢复展示。
+/// When the compact column loses its current target, it no longer mounts the transfer area. It can be restored to display after re-binding.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -588,21 +592,21 @@ fn compact_file_panel_hides_transfers_without_a_current_target(app: &mut TestApp
     assert!(visual.debug_bounds("files-transfer-queue").is_none());
 }
 
-/// 通过真实队列制造已确认检查点，避免把普通取消误当作可继续的暂停。
+/// Create confirmed checkpoints through the real queue to avoid mistaking ordinary cancellations as paused states that can be resumed.
 ///
 /// @author kongweiguang
 struct PausableUiBackend;
 
 #[async_trait::async_trait]
 impl kerminal_application::transfers::TransferBackend for PausableUiBackend {
-    /// 此测试后端只由隔离队列使用，不访问文件系统或远程端点。
+    /// This testing backend is only used by the isolated queue component; it does not access the file system or any remote endpoints.
     ///
     /// @author kongweiguang
     fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
         true
     }
 
-    /// 发布可信检查点后等待取消，让测试覆盖真实的活暂停记录。
+    /// After publishing the trusted checkpoint, wait for the cancel operation to complete, ensuring that the test covers real paused records.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -663,7 +667,7 @@ impl kerminal_application::transfers::TransferBackend for PausableUiBackend {
     }
 }
 
-/// 暂停任务保留继续入口和可信断点，普通清理不能移除该任务或暴露单项维护入口。
+/// The task will be paused, but the entry point and trusted breakpoints remain intact. Normal cleanup methods cannot remove this task or expose the single-entry point for maintenance.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -779,7 +783,7 @@ fn paused_transfer_keeps_resume_button_and_survives_history_clear(app: &mut Test
         .expect("queue shutdown");
 }
 
-/// 单行导航和活动速率适配窄栏；终态撤下过期速率，避免让用户误以为传输仍在进行。
+/// The single-line navigation and activity rate adaptation work well with narrow columns. The expiration rate is removed in final states, preventing users from assuming that the transmission continues to occur.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -882,7 +886,7 @@ fn compact_sftp_path_and_transfer_rate_fit_narrow_panel(app: &mut TestAppContext
     let _runtime = runtime;
 }
 
-/// 路径组合期间的 Enter 和跳转不提交，Escape 先结束组合，再允许用户放弃路径草稿。
+/// Keys like Enter and Jump during path combination are not processed. Instead, Escape is used to terminate the combination process, allowing users to discard the temporary path configuration.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -945,7 +949,7 @@ fn path_edit_respects_ime_before_navigation_or_cancel(app: &mut TestAppContext) 
     let _runtime = runtime;
 }
 
-/// 取消新建、重命名、权限和删除对话框只清理待处理状态，不提交文件写操作。
+/// Canceling the creation, renaming, permission setting, and deletion operations only clears the pending status; no file write operations are actually committed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1027,7 +1031,7 @@ fn cancelling_global_file_dialogs_never_submits_mutations(app: &mut TestAppConte
     let _runtime = fixture.runtime;
 }
 
-/// Delete 和 F2 按键处理后冻结触发时的目标，不读取后来改变的选择。
+/// After pressing the Delete or F2 button, the target at the time of triggering will be frozen. No changes made later will be considered during the processing of this target.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1088,7 +1092,7 @@ fn delete_and_f2_keep_the_entry_selected_when_the_key_was_pressed(app: &mut Test
     let _runtime = runtime;
 }
 
-/// 紧凑右栏工具栏必须直接暴露删除入口；点击后冻结当前选择并打开生产删除确认。
+/// The compact right rail toolbar must have a direct access to the deletion interface; clicking on it will freeze the currently selected item and open the production deletion confirmation page.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1109,7 +1113,7 @@ fn compact_toolbar_delete_opens_confirmation_for_selected_entries(app: &mut Test
     let delete = visual
         .debug_bounds("rr-files-delete-1")
         .expect("compact rail exposes its delete action");
-    // 无选中项时入口必须禁用：点击不弹出确认，也不产生“请先选择”这类噪声提示。
+    // When there are no selected items, the entrance should be disabled. Users should not be presented with pop-up dialogues or messages like “Please select some items first”.
     visual.update(|_, cx| {
         pane.update(cx, |pane, cx| {
             pane.panels[1].selection.clear();
@@ -1146,7 +1150,7 @@ fn compact_toolbar_delete_opens_confirmation_for_selected_entries(app: &mut Test
     let _runtime = runtime;
 }
 
-/// 工作台与右栏使用不同 selector；此宽布局夹具点击工作台列表以建立生产焦点路由。
+/// The workbench and the right rail use different selectors; this wide layout fixture requires clicking on the workbench list to establish a production focus route.
 ///
 /// @author kongweiguang
 fn click_list(visual: &mut VisualTestContext) {
@@ -1162,7 +1166,7 @@ fn click_list(visual: &mut VisualTestContext) {
     support::draw(visual);
 }
 
-/// 将指定按键作为原生 GPUI 键盘事件送入当前焦点，覆盖 FilesPane 的实际 handler。
+/// The pressed key will be sent as a native GPUI keyboard event to the current focus element, overriding the actual handler associated with the FilesPane component.
 ///
 /// @author kongweiguang
 fn send_key(visual: &mut VisualTestContext, binding: &'static str) {
@@ -1174,7 +1178,7 @@ fn send_key(visual: &mut VisualTestContext, binding: &'static str) {
     support::draw(visual);
 }
 
-/// 路径复制不产生成功状态栏，也不覆盖用户尚待处理的错误；无损复制失败仍必须可见。
+/// Path copying does not generate a success status bar, and it also does not overwrite any errors that the user is still working on. Even if the lossless copying fails, the errors still need to be visible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1204,7 +1208,7 @@ fn copy_path_is_quiet_and_preserves_existing_feedback(app: &mut TestAppContext) 
     let _runtime = fixture.runtime;
 }
 
-/// 窄宽工作区都保留单行动作栏；宽布局复制、计数和更多入口在栏内，窄布局优先保留复制与更多。
+/// In narrow workpaces, only the single action column is retained. In wide layouts, copy, count, and other functions are located within the column. In narrow layouts, copy and more functions are prioritized for retention.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1286,7 +1290,7 @@ fn wide_file_actions_keep_core_controls_on_one_row(app: &mut TestAppContext) {
     let _runtime = runtime;
 }
 
-/// 宽布局分栏必须响应真实拖拽，左右两栏尺寸同时变化且保持可见。
+/// The wide layout column layout must respond to actual dragging operations. The sizes of both the left and right columns should change simultaneously while remaining visible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1335,7 +1339,7 @@ fn dragging_file_workbench_divider_resizes_both_panels(app: &mut TestAppContext)
     let _runtime = runtime;
 }
 
-/// 选择文件只更新行状态，不再在底部打开正文预览面板。
+/// Selecting this option will only update the status of the lines, and the preview panel at the bottom will no longer be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1358,7 +1362,7 @@ fn selecting_a_file_does_not_open_a_preview_panel(app: &mut TestAppContext) {
     let _runtime = runtime;
 }
 
-/// 树形模式同根刷新保留已展开目录并重读子节点；子目录权限修改后刷新所属父目录且不报“恢复的选择项当前不可用”。
+/// In the tree mode, root-level directories are refreshed while the expanded directories remain unchanged. Subnodes are reread after any changes are made to the permissions of subdirectories. Additionally, when refreshing the parent directories, the message “The selected options are currently unavailable” is not displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1514,7 +1518,7 @@ fn tree_same_root_refresh_preserves_expanded_and_subdir_chmod_avoids_false_error
         pane.panels[1].selected = Some(seeded_script);
     });
 
-    // 同根刷新：模拟根目录重新加载，验证 sub 目录仍然保持展开且被纳入增量重载集合。
+    // Root directory refresh: Simulates the process of reloading the root directory. Verifies that sub-directories remain expanded and are included in the incremental reload collection.
     visual.update(|_, cx| {
         pane.update(cx, |pane, _| {
             let next_generation = pane.panels[1].generation + 1;
@@ -1536,7 +1540,7 @@ fn tree_same_root_refresh_preserves_expanded_and_subdir_chmod_avoids_false_error
         });
     });
 
-    // 子目录 chmod：注入成功执行的 chmod/list provider，验证只刷新树父目录且无假错提示。
+    // For the sub-directory, the chmod command was successfully executed. The chmod/list provider function was also invoked to verify that only the parent directory is refreshed, and there are no false error messages reported.
     let mut updated_script = script.clone();
     updated_script.permissions = Some(0o755);
     let chmod_calls = Arc::new(AtomicUsize::new(0));
@@ -1610,7 +1614,7 @@ fn tree_same_root_refresh_preserves_expanded_and_subdir_chmod_avoids_false_error
     let _runtime = runtime;
 }
 
-/// 文件类型筛选下 Ctrl+A 仅选中当前可见类型；切换筛选时同步裁剪不可见旧选区，防止误删隐藏项。
+/// For file type filtering, press Ctrl+A to select only the currently visible types. When switching between filters, the clips of previously invisible selections will also be deleted, to avoid accidentally removing hidden items.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1641,7 +1645,7 @@ fn filtered_select_all_and_filter_change_exclude_hidden_kind_entries(app: &mut T
                 "仅文件筛选下 Ctrl+A 不得选中被隐藏的目录"
             );
 
-            // 切换到“仅目录”筛选时必须立即裁剪不可见的文件选区。
+            // When switching to the "Only Directory" filter, it is necessary to immediately clip the invisible file selections.
             pane.set_file_entry_filter(1, FileEntryFilter::Directories, cx);
             assert!(
                 !pane.panels[1].selection.contains("alpha.txt")
@@ -1655,7 +1659,7 @@ fn filtered_select_all_and_filter_change_exclude_hidden_kind_entries(app: &mut T
     let _runtime = runtime;
 }
 
-/// 已暂停传输项展示显式放弃入口且可执行归档移除；取消中与本地在途取消禁用取消按钮防止重入。
+/// Items that have been paused during transmission will display an explicit abandon icon and allow for archiving and removal. During cancellation, the cancel button will be disabled locally to prevent reentrancy.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1718,7 +1722,7 @@ fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &m
     });
     let paused_id = paused.id.clone();
 
-    // 同时构造一条 Cancelling 传输摘要验证取消按钮防重入禁用。
+    // At the same time, a Cancelling transmission digest is constructed to verify that the cancel button has been disabled due to reentrancy guard issues.
     let cancelling_id = TransferId::new();
     let mut cancelling = TransferTask::queued(
         cancelling_id.clone(),
@@ -1762,7 +1766,7 @@ fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &m
         );
     });
 
-    // 执行放弃已暂停项，验证回执后队列不再残留该暂停僵尸项。
+    // After executing the command to resume the suspended tasks, and after verifying the receipt status of the tasks, there will be no longer any such suspended zombie tasks remaining in the queue.
     visual.update(|_, cx| {
         pane.update(cx, |pane, cx| {
             pane.discard_paused_transfer(paused_id.clone(), cx);
@@ -1789,7 +1793,7 @@ fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &m
         .expect("queue shutdown");
 }
 
-/// 紧凑右栏面向本机空队列时隐藏空传输壳；打开模态删除确认时不再向底部写入状态条挤动布局。
+/// The right rail hides the empty transfer shell when facing the local empty queue; when modal deletion confirmation is enabled, the layout is no longer squeezed into the status bar at the bottom.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1831,7 +1835,7 @@ fn compact_local_target_hides_empty_transfer_shell_and_delete_modal_stays_quiet(
         "紧凑右栏指向本机目标且无任务/恢复项/错误时应隐藏空传输壳"
     );
 
-    // 打开模态删除确认不得向底部写状态条文案。
+    // When initiating the modal deletion process, please do not enter any status information at the bottom of the dialog box.
     visual.update(|_, cx| {
         pane.update(cx, |pane, cx| {
             pane.active_side = 1;
@@ -1845,7 +1849,7 @@ fn compact_local_target_hides_empty_transfer_shell_and_delete_modal_stays_quiet(
         });
     });
 
-    // 本机目标一旦存在传输任务，传输壳立即显现。
+    // Once there are transmission tasks for the local target, the transmission interface will immediately become visible.
     let mut active = TransferTask::queued(
         TransferId::new(),
         TransferRequest {

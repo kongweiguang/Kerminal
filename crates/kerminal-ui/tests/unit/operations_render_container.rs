@@ -1,4 +1,4 @@
-//! 固定容器右栏概览文本布局的纯函数回归测试。
+//! A pure function regression test for the text layout on the right rail of the fixed container.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use kerminal_domain::{
     },
 };
 
-/// 为纯展示测试提供稳定的完整容器目标，不从项目名推导身份。
+/// It provides a stable and complete container target for testing purposes, without deriving identities from project names.
 ///
 /// @author kongweiguang
 fn container_target() -> ContainerTarget {
@@ -29,7 +29,7 @@ fn container_target() -> ContainerTarget {
     }
 }
 
-/// 长镜像和路径只增加零宽断点；实际换行交给可用宽度，复制仍可用原值。
+/// Long images and paths only add zero-width breakpoints; the actual line breaking is handled by the available width, and the original values remain unchanged after copying.
 ///
 /// @author kongweiguang
 #[test]
@@ -42,7 +42,7 @@ fn container_detail_soft_breaks_preserve_long_ascii_values() {
     assert!(!display.contains('\n'));
 }
 
-/// 长 Unicode 值不依赖英文分隔符，并且在组合字符的 grapheme 边界提供软断点。
+/// Long Unicode values do not depend on English delimiters, and soft breaks are provided at the grapheme boundaries of combined characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -60,7 +60,7 @@ fn container_detail_soft_breaks_keep_unicode_graphemes_intact() {
     );
 }
 
-/// 使用实际 ClickEvent 区分 Enter 和空格，避免键盘快捷入口覆盖普通详情动作。
+/// Use the actual ClickEvent to distinguish between Enter keys and spacebar inputs, thereby preventing keyboard shortcuts from overriding standard interaction mechanisms.
 ///
 /// @author kongweiguang
 #[test]
@@ -94,7 +94,7 @@ fn host_container_row_distinguishes_enter_from_space() {
     }
 }
 
-/// Compose 项目内的容器名称无论使用哪种激活键都进入详情，终端由独立按钮执行。
+/// Regardless of the activation key used, the container names within the Compose project can be accessed via the details page. Operations are performed through separate buttons.
 ///
 /// @author kongweiguang
 #[test]
@@ -111,7 +111,7 @@ fn compose_container_row_activation_opens_details() {
     }
 }
 
-/// 监控展示只读结构化字段并保留原始 JSON，不依赖本地化摘要反向解析。
+/// The monitoring interface displays read-only structured data, while keeping the original JSON format intact. It does not rely on any localized summaries for reverse parsing.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn container_stats_display_keeps_typed_metrics_and_raw_json() {
     );
 }
 
-/// 缺失监控字段显示为统一占位符，避免空字符串被误解为零值。
+/// Missing monitoring fields are displayed as a unified placeholder, preventing empty strings from being misinterpreted as zero values.
 ///
 /// @author kongweiguang
 #[test]
@@ -168,7 +168,7 @@ fn container_stats_display_marks_missing_metrics_without_losing_raw_data() {
     assert_eq!(display.raw, "raw");
 }
 
-/// 尚未收到监控结果时仍渲染 main 的占位符与空原始数据状态。
+/// The placeholder for the main element is still being rendered, along with empty original data when the monitoring results have not been received yet.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +184,7 @@ fn container_stats_display_has_stable_empty_state_before_first_response() {
     assert!(display.raw.is_empty());
 }
 
-/// JSON 展示可折行但不能丢字段或裁掉长 ID；反序列化对比防止漂亮输出改变原始语义。
+/// JSON format allows for horizontal alignment of elements, but it is necessary to maintain all fields and avoid truncating long IDs. Deserialization checks ensure that the output preserves the original semantics.
 ///
 /// @author kongweiguang
 #[test]
@@ -205,7 +205,7 @@ fn container_stats_json_is_multiline_and_preserves_complete_values() {
     );
 }
 
-/// 非 JSON 诊断须逐字保留，不能因格式化失败把可恢复的原始输出变为空白。
+/// For non-JSON diagnostic messages, the text should be preserved exactly as it is. It’s important to avoid filling those messages with empty characters due to formatting errors, as this could lead to loss of valuable recovery information.
 ///
 /// @author kongweiguang
 #[test]
@@ -219,7 +219,7 @@ fn container_stats_non_json_keeps_complete_diagnostic() {
     }
 }
 
-/// Compose 空项目仍使用完整目标解析相对 YAML 路径并稳定显示 runtime family。
+/// The empty Compose projects still use the full target resolution notation along with YAML paths, and the runtime family is displayed consistently.
 ///
 /// @author kongweiguang
 #[test]
@@ -244,7 +244,7 @@ fn compose_project_display_resolves_paths_for_retained_empty_projects() {
     );
 }
 
-/// 同名项目在列表重排后仍按完整身份保留菜单及焦点，不能复用另一个目录的控件。
+/// Even after the reordering of projects with the same name, the menus and focus areas remain intact. It is not possible to reuse the controls from one directory with those from another directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -268,7 +268,7 @@ fn compose_project_controls_use_full_stable_identity() {
     );
 }
 
-/// 每个 Compose 容器缺少 workingDir 时保留警告，不把未解析相对路径伪装成绝对路径。
+/// When each Compose container lacks the workingDir property, a warning is generated. Relative paths that are not resolved are not disguised as absolute paths.
 ///
 /// @author kongweiguang
 #[test]
@@ -312,7 +312,7 @@ fn compose_project_display_warns_for_relative_yaml_without_working_directory() {
     );
 }
 
-/// 摘要统计直接基于权威容器快照与 Compose 项目，不随 Status/Flat 分组退化为 0 Compose。
+/// The summary statistics are directly based on the authoritative container snapshots and Compose projects. They do not decrease to 0 Composes when grouped by Status/Flat categories.
 ///
 /// @author kongweiguang
 #[test]
@@ -389,7 +389,7 @@ fn container_summary_counts_compose_projects_independent_of_grouping_and_tracks_
     assert!(filtered_summary.contains("2 Compose"));
 }
 
-/// 搜索同步匹配已保留 Compose 项目的名称、工作目录和配置文件路径，关闭停止容器时隐藏空项目。
+/// The search results will only include items that have been reserved for Compose projects. These items will retain their names, working directories, and configuration file paths. When the container is stopped, empty items will be hidden.
 ///
 /// @author kongweiguang
 #[test]
@@ -421,7 +421,7 @@ fn filter_compose_projects_matches_name_dir_and_config_paths() {
     assert!(filter_compose_projects(&projects, "billing", false).is_empty());
 }
 
-/// Compose 项目内容器行优先展示 service 名并在副标题去重，避免容器名重复出现。
+/// The Compose tool displays the service names in row-based format, and ensures that duplicate container names are avoided by using unique titles for each container.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! Quick Open 动作行的可用性与捕获目标测试。
+//! Check the availability of the “Quick Open” action, as well as the ability to capture target tests.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
     command_history_enabled, local_search_entries, remote_protocol_label, snippet_risk_label,
 };
 
-/// 构造被 Root 捕获的可见 UI 目标，测试不依赖运行中的 SessionManager。
+/// Construct a visible UI element that can be captured by the Root component. This test does not depend on the ongoing operation of the SessionManager.
 ///
 /// @author kongweiguang
 fn ui_binding() -> UiSessionBinding {
@@ -34,7 +34,7 @@ fn ui_binding() -> UiSessionBinding {
     }
 }
 
-/// 终端搜索只要求打开时有可信 binding，不依赖能安全插入历史文本的 clean prompt。
+/// Terminal search only requires that the application has a trusted binding when it is opened. It does not depend on a “clean prompt” that ensures secure insertion of historical text into the application.
 ///
 /// @author kongweiguang
 #[test]
@@ -60,7 +60,7 @@ fn terminal_search_remains_enabled_without_a_clean_prompt_context() {
     assert!(!search.disabled);
 }
 
-/// 命令面板中的清空终端与历史动作同样只在打开时捕获终端 binding 后可执行。
+/// The “Clear Terminal” option in the command panel can only be used after the terminal binding is established. It operates in the same way as the “Clear History” option.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn terminal_clear_scrollback_requires_a_captured_binding() {
     assert!(!available.disabled);
 }
 
-/// 没有打开时目标时仍显示禁用原因，避免命令面板默默省略用户可发现的动作。
+/// Even when the target is not enabled, a message indicating “disabled” is still displayed. This prevents the command panel from silently ignoring actions that users can detect.
 ///
 /// @author kongweiguang
 #[test]
@@ -139,7 +139,7 @@ fn terminal_search_is_disabled_when_no_binding_was_captured() {
     assert!(!search.detail.is_empty());
 }
 
-/// 命令面板粘贴动作只在打开时捕获了终端 binding 后可执行。
+/// The “Command Panel” paste action can only be executed after the terminal binding is completed, and it only takes effect when the panel is opened.
 ///
 /// @author kongweiguang
 #[test]
@@ -186,7 +186,7 @@ fn terminal_paste_requires_a_captured_binding() {
     assert!(!available.disabled);
 }
 
-/// 空查询保留原有首项并把退出动作放到末尾，避免 Enter 默认退出应用。
+/// An empty query retains the original first item, and the exit action is placed at the end. This prevents the application from exiting by default when the Enter key is pressed.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn command_palette_empty_query_keeps_quit_after_existing_actions() {
     );
 }
 
-/// 面板行保留稳定 action ID 供搜索，但显示的分类不得暴露内部 ID 或 Rust 类型名。
+/// The panel rows retain stable action IDs for searching purposes. However, the categories displayed should not contain any internal IDs or details related to the types used in Rust.
 ///
 /// @author kongweiguang
 #[test]
@@ -249,7 +249,7 @@ fn command_palette_uses_human_details_while_preserving_action_search_ids() {
     }
 }
 
-/// 命令面板与工具栏必须指向同一命令历史入口，内部 action ID 仍可用于快捷键检索。
+/// The Command Panel and Toolbar must be connected to the same command history entry. The internal action IDs can still be used for shortcut key retrieval.
 ///
 /// @author kongweiguang
 #[test]
@@ -274,7 +274,7 @@ fn command_history_action_matches_tool_rail_name_and_id() {
     }));
 }
 
-/// 禁用工具后命令面板不再列出对应动作，但其它工具动作仍可发现；空集合维持原行为。
+/// After a tool is disabled, the corresponding actions will no longer be listed in the command panel. However, other tools’ actions can still be accessed. Empty collections continue to follow their original behavior.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn command_palette_skips_actions_of_disabled_tool_units() {
     );
 }
 
-/// 协议和风险元数据使用人类词汇展示，不把 Rust enum 的 Debug 输出当产品文案。
+/// The protocol and risk-related metadata are presented using human-readable terminology. The Debug output of Rust enums is not used as part of the product description.
 ///
 /// @author kongweiguang
 #[test]
@@ -324,7 +324,7 @@ fn quick_open_metadata_uses_readable_protocol_and_risk_labels() {
     assert_ne!(action_category(KeybindingAction::SettingsOpen), "Action");
 }
 
-/// 过滤后的插件行仍携带面板打开时的完整身份和安全目标，而不是确认时重新查询当前标签。
+/// The filtered plugin rows still carry all the necessary information about the identity and security status of the panel when it is opened. There is no need to re-question the current tags during confirmation.
 #[test]
 fn plugin_palette_entry_keeps_captured_command_and_context() {
     use crate::features::quick_open::QuickOpenPluginCommand;
@@ -352,8 +352,9 @@ fn plugin_palette_entry_keeps_captured_command_and_context() {
     assert!(!entries[0].disabled);
 }
 
-/// 构造只带冻结禁用集合的上下文；其余字段保持离线搜索的缺省值，
-/// 测试因此不需要运行中的会话或插件目录。
+/// The context is constructed with only frozen and disabled collections; all other fields remain at
+/// the default values for offline searching. Therefore, no running sessions or plugin directories
+/// are required for testing.
 ///
 /// @author kongweiguang
 fn context_with_disabled(
@@ -369,8 +370,9 @@ fn context_with_disabled(
     }
 }
 
-/// commands 与 logs 各自独立由冻结的禁用工具集合表达；空集合代表离线测试，
-/// 必须保持原有“视为启用”的语义。
+/// Both “commands” and “logs” are represented by separate sets of frozen, disabled tools. An empty
+/// set indicates offline testing. The concept of “being considered enabled” must be maintained in
+/// this case.
 ///
 /// @author kongweiguang
 #[test]
@@ -394,8 +396,10 @@ fn frozen_disabled_tools_gate_commands_and_history_independently() {
     assert!(!command_history_enabled(&logs_off));
 }
 
-/// 两类来源都禁用时必须在查询服务句柄之前返回：不读取历史、片段或工作流，
-/// 也不为缺失的离线服务追加“目录未配置”提示，避免空态挤压布局。
+/// When both types of sources are disabled, it is necessary to return a message before querying the
+/// service handle: no history, fragments, or workflows are read, and no "Directory not configured"
+/// messages are displayed for missing offline services. This prevents the layout from being
+/// compressed in an empty state.
 ///
 /// @author kongweiguang
 #[test]
@@ -421,8 +425,9 @@ fn disabled_command_units_skip_catalog_reads_and_entries() {
     assert!(statuses.is_empty(), "禁用来源不得追加目录状态或占位提示");
 }
 
-/// 未装配插件服务的离线环境仍沿用旧行为：缺少命令服务时保留可见状态，
-/// 与空禁用集合“视为启用”的约定一致。
+/// The offline environment without plugin services still follows the old behavior: when the command
+/// service is missing, the component remains visible, which is consistent with the convention of
+/// treating an empty “disabled” collection as if it were enabled.
 ///
 /// @author kongweiguang
 #[test]
@@ -448,7 +453,7 @@ fn offline_empty_registry_keeps_legacy_catalog_status() {
     assert_eq!(statuses.len(), 1, "离线测试仍需保留命令目录未配置的旧状态");
 }
 
-/// 命令面板动作行应携带运行态有效快捷键并允许按快捷键文本检索，同时与 `requires_terminal_binding` 保持一致。
+/// The Action Row in the command panel should include valid shortcut keys for operating the tool in active mode. Users should also be able to use these shortcut keys to search for text. Additionally, the behavior of this row should be consistent with `requires_terminal_binding`.
 ///
 /// @author kongweiguang
 #[test]

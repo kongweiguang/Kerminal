@@ -1,4 +1,4 @@
-//! 片段新增与编辑弹层；草稿仍由 CommandsView 持有，关闭只收起视图。
+//! The popover for adding and editing segments has been added; the draft remains held by CommandsView. The view is only displayed when it is turned off.
 //!
 //! @author kongweiguang
 
@@ -26,8 +26,9 @@ use super::super::super::snippet_browser::{
 use super::super::super::snippet_fill::validate_selected_snippet_variables;
 use super::super::CommandsView;
 
-/// 删除确认条与布局无关：只要进入 `confirm_snippet_delete`，宽态与紧凑态都必须渲染确认与取消入口，
-/// 防止关闭门禁与隐藏确认条形成模态死锁。
+/// The cancel button has nothing to do with the layout: As long as you enter
+/// `confirm_snippet_delete`, both wide and compact modes must render the cancel and confirm
+/// buttons, to prevent a modal deadlock caused by closing the gate and hiding the cancel button.
 ///
 /// @author kongweiguang
 pub(in crate::features::commands) fn should_render_snippet_delete_confirmation(
@@ -37,13 +38,20 @@ pub(in crate::features::commands) fn should_render_snippet_delete_confirmation(
 }
 
 impl CommandsView {
-    /// 调用方统一传入 Window；布局只依赖 Context，窗口操作由各事件回调持有自己的 Window。
-    /// 正文按固有内容高度参与布局；达到视口上限时正文收缩滚动，决策回执和固定操作仍可见。
-    /// 元数据与命令字段按主分支顺序常驻显示；敏感命令仍可预览和运行，但剪贴板门禁与点击处理共用同一策略。
-    /// 紧凑编辑器仅保存定义，宽工作台保留非敏感草稿的复制与执行入口。
-    /// 紧凑底栏遵循 main 的 36px 控件与整钮禁用透明度，避免 Kit 默认把主操作替换成灰色文字。
-    /// 紧凑命令框保持 main 的 128px 最小编辑高度；固定模态视口通过正文滚动容纳它。
-    /// 保存期间连同变量定义一起冻结，避免成功回执重建表单时覆盖等待期间的新输入。
+    /// The caller uniformly passes in a Window; the layout depends only on the Context. Window
+    /// operations are handled by each event callback, which maintains its own Window. The text
+    /// participates in the layout based on its inherent height; when the viewport reaches its
+    /// maximum limit, the text shrinks and scrolls, while decision receipts and fixed operations
+    /// remain visible. Metadata and command fields are displayed in the order of their primary
+    /// branches; sensitive commands can still be previewed and executed, but the clipboard gate and
+    /// click handling use the same strategy. The compact editor only saves definitions, while the
+    /// wide workbench retains access to copy and execute non-sensitive drafts. The compact sidebar
+    /// follows the main layout’s 36px control size, with disabled buttons having transparency, to
+    /// prevent the Kit from defaulting to gray text for the main operations. The compact command
+    /// box maintains the main layout’s minimum editing height of 128px; fixed modal viewports are
+    /// accommodated by scrolling the text. During saving, variables are frozen along with their
+    /// definitions, preventing new inputs from being overwritten during form reconstruction after
+    /// successful receipt.
     ///
     /// @author kongweiguang
     pub(crate) fn render_snippet_dialog_content(
@@ -284,7 +292,7 @@ impl CommandsView {
                     .child(metadata)
                     .child(field_label(
                         crate::locale::text("命令模板", "Command template"),
-                        // 宽态与紧凑态统一显式固定高度，避免去掉 `auto_grow` 后桌面端塌缩成单行。
+                        // Both wide and compact modes support explicit height adjustment, ensuring that the desktop doesn’t shrink into a single line after removing `auto_grow`.
                         Textarea::new(&self.snippet_command)
                             .disabled(!writable || self.snippet_saving || send_in_flight)
                             .w_full()
@@ -552,8 +560,10 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 编辑器与列表预览共用同一组运行输入实体，避免重复控件状态或丢失焦点/IME。
-    /// 去掉多余套框和“可选”冗余标签，展示变量说明、枚举/建议快捷选，并在缺失或非法时就近标红。
+    /// The editor and list preview share the same set of operating input entities, to avoid
+    /// duplicate control states or loss of focus/IME. Remove unnecessary frames and redundant
+    /// "optional" labels, display variable descriptions, provide quick selection options for
+    /// enumerations, and mark errors in red when they occur.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_runtime_variables(
@@ -714,8 +724,10 @@ impl CommandsView {
             .collect()
     }
 
-    /// compact 参数名称由模板推导并复用 main 的元数据字段；宽工作台保留名称与变量管理能力。
-    /// 非敏感变量统一提供默认值输入，与 `collect_snippet_draft_values` 形成完整往返闭环。
+    /// The name of the compact parameter is derived from the template and reused from the main
+    /// metadata fields. The wide workspace retains the ability to manage names and variables.
+    /// Non-sensitive variables are uniformly provided with default values, forming a complete
+    /// end-to-end loop with `collect_snippet_draft_values`.
     ///
     /// @author kongweiguang
     pub(in crate::features::commands::render) fn render_snippet_variable_definitions(
@@ -953,7 +965,7 @@ impl CommandsView {
             .collect()
     }
 
-    /// 固定展示版本决策并说明运行变量生命周期；保存、放弃或取消仍严格走现有状态转换。
+    /// Fix the decision-making for the displayed version and explain the lifecycle of running variables. Save, abandon, or cancel—the process still follows the existing state transitions.
     ///
     /// @author kongweiguang
     fn render_snippet_transition(
@@ -1016,7 +1028,7 @@ impl CommandsView {
             )
     }
 
-    /// 删除沿用已保存 revision 的二次确认；宽态与紧凑态共用固定决策区，避免长表单遮挡或死锁。
+    /// Delete the secondary confirmation that still uses the saved revision. The wide and compact states share a fixed decision-making area to avoid long forms blocking each other or causing deadlocks.
     ///
     /// @author kongweiguang
     fn render_snippet_delete_confirmation(
@@ -1077,7 +1089,7 @@ impl CommandsView {
     }
 }
 
-/// 显式标签保持字段含义可见，输入值不会只依赖 placeholder 才能辨认。
+/// Explicit tag fields make their meanings clear at a glance. The input values can be recognized without relying solely on placeholders.
 ///
 /// @author kongweiguang
 fn field_label(
@@ -1090,7 +1102,7 @@ fn field_label(
         .w_full()
 }
 
-/// 紧凑右栏字段统一使用主题字号与稳定实色表面，避免在浅深主题或透明窗口中字形漂移。
+/// The fields on the right rail are uniformly designed with font sizes that match the theme, and a solid color surface is used to prevent text from drifting when there are light or dark themes or transparent windows present.
 ///
 /// @author kongweiguang
 pub(super) fn compact_snippet_control<T: gpui_kit::Styled>(control: T, theme: ThemeTokens) -> T {
@@ -1101,7 +1113,7 @@ pub(super) fn compact_snippet_control<T: gpui_kit::Styled>(control: T, theme: Th
         .border_color(theme.strong_border())
 }
 
-/// 单行 Input 的 inherent `h` 仅控制多行模式，因此右栏外框高度必须通过 Styled refinement 设置。
+/// The inherent `h` of single-line input only controls multi-line mode. Therefore, the height of the right rail frame must be set through Styled refinement.
 ///
 /// @author kongweiguang
 pub(in crate::features::commands::render) fn compact_snippet_field<T: gpui_kit::Styled>(
@@ -1114,7 +1126,7 @@ pub(in crate::features::commands::render) fn compact_snippet_field<T: gpui_kit::
     )
 }
 
-/// 弹层的小节标题沿用当前主题的常规字号，不扩展成高对比卡片。
+/// The subheading of the popover follows the regular font size of the current theme, without being expanded into a high-contrast card.
 ///
 /// @author kongweiguang
 fn section_title(label: gpui_kit::SharedString, theme: ThemeTokens) -> impl IntoElement {

@@ -1,4 +1,4 @@
-//! 外部协议状态读取与用户明确触发的注册变更。
+//! External protocol state reading and user-explicitly-triggered registration changes.
 //!
 //! @author kongweiguang
 
@@ -7,14 +7,14 @@ use kerminal_application::{AppError, PublicErrorCode, platform::ExternalProtocol
 
 use super::PreferencesPanel;
 
-/// 协议变更方向作为 UI 回执使用，配置仍由 application 的 typed service 管理。
+/// Protocol change direction serves as a UI receipt; configuration is still managed by the application's typed service.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::features::preferences) enum ExternalProtocolAction {
     Register,
     Unregister,
 }
 
-/// 操作异常后携带独立状态回读，避免把旧快照当成操作结果继续开放写入。
+/// After an operation error, carry independent state read-back so a stale snapshot is not treated as the operation result while writes remain open.
 enum ExternalProtocolChangeResult {
     Confirmed(ExternalProtocolStatus),
     Mismatch {
@@ -27,7 +27,7 @@ enum ExternalProtocolChangeResult {
     },
 }
 
-/// 注册/注销只在平台支持、状态已读且无未回读事务时开放，避免基于陈旧状态重试。
+/// Registration/unregistration is only open when the platform supports it, state has been read, and no transaction is pending read-back, avoiding retries based on stale state.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn external_protocol_action(
@@ -53,7 +53,7 @@ pub(in crate::features::preferences) fn external_protocol_action(
 }
 
 impl PreferencesPanel {
-    /// 通过受监督 application executor 读取协议关联，避免平台查询阻塞 GPUI 事件线程。
+    /// Read protocol associations through the supervised application executor, avoiding blocking the GPUI event thread with platform queries.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn refresh_external_protocol(
@@ -123,7 +123,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 操作回执异常时先自动读取真实状态；只有读回成功才按新状态继续开放注册操作。
+    /// When an operation receipt errors, first read the real state automatically; only a successful read-back allows further registration operations based on the new state.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn change_external_protocol(
@@ -283,7 +283,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 冲突和未知回执使用协议场景文案，其它错误继续遵循偏好页通用脱敏映射。
+/// Conflict and unknown-outcome receipts use protocol-scenario wording; other errors keep following the preferences-wide redaction mapping.
 ///
 /// @author kongweiguang
 fn localized_external_protocol_error(error: &AppError) -> String {

@@ -1,7 +1,8 @@
-//! 将 GPUI 剪贴板条目转换为终端可粘贴文本，并按目标 shell 转义文件路径。
+//! Convert the GPUI clipboard items into text that can be pasted in the terminal. Also, specify the file path for the target shell to use.
 //!
-//! 文本条目沿用 GPUI 的优先级与原内容；只有 `ExternalPaths` 才按会话的真实 shell 方言
-//! 编码，避免把本机系统类型误当成远端 shell。
+//! The session-related priority is still based on the original GPUI settings. Only when
+//! `ExternalPaths` is involved, will the actual shell dialect be used to encode the session,
+//! thereby avoiding confusion between the local system type and the remote shell.
 //!
 //! @author kongweiguang
 
@@ -10,7 +11,7 @@ use kerminal_domain::connections::RemoteShellDialect;
 
 use crate::shell_arguments::quote_shell_argument;
 
-/// 文件路径无法安全投影到当前终端时返回的稳定原因，供 Root 映射为可见提示。
+/// The stable reason for returning an error message when the file path cannot be safely projected to the current terminal. This information can be used by Root to determine whether the mapping is visible.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,7 +22,7 @@ pub(crate) enum TerminalClipboardError {
 }
 
 impl TerminalClipboardError {
-    /// 返回不包含目标路径或剪贴板内容的提示，避免把用户文件名带入状态栏日志。
+    /// Returns a prompt without the target path or clipboard content, preventing users’ file names from being included in the status bar logs.
     ///
     /// @author kongweiguang
     pub(crate) const fn message(self) -> &'static str {
@@ -33,10 +34,12 @@ impl TerminalClipboardError {
     }
 }
 
-/// 判断剪贴板是否应走 shell 路径编码，以便 Root 只为文件路径异步读取会话元数据。
+/// Determine whether the clipboard should use shell path encoding, so that the Root can asynchronously read session metadata for file paths.
 ///
-/// GPUI 的 `ClipboardItem::text()` 先合并非空字符串，再在结果为空时拼接路径；这里保持
-/// 同一优先级，同时识别路径分支，避免普通文本粘贴等待 shell 元数据。
+/// For GPUI's `ClipboardItem::text()`, first combine any non-empty strings, then concatenate the
+/// paths when the result is empty. The order of execution remains the same as before; this approach
+/// allows for simultaneous processing of various path branches, thereby avoiding delays caused by
+/// waiting for shell metadata to be processed after normal text is pasted into the system.
 ///
 /// @author kongweiguang
 pub(crate) fn requires_shell_dialect(item: &ClipboardItem) -> bool {
@@ -53,10 +56,12 @@ pub(crate) fn requires_shell_dialect(item: &ClipboardItem) -> bool {
         .any(|entry| matches!(entry, ClipboardEntry::ExternalPaths(paths) if !paths.0.is_empty()))
 }
 
-/// 保留剪贴板文本优先级；文件路径按真实目标 shell 分别转义后用空格连接。
+/// Keep the priority of clipboard text intact. File paths should be escaped according to the actual target shell, and then concatenated using spaces.
 ///
-/// 不调用 GPUI 的 `ClipboardItem::text()`，因为 0.3.9 会把多条 ExternalPaths 无分隔拼接。
-/// 未知方言、非 Unicode 路径和控制字符均 fail closed；普通文本不依赖方言，保持原样。
+/// `ClipboardItem::text()` of GPUI is not called, because in version 0.3.9, multiple ExternalPaths
+/// are concatenated without any separators. Unknown dialects, non-Unicode paths, and special
+/// characters all cause failures during closing processes. Plaintext strings, however, do not
+/// depend on dialects and remain unchanged.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_paste_text(

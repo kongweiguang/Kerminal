@@ -1,4 +1,4 @@
-//! Agent 会话生命周期、显式目标绑定与历史会话管理用例协调。
+//! The session lifecycle, explicit target binding, and historical session management are coordinated with the use cases.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use super::{
     AgentsPanel,
 };
 
-/// 新建模式只撤销右栏的选中投影；Root 据此隐藏原画布，不关闭 Agent 的终端 owner。
+/// In the new mode, only the selection of the right rail is canceled. The Root hides the original canvas accordingly, without closing the terminal owner of the Agent.
 ///
 /// @author kongweiguang
 pub(super) fn new_chat_selection_event() -> AgentPanelEvent {
@@ -33,8 +33,10 @@ pub(super) fn new_chat_selection_event() -> AgentPanelEvent {
 }
 
 impl AgentsPanel {
-    /// 刷新会话列表时失效已变更目标的预览，只在同一 Agent 确认 Exited 时收敛可解释的操作拒绝。
-    /// 读取故障由列表独立持有并随成功回执清除，避免覆盖业务操作反馈或留下过期错误。
+    /// When the session list is refreshed, the preview of the changed target becomes invalid.
+    /// Interpretable operation rejections only occur when the same agent confirms Exited. Fault
+    /// information is stored separately in the list and cleared with successful acknowledgments,
+    /// preventing overwriting of business operation feedback or leaving any expired errors behind.
     ///
     /// @author kongweiguang
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -108,7 +110,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// Launcher 目录独立刷新，列表失败或配置读取失败不会互相伪装成空结果。
+    /// The Launcher directory is updated independently. If the list generation fails or configuration reading encounters issues, both cases will not result in an empty output.
     ///
     /// @author kongweiguang
     pub(super) fn reload_launcher_catalog(&mut self, cx: &mut Context<Self>) {
@@ -148,7 +150,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 保存用户明确选择的 key；失败保留本地意图，让同一项可显式重试。
+    /// Save the key explicitly selected by the user. In case of failure, retain the local state so that the same operation can be retried explicitly.
     ///
     /// @author kongweiguang
     pub(super) fn select_launcher(&mut self, key: AgentLauncherKey, cx: &mut Context<Self>) {
@@ -193,7 +195,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 重试仍使用用户最后选择的 key，不拿当前保存值覆盖未提交的界面意图。
+    /// The attempt to retry will still use the key that the user last selected. The current saved value will not be used to overwrite any uncommitted interface intentions.
     ///
     /// @author kongweiguang
     pub(super) fn retry_launcher_selection(&mut self, cx: &mut Context<Self>) {
@@ -203,7 +205,7 @@ impl AgentsPanel {
         self.select_launcher(key, cx);
     }
 
-    /// 顶栏刷新同时重读会话和 launcher 设置，但保留两个独立错误/加载状态。
+    /// When the top bar is refreshed, both the session and launcher settings are reread. However, both independent error/loading states are retained.
     ///
     /// @author kongweiguang
     pub(super) fn reload_all(&mut self, cx: &mut Context<Self>) {
@@ -211,7 +213,7 @@ impl AgentsPanel {
         self.reload_launcher_catalog(cx);
     }
 
-    /// 用户切换历史视图时保留已选运行会话，只改变列表投影，不重建 CLI。
+    /// When the user switches to the history view, the selected running sessions are retained. Only the list projection is changed, and the CLI is not recreated.
     ///
     /// @author kongweiguang
     pub(super) fn set_history_mode(&mut self, mode: AgentHistoryMode, cx: &mut Context<Self>) {
@@ -223,7 +225,7 @@ impl AgentsPanel {
         self.reload(cx);
     }
 
-    /// 处理异步历史行操作前，核验 captured 身份、过滤上下文和用户目标候选。
+    /// Before processing asynchronous historical operations, it is necessary to verify the identity of the user, filter out irrelevant data, and select the appropriate target candidate.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_history_action(
@@ -273,8 +275,10 @@ impl AgentsPanel {
         }
     }
 
-    /// 仅明确继续运行会话时按归属持久化当前候选；Tab/候选变化本身不重绑。
-    /// 待核对会话只切回原提示，其余状态尝试受控恢复。
+    /// It only ensures that the current candidate is persisted when the session continues to run.
+    /// Changes in the tab/candidates themselves do not require re-binding. It needs to be confirmed
+    /// that the session only returns to the original prompt, while other states are attempted to be
+    /// restored under control.
     ///
     /// @author kongweiguang
     pub(super) fn continue_agent_from_history(
@@ -320,7 +324,7 @@ impl AgentsPanel {
         }
     }
 
-    /// 运行态顶栏发起的快捷切换只切换当前展示的会话投影，不隐式重写其他会话的首选终端绑定。
+    /// The quick switch initiated from the top bar in the running state only switches the currently displayed session projection. It does not implicitly rewrite the preferred terminal binding of other sessions.
     ///
     /// @author kongweiguang
     pub(super) fn switch_to_agent_from_header(
@@ -352,7 +356,7 @@ impl AgentsPanel {
         }
     }
 
-    /// 运行态顶栏显式触发“绑定到当前终端”；先校验归属范围与不同活跃候选，再持久化新代次。
+    /// In the running state, the top bar explicitly triggers the "Bind to Current Terminal" option. First, it checks whether the assigned range matches any active candidates, and then the new generation is persisted.
     ///
     /// @author kongweiguang
     pub(super) fn rebind_selected_to_candidate(&mut self, cx: &mut Context<Self>) {
@@ -377,7 +381,7 @@ impl AgentsPanel {
         );
     }
 
-    /// 运行态顶栏“重命名…”复用同一标题 CAS 草稿与输入框，不关闭当前终端画布。
+    /// In the running state, the “Rename…” button is displayed at the top of the interface. It uses the same title as the CAS draft and input field. The current terminal canvas remains open during this process.
     ///
     /// @author kongweiguang
     pub(super) fn begin_rename_selected_agent(
@@ -407,7 +411,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 用同一条目与标题基线打开改名草稿；保留原有历史资格校验，失败时不替换草稿。
+    /// Open the renamed draft using the same entry and title baseline. Keep the original historical verification mechanisms in place; if there are any failures, the draft will not be replaced.
     ///
     /// @author kongweiguang
     pub(super) fn begin_rename_agent(
@@ -432,7 +436,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 提交标题 CAS；冲突保留精确草稿，不把服务端新标题伪装成本地成功。
+    /// Submit the title as CAS; any conflicts should be retained in their original form. Do not attempt to disguise the server-side new titles as local successes.
     ///
     /// @author kongweiguang
     pub(super) fn save_agent_title(&mut self, cx: &mut Context<Self>) {
@@ -492,7 +496,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 取消改名只丢弃 UI 草稿，不改写历史文件或标题 revision。
+    /// Canceling the renaming only discards the UI draft, without modifying any historical files or title revisions.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_agent_rename(&mut self, cx: &mut Context<Self>) {
@@ -500,7 +504,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 返回时重读历史，确保进入期间产生或变更的会话可见；不关闭 CLI 或改变绑定。
+    /// When returning, re-read the history to ensure that sessions that were created or changed during the process are visible. Do not close the CLI or change the binding.
     ///
     /// @author kongweiguang
     pub(super) fn show_new_chat(&mut self, cx: &mut Context<Self>) {
@@ -516,7 +520,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 选择一个投影中的 Agent 时作废旧预览并清除仅属于新建失败的设置 CTA，不重建或重启 terminal。
+    /// When selecting an agent for projection, the preview function is disabled. All settings related to the failed creation process are cleared. No reconfiguration or restart of the terminal is required.
     ///
     /// @author kongweiguang
     pub(super) fn select_agent(&mut self, id: AgentSessionId, cx: &mut Context<Self>) {
@@ -542,7 +546,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 发布所选聚合与运行期 session id，Root 只需呈现共享终端 runtime 的当前快照。
+    /// Publish the selected aggregation and the running session ID. The Root only needs to display the current snapshot of the shared terminal runtime.
     fn publish_selection(&self, cx: &mut Context<Self>) {
         let selected = self.selected_view();
         cx.emit(AgentPanelEvent::Selected {
@@ -555,8 +559,11 @@ impl AgentsPanel {
         });
     }
 
-    /// 入口“进入”只负责创建新会话；旧会话必须从下方历史列表显式继续，避免入口在
-    /// 运行中会话与新建之间隐式二选一。创建门禁仍校验启动项与历史核验，防止绕过基线。
+    /// The "entry" function is only responsible for creating new sessions. Existing sessions must
+    /// be explicitly continued from the historical list below, to prevent the system from
+    /// implicitly choosing between ongoing sessions and new ones. When creating a gate, it is still
+    /// necessary to verify the startup items and historical verifications to avoid bypassing the
+    /// baseline.
     ///
     /// @author kongweiguang
     pub(super) fn create_agent(&mut self, cx: &mut Context<Self>) {
@@ -569,7 +576,7 @@ impl AgentsPanel {
         self.launch_new_session(launcher_key, cx);
     }
 
-    /// 入口新建使用当前启动项校验；失败时保留可解释状态，不静默回退到另一 Agent。
+    /// For new entries, the current startup item is used for verification. If it fails, an interpretable state is retained, and the system does not silently revert to another Agent.
     ///
     /// @author kongweiguang
     fn selected_launcher_for_launch(&mut self, cx: &mut Context<Self>) -> Option<AgentLauncherKey> {
@@ -624,7 +631,7 @@ impl AgentsPanel {
         Some(launcher_key)
     }
 
-    /// 入口“进入”创建新 PTY；保留历史核验与选择基线门禁，不复用或恢复历史会话。
+    /// When entering, create a new PTY; retain the historical verification and selected baseline gateways, without reusing or restoring previous sessions.
     ///
     /// @author kongweiguang
     fn launch_new_session(&mut self, launcher_key: AgentLauncherKey, cx: &mut Context<Self>) {
@@ -658,7 +665,7 @@ impl AgentsPanel {
         );
     }
 
-    /// 只向当前可取消用例发出请求；保留忙状态直到业务回执确认实际结果。
+    /// Only requests can be sent to the currently cancelable use cases; the busy status remains until the business acknowledgment confirms the actual result.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_agent_operation(&mut self, cx: &mut Context<Self>) {
@@ -686,7 +693,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 继续指定历史身份；历史行回调不会重新读取后来变更的 selected Agent。
+    /// Continue specifying the historical identities. The historical row callbacks will not reread the information of the selected agents that have been modified later.
     ///
     /// @author kongweiguang
     pub(super) fn resume_agent(&mut self, id: AgentSessionId, cx: &mut Context<Self>) {
@@ -744,7 +751,7 @@ impl AgentsPanel {
         );
     }
 
-    /// 只重读原恢复事务并更新投影；可用性由 view 决定，绝不转入继续启动路径。
+    /// Only the original recovery transactions are re-executed, and the projections are updated accordingly. Availability is determined by the view; no further progress is made in this process.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_agent(&mut self, id: AgentSessionId, cx: &mut Context<Self>) {
@@ -784,7 +791,7 @@ impl AgentsPanel {
         );
     }
 
-    /// 用当前 Kit 确认框捕获的 owner 提交归档；共享 busy 门禁阻止重复请求。
+    /// The owner identified in the current gate confirmation box should be submitted for archiving. Sharing the busy gate prevents duplicate requests.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_archive_confirmation(
@@ -830,7 +837,7 @@ impl AgentsPanel {
         started
     }
 
-    /// 将当前 owner、busy 与错误投影给弹框的独立 Render 子实体。
+    /// Pass the current owner, busy status, and error information to the separate Render entity responsible for displaying the alerts.
     ///
     /// @author kongweiguang
     pub(super) fn archive_confirmation_feedback(
@@ -847,7 +854,7 @@ impl AgentsPanel {
         (self.busy, owner_is_current, error)
     }
 
-    /// 取消只移除仍匹配的确认 owner，不触碰所选会话或终端归属。
+    /// Cancel only removes the confirmed owners who still match, without affecting the selected sessions or the ownership of the terminals.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_archive_confirmation(
@@ -870,7 +877,7 @@ impl AgentsPanel {
         true
     }
 
-    /// 删除确认框提交后启动归档用例；成功收据只在同一确认 owner 仍有效时关闭弹框。
+    /// After submitting the deletion confirmation dialog, start the archiving use case; the pop-up will only be closed when the successful receipt is still valid for the same confirmation owner.
     ///
     /// @author kongweiguang
     fn start_archive_operation(
@@ -924,7 +931,7 @@ impl AgentsPanel {
         true
     }
 
-    /// 共用持久化绑定事务；绑定变化时刷新历史，仅在原选择未变时应用继续选择。
+    /// Use shared persistent binding transactions. When the binding changes, the history is refreshed. The selection continues to be applied only if the original choice remains unchanged.
     ///
     /// @author kongweiguang
     fn persist_preferred_target(
@@ -973,7 +980,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 普通新建与历史新建共用取消与回执；焦点意图先捕获，且只有所选新会话带 Running PTY 才交给 Root。
+    /// Both regular new sessions and historical new sessions share the same cancel and receipt mechanisms. The focus intention is captured first, and only those selected new sessions with a Running PTY are sent to the Root.
     ///
     /// @author kongweiguang
     fn start_creation_operation<Build, Fut>(
@@ -1100,7 +1107,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 为这次真实新建分配单调请求代次，防止旧异步回执与后续新建焦点意图混淆。
+    /// To allocate unique generation numbers for this new creation, to prevent confusion between old asynchronous receipts and subsequent new focus intentions.
     ///
     /// @author kongweiguang
     fn next_creation_focus_generation(&mut self) -> u64 {
@@ -1108,7 +1115,7 @@ impl AgentsPanel {
         self.creation_focus_generation
     }
 
-    /// 只向 Root 交付与当前新建请求配对的精确 Running PTY，历史选择和刷新不会调用此出口。
+    /// Only the exact Running PTY information related to the current new request is sent to the Root. Historical data selection and updating do not involve this endpoint.
     ///
     /// @author kongweiguang
     fn publish_creation_focus_ready(
@@ -1129,7 +1136,7 @@ impl AgentsPanel {
         });
     }
 
-    /// 取消只清除此代新建请求，迟到结果不能撤销或覆盖后来操作的焦点意图。
+    /// Cancel only removes the newly created request. Late results cannot be revoked or overwritten by subsequent operations.
     ///
     /// @author kongweiguang
     fn cancel_creation_focus_intent(&mut self, request_generation: u64, cx: &mut Context<Self>) {
@@ -1140,7 +1147,7 @@ impl AgentsPanel {
         cx.emit(AgentPanelEvent::NewTerminalFocusCancelled { request_generation });
     }
 
-    /// 用户主动取消创建时立即撤销自动聚焦资格，即使后端稍后确认 CLI 已创建也不抢焦点。
+    /// When a user actively cancels the creation, their automatic focus qualification is immediately revoked. Even if the backend confirms later that the CLI has been created, the focus will not be taken away.
     ///
     /// @author kongweiguang
     fn cancel_active_creation_focus_intent(&mut self, cx: &mut Context<Self>) {
@@ -1149,7 +1156,7 @@ impl AgentsPanel {
         }
     }
 
-    /// 生命周期操作仅在明确 Resume 返回同 Agent 新 Running PTY 后清理旧反馈；核对、取消和失败不清。
+    /// Lifecycle operations only cancel old feedback after a Resume is explicitly returned to the same Agent with a new Running PTY. No need to check, cancel, or handle failed cases.
     ///
     /// @author kongweiguang
     fn start_lifecycle_operation<Build, Fut>(
@@ -1165,7 +1172,7 @@ impl AgentsPanel {
         self.start_lifecycle_operation_with_confirmation(operation, cx, build, executor, None);
     }
 
-    /// 异步生命周期收据只关闭仍属于本次 owner 的确认框，避免旧结果关掉后来打开的窗口。
+    /// Asynchronous lifecycle receipts only close the confirmation dialogs that are still under the current owner’s control. This prevents older results from closing existing windows after they are no longer needed.
     ///
     /// @author kongweiguang
     fn start_lifecycle_operation_with_confirmation<Build, Fut>(
@@ -1337,8 +1344,9 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 生命周期成功回执在基线选择未变时应用选择；归档当前会话时清除选择，
-    /// 避免继续指向已不可用的历史项。
+    /// When the lifecycle success receipt remains unchanged after the baseline selection, the
+    /// selection is applied. When archiving the current session, the selection is cleared to avoid
+    /// continuing to point to deprecated historical items.
     ///
     /// @author kongweiguang
     pub(super) fn apply_lifecycle_success_selection(
@@ -1360,7 +1368,7 @@ impl AgentsPanel {
         }
     }
 
-    /// 根据聚合身份替换唯一列表投影，防止并发刷新留下同一个 Agent 的重复行。
+    /// Based on the aggregated identity, the unique list is replaced to prevent duplicate entries for the same agent due to concurrent refreshes.
     fn replace_session_view(&mut self, view: AgentSessionView) {
         let id = view.session.agent_session_id.clone();
         self.sessions
@@ -1368,7 +1376,7 @@ impl AgentsPanel {
         self.sessions.push(view);
     }
 
-    /// 公开错误只显示安全消息；未知提交状态提示先核对实际列表再决定重试。
+    /// When an error occurs, only security-related messages will be displayed. For unknown submission statuses, it’s recommended to check the actual list first before deciding whether to retry or not.
     fn show_operation_error(&mut self, action_zh: &str, action_en: &str, error: AppError) {
         let message =
             if error.public_code() == kerminal_application::PublicErrorCode::OutcomeUnknown {
@@ -1391,7 +1399,7 @@ impl AgentsPanel {
     }
 }
 
-/// 仅在显式继续、会话归属允许且候选仍属于当前 Tab 时生成新的首选终端代次。
+/// A new preferred terminal generation is only generated when explicit continuation is allowed, the session ownership permits, and the candidate still belongs to the current tab.
 ///
 /// @author kongweiguang
 pub(super) fn preferred_target_binding_for_explicit_continue(
@@ -1433,7 +1441,7 @@ pub(super) fn preferred_target_binding_for_explicit_continue(
     Some(binding)
 }
 
-/// 成功读回必须同时匹配反馈 Agent 与当前选择，且看到 typed Exited；未知/运行错误绝不清除。
+/// To succeed in reading back the data, it is necessary for both the “Feedback Agent” and the currently selected value to match. Additionally, it is important to ensure that the message “Typed Exited” is also present. Any unknown/error conditions will never be cleared.
 ///
 /// @author kongweiguang
 pub(super) fn should_clear_terminal_feedback_after_reload(
@@ -1456,8 +1464,10 @@ pub(super) fn should_clear_terminal_feedback_after_reload(
         })
 }
 
-/// 仅凭显式 Resume 成功回执清理旧反馈，并验证 Agent owner、Running 状态及 PTY 身份确已更换。
-/// 普通刷新、核对、归档、取消/失败和迟到的旧 PTY 回执都不能收敛真实 runtime 故障。
+/// Only the successful cancellation of the explicit Resume process can effectively clear old
+/// feedback. It also ensures that the Agent owner, running status, and PTY identity have been
+/// updated correctly. Regular refreshes, verifications, archiving, cancellations/failures, and
+/// delayed old PTY notifications cannot eliminate real runtime issues.
 ///
 /// @author kongweiguang
 pub(super) fn should_clear_terminal_feedback_after_lifecycle_success(
@@ -1494,7 +1504,7 @@ pub(super) fn should_clear_terminal_feedback_after_lifecycle_success(
         .is_none_or(|previous| previous != &terminal.session_id)
 }
 
-/// 按稳定错误码选择英文安全文案，同时保留应用定义的中文详细消息。
+/// Select the English safety message based on the error code. At the same time, keep the detailed Chinese message defined in the application.
 fn localized_error(error: &AppError) -> String {
     use kerminal_application::PublicErrorCode;
 
@@ -1521,7 +1531,7 @@ fn localized_error(error: &AppError) -> String {
     crate::locale::text(error.public_message(), english).to_string()
 }
 
-/// 仅为可能涉及启动定义的确定失败提供设置检查；认证、取消和未知回执使用各自的恢复流程。
+/// Only provide setup checks for cases where the initiation definition may fail. Authentication, cancellation, and unknown acknowledgments use their respective recovery processes.
 ///
 /// @author kongweiguang
 pub(super) fn should_offer_launcher_setup_help(
@@ -1537,7 +1547,7 @@ pub(super) fn should_offer_launcher_setup_help(
     )
 }
 
-/// 只有当前确认 owner 完全匹配且没有其它 Agent 操作时才允许提交。
+/// Submission is only allowed when the current owner matches exactly the required owner, and there are no other agent operations occurring at the same time.
 ///
 /// @author kongweiguang
 fn archive_confirmation_can_submit(
@@ -1548,7 +1558,7 @@ fn archive_confirmation_can_submit(
     !busy && current.is_some_and(|current| current.matches(submitted))
 }
 
-/// 归档确认只接受同一会话的 Archived 回执；失败、未归档和迟到代次都保留弹框。
+/// The archiving confirmation only accepts the reply receipts from the same session. Failure, non-archiving, and late sessions will all trigger a pop-up message.
 ///
 /// @author kongweiguang
 fn archive_confirmation_should_close(

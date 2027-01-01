@@ -1,7 +1,9 @@
-//! 为终端画布与 Context 共用的有限视口链接发现和安全目标索引。
+//! Discovers limited viewport links that can be shared between the terminal canvas and the Context, along with security-related targets.
 //!
-//! 仅依赖 RenderSnapshot 已提供的 UTF-8/cell 映射和出向软换行标记；候选 target
-//! 不进入 Debug、展示 label 或跨边界事件，打开前仍由 SafeTerminalLink 白名单约束。
+//! It only relies on the UTF-8/cell mapping and out-of-bounds soft line breaking markers provided
+//! by RenderSnapshot. Candidate targets will not enter Debug, display labels, or cross-boundary
+//! events. They are still subject to the allowlist restrictions of SafeTerminalLink before being
+//! allowed to proceed.
 //!
 //! @author kongweiguang
 
@@ -21,14 +23,14 @@ const MAX_SCAN_BYTES: usize = 1024 * 1024;
 const MAX_LOGICAL_GROUP_BYTES: usize = 64 * 1024;
 const MAX_CANDIDATES: usize = 128;
 
-/// 链接来自终端显式 OSC 8 标记，或由普通屏幕文本安全识别。
+/// The link originates from explicit OSC 8 markers present in the terminal interface, or can be recognized as being part of normal screen text.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum TerminalLinkSource {
     Osc8,
     Text,
 }
 
-/// Candidate id 在同一快照内以来源和绝对半开坐标稳定定位，不携带 URI。
+/// The candidate ID can be stably located within the same snapshot using the source and absolute semi-open coordinates, without carrying a URI.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct TerminalLinkCandidateId {
     pub source: TerminalLinkSource,
@@ -36,7 +38,7 @@ pub(crate) struct TerminalLinkCandidateId {
     pub end: TerminalPoint,
 }
 
-/// Context 与画布共享的会话/视口版本；新 generation、尺寸或 scrollback 变化使旧候选失效。
+/// The session version shared between the context and the canvas; new generations, size changes, or scrollbacks can render old candidates ineffective.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TerminalLinkSnapshotIdentity {
     pub binding: UiSessionBinding,
@@ -45,7 +47,7 @@ pub(crate) struct TerminalLinkSnapshotIdentity {
     pub size: TerminalSize,
 }
 
-/// 一条可点击候选只公开安全 label 和稳定坐标，安全 target 只能通过受控 getter 读取。
+/// A clickable candidate object only exposes information related to its security status and stable coordinates. Secure targets can only be accessed through controlled methods.
 #[derive(Clone)]
 pub(crate) struct TerminalLinkCandidate {
     id: TerminalLinkCandidateId,
@@ -54,33 +56,33 @@ pub(crate) struct TerminalLinkCandidate {
 }
 
 impl TerminalLinkCandidate {
-    /// Context 只展示解析后的 hostname，不把路径、query、fragment 或凭据带入侧栏。
+    /// The context section only displays the parsed hostname. Paths, queries, fragments, or credentials are not displayed in the sidebar.
     pub(crate) fn label(&self) -> &str {
         &self.label
     }
 
-    /// Root 在身份和候选 id 重新核验后才可将不可伪造的 HTTP(S) target 交给打开器。
+    /// Only after re-verification of the identity and candidate ID, can Root provide the unforgeable HTTP(S) target to the opener.
     pub(crate) fn safe_link(&self) -> &SafeTerminalLink {
         &self.link
     }
 
-    /// 返回事件所用稳定候选身份，避免 Context 或画布自行生成另一种链接 id。
+    /// Return the stable identity used for the event, to prevent the Context or canvas from generating another link ID on its own.
     pub(crate) fn id(&self) -> TerminalLinkCandidateId {
         self.id
     }
 
-    /// 返回半开绝对终端范围；宽字符和组合字符由 cell span 映射而非 UTF-8 长度推算。
+    /// Return to the partially opened absolute terminal range. Wide characters and combined characters are determined by the cell span, rather than being calculated based on the UTF-8 length.
     pub(crate) fn range(&self) -> Range<TerminalPoint> {
         self.id.start..self.id.end
     }
 
-    /// 返回 OSC 8 或普通文本来源，供 Context 的有限投影展示来源类型。
+    /// Return to the OSC 8 or plain text sources, which are used for displaying the source type in the limited projection of the Context.
     pub(crate) fn source(&self) -> TerminalLinkSource {
         self.id.source
     }
 }
 
-/// 当前视口扫描结果；partial 为真时不能把未扫描范围解释为没有链接。
+/// Current viewport scanning results; when `partial` is true, the unscanned areas cannot be assumed to be disconnected.
 #[derive(Clone)]
 pub(crate) struct TerminalLinkSnapshot {
     pub identity: TerminalLinkSnapshotIdentity,
@@ -88,7 +90,7 @@ pub(crate) struct TerminalLinkSnapshot {
     pub partial: bool,
 }
 
-/// 每 pane 保留一份视口索引；变化行按软换行逻辑组失效，避免 render/mousemove 全量扫描。
+/// Each pane retains a separate viewport index. The rows that change are grouped based on flexible line-breaking logic, thereby avoiding the need for full scans during rendering or mouse movement.
 #[derive(Default)]
 pub(crate) struct TerminalLinkDiscoveryCache {
     snapshot: Option<Arc<TerminalLinkSnapshot>>,
@@ -130,10 +132,13 @@ struct GroupScan {
 }
 
 impl TerminalLinkDiscoveryCache {
-    /// 只接受与完整 UI binding 对应的快照；同 revision 重用索引，dirty rows 更新受影响逻辑组。
+    /// Only snapshots corresponding to the complete UI binding are accepted. Indexes of the same revision are reused, and dirty rows update the affected logic groups.
     ///
-    /// 软换行拓扑变化也加入失效集，以同时删除被拆开的旧候选和发现合并后的新候选。
-    /// 视口身份改变、行号平移或先前受预算截断时全量重建，避免陈旧链接被保留。
+    /// Soft line-breaking topology changes are also included in the list of invalid entries, so
+    /// that both the old candidates resulting from the split and the new candidates formed after
+    /// the merge can be removed. Changes in viewport status, translation of line numbers, or full
+    /// reconstruction during budget constraints are all necessary measures to prevent outdated
+    /// links from remaining in the system.
     ///
     /// @author kongweiguang
     pub(crate) fn update(
@@ -259,7 +264,7 @@ impl TerminalLinkDiscoveryCache {
         Some(next)
     }
 
-    /// 仅用完全相同的 binding/视口 revision 解析候选，过期 Context 事件不会取得旧 URI。
+    /// Only candidates that use exactly the same binding/revision are considered. Old URIs will not be accepted for expired Context events.
     ///
     /// @author kongweiguang
     pub(crate) fn resolve(
@@ -278,14 +283,14 @@ impl TerminalLinkDiscoveryCache {
             .map(TerminalLinkCandidate::safe_link)
     }
 
-    /// 返回最新不可变投影供 Root 同一 accepted snapshot 流程传给 Context。
+    /// Return the latest immutable projections to the Root. This process involves passing the accepted snapshots to the Context.
     ///
     /// @author kongweiguang
     pub(crate) fn snapshot(&self) -> Option<&Arc<TerminalLinkSnapshot>> {
         self.snapshot.as_ref()
     }
 
-    /// 用完整可见视口替换索引；全量路径只在初次、视口身份变化、行轴移动或 partial 后运行。
+    /// Replace the index with a fully visible viewport. The full path update only occurs during initial setup, when the viewport configuration changes, when the row axis is moved, or after a partial update.
     ///
     /// @author kongweiguang
     fn rebuild(
@@ -329,14 +334,14 @@ impl TerminalLinkDiscoveryCache {
         next
     }
 
-    /// 汇总已缓存字节；partial 缓存会在下一次变化时整体重建，避免把截断状态误当完整。
+    /// Summarized cached bytes; partial caches will be recreated upon subsequent changes, preventing the misinterpretation of truncated states as complete ones.
     ///
     /// @author kongweiguang
     fn cached_bytes(&self) -> usize {
         self.groups.values().map(|group| group.scanned_bytes).sum()
     }
 
-    /// 汇总已缓存候选数，提供增量扫描剩余预算而不复制所有安全 target。
+    /// Summarizes the number of cached candidates, allowing for incremental scanning of the remaining budget without having to copy all security targets.
     ///
     /// @author kongweiguang
     fn cached_candidates(&self) -> usize {
@@ -346,7 +351,7 @@ impl TerminalLinkDiscoveryCache {
             .sum()
     }
 
-    /// 生成按终端坐标排序的不可变投影；候选 target 仍被私有字段封装且不会进入 Debug。
+    /// Generates an immutable projection sorted by terminal coordinates. The candidate target remains encapsulated within private fields and will not be included in the Debug output.
     ///
     /// @author kongweiguang
     fn make_snapshot(&self, identity: TerminalLinkSnapshotIdentity) -> Arc<TerminalLinkSnapshot> {
@@ -364,7 +369,7 @@ impl TerminalLinkDiscoveryCache {
     }
 }
 
-/// 画布点击时只扫描命中的逻辑行组；Context 的全视口缓存仍由 Root 在快照接收点增量维护。
+/// When the canvas is clicked, only the logical row groups that are hit are scanned; the full viewport cache of Context is still maintained incrementally by Root at the snapshot reception point.
 ///
 /// @author kongweiguang
 pub(crate) fn link_at_point(
@@ -390,7 +395,7 @@ pub(crate) fn link_at_point(
         .map(|candidate| candidate.link)
 }
 
-/// 将当前 viewport 按前一物理行的 WRAPLINE 标记分组，硬换行之间绝不拼接 URL。
+/// Group the current viewport into groups based on the WRAPLINE markers of previous physical lines. URLs between these groups will not be concatenated with each other.
 ///
 /// @author kongweiguang
 fn logical_groups(rows: &[TerminalRow]) -> Vec<LogicalGroup<'_>> {
@@ -422,7 +427,7 @@ fn logical_groups(rows: &[TerminalRow]) -> Vec<LogicalGroup<'_>> {
     groups
 }
 
-/// 为每个 viewport row 记录它所属逻辑组，dirty-row 更新可同时清理合并前后的旧 key。
+/// For each viewport row, record the logical group to which it belongs. The dirty-row parameter allows for the updating of old keys that need to be cleared, both before and after merging.
 ///
 /// @author kongweiguang
 fn row_group_map(groups: &[LogicalGroup<'_>]) -> BTreeMap<u16, i64> {
@@ -437,7 +442,7 @@ fn row_group_map(groups: &[LogicalGroup<'_>]) -> BTreeMap<u16, i64> {
         .collect()
 }
 
-/// 保存绝对行拓扑；相同 scrollback offset 下行轴变化需要重建，软换行变化则走局部失效。
+/// The absolute row topology is preserved. Any changes to the vertical axis with the same scrollback offset require reconstruction. However, changes related to horizontal scrolling only affect the local area of the display.
 ///
 /// @author kongweiguang
 fn row_layout(rows: &[TerminalRow]) -> Vec<RowLayout> {
@@ -453,7 +458,7 @@ fn row_layout(rows: &[TerminalRow]) -> Vec<RowLayout> {
     layout
 }
 
-/// binding 或视口参数变化时不能复用另一个 pane、generation、大小或 scrollback 的候选。
+/// When the binding or viewport parameters change, it is not possible to reuse previous candidates for pane arrangement, generation, size, or scrolling behavior.
 ///
 /// @author kongweiguang
 fn same_view(left: &TerminalLinkSnapshotIdentity, right: &TerminalLinkSnapshotIdentity) -> bool {
@@ -462,7 +467,7 @@ fn same_view(left: &TerminalLinkSnapshotIdentity, right: &TerminalLinkSnapshotId
         && left.size == right.size
 }
 
-/// 行号变化意味着可见屏幕滚动或快照窗口已移动，不能按局部 dirty row 沿用坐标索引。
+/// A change in the line number indicates that the visible screen or snapshot window has moved. In this case, it is not possible to use the coordinate index of the partially dirty row.
 ///
 /// @author kongweiguang
 fn row_positions_changed(old: &[RowLayout], new: &[RowLayout]) -> bool {
@@ -472,7 +477,7 @@ fn row_positions_changed(old: &[RowLayout], new: &[RowLayout]) -> bool {
         })
 }
 
-/// 一个 damage 可能改变被标记行的组和前后相邻边界，失效集向两侧各扩一物理行。
+/// A single “damage” can alter the group and adjacent boundaries of the marked rows. The invalid set expands by one physical row on both sides.
 ///
 /// @author kongweiguang
 fn add_neighbor_rows(row: u16, affected: &mut BTreeSet<u16>) {
@@ -485,7 +490,7 @@ fn add_neighbor_rows(row: u16, affected: &mut BTreeSet<u16>) {
     }
 }
 
-/// 扫描一组连续软换行行；超预算时仍保留可见 OSC 8，但普通文本候选明确标 partial。
+/// Scans a sequence of continuous soft line breaks. If the budget is exceeded, only those OSC8 elements that are still visible will be retained. However, any candidate text that does not meet the requirements will be marked as “partial”.
 ///
 /// @author kongweiguang
 fn scan_group(group: &LogicalGroup<'_>, max_bytes: usize, max_candidates: usize) -> GroupScan {
@@ -619,7 +624,7 @@ fn scan_group(group: &LogicalGroup<'_>, max_bytes: usize, max_candidates: usize)
         }
     }
 
-    // 视口末尾若明确带 WRAPLINE，紧贴结尾的 URL 可能尚未完整到达，不能伪装成完整候选。
+    // If the end of the viewport explicitly contains the word “WRAPLINE”, then the URL at the end may not have been fully transmitted, and thus cannot be considered a valid candidate.
     if let Some(last_row) = group.rows.last().filter(|row| row.wrapped) {
         let visible_end_column = last_row.runs.last().map_or(0, |run| run.end_column);
         candidates.retain(|candidate| {
@@ -640,7 +645,7 @@ fn scan_group(group: &LogicalGroup<'_>, max_bytes: usize, max_candidates: usize)
     }
 }
 
-/// 映射 LinkFinder 字节起点到包含该 UTF-8 字节的 Alacritty cell，避免字宽估算。
+/// Map the starting byte of the LinkFinder to the Alacritty cell containing that UTF-8 byte, thereby avoiding unnecessary width calculations.
 ///
 /// @author kongweiguang
 fn point_for_start(maps: &[CellMap], byte: usize) -> Option<TerminalPoint> {
@@ -649,7 +654,7 @@ fn point_for_start(maps: &[CellMap], byte: usize) -> Option<TerminalPoint> {
         .map(|map| map.range.start)
 }
 
-/// 把半开字节终点映射为最后一个字符 cell 的半开列终点。
+/// Map the end of the half-open byte to the last character of the half-open list in the cell.
 ///
 /// @author kongweiguang
 fn point_after_byte(maps: &[CellMap], byte_end: usize) -> Option<TerminalPoint> {
@@ -659,7 +664,7 @@ fn point_after_byte(maps: &[CellMap], byte_end: usize) -> Option<TerminalPoint> 
         .map(|map| map.range.end)
 }
 
-/// 从已验证 URI 提取不含路径和 query 的 hostname 展示值，安全 target 独立保存在私有字段。
+/// Extract the hostname value without path and query parameters from the verified URI. This value is stored independently in a private field for secure purposes.
 ///
 /// @author kongweiguang
 fn candidate(
@@ -680,28 +685,28 @@ fn candidate(
     })
 }
 
-/// 按绝对行和列进行半开范围判断，支持普通 URL 跨越多个软换行物理行。
+/// It supports semi-open range detection based on absolute rows and columns. This means that regular URLs can cover multiple physical lines with soft line breaks.
 ///
 /// @author kongweiguang
 fn range_contains(range: &Range<TerminalPoint>, point: TerminalPoint) -> bool {
     point_key(range.start) <= point_key(point) && point_key(point) < point_key(range.end)
 }
 
-/// 将坐标转为稳定比较键；TerminalPoint 刻意不实现全序，避免其通用排序语义被误用。
+/// Convert the coordinates into a stable and comparable format. TerminalPoint deliberately avoids implementing a full sequence order, to prevent the general sorting semantics from being misused.
 ///
 /// @author kongweiguang
 fn point_key(point: TerminalPoint) -> (i64, u16) {
     (point.line, point.column)
 }
 
-/// 先展示 OSC 8，其次按绝对坐标与来源排序，确保重绘和 Context 投影顺序稳定。
+/// First, let’s display OSC 8. Next, sort the elements based on absolute coordinates and source positions. This ensures that the order of repainting and Context projection is stable.
 ///
 /// @author kongweiguang
 fn sort_candidates(candidates: &mut [TerminalLinkCandidate]) {
     candidates.sort_by_key(candidate_sort_key);
 }
 
-/// 生成不含 URI 内容的稳定排序键。
+/// Generate stable sorting keys that do not contain any URI information.
 ///
 /// @author kongweiguang
 fn candidate_sort_key(candidate: &TerminalLinkCandidate) -> (i64, u16, u8, i64, u16) {

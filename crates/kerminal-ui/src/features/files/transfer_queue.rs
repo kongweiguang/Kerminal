@@ -1,4 +1,4 @@
-//! 文件工作区的传输策略、刷新与历史清理状态。
+//! The transfer strategy, refresh, and historical cleanup status of the file workspace.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use super::FilesPane;
 use crate::locale;
 
-/// 清理入口同时承接终态资源重试；未知提交和可信暂停继续保留，不能因简化卡片而丢失证据。
+/// Clean up the entry points while continuing to handle retries for resources in the final state. Unknown submissions and trusted pauses should still be retained. Do not lose any evidence due to simplified card management practices.
 ///
 /// @author kongweiguang
 pub(super) fn is_clearable_history(summary: &TransferSummary) -> bool {
@@ -31,7 +31,7 @@ pub(super) fn is_clearable_history(summary: &TransferSummary) -> bool {
         && !(summary.status == TransferStatus::Cancelled && summary.resumable)
 }
 
-/// 只持有界面实际展示的队列状态；恢复证据与资源所有权仍由应用服务维护。
+/// It only holds the queue status as displayed on the interface. The restoration of evidence and resource ownership remains under the maintenance of the application service.
 pub(super) struct TransferQueueUi {
     pub(super) conflict_policy: ConflictPolicy,
     pub(super) history_expanded: bool,
@@ -39,11 +39,11 @@ pub(super) struct TransferQueueUi {
     clear_completed_cancellation: Option<CancellationToken>,
     clear_completed_origin: Option<TransferOrigin>,
     pending_retries: BTreeSet<TransferId>,
-    /// 取消中的本地防重入集合，在服务端返回 `Cancelling` 或终态前立即锁定按钮。
+    /// The local reentrancy guard in the cancel operation will lock the button immediately when the server returns `Cancelling` or before reaching the final state.
     pending_cancels: BTreeSet<TransferId>,
-    /// 放弃暂停任务的本地防重入集合，与续传及历史清理互斥，直至断点归档回执完成。
+    /// Abandon the local reentrancy guard for paused tasks, which is mutually exclusive with resumption and historical cleanup operations, until the checkpoint archiving receipt is completed.
     pending_discards: BTreeSet<TransferId>,
-    /// 单条恢复记录的删除只能提交一次；结果回执前禁用该行入口，其他行仍可独立操作。
+    /// The deletion of a single recovery record can only be performed once. Once the deletion is completed, the corresponding row will be marked as invalid. Other rows can still be operated on independently.
     pending_recovery_dismissals: BTreeSet<TransferId>,
     pub(super) recovery_list_loading: bool,
     pub(super) recovery_list_error: Option<String>,
@@ -52,7 +52,7 @@ pub(super) struct TransferQueueUi {
 }
 
 impl Default for TransferQueueUi {
-    /// 默认展开当前队列以便观察进度；Rename 避免未经明确选择覆盖目标。
+    /// The current queue is expanded by default to allow for progress monitoring. The “Rename” option prevents any unintended overwriting of the target.
     /// @author kongweiguang
     fn default() -> Self {
         Self {
@@ -74,21 +74,21 @@ impl Default for TransferQueueUi {
 }
 
 impl TransferQueueUi {
-    /// 删除事实跨快照代次保留，由最终接受的读取统一回读目录，避免迟到结果丢失补偿。
+    /// Deleting facts across snapshot generations allows for retention, and the final accepted reads are used to read-back the directory, thereby avoiding the loss of late-found results due to compensation.
     ///
     /// @author kongweiguang
     pub(super) fn mark_uncertain_transfer_change(&mut self) {
         self.uncertain_refresh_pending = true;
     }
 
-    /// 消费一次合并后的删除事实；失败路径也可取走并执行保守回读。
+    /// Read-back the deleted facts after merging them once; the failed paths can also be removed and conservative read-back can be performed.
     ///
     /// @author kongweiguang
     pub(super) fn take_uncertain_transfer_change(&mut self) -> bool {
         std::mem::take(&mut self.uncertain_refresh_pending)
     }
 
-    /// 手动刷新和队列事件共用共享 `RequestGate` 代次，新读取使旧活任务与恢复材料回执同时失效。
+    /// Manual refresh and queue events share the same generation `RequestGate`. Therefore, any new reads will cause both the old active tasks and the recovered materials to become invalid at the same time.
     /// @author kongweiguang
     pub(super) fn begin_transfer_refresh(&mut self) -> u64 {
         let ticket = self.refresh_gate.begin();
@@ -96,13 +96,13 @@ impl TransferQueueUi {
         ticket.generation()
     }
 
-    /// 一次读取的活队列、恢复材料及错误提示共用同一道门禁，不能分开接受旧快照。
+    /// The live queue, recovery materials, and error messages that are read at once share the same gate. Old snapshots cannot be processed separately.
     /// @author kongweiguang
     pub(super) fn accepts_transfer_refresh(&self, generation: u64) -> bool {
         self.refresh_gate.matches(generation)
     }
 
-    /// 恢复列表错误独立于文件目录状态；只接受当前读取回执，成功后才清除旧错误。
+    /// The error in the recovery list is independent of the file directory status. Only the currently read receipts are accepted; old errors will only be cleared after successful recovery.
     /// @author kongweiguang
     pub(super) fn finish_recovery_refresh(
         &mut self,
@@ -120,7 +120,7 @@ impl TransferQueueUi {
         true
     }
 
-    /// 续传与历史清理及放弃动作互斥；资源清理与再次入队共用忙态，真实回执前不解除门禁。
+    /// Continuing transmission, historical cleanup, and abandonment actions are mutually exclusive. Resource cleanup and re-enqueue share the busy state. The gate is not released until the actual acknowledgment is received.
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_retry(&mut self, id: TransferId) -> bool {
@@ -129,42 +129,42 @@ impl TransferQueueUi {
             && self.pending_retries.insert(id)
     }
 
-    /// 即使用户已切换来源也必须释放原任务门禁，避免返回原页面后按钮永久禁用。
+    /// Even if the user has switched to a different source, it is still necessary to release the original task’s gate to prevent buttons from becoming permanently disabled after returning to the original page.
     ///
     /// @author kongweiguang
     pub(super) fn finish_transfer_retry(&mut self, id: &TransferId) {
         self.pending_retries.remove(id);
     }
 
-    /// 请求启动与真实队列进度分开管理，等待锁或原 worker 收尾时也能立即反馈。
+    /// The request startup is managed separately from the actual queue progress. Feedback can be provided immediately even when waiting for a lock or when the original worker is still in the process of finishing its tasks.
     ///
     /// @author kongweiguang
     pub(super) fn is_retrying_transfer(&self, id: &TransferId) -> bool {
         self.pending_retries.contains(id)
     }
 
-    /// 取消请求发出后立即锁定原按钮，防止连点重复派发取消用例。
+    /// After the cancel request is sent, the original button should be locked to prevent repeated cancellation attempts due to multiple clicks.
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_cancel(&mut self, id: TransferId) -> bool {
         self.pending_cancels.insert(id)
     }
 
-    /// 无论取消成功或失败都释放本地门禁，后续状态以队列权威快照为准。
+    /// Whether the cancel operation is successful or not, the local gate will be released. The subsequent status will be based on the queue snapshot.
     ///
     /// @author kongweiguang
     pub(super) fn finish_transfer_cancel(&mut self, id: &TransferId) {
         self.pending_cancels.remove(id);
     }
 
-    /// 结合本地在途集合与服务端 `Cancelling` 状态，使取消按钮立刻进入加载禁用态。
+    /// Combining the local in-transit collection with the status of the server `Cancelling`, the cancel button immediately enters a disabled state.
     ///
     /// @author kongweiguang
     pub(super) fn is_cancelling_transfer(&self, id: &TransferId) -> bool {
         self.pending_cancels.contains(id)
     }
 
-    /// 放弃暂停任务会归档断点并移除原任务，因此与续传和历史清理保持互斥直到回执完成。
+    /// Abandoning a paused task will cause the checkpoint to be archived and the original task to be removed. Therefore, this action must be used in conjunction with retransmission and historical cleanup processes, until the confirmation message is completed.
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_discard(&mut self, id: TransferId) -> bool {
@@ -173,70 +173,70 @@ impl TransferQueueUi {
             && self.pending_discards.insert(id)
     }
 
-    /// 放弃回执到达后释放门禁，失败时保留原暂停项与错误原因供用户复核或重试。
+    /// After the return receipt is received, the gate is released. If there is a failure, the original suspension item and error reasons are retained for the user to review or try again.
     ///
     /// @author kongweiguang
     pub(super) fn finish_transfer_discard(&mut self, id: &TransferId) {
         self.pending_discards.remove(id);
     }
 
-    /// 仅投影当前行的放弃忙态，避免影响同队列其它暂停项。
+    /// Only the abandoned tasks of the current row are projected, thereby avoiding affecting other paused tasks in the same queue.
     ///
     /// @author kongweiguang
     pub(super) fn is_discarding_transfer(&self, id: &TransferId) -> bool {
         self.pending_discards.contains(id)
     }
 
-    /// 任一暂停项正在放弃并归档断点时，阻止提前清理历史或销毁宿主回执 owner。
+    /// When any paused item is being abandoned and archived at a breakpoint, it prevents the early cleanup of history or the termination of the host receipt owner.
     ///
     /// @author kongweiguang
     pub(super) fn has_pending_discard(&self) -> bool {
         !self.pending_discards.is_empty()
     }
 
-    /// 单条恢复记录的删除在回执前独占该记录；重复点击不能形成第二个归档请求。
+    /// Deleting a single recovery record will keep that record exclusive to the receipt list. Repeated clicks will not create another archiving request.
     ///
     /// @author kongweiguang
     pub(super) fn begin_recovery_dismissal(&mut self, id: &TransferId) -> bool {
         self.pending_recovery_dismissals.insert(id.clone())
     }
 
-    /// 无论成功、拒绝或取消都释放该行门禁，失败原因由状态栏保留。
+    /// Whether it is successful, rejected, or canceled, the gate will be released. The reason for the failure will be retained in the status bar.
     ///
     /// @author kongweiguang
     pub(super) fn finish_recovery_dismissal(&mut self, id: &TransferId) {
         self.pending_recovery_dismissals.remove(id);
     }
 
-    /// 只投影当前行自己的等待状态，不能因另一条记录删除而禁用全部恢复入口。
+    /// It only reflects the waiting status of the current row. It is not possible to disable all recovery entries due to the deletion of another record.
     ///
     /// @author kongweiguang
     pub(super) fn is_dismissing_recovery(&self, id: &TransferId) -> bool {
         self.pending_recovery_dismissals.contains(id)
     }
 
-    /// 归档回执属于原面板，即使来源切换或恢复行消失也不能提前销毁其 owner。
+    /// The archive receipt belongs to the original panel. Even if the source is changed or the row is removed, its owner cannot be destroyed prematurely.
     ///
     /// @author kongweiguang
     pub(super) fn has_pending_recovery_dismissal(&self) -> bool {
         !self.pending_recovery_dismissals.is_empty()
     }
 
-    /// 清理会移除原任务，因此任一续传等待回执时都禁用清理入口。
+    /// Cleanup will remove the original task. Therefore, any attempt to use the cleanup mechanism while the task is still waiting for a response from the recipient will fail.
     ///
     /// @author kongweiguang
     pub(super) fn has_pending_retry(&self) -> bool {
         !self.pending_retries.is_empty()
     }
 
-    /// 清理跨来源固定目标；按钮资格也遵守面板级互斥，避免切页后发起竞争操作。
+    /// Clean up fixed targets across various sources. The availability of these buttons also follows panel-level rules to prevent conflicting operations after switching between panels.
     ///
     /// @author kongweiguang
     pub(super) fn is_clearing_history(&self) -> bool {
         self.clear_completed_cancellation.is_some()
     }
 
-    /// 同一面板只允许一个清理且不与续传或放弃并行，避免原任务先被移除后才尝试创建后继。
+    /// Only one cleanup operation is allowed per panel. This process should not be conducted simultaneously with any attempts to resume or abort the current task. This ensures that the original task is completed before attempting to create a successor task.
     ///
     /// @author kongweiguang
     pub(super) fn begin_clear_completed_history(&mut self) -> Option<CancellationToken> {
@@ -248,7 +248,7 @@ impl TransferQueueUi {
         Some(cancellation)
     }
 
-    /// 保持 busy 状态直到服务端确认结束，取消只通知用例，不提前释放重入门闩。
+    /// Stay in the busy state until the server confirms completion. Cancel notifications for the use case, but do not release the reentrancy state in advance.
     ///
     /// @author kongweiguang
     pub(super) fn finish_clear_completed_history(&mut self) -> bool {
@@ -256,7 +256,7 @@ impl TransferQueueUi {
         self.clear_completed_cancellation.take().is_some()
     }
 
-    /// 用户取消只触发当前用例 token；应用层在删除线性化点前停止并保留记录。
+    /// The user cancel operation only triggers the current use case token; the application layer stops before deleting the linearization point and retains the records.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_clear_completed_history(&self) -> bool {
@@ -267,7 +267,7 @@ impl TransferQueueUi {
         true
     }
 
-    /// 其他来源的清理不得在当前面板显示为可取消的动作。
+    /// Cleanup from other sources cannot be canceled in the current panel.
     ///
     /// @author kongweiguang
     pub(super) fn is_clearing_for_origin(&self, origin: Option<&TransferOrigin>) -> bool {
@@ -277,7 +277,7 @@ impl TransferQueueUi {
 }
 
 impl Drop for TransferQueueUi {
-    /// 面板关闭时取消尚未越过删除线性化点的历史清理请求。
+    /// Cancel any historical cleanup requests that have not yet crossed the deletion threshold when the panel is closed.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -288,7 +288,7 @@ impl Drop for TransferQueueUi {
 }
 
 impl FilesPane {
-    /// 后续传输按钮读取该值并写进 TransferRequest，入队后不会被 UI 更改影响。
+    /// The subsequent transmission button reads this value and writes it into the TransferRequest object. After being added to the queue, this value remains unaltered by any changes made through the UI interface.
     ///
     /// @author kongweiguang
     pub(super) fn set_conflict_policy(&mut self, policy: ConflictPolicy, cx: &mut Context<Self>) {
@@ -296,7 +296,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 仅切换当前任务列表的展开状态，不为已经移除的维护界面读取冷档。
+    /// Only changes the display state of the current task list. It does not read any data from the already removed maintenance interfaces.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_transfer_history(&mut self, cx: &mut Context<Self>) {
@@ -304,7 +304,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 阻止来源页关闭后遗失待办入口；展开后回读服务快照，使定位展示不依赖面板缓存。
+    /// Prevent the loss of the pending entry after the source page is closed; read-back the snapshot of the service after expansion, so that the positioning display does not depend on panel caching.
     ///
     /// @author kongweiguang
     pub(crate) fn reveal_transfer_queue(&mut self, cx: &mut Context<Self>) {
@@ -313,9 +313,13 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 清理只针对点击时的来源，先释放终态资源并归档恢复副本；失败保留原 owner 供同一入口重试。
-    /// 所有资源关闭共用绝对期限，未知提交、可信暂停和系统仍持有的暂存不参与清理。
-    /// 成功由队列回读直接表达，不额外留下结果提示；取消和失败仍保留可查看的反馈。
+    /// The cleanup only targets the source during the read-back process. It first releases
+    /// resources in the final state and archives the restored copies. For failures, the original
+    /// owner is retained for retrying at the same entry. All resources have a fixed expiration
+    /// time. Unknown submissions, trusted pauses, and temporarily held resources are not included
+    /// in the cleanup process. Successes are directly indicated by the read-back from the queue,
+    /// without additional result notifications. Cancelations and failures still provide feedback
+    /// that can be viewed.
     ///
     /// @author kongweiguang
     pub(super) fn clear_completed_transfer_history(&mut self, cx: &mut Context<Self>) {
@@ -404,7 +408,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 取消当前清理尝试但保留 busy 状态，直到队列返回权威完成或取消结果。
+    /// Cancel the current cleanup attempt but keep the “busy” status until the queue returns an authoritative completion or cancellation result.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_completed_transfer_history(&mut self, cx: &mut Context<Self>) {
@@ -424,8 +428,11 @@ impl FilesPane {
         }
     }
 
-    /// 显式放弃已暂停任务：先确认待清理资源已释放，再归档断点记录并从活队列移除，避免暂停项变成僵尸项。
-    /// 遵循与续传相同的来源/代次防串页门禁，失败保留原项并展示真实错误原因。
+    /// Explicitly abandon the paused task: First, ensure that the resources to be cleaned up have
+    /// been released. Then, archive the breakpoint records and remove them from the active queue,
+    /// to prevent paused items from becoming zombie items. Follow the same source/generation-based
+    /// anti-duplication rules as for resending. If there is a failure, retain the original item and
+    /// display the actual error cause.
     ///
     /// @author kongweiguang
     pub(super) fn discard_paused_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
@@ -487,8 +494,12 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 单条恢复记录的人工删除先耐久归档证据再移出待处理列表；运行中 owner 由应用层拒绝。
-    /// 侧栏与传输台共用同一入口；成功由行消失表达，失败保留原记录并回显原因。
+    /// For each individual recovery record, the process involves manually deleting it, then
+    /// archiving the relevant evidence, and finally removing it from the pending list. During
+    /// execution, the request from the “owner” is rejected by the application layer. The sidebar
+    /// and the transmission interface share the same entry point. Successful cases are marked as
+    /// “gone from the list”, while failed attempts are retained in the records, along with details
+    /// regarding the reasons for failure.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_transfer_recovery(&mut self, id: TransferId, cx: &mut Context<Self>) {

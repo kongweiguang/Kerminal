@@ -1,4 +1,4 @@
-//! 文件栏和传输工作台共享最近任务投影及按需展开的恢复材料。
+//! The File Panel and Transfer Workbench share information about recent tasks, along with recovery materials that can be accessed as needed.
 //!
 //! @author kongweiguang
 
@@ -28,19 +28,31 @@ use super::{format_size, icon_button, transfer_status};
 use crate::features::files::FilesPane;
 use crate::features::files::transfer_queue::is_clearable_history;
 
-/// 标题本身控制完整列表显隐，按钮保留键盘语义，清理动作与折叠点击各自独立。
-/// 标题右侧汇总进行中、失败和已结束数量；折叠仍提示隐藏的活动及恢复事项。终态清理先释放资源，未知提交继续保留。
-/// 列表复用实际字节和提交状态计算百分比；上传下载标明方向，暂存只报告准备就绪，不冒充最终复制完成。
-/// 窄栏允许元数据换行以保留完整单位，临时拖出任务不暴露已回收路径的定位或重试。
-/// 系统目标尚未释放副本时，即使暂存成功也保留待处理提示并拒绝显示可清理历史。
-/// 日常列表仅显示传输与待处理恢复项，不提供归档材料浏览；底层恢复证据继续独立保存。
-/// 可恢复的取消显示为暂停并保留原任务；普通失败使用创建后继的重试。
-/// 队列与标题带透出文件浏览器的阅读面，避免在同一阅读区形成层叠色块。
-/// 失败卡片只提供有资格的单一重试或续传，未知提交不能触发重试。
-/// 失败与取消只显示业务结果和具体原因；内部清理由动作承接，终态不继续展示过期速率。
-/// 队列最多使用面板约三分之一的高度，短窗口优先保留文件浏览区；全部任务仍可滚动查看。
-/// 空队列只保留标题，续传与重试使用图标及悬停说明，避免重复文案挤占任务内容。
-/// 空列表读取时也不增加占位正文；续传受理期间禁用原按钮并在原位显示等待状态。
+/// The title itself controls the visibility of the entire list. The buttons maintain their keyboard
+/// semantics, and the actions for reclaiming resources and folding items are independent of each
+/// other. On the right side of the title, the number of tasks that are in progress, failed, or
+/// completed is displayed. For folded items, a prompt indicating hidden activities and recoverable
+/// items is still shown. In the final state, resources are released first; unknown submissions
+/// continue to be retained. The percentage of bytes used and submission status are calculated for
+/// reuse. Upload and download directions are indicated, and temporary storage only reports
+/// readiness without pretending to complete the final copy. Narrow columns allow metadata to wrap
+/// around to retain complete units. Tasks that are temporarily dragged out do not expose the
+/// location of the reclaimed path or the option to retry. When the system’s target has not released
+/// the copy, even if temporary storage is successful, a pending reminder is retained, and the
+/// history of cancellations cannot be displayed. The daily list only shows tasks that are being
+/// transferred and those that need to be recovered, without providing access to archived materials.
+/// The evidence for underlying recoveries continues to be stored independently. Cancelable tasks
+/// are displayed as paused, with the original task retained. Regular failures use a mechanism to
+/// create subsequent retries. Queues and titles include a browser-like interface for viewing files,
+/// avoiding overlapping color blocks in the same reading area. Failure cards only offer a single
+/// eligible retry or resend option; unknown submissions cannot trigger retries. Failure and
+/// cancellation only display business results and specific reasons. Internal reclaim actions are
+/// handled sequentially, and the expiration rate is not displayed in the final state. Queues use
+/// about one-third of the panel’s height, with short windows prioritizing the file browsing area.
+/// All tasks can still be scrolled through. Empty queues only retain the title, while resends and
+/// retries use icons and hover descriptions to avoid duplicate text clutching the task content.
+/// Empty lists do not add any placeholder text when read. During the resend process, the original
+/// button is disabled, and a waiting status is displayed in place.
 ///
 /// @author kongweiguang
 pub(super) fn render_transfers(
@@ -71,7 +83,7 @@ pub(super) fn render_transfers(
         Vec::new()
     };
     let rows = projection.visible_rows;
-    // 同一传输以稳定 TransferId 关联实时摘要与恢复记录，只渲染一张卡片。
+    // The same transfer is associated with real-time summaries and recovery records using a stable TransferId. Only one card is rendered.
     let recovery_by_id = recovery_rows
         .iter()
         .map(|record| (record.id.clone(), record))
@@ -82,7 +94,7 @@ pub(super) fn render_transfers(
     let has_scope_selector = pane.has_transfer_scope_selector();
     let action_btn_size = theme.metrics.icon_size + theme.metrics.gap;
     let detail_indent = theme.metrics.icon_size + theme.metrics.gap;
-    // 空态只由真实可渲染内容决定；后台刷新或清理中绝不伪造可展开态，避免箭头、底边框与列表闪烁。
+    // The empty state is determined solely by the actual renderable content. During background updates or cleanup processes, no fake expanded states are created to avoid flickering of arrows, bottom borders, and lists.
     let empty_queue = pane.queue.recovery_list_error.is_none()
         && pane.transfer_rows.is_empty()
         && !pane
@@ -130,7 +142,7 @@ pub(super) fn render_transfers(
         .gap(theme.metrics.gap)
         .text_size(theme.text_xs)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD);
-    // 空队列没有可展开内容，不能保留会翻转却不打开任何内容的箭头承诺。
+    // An empty queue contains no items that can be displayed. Therefore, it’s not possible to retain those “arrows” that are supposed to indicate directions, since they would simply flip around without any actual content being displayed.
     if !empty_queue {
         history_content =
             history_content.child(div().flex_shrink_0().text_color(theme.accent).child(
@@ -375,7 +387,7 @@ pub(super) fn render_transfers(
                 _ => locale::text("复制", "Copy"),
             }
         };
-        // 恢复记录已确认提交未知时以它为准，避免同一张卡片既写“失败”又写“结论未知”。
+        // The recovery records have been confirmed and submitted. In case of any uncertainties, follow those records accordingly. Avoid writing “Failed” on the same card, as it may lead to confusion.
         let commit_unknown = summary.failure_kind == Some(TransferFailureKind::CommitUnknown)
             || recovery.is_some_and(|recovery| recovery.commit_unknown);
         let status =
@@ -794,7 +806,7 @@ pub(super) fn render_transfers(
         list = list.child(item);
     }
 
-    // 恢复记录只补没有实时摘要的孤儿任务；同一传输已在上面合并为一张卡片。
+    // The recovered records only cover those orphan tasks that lack real-time summaries. The same transmission is listed as one single entry in the results.
     for recovery in orphan_recovery_records(&recovery_rows, &pane.transfer_rows) {
         let id = recovery.id.clone();
         let destination = recovery
@@ -824,7 +836,7 @@ pub(super) fn render_transfers(
                 "Delete this recovery record; unfinished material remains and evidence stays archived",
             )
         };
-        // 人工删除只收起单条证据，未知提交、断点和待清理事实仍留在冷档；运行中 owner 由应用层拒绝。
+        // Artificial deletion only removes individual evidence items. Unknown submissions, breakpoints, and other pending tasks remain in the cold storage directory. The operation is also rejected by the application layer.
         let dismiss_button = transfer_action_button(
             format!("files-transfer-dismiss-{id}"),
             action_btn_size,
@@ -923,7 +935,7 @@ pub(super) fn render_transfers(
         .into_any_element()
 }
 
-/// 统一传输队列与单行图标动作按钮的紧凑尺寸、tooltip、无障碍名和忙态禁用规则。
+/// Unified design standards for the compact size of transfer queue and individual icon buttons, including tooltips, accessible names, and rules governing the display of busy states.
 ///
 /// @author kongweiguang
 fn transfer_action_button(
@@ -947,7 +959,7 @@ fn transfer_action_button(
         .disabled(disabled)
 }
 
-/// 统一缩进后的传输详情/警告/错误单行文本，保证所有附加状态与标题正文左缘对齐。
+/// The text for transmission details/warnings/errors has been adjusted to use uniform indentation. All additional text elements are now aligned with the left edge of the title and body text.
 ///
 /// @author kongweiguang
 fn transfer_detail_line(
@@ -963,8 +975,11 @@ fn transfer_detail_line(
         .child(text)
 }
 
-/// 共享传输台的范围切换按钮，配合 `ui_surface::segmented_tab_bar` 实现同心圆角、居中留白与统一字号。
-/// 按钮高度随密度 `row_height` 同步缩放，避免在紧凑底栏顶边裁切或借用突兀的整块选中底色。
+/// The range switching button of the shared transfer panel, combined with
+/// `ui_surface::segmented_tab_bar`, enables concentric rounded corners, centered whitespace, and
+/// uniform font sizes. The button height scales synchronously with the density `row_height`,
+/// avoiding cutting off or awkwardly overlapping the selected background color in the compact
+/// sidebar.
 ///
 /// @author kongweiguang
 fn render_transfer_scope_button(
@@ -975,7 +990,7 @@ fn render_transfer_scope_button(
     theme: ThemeTokens,
     on_click: impl Fn(&ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Button {
-    // 光学微调：配合 segmented_tab_bar 的 2px 内距与 32/36/40px 标题栏高度，上下各保留 3px 呼吸空间。
+    // Optical fine-tuning: With a 2px gap between the segments of the tab bar, and a title bar height of 32/36/40px. Additionally, 3px of breathing space is reserved above and below the elements.
     let segment_height = (theme.metrics.row_height - px(10.)).max(theme.metrics.icon_size);
     Button::new(id)
         .compact()
@@ -1016,8 +1031,10 @@ fn render_transfer_scope_button(
         .on_click(on_click)
 }
 
-/// 标题右侧把每个任务只归入进行中、失败、暂停、取消或完成之一；
-/// 暂停的可续传任务仍需要用户处理，不能与终态混计。零值不占位，空队列明确显示暂无任务。
+/// On the right side of the title, each task can be categorized as either in progress, failed,
+/// paused, canceled, or completed. Tasks that are paused but can still be resent need to be handled
+/// by the user. Pauses cannot be counted together with the final states. Null values do not occupy
+/// any position; an empty queue clearly indicates that there are no tasks available.
 ///
 /// @author kongweiguang
 fn transfer_queue_count_label(summaries: &[TransferSummary]) -> SharedString {
@@ -1058,7 +1075,7 @@ fn transfer_queue_count_label(summaries: &[TransferSummary]) -> SharedString {
     }
 }
 
-/// 收敛数量与状态统计，展示顺序沿用队列的权威入队序号。
+/// The number of convergences and state statistics are displayed in the order corresponding to the authoritative queue entry numbers.
 ///
 /// @author kongweiguang
 struct TransferQueueProjection<'a> {
@@ -1067,8 +1084,10 @@ struct TransferQueueProjection<'a> {
     active_or_attention_count: usize,
 }
 
-/// 折叠隐藏列表但保留各类状态统计与清理门禁，展开按原始队列顺序展示。
-/// 拖出暂存的成功只代表本机准备完成，系统目标仍持有时不能当作普通已结束历史。
+/// Fold the hidden list, but keep track of various status statistics and clear the gate. Unfold it
+/// to display in the original queue order. The success of dragging out for temporary storage only
+/// indicates that the preparation on this machine is complete. If the system target still exists,
+/// it cannot be considered as a normal completed task.
 ///
 /// @author kongweiguang
 fn project_transfer_queue(
@@ -1097,8 +1116,10 @@ fn project_transfer_queue(
     }
 }
 
-/// 同一 TransferId 只保留一张卡片：恢复记录仅在缺少实时摘要时才单独成行，
-/// 否则它的动作与结论已并入摘要卡片，重复行会让同一任务出现两套口径。
+/// Only one card can be associated with the same TransferId. Recovery records are listed separately
+/// only when there is a lack of real-time summaries. Otherwise, their details are combined with
+/// those of other cards. Duplicate entries would result in two different versions of the same task
+/// being recorded.
 ///
 /// @author kongweiguang
 fn orphan_recovery_records<'a>(
@@ -1115,7 +1136,7 @@ fn orphan_recovery_records<'a>(
         .collect()
 }
 
-/// 只为折叠隐藏的活动、系统交接或恢复项计数；同一任务的活摘要与恢复记录不能重复计数。
+/// Only counts those activities that are hidden due to folding, system transitions, or recovery actions. The summary and recovery records for the same task cannot be counted twice.
 ///
 /// @author kongweiguang
 fn hidden_attention_count(
@@ -1137,7 +1158,7 @@ fn hidden_attention_count(
         .len()
 }
 
-/// 归档浏览已移除，但旧记录仍有待清理材料时必须继续可见，避免隐藏无法收尾的恢复项。
+/// The archived browsing has been removed, but the old records still need to be cleaned up. It is necessary for these records to remain visible so as not to hide any recovery items that cannot be completed.
 ///
 /// @author kongweiguang
 pub(super) fn recovery_needs_attention(
@@ -1149,7 +1170,7 @@ pub(super) fn recovery_needs_attention(
         || !record.staging_ownership.is_empty()
 }
 
-/// 未知提交即使 status 为 Failed 也属于待核对项，不能当作可清理的普通历史。
+/// Even if a submission is marked as “Failed”, it still needs to be verified. It cannot be treated as a ordinary historical record that can be easily deleted.
 ///
 /// @author kongweiguang
 fn needs_attention_or_is_active(summary: &TransferSummary) -> bool {
@@ -1159,14 +1180,14 @@ fn needs_attention_or_is_active(summary: &TransferSummary) -> bool {
         || is_paused(summary)
 }
 
-/// 只有可信检查点支撑的取消才保留为暂停，普通取消不承诺后续续传。
+/// Only cancellations supported by trusted checkpoints will be retained as paused. Regular cancellations do not guarantee subsequent resumption of the transfer.
 ///
 /// @author kongweiguang
 fn is_paused(summary: &TransferSummary) -> bool {
     summary.status == TransferStatus::Cancelled && summary.resumable
 }
 
-/// 可信断点只能由尚未产生后继的原任务继续，避免旧卡片显示应用层必然拒绝的入口。
+/// Trusted breakpoints can only be used by tasks that have not yet produced any subsequent tasks. This prevents old cards from displaying entries that would inevitably be rejected by the application layer.
 ///
 /// @author kongweiguang
 fn can_resume_transfer(summary: &TransferSummary) -> bool {
@@ -1178,7 +1199,7 @@ fn can_resume_transfer(summary: &TransferSummary) -> bool {
         )
 }
 
-/// 只对已有确认字节且尚未提交的活动单文件提供暂停入口。
+/// Only those active single files that have been confirmed but not yet submitted can be paused.
 ///
 /// @author kongweiguang
 fn can_pause_transfer(summary: &TransferSummary) -> bool {
@@ -1188,14 +1209,14 @@ fn can_pause_transfer(summary: &TransferSummary) -> bool {
         && summary.bytes_transferred > 0
 }
 
-/// 通过领域失败类别识别提交结果未知，避免从错误文案推断是否可以删除记录。
+/// The submission results are identified as unknown through the analysis of domain-related errors. This helps to avoid making decisions based on incorrect information regarding whether a record should be deleted or not.
 ///
 /// @author kongweiguang
 fn is_unknown_commit(summary: &TransferSummary) -> bool {
     summary.failure_kind == Some(TransferFailureKind::CommitUnknown)
 }
 
-/// 将成功以外的终态和活跃阶段统一判定，清理待办由 cleanup_pending 单独覆盖显示。
+/// All states other than success and active phases are determined together. Pending tasks are displayed separately, under the "cleanup_pending" category.
 ///
 /// @author kongweiguang
 fn is_terminal(status: TransferStatus) -> bool {
@@ -1209,8 +1230,11 @@ fn is_terminal(status: TransferStatus) -> bool {
     )
 }
 
-/// 只有成功回执代表目标提交完成；未知总量保持未知，未成功的任务即使字节到齐也不显示 100%。
-/// 使用宽整数避免大文件字节数计算时溢出，并与进度条共用同一数值。
+/// Only when all tasks have been successfully completed will a confirmation message be displayed.
+/// The total number of tasks that have not been completed remains unknown. Even if the required
+/// bytes are met for successful tasks, 100% completion will not be indicated. Using wide integers
+/// helps prevent overflows during calculations involving large file sizes. The value used in the
+/// progress bar is the same as that used for indicating task completion.
 ///
 /// @author kongweiguang
 fn transfer_percent(summary: &TransferSummary) -> Option<u8> {
@@ -1222,8 +1246,10 @@ fn transfer_percent(summary: &TransferSummary) -> Option<u8> {
     Some(percent as u8)
 }
 
-/// 合并方向、状态与阶段文案，省略同义重复阶段（如「传输中 · 传输数据」「提交中 · 提交目标文件」），
-/// 保留有区分度的阶段（如断点核对、源文件校验、准备传输）。
+/// Combine the descriptions of directions, states, and stages. Eliminate redundant descriptions
+/// (e.g., “Transferring data…” or “Submitting target files…”). Instead, use more distinct
+/// descriptions for each stage, such as “Verification phase”, “Source file validation”, or
+/// “Pre-transfer preparation”.
 ///
 /// @author kongweiguang
 fn transfer_status_phase_label(
@@ -1279,7 +1305,7 @@ fn transfer_status_phase_label(
     }
 }
 
-/// 有确认前缀时明确区分续传断点核对与首次源文件校验。
+/// When a confirmation prefix is provided, it’s necessary to clearly distinguish between the verification of the breakpoint after resending the message and the verification of the original source file for the first time.
 ///
 /// @author kongweiguang
 fn transfer_phase_label(phase: TransferPhase, confirmed_bytes: u64) -> String {

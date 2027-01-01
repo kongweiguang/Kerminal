@@ -1,4 +1,4 @@
-//! 冲突预检保留真实目标与冻结计划，不接触真实文件系统。
+//! During conflict detection, the system retains the actual target and freezes the relevant areas, avoiding any interaction with the actual file system.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{action_test_support as support, *};
 
-/// 完整受理已在队列可见，包括目录覆盖后代；不能再插入挤动浏览区域的成功消息。
+/// All relevant messages have been processed and are now visible in the queue. This includes information regarding directory overrides and other related events. No more messages can be inserted into the “Browsing Area” section.
 ///
 /// @author kongweiguang
 #[test]
@@ -36,7 +36,7 @@ fn accepted_batch_is_quiet_including_covered_descendants() {
     }
 }
 
-/// 精简成功反馈不能吞掉未受理和部分取消，否则用户会误以为整批已提交。
+/// The successful cancellation feedback should not include those cases that have not been processed or have been partially canceled. Otherwise, users may mistakenly believe that the entire batch has been cancelled.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn incomplete_batch_retains_actionable_feedback() {
     }
 }
 
-/// 重复提交和主动取消都必须保持原错误与可重试的批次状态，不制造短暂提示条。
+/// Both repeated submissions and proactive cancellations must maintain the original error and retryable batch status, without creating temporary alerts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -87,7 +87,7 @@ fn quiet_submission_and_cancel_preserve_existing_failure(app: &mut TestAppContex
     let _runtime = fixture.runtime;
 }
 
-/// 来源切换只撤销未受理准备；已开始受理的批次保留原来源关闭屏障，不因右栏换绑而丢失入口。
+/// The source switching only cancels those batches that have not yet been processed. Batches that have already been processed will retain their original sources, and the barriers will remain in place, so they won’t be lost due to changes in the right rail.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -147,7 +147,7 @@ fn switching_origin_does_not_reassign_an_enqueuing_batch(app: &mut TestAppContex
     let _runtime = fixture.runtime;
 }
 
-/// 让状态测试共享同一冻结目标和单项请求，避免因测试夹具差异掩盖代次门禁。
+/// Let the state tests share the same frozen targets and individual requests, to avoid covering up the generation gate due to differences in test fixtures.
 ///
 /// @author kongweiguang
 fn pending_conflict(endpoint: FileEndpoint, generation: u64) -> PendingTransferConflict {
@@ -189,7 +189,7 @@ fn pending_conflict(endpoint: FileEndpoint, generation: u64) -> PendingTransferC
     }
 }
 
-/// 旧冲突夹具同时安装真实提交身份，使确认回归与生产生命周期保持一致。
+/// The old conflict fixture also installs the real submission identity, ensuring that the confirmation process remains consistent with the production lifecycle.
 ///
 /// @author kongweiguang
 fn seed_submission(pane: &mut FilesPane) {
@@ -204,7 +204,7 @@ fn seed_submission(pane: &mut FilesPane) {
     });
 }
 
-/// 唯一的不存在目标不应触发决策弹框，也不能被列为冲突对象。
+/// The only goal that does not exist should not trigger any decision-making pop-ups, nor should it be listed as a conflicting object.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn absent_unique_target_is_not_a_conflict() {
     assert!(existing_transfer_conflicts(&[(0, target)], &HashSet::new()).is_empty());
 }
 
-/// 混合批次只返回真实冲突项，既有目标与批次内重名必须区分且保留原请求索引。
+/// The mixed batch only returns those items that actually cause conflicts. In cases where there are multiple targets with the same name within the batch, a distinction must be made, and the original request index should be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -260,7 +260,7 @@ fn identifies_existing_and_repeated_targets_without_including_new_items() {
     );
 }
 
-/// 目录代次变化后确认旧计划必须失败关闭，不能把冻结请求投向更新后的浏览状态。
+/// After the generation changes, it is necessary to confirm that the old plan must fail. Frozen requests cannot be directed to the updated browsing status.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -300,7 +300,7 @@ fn stale_target_generation_rejects_conflict_resolution(app: &mut TestAppContext)
     let _runtime = fixture.runtime;
 }
 
-/// 冲突展示引用冻结计划的准确对象；取消时整批不入队，下次仍使用原队列默认策略。
+/// The conflict shows the exact objects that are frozen under the reference freeze policy. When canceled, the entire batch is not enqueued, and the original queue’s default policy will still be applied next time.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -373,7 +373,7 @@ fn cancel_conflict_releases_busy_without_changing_default_policy(app: &mut TestA
     let _runtime = fixture.runtime;
 }
 
-/// 选择策略用于待提交计划，不能悄悄改写队列设置中后续批次使用的默认策略。
+/// The selected policy is used for the upcoming batches. It’s not possible to quietly change the default policy used in the queue settings for subsequent batches.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -403,7 +403,7 @@ fn resolving_conflict_keeps_the_next_batch_default_policy(app: &mut TestAppConte
     let _runtime = fixture.runtime;
 }
 
-/// 相关目录改变立即撤销准备，另一侧或已经开始受理的批次不受影响。
+/// Related directories have been changed, and the changes can be revoked immediately. Batches that have already begun processing will not be affected by this change.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -441,7 +441,7 @@ fn preparation_cancellation_is_side_scoped_and_stops_at_enqueue(app: &mut TestAp
     let _runtime = fixture.runtime;
 }
 
-/// 实际主机标签切换只影响关联侧，关闭右侧最后标签会取消准备并保留原因。
+/// The actual host tag switch only affects the associated side. Disabling the last tag on the right side will cancel the preparation and retain the reasons for it.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -472,7 +472,7 @@ fn host_tab_changes_cancel_only_the_affected_preparation(app: &mut TestAppContex
     let _runtime = fixture.runtime;
 }
 
-/// 同一目录在左右同时打开时，右侧目录行上传必须绑定右侧，左侧导航不能误取消。
+/// When the same directory is opened on both sides simultaneously, the upload actions in the right-side directory must be linked to the right side. The left-side navigation should not be canceled accidentally.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -557,7 +557,7 @@ fn same_directory_upload_keeps_the_active_side_and_validates_row(app: &mut TestA
     }
 }
 
-/// 已返回的旧系统选择器响应在导航后不能提交，也不能释放下一次选择器的忙态。
+/// The returned old system selector response cannot be submitted after navigation, nor can it release the busy state of the next selector.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -609,7 +609,7 @@ fn late_upload_picker_cannot_release_new_submission(app: &mut TestAppContext) {
     });
 }
 
-/// 冲突预检的旧错误回执不能关闭更新后批次或覆盖后者的状态。
+/// The status of old error receipts that were pre-checked for conflict cannot be changed after updates are performed, nor can their status be overwritten by new updates.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

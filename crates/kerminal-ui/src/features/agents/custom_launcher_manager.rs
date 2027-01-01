@@ -1,4 +1,4 @@
-//! Agent 自定义启动器逐项编辑；Root 持有弹层并负责唯一 Preferences CAS。
+//! The Agent custom launcher allows for item-by-item editing; the Root holds the popover and is responsible for managing the unique Preferences CAS.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::agents::{AgentLauncherKey, AgentProvider};
 
 use crate::theme::ThemeTokens;
 
-/// 管理器只向 Root 发出写入、读回和关闭请求，不把请求受理当作持久化成功。
+/// The manager only sends write, read-back, and close requests to the Root node. The acceptance of these requests is not considered as a successful persistence.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub(crate) enum CustomAgentManagerEvent {
     Close,
 }
 
-/// Root 将唯一 Preferences CAS 或配置读回的最终结果交还给管理器。
+/// Root returns the unique Preferences CAS or the final configuration settings to the manager.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,7 +55,7 @@ pub(crate) enum CustomAgentManagerWriteOutcome {
     },
 }
 
-/// 保存结果与一次自动读回共同控制重试；读回本身失败时转到 Preferences 人工核对。
+/// The saving of results is combined with automatic read-back operations to control the number of retries. If the read-back attempt fails, it will be handled manually via Preferences.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ManagerRecoveryFlags {
     readback_required: bool,
@@ -84,7 +84,7 @@ const RECOVERY_PREFERENCES_REVIEW: ManagerRecoveryFlags = ManagerRecoveryFlags {
     preferences_review_required: true,
 };
 
-/// 同步门禁拒绝、异步失败和冲突触发自动读回，读回失败则要求从 Preferences 再核对。
+/// Synchronous gate rejection, asynchronous failure, and conflict triggers automatically trigger a read-back process. If the read-back fails, it is necessary to recheck the information in Preferences.
 ///
 /// @author kongweiguang
 fn recovery_flags_for_outcome(outcome: &CustomAgentManagerWriteOutcome) -> ManagerRecoveryFlags {
@@ -106,14 +106,14 @@ fn recovery_flags_for_outcome(outcome: &CustomAgentManagerWriteOutcome) -> Manag
     }
 }
 
-/// 保存回执保留状态由 Root 显式选择；删除事务确认后必须仍留在管理器。
+/// The retention status of the saved receipts is explicitly selected by the Root. After a transaction is deleted, these receipts must still be retained in the manager.
 ///
 /// @author kongweiguang
 const fn manager_closes_after_confirmation(keep_open: bool) -> bool {
     !keep_open
 }
 
-/// 普通失败与同步拒绝共用事件通道，因此明确说明要读回且核对前不能重提。
+/// Both ordinary failures and synchronous rejections share the same event channel. Therefore, it is necessary to explicitly specify that reading back and verification should not be interrupted.
 ///
 /// @author kongweiguang
 fn requires_readback_status(message: String) -> String {
@@ -124,7 +124,7 @@ fn requires_readback_status(message: String) -> String {
     .to_string()
 }
 
-/// 管理器只保留已确认基线和当前表单，Root 是写入所有者并接收逐项构造的完整设置快照。
+/// The manager only retains the confirmed baseline and the current form. Root is the owner who writes the data and receives a complete snapshot of the constructed settings for each item.
 pub(crate) struct CustomAgentLauncherManager {
     initial: AgentLauncherSettings,
     selected_id: Option<String>,
@@ -148,7 +148,7 @@ pub(crate) struct CustomAgentLauncherManager {
 impl EventEmitter<CustomAgentManagerEvent> for CustomAgentLauncherManager {}
 
 impl CustomAgentLauncherManager {
-    /// 由 Root 注入已确认的 launcher 子快照，避免管理器自行读取或写入配置。
+    /// The confirmed launcher sub-snapshot is injected by the Root, to prevent the manager from reading or writing configurations on its own.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -164,8 +164,10 @@ impl CustomAgentLauncherManager {
             ))
         });
         let command = cx.new(|cx| {
-            // 渲染层通过 `.h(theme.metrics.control_height * 3.)` 固定高度，去掉 `auto_grow` 防止内容溢出边框，
-            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
+            // The render layer maintains a fixed height through
+            // `.h(theme.metrics.control_height * 3.)`, removes `auto_grow` to prevent content from
+            // overflowing the border, and turns off `tab_indent` to retain the focus navigation of
+            // form elements `Tab` / `Shift-Tab`.
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "例如：pi --model provider/model",
@@ -209,7 +211,7 @@ impl CustomAgentLauncherManager {
         }
     }
 
-    /// 只有 Root 确认保存回执，或读回值与当前逐项提交一致时才完成事务；删除回执保持弹框打开。
+    /// The transaction is only completed when the Root confirms that the receipt has been saved, or when the value read back matches the values submitted for each item. The dialog box for deleting the receipt remains open during this process.
     ///
     /// @author kongweiguang
     pub(crate) fn apply_write_outcome(
@@ -252,7 +254,7 @@ impl CustomAgentLauncherManager {
                 start_readback = true;
             }
             CustomAgentManagerWriteOutcome::Failed(message) => {
-                // Failed 同时承接同步门禁拒绝与异步失败；保留提交值，直到真实读回判定是否已生效。
+                // Failed. It also handles both synchronous gate rejections and asynchronous failures. The submission value is retained until the actual read operation determines whether it has taken effect.
                 self.apply_recovery_flags(recovery_flags);
                 self.status = Some(requires_readback_status(message));
             }
@@ -329,7 +331,7 @@ impl CustomAgentLauncherManager {
         false
     }
 
-    /// Root 回执或逐字段读回一致后才更新基线；删除当前编辑项时将空表单留在管理器中。
+    /// The baseline will be updated only after the Root receipt or field-by-field readback processes are completed. When the currently edited item is deleted, an empty form will remain in the manager.
     ///
     /// @author kongweiguang
     fn apply_confirmed_settings(
@@ -363,7 +365,7 @@ impl CustomAgentLauncherManager {
         manager_closes_after_confirmation(keep_open)
     }
 
-    /// 集中更新重试门禁，确保 UI 文案、读回入口和实际提交按钮使用同一状态。
+    /// Concentrate on updating the retry status of the gate, ensuring that the UI text, the entry point for reading back data, and the actual submission button use the same state.
     ///
     /// @author kongweiguang
     fn apply_recovery_flags(&mut self, flags: ManagerRecoveryFlags) {
@@ -372,28 +374,28 @@ impl CustomAgentLauncherManager {
         self.preferences_review_required = flags.preferences_review_required;
     }
 
-    /// Root 只用名字输入框作为初始焦点；弹层边界必须使用独立容器句柄，不能缩成该字段的后代范围。
+    /// The Root only uses the name input field as its initial focus; the border of the popover must use a separate container handle and cannot be reduced to the descendant range of that field.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.name.read(cx).focus_handle(cx)
     }
 
-    /// 给 Root 的标准 GPUI focus trap 提供独立且不可通过 Tab 进入的容器祖先句柄。
+    /// Provides a separate, non-tab-navigable container ancestor handle for the standard GPUI focus trap of the Root.
     ///
     /// @author kongweiguang
     pub(crate) fn modal_focus_handle(&self) -> FocusHandle {
         self.modal_focus.clone()
     }
 
-    /// Root 的 Escape、遮罩或系统关闭意图复用同一忙态门禁，未提交的本地表单随关闭丢弃。
+    /// The Escape, mask, or system shutdown of Root attempts to reuse the same busy gate. Local forms that have not been submitted will be discarded upon shutdown.
     ///
     /// @author kongweiguang
     pub(crate) fn request_close_from_root(&mut self, cx: &mut Context<Self>) {
         self.request_close(cx);
     }
 
-    /// Root 在处理 Escape 或导航动作前读取忙态；写入和读回期间不能丢弃待核对快照。
+    /// The Root is in a busy state before processing Escape or navigation actions. Snapshots that need verification cannot be discarded during the writing and read-back processes.
     ///
     /// @author kongweiguang
     pub(crate) fn is_busy(&self) -> bool {
@@ -407,7 +409,7 @@ impl CustomAgentLauncherManager {
         self.pending_keep_open
     }
 
-    /// 本地格式、长度、唯一性与数量限制在 Root CAS 前校验，应用层仍会再次校验最终设置。
+    /// Local format, length, uniqueness, and quantity restrictions are verified before the settings are sent to the Root CAS. However, the final settings will still be verified once again at the application layer.
     ///
     /// @author kongweiguang
     fn validate_editor(&self, cx: &Context<Self>) -> Result<(String, String), String> {
@@ -417,7 +419,7 @@ impl CustomAgentLauncherManager {
         Ok((name.trim().to_owned(), command.trim().to_owned()))
     }
 
-    /// 新增入口立即清空当前表单；定义只有在保存回执确认后才进入已保存列表。
+    /// When a new entry is added, the current form will be cleared immediately. Only after saving the confirmation message will the entry be added to the saved list.
     ///
     /// @author kongweiguang
     fn begin_new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -456,7 +458,7 @@ impl CustomAgentLauncherManager {
         cx.notify();
     }
 
-    /// 取消编辑清空本次未提交输入并切换为新增状态，已确认的定义不受影响。
+    /// Cancel editing to clear the unsubmitted inputs and switch to the add status. The confirmed definitions will not be affected.
     ///
     /// @author kongweiguang
     fn cancel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,7 +482,7 @@ impl CustomAgentLauncherManager {
         cx.notify();
     }
 
-    /// 编辑列表项时按稳定 UUID 回填两个字段，不从当前 launcher 选择推断或重建定义。
+    /// When editing list items, ensure that both fields are filled in using the stable UUID. No inferences or reconstructions are performed from the current launcher’s definitions.
     ///
     /// @author kongweiguang
     fn edit_agent(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -515,7 +517,7 @@ impl CustomAgentLauncherManager {
         cx.notify();
     }
 
-    /// 删除事务只从已确认基线构造快照，避免把编辑器中未提交的字段混入删除。
+    /// Deleting a transaction only creates a snapshot from the confirmed baseline, preventing uncommitted fields in the editor from being mixed in with the deleted data.
     ///
     /// @author kongweiguang
     fn delete_agent(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -550,7 +552,7 @@ impl CustomAgentLauncherManager {
         self.submit_settings(settings, select_key, cx);
     }
 
-    /// 一次只提交当前编辑项；成功关闭，失败则保留输入并由后台读回判断是否可重试。
+    /// Only one edited item can be submitted at a time. If the submission is successful, it will be closed; if it fails, the input data will be retained, and the system will determine whether retrying is necessary based on the results.
     ///
     /// @author kongweiguang
     fn request_save(&mut self, cx: &mut Context<Self>) {
@@ -598,7 +600,7 @@ impl CustomAgentLauncherManager {
         self.submit_settings(settings, select_key, cx);
     }
 
-    /// 提交已验证的单项设置快照；输入保持挂载，供失败后的自动读回或安全重试使用。
+    /// Submit the verified single settings for snapshot creation; keep the mount status unchanged for automatic recovery or safe retrying in case of failures.
     ///
     /// @author kongweiguang
     fn submit_settings(
@@ -628,7 +630,7 @@ impl CustomAgentLauncherManager {
         cx.notify();
     }
 
-    /// 未确认的写入或偏好状态由 Root 读回；自动读回失败后只允许经 Preferences 再核对。
+    /// Unconfirmed write operations or preference settings are read back from the Root. If automatic read-back fails, only after verification through the Preferences can the data be confirmed to be correct.
     ///
     /// @author kongweiguang
     fn request_readback(&mut self, cx: &mut Context<Self>) {
@@ -647,14 +649,14 @@ impl CustomAgentLauncherManager {
         cx.notify();
     }
 
-    /// 从 Preferences 返回时沿用同一事件路径读取设置，避免以表单内容冒充持久化回执。
+    /// When returning from Preferences, the same event path is used to read the settings, thereby avoiding any confusion between form data and persistent confirmation messages.
     ///
     /// @author kongweiguang
     pub(crate) fn request_readback_from_root(&mut self, cx: &mut Context<Self>) {
         self.request_readback(cx);
     }
 
-    /// 关闭不触发隐藏写入或额外确认；忙态期间保留弹框以免丢失正在核对的事务。
+    /// Disabling this feature prevents any hidden writes or additional confirmations from occurring. During busy periods, pop-ups are still displayed to ensure that transactions being processed aren’t lost.
     ///
     /// @author kongweiguang
     fn request_close(&mut self, cx: &mut Context<Self>) {
@@ -664,7 +666,7 @@ impl CustomAgentLauncherManager {
         cx.emit(CustomAgentManagerEvent::Close);
     }
 
-    /// 头部采用共享对话留白与标题字号，去掉冗长常驻副标题；异步写入时仍锁定唯一关闭入口。
+    /// The header uses shared dialog placeholders and consistent font sizes for titles. Long, unnecessary subtitles are removed. The unique entry point for asynchronous writing is still locked.
     ///
     /// @author kongweiguang
     fn render_header(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -703,8 +705,9 @@ impl CustomAgentLauncherManager {
             )
     }
 
-    /// 侧栏复用共享间距、字号和图标令牌；列表行去掉多余不透明方盒与装饰性铅笔图标，
-    /// 删除确认弹框只呈现一次后果说明，不嵌套多余卡片。
+    /// The sidebars reuse shared spacing, font sizes, and icon tokens. The list items are
+    /// simplified by removing unnecessary opaque boxes and decorative pencil icons. Confirmation
+    /// pop-ups are presented only once, and no additional cards are included within the list.
     ///
     /// @author kongweiguang
     fn render_saved_agents(
@@ -967,8 +970,11 @@ impl CustomAgentLauncherManager {
         sidebar
     }
 
-    /// 表单全面消费共享令牌与 `theme.field_surface()`，窄窗移除残留最小宽度避免水平裁切；
-    /// 字符计数仅在接近或超过上限时提示，动作底栏复用 `ui_surface::dialog_actions`。
+    /// The form utilizes comprehensive consumption sharing tokens along with
+    /// `theme.field_surface()`. Any remaining whitespace within the narrow window area is removed
+    /// to avoid horizontal cutting. Character count notifications are only displayed when the limit
+    /// is approached or exceeded. The action bar uses `ui_surface::dialog_actions` for display
+    /// purposes.
     ///
     /// @author kongweiguang
     fn render_editor(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1182,7 +1188,7 @@ impl CustomAgentLauncherManager {
             )
     }
 
-    /// Root 弹层统一拥有面板背景、边框和圆角；管理器只布局内容并裁剪滚动区，避免重复表面露角。
+    /// The popover has a unified background, border, and rounded corners; the manager only arranges the content and clips the scroll area, avoiding duplicate surfaces.
     ///
     /// @author kongweiguang
     fn render_content(
@@ -1267,7 +1273,7 @@ impl CustomAgentLauncherManager {
 }
 
 impl Render for CustomAgentLauncherManager {
-    /// 主题令牌跟随系统并投影右栏局部色阶；窄视口将列表放上方，编辑器只在确认后重置。
+    /// The theme token follows the system and projects the local color scale of the right rail; the narrow viewport displays the list above, and the editor only resets after confirmation.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1296,7 +1302,7 @@ impl Render for CustomAgentLauncherManager {
     }
 }
 
-/// 名称与命令在领域验证前 trim，并按现有 application 约束检查字符数和唯一性。
+/// The name and command should be trimmed before domain validation, and the number of characters as well as uniqueness should be checked according to existing application constraints.
 ///
 /// @author kongweiguang
 fn validate_custom_agent_fields(
@@ -1342,7 +1348,7 @@ fn validate_custom_agent_fields(
     Ok(())
 }
 
-/// 单项保存只在当前表单有效且没有进行中的写入或配置核对时启用。
+/// Single-item saving is only available when the current form is valid, and there are no ongoing writes or configuration checks being performed.
 ///
 /// @author kongweiguang
 fn manager_save_disabled(
@@ -1354,7 +1360,7 @@ fn manager_save_disabled(
     busy || readback_required || preferences_review_required || !editor_valid
 }
 
-/// 从本次待提交快照移除定义；只有被删项正是选择值时才回退 Codex。
+/// Remove the definition from the snapshot that is pending submission. The Codex will only fall back when the deleted item is selected.
 ///
 /// @author kongweiguang
 fn remove_custom_agent(settings: &mut AgentLauncherSettings, id: &str) -> bool {
@@ -1371,8 +1377,10 @@ fn remove_custom_agent(settings: &mut AgentLauncherSettings, id: &str) -> bool {
     true
 }
 
-/// 在独立提交快照中按稳定 ID 新增或替换定义；仅新增时把新定义设为当前选择，
-/// 编辑已有定义保留原 `selected_agent_key`，避免维护列表时意外切换当前启动器。
+/// In the standalone snapshot submission process, add or replace definitions based on the stable
+/// ID. When adding a new definition, set it as the current selection. If you edit an existing
+/// definition, keep the original `selected_agent_key` to avoid accidentally switching the current
+/// launcher during maintenance of the list.
 ///
 /// @author kongweiguang
 fn upsert_custom_agent(
@@ -1409,7 +1417,7 @@ fn upsert_custom_agent(
     Ok(id)
 }
 
-/// 仅接受领域定义已有的内置 key 或自定义 canonical UUID key。
+/// Only those built-in keys defined in the domain, or custom canonical UUID keys, are accepted.
 ///
 /// @author kongweiguang
 fn launcher_key(value: &str) -> Option<AgentLauncherKey> {
@@ -1422,7 +1430,7 @@ fn launcher_key(value: &str) -> Option<AgentLauncherKey> {
     AgentLauncherKey::new(value.to_owned(), provider).ok()
 }
 
-/// 列表只显示 shell 可执行文件名而隐藏参数，避免普通摘要暴露可能包含的敏感值。
+/// The list only displays the name of the shell executable file, while hiding the parameters. This helps to prevent sensitive values from being exposed in the general summary.
 ///
 /// @author kongweiguang
 fn custom_agent_executable_name(command: &str) -> String {
@@ -1463,7 +1471,7 @@ fn custom_agent_executable_name(command: &str) -> String {
         .unwrap_or_else(|| crate::locale::text("自定义命令", "Custom command").to_string())
 }
 
-/// 同步两个输入实体而不把回填误解释成一次用户输入。
+/// Synchronizes the two input entities without treating programmatic backfill as user input.
 ///
 /// @author kongweiguang
 fn set_manager_inputs(
@@ -1478,7 +1486,7 @@ fn set_manager_inputs(
     command.update(cx, |input, cx| input.set_value(command_value, window, cx));
 }
 
-/// 字段标签消费共享次级文字与相对行高，在 200% 缩放下不发生裁切。
+/// Field labels consume the shared secondary text and relative line height. When scaled down to 200%, there is no cutting occurring.
 ///
 /// @author kongweiguang
 fn manager_field_label(zh: &'static str, en: &'static str, theme: ThemeTokens) -> impl IntoElement {

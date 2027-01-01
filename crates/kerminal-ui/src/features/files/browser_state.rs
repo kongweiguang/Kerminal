@@ -1,4 +1,4 @@
-//! 左右文件浏览面板的状态容器、键盘焦点、排序与导航历史纯状态规则。
+//! It involves the state containers for the left and right file browsing panels, the keyboard focus, as well as rules governing sorting and navigation history.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_application::preferences::InterfaceDensity;
 use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry};
 use tokio_util::sync::CancellationToken;
 
-/// 缓存排序/过滤后的目录快照与有序文件名列表，使万级目录滚动/悬停帧保持零全量分配。
+/// Cache the sorted/filtered directory snapshots and the list of ordered file names, ensuring that the scrolling/hovering frames of the ten-thousand-level directories maintain zero full allocation.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -36,7 +36,7 @@ type BrowserRowSizesCacheEntry = (usize, u32, Rc<Vec<Size<Pixels>>>);
 
 use super::{endpoint_same_filesystem, selection, tree, view_mode};
 
-/// 恢复与权限回读要求目标仍存在，传输目标则可能尚未发布到父目录。
+/// The restoration and read-back operations require that the target still exists. However, it is possible that the target has not yet been transferred to the parent directory.
 ///
 /// @author kongweiguang
 pub(super) enum PendingSelection {
@@ -44,30 +44,30 @@ pub(super) enum PendingSelection {
     IfPresent(String),
 }
 
-/// 左右面板各自维护当前目录和选择，切换目标不会重建后台传输任务。
+/// The left and right panels each manage their respective directories and selections. Switching between them does not require the re-establishment of any background transmission tasks.
 pub(super) struct BrowserPanel {
     pub(super) endpoint: FileEndpoint,
-    /// 根目录读取的取消 owner 独立于 FileTreeBrowser 的子树请求生命周期。
+    /// The cancellation of root directory reading is independent of the lifecycle of the subtree requests in FileTreeBrowser.
     pub(super) root_request_cancellation: Option<RootDirectoryRequestCancellation>,
-    /// 正在读取时保留用户最新请求的目录；成功回执前 endpoint 仍是旧的已提交清单位置。
+    /// The directory requested by the user is being read into memory. Before a successful response is returned, the endpoint still refers to the old, already committed directory location.
     pub(super) requested_endpoint: Option<FileEndpoint>,
     pub(super) listing: Option<DirectoryListing>,
     pub(super) selected: Option<FileEntry>,
     pub(super) selection: selection::FileSelection,
-    /// 每侧只持有一个列表焦点句柄，虚拟行滚动复用同一复合控件焦点。
+    /// Only one list focus handle is held on each side, and the virtual row scrolling uses the same composite control for focusing.
     pub(super) list_focus_handle: Option<gpui_kit::FocusHandle>,
     pub(super) keyboard_focus: FileListKeyboardFocus,
     pub(super) pending_selection: Option<PendingSelection>,
-    /// 树子目录写操作（如 chmod）回读后按完整 endpoint 恢复选择，不借用根列表名称匹配。
+    /// After reading-back the write operations on tree directories (such as chmod), the selection can be restored using the complete endpoint. The root list name is not borrowed for matching purposes.
     pub(super) pending_tree_selection: Option<FileEndpoint>,
     pub(super) path_input: Option<Entity<InputState>>,
     pub(super) path_input_endpoint: Option<String>,
     pub(super) _path_subscription: Option<Subscription>,
     pub(super) loading: bool,
     pub(super) directory_error: Option<String>,
-    /// 失败读取仍指向原请求，重试不能退回保留旧清单的已提交目录。
+    /// Even after a failure in reading the data, the original request still points to the same resource. Retries cannot revert to the submitted directories that were previously retained in the old list.
     pub(super) failed_directory: Option<FileEndpoint>,
-    /// 仅最近仍可续接的握手保留资格，重试原请求时消费。
+    /// Only those handshake qualifications that can still be renewed recently are considered. The original request will be retried with these qualifications.
     pub(super) host_key_endpoint: Option<FileEndpoint>,
     pub(super) generation: u64,
     listing_revision: u64,
@@ -77,9 +77,9 @@ pub(super) struct BrowserPanel {
     pub(super) sort: FileSort,
     pub(super) entry_filter: view_mode::FileEntryFilter,
     pub(super) navigation_history: NavigationHistory,
-    /// 纯渲染缓存：仅在目录/排序/筛选/隐藏开关变化时重建，不触发 `cx.notify()`。
+    /// Pure render cache: Only recreated when the directory, sorting, filtering, or hiding options change. It does not trigger `cx.notify()`.
     projection_cache: RefCell<Option<BrowserProjectionCacheEntry>>,
-    /// 缓存虚拟列表 `Size` 数组，确保稳态滚动/悬停帧 O(1) 复用且零万级分配。
+    /// Cache the `Size` array to ensure O(1) reuse for steady-state scrolling/hovering operations, with minimal allocation overhead.
     row_sizes_cache: RefCell<Option<BrowserRowSizesCacheEntry>>,
 }
 
@@ -88,7 +88,7 @@ pub(super) struct RootDirectoryRequestCancellation {
     pub(super) cancellation: CancellationToken,
 }
 
-/// 键盘活动项按目录与文件名绑定；虚拟列表滚动和排序不会留下行索引焦点。
+/// The keyboard shortcuts are associated with directories and file names. The scrolling and sorting functions of the virtual list do not retain any focus on individual lines.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub(super) struct FileListKeyboardFocus {
     pub(super) active_name: Option<String>,
 }
 
-/// 键盘事件绑定到绘制帧的目标、顺序和尺寸，避免在缩放或切换目录时混用不同快照。
+/// Bind keyboard events to the target, order, and size of the drawing frame. This prevents the mixing of different snapshots during zooming or directory switching.
 ///
 /// @author kongweiguang
 pub(super) struct FileListNavigation<'a> {
@@ -108,7 +108,7 @@ pub(super) struct FileListNavigation<'a> {
     pub(super) row_height: f32,
 }
 
-/// 将文件列表行高统一映射到共享 `UiMetrics::row_height`，使列表与树形模式行高完全一致。
+/// The row height of all file list items is uniformly set to `UiMetrics::row_height`, ensuring that the list matches exactly the row height of the tree structure.
 ///
 /// @author kongweiguang
 pub(super) fn file_list_row_height(density: InterfaceDensity) -> f32 {
@@ -117,7 +117,7 @@ pub(super) fn file_list_row_height(density: InterfaceDensity) -> f32 {
         .as_f32()
 }
 
-/// 支持相邻、按视口翻页与首尾定位；翻页留一行上下文并在列表边界钳制。
+/// Supports paging by adjacent items, based on viewport positions, as well as navigation to the beginning and end of the list. Paging preserves a line of context at the end of the list, and the list boundaries are constrained accordingly.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +131,7 @@ pub(super) enum FileListMovement {
 }
 
 impl FileListKeyboardFocus {
-    /// 目录身份改变时清除活动文件；同目录刷新会由可见项回读再裁剪。
+    /// When the directory’s identity changes, active files are cleared; refreshing within the same directory will involve reading back from visible items and then clipping them.
     ///
     /// @author kongweiguang
     pub(super) fn reset_for_directory(&mut self, directory: &FileEndpoint) {
@@ -141,7 +141,7 @@ impl FileListKeyboardFocus {
         }
     }
 
-    /// 目录回读后清理已消失项，避免旧文件名成为下一次范围移动的起点。
+    /// After reading-back, clear any disappeared items to prevent old file names from becoming the starting point for the next range movement.
     ///
     /// @author kongweiguang
     pub(super) fn retain_visible(&mut self, directory: &FileEndpoint, visible_names: &[String]) {
@@ -155,7 +155,7 @@ impl FileListKeyboardFocus {
         }
     }
 
-    /// 将鼠标或键盘命中绑定到当前目录中的稳定名称，而不是虚拟行的瞬时索引。
+    /// Hit the stable name bound to the current directory with the mouse or keyboard, rather than the temporary index of the virtual row.
     ///
     /// @author kongweiguang
     pub(super) fn set_active(
@@ -170,7 +170,7 @@ impl FileListKeyboardFocus {
         }
     }
 
-    /// 按当前投影移动活动项；翻页以视口行数减一保留上下文，空视口也至少前进一行。
+    /// Move the active item based on the current projection position. Page through the content, keeping the context intact by reducing the number of lines in the viewport by one. In case of an empty viewport, at least one line should be added to the viewport.
     ///
     /// @author kongweiguang
     pub(super) fn move_active(
@@ -203,7 +203,7 @@ impl FileListKeyboardFocus {
         Some(next)
     }
 
-    /// 仅对当前目录且仍处于当前投影中的项目报告活动身份，供渲染和操作入口复核。
+    /// It only reports the activity status of items in the current directory that are still in the current projection, for review by those responsible for rendering and operations.
     ///
     /// @author kongweiguang
     pub(super) fn active_name<'a>(
@@ -219,7 +219,7 @@ impl FileListKeyboardFocus {
             .filter(|active| visible_names.iter().any(|name| name == active))
     }
 
-    /// 切换到无可见目标的文件系统时撤销旧路径上的活动行。
+    /// Switch to a file system with no visible targets, and cancel any activities related to the old path.
     ///
     /// @author kongweiguang
     pub(super) fn clear(&mut self) {
@@ -228,7 +228,7 @@ impl FileListKeyboardFocus {
     }
 }
 
-/// 每个浏览侧只记录当前路径是否离开过初始目录；共享工作台据此决定是否应用主机本地起始目录。
+/// Each browsing side only records whether the current path has ever left the initial directory. The shared workspace then decides whether to apply the local starting directory of the host machine.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -238,7 +238,7 @@ pub(super) struct NavigationHistory {
 }
 
 impl NavigationHistory {
-    /// 初始化时当前目录就是初始目录。
+    /// The current directory is the initial directory during initialization.
     ///
     /// @author kongweiguang
     pub(super) fn new(endpoint: FileEndpoint) -> Self {
@@ -248,7 +248,7 @@ impl NavigationHistory {
         }
     }
 
-    /// 切换连接身份时重置为新的初始目录，避免旧目标影响共享工作台判断。
+    /// When switching between connection identities, the directory is reset to its initial state. This prevents the old target from affecting the determination made by the shared workspace.
     ///
     /// @author kongweiguang
     pub(super) fn reset(&mut self, endpoint: FileEndpoint) {
@@ -256,7 +256,7 @@ impl NavigationHistory {
         self.moved = false;
     }
 
-    /// 只有真正切换目录才标记离开初始路径；重复打开当前目录不改变判断。
+    /// Only when the directory is actually changed does it indicate that the current path has been left. Reopening the same directory does not affect this determination.
     ///
     /// @author kongweiguang
     pub(super) fn push(&mut self, endpoint: FileEndpoint) {
@@ -267,7 +267,7 @@ impl NavigationHistory {
         self.moved = true;
     }
 
-    /// 非初始目录只用于首次绑定主机时的默认目录决策。
+    /// Non-initial directories are used as default locations when a host is bound for the first time.
     ///
     /// @author kongweiguang
     pub(super) fn is_initial(&self) -> bool {
@@ -275,7 +275,7 @@ impl NavigationHistory {
     }
 }
 
-/// 紧凑文件栏区分失效、切换文件系统、保留本机浏览位置和显式 SSH 目录跟随。
+/// The compact file column indicates whether differentiation is enabled, whether the file system has been switched, whether the local browsing location is retained, and whether the explicit SSH directory is followed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -287,7 +287,7 @@ pub(super) enum CompactTargetUpdateAction {
     Unchanged,
 }
 
-/// 本机终端共享同一文件系统，切换本机 Tab 或 CWD 不覆盖手动目录；SSH 仍按主机校验并尊重显式跟随。
+/// The local terminal shares the same file system. Switching between the local Tab or CWD interfaces does not overwrite manually created directories. SSH still relies on host-based verification and respects any explicit configuration settings.
 ///
 /// @author kongweiguang
 pub(super) fn compact_target_update_action(
@@ -318,7 +318,7 @@ pub(super) fn compact_target_update_action(
     }
 }
 
-/// 共享工作台先展示本机目录，只有首次选中远端且左侧仍停留在初始路径时才采用主机本地起始目录。
+/// The shared workspace initially displays the local directory. Only when the remote directory is selected for the first time and the left-side navigation panel remains at the initial path, will the local directory of the host be used as the starting point.
 ///
 /// @author kongweiguang
 pub(super) fn should_apply_shared_host_local_start(
@@ -335,7 +335,7 @@ pub(super) fn should_apply_shared_host_local_start(
         && !left_host_locked
 }
 
-/// 中央工作台两端都必须明确选择，避免内部本机占位被当作传输来源或目标。
+/// Both ends of the central workbench must be clearly selected to prevent internal placeholders from being used as sources or targets for transmission.
 ///
 /// @author kongweiguang
 pub(super) fn can_transfer_to_other_side(
@@ -346,7 +346,7 @@ pub(super) fn can_transfer_to_other_side(
     source_side < 2 && (!host_picker_enabled || !target_unselected.into_iter().any(|value| value))
 }
 
-/// 文件列表排序仅属于各自浏览面板，避免视图排序影响冻结的传输目标。
+/// The sorting of files is only performed within each respective dashboard. This ensures that view-related sorting does not interfere with the processing of frozen transfer targets.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -355,7 +355,7 @@ pub(super) struct FileSort {
     pub(super) descending: bool,
 }
 
-/// 只对真实存在的名称、大小和修改时间列提供排序。
+/// Sorting is only available for names, sizes, and modification times that actually exist.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -367,7 +367,7 @@ pub(super) enum FileSortColumn {
 }
 
 impl FileSort {
-    /// 同一列重复点击反转顺序，改选列时从升序开始，保持目录优先规则不变。
+    /// If you click on the same column multiple times, the order of elements will be reversed. When selecting a new column, the selection will start from ascending order. The principle of prioritizing directories remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn toggle(&mut self, column: FileSortColumn) {
@@ -381,7 +381,7 @@ impl FileSort {
 }
 
 impl BrowserPanel {
-    /// 新根读取替换旧 owner，并将同一 token 交给 application executor 驱动 provider 取消。
+    /// The new root will replace the old owner, and the same token will be handed over to the application executor to cancel the provider.
     ///
     /// @author kongweiguang
     pub(super) fn begin_root_request_cancellation(&mut self, generation: u64) -> CancellationToken {
@@ -394,7 +394,7 @@ impl BrowserPanel {
         cancellation
     }
 
-    /// 目标失效、tab 离开或 panel Drop 时同步通知根 provider，不改变 tree 的子树取消状态。
+    /// When the target becomes invalid, the tab is closed, or the panel is dropped, a synchronization notification is sent to the root provider. This does not affect the cancellation status of the child trees.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_root_request_cancellation(&mut self) {
@@ -403,7 +403,7 @@ impl BrowserPanel {
         }
     }
 
-    /// 仅清理匹配的根读取 owner，迟到旧回执不能移除当前请求 token。
+    /// Only the root read owner who matches the criteria is being cleared. Old receipts that are outdated cannot be removed using the current request token.
     ///
     /// @author kongweiguang
     pub(super) fn finish_root_request_cancellation(&mut self, generation: u64) {
@@ -416,7 +416,7 @@ impl BrowserPanel {
         }
     }
 
-    /// 新面板区分已提交清单与空请求，并从无键盘滚动意图开始，避免跨目录继承旧视口目标。
+    /// The new panel distinguishes between lists that have been submitted and empty requests. It also avoids inheriting from old viewport targets, thereby preventing any potential issues related to cross-directory inheritance.
     ///
     /// @author kongweiguang
     pub(super) fn new(endpoint: FileEndpoint) -> Self {
@@ -452,7 +452,7 @@ impl BrowserPanel {
         }
     }
 
-    /// 统一写入或清空目录清单并递增 `listing_revision`，彻底杜绝分配器地址复用导致的投影缓存陈旧。
+    /// Write to or clear the directory list uniformly, and increment `listing_revision` accordingly. This ensures that the projection cache remains up-to-date, avoiding any issues caused by repeated use of the same allocator’s address.
     ///
     /// @author kongweiguang
     pub(super) fn set_listing(&mut self, listing: Option<DirectoryListing>) {
@@ -461,7 +461,7 @@ impl BrowserPanel {
         self.projection_cache.borrow_mut().take();
     }
 
-    /// 复用或按需重建当前目录的过滤排序投影；稳态渲染命中缓存时零克隆、零排序、零字符串拷贝。
+    /// Reuse or reconstruct the filter sorting projection of the current directory as needed; zero cloning, zero sorting, and zero string copying when steady-state rendering hits the cache.
     ///
     /// @author kongweiguang
     pub(super) fn cached_projection(
@@ -533,7 +533,7 @@ impl BrowserPanel {
         projection
     }
 
-    /// 复用或按需重建虚拟列表行高数组；相同行数与行高下实现 O(1) 引用克隆。
+    /// Reuse or reconstruct the virtual list row height array as needed. With the same number of rows and row heights, O(1) reference cloning is achieved.
     ///
     /// @author kongweiguang
     pub(super) fn cached_row_sizes(
@@ -561,7 +561,7 @@ impl BrowserPanel {
 }
 
 impl Drop for BrowserPanel {
-    /// panel 释放时取消根目录与子树读取，避免关闭的视图继续拥有远程工作。
+    /// When the panel is released, the reading of the root directory and its subdirectories is canceled, preventing the closed views from continuing to have remote access.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {

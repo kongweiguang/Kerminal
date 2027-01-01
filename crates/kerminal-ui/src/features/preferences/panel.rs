@@ -1,4 +1,4 @@
-//! 偏好设置面板的用例协调、草稿状态与配置恢复边界。
+//! Use-case coordination, draft state, and configuration recovery boundaries of the preferences panel.
 //!
 //! @author kongweiguang
 
@@ -84,61 +84,61 @@ mod vault;
 mod workbench_layout;
 use forms::{set_input, set_textarea};
 
-/// 偏好页面只向根视图发出已保存主题和返回意图，不直接重配整个工作台。
+/// Preference pages only emit the saved theme and a return intent to the root view; they never reconfigure the whole workbench directly.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreferencesEvent {
-    /// 确认 Profile 配置变化后刷新共享目录，不触碰已有终端会话。
+    /// Refresh the shared directory after confirming profile configuration changes, without touching existing terminal sessions.
     ProfilesChanged,
-    /// 首次读取完成后向根视图提供完整运行设置，覆盖异步构造后的订阅时序。
+    /// Provide the complete runtime settings to the root view once the first read completes, covering subscription timing after async construction.
     SettingsLoaded(SettingsSnapshot),
-    /// 有效输入立即投影到工作台，持久化确认独立于运行态预览。
+    /// Project valid input into the workbench immediately; persistence confirmation is independent of the runtime preview.
     SettingsPreview(SettingsSnapshot),
-    /// 仅在 application 确认 settings TOML 已 CAS 保存后发送完整快照供根视图增量应用。
+    /// Only after application confirms the settings TOML was CAS-saved does it send the full snapshot for the root view to apply incrementally.
     SettingsSaved(SettingsSnapshot),
-    /// 自定义 Agent 管理器专用确认；仅在 CAS 成功或无变化且设置快照已核实时发送。
+    /// Dedicated confirmation for the custom Agent manager; only sent when CAS succeeded or nothing changed and the settings snapshot is verified.
     AgentLauncherSaved(AgentLauncherSettings),
-    /// 管理器保存失败保留稳定机器码，Root 按冲突、未知结果等不同恢复路径处理。
+    /// Manager save failure keeps the stable machine code; Root handles conflict, outcome-unknown, and other recovery paths.
     AgentLauncherSaveFailed {
         code: PublicErrorCode,
         message: String,
     },
-    /// 管理器只读回自身提交涉及的最新 Agent launcher 配置，不替换其它偏好草稿。
+    /// The manager only reads back the latest Agent launcher config touched by its own submission, never replacing other preference drafts.
     AgentLauncherReadBack {
         settings: AgentLauncherSettings,
         retry_allowed: bool,
     },
-    /// 管理器读取当前配置失败；不能据此启用上次未知写入的重试。
+    /// Failed to read current configuration in the manager; this must not enable retrying the last unknown write.
     AgentLauncherReadBackFailed { message: String },
-    /// 只确认此 request 的持久化布局；Root 不得用旧收据恢复较新的运行态布局。
+    /// Only confirm the persisted layout of this request; Root must not use stale receipts to roll back newer runtime layouts.
     WorkbenchLayoutPersisted {
         request_id: u64,
         layout: WorkbenchLayoutSettings,
     },
-    /// 布局写入失败仍保留最后意图；未知或冲突必须先核对，不能自动重放。
+    /// Layout write failure keeps the last intent; unknown or conflict outcomes must be verified first and never auto-replayed.
     WorkbenchLayoutSaveFailed {
         request_id: u64,
         code: PublicErrorCode,
         message: String,
     },
-    /// 用户完成 dirty-close 选择后请求 Root 恢复打开设置前的工作区页面。
+    /// After the user finishes the dirty-close choice, request Root to restore the workspace page that was open before settings.
     CloseRequested,
-    /// 从主机编辑表单跳转至设置页时，用户点击顶部上下文条请求返回主机编辑表单。
+    /// When jumping to settings from the host editing form, the user clicks the top context bar to request returning to the host form.
     ReturnToHostEditorRequested,
-    /// 扩展页请求重启；设置弹框保留，Root 负责会话确认与退出收尾。
+    /// The extensions page requests a restart; the settings dialog stays open while Root handles session confirmation and exit finishing.
     ExtensionsRestartRequested,
-    /// 确认层显隐变化时更新 Root 焦点陷阱，避免同时注册父子陷阱。
+    /// Update Root's focus trap when confirmation overlays show or hide, avoiding parent and child traps being registered at once.
     LeaveConfirmationChanged,
-    /// 未保存草稿需要退出确认；Root 确保设置窗口可见并保留当前退出意图。
+    /// Unsaved drafts require exit confirmation; Root keeps the settings window visible and preserves the current exit intent.
     QuitConfirmationRequested,
-    /// 用户确认丢弃偏好草稿后，根视图继续检查其它编辑器并串行执行退出。
+    /// After the user confirms discarding preference drafts, the root view continues checking other editors and serializes exit.
     QuitConfirmed,
-    /// 用户取消偏好草稿的退出确认，RootView 保留当前应用状态。
+    /// When the user cancels preference draft exit confirmation, RootView keeps the current application state.
     QuitCancelled,
-    /// 有后台事务或未知回执时暂缓退出；根视图清除本次意图但保留更新请求。
+    /// Defer exit while background transactions or unknown receipts exist; the root view clears this intent but keeps the update request.
     QuitDeferred { message: String },
 }
 
-/// 成功反馈保留业务语义，让 footer 在当前语言下渲染而非缓存旧语言字符串。
+/// Success feedback keeps business semantics so the footer renders it in the current language instead of caching a stale-language string.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +148,7 @@ pub(super) enum SettingsSuccessStatus {
 }
 
 impl SettingsSuccessStatus {
-    /// 按当前语言即时生成反馈；保存状态使用 main 的短标签，切换语言后不保留旧字符串。
+    /// Generate feedback on the fly in the current language; save status uses main's short label and never keeps old strings after switching languages.
     ///
     /// @author kongweiguang
     pub(super) fn message(self, language: crate::locale::UiLanguage) -> &'static str {
@@ -161,7 +161,7 @@ impl SettingsSuccessStatus {
     }
 }
 
-/// 配置根目录请求状态区分尚未返回与仅被操作系统受理，避免声称文件管理器已显示。
+/// Config-root request status distinguishes not-yet-returned from merely accepted by the OS, avoiding claiming the file manager is already shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecoveryDirectoryStatus {
     Requesting,
@@ -169,7 +169,7 @@ pub(super) enum RecoveryDirectoryStatus {
     Failed(String),
 }
 
-/// 语言下拉的内部值保持稳定枚举，显示标签从当前全局语言动态生成。
+/// The language dropdown keeps a stable internal enum, with display labels generated dynamically from the current global language.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -180,7 +180,7 @@ pub(super) struct InterfaceLanguageOption {
 impl SearchableListItem for InterfaceLanguageOption {
     type Value = InterfaceLanguage;
 
-    /// 搜索标签跟随应用当前语言变化，持久化值仍使用稳定枚举而非翻译文案。
+    /// Search labels follow the application's current language, while persisted values use stable enums instead of translated copy.
     ///
     /// @author kongweiguang
     fn title(&self) -> SharedString {
@@ -191,7 +191,7 @@ impl SearchableListItem for InterfaceLanguageOption {
         }
     }
 
-    /// 下拉确认只回传配置枚举，避免将本地化标签写回 settings 文件。
+    /// Dropdown confirmation only returns the config enum, avoiding writing localized labels back into the settings file.
     ///
     /// @author kongweiguang
     fn value(&self) -> &Self::Value {
@@ -199,7 +199,7 @@ impl SearchableListItem for InterfaceLanguageOption {
     }
 }
 
-/// 固定顺序构造三种界面语言，保证下拉显示、搜索和保存使用同一枚举集合。
+/// Construct the three UI languages in a fixed order so dropdown display, search, and saving use the same enum set.
 ///
 /// @author kongweiguang
 fn interface_language_options() -> Vec<InterfaceLanguageOption> {
@@ -213,7 +213,7 @@ fn interface_language_options() -> Vec<InterfaceLanguageOption> {
     .collect()
 }
 
-/// 当前 OS 选择对应平台的快捷键冲突校验规则，编辑页仍可配置全部平台。
+/// The current OS selects the corresponding platform shortcut-conflict validation rule, while the editing page can still configure all platforms.
 ///
 /// @author kongweiguang
 pub(super) fn keyboard_platform() -> super::KeyboardPlatform {
@@ -235,7 +235,7 @@ pub(super) fn keyboard_platform() -> super::KeyboardPlatform {
     }
 }
 
-/// 将稳定错误类别映射为双语安全提示；中文保留 application 脱敏上下文，英语不泄露原文。
+/// Map stable error categories to bilingual safe hints; Chinese keeps application redacted context while English does not leak the original text.
 pub(super) fn localized_error(error: &AppError) -> String {
     let english = match error.public_code() {
         PublicErrorCode::Invalid => "The input is invalid. Review the field guidance.",
@@ -263,7 +263,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
     crate::locale::text(error.public_message(), english).to_string()
 }
 
-/// 偏好页面的导航区域，各动作分别调用配置或凭据应用用例。
+/// Navigation area of the preferences page; each action invokes a configuration or credential application use case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PreferencesSection {
     Appearance,
@@ -283,7 +283,7 @@ pub(super) enum PreferencesSection {
     ConfigurationSync,
 }
 
-/// settings 文本输入的领域字段映射；解析失败时保留 UI 草稿文本并阻止保存。
+/// Domain field mapping of settings text inputs; parse failures keep the UI draft text and block saving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsTextField {
     FontFamily,
@@ -305,7 +305,7 @@ pub(super) enum SettingsTextField {
     NotificationThrottle,
 }
 
-/// Profile 表单输入字段，args/env 按行编辑并在进入 application 用例前解析。
+/// Profile form input fields; args/env are edited line by line and parsed before entering application use cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ProfileTextField {
     Name,
@@ -315,14 +315,14 @@ pub(super) enum ProfileTextField {
     Environment,
 }
 
-/// 自定义启动器的草稿字段在入库前单独校验，不混入已持久化的 Agent 定义。
+/// Draft fields of custom launchers are validated separately before persistence, never mixed into persisted Agent definitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AgentLauncherTextField {
     Name,
     Command,
 }
 
-/// 平台快捷键字段区分 Windows、Linux 与 macOS，保留 Option 的缺省/显式空值语义。
+/// Platform shortcut fields distinguish Windows, Linux, and macOS, preserving Option's absent/explicit-empty semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ShortcutBindingField {
     Windows,
@@ -330,17 +330,17 @@ pub(super) enum ShortcutBindingField {
     Mac,
 }
 
-/// 平台绑定写入意图；只有 Linux 允许清除覆盖并恢复 Windows 字段回退。
+/// Platform binding write intent; only Linux allows clearing overrides and falling back to Windows fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::features::preferences) enum ShortcutBindingUpdate {
-    /// 为该平台写入明确的按键组合。
+    /// Write an explicit key combination for this platform.
     Set(String),
-    /// 仅 Linux：删除专用覆盖，重新跟随回退语义。
+    /// Linux only: remove the dedicated override and follow fallback semantics again.
     Inherit,
 }
 
 impl ShortcutBindingField {
-    /// 由设置页平台还原持久字段，避免调用方按字符串或位置猜测。
+    /// Restore the persisted field by platform from the settings page, avoiding callers guessing by string or position.
     ///
     /// @author kongweiguang
     pub(super) const fn from_editor_platform(platform: super::KeyboardPlatform) -> Self {
@@ -351,7 +351,7 @@ impl ShortcutBindingField {
         }
     }
 
-    /// 设置页选项与持久字段共用同一枚举身份，避免渲染和写入各维护一份映射。
+    /// Settings page options and persisted fields share the same enum identity, avoiding separate mappings for rendering and writing.
     ///
     /// @author kongweiguang
     pub(super) const fn editor_platform(self) -> super::KeyboardPlatform {
@@ -362,7 +362,7 @@ impl ShortcutBindingField {
         }
     }
 
-    /// 录制、恢复默认和冲突校验必须命中同一个平台快照，避免跨平台误判。
+    /// Recording, restoring defaults, and conflict checks must hit the same platform snapshot, avoiding cross-platform misjudgment.
     ///
     /// @author kongweiguang
     pub(super) const fn platform(self) -> crate::keybindings::KeybindingPlatform {
@@ -373,7 +373,7 @@ impl ShortcutBindingField {
         }
     }
 
-    /// 错误键使用稳定的配置字段名，不跟随界面语言或平台名称变化。
+    /// Error keys use stable configuration field names, never changing with UI language or platform names.
     ///
     /// @author kongweiguang
     pub(super) const fn key(self) -> &'static str {
@@ -385,7 +385,7 @@ impl ShortcutBindingField {
     }
 }
 
-/// 固定设置字段使用 GPUI Kit 输入状态，便于在异步 reload/save 后同步控件值。
+/// Fixed settings fields use GPUI Kit input state, keeping controls in sync after async reload/save.
 pub(super) struct SettingsInputs {
     pub(super) font_family: Entity<InputState>,
     pub(super) font_fallbacks: Entity<InputState>,
@@ -406,7 +406,7 @@ pub(super) struct SettingsInputs {
     pub(super) notification_throttle: Entity<InputState>,
 }
 
-/// Profile 表单输入状态。环境变量只编辑明文配置值，不包含或接触 vault 凭据。
+/// Profile form input state. Environment variables only edit plaintext config values and never contain or touch vault credentials.
 pub(super) struct ProfileInputs {
     pub(super) name: Entity<InputState>,
     pub(super) shell: Entity<InputState>,
@@ -415,7 +415,7 @@ pub(super) struct ProfileInputs {
     pub(super) environment: Entity<TextareaState>,
 }
 
-/// Agent Launcher 两个临时输入不进入设置草稿，只有点击添加后才成为可保存的定义。
+/// Agent Launcher's two temporary inputs do not enter the settings draft; they become savable definitions only after clicking Add.
 pub(super) struct AgentLauncherInputs {
     pub(super) name: Entity<InputState>,
     pub(super) command: Entity<InputState>,
@@ -430,14 +430,14 @@ pub(super) enum LeaveConfirmation {
     Quit,
 }
 
-/// 删除确认冻结用户看到的目标与版本，监听回执不能把同一次确认转移给其他 Profile。
+/// Delete confirmation freezes the target and revision shown to the user; watcher receipts must not transfer the same confirmation to another Profile.
 pub(super) struct PendingProfileDelete {
     pub(super) id: String,
     pub(super) revision: ConfigRevision,
     pub(super) name: String,
 }
 
-/// 每种确认各自拥有焦点身份和恢复目标，避免迟到回调覆盖后来的弹层。
+/// Each confirmation kind owns its focus identity and restoration target, avoiding late callbacks overwriting later overlays.
 pub(super) struct LeaveConfirmationFocus {
     pub(super) container: FocusHandle,
     pub(super) keep_editing: FocusHandle,
@@ -447,7 +447,7 @@ pub(super) struct LeaveConfirmationFocus {
 }
 
 impl LeaveConfirmationFocus {
-    /// 焦点句柄在面板生命周期内稳定，按钮可在弹层首次绘制后立即接收焦点。
+    /// The focus handle stays stable across the panel lifetime, letting buttons receive focus immediately on the overlay's first paint.
     ///
     /// @author kongweiguang
     fn new(cx: &mut Context<PreferencesPanel>) -> Self {
@@ -461,10 +461,10 @@ impl LeaveConfirmationFocus {
     }
 }
 
-/// settings 与 Profile 页面状态只保存 typed 快照和 opaque revision，文件访问由 application 负责。
+/// Settings and Profile page state only keeps typed snapshots and opaque revisions; file access is handled by application.
 pub struct PreferencesPanel {
     pub(super) external_plugins: external_plugins::ExternalPreferencesState,
-    /// 扩展中心直接内嵌设置正文，不再经中央内容宿主持有独立页面。
+    /// The extensions center embeds directly into the settings content instead of holding an independent page in the central content host.
     pub(super) extensions: extensions::ExtensionsPreferencesState,
     screen_color_sampling: color_sampling::ScreenColorSamplingState,
     settings_autosave: autosave::SettingsAutosaveState,
@@ -519,10 +519,10 @@ pub struct PreferencesPanel {
     pub(super) profile_delete_outcome_unknown: bool,
     pub(super) profile_unknown_readback: Option<Option<VersionedProfile>>,
     pub(super) section: PreferencesSection,
-    /// 当前窗口已注册的外部插件工具展示元数据，供“工具栏”分类动态呈现插件名称、说明与图标。
+    /// Display metadata of external plugin tools registered for the current window, letting the toolbar category dynamically show plugin names, descriptions, and icons.
     pub(super) registered_plugin_tools:
         Vec<(ToolRailToolId, crate::plugins::tools::ToolPresentation)>,
-    /// 由主机编辑表单跳转进入设置页时显示顶部轻量返回条，默认隐藏。
+    /// Show a light top return bar when entering settings from the host editing form; hidden by default.
     pub(super) return_to_host_editor: bool,
     pub(super) navigation_search: Entity<InputState>,
     pub(super) navigation_search_query: String,
@@ -564,12 +564,12 @@ pub struct PreferencesPanel {
     pub(super) status: Option<String>,
     pub(super) status_is_error: bool,
     pub(super) settings_success_status: Option<SettingsSuccessStatus>,
-    /// 管理器 CAS 事务的自有回执状态；失败读回只投影 Agent 字段，不重置共享设置草稿。
+    /// Dedicated receipt state of the manager's CAS transaction; failure read-back only projects Agent fields without resetting the shared settings draft.
     agent_launcher_manager: custom_agent::AgentLauncherManagerState,
-    /// 有界的末意图/在途关联，不复制 ConfigDraft 的保存状态机。
+    /// Bounded last-intent/in-flight association; does not duplicate ConfigDraft's save state machine.
     workbench_layout_requests: workbench_layout::WorkbenchLayoutRequests,
     pub(super) loading_settings: bool,
-    /// 只投影最新 revision 读取的忙态，不替代 ConfigDraft 或阻止 watcher 更新代次。
+    /// Only project the busy state of the latest revision read; never replaces ConfigDraft or blocks watcher generation updates.
     pub(super) settings_readback_running: bool,
     pub(super) loading_profiles: bool,
     settings_load_generation: u64,
@@ -588,7 +588,7 @@ pub struct PreferencesPanel {
     pub(super) pending_profile_delete: Option<PendingProfileDelete>,
     pub(super) profile_list_error: Option<String>,
     pub(super) settings_error: Option<String>,
-    // 订阅对象只用于保持 GPUI 输入监听存活；订阅本身不需要被主动读取。
+    /// The subscription object only keeps GPUI input listeners alive; its value does not need to be actively read.
     pub(super) _settings_subscriptions: Vec<Subscription>,
     pub(super) _profile_subscriptions: Vec<Subscription>,
     pub(super) _agent_launcher_subscriptions: Vec<Subscription>,
@@ -596,7 +596,7 @@ pub struct PreferencesPanel {
     pub(super) custom_agent_command: String,
 }
 
-/// 将偏好面板长期依赖集中装配，避免构造参数次序掩盖各服务的可选性。
+/// Assemble the preferences panel's long-lived dependencies in one place, avoiding constructor parameter order masking service optionality.
 ///
 /// @author kongweiguang
 pub(crate) struct PreferencesPanelServices {
@@ -614,7 +614,7 @@ pub(crate) struct PreferencesPanelServices {
 }
 
 impl PreferencesPanel {
-    /// 使用 composition root 注入的服务；输入和确认焦点由面板保留，避免重绘丢失身份。
+    /// Services injected by the composition root; input and confirmation focus are retained by the panel so redraws do not lose identity.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -833,21 +833,21 @@ impl PreferencesPanel {
         panel
     }
 
-    /// 由组合根提供有界文件读取服务，使面板只负责选择文件和更新草稿。
+    /// Bounded file-reading service provided by the composition root, keeping the panel responsible only for choosing files and updating drafts.
     /// @author kongweiguang
     pub fn with_theme_import_loader(mut self, loader: Arc<dyn ThemeImportFileLoader>) -> Self {
         self.theme_import_loader = Some(loader);
         self
     }
 
-    /// 保留组合根注入接口供本地主机入口使用；Profile 模板自身不再拥有分组。
+    /// Keep the composition root injection interface for the local host entry; Profile templates themselves no longer have groups.
     /// @author kongweiguang
     pub fn with_host_management_service(mut self, service: HostManagementService) -> Self {
         self.host_management = Some(service);
         self
     }
 
-    /// 旧入口兼容打开未分组模板，组身份只属于主机，不能写回 Profile 草稿。
+    /// Legacy entry compatibility opens ungrouped templates; group identity belongs only to hosts and must not be written back into Profile drafts.
     /// @author kongweiguang
     pub fn begin_local_profile_editor(
         &mut self,
@@ -861,7 +861,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 按需同时读取 settings 与 profile typed 快照；页面不在 GPUI 线程访问文件或仓储。
+    /// Read typed settings and profile snapshots together on demand; the page never accesses files or repositories on the GPUI thread.
     fn ensure_loaded(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings_load_started {
             self.settings_load_started = true;
@@ -873,7 +873,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 根视图在启动设置读取和主题保存事件后同步此值，使面板自身也服从显式浅深主题。
+    /// The root view syncs this value after startup settings reads and theme-save events so the panel also obeys the explicit light/dark theme.
     pub fn set_theme_mode(&mut self, mode: super::ThemeMode, cx: &mut Context<Self>) {
         if self.theme_mode != mode {
             self.theme_mode = mode;
@@ -881,7 +881,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 输入只更新结果列表；与 main 一样，用户选择结果后才切页和定位。
+    /// Input only updates the result list; as in main, pages switch and scroll only after the user picks a result.
     /// @author kongweiguang
     pub(crate) fn update_navigation_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.navigation_search_query != query {
@@ -890,12 +890,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// Root 的 settings.keybindings 动作复用面板导航；只切换显示，不保存或丢弃任一草稿，关闭仍走双草稿保护。
+    /// Root's settings.keybindings action reuses panel navigation; it only switches display without saving or discarding any draft, and close still runs dual-draft protection.
     pub fn select_keybindings(&mut self, cx: &mut Context<Self>) {
         self.select_section(PreferencesSection::Shortcuts, cx);
     }
 
-    /// 所有内部确认共用最上层优先的焦点策略，迟到入口不能覆盖确认内已有的用户选择。
+    /// All internal confirmations share a topmost-priority focus policy; late entries cannot override a user's existing choice inside a confirmation.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_initial_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -921,7 +921,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// Root 据此只保留最内层确认陷阱，避免 Kit 在设置和 Profile 陷阱间无序选择。
+    /// Root keeps only the innermost confirmation trap, avoiding Kit choosing arbitrarily between settings and Profile traps.
     ///
     /// @author kongweiguang
     pub(crate) fn has_leave_confirmation(&self) -> bool {
@@ -932,7 +932,7 @@ impl PreferencesPanel {
             || self.quit_confirmation
     }
 
-    /// 创建确认后捕获可恢复的面板内焦点，并仅在同一代确认仍位于顶层时转移焦点。
+    /// Capture recoverable in-panel focus after creating a confirmation, transferring focus only while the same generation remains topmost.
     ///
     /// @author kongweiguang
     pub(super) fn schedule_leave_confirmation_focus(
@@ -987,7 +987,7 @@ impl PreferencesPanel {
         });
     }
 
-    /// 仅处理同一代且仍在最上层的确认，旧帧回调不得抢走新弹层焦点。
+    /// Only handle confirmations of the same generation that are still topmost; stale-frame callbacks must not steal focus from newer overlays.
     ///
     /// @author kongweiguang
     fn is_current_leave_confirmation(
@@ -1028,7 +1028,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 只有原确认仍持有焦点时才恢复，避免被其它 Root 模态阻挡的取消抢焦点。
+    /// Restore only when the original confirmation still holds focus, avoiding a cancel blocked by another Root modal stealing focus.
     ///
     /// @author kongweiguang
     pub(super) fn restore_leave_confirmation_focus(
@@ -1069,7 +1069,7 @@ impl PreferencesPanel {
         });
     }
 
-    /// 搜索快捷键不能穿透离开确认；仅无确认时将焦点交给搜索框。
+    /// Search shortcuts must not pass through exit confirmation; focus goes to the search box only when no confirmation is active.
     ///
     /// @author kongweiguang
     pub fn focus_navigation_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1081,8 +1081,8 @@ impl PreferencesPanel {
         window.focus(&focus, cx);
     }
 
-    /// 普通入口重置正文滚动呈现，保留在途保存并重新核实上次未确认的写入结果。
-    /// 新会话换用空滚动句柄，清除旧定位请求，避免首帧按尚未测量的视口边界把顶部字段移出屏幕。
+    /// Ordinary entry resets content scroll presentation, keeps in-flight saves, and re-verifies the last unconfirmed write outcome.
+    /// New sessions use a fresh scroll handle and clear old targeting requests, avoiding first-frame moves pushing top fields off-screen against unmeasured viewport bounds.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_modal_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1099,7 +1099,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// main 的条件页面在切页时卸载 disclosure；运行态服务与保存任务不属于这些呈现状态。
+    /// main's conditional pages unmount disclosures on page switch; runtime services and save tasks are not part of those presentation states.
     ///
     /// @author kongweiguang
     pub(super) fn reset_page_disclosures(&mut self) {
@@ -1110,7 +1110,7 @@ impl PreferencesPanel {
         self.connectivity.mcp_connection_expanded = false;
     }
 
-    /// 原地刷新所有缓存输入的本地化占位符，不重建实体、查询、草稿或焦点。
+    /// Refresh localized placeholders of all cached inputs in place without rebuilding entities, queries, drafts, or focus.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1125,7 +1125,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 子控件先消费浮层 Escape；到达面板后撤销确认并恢复焦点，避免越过草稿保护。
+    /// Child controls consume overlay Escape first; when it reaches the panel, revoke confirmation and restore focus, avoiding bypassing draft protection.
     ///
     /// @author kongweiguang
     pub fn handle_escape(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1133,7 +1133,7 @@ impl PreferencesPanel {
             cx.notify();
             return;
         }
-        // 关闭最上层确认框优先于搜索清理或页面关闭，避免 Escape 越过用户确认。
+        // Closing the topmost confirmation takes priority over clearing search or closing the page, avoiding Escape bypassing user confirmation.
         if self.quit_confirmation {
             self.cancel_quit(cx);
             return;
@@ -1157,8 +1157,8 @@ impl PreferencesPanel {
         self.request_close(cx);
     }
 
-    /// 切换分类时清理一次性的页内状态提示（如复制模板、文件选择提示），防止旧提示串页；
-    /// 正在写入设置时的保存中提示保留，避免丢失实时进度反馈。
+    /// Clear one-off in-page status hints (such as template-copy or file-pick hints) when switching categories, preventing stale hints leaking across pages;
+    /// keep the saving-in-progress hint while settings are being written so live progress feedback is not lost.
     ///
     /// @author kongweiguang
     pub(super) fn clear_transient_status(&mut self) {
@@ -1173,7 +1173,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 侧栏与根快捷入口共享导航变更；切换仅改视图选择并重置当前页折叠/滚动呈现与一次性提示，不影响草稿或 revision。
+    /// Sidebar and root shortcut entries share navigation changes; switching only changes view selection and resets current-page fold/scroll presentation and one-off hints, without touching drafts or revisions.
     ///
     /// @author kongweiguang
     pub(super) fn select_section(&mut self, section: PreferencesSection, cx: &mut Context<Self>) {
@@ -1197,20 +1197,20 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 主机表单的编辑入口复用设置导航，保留 Profile 草稿和 revision。
+    /// The host form's edit entry reuses settings navigation, preserving Profile drafts and revisions.
     /// @author kongweiguang
     pub(crate) fn show_profiles(&mut self, cx: &mut Context<Self>) {
         self.select_section(PreferencesSection::Profiles, cx);
     }
 
-    /// 工作台快捷入口复用设置导航直达工具栏配置页，保留当前设置与 Profile 草稿。
+    /// The workbench shortcut entry reuses settings navigation to jump straight to the toolbar config page, preserving current settings and Profile drafts.
     ///
     /// @author kongweiguang
     pub fn show_toolbar(&mut self, cx: &mut Context<Self>) {
         self.select_section(PreferencesSection::Toolbar, cx);
     }
 
-    /// 顶栏更新提醒入口直达「关于」页面：清空可能残留的侧栏搜索过滤以保证左栏选中态一致，不丢弃当前设置或 Profile 草稿。
+    /// The topbar update reminder entry jumps straight to the About page: clear any leftover sidebar search filter to keep the left selection consistent, without discarding settings or Profile drafts.
     ///
     /// @author kongweiguang
     pub fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1222,14 +1222,14 @@ impl PreferencesPanel {
         self.focus_initial_control(window, cx);
     }
 
-    /// 判断设置面板当前是否正停留在内置「关于」分区，供顶栏更新入口同步激活态。
+    /// Check whether the settings panel is currently on the built-in About section, letting the topbar update entry sync its active state.
     ///
     /// @author kongweiguang
     pub(crate) fn is_about_selected(&self) -> bool {
         self.external_plugins.selected.is_none() && self.section == PreferencesSection::About
     }
 
-    /// 同步当前窗口已注册的外部插件工具展示信息，供工具栏配置页呈现名称、说明与图标。
+    /// Sync display info of external plugin tools registered in the current window, letting the toolbar config page show name, description, and icon.
     ///
     /// @author kongweiguang
     pub fn set_registered_plugin_tools(
@@ -1241,7 +1241,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 控制设置页顶部“返回主机编辑”轻量上下文条的显隐，不触碰草稿或当前导航分类。
+    /// Control visibility of the top "return to host editing" lightweight context bar, without touching drafts or the current navigation category.
     ///
     /// @author kongweiguang
     pub fn set_return_to_host_editor(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -1251,19 +1251,19 @@ impl PreferencesPanel {
         }
     }
 
-    /// 根视图初始加载时读取当前完整快照，避免从另一处拼装第二份运行态设置。
+    /// Read the current complete snapshot on root view initial load, avoiding assembling a second copy of runtime settings elsewhere.
     pub fn settings_snapshot(&self) -> Option<SettingsSnapshot> {
         self.settings.as_ref().map(|draft| draft.value().clone())
     }
 
-    /// 兼容根视图按单字段初始化终端色盘的调用点。
+    /// Compatible with root view call sites initializing the terminal palette by a single field.
     pub fn terminal_color_scheme(&self) -> Option<TerminalColorScheme> {
         self.settings
             .as_ref()
             .map(|draft| draft.value().terminal.color_scheme)
     }
 
-    /// 在唯一应用 runtime 中加载 typed 设置快照；下游保留取消 token 与任务追踪语义。
+    /// Load the typed settings snapshot on the single application runtime; downstream keeps cancellation token and task tracking semantics.
     fn spawn_settings_load(&mut self, cx: &mut Context<Self>) {
         let generation = self.begin_settings_load();
         let service = self.preferences.clone();
@@ -1279,7 +1279,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// Profile 查询通过 application service 执行，Profile ID 与文件路径转换留在基础设施。
+    /// Profile queries go through the application service; Profile ID and file path conversion stays in infrastructure.
     fn spawn_profile_load(&mut self, cx: &mut Context<Self>) {
         let generation = self.begin_profile_load();
         let service = self.profiles.clone();
@@ -1295,14 +1295,14 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 每次配置读取递增代次并锁住对应表单，避免迟到结果覆盖更新后的用户输入。
+    /// Every configuration read advances the generation and locks the corresponding form, avoiding late results overwriting newer user input.
     fn begin_settings_load(&mut self) -> u64 {
         self.settings_load_generation = self.settings_load_generation.wrapping_add(1).max(1);
         self.loading_settings = true;
         self.settings_load_generation
     }
 
-    /// 显式列表读取与 watcher 回执互斥；被取代的监听读回在加载完成后重新核对。
+    /// Explicit list reads and watcher receipts are mutually exclusive; superseded watcher read-backs are re-verified after loading completes.
     ///
     /// @author kongweiguang
     fn begin_profile_load(&mut self) -> u64 {
@@ -1314,7 +1314,7 @@ impl PreferencesPanel {
         self.profiles_load_generation
     }
 
-    /// 最新加载释放被取代的 revision 读回忙态，只尝试可安全提交的末意图；失败 fence 不因读回解除。
+    /// The latest load releases the superseded revision read-back busy state and only tries the last intent that can be safely submitted; the failure fence is not lifted by read-back.
     ///
     /// @author kongweiguang
     fn finish_settings_load(
@@ -1355,7 +1355,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 將應用返回的值和 revision 組成唯一草稿基線，防止異步請求使用过期设置覆盖后来编辑。
+    /// Combine the values and revision returned by the application into a single draft baseline, preventing async requests from overwriting later edits with stale settings.
     ///
     /// @author kongweiguang
     fn install_settings(
@@ -1371,9 +1371,9 @@ impl PreferencesPanel {
         };
         self.settings_autosave.reset();
         self.clear_keyword_preset_state();
-        // reset 会取消在途保存的票据，迟到的保存回执不再进入 finish_settings_save，
-        // 来源待确认状态也就永远等不到回读；这里显式结束并说明未切换，避免弹层
-        // 长期停在“保存中”或把旧来源误当成新来源。
+        // reset cancels in-flight save tickets, so late save receipts never reach finish_settings_save,
+        // leaving pending-source verification unable to ever read back; explicitly finish here and explain no switch occurred, avoiding the overlay
+        // staying stuck on "Saving..." or mistaking an old source for a new one.
         if self.extensions.catalog_source_pending().is_some() {
             self.extensions.fail_catalog_source_save(
                 crate::locale::text(
@@ -1395,11 +1395,11 @@ impl PreferencesPanel {
             cx,
         );
         self.settings = Some(ConfigDraft::new(snapshot));
-        // 读取与外部重载也经过同一 GPUI parser 诊断，避免只在用户编辑后才暴露无效配置。
+        // Reads and external reloads also go through the same GPUI parser diagnostics, avoiding invalid config only surfacing after a user edit.
         self.refresh_settings_issues();
     }
 
-    /// 旧浅深配置只在建立 CAS 草稿前按真实外观归并；读取不会写磁盘，后续保存沿用同一主题身份。
+    /// Legacy light/dark config is merged by real appearance only before the CAS draft is established; reads never write disk, and later saves keep the same theme identity.
     ///
     /// @author kongweiguang
     fn resolve_legacy_terminal_theme(
@@ -1414,8 +1414,8 @@ impl PreferencesPanel {
         );
     }
 
-    /// 列表读回以稳定 ID 核对未知写入；不匹配时保留草稿，不能把任意列表快照当作成功。
-    /// 扫描追加、默认项与删除的未知结果必须用完整目录读回，不能根据旧列表解锁。
+    /// List read-back verifies unknown writes by stable ID; on mismatch the draft is kept and no arbitrary list snapshot counts as success.
+    /// Unknown outcomes of scan appends, default switches, and deletions require full directory read-back, never unlocking based on the old list.
     ///
     /// @author kongweiguang
     fn finish_profile_load(
@@ -1526,7 +1526,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 从领域 Profile 建立表单草稿并携带仓储 revision，后续写入严格走 CAS。
+    /// Build a form draft from a domain Profile carrying the repository revision; all subsequent writes strictly follow CAS.
     fn install_profile(
         &mut self,
         versioned: VersionedProfile,
@@ -1542,8 +1542,8 @@ impl PreferencesPanel {
         self.reset_profile_form(draft, Some(revision), is_default, window, cx);
     }
 
-    /// 在读取回执中同步输入、选择和滑块，避免在 render 内改实体或让隐藏窗口等待呈现后才获得初始值。
-    /// InputState.set_value 不发 Change；Select/Slider 的已确认值同步共用本次快照。
+    /// Sync inputs, selections, and sliders within read receipts, avoiding mutating entities in render or letting hidden windows wait for paint to get initial values.
+    /// InputState.set_value does not emit Change; confirmed Select/Slider values are synced from the same snapshot.
     fn sync_settings_inputs(
         &self,
         settings: &SettingsSnapshot,
@@ -1675,7 +1675,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 根据 Profile typed 草稿设置输入值；环境条目按一行一个 KEY=VALUE 显示。
+    /// Set input values from the Profile typed draft; environment entries display as one KEY=VALUE per line.
     fn sync_profile_inputs(
         &self,
         draft: &ProfileDraft,
@@ -1704,7 +1704,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 清理 Profile 字段错误并创建一个不可变基线，避免切换控件时累积旧表单状态。
+    /// Clear Profile field errors and create an immutable baseline, avoiding stale form state accumulating when switching controls.
     fn reset_profile_form(
         &mut self,
         value: ProfileDraft,
@@ -1723,7 +1723,7 @@ impl PreferencesPanel {
 
 impl EventEmitter<PreferencesEvent> for PreferencesPanel {}
 
-/// 把纯字符串行转换为环境变量 map；重复 key/缺少分隔符均提示用户显式修正。
+/// Convert plain string lines into an environment variable map; duplicate keys or missing separators prompt the user to fix explicitly.
 pub(super) fn parse_environment(source: &str) -> Result<BTreeMap<String, String>, String> {
     let mut values = BTreeMap::new();
     for (index, raw_line) in source.lines().enumerate() {
@@ -1761,7 +1761,7 @@ pub(super) fn parse_environment(source: &str) -> Result<BTreeMap<String, String>
     Ok(values)
 }
 
-/// 只读恢复文案使用固定原因类别和相对路径，不展示绝对目录或配置原文。
+/// Read-only recovery copy uses fixed reason categories and relative paths, never showing absolute directories or raw config text.
 pub(super) fn recovery_issue_label(kind: ConfigurationIssueKind) -> gpui_kit::SharedString {
     match kind {
         ConfigurationIssueKind::MalformedToml => {
@@ -1776,7 +1776,7 @@ pub(super) fn recovery_issue_label(kind: ConfigurationIssueKind) -> gpui_kit::Sh
     }
 }
 
-/// 序列化环境行只用于显示，底层值仍由 application typed profile API 保存。
+/// Serialized environment lines are display-only; underlying values are still saved by the application typed profile API.
 fn format_environment(environment: &BTreeMap<String, String>) -> String {
     environment
         .iter()
@@ -1785,7 +1785,7 @@ fn format_environment(environment: &BTreeMap<String, String>) -> String {
         .join("\n")
 }
 
-/// Profile 领域实体映射成输入草稿，默认状态和时间戳由服务端单独管理。
+/// Map a Profile domain entity into an input draft; default state and timestamps are managed separately by the server side.
 fn profile_to_draft(profile: TerminalProfile) -> ProfileDraft {
     ProfileDraft {
         id: Some(profile.id),

@@ -1,4 +1,4 @@
-//! 会话队列保证单会话顺序、跨会话并发和关闭/广播撤销语义。
+//! The session queue ensures sequential order for each session, concurrent processing across sessions, and semantics for closing/broadcasting operations.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ fn limits(concurrent_sessions: usize) -> SessionQueueLimits {
     }
 }
 
-/// 测试绑定模拟经过校验的可见 UI pane，固定 owner 与 generation 以覆盖广播 CAS 行为。
+/// The test involves simulating verified visible UI components. The fixed owner and generation parameters are used to cover the behavior of the broadcast CAS mechanism.
 fn ui_binding(session_id: SessionId) -> UiSessionBinding {
     UiSessionBinding {
         session_id,
@@ -38,7 +38,7 @@ fn ui_binding(session_id: SessionId) -> UiSessionBinding {
     }
 }
 
-/// 创建带精确 pane binding 的协议滚轮事件，让队列测试直接覆盖输入批次准入。
+/// Create a protocol roller event with precise pane binding, so that queue testing directly covers the admission of input batches.
 ///
 /// @author kongweiguang
 fn wheel_work(binding: &UiSessionBinding, event: TerminalInputEvent) -> UiInputWork {
@@ -50,7 +50,7 @@ fn wheel_work(binding: &UiSessionBinding, event: TerminalInputEvent) -> UiInputW
     })
 }
 
-/// 每个鼠标步保留自身位置和修饰键，适用于连续但指针位置有变化的滚动报告。
+/// Each mouse step retains its own position and modifier keys, making it suitable for scrolling operations where the pointer position changes over time.
 ///
 /// @author kongweiguang
 fn wheel_mouse(column: u16, row: u16) -> TerminalInputEvent {
@@ -67,7 +67,7 @@ fn wheel_mouse(column: u16, row: u16) -> TerminalInputEvent {
     }
 }
 
-/// 让队列测试能独立构造真实键盘文本和需要保留独立回执的提交文本。
+/// This feature allows queue tests to independently generate real keyboard inputs, as well as submission texts that require separate acknowledgments.
 ///
 /// @author kongweiguang
 fn text_work(binding: &UiSessionBinding, text: &str, plain: bool) -> SessionWork {
@@ -84,7 +84,7 @@ fn text_work(binding: &UiSessionBinding, text: &str, plain: bool) -> SessionWork
     SessionWork::UiInput(Box::new(work))
 }
 
-/// 批次只取已在队列内、同代的连续普通文本，不能跨过 Enter 或独立 IME 提交。
+/// Only consecutive ordinary texts that are already in the queue and of the same generation will be selected for processing. Submissions through the Enter key or independently using the IME are not allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn plain_text_batch_preserves_fifo_and_input_boundaries() {
     }
 }
 
-/// 取消与启动竞争时保留已开始项，其余批内字符和待发送项只计入一次撤销结果。
+/// When canceling and starting a competition, only the items that have already been started will be retained. All other characters within the batch and items to be sent will only be counted once in the cancellation result.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,8 +156,10 @@ fn plain_text_batch_is_bounded_and_close_stops_remaining_writes() {
     assert!(queue.is_idle(&session));
 }
 
-/// 同会话输入保持 FIFO，释放并发名额后按 ready 队列公平服务更早等待的 lane。
-/// 两个会话可先并行运行；满额时阻塞，完成后逐项核对调度身份、文本和队列字节预算。
+/// The sessions are stored in a FIFO queue. After releasing the concurrency quota, the lanes that
+/// have been waiting for a long time will be served according to the ready queue. Two sessions can
+/// run concurrently. When the quota is full, they will be blocked. After completion, the scheduling
+/// identity, text, and queue byte budget will be checked one by one.
 ///
 /// @author kongweiguang
 #[test]
@@ -288,7 +290,7 @@ fn queues_are_fifo_per_session_and_parallel_between_sessions() {
     assert_eq!((queues.queued_commands, queues.queued_input_bytes), (0, 0));
 }
 
-/// 突发滚轮按有界批次复用 FIFO 槽位，事件字节仍逐项计费，取消摘要反映全部未发输入。
+/// The sudden click on the scroll wheel triggers a bounded batch reuse of the FIFO slot. The event bytes are still charged item by item. The cancel summary reflects all unprocessed inputs.
 ///
 /// @author kongweiguang
 #[test]
@@ -339,7 +341,7 @@ fn wheel_bursts_are_batched_without_exceeding_count_or_byte_budgets() {
     assert_eq!((queues.queued_commands, queues.queued_input_bytes), (0, 0));
 }
 
-/// 只有滚轮专属标记可合批；普通方向键会打断批次，并继续按原始 FIFO 顺序写入。
+/// Only those markers associated with the scroll wheel can be combined into a single batch. Normal direction keys will interrupt this process, causing data to be written in the original FIFO order again.
 ///
 /// @author kongweiguang
 #[test]
@@ -431,7 +433,7 @@ fn wheel_batches_keep_order_around_an_ordinary_arrow_key() {
     assert!(queues.take_ready().is_none());
 }
 
-/// 会话 ID 相同但 generation 改变时必须开启新批次，迟到输入不能跨重连绑定。
+/// When the session IDs are the same but the generation changes, a new batch must be initiated. Late inputs cannot be cross-reconnected and bound together.
 ///
 /// @author kongweiguang
 #[test]
@@ -467,7 +469,7 @@ fn wheel_batches_do_not_cross_session_generations() {
     }
 }
 
-/// 替代滚动方向键可以批量串行写出，但相反方向仍逐项保留原顺序。
+/// Instead of using the scroll direction keys, it’s possible to write out multiple items in serial order. However, the original order of each item remains intact, even when writing in the opposite direction.
 ///
 /// @author kongweiguang
 #[test]
@@ -493,7 +495,7 @@ fn alternate_scroll_batches_preserve_each_arrow_direction() {
     assert!(queues.complete(&ready.session_id));
 }
 
-/// 接受计划的 CAS 下一步优先于后来排队的输入，但仍要等当前写入 ACK 后发送。
+/// The CAS that accepts the plan will be processed before any subsequent requests in the queue. However, it still needs to wait for the current write to be acknowledged before proceeding.
 #[test]
 fn enqueue_front_preserves_lane_ownership_and_idle_gate() {
     let mut queues = SessionCommandQueues::with_limits(limits(1));
@@ -553,7 +555,7 @@ fn enqueue_front_preserves_lane_ownership_and_idle_gate() {
     assert!(queues.is_idle(&session));
 }
 
-/// 处理中的 ACK 不冒充后续输入；只有排队的编辑可能让新候选立即过期。
+/// The ACKs that are currently being processed will not be used as subsequent inputs. Only those edits that are currently in the queue may cause the new candidates to become invalid immediately.
 #[test]
 fn pending_edit_detection_ignores_in_flight_and_non_edit_work() {
     let mut queues = SessionCommandQueues::with_limits(limits(1));
@@ -604,7 +606,7 @@ fn pending_edit_detection_ignores_in_flight_and_non_edit_work() {
     assert!(queues.complete(&in_flight.session_id));
 }
 
-/// 关闭撤销 pending 项但不假装 in-flight 已被取消，并用实际出队状态验证清理。
+/// Cancel the pending items without pretending that they have been canceled, and verify the cleanup using the actual exit status.
 ///
 /// @author kongweiguang
 #[test]
@@ -655,7 +657,7 @@ fn cancel_pending_reports_drops_without_claiming_in_flight_work_was_cancelled() 
     assert!(queues.take_ready().is_none());
 }
 
-/// 退休清除待发送历史 resize 时精确计数，并保留仍执行中的网格目标直到回执。
+/// During retirement, any pending historical data updates are cleared. The precise count is maintained during the resizing process, and grid-related tasks that are still ongoing are kept active until the receipt message is received.
 ///
 /// @author kongweiguang
 #[test]
@@ -697,7 +699,7 @@ fn history_resize_cancellation_preserves_only_the_in_flight_target() {
     assert_eq!(queues.in_flight_history_resize_size(&session_id), None);
 }
 
-/// 退出回收未发送 viewport work，但释放旧 in-flight 后同一会话仍可继续只读滚动。
+/// The session exits without sending viewport work, but after releasing the old in-flight state, the same session can continue to perform read-only scrolling.
 ///
 /// @author kongweiguang
 #[test]
@@ -747,7 +749,7 @@ fn pending_viewport_work_is_cancelled_without_retiring_the_history_lane() {
     assert!(queues.complete(&session));
 }
 
-/// 取消同會話尚未发送的工作后，另一会话仍能继续调度。
+/// After canceling the work that has not been sent in a certain session, the other session can still continue to be scheduled.
 #[test]
 fn pending_cancellation_preserves_other_session_scheduling() {
     let mut queues = SessionCommandQueues::with_limits(limits(2));
@@ -805,7 +807,7 @@ fn pending_cancellation_preserves_other_session_scheduling() {
     queues.complete(&other_work.session_id);
 }
 
-/// 邻接的同代滚动可合并，重连后的 binding 必须保留为独立 FIFO 项。
+/// Adjacent instances of the same generation can be merged. After reconnection, the binding must remain as independent FIFO items.
 ///
 /// @author kongweiguang
 #[test]
@@ -849,7 +851,7 @@ fn scrolls_only_coalesce_for_the_same_complete_binding() {
     assert!(queues.complete(&session_id));
 }
 
-/// 绝对滚动只合并相邻同 binding 的目标，保留换代请求的 FIFO 顺序。
+/// Absolute scrolling only combines targets that are adjacent to each other and have the same binding. The FIFO order of replacement requests is maintained.
 ///
 /// @author kongweiguang
 #[test]
@@ -896,7 +898,7 @@ fn absolute_scrolls_keep_the_latest_offset_without_crossing_binding_generations(
     assert!(queues.complete(&session_id));
 }
 
-/// SelectionScroll 只合并相同 binding 与手势，并保留最后提交的 offset/request_id。
+/// SelectionScroll only combines those bindings and gestures that are identical to each other. The offset/request_id information from the last submission is also retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -965,7 +967,7 @@ fn selection_scroll_coalesces_by_binding_and_gesture_with_latest_request_id() {
     assert!(queues.complete(&session_id));
 }
 
-/// 相邻 resize 仅在类型与完整 binding 均相同时合并，历史网格 work 不覆盖 PTY resize。
+/// Adjacent resizes are only merged when both the type and complete binding match. Historical grid data does not overwrite changes made during PTY resizing processes.
 ///
 /// @author kongweiguang
 #[test]
@@ -1037,7 +1039,7 @@ fn resize_work_coalesces_only_for_the_same_kind_and_binding() {
     assert!(queues.complete(&session_id));
 }
 
-/// Stop 只撤销固定 generation 的广播输入，保留并真实调度同会话直接输入。
+/// Stop only cancels the broadcast inputs of fixed generations, while retaining and properly scheduling the direct inputs related to the same session.
 ///
 /// @author kongweiguang
 #[test]
@@ -1089,7 +1091,7 @@ fn broadcast_generation_invalidates_stale_validation_and_preserves_direct_work()
     );
 }
 
-/// 通过真实广播入口验证容量不足时没有任何目标收到部分工作。
+/// When the capacity is insufficient, verifying through the real-time broadcasting interface reveals that no targets are receiving any updates at all.
 ///
 /// @author kongweiguang
 #[test]
@@ -1117,7 +1119,7 @@ fn broadcast_event_is_admitted_atomically_for_all_targets() {
     assert_eq!(dropped.input_bytes, 0);
 }
 
-/// 真实广播出队项保留激活时捕获的 owner、generation 和 CAS 投影策略。
+/// The Real Broadcasting Team item retains the ownership information, generation data, and CAS projection strategies captured during activation.
 ///
 /// @author kongweiguang
 #[test]
@@ -1151,7 +1153,7 @@ fn broadcast_event_keeps_fixed_ui_binding_in_ui_input_request() {
     );
 }
 
-/// Stop 只移除带 generation 的持续广播，普通 Direct 输入保留原 binding 并继续排队。
+/// The "Stop" command only removes those continuous broadcasts that involve generation processes. Regular Direct inputs remain in their original state, and continue to be processed in the queue.
 ///
 /// @author kongweiguang
 #[test]
@@ -1203,7 +1205,7 @@ fn stop_broadcast_preserves_direct_ui_input() {
     assert_eq!((queues.queued_commands, queues.queued_input_bytes), (0, 0));
 }
 
-/// 实际广播入口拒绝仅属于单 pane 的 focus 与 mouse，同时允许配对键盘释放。
+/// The actual broadcast entry rejection is limited to cases where the focus and mouse are on a single pane. Additionally, pairing with a keyboard is allowed during this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -1245,7 +1247,7 @@ fn broadcast_accepts_keyboard_text_paste_but_rejects_focus_and_mouse() {
     );
 }
 
-/// 快速连续输入通过真实 CAS 队列项入同一 FIFO，不捕获会推进的 prompt version。
+/// Quickly and continuously input data into the same FIFO through the real CAS queue. Do not capture any prompt versions that may be advanced forward.
 ///
 /// @author kongweiguang
 #[test]
@@ -1299,7 +1301,7 @@ fn tracked_inputs_typed_before_ack_remain_ordered_under_binding_cas() {
     queues.complete(&binding.session_id);
 }
 
-/// 快照请求没有 viewport 控制字段；generation 和 revision 足以拒绝迟到与回退响应。
+/// The snapshot request does not contain viewport control fields; the generation and revision fields are sufficient to reject late-falling requests and generate fallback responses.
 ///
 /// @author kongweiguang
 #[test]

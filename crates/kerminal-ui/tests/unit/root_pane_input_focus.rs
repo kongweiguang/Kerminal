@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 自然退出只应在旧 pane 的真实焦点仍有效且未被菜单、搜索或窗口状态接管时转给历史路由。
+/// Natural exits should only be directed to the historical routes when the actual focus of the old panel is still valid, and there is no interference from menus, searches, or other window states.
 ///
 /// @author kongweiguang
 #[test]
@@ -32,7 +32,7 @@ fn history_focus_transfer_rejects_stale_or_overlaid_exit_events() {
     ));
 }
 
-/// 普通的缺失 handler 不能让新 pane 获得历史焦点资格，且不同代次的旧 binding 必须失效。
+/// A regular missing handler cannot enable the new pane to gain the status of having historical focus, and the old bindings of different generations must be disabled.
 ///
 /// @author kongweiguang
 #[test]

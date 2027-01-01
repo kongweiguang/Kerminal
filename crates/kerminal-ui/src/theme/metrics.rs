@@ -1,17 +1,17 @@
-//! 密度只改变呈现度量，窗口 rem 同时缩放自绘区域和 Kit 控件。
+//! The density only affects the visual representation of elements. Meanwhile, the window rem scales both the area for rendering and the area occupied by the Kit controls.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{App, Global, Pixels, px};
 use kerminal_application::preferences::InterfaceDensity;
 
-/// 当前已确认的密度是呈现偏好，不承载设置事务或业务状态。
+/// The currently confirmed density indicates a preference level, and does not reflect any actual transaction or business state settings.
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveInterfaceDensity(pub(crate) InterfaceDensity);
 
 impl Global for ActiveInterfaceDensity {}
 
-/// 同类区域共享尺寸，控件仍保留 Kit 的焦点、命中与状态行为。
+/// If the same area shares dimensions, the controls will still maintain the focus, hit events, and other state-related behaviors of the Kit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct UiMetrics {
     pub(crate) panel_padding: Pixels,
@@ -25,8 +25,12 @@ pub(crate) struct UiMetrics {
 }
 
 impl UiMetrics {
-    /// 以默认 16px rem 为设计基准；放大文字时同步留白和命中区，避免只放大字形后裁切。
-    /// 对话框保持适当留白，密度变化主要服务高频工具栏与列表，不扩大表单的固定宽度。
+    /// The default design baseline is 16px rem. When text is enlarged, sufficient whitespace and
+    /// effective rendering areas are maintained to avoid issues caused by oversizing the text
+    /// elements without proper adaptation. Dialog boxes are given appropriate amounts of
+    /// whitespace. The density adjustment is primarily aimed at ensuring smooth rendering of
+    /// frequently used toolbar and list items. The fixed width of form elements remains unchanged
+    /// during scaling.
     pub(crate) fn resolve(density: InterfaceDensity, rem_size: Pixels) -> Self {
         let scale = rem_size.as_f32() / 16.;
         let (padding, control, toolbar, row, gap, section) = match density {
@@ -46,7 +50,7 @@ impl UiMetrics {
         }
     }
 
-    /// 首次设置尚未读取时采用产品紧凑缺省值，之后只消费 Root 已确认的密度。
+    /// When it is the first time setting this parameter, the default value of “compact” should be used. After that, only the density of Root nodes will be considered for consumption.
     pub(super) fn current(rem_size: Pixels, cx: &App) -> Self {
         let density = cx
             .try_global::<ActiveInterfaceDensity>()

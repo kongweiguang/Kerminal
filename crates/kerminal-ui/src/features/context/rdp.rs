@@ -1,4 +1,4 @@
-//! 内置 RDP 的安全上下文与 inspector 显示行。
+//! It includes the RDP security context and the information displayed by the inspector.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::features::rdp::view::RdpViewSnapshot;
 
-/// 只消费活动内容实体的快照；空值和零分辨率表示服务端尚未报告。
+/// Only consume snapshots of entities that contain content; null values and zero resolutions indicate that the server has not yet reported such entities.
 ///
 /// @author kongweiguang
 pub(crate) fn target_summary(snapshot: RdpViewSnapshot) -> ContextTargetSummary {
@@ -43,7 +43,7 @@ pub(crate) fn target_summary(snapshot: RdpViewSnapshot) -> ContextTargetSummary 
     }
 }
 
-/// RDP 只展示会话自身的安全身份和真实阶段，未报告的端点保持空值。
+/// RDP only displays the secure identity and actual phase of the session itself. Endpoints that are not reported remain empty.
 ///
 /// @author kongweiguang
 pub(crate) fn target_rows(rdp: &ContextRdpProjection) -> Vec<(gpui_kit::SharedString, String)> {
@@ -64,7 +64,7 @@ pub(crate) fn target_rows(rdp: &ContextRdpProjection) -> Vec<(gpui_kit::SharedSt
     ]
 }
 
-/// 资源行保持固定顺序和数量，元数据迟到时不会挤动剪贴板与共享目录。
+/// Resources are arranged in a fixed order and quantity. Metadata that arrives later will not interfere with the clipboard and shared directories.
 ///
 /// @author kongweiguang
 pub(crate) fn resource_rows(rdp: &ContextRdpProjection) -> Vec<(gpui_kit::SharedString, String)> {

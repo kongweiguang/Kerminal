@@ -1,4 +1,4 @@
-//! Operations 到 Root 文件面板的目标转换测试。
+//! Test the target conversion from Operations to Root File Panel.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::features::operations::TmuxAttachTarget;
 
-/// 容器文件路由保留显式 host/runtime/container，并仅规范化 POSIX 路径。
+/// Container file routing retains the explicit host/runtime/container structure, while ensuring that POSIX paths are standardized.
 #[test]
 fn container_endpoint_preserves_explicit_target_and_normalizes_path() {
     let target = ContainerTarget {
@@ -43,7 +43,7 @@ fn container_endpoint_preserves_explicit_target_and_normalizes_path() {
         }
     );
 }
-/// 空路径与控制字符必须在进入 FilesPane 前拒绝，避免无效路径被当成成功浏览。
+/// Empty paths and control characters must be rejected before entering the FilesPane, to prevent invalid paths from being considered as successful navigations.
 #[test]
 fn container_endpoint_rejects_empty_and_control_paths() {
     let target = ContainerTarget {
@@ -62,7 +62,7 @@ fn container_endpoint_rejects_empty_and_control_paths() {
     );
 }
 
-/// exec pane 保留完整 argv 和明确容器目标，并始终从工作区持久化恢复中排除。
+/// The exec pane retains the complete argv and explicit container targets, and is always excluded from persistent recovery from the workspace.
 #[test]
 fn container_exec_intent_is_explicit_and_transient() {
     let target = ContainerTarget {
@@ -92,7 +92,7 @@ fn container_exec_intent_is_explicit_and_transient() {
     ));
 }
 
-/// tmux 请求必须同时匹配当前 SSH transport 和持久化 host 引用，防止面板选择与终端焦点错配。
+/// The tmux request must match both the current SSH transport and the persistent host reference simultaneously, to avoid conflicts between the panel’s selection and the terminal’s focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn tmux_target_requires_exact_focused_ssh_host() {
     ));
 }
 
-/// 本机 tmux 只匹配同一 Local transport 与持久化 profile；缺省值不能替代显式 profile。
+/// The tmux on this machine only supports matching profiles that use the same Local Transport mechanism. Default values cannot replace explicit profiles.
 ///
 /// @author kongweiguang
 #[test]
@@ -167,7 +167,7 @@ fn tmux_target_accepts_only_exact_focused_local_profile() {
     ));
 }
 
-/// Attach typed binding 必须拒绝本机/SSH 互换及 Local profile 变化，避免把命令送入新目标。
+/// The "Attach typed binding" operation must refuse any changes to local settings or SSH connections. This is necessary to prevent commands from being sent to the new target.
 ///
 /// @author kongweiguang
 #[test]
@@ -191,7 +191,7 @@ fn tmux_attach_binding_rejects_cross_target_and_retargeted_profile() {
     assert!(!ssh.matches_tmux_target(&local_tmux));
 }
 
-/// Local target 使用宿主 tmux executor，因此直接启动 WSL 的 pane 不能承载宿主会话命令。
+/// The local target uses the host’s tmux executor, so starting a WSL pane directly cannot carry out commands related to the host session.
 ///
 /// @author kongweiguang
 #[test]
@@ -206,7 +206,7 @@ fn tmux_local_binding_does_not_claim_wsl_execution() {
     )));
 }
 
-/// POSIX attach 只接受服务返回的 `$N` ID，并分别编码 binary、socket 与 ID 参数。
+/// The POSIX attach function only accepts the `$N` ID returned by the service. This ID is then encoded into binary, socket, and ID parameters respectively.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn tmux_attach_command_preserves_posix_encoding() {
     assert!(tmux_attach_command(&target, "'$17; rm -rf /", RemoteShellDialect::Posix).is_none());
 }
 
-/// PowerShell 必须通过调用运算符执行带空格/单引号的路径，并让 `$0` 保持字面值。
+/// In PowerShell, paths containing spaces or single quotes must be specified by calling the appropriate operators. Additionally, `$0` should be treated as a literal value.
 ///
 /// @author kongweiguang
 #[test]
@@ -241,7 +241,7 @@ fn tmux_attach_command_encodes_powershell_and_keeps_session_id_literal() {
     );
 }
 
-/// 未知方言（包括无法区分的 cmd）不可安全引用，必须在排队前拒绝。
+/// Unknown dialects (including those that cannot be distinguished) should not be referenced safely. Such dialects must be rejected before they can be used in any operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -251,7 +251,7 @@ fn tmux_attach_rejects_unknown_shell_dialect() {
     );
 }
 
-/// 双重 socket 配置不能生成 attach 命令，避免把会话发到含混的 tmux server。
+/// Dual socket configurations cannot generate the attach command, to avoid sending sessions to a confusing tmux server.
 ///
 /// @author kongweiguang
 #[test]
@@ -265,7 +265,7 @@ fn tmux_attach_rejects_conflicting_socket_target() {
     assert!(tmux_attach_command(&target, "$1", RemoteShellDialect::Posix).is_none());
     assert_eq!(tmux_binding_target_ref(&target), None);
 }
-/// Compose 文件桥接只接受 host 文件系统，容器路径必须保留在 Container 专用入口。
+/// The Compose file bridge only supports host file systems. Container paths must be directed through the dedicated entry points for containers.
 #[test]
 fn compose_config_accepts_only_local_or_remote_endpoints() {
     assert!(is_host_file_endpoint(&FileEndpoint::Local {
@@ -285,7 +285,7 @@ fn compose_config_accepts_only_local_or_remote_endpoints() {
     }));
 }
 
-/// tmux quickref 只发送同一 attach 保存的 session、host/profile 和 socket 目标。
+/// The tmux quickref only sends those sessions, hosts/profiles, and socket connections that were saved during the same attach operation.
 #[test]
 fn tmux_quickref_requires_exact_persisted_target_and_session() {
     let target = TmuxTarget {
@@ -315,7 +315,7 @@ fn tmux_quickref_requires_exact_persisted_target_and_session() {
     ));
 }
 
-/// Quickref payload 校验禁止多行 shell 注入，并将快捷键限制在 Ctrl-B 加一个可见按键。
+/// The Quickref payload includes checks to prevent multiple lines of shell injections. Additionally, keyboard shortcuts are limited to Ctrl+B, with one additional visible key being allowed.
 #[test]
 fn tmux_quickref_payload_is_single_action() {
     assert!(valid_quickref_text(
@@ -337,8 +337,10 @@ fn tmux_quickref_payload_is_single_action() {
     ));
 }
 
-/// 验证快捷项最终能生成真实终端字节；裸 Character 曾在 legacy 模式静默丢失，只有前缀实际写入。
-/// 字符事件也必须保留 Kitty 编码入口，并且绝不夹带提交换行。
+/// It has been verified that these shortcut options indeed generate actual terminal bytes. In the
+/// legacy mode, raw characters were sometimes lost without any notifications; only the prefixes
+/// were actually written to the file. Additionally, character events must retain their Kitty
+/// encoding, and no new lines should be added during the submission process.
 ///
 /// @author kongweiguang
 #[test]
@@ -361,7 +363,7 @@ fn tmux_shortcut_character_reaches_legacy_and_kitty_encoders() {
     }
 }
 
-/// 分离动作编码后必须逐字节等于 main 发送的 Ctrl-B+d，且不会变成 detach-client 命令。
+/// After the separation action is encoded, each byte must match exactly with the Ctrl-B+d sent by the main client. Additionally, the result cannot become a detach-client command.
 ///
 /// @author kongweiguang
 #[test]
@@ -379,7 +381,7 @@ fn tmux_detach_sequence_encodes_ctrl_b_then_d() {
     );
 }
 
-/// 运行期 tmux 附加状态只在更新的权威快照到达后收敛：保留活跃会话、同步改名、自动清除已脱离或已结束会话。
+/// The status of tmux during operation only converges after an updated authoritative snapshot is available: active sessions are retained, names are synchronized, and sessions that have been abandoned or ended are automatically cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -417,7 +419,7 @@ fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
         },
     );
 
-    // 1. 等于或早于附加时刻的旧快照不得误清刚建立的附着态。
+    // 1. Old snapshots that are equal to or earlier than the attachment moment should not be cleared from the newly created attachment state.
     assert!(!super::reconcile_runtime_tmux_attachments_map(
         &mut attachments,
         &target_a,
@@ -426,7 +428,7 @@ fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
     ));
     assert!(attachments.contains_key(&pane_id));
 
-    // 2. 其它主机的快照不影响当前主机附着态。
+    // 2. The snapshots of other hosts do not affect the current host's attachment state.
     assert!(!super::reconcile_runtime_tmux_attachments_map(
         &mut attachments,
         &target_b,
@@ -435,7 +437,7 @@ fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
     ));
     assert!(attachments.contains_key(&pane_id));
 
-    // 3. 新快照显示仍附加且已重命名：保留附着态并同步最新名称。
+    // 3. The new snapshot shows that it is still attached and has been renamed: Keep the attached state and synchronize with the latest name.
     let live_attached = TmuxSession {
         id: "$0".to_owned(),
         name: "renamed-work".to_owned(),
@@ -455,7 +457,7 @@ fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
     ));
     assert_eq!(attachments[&pane_id].binding.session_name, "renamed-work");
 
-    // 4. 新快照显示客户端已脱离（clients == 0）：自动清除附着态，避免退出按钮或防嵌套检查残留。
+    // 4. The new snapshot indicates that clients have disconnected (clients == 0): The attached state is automatically cleared to prevent any remnants from the exit button or nested checks.
     let detached = TmuxSession {
         attached: false,
         clients: 0,

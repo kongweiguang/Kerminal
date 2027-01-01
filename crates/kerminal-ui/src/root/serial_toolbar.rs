@@ -1,4 +1,4 @@
-//! 串口工具条按会话代次绑定真实设备句柄，界面只投影已确认状态。
+//! The serial port toolbar binds the real device handle by generation. Only those states that have been confirmed are displayed on the interface.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use super::RootView;
 use crate::features::serial_toolbar::{SerialDebugToolbar, SerialToolbarEvent};
 use crate::theme::ThemeTokens;
 
-/// 控件和异步工作始终属于同一个设备实例；关闭或重连时整条记录随 binding 失效。
+/// Controls and asynchronous operations always belong to the same device instance. When the control is closed or reconnection occurs, the entire record becomes invalid due to the binding issue.
 pub(super) struct BoundSerialToolbar {
     binding: UiSessionBinding,
     control: Arc<dyn SerialDebugControl>,
@@ -25,7 +25,7 @@ pub(super) struct BoundSerialToolbar {
     _subscription: Subscription,
 }
 
-/// 同代设备串行发送，卸载控件只撤销展示资格，真实设备回执另行结算。
+/// Serial transmission of devices of the same generation. The unmount control only cancels the display eligibility; real device receipts will be settled separately.
 #[derive(Default)]
 pub(super) struct SerialRequests {
     next_id: u64,
@@ -33,7 +33,7 @@ pub(super) struct SerialRequests {
 }
 
 impl SerialRequests {
-    /// 每代最多一个在途操作，防止断连后同代重挂时重复发送。
+    /// Each generation can have at most one ongoing operation. This prevents duplicate transmissions when different generations attempt to connect simultaneously after a disconnection occurs.
     fn begin(&mut self, binding: &UiSessionBinding) -> Option<u64> {
         let slot = self
             .pending
@@ -46,7 +46,7 @@ impl SerialRequests {
         Some(self.next_id)
     }
 
-    /// 只消费精确请求，并区分仍可更新的原工具条与只可投递警告的历史操作。
+    /// Only precise requests are consumed, and it’s possible to distinguish between those toolbars that can still be updated and those historical operations that can only generate warnings.
     fn finish(
         &mut self,
         binding: &UiSessionBinding,
@@ -62,7 +62,7 @@ impl SerialRequests {
     }
 }
 
-/// 设备写入错误附上原代次，断连及重连后的警告也能准确归因。
+/// Device write errors can be accurately attributed to the original generation, as well as warnings after reconnects.
 fn serial_write_failure(
     binding: &UiSessionBinding,
     error: &kerminal_application::AppError,
@@ -79,7 +79,7 @@ fn serial_write_failure(
 }
 
 impl RootView {
-    /// 首次挂载只接受 session ID 和 generation 都匹配的注册句柄，绝不根据串口名称查找。
+    /// The first time a device is mounted, only those registration handles whose session ID and generation match are accepted. No search will be performed based on the serial port name.
     ///
     /// @author kongweiguang
     pub(super) fn render_serial_debug_toolbar(
@@ -165,7 +165,7 @@ impl RootView {
         )
     }
 
-    /// 发送、线路与显示操作共享单次请求门禁；回执只回投到同一实例并读回真实状态。
+    /// Sending, routing, and displaying operations share a single request for the gate; the reply is only sent to the same instance and the actual status is read back.
     ///
     /// @author kongweiguang
     fn handle_serial_debug_event(
@@ -285,7 +285,7 @@ impl RootView {
         .detach();
     }
 
-    /// 输入绑定失效时释放视图和订阅，迟到的设备回执不能更新新会话。
+    /// When the input binding becomes invalid, the view and subscriptions are released. Late device receipts cannot update new sessions.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_serial_toolbar(&mut self, session_id: &SessionId) {
@@ -297,7 +297,7 @@ impl RootView {
 #[path = "../../tests/unit/root_serial_toolbar.rs"]
 mod tests;
 
-/// 只显示设备确认过的投影；忙状态统一禁用重复提交。
+/// Only those projections that have been confirmed by the device will be displayed. All devices in the busy state will avoid duplicate submissions.
 ///
 /// @author kongweiguang
 fn set_toolbar_snapshot(

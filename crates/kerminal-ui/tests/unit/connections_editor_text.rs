@@ -1,10 +1,10 @@
-//! 表单分隔符、空项及 Windows 字面路径的无损编码回归。
+//! Lossless encoding of form separators, empty items, and Windows literal paths.
 //!
 //! @author kongweiguang
 
 use super::{ListSeparator, format_list, parse_list};
 
-/// 组合边界值验证编码双向无损；尤其零项、单空项和尾部空项不能合并。
+/// The combination of boundary values is verified using a two-way, lossless encoding method. In particular, zero items, single empty items, and empty items at the end of the list cannot be combined together.
 #[test]
 fn list_text_roundtrips_special_values_without_shell_or_json_escaping() {
     let cases = [
@@ -41,7 +41,7 @@ fn list_text_roundtrips_special_values_without_shell_or_json_escaping() {
     }
 }
 
-/// 常见粘贴的 CRLF 只在分隔处规范化；引号内的换行、反斜杠和双引号属于值。
+/// The commonly used CRLF format is only standardized at the separation points between lines. Lines within quotes, backslashes, and double quotes are considered part of the value itself.
 #[test]
 fn line_input_keeps_legacy_blank_arguments_and_accepts_quoted_multiline_items() {
     assert_eq!(
@@ -54,7 +54,7 @@ fn line_input_keeps_legacy_blank_arguments_and_accepts_quoted_multiline_items() 
     );
 }
 
-/// 标签忽略分隔处的空白和空段，显式引用的空标签及边界空白仍可回填既有合法值。
+/// Tags ignore any spaces or empty sections between tags. However, explicitly referenced empty tags and boundaries still can be filled with valid values.
 #[test]
 fn comma_input_distinguishes_syntax_whitespace_from_quoted_content() {
     assert_eq!(
@@ -67,7 +67,7 @@ fn comma_input_distinguishes_syntax_whitespace_from_quoted_content() {
     );
 }
 
-/// 错误引用必须阻止提交，不能静默把一项拆成多个参数或多个标签。
+/// Invalid references must be prevented from being submitted. It’s not allowed to split a single reference into multiple parameters or tags without any restrictions.
 #[test]
 fn incomplete_quotes_and_text_after_closing_quote_are_rejected() {
     for separator in [ListSeparator::Lines, ListSeparator::Commas] {

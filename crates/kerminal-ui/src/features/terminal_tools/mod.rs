@@ -1,4 +1,5 @@
-//! 终端工具栏的纯投影、交互状态与类型化意图。
+//! Pure projections, interaction state, and typed intents for the terminal toolbar.
+
 //!
 //! @author kongweiguang
 

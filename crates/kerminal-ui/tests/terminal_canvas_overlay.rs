@@ -1,4 +1,4 @@
-//! 终端 overlay 的单元契约覆盖，重点验证绝对行、半开范围和 Unicode grapheme 对齐。
+//! The unit contracts of the terminal overlay cover each other, with emphasis placed on verifying absolute row alignment, semi-open range, and Unicode grapheme alignment.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use overlay::{
     TerminalOverlayStyle, search_result_revision_matches, spans_for_row, text_overlay_segments,
 };
 
-/// 搜索覆盖层只允许在服务结果对应的 engine revision 上显示。
+/// The search function only allows displaying results related to the specified engine revision.
 ///
 /// @author kongweiguang
 #[test]
@@ -27,7 +27,7 @@ fn search_highlight_requires_matching_snapshot_revision() {
     assert!(!search_result_revision_matches(None, 52));
 }
 
-/// 构造只含行身份的快照视图，测试聚焦坐标语义而不重复终端引擎的绘制数据。
+/// Construct a snapshot view that contains only row identities. Test the focus coordinate semantics without duplicating the rendering data of the terminal engine.
 ///
 /// @author kongweiguang
 fn row(absolute_line: i64, viewport_row: u16) -> TerminalRow {
@@ -39,7 +39,7 @@ fn row(absolute_line: i64, viewport_row: u16) -> TerminalRow {
     }
 }
 
-/// 为 wide-cell 映射验收构造最小行，避免依赖字体猜测或完整终端引擎。
+/// Construct the minimum number of rows for wide-cell mapping purposes, to avoid relying on font guessing or full terminal engine capabilities.
 ///
 /// @author kongweiguang
 fn row_with_wide_grapheme(absolute_line: i64, viewport_row: u16) -> TerminalRow {
@@ -66,7 +66,7 @@ fn row_with_wide_grapheme(absolute_line: i64, viewport_row: u16) -> TerminalRow 
     }
 }
 
-/// 高亮命中部分宽字符时扩展到整个 grapheme，组合符仍与基字符同属一个范围。
+/// When a wide character is highlighted, the selection extends to the entire grapheme. The combining characters still belong to the same range as the base character.
 ///
 /// @author kongweiguang
 #[test]
@@ -125,7 +125,7 @@ fn overlay_segments_expand_to_full_wide_and_combining_graphemes() {
     );
 }
 
-/// 一个 cell 同时命中多个覆盖层时保留优先级最高的 active search。
+/// When a cell hits multiple coverage layers at the same time, the one with the highest priority will remain active.
 ///
 /// @author kongweiguang
 #[test]
@@ -170,7 +170,7 @@ fn overlay_segments_choose_highest_priority_for_overlapping_ranges() {
     );
 }
 
-/// 选择端点使用 inclusive 语义而搜索 range 使用 exclusive 语义，且按绝对行过滤。
+/// The endpoints are selected using the “inclusive” semantic, while the ranges are searched using the “exclusive” semantic. Additionally, results are filtered based on absolute row numbers.
 ///
 /// @author kongweiguang
 #[test]
@@ -220,7 +220,7 @@ fn row_spans_resolve_reverse_selection_and_absolute_overlay_ranges() {
     assert!(spans_for_row(&row(43, 8), 8, Some(selected), &[]).is_empty());
 }
 
-/// 引擎已把语义词选区展开为真实端点，Canvas 按完整 cell 区间绘制与字符选择相同的反色。
+/// The engine has expanded the semantic word selection into actual endpoints. The Canvas renders using the same inverted color scheme as used for character selection, with entire cell regions being rendered in this inverted color scheme.
 ///
 /// @author kongweiguang
 #[test]
@@ -248,7 +248,7 @@ fn semantic_word_selection_uses_engine_expanded_range() {
     );
 }
 
-/// 拒绝空网格与行外命中，避免窄窗口下产生溢出的 cell quad。
+/// Reject empty grids and out-of-row hits, to prevent overflowing of cell quads under narrow window conditions.
 ///
 /// @author kongweiguang
 #[test]
@@ -280,7 +280,7 @@ fn row_spans_clip_to_columns_and_ignore_empty_ranges() {
     assert!(spans_for_row(&row(4, 0), 0, None, &overlays).is_empty());
 }
 
-/// 编译期固定 overlay range 的标准类型为半开 TerminalPoint 区间。
+/// The standard type for the compilation period’s fixed overlay range is the semi-open TerminalPoint interval.
 ///
 /// @author kongweiguang
 #[test]
@@ -304,7 +304,7 @@ fn overlay_ranges_are_end_exclusive() {
     );
 }
 
-/// 使用 engine 提供的 cell span 而非猜测字体宽度，并保留关键词当前主题颜色。
+/// Use the cell span provided by the engine, rather than guessing the font width. Also, keep the keyword's current theme color intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -338,7 +338,7 @@ fn overlay_uses_engine_cell_mapping_and_resolved_keyword_colors() {
     );
 }
 
-/// 覆盖命中宽字符尾列时背景和文本都扩展至 Alacritty 提供的完整列范围。
+/// When covering wide character tails, both the background and text are extended to the entire range provided by Alacritty.
 ///
 /// @author kongweiguang
 #[test]
@@ -360,7 +360,7 @@ fn overlay_on_wide_grapheme_trailing_cell_expands_to_full_cell_span() {
     );
 }
 
-/// 即使宽字符只剩末列可见，也从原始 glyph 起点绘制并把可见绘制区裁到窗口内。
+/// Even when only the last column of a wide character is visible, paint from the original glyph origin and clip the visible paint region to the window.
 ///
 /// @author kongweiguang
 #[test]

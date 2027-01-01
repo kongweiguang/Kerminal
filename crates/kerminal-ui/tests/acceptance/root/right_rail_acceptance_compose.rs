@@ -20,7 +20,7 @@ use crate::features::operations::ContainerPanelContext;
 
 use super::RootView;
 
-/// 跨 crate 传递一次 Compose 验收打开动作的固定身份和路径，避免调用方在轮询期间替换目标。
+/// Pass the same identity and path for the Compose acceptance action across crates. This prevents the caller from replacing the target during the polling process.
 pub struct ComposeAcceptanceOpenRequest {
     host_id: HostId,
     terminal_tab_id: TabId,
@@ -31,7 +31,7 @@ pub struct ComposeAcceptanceOpenRequest {
 }
 
 impl ComposeAcceptanceOpenRequest {
-    /// 拥有化本轮验收目标；私有字段让校验入口只接受完整、不可拆改的请求值。
+    /// The system has defined acceptance criteria for this phase. Private fields ensure that validation processes only accept complete, unalterable request values.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -274,7 +274,7 @@ impl RootView {
         Ok(Some(()))
     }
 
-    /// 先固定原 SSH Tab 身份，再复用真实标签订阅链；Controller 接受激活后才能投影 Root 与焦点。
+    /// First, fix the original SSH tab identity. Then, reuse the legitimate signature verification chain. The Controller must be activated before the Root and focus can be projected.
     ///
     /// @author kongweiguang
     pub fn activate_right_rail_acceptance_compose_terminal_tab(
@@ -318,7 +318,7 @@ impl RootView {
             == Some(terminal_tab_id))
     }
 
-    /// 精确匹配宿主内的 Compose 文档及活动项，再核对真实干净只读缓冲，不假定文档为顶层。
+    /// Precisely match the Compose documents and activity items within the host, then verify that the real read-only buffer is clean. Do not assume that the documents are at the top level.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_file_ready(

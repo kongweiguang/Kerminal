@@ -1,10 +1,10 @@
-//! 旧浅深主题的会话内归并不受外观变化或后台回读影响。
+//! The read-back within the session of the old shallow themes is not affected by any changes in the appearance or background read-back.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 同一来源跨系统明暗和后台重读保持身份，外部修改旧字段后才重新选择。
+/// Information from the same source remains consistent across different systems, with both visible and hidden data being preserved. Any changes made to old fields by external parties will be reflected in the new selections.
 ///
 /// @author kongweiguang
 #[test]

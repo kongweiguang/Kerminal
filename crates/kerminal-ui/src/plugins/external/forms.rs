@@ -1,4 +1,4 @@
-//! 普通原生表单把安全支持的 schema 投影成已有控件，并在动作前校验数据。
+//! The standard native form converts the secure schema into existing controls, and verifies the data before any actions are performed.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{renderer::NativeRenderer, state::BindingPath};
 use crate::plugins::external_settings::{FieldKind, collect_fields};
 
-/// schema 与绑定随视图冻结；生成的节点复用原有草稿和控件生命周期。
+/// Schemas and bindings are frozen along with the view. The generated nodes reuse the existing draft and control lifecycle mechanisms.
 pub(super) struct NativeForm {
     pub root: NativeNode,
     schema: ConfigurationSchema,
@@ -20,7 +20,7 @@ pub(super) struct NativeForm {
 }
 
 impl NativeForm {
-    /// 只生成可无损绑定的字段；秘密和复杂 schema 必须由专用表单处理。
+    /// Only those fields that can be uncompressedly bound are generated; secrets and complex schemas need to be processed using specialized forms.
     pub fn from_resource(
         prepared: &PreparedPlugin,
         resource: &str,
@@ -35,7 +35,7 @@ impl NativeForm {
         Self::from_schema(schema, bind)
     }
 
-    /// 先验证每个字段的可表达性，再一次构造控件树，避免留下半个表单。
+    /// First, verify the expressibility of each field. Then, reconstruct the control tree to ensure that no half of the form remains unprocessed.
     fn from_schema(schema: ConfigurationSchema, bind: Option<&str>) -> AppResult<Self> {
         let binding = bind
             .map(BindingPath::parse)
@@ -106,7 +106,7 @@ impl NativeForm {
         })
     }
 
-    /// 拍摄发起动作时的值；后台校验不得借用之后变化的窗口草稿。
+    /// The value at the time when the shooting action is initiated; the window draft that cannot be changed after borrowing occurs during backend verification.
     fn validation_snapshot(&self, data: &Value) -> (ConfigurationSchema, Value) {
         let value = self
             .bind
@@ -124,7 +124,7 @@ impl NativeForm {
 }
 
 impl NativeRenderer {
-    /// 只校验当前可见分支，隐藏表单和未选择页签不应阻止其他操作。
+    /// Only the currently visible branches are verified. Hiding forms and unselected tabs should not prevent other operations from occurring.
     pub(super) fn visible_form_snapshots(&self) -> AppResult<Vec<(ConfigurationSchema, Value)>> {
         let mut snapshots = Vec::new();
         self.collect_visible_forms(
@@ -135,7 +135,7 @@ impl NativeRenderer {
         Ok(snapshots)
     }
 
-    /// 绑定路径与控件树使用同一结构索引，避免在不同页签间混淆同名表单。
+    /// The binding path uses the same structure index as the control tree, ensuring that forms with the same name are not confused between different tabs.
     fn collect_visible_forms(
         &self,
         node: &NativeNode,

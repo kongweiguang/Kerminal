@@ -1,4 +1,4 @@
-//! Canvas 分屏候选的纯几何门禁回归，不启动 GPUI 窗口或终端资源。
+//! The pure geometric gate candidate for split pane, regression, does not activate GPUI windows or terminal resources.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
     should_request_split_probe_retry_for_bounds, split_candidate_geometry_failure,
 };
 
-/// 测试用布尔适配器复用生产阶段门禁，不在 crate::src 保留 test-only symbol。
+/// The boolean adapter used for testing is reused during the production phase of the gate. It is not marked as “test-only” in crate::src.
 ///
 /// @author kongweiguang
 fn split_candidate_geometry_is_stable(
@@ -21,7 +21,7 @@ fn split_candidate_geometry_is_stable(
     split_candidate_geometry_failure(canvas_bounds, clip_bounds, path).is_none()
 }
 
-/// 有限重试预算按操作和布局代次隔离，避免 Root notify 无限刷帧或继承旧布局预算。
+/// The limited retry budget is isolated by generation and layout, preventing the Root notify from infinitely refreshing frames or inheriting the old layout budget.
 ///
 /// @author kongweiguang
 #[test]
@@ -50,7 +50,7 @@ fn split_probe_retry_budget_is_bounded_per_layout_generation() {
     clear_split_probe_failure(operation_id, layout_generation + 1);
 }
 
-/// 真实窗口/侧栏尺寸变化会有限重置重试预算，亚像素抖动与持续振荡仍严格受上限约束。
+/// The real window/sidebar size changes will limit the reset of the retry budget. Sub-pixel jitter and continuous oscillations are still strictly constrained by upper limits.
 ///
 /// @author kongweiguang
 #[test]
@@ -82,7 +82,7 @@ fn split_probe_retry_budget_resets_boundedly_on_geometry_change() {
         "真实几何变化应获得新一轮收敛预算"
     );
 
-    // 即使尺寸持续交替振荡，重置次数耗尽后仍必须停止重试。
+    // Even if the sizes continue to alternate between different values, retrying will still be necessary once the number of retries reaches zero.
     for step in 0..10u32 {
         let width = if step % 2 == 0 { 400.0 } else { 300.0 };
         let candidate = rect(0.0, 0.0, width, 300.0);
@@ -100,7 +100,7 @@ fn split_probe_retry_budget_resets_boundedly_on_geometry_change() {
     clear_split_probe_failure(operation_id, layout_generation);
 }
 
-/// 创建纯数值矩形，避免几何门禁测试依赖窗口或设备状态。
+/// Create pure numerical rectangles to avoid relying on window or device states for geometric gate tests.
 ///
 /// @author kongweiguang
 fn rect(x: f64, y: f64, width: f64, height: f64) -> SplitProbeRect {
@@ -112,7 +112,7 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> SplitProbeRect {
     }
 }
 
-/// 生成完整的单层横向 split 样本，供失败场景只替换对应几何字段。
+/// A complete single-layer horizontal split sample is generated, allowing for the replacement of only the relevant geometric fields in case of failures.
 ///
 /// @author kongweiguang
 fn horizontal_sample() -> SplitResizerGeometrySnapshot {
@@ -130,7 +130,7 @@ fn horizontal_sample() -> SplitResizerGeometrySnapshot {
     }
 }
 
-/// 缺路径、缺 group 回执时拒绝一次性准入，让下一帧重新采样。
+/// Rejecting one-time admission when there is a lack of path or group acknowledgment, allowing for re-sampling of the next frame.
 ///
 /// @author kongweiguang
 #[test]
@@ -152,7 +152,7 @@ fn missing_path_or_group_sample_is_not_admitted() {
     ));
 }
 
-/// 与 ResizableState 最小值不符的旧 slot 尺寸必须继续等待。
+/// Old slot sizes that do not meet the minimum requirements defined by ResizableState will continue to wait.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +166,7 @@ fn stale_panel_extent_is_rejected() {
     ));
 }
 
-/// 递归候选只有在每层祖先 slot 与下一层 group 连续时才通过。
+/// Recursive candidates are only considered valid when the slots at each level of the hierarchy are continuous with those in the next level.
 ///
 /// @author kongweiguang
 #[test]
@@ -203,7 +203,7 @@ fn nested_ancestor_path_is_admitted_when_each_level_matches() {
     ));
 }
 
-/// 多层 pane 在 Windows 高 DPI 布局中的亚像素边界误差不应使候选永久等待。
+/// In Windows high DPI layout, the sub-pixel boundary errors of multi-layer panes should not cause candidates to wait permanently.
 ///
 /// @author kongweiguang
 #[test]
@@ -240,7 +240,7 @@ fn nested_fractional_bounds_within_tolerance_are_admitted() {
     ));
 }
 
-/// 窄容器下超出 overflow clip 的 Canvas 网格须拒绝，避免用被裁掉的尺寸启动终端。
+/// Canvas grids that extend beyond the overflow clip in narrow containers should be rejected. This helps prevent issues where the terminal is activated using dimensions that have been cut off.
 ///
 /// @author kongweiguang
 #[test]
@@ -267,7 +267,7 @@ fn narrow_container_rejects_canvas_clipped_on_either_axis() {
     ));
 }
 
-/// ResizableState 低于 Kit 下限时仍按实际 100px slot 接受完整可见的 Canvas 网格。
+/// When ResizableState is below the minimum threshold of the Kit, the system still accepts the entire visible Canvas grid, regardless of the actual 100px slot size.
 ///
 /// @author kongweiguang
 #[test]
@@ -289,7 +289,7 @@ fn small_state_accepts_canvas_when_its_full_grid_is_visible() {
     ));
 }
 
-/// 缺任一祖先直系 slot 时不把不完整路径当作真实 Canvas 网格。
+/// When any of the ancestor direct ancestors is missing, the incomplete path will not be considered as part of the actual Canvas grid.
 ///
 /// @author kongweiguang
 #[test]
@@ -303,7 +303,7 @@ fn missing_child_slot_is_rejected() {
     ));
 }
 
-/// 只接受落入叶 slot 的真实 Canvas bounds，并由现有尺寸函数按字体和 DPI 计算网格。
+/// It only accepts those real Canvas bounds that fall within the specified range. The grid size is calculated based on the font type and DPI values, using existing sizing functions.
 ///
 /// @author kongweiguang
 #[test]

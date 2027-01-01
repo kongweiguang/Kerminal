@@ -1,4 +1,4 @@
-//! 仅供隔离验收调用 Commands 生产目录、Fill 与 Run 路径。
+//! These commands are intended only for isolation verification purposes. They involve accessing the production directory, Fill function, and Run path.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ const CANCELLED_RUN_SNIPPET_ID: &str = "snippet.builtin.core.find_large_files";
 const PING_SNIPPET_ID: &str = "snippet.builtin.core.ping_host";
 
 impl CommandsView {
-    /// 仅供原生验收读取当前实体的布局与真实搜索焦点，不改变用户视图状态。
+    /// It is designed only for native acceptance to read the layout of the current entity and the actual search focus, without changing the user's view state.
     ///
     /// @author kongweiguang
     pub(crate) fn plugin_acceptance_layout_and_focus(
@@ -32,7 +32,7 @@ impl CommandsView {
         )
     }
 
-    /// 原生验收只读取精确来源的预览阶段，不以选中项存在冒充加载完成或取消成功。
+    /// The native acceptance only reads the preview stage from the exact source, and does not assume that the selected items have been successfully loaded or canceled.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_preview_phase(
@@ -64,7 +64,7 @@ impl CommandsView {
         }
     }
 
-    /// 验收结束沿生产查询和分类入口恢复目录，不把测试筛选残留到下一主题的截图。
+    /// After the acceptance process is completed, the directory can be restored through the production query and classification interfaces. Any remaining test results should not be retained in the screenshots for the next topic.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_restore_snippet_catalog(
@@ -76,7 +76,7 @@ impl CommandsView {
         self.select_snippet_catalog_section(SnippetCatalogSection::Common, window, cx);
     }
 
-    /// 校验导入预览与隔离样本完全一致后，只触发一次现有生产确认和批次提交流程。
+    /// After verifying that the imported samples match those in the isolated database, only one confirmation process for the existing production data and one batch submission process will be triggered.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_confirm_snippet_import(
@@ -114,7 +114,7 @@ impl CommandsView {
         Ok(())
     }
 
-    /// 只在原 fixture pane 的 Mine 查询完成且导入预览已清理后报告 UI 刷新就绪。
+    /// The UI can be refreshed only after the mining queries related to the original fixture panel are completed, and after the import preview has been cleared.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_import_page_ready(
@@ -148,7 +148,7 @@ impl CommandsView {
             && self.right_rail_acceptance_snippet_directory_ready(binding, cx))
     }
 
-    /// 通过 CommandsService 导出真实用户目录，拥有化输入且不捕获视图引用，核对唯一标题和原始命令。
+    /// Export the actual user directories using CommandsService. Ensure that all inputs are properly processed, and avoid capturing any view references. Verify that the unique titles match those of the original commands.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_read_imported_snippet(
@@ -191,7 +191,7 @@ impl CommandsView {
         }
     }
 
-    /// 将测试目标限制到当前 fixture pane，并用生产 Library 查询路径加载精确内置片段。
+    /// Limit the test targets to the current fixture panel, and use the production library to load the specified built-in segments.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_prepare_snippet_catalog(
@@ -213,7 +213,7 @@ impl CommandsView {
         Ok(true)
     }
 
-    /// 目录必须是当前 fixture binding 下成功加载且精确包含指定 built-in 的生产页。
+    /// The directory must contain the production pages that have been successfully loaded under the current fixture binding, and these pages must precisely include the specified built-in elements.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_catalog_ready(
@@ -229,7 +229,7 @@ impl CommandsView {
                 .any(|item| item.origin == SnippetCatalogOrigin::Builtin && item.id == snippet_id)
     }
 
-    /// 只在精确目录项已就绪后走真实详情读取，避免验收直接伪造片段定义或 revision。
+    /// Only proceeds to read the actual details after the precise directory entries are ready, to avoid any attempts at falsifying segment definitions or revisions during the acceptance process.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_snippet(
@@ -256,7 +256,7 @@ impl CommandsView {
         Ok(true)
     }
 
-    /// 详情就绪同时复核选择来源、目录项和 pane generation，迟到响应不能操作其它目标。
+    /// All details are ready. Now, please select the source, directory items, and pane generation. No other operations can be performed for targets that have delayed responses.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_ready(
@@ -274,7 +274,7 @@ impl CommandsView {
             && self.selected_snippet_matches_key(&key)
     }
 
-    /// 只允许为当前非敏感、已加载 fixture 片段填写已声明变量，保留生产插值与校验流程。
+    /// Only those variables that are not sensitive or have already been loaded can be declared for the current fixture segments. Production interpolation and validation processes remain unchanged.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_set_snippet_variable(
@@ -307,7 +307,7 @@ impl CommandsView {
         Ok(true)
     }
 
-    /// Fill 仍调用右栏按钮所用的生产用例；generation 变化证明请求确实通过同步准入。
+    /// Fill still calls the production use case used in the right rail; the changes prove that the request has indeed passed through the synchronization admission.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_fill_snippet(
@@ -325,7 +325,7 @@ impl CommandsView {
         Ok(self.snippet_fill_generation != generation)
     }
 
-    /// Run 仍调用生产确认策略；返回值仅表示弹框已挂起或直接写入已开始，不声称 shell 完成。
+    /// The “Run” command still invokes the production confirmation mechanism. The return value only indicates that the pop-up window has been suspended or that the operation has been successfully completed, but it does not indicate that the shell process is actually finished.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_request_snippet_run(
@@ -343,7 +343,7 @@ impl CommandsView {
         Ok(self.pending_snippet_run.is_some() || self.snippet_fill_generation != generation)
     }
 
-    /// 等待器只接受当前目标的 pending 确认；无需暴露命令正文或可变确认计划。
+    /// The waiter only accepts the pending acknowledgments related to the current target. There is no need to reveal the command text or any variable acknowledgment plans.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_confirmation_pending(
@@ -356,7 +356,7 @@ impl CommandsView {
             && self.pending_snippet_run.is_some()
     }
 
-    /// 取消回读要求原 binding 与片段仍选中，并确认生产 Dialog on_close 已清除 pending run。
+    /// Cancel the read-back requirement, ensuring that the original binding and the selected segments remain active. Also, confirm that the Dialog on-close has been cleared from the pending runs list.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_confirmation_cancelled(
@@ -370,7 +370,7 @@ impl CommandsView {
             && !self.snippet_terminal_fill_in_flight()
     }
 
-    /// 只为已取消高 IO 样例到 ping 的精确 builtin intent 复用生产“放弃并继续”转换。
+    /// It only cancels the reuse of the “abandon and continue” transformation for the built-in intent that has been canceled due to high IO requirements.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_discard_cancelled_run_transition_to_ping(
@@ -404,7 +404,7 @@ impl CommandsView {
         Ok(self.pending_snippet_transition.is_none())
     }
 
-    /// 回执等待以原 pane 和片段身份为界；未知/迟到结果不会解锁验收到另一目标。
+    /// The waiting for the reply is based on the original pane and segment identifiers. Unknown or late results will not be unlocked for verification with another target.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snippet_action_idle(

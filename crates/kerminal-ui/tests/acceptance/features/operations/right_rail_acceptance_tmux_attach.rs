@@ -1,4 +1,4 @@
-//! 仅供隔离 fixture 验证 tmux Attach 与 header 分离的生产入口和服务回读。
+//! It is used only for isolating the fixture verification, separating the production entry and service read-back from tmux Attach.
 //!
 //! @author kongweiguang
 
@@ -8,8 +8,10 @@ use kerminal_domain::{identity::HostId, operations::TmuxSession, sessions::Sessi
 use super::super::{OperationsView, TmuxSnapshot, state::SectionPhase};
 
 impl OperationsView {
-    /// 查找严格属于固定 SSH tmux server 的随机 session 名称，区分快照未就绪与确认不存在。
-    /// 外层 None 表示继续等待，内层 None 表示 Ready 快照中没有该名称。
+    /// Find the name of the random session that belongs to a fixed SSH tmux server. Distinguish
+    /// between snapshots that are not ready and those that do not exist. The outer value “None”
+    /// indicates continuing to wait, while the inner value “None” indicates that the name does not
+    /// exist in the Ready snapshots.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_session_id_for_name(
@@ -36,7 +38,7 @@ impl OperationsView {
         ))
     }
 
-    /// 在生产 Ops target 与原 UI owner/generation 仍匹配时调用 Attach 按钮所用的生产入口。
+    /// The production entry point for invoking the Attach button is used when the Ops target still matches the original UI owner/generation.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_request_tmux_attach(
@@ -73,7 +75,7 @@ impl OperationsView {
         }))
     }
 
-    /// 只在 tmux 读取未完成且无其它写操作时启动生产刷新，避免验收轮询取消上一轮请求。
+    /// Production refresh is only initiated when tmux reads incomplete data and there are no other write operations. This prevents the cancellation of previous requests during acceptance polling.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_refresh_tmux_snapshot(
@@ -93,7 +95,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 返回本轮 session 的生产 attached/client 数，读取仍加载时不把旧值报告成完成状态。
+    /// Returns the number of attached/clients in this session. When reading data, old values are not reported as completed.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_session_clients(
@@ -117,7 +119,7 @@ impl OperationsView {
         Ok(Some((session.attached, session.clients)))
     }
 
-    /// 只调用生产 header 的 detach request；新 Attach 流程必须先由服务确认至少一个 client。
+    /// Only the detach requests related to generating headers are called; any new attach processes must be confirmed by the service, with at least one client being involved in those processes.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_request_tmux_header_exit(
@@ -153,7 +155,7 @@ impl OperationsView {
         }))
     }
 
-    /// 分离回执没有到达前保持等待；只有原 fixture binding 仍有效时才报告 header action 已收尾。
+    /// Wait until the separation acknowledgment arrives before proceeding; only when the original fixture binding is still valid will the header action be considered completed.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_detach_idle(
@@ -166,7 +168,7 @@ impl OperationsView {
         Ok(self.tmux_detach_pending.is_none())
     }
 
-    /// 每个 I/O 回执都绑定固定 SSH host 与原 pane 的完整 session generation。
+    /// Each I/O response is associated with a specific SSH host and the entire session between the client and the server.
     ///
     /// @author kongweiguang
     fn validate_attach_acceptance_binding(
@@ -191,7 +193,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// Ready 快照中的行必须同时匹配本轮 ID、名称与唯一 tmux capability target。
+    /// The rows in the snapshot must match the current round’s ID, name, and unique tmux capability target simultaneously.
     ///
     /// @author kongweiguang
     fn attach_acceptance_tmux_session<'a>(
@@ -216,7 +218,7 @@ impl OperationsView {
             .ok_or_else(|| "本轮 tmux session 已从 fixture server 消失或身份变化".to_owned())
     }
 
-    /// 仅消费当前固定 tmux section 的完整成功快照，错误、加载和取消状态都不能伪造资源事实。
+    /// Only the complete successful snapshot of the current fixed tmux section is consumed. Errors, loading, and cancel operations cannot falsify resource facts.
     ///
     /// @author kongweiguang
     fn attach_acceptance_tmux_snapshot(
@@ -259,7 +261,7 @@ impl OperationsView {
     }
 }
 
-/// 验收 session 名使用固定产品前缀和单次 run 标记，不能引用 fixture 种子或其它会话。
+/// The name of the acceptance session uses a fixed product prefix and a single run identifier. It cannot reference fixture seeds or other sessions.
 ///
 /// @author kongweiguang
 fn validate_attach_acceptance_session_name(name: &str) -> Result<(), String> {

@@ -1,4 +1,4 @@
-//! 文件编辑器退出门禁的纯状态契约，不启动窗口或执行文件 I/O。
+//! Pure state contract of the file editor quit gate; no window is started and no file I/O is executed.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_ui::features::editor::{
     editor_save_success_action, evaluate_editor_quit_gate,
 };
 
-/// 加载中必须阻止立即清理标签，直到加载成功或失败回调推进退出流程。
+/// Loading must block immediate tab cleanup until a load success or failure callback advances the quit flow.
 #[test]
 fn loading_blocks_fast_quit() {
     assert_eq!(
@@ -16,7 +16,7 @@ fn loading_blocks_fast_quit() {
     );
 }
 
-/// 保存进行中不能绕过结果回调，以免关窗时丢失明确的提交结果。
+/// An in-flight save must not bypass the result callback, lest closing the window lose the definitive commit outcome.
 #[test]
 fn saving_waits_for_a_definite_result() {
     assert_eq!(
@@ -25,7 +25,7 @@ fn saving_waits_for_a_definite_result() {
     );
 }
 
-/// 保存失败后仍保留脏正文，退出流程应回到逐文件确认而不是自动关闭。
+/// Dirty content is still retained after a save failure; the quit flow should return to per-file confirmation instead of auto-closing.
 #[test]
 fn failed_save_keeps_dirty_content_on_the_confirmation_path() {
     assert_eq!(
@@ -34,7 +34,7 @@ fn failed_save_keeps_dirty_content_on_the_confirmation_path() {
     );
 }
 
-/// 可继续确认的 revision 冲突保留关闭意图；其它退出保存失败清除 Root pending intent。
+/// A revision conflict that can continue to confirmation keeps the close intent; other quit-save failures clear the Root pending intent.
 #[test]
 fn save_failure_preserves_only_explicit_conflict_resolution_intent() {
     assert_eq!(
@@ -67,7 +67,7 @@ fn save_failure_preserves_only_explicit_conflict_resolution_intent() {
     );
 }
 
-/// 所有读取和保存均结束且没有脏正文时允许立即关闭工作区。
+/// Immediate workspace close is allowed when all reads and saves have finished and no dirty content remains.
 #[test]
 fn clean_idle_workspace_can_quit_immediately() {
     assert_eq!(
@@ -76,7 +76,7 @@ fn clean_idle_workspace_can_quit_immediately() {
     );
 }
 
-/// 即使本地缓冲已干净，未知提交也必须先显式读回，不能通过退出快路丢掉状态。
+/// Even when the local buffer is clean, an unknown commit must be explicitly read back first; the quit fast path must not drop state.
 #[test]
 fn unknown_save_result_requires_readback_before_quit() {
     assert_eq!(
@@ -89,7 +89,7 @@ fn unknown_save_result_requires_readback_before_quit() {
     );
 }
 
-/// 保存中的后续编辑会转回关闭或退出确认，而不会随已提交快照一起清除。
+/// Edits made during a save fall back to close-or-quit confirmation instead of being cleared along with the committed snapshot.
 #[test]
 fn edits_made_during_save_require_a_fresh_close_decision() {
     assert_eq!(
@@ -106,7 +106,7 @@ fn edits_made_during_save_require_a_fresh_close_decision() {
     );
 }
 
-/// 编辑缓冲未变化时仍按原有关闭或退出请求完成，普通保存始终留在当前标签。
+/// When the edit buffer is unchanged the original close-or-quit request still completes; a normal save always stays in the current tab.
 #[test]
 fn clean_save_completion_honors_the_requested_flow() {
     assert_eq!(

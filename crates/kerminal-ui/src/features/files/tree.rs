@@ -1,4 +1,4 @@
-//! 文件树的惰性目录缓存与端点级选择模型。
+//! The file tree utilizes an lazy directory cache, along with an endpoint-level selection model.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::selection::SelectionGesture;
 
-/// 每个端点只缓存其直接子项；展开时才通过 FileService 读取下一层目录。
+/// Each endpoint only caches its direct sub-items; the next level of directories is only retrieved through FileService when necessary.
 #[derive(Default)]
 pub(super) struct FileTreeBrowser {
     root: Option<FileEndpoint>,
@@ -45,7 +45,7 @@ enum TreeDirectoryState {
     Failed(String),
 }
 
-/// 目录快照刻意没有Loading变体，跨视图交接不能转移子目录取消owner。
+/// The snapshot does not have a loading variant intentionally. Cross-view transfers cannot transfer sub-directories that are canceled by the owner.
 #[derive(Clone, Debug)]
 enum TreeDirectorySnapshot {
     Unloaded,
@@ -53,7 +53,7 @@ enum TreeDirectorySnapshot {
     Failed(String),
 }
 
-/// 只保存树的领域浏览值；新的视图会独立创建节点ID、TreeState及订阅。
+/// Only the domain browsing information related to the tree is saved. New views will generate separate node IDs, TreeState values, and subscriptions.
 #[derive(Clone, Debug)]
 pub(super) struct FileTreeContextSnapshot {
     root: FileEndpoint,
@@ -65,7 +65,7 @@ pub(super) struct FileTreeContextSnapshot {
 }
 
 impl FileTreeContextSnapshot {
-    /// 恢复前核对整个缓存文件系统，不能通过子树快照夹带另一目标的数据。
+    /// Before restoration, verify the entire cache file system. It is not possible to include data from another target in the subtree snapshot.
     ///
     /// @author kongweiguang
     pub(super) fn is_for_directory(&self, directory: &FileEndpoint) -> bool {
@@ -81,7 +81,7 @@ impl FileTreeContextSnapshot {
             })
     }
 
-    /// 面板的当前项可能位于已展开子目录，不能只在根listing里误判其失效。
+    /// The current item in the panel may be located in a nested directory that is not fully expanded. It’s important to avoid misjudging it as inactive simply by checking the root listing.
     ///
     /// @author kongweiguang
     pub(super) fn contains_entry(&self, selected: &FileEntry) -> bool {
@@ -89,7 +89,7 @@ impl FileTreeContextSnapshot {
     }
 }
 
-/// 将树行映射回完整 endpoint；重试占位行显式保存它所属的目录目标。
+/// Map the tree rows back to the complete endpoint; retry saving the directory target to which the placeholder row belongs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TreeNode {
     Entry(FileEndpoint),
@@ -114,7 +114,7 @@ enum PlaceholderKind {
     Failed,
 }
 
-/// 虚拟树按完整 endpoint 操作，不使用 basename 反查文件项。
+/// Virtual trees operate based on complete endpoints; they do not use the basename to retrieve file information.
 #[derive(Clone, Default)]
 pub(super) struct TreeNodeMap {
     pub(super) entries: HashMap<FileEndpoint, FileEntry>,
@@ -123,7 +123,7 @@ pub(super) struct TreeNodeMap {
     pub(super) selected: HashSet<FileEndpoint>,
 }
 
-/// 一次投影供 TreeState 更新和虚拟行绘制共用，防止列表顺序与范围选择分叉。
+/// One projection is used for both updating the TreeState and rendering virtual rows. This ensures that the order of items in the list remains consistent, preventing any conflicts between range selection and other operations.
 pub(super) struct TreeProjection {
     pub(super) items: Vec<TreeItem>,
     pub(super) nodes: TreeNodeMap,
@@ -131,13 +131,13 @@ pub(super) struct TreeProjection {
     pub(super) revision: u64,
 }
 
-/// 树批量传输只保留未被已选目录覆盖的根项，并记录明确合并的选择数。
+/// For batch file transfer, only those root items that are not overwritten by selected directories will be retained. The number of items to be merged is also clearly indicated.
 pub(super) struct TreeTransferSelectionPlan {
     pub(super) roots: Vec<FileEntry>,
     pub(super) included_descendants: usize,
 }
 
-/// 每侧独立持有 GPUI 虚拟树状态及订阅，避免左右面板共享焦点或展开事件。
+/// Each side independently maintains its own state and subscriptions to the GPUI virtual tree, ensuring that the left and right panels do not share the same focus or trigger the same events.
 pub(super) struct TreeWidget {
     pub(super) state: Entity<TreeState>,
     pub(super) node_map: TreeNodeMap,
@@ -147,7 +147,7 @@ pub(super) struct TreeWidget {
 }
 
 impl TreeWidget {
-    /// 分别订阅用户展开/折叠事件与键盘焦点变更，让 GPUI Tree 只维护交互焦点。
+    /// Subscribers can individually enable/disable the display of events and keyboard focus changes. This ensures that the GPUI Tree only keeps track of the interactive focus.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -171,7 +171,7 @@ impl TreeWidget {
     }
 }
 
-/// 取消可在 executor future 启动前发生；先记失效标记，再绑定监督 token。
+/// The cancel can occur before the executor future starts. First, mark it as invalid, and then bind the supervision token.
 #[derive(Default)]
 pub(super) struct TreeRequestCancellation {
     cancelled: AtomicBool,
@@ -179,7 +179,7 @@ pub(super) struct TreeRequestCancellation {
 }
 
 impl TreeRequestCancellation {
-    /// 将监督执行器的 token 绑定到树读取；提前取消的请求会在绑定时立即停止。
+    /// Bind the token of the supervisor executor to tree reading; requests canceled in advance will be stopped immediately during binding.
     ///
     /// @author kongweiguang
     pub(super) fn bind_task_token(&self, token: CancellationToken) {
@@ -200,7 +200,7 @@ impl TreeRequestCancellation {
         }
     }
 
-    /// 取消当前子目录读取；只影响此读取，不关闭 SSH lease 或其它文件任务。
+    /// Cancel the reading of the current subdirectory. This will only affect this reading, and does not close the SSH lease or other file tasks.
     ///
     /// @author kongweiguang
     fn cancel(&self) {
@@ -217,7 +217,7 @@ impl TreeRequestCancellation {
 }
 
 impl FileTreeBrowser {
-    /// 完成的惰性缓存可复制，但任何Loading节点都让交接显式拒绝，原请求仍由源视图收尾。
+    /// The completed lazy cache can be copied, but any loading node will explicitly reject the transfer. The original request will still be handled by the source view.
     ///
     /// @author kongweiguang
     pub(super) fn capture_context(&self) -> Option<FileTreeContextSnapshot> {
@@ -249,7 +249,7 @@ impl FileTreeBrowser {
         })
     }
 
-    /// 新模型从纯值重建，不复用旧节点映射或请求代次，使旧视图迟到响应没有接收入口。
+    /// The new model is reconstructed from pure values, without using the old node mappings or request generations. As a result, the delayed responses from the old views are not received by the input interface.
     ///
     /// @author kongweiguang
     pub(super) fn from_context(snapshot: FileTreeContextSnapshot, generation: u64) -> Self {
@@ -279,7 +279,7 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 标签恢复时保留已有树缓存和选择，但旧标签的子目录请求不得写入当前代次。
+    /// When tags are restored, the existing tree cache and selected tags will be retained. However, sub-directory requests from old tags cannot be written to the current generation.
     ///
     /// @author kongweiguang
     pub(super) fn rebind_generation(&mut self, generation: u64) {
@@ -287,7 +287,7 @@ impl FileTreeBrowser {
         self.root_generation = generation;
     }
 
-    /// 根目录请求开始时取消旧代次的子目录读取并推进代次，同根刷新保留既有展开与缓存避免闪烁折叠。
+    /// When the root directory request starts, it cancels the reading of subdirectories in the previous generation and advances the generation. This process ensures that related directories are refreshed, preserving any existing expansions and caches to avoid flickering or folding.
     ///
     /// @author kongweiguang
     pub(super) fn begin_root_request(&mut self, _endpoint: &FileEndpoint, generation: u64) {
@@ -296,9 +296,11 @@ impl FileTreeBrowser {
         self.touch();
     }
 
-    /// 用已验证的根目录结果更新缓存；同根刷新保留仍存在的展开集合与待重读子树选择，
-    /// 并移除旧子目录缓存以便调用方按需增量重读已展开目录。
-    /// 返回因根刷新而失效的选择数，由调用方给出可见反馈。
+    /// Update the cache using the verified root directory information. Retain any existing expanded
+    /// collections and subtrees that need to be reread. Remove the old subdirectory caches so that
+    /// the caller can selectively reread the expanded directories as needed. Return the number of
+    /// choices that became invalid due to the root directory refresh operation; the caller should
+    /// provide appropriate feedback accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn set_root_listing(
@@ -342,7 +344,7 @@ impl FileTreeBrowser {
         selected_before.saturating_sub(self.selected.len())
     }
 
-    /// 标记单个已展开子目录需要重新读取，供子目录内重命名、删除与权限修改后局部刷新而不折叠整树。
+    /// Marking individual expanded subdirectories requires re-reading the data. This ensures that changes such as renaming, deleting, or modifying permissions can be applied locally, without causing the entire tree to collapse.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_directory_for_refresh(&mut self, endpoint: &FileEndpoint) -> bool {
@@ -360,7 +362,7 @@ impl FileTreeBrowser {
         true
     }
 
-    /// 返回指定父目录下已处于展开态但尚未加载的直接子目录，供根或父目录加载完成后增量重读。
+    /// Returns the directly sub directories that are currently expanded but not yet loaded, within the specified parent directory. These directories can be reread in an incremental manner after the root directory or parent directory has been fully loaded.
     ///
     /// @author kongweiguang
     pub(super) fn expanded_unloaded_children(&self, parent: &FileEndpoint) -> Vec<FileEndpoint> {
@@ -381,7 +383,7 @@ impl FileTreeBrowser {
             .collect()
     }
 
-    /// 读取指定代次下的惰性目录；同一目录在加载或已缓存期间不会重复发请求。
+    /// Read the inert directory of the specified generation. The same directory will not be requested again during loading or when it is already cached.
     ///
     /// @author kongweiguang
     pub(super) fn begin_directory_request(
@@ -413,7 +415,7 @@ impl FileTreeBrowser {
         Some((request_id, cancellation))
     }
 
-    /// 只接受仍属于当前树代次且 request id 匹配的结果，错误保留在目录行供显式重试。
+    /// Only results that still belong to the current generation and match the request id will be accepted. Any errors will be retained in the directory row for explicit retry.
     ///
     /// @author kongweiguang
     pub(super) fn complete_directory_request(
@@ -494,7 +496,7 @@ impl FileTreeBrowser {
         true
     }
 
-    /// 记录 GPUI Tree 的真实折叠状态；折叠时清除后代选择，避免不可见项目被批处理。
+    /// Records the actual collapsed state of the GPUI tree. When collapsed, any child items are also cleared from the selection list, ensuring that only visible items are processed during batch operations.
     ///
     /// @author kongweiguang
     pub(super) fn collapse(&mut self, endpoint: &FileEndpoint) -> usize {
@@ -531,7 +533,7 @@ impl FileTreeBrowser {
         before.saturating_sub(self.selected.len())
     }
 
-    /// 保留展开标记，让已读取的子目录在折叠后再次展开时直接使用缓存。
+    /// Keep the expansion markers intact, so that the already read sub-directories can be used directly from the cache when expanded again.
     ///
     /// @author kongweiguang
     pub(super) fn expand(&mut self, endpoint: &FileEndpoint) {
@@ -540,14 +542,14 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 将一个完整 endpoint 设为树焦点，不改变 Ctrl/Shift 批量选择集合。
+    /// Setting a complete endpoint as the tree focus does not affect the Ctrl/Shift batch selection set.
     ///
     /// @author kongweiguang
     pub(super) fn set_focused(&mut self, endpoint: Option<FileEndpoint>) {
         self.focused = endpoint;
     }
 
-    /// 读取缓存中的实际 FileEntry；精确匹配 endpoint，不按重复 basename 降级。
+    /// Read the actual FileEntry from the cache. Exact matching is required for the endpoint; no downgrading will occur if there are duplicate basenames.
     ///
     /// @author kongweiguang
     pub(super) fn entry(&self, endpoint: &FileEndpoint) -> Option<FileEntry> {
@@ -560,7 +562,7 @@ impl FileTreeBrowser {
         })
     }
 
-    /// 获取完整可见树的展开顺序，范围选择和批量操作共用这一份深度优先顺序。
+    /// To obtain the expanded order of the entire tree, range selection, and batch operations all utilize this depth-first order.
     ///
     /// @author kongweiguang
     pub(super) fn visible_endpoints(&self, show_hidden: bool) -> Vec<FileEndpoint> {
@@ -576,7 +578,7 @@ impl FileTreeBrowser {
         visible
     }
 
-    /// 按可见 endpoint 顺序返回实际选中条目，隐藏或已折叠后代不会进入批量动作。
+    /// The actual items selected are returned in the order of their visibility. Those that are hidden or folded will not be included in the batch action.
     ///
     /// @author kongweiguang
     pub(super) fn selected_entries(&self, show_hidden: bool) -> Vec<FileEntry> {
@@ -587,7 +589,7 @@ impl FileTreeBrowser {
             .collect()
     }
 
-    /// 将树选择折叠成实际传输根项；完整 endpoint 和已加载的 DFS 选择顺序保持稳定。
+    /// The tree structure is folded into actual root items to be transmitted; the order of selected complete endpoints and loaded DFSs remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn transfer_selection_plan(&self, show_hidden: bool) -> TreeTransferSelectionPlan {
@@ -611,14 +613,14 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 按树的 DFS 后序处理显式选择，使父项晚于已选后代且不扩大删除范围。
+    /// Using the post-order processing method for trees allows for explicit selection of descendants. This ensures that the parent node is selected after its descendants, while also preventing the deletion range from expanding excessively.
     ///
     /// @author kongweiguang
     pub(super) fn selected_entries_postorder(&self, show_hidden: bool) -> Vec<FileEntry> {
         selected_entries_in_postorder(self.selected_entries(show_hidden))
     }
 
-    /// 获取当前根目录的可见项，用于 List/Tree 切换时只同步可见且可操作的选择。
+    /// retrieves the visible items in the current root directory. This is useful when switching between List/Tree modes, as it ensures that only those items that are both visible and actionable are synchronized.
     ///
     /// @author kongweiguang
     pub(super) fn root_entries(&self, show_hidden: bool) -> Vec<FileEntry> {
@@ -631,14 +633,14 @@ impl FileTreeBrowser {
         sorted_visible_entries(entries, show_hidden)
     }
 
-    /// 查询完整 endpoint 是否处于批量选择中，树行复选状态不使用显示名推断。
+    /// Check whether the entire endpoint is currently in the batch selection range. For tree-style checkboxes, the display name is not used for inference purposes.
     ///
     /// @author kongweiguang
     pub(super) fn is_selected(&self, endpoint: &FileEndpoint) -> bool {
         self.selected.contains(endpoint)
     }
 
-    /// 应用列表一致的单选、Ctrl 切换、Shift 范围和 Ctrl+Shift 累加范围手势。
+    /// The application list supports single-choice selection, Ctrl-clicking for switching between options, Shift-clicking for setting range limits, and Ctrl+Shift-clicking for adding new ranges.
     ///
     /// @author kongweiguang
     pub(super) fn apply_selection(
@@ -684,7 +686,7 @@ impl FileTreeBrowser {
         self.touch();
     }
 
-    /// 全选或清除当前真实可见节点；未加载或折叠子树不被悄悄纳入操作。
+    /// Select all or clear the currently visible nodes. Subtrees that have not been loaded or are not collapsed will not be included in the operation.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_select_all(&mut self, visible: &[FileEndpoint]) {
@@ -703,7 +705,7 @@ impl FileTreeBrowser {
         self.touch();
     }
 
-    /// 只选择一个真实节点，供打开编辑器、键盘焦点和从列表切换模式时同步使用。
+    /// Select only one real node for synchronization purposes, when opening the editor, setting the keyboard focus, or switching between different modes.
     ///
     /// @author kongweiguang
     pub(super) fn select_only(&mut self, endpoint: &FileEndpoint) {
@@ -714,7 +716,7 @@ impl FileTreeBrowser {
         self.touch();
     }
 
-    /// 同步来自一层列表的完整 endpoints；不依赖显示名，因此同名目录不会合并。
+    /// Synchronizes the complete list of endpoints from the first level. It does not rely on display names, so directories with the same name will not be merged.
     ///
     /// @author kongweiguang
     pub(super) fn select_endpoints(&mut self, endpoints: impl IntoIterator<Item = FileEndpoint>) {
@@ -731,7 +733,7 @@ impl FileTreeBrowser {
         self.touch();
     }
 
-    /// 过滤切换或刷新后清除不再可见的选择，并返回清除数量供 UI 明确提示。
+    /// After the filtering or refreshing process, any no longer visible options will be cleared. The number of cleared options will be displayed in the UI for clarity.
     ///
     /// @author kongweiguang
     pub(super) fn retain_visible_selection(&mut self, show_hidden: bool) -> usize {
@@ -752,7 +754,7 @@ impl FileTreeBrowser {
         before.saturating_sub(self.selected.len())
     }
 
-    /// 按完整 endpoint 生成 GPUI TreeItem；所有目录都带有可展开占位行以触发惰性读取。
+    /// Generate a GPUI TreeItem based on the complete endpoint; all directories contain expandable placeholder lines to trigger lazy loading.
     ///
     /// @author kongweiguang
     pub(super) fn projection(&mut self, show_hidden: bool) -> TreeProjection {
@@ -791,7 +793,7 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 取消所有仍在途的树子目录读取；缓存结果保留，下一次展开可以明确重试。
+    /// Cancel all ongoing tree directory reads; the cached results will be retained, allowing for a more precise retry upon the next expansion.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_requests(&mut self) {
@@ -808,7 +810,7 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 将树目录加载状态映射为用户可读占位行；失败行绑定父目录 endpoint 供显式重试。
+    /// Map the loading status of tree directories to placeholder lines that are readable by users; failed lines are bound to the parent directory endpoint for explicit retrying.
     ///
     /// @author kongweiguang
     fn build_entry_item(
@@ -896,7 +898,7 @@ impl FileTreeBrowser {
             .expanded(self.expanded.contains(&endpoint))
     }
 
-    /// 占位节点使用与文件不同的身份键，避免同一路径状态行与真实文件名相撞。
+    /// The placeholder node uses a different identity key than the file name, to avoid conflicts between the status line of the same path and the actual file name.
     ///
     /// @author kongweiguang
     fn placeholder_item(
@@ -922,7 +924,7 @@ impl FileTreeBrowser {
         TreeItem::new(id, label).disabled(disabled)
     }
 
-    /// 为当前投影中的不同节点分配稳定且不暴露路径的 UI id。
+    /// Assign stable UI IDs to different nodes in the current projection, ensuring that these IDs are not exposed as paths.
     ///
     /// @author kongweiguang
     fn node_id(&mut self, key: TreeNodeKey) -> String {
@@ -935,7 +937,7 @@ impl FileTreeBrowser {
         id
     }
 
-    /// 收集可见深度优先端点顺序；endpoint 去重可阻止异常 provider 响应造成递归循环。
+    /// Collect the order of visible depth-first endpoints. Deduplication of endpoints can prevent recursive loops caused by abnormal provider responses.
     ///
     /// @author kongweiguang
     fn collect_visible(
@@ -961,7 +963,7 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 目录读取成功后只允许普通目录节点触发后续请求，符号链接始终保留叶节点语义。
+    /// Only ordinary directory nodes are allowed to trigger subsequent requests after the directory is successfully read. Symbolic links always maintain their leaf node semantics.
     ///
     /// @author kongweiguang
     fn is_directory_entry(&self, endpoint: &FileEndpoint) -> bool {
@@ -972,8 +974,11 @@ impl FileTreeBrowser {
         })
     }
 
-    /// 接收目录响应后删除不再可见选择，同时暂留处于待重读已展开子树中的选择，
-    /// 等对应子目录重读完成或失败后再做最终裁剪；未加载子树仍不进入 `selected_entries`。
+    /// After receiving the directory response, the selected items will no longer be visible.
+    /// However, the selections within the expanded subtrees that are pending rereading will remain
+    /// available. The final clipping will be performed after the corresponding subtrees have been
+    /// read either successfully or failed. Subtrees that have not been loaded will still not enter
+    /// `selected_entries`.
     ///
     /// @author kongweiguang
     fn prune_selection_preserving_pending_expanded(&mut self, show_hidden: bool) {
@@ -1007,7 +1012,7 @@ impl FileTreeBrowser {
         }
     }
 
-    /// 清空旧根的缓存、节点 id 和交互状态；不同 endpoint 不共享目录缓存。
+    /// Clear the cache of the old root node, as well as its node IDs and interaction status. Directory caches are not shared among different endpoints.
     ///
     /// @author kongweiguang
     fn clear_cached_tree(&mut self) {
@@ -1022,7 +1027,7 @@ impl FileTreeBrowser {
         self.node_by_id.clear();
     }
 
-    /// 递增结构代次，令 GPUI TreeState 在下一次渲染时只应用最新投影。
+    /// Incremental generation, ensuring that the GPUI TreeState only applies the latest projections during the next render.
     ///
     /// @author kongweiguang
     fn touch(&mut self) {
@@ -1030,7 +1035,7 @@ impl FileTreeBrowser {
     }
 }
 
-/// 使用文件列表相同的目录优先排序规则，保证树与 List 模式的可见顺序一致。
+/// Uses the same sorting rules as those used for file lists, ensuring that the visible order of items in both tree and list formats is consistent.
 ///
 /// @author kongweiguang
 fn sorted_visible_entries(entries: &[FileEntry], show_hidden: bool) -> Vec<FileEntry> {
@@ -1047,7 +1052,7 @@ fn sorted_visible_entries(entries: &[FileEntry], show_hidden: bool) -> Vec<FileE
     visible
 }
 
-/// 按 endpoint 的真实父关系判断目录后代，不对 POSIX 路径做字符串前缀判断。
+/// Determine the descendants of a directory based on the actual parent relationships between endpoints. Do not apply any string prefixes related to POSIX paths.
 ///
 /// @author kongweiguang
 pub(super) fn is_descendant_endpoint(candidate: &FileEndpoint, ancestor: &FileEndpoint) -> bool {
@@ -1064,7 +1069,7 @@ pub(super) fn is_descendant_endpoint(candidate: &FileEndpoint, ancestor: &FileEn
     false
 }
 
-/// 沿完整 endpoint 的父链查找已选目录，避免同名路径或相似前缀被误合并。
+/// Search for the selected directory along the parent chain of the entire endpoint. This helps prevent the incorrect merging of paths with the same name or similar prefixes.
 ///
 /// @author kongweiguang
 fn has_selected_directory_ancestor(
@@ -1084,7 +1089,7 @@ fn has_selected_directory_ancestor(
     false
 }
 
-/// 将 Tree 已提供的 preorder 变为稳定后序；栈只保留当前父目录链，避免全量两两比较。
+/// Convert the preordered structure of the tree into a stable post-order arrangement. The stack will only retain the current parent directory chain, avoiding the need for full comparisons between pairs of elements.
 ///
 /// @author kongweiguang
 fn selected_entries_in_postorder(entries: Vec<FileEntry>) -> Vec<FileEntry> {

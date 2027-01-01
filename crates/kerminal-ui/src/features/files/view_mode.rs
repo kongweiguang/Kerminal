@@ -1,10 +1,10 @@
-//! 文件工作区的纯展示模式；真实文件操作仍由同一 FileService/TransferService 执行。
+//! The pure display mode of the file workspace; actual file operations are still performed by the same FileService/TransferService.
 //!
 //! @author kongweiguang
 
 use kerminal_domain::files::FileEntryKind;
 
-/// 列表与惰性树共享文件端点与传输队列，不复制业务状态。
+/// The list shares file endpoints and transmission queues with the lazy tree, without copying any business state data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FilesViewMode {
     #[default]
@@ -12,7 +12,7 @@ pub(crate) enum FilesViewMode {
     Tree,
 }
 
-/// 文件列表过滤只控制可见集合，不改变目录读取结果或 endpoint 选择身份。
+/// The file list filtering only affects the visible collections, and does not alter the directory reading results or the identity selected for the endpoint.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum FileEntryFilter {
     #[default]
@@ -22,7 +22,7 @@ pub(super) enum FileEntryFilter {
 }
 
 impl FileEntryFilter {
-    /// 特殊项仍归入“全部”；文件与目录计数只包含其精确类型。
+    /// Special items are still categorized under “All”; the number of files and directories only includes those of the exact type specified.
     ///
     /// @author kongweiguang
     pub(super) fn matches(self, kind: FileEntryKind) -> bool {

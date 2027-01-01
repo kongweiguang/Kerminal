@@ -1,4 +1,4 @@
-//! Quick Open 的稳定目标身份与可搜索工作区投影。
+//! Stable target identity and searchable workspace projection for Quick Open.
 //!
 //! @author kongweiguang
 
@@ -15,30 +15,30 @@ use crate::keybindings::KeybindingAction;
 
 pub(super) const MAX_QUICK_OPEN_ENTRIES: usize = 200;
 
-/// 两种模式共用检索视图，但模式只影响首批候选，不改变目标选择语义。
+/// Both modes share the retrieval view, but the mode only affects the first batch of candidates and does not change target selection semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QuickOpenMode {
     QuickOpen,
     CommandPalette,
 }
 
-/// Root 分别提供工作区快照、干净 prompt 上下文和独立捕获的终端动作 binding。
+/// Root supplies the workspace snapshot, the clean-prompt context, and the separately captured terminal action binding.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickOpenOpenContext {
     pub workspace: Option<WorkspaceSessionSnapshot>,
     pub terminal: Option<QuickOpenTerminalTarget>,
-    /// 搜索等不写 shell 的动作不依赖 prompt cleanliness，但仍绑定打开时的 owner/generation。
+    /// Actions that do not write to the shell, such as search, do not depend on prompt cleanliness but are still bound to the owner/generation at open time.
     pub terminal_binding: Option<UiSessionBinding>,
-    /// 启动快照中的插件命令和面板打开时的目标一起固定，确认时不追随其它标签。
+    /// Plugin commands in the startup snapshot are frozen together with the targets at panel open time; confirmation never follows other tabs.
     pub plugin_commands: Vec<QuickOpenPluginCommand>,
-    /// 面板打开时冻结的禁用工具身份；动作映射据此隐藏入口。
-    /// 只保存纯身份集合，不把插件目录或运行时带进搜索实体，避免视图层持有第二份启停状态。
+    /// Disabled tool identities frozen at panel open time; action mapping hides entries accordingly.
+    /// Only pure identity sets are kept; the plugin directory and runtime are not carried into the search entity, avoiding the view layer holding a second copy of enable/disable state.
     pub disabled_tools: BTreeSet<ToolRailToolId>,
-    /// 打开面板时从运行态有效快捷键表导出的动作展示键位，确保显示与真实分发完全同源。
+    /// Action keybindings exported from the live effective shortcut table when the panel opens, ensuring the display is exactly the same source as the real dispatch.
     pub action_shortcuts: BTreeMap<KeybindingAction, String>,
 }
 
-/// UI 目录边界只保存稳定命令身份和安全上下文，不传递插件运行时或主机配置。
+/// The UI directory boundary only keeps stable command identities and the security context; no plugin runtime or host configuration is passed through.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QuickOpenPluginCommand {
     pub plugin: String,
@@ -48,14 +48,14 @@ pub struct QuickOpenPluginCommand {
     pub host: Option<String>,
 }
 
-/// 历史命令候选携带打开面板时的实际 UI binding 与 CAS 版本，不能重连后重新查找目标。
+/// History command candidates carry the actual UI binding and CAS version captured at panel open time; targets are never re-resolved after reconnection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QuickOpenTerminalTarget {
     pub binding: UiSessionBinding,
     pub context: TerminalCommandContext,
 }
 
-/// 候选保存稳定 ID 或完整打开时上下文，确认时绝不按渲染行号推测资源。
+/// Candidates store stable IDs or the full open-time context; confirmation never guesses a resource from the rendered row index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuickOpenSelection {
     Action(KeybindingAction),
@@ -79,7 +79,7 @@ pub enum QuickOpenSelection {
     Agent(AgentSessionId),
 }
 
-/// 统一只读菜单事件；关闭或选择时带回启动窗口时的恢复焦点身份。
+/// Unified read-only menu event; close or select carries back the focus-restoration identity captured when the window opened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum QuickOpenEvent {
     Dismissed {
@@ -88,12 +88,12 @@ pub enum QuickOpenEvent {
     Selected {
         selection: QuickOpenSelection,
         origin: Option<Box<QuickOpenTerminalTarget>>,
-        /// 动作确认时携带 Quick Open 打开时捕获的目标，Root 必须重新校验而不能查找替代项。
+        /// Action confirmation carries the target captured when Quick Open opened; Root must re-validate instead of looking up a substitute.
         terminal_binding: Option<UiSessionBinding>,
     },
 }
 
-/// Kit Command 的平面行携带原始 payload，避免过滤和异步补数改变目标身份。
+/// Kit Command flat rows carry the original payload, so filtering and async backfill cannot change target identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QuickOpenEntry {
     pub(super) label: String,
@@ -104,7 +104,7 @@ pub struct QuickOpenEntry {
     pub(super) disabled: bool,
 }
 
-/// Quick Open 页脚区分可用性说明和真实来源故障，避免错误被弱化成普通提示。
+/// The Quick Open footer distinguishes availability notes from real source failures, avoiding errors being weakened into plain hints.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum QuickOpenSourceStatus {
     Info(String),
@@ -112,7 +112,7 @@ pub(super) enum QuickOpenSourceStatus {
 }
 
 impl QuickOpenEntry {
-    /// 只有普通单行文本可作为待编辑命令插入；历史内容永远不会携带执行换行。
+    /// Only plain single-line text can be inserted as a command pending edit; history content never carries an execution newline.
     pub(super) fn history_command_is_insertable(command: &str) -> bool {
         !command.trim().is_empty()
             && command.chars().count() <= 8_000
@@ -120,7 +120,7 @@ impl QuickOpenEntry {
             && !command.chars().any(char::is_control)
     }
 
-    /// 关键字匹配仅用于已载入的有界候选，远端和持久化读取仍由异步应用用例完成。
+    /// Keyword matching only applies to already-loaded bounded candidates; remote and persisted reads are still done by async application use cases.
     pub(super) fn matches_query(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         query.is_empty()
@@ -133,8 +133,8 @@ impl QuickOpenEntry {
     }
 }
 
-/// 从当前 v3 工作区读取有效 tab、pane、打开文件和当前 cwd，不伪称为持久化路径 MRU。
-/// machine ID 只留作检索关键词；文件宿主检索内部路径但只返回真实顶层身份，不伪造文档导航。
+/// Read effective tabs, panes, open files, and the current cwd from the live v3 workspace, never masquerading as a persisted-path MRU.
+/// The machine ID is only kept as a retrieval keyword; file host retrieval uses internal paths but only returns real top-level identities, never fabricating document navigation.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_entries(
@@ -307,14 +307,14 @@ pub(super) fn workspace_entries(
     entries
 }
 
-/// 本地投影和后端结果使用同一硬上限，避免大 workspace 把菜单布局和搜索成本放大。
+/// Local projections and backend results share the same hard cap, avoiding large workspaces blowing up menu layout and search cost.
 pub(super) fn push_matching(entries: &mut Vec<QuickOpenEntry>, entry: QuickOpenEntry, query: &str) {
     if entries.len() < MAX_QUICK_OPEN_ENTRIES && entry.matches_query(query) {
         entries.push(entry);
     }
 }
 
-/// 避免 UI 源码中重复生成两种语言的动作标签。
+/// Avoid regenerating the bilingual action labels in UI source code.
 pub(super) fn text(chinese: &'static str, english: &'static str) -> String {
     crate::locale::text(chinese, english).to_string()
 }

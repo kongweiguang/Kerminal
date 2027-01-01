@@ -1,11 +1,13 @@
-//! 终端画布稳态/脏行/滚动/光标闪烁分配与耗时基准。
+//! Terminal canvas stability, dirty lines, scrolling behavior, cursor flickering, and overall processing time metrics.
 //!
-//! 使用自定义计数分配器 `CountingAlloc` 精确记录每帧堆分配次数与字节数，
-//! 对比旧路径（每帧为每行每段重新执行 `SharedString::from(Arc::<str>::from(text))` +
-//! `spans_for_row` + `text_overlay_segments` + 临时 `Vec`）与新路径（`RowLayoutCache` 指针复用
-//! + 零拷贝 `Arc<str>` `SharedString` + 光标闪烁整层跳过 + scratch 缓冲 `.clear()` 复用）。
+//! Using the custom counting allocator `CountingAlloc` allows for precise tracking of the number of
+//! heap allocations per frame, along with the corresponding byte count. This approach compares the
+//! results with the old method, which required rerunning
+//! `SharedString::from(Arc::<str>::from(text))` + `spans_for_row` + `text_overlay_segments` +
+//! temporary `Vec` for each frame. The new method utilizes the `RowLayoutCache` pointer for reuse.
+//! + Zero-copy mechanism `Arc<str>` `SharedString`; cursor blinks during processing, skipping entire layers; uses scratch buffer for buffering `.clear()`. Reused when necessary.
 //!
-//! 运行方式（由 `@gatekeeper` 注册 `[[bench]]` 后执行）：
+//! Operation mode (executed after `[[bench]]` is registered by `@gatekeeper`):
 //! `cargo bench -p kerminal-ui --bench terminal_paint --profile dev`
 //!
 //! @author kongweiguang
@@ -32,19 +34,19 @@ static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
-// SAFETY: 仅在透传系统分配器前后维护原子统计计数，不修改指针、对齐、大小或释放语义。
+// SAFETY: Only atomic statistical counts are maintained before and after the pass through system distributor. Pointers, alignment, size, and release semantics are not modified.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if TRACKING.load(Ordering::Relaxed) {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
         }
-        // SAFETY: 与 `GlobalAlloc::alloc` 契约一致，调用方保证 layout 合法。
+        // SECURITY: Consistent with the contract with `GlobalAlloc::alloc`, the caller ensures that the layout is valid.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: 与 `GlobalAlloc::dealloc` 契约一致，ptr/layout 由 System 分配。
+        // SAFETY: Consistent with the contract with `GlobalAlloc::dealloc`, ptr/layout is allocated by the System.
         unsafe { System.dealloc(ptr, layout) }
     }
 
@@ -53,12 +55,12 @@ unsafe impl GlobalAlloc for CountingAlloc {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
         }
-        // SAFETY: 与 `GlobalAlloc::realloc` 契约一致，由调用方保证有效性。
+        // SAFETY: Consistent with the contract with `GlobalAlloc::realloc`, guaranteed to be valid by the caller.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
 
-/// 统计单次闭包的真实堆分配次数与字节数；只在基准二进制内使用。
+/// Count the actual number of heap allocations and the size of each allocation for a single closure. This function is used only within the benchmark binary code.
 fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, usize, usize, Duration) {
     ALLOC_COUNT.store(0, Ordering::SeqCst);
     ALLOC_BYTES.store(0, Ordering::SeqCst);
@@ -72,7 +74,7 @@ fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, usize, usize, Duration) {
     (result, count, bytes, elapsed)
 }
 
-/// 构造包含真实 ANSI 颜色与混合 ASCII/宽字符的终端快照，模拟高频编译输出。
+/// Create a terminal snapshot that includes real ANSI colors and mixed ASCII/wide-character sequences, simulating high-frequency compilation outputs.
 fn build_snapshot(cols: u16, rows: u16) -> RenderSnapshot {
     let size = TerminalSize::new(cols, rows, cols * 8, rows * 18).expect("valid terminal size");
     let mut engine = TerminalEngine::new(SessionId::new(), size, TerminalLimits::default())
@@ -88,7 +90,7 @@ fn build_snapshot(cols: u16, rows: u16) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 模拟旧路径：每帧重建所有 `Vec`、每段执行 `Arc::<str>::from(&run.text[..])` 与临时 span。
+/// Simulate the old path: Rebuild all `Vec` objects per frame, execute `Arc::<str>::from(&run.text[..])` for each segment, and use temporary spans as needed.
 fn legacy_frame_pass(snapshot: &RenderSnapshot) -> usize {
     let mut painted: Vec<Arc<str>> = Vec::new();
     let mut total_bytes = 0usize;

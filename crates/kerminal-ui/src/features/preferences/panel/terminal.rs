@@ -1,4 +1,4 @@
-//! 终端建议与关键词规则的 typed 草稿编辑。
+//! Terminal recommendations and keyword rules are currently being edited in the typed draft format.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use super::super::theme_import::{parse_theme, validate_theme_path};
 use super::forms::{set_input, set_textarea};
 use super::{PreferencesEvent, PreferencesPanel};
 
-/// 预设导入成功反馈与关系统计；仅在真实保存确认后调用。
+/// The preset import process is successful. Now, the system will be shut down. This operation will only be performed after the actual save operation is confirmed to be successful.
 ///
 /// @author kongweiguang
 fn preset_import_success_message(added: usize, skipped: usize, enabled: bool) -> String {
@@ -131,18 +131,18 @@ pub(in crate::features::preferences) struct SuggestionSelectOption {
 impl SearchableListItem for SuggestionSelectOption {
     type Value = String;
 
-    /// 下拉项以 main 的本地化标签显示，value 则保持配置枚举的稳定编码。
+    /// The drop-down options are displayed using the localized labels of “main”. The values remain consistent with the configured enumeration codes.
     fn title(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 选择回调只传递稳定设置值，不从用户可见文案反向解析配置。
+    /// If you choose to use callbacks, only the stable configuration values will be transmitted. The configuration values will not be derived from the text that is visible to users.
     fn value(&self) -> &Self::Value {
         &self.value
     }
 }
 
-/// 三个标准下拉共用此拥有者，选项确认后由 PreferencesPanel 更新单份设置草稿。
+/// These three standards share the same owner. After the options are confirmed, the PreferencesPanel will update the individual settings accordingly.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) struct SuggestionSelects {
@@ -156,7 +156,7 @@ pub(in crate::features::preferences) struct SuggestionSelects {
 }
 
 impl SuggestionSelects {
-    /// 先创建无业务副作用的 Select 状态，真实快照加载后由 `sync_from_settings` 选择对应值。
+    /// First, create a snapshot in the Select state without any side effects. After the real snapshot is loaded, `sync_from_settings` will select the corresponding value.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn new(
@@ -262,7 +262,7 @@ impl SuggestionSelects {
         }
     }
 
-    /// 读回或并发确认设置后同步三个控件，避免显示状态与持久快照分叉。
+    /// After setting the read-back or concurrent confirmation options, synchronize the three controls to avoid discrepancies between the displayed status and the persistent snapshot.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn sync_from_settings(
@@ -293,7 +293,7 @@ impl SuggestionSelects {
     }
 }
 
-/// 把静态协议选项投影成 Select 可复用的数据项。
+/// Project the static protocol options as reusable data items in the “Select” menu.
 ///
 /// @author kongweiguang
 fn suggestion_select_options(specs: &[SuggestionSelectOptionSpec]) -> Vec<SuggestionSelectOption> {
@@ -306,7 +306,7 @@ fn suggestion_select_options(specs: &[SuggestionSelectOptionSpec]) -> Vec<Sugges
         .collect()
 }
 
-/// 仅在选中值变化时同步下拉，避免快照读回反复重置焦点和菜单状态。
+/// Synchronize the dropdown only when the selected value changes, to avoid repeatedly resetting the focus and menu state during snapshot readbacks.
 ///
 /// @author kongweiguang
 fn sync_suggestion_select(
@@ -327,7 +327,7 @@ fn sync_suggestion_select(
     });
 }
 
-/// 将呈现模式映射到无文案的设置值，用于快照回读同步。
+/// Map the presentation mode to the settings without text, which is used for snapshot read-back synchronization.
 ///
 /// @author kongweiguang
 fn presentation_option_value(value: TerminalCommandSuggestionPresentation) -> &'static str {
@@ -338,7 +338,7 @@ fn presentation_option_value(value: TerminalCommandSuggestionPresentation) -> &'
     }
 }
 
-/// 将接受按键映射到无文案的设置值，用于快照回读同步。
+/// Map the received key presses to the setting value without text, which is used for snapshot read-back synchronization.
 ///
 /// @author kongweiguang
 fn accept_key_option_value(value: TerminalInlineSuggestionAcceptKey) -> &'static str {
@@ -348,7 +348,7 @@ fn accept_key_option_value(value: TerminalInlineSuggestionAcceptKey) -> &'static
     }
 }
 
-/// 将远端刷新策略映射到无文案的设置值，用于快照回读同步。
+/// Map the remote refresh policy to the default setting values, which are used for snapshot read-back synchronization.
 ///
 /// @author kongweiguang
 fn remote_refresh_option_value(value: TerminalCommandSuggestionRemoteRefresh) -> &'static str {
@@ -449,7 +449,7 @@ pub(in crate::features::preferences) struct KeywordEditSession {
     last_submitted: Option<TerminalKeywordHighlightRule>,
 }
 
-/// 保存收据必须同时对应规则身份和编辑会话，避免迟到回执覆盖后来选中的草稿。
+/// Saving a receipt requires matching the correct user identity and editing the session simultaneously, to prevent late receipts from overwriting the previously selected drafts.
 pub(in crate::features::preferences) struct KeywordPendingSave {
     rule: TerminalKeywordHighlightRule,
     draft: TerminalKeywordHighlightRule,
@@ -457,7 +457,7 @@ pub(in crate::features::preferences) struct KeywordPendingSave {
 }
 
 impl KeywordPendingSave {
-    /// 回执仅属于同一规则和会话代次，不能把其他暂存草稿视为已提交。
+    /// The receipt is only valid for the same generation and session. You cannot consider other drafts as submitted.
     ///
     /// @author kongweiguang
     fn owns_session(&self, session: &KeywordEditSession) -> bool {
@@ -473,7 +473,7 @@ pub(in crate::features::preferences) struct KeywordDeleteUndoReceipt {
     generation: u64,
 }
 
-/// 预设导入的局部反馈；变体即语义语气，文字自身同时说明结果，不单靠颜色。
+/// Preset local feedback for importation; Variants refer to semantic tones, with text itself also indicating results, not just through colors.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -484,7 +484,7 @@ pub(in crate::features::preferences) enum KeywordPresetNotice {
     Error(String),
 }
 
-/// 保存回执时只按本批新增规则的身份核对权威快照，避免中途删除或改其他设置后仍报旧数字。
+/// When saving the receipt, only the identities of those who newly added rules in this batch are verified against the authoritative snapshot. This prevents issues such as the display of old numbers after deleting or modifying other settings mid-process.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -493,8 +493,9 @@ struct KeywordPresetPending {
     skipped: usize,
 }
 
-/// 预设导入提示的内部形态；成功反馈保留计数，读取时再结合当前总开关生成文案，
-/// 避免把保存当时的开关状态固化成过期提示。
+/// Presets the internal mechanism for import prompts. Successful feedback is tracked, and a message
+/// is generated based on the current status of the switch during the reading process. This prevents
+/// the stored switch state from becoming an expired warning.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -504,7 +505,7 @@ enum KeywordPresetNoticeState {
 }
 
 impl KeywordPresetNoticeState {
-    /// 只有成功反馈可在后续普通保存确认后继续保留；其余提示会被新回执清理。
+    /// Only those successful feedback messages will be retained after the normal save confirmation process. All other messages will be cleared by the new receipt system.
     ///
     /// @author kongweiguang
     fn is_success(&self) -> bool {
@@ -515,7 +516,7 @@ impl KeywordPresetNoticeState {
     }
 }
 
-/// 将关键词列表、单规则编辑草稿和可撤销删除状态收敛到设置面板的唯一拥有者。
+/// Make the keyword list, individual rules, draft edits, and reversible deletion functionality become exclusive to the settings panel.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) struct KeywordEditorState {
@@ -527,9 +528,9 @@ pub(in crate::features::preferences) struct KeywordEditorState {
     pub(in crate::features::preferences) session: Option<KeywordEditSession>,
     pub(in crate::features::preferences) save_pending: Option<KeywordPendingSave>,
     pub(in crate::features::preferences) error: Option<String>,
-    /// 非空时只在页头说明槽位呈现最近一次预设导入/校验反馈。
+    /// When the field is not empty, only the latest preset import/verification results will be displayed at the top of the page.
     preset_notice: Option<KeywordPresetNoticeState>,
-    /// 存在表示最近一次预设导入的批量保存仍在途或需要显式恢复。
+    /// The presence of this option indicates that the recently imported batch files are still in transit or require explicit restoration.
     preset_pending: Option<KeywordPresetPending>,
     pub(in crate::features::preferences) undo_receipt: Option<KeywordDeleteUndoReceipt>,
     pub(in crate::features::preferences) list_scroll: ScrollHandle,
@@ -542,7 +543,7 @@ pub(in crate::features::preferences) struct KeywordEditorState {
 }
 
 impl KeywordEditorState {
-    /// 在面板创建时固定编辑器输入与滚动状态，避免重绘重建实体或丢失焦点。
+    /// Fix the editor's input and scrolling state during panel creation, to avoid redrawing or rebuilding entities or losing focus.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn new(
@@ -562,8 +563,10 @@ impl KeywordEditorState {
             ))
         });
         let note_input = cx.new(|cx| {
-            // 渲染层在 `render_keyword_highlights.rs` 中通过 `.h(px(56.))` 固定高度，去掉 `auto_grow` 防止备注溢出遮挡下方控件，
-            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
+            // The render layer in `render_keyword_highlights.rs` has a fixed height through
+            // `.h(px(56.))`. `auto_grow` is removed to prevent remarks from overflowing and
+            // covering the controls below. Additionally, `tab_indent` is disabled to maintain the
+            // focus navigation of forms at `Tab` and `Shift-Tab`.
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "可选，用于说明规则用途",
@@ -668,7 +671,7 @@ impl KeywordEditorState {
         }
     }
 
-    /// 每次创建新会话都分配代次，规则 ID 相同也不能复用旧异步回执。
+    /// Each new session creates a new generation. Even if the rule ID is the same, the old asynchronous reply cannot be reused.
     ///
     /// @author kongweiguang
     fn next_session_generation(&mut self) -> u64 {
@@ -676,7 +679,7 @@ impl KeywordEditorState {
         self.session_generation
     }
 
-    /// 仅保留有修改或待确认的会话，切换规则不会丢失未提交输入。
+    /// Only those sessions that have been modified or pending confirmation will be retained. The switching rules will not lose any unsubmitted inputs.
     ///
     /// @author kongweiguang
     fn park_current_session(&mut self) {
@@ -692,7 +695,7 @@ impl KeywordEditorState {
         }
     }
 
-    /// 优先恢复同一规则的本地草稿，清洁会话则以最新已保存值建立基线。
+    /// Prioritize restoring local drafts of the same rule. Clean the session by establishing a baseline based on the latest saved values.
     ///
     /// @author kongweiguang
     fn session_for_rule(&mut self, rule: TerminalKeywordHighlightRule) -> KeywordEditSession {
@@ -708,14 +711,14 @@ impl KeywordEditorState {
         }
     }
 
-    /// 新建草稿可在切回已保存规则后恢复，按钮据此显示真实后续操作。
+    /// The new draft can be restored after the saved rules are resumed. The button indicates the actual subsequent steps to take.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn has_parked_new(&self) -> bool {
         self.parked_sessions.values().any(|session| session.is_new)
     }
 
-    /// 关闭门禁覆盖所有局部草稿，但不把已提交且尚未收到回执的快照误判为未提交。
+    /// Closing the gate will cover all local drafts, but it will not misclassify snapshots that have been submitted and for which no receipt has been received as unsubmitted.
     ///
     /// @author kongweiguang
     pub(super) fn has_unsaved_drafts(&self) -> bool {
@@ -733,7 +736,7 @@ impl KeywordEditorState {
 }
 
 impl PreferencesPanel {
-    /// 文件选择和有界加载共用导入代次，确保只有当前可编辑草稿能接收解析结果。
+    /// File selection and bounded loading share the same import generation, ensuring that only the currently editable drafts can receive the parsing results.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn choose_terminal_theme(
         &mut self,
@@ -864,7 +867,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 清理预设本地反馈与未确认追踪；由重载、丢弃与重置统一调用，避免外部直接触碰内部状态。
+    /// Clean up all preset local feedback and unacknowledged tracking data. This can be achieved through a unified process of reloading, discarding, and resetting, thereby preventing external parties from directly accessing internal state information.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn clear_keyword_preset_state(&mut self) {
@@ -872,14 +875,14 @@ impl PreferencesPanel {
         self.keyword_editor.preset_pending = None;
     }
 
-    /// 用户继续编辑规则或切换总开关时清除过期导入提示，但保留在途批次身份供回执核对真实落盘数。
+    /// When the user continues to edit rules or switches the main switch, the prompt for expired imports is cleared. However, the status of batches in transit is retained for verification of the actual number of items persisted to disk.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn clear_keyword_preset_notice(&mut self) {
         self.keyword_editor.preset_notice = None;
     }
 
-    /// 关闭只丢弃未提交编辑；已发出的 CAS 保留所属会话，以便迟到回执仍能核对。
+    /// Closing only discards unsubmitted edits; the CASs that have been sent will remain in their respective sessions, so that late receipts can still be verified.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn discard_pending_keyword_rule(&mut self) {
@@ -914,7 +917,7 @@ impl PreferencesPanel {
         self.clear_keyword_preset_state();
     }
 
-    /// 已保存规则改变时仅同步干净草稿；用户正在编辑的草稿不被后台刷新覆盖。
+    /// Only the clean drafts are synchronized when rules change. The drafts that the user is currently editing remain unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_keyword_editor(
@@ -961,7 +964,7 @@ impl PreferencesPanel {
         self.sync_keyword_editor_inputs(window, cx);
     }
 
-    /// 从单条规则加载编辑字段；无已选规则时保持输入空白，供新建规则使用。
+    /// Load editing fields based on individual rules. If there are no selected rules, the input field remains blank, allowing for the creation of new rules.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn sync_keyword_editor_inputs(
@@ -1000,9 +1003,13 @@ impl PreferencesPanel {
         }
     }
 
-    /// 一键导入内置预设分组：去重后按组内顺序追加，并在同一设置事务中整批保存。
-    /// 预设只是普通用户规则来源，不触碰单规则编辑草稿/暂存草稿，也不改写总开关；
-    /// 容量不足或保存无法启动时保持原规则并给出局部原因，失败保存由现有草稿重试恢复。
+    /// One-click import of built-in preset groups: Duplicates are removed, and items are added in
+    /// order within each group. All items are saved as a batch within the same setting transaction.
+    /// Presets serve only as a source of rules for ordinary users. No changes are made to
+    /// individual rule drafts or temporary storage states, nor are overall settings altered. If
+    /// there is insufficient space or saving fails, the original rules will be retained, along with
+    /// a description of the specific errors. In case of failure, the save operation can be retried
+    /// using the existing drafts.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn import_keyword_highlight_preset(
@@ -1021,7 +1028,7 @@ impl PreferencesPanel {
             return;
         }
         let settings_value = settings_ref.value().clone();
-        // 新操作先清理旧失败/提示状态，确保容量不足或重复导入反馈不被历史失败遮挡。
+        // The new operation first clears any old failed or invalid states, ensuring that issues related to insufficient capacity or duplicate imports are not obscured by past failures.
         self.keyword_editor.preset_notice = None;
         self.keyword_editor.preset_pending = None;
         let previous_highlights = settings_value.terminal.keyword_highlights.clone();
@@ -1128,7 +1135,7 @@ impl PreferencesPanel {
         }
         self.keyword_editor.preset_pending = Some(KeywordPresetPending { added_ids, skipped });
         if empty_state_visible {
-            // 空状态按钮在本帧后卸载；下一帧搜索框重新挂载后再交接焦点，避免焦点停在已移除控件上。
+            // The empty state button will be unmounted at this frame. The search box will be re-mounted at the next frame, ensuring that the focus is transferred properly, so that the focus does not remain on a control that has been removed.
             let focus = self.keyword_editor.search_input.read(cx).focus_handle(cx);
             let panel = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
@@ -1143,7 +1150,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 读取导入反馈：沿用 DraftStatus 呈现保存中/失败/冲突/未知恢复，不重复确认结果。
+    /// Reading import feedback: Continues to use DraftStatus to indicate whether the save is successful, failed, conflicting, or unknown. No need for repeated confirmation of results.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn keyword_preset_notice(
@@ -1182,7 +1189,7 @@ impl PreferencesPanel {
         self.resolve_keyword_preset_notice()
     }
 
-    /// 成功反馈每次读取都按当前权威总开关状态生成，过期保存快照不能继续声称总开关关闭。
+    /// Successful feedback indicates that each read is generated based on the current state of the authoritative switch. Snapshots saved after expiration cannot continue to claim that the switch is off.
     ///
     /// @author kongweiguang
     fn resolve_keyword_preset_notice(&self) -> Option<KeywordPresetNotice> {
@@ -1203,7 +1210,7 @@ impl PreferencesPanel {
             })
     }
 
-    /// 恢复已有草稿不占用新容量；真正创建或保存新规则仍受数量上限保护。
+    /// Restoring existing drafts does not require additional storage space; however, creating or saving new rules still follows the same limit on the number of rules that can be created at once.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn start_keyword_rule(
@@ -1280,7 +1287,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 切换规则时按稳定 ID 暂存当前草稿，避免点击列表或新建时丢失编辑。
+    /// When switching between rules, it’s recommended to save the current draft by using the stable ID. This prevents loss of edited changes when clicking on the list or creating new entries.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn select_keyword_rule(
@@ -1321,7 +1328,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 输入变更只修改当前草稿，长度按 Unicode 字符计数并在界面上立即反馈。
+    /// Making changes to the input will only modify the current draft version. The new length will be calculated based on the number of Unicode characters, and the changes will be reflected immediately on the interface.
     fn update_keyword_editor_pattern(&mut self, value: String, cx: &mut Context<Self>) {
         self.update_keyword_rule_draft(
             |draft| draft.pattern = truncate_chars(value, KEYWORD_PATTERN_LIMIT),
@@ -1329,7 +1336,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 备注只保存在当前草稿，限制与 application 校验保持一致。
+    /// Notes are only stored in the current draft version. This limitation ensures consistency with the validation requirements of the application.
     fn update_keyword_editor_note(&mut self, value: String, cx: &mut Context<Self>) {
         self.update_keyword_rule_draft(
             |draft| draft.note = truncate_chars(value, KEYWORD_NOTE_LIMIT),
@@ -1337,7 +1344,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// HEX 字段接受编辑中的部分文本；仅合法颜色同步到色盘，其余留在草稿供校验。
+    /// The HEX field contains some text that is still being edited. Only valid colors will be synced to the color palette; the rest will remain in the draft version for verification purposes.
     fn update_keyword_editor_color_text(
         &mut self,
         target: KeywordColorTarget,
@@ -1361,7 +1368,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 色盘选择与 HEX 输入使用同一草稿更新入口，避免主题颜色状态分叉。
+    /// The color selection interface uses the same update mechanism as the HEX input, thereby avoiding any conflicts or discrepancies in the theme’s color settings.
     pub(in crate::features::preferences) fn update_keyword_editor_color(
         &mut self,
         target: KeywordColorTarget,
@@ -1381,7 +1388,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 将单个色值写入两个主题之一，保留另一主题与同主题另一颜色。
+    /// Write a single color value into one of the two topics, while keeping the other topic unchanged, and using the same color for the other topic as well.
     fn apply_keyword_editor_color(
         &mut self,
         target: KeywordColorTarget,
@@ -1399,7 +1406,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 自定义色板切换时复制当前预设的双主题颜色；再次进入时保留用户已有颜色。
+    /// When the custom color palette is switched between different themes, the currently saved colors of both themes are copied. When the application is reopened, the user’s previously saved colors will be retained.
     pub(in crate::features::preferences) fn set_keyword_rule_style(
         &mut self,
         style: TerminalKeywordHighlightStyle,
@@ -1420,7 +1427,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 匹配方式与大小写开关只改变规则草稿，列表中的现行规则继续保持不变。
+    /// The matching method and case-sensitive setting only affect the draft rules. The existing rules in the list remain unchanged.
     pub(in crate::features::preferences) fn update_keyword_rule_draft(
         &mut self,
         update: impl FnOnce(&mut TerminalKeywordHighlightRule),
@@ -1434,7 +1441,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 保存先执行同一规则校验，并冻结会话代次和原草稿以隔离后续规则切换。
+    /// Save by executing the same rule verification first, and freeze the session generation and the original draft to isolate any subsequent rule changes.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn save_keyword_rule(
@@ -1532,7 +1539,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 回执仅更新同一规则和会话代次，切换后的编辑器及较新的草稿保持原状。
+    /// The reply form is updated only for the same rule and generation of the session. The editor after the switch and the newer drafts remain unchanged.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_keyword_rule_saved(
@@ -1601,7 +1608,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 已知 CAS 失败时保留原编辑草稿并解锁保存重试；未知结果继续等待回读核对。
+    /// If the CAS fails, the original edit draft will be retained and the save operation will be unlocked for retrying. If the result is unknown, further waiting is required for read-back verification.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn fail_keyword_rule_save(
@@ -1625,7 +1632,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 仅回撤仍等于失败提交的规则；保存中直接修正当前投影，不重放写入或覆盖其他编辑。
+    /// Only rules that have been partially retracted will be considered successful. During saving, any errors in the current projection can be corrected without replaying or overwriting other edits.
     ///
     /// @author kongweiguang
     fn restore_failed_keyword_projection(
@@ -1679,7 +1686,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 取消只丢弃当前会话，返回先前规则时恢复它独立保存的草稿。
+    /// Cancel will only discard the current session, and restore the independently saved drafts when returning to the previous rules.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_keyword_rule(
@@ -1736,7 +1743,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 统一在列表、当前打开草稿与暂存草稿三处同步单个规则字段变更，避免列表操作在保存编辑草稿时被回滚。
+    /// Synchronize changes to individual rule fields across three locations: the list, the currently open draft, and the temporary draft. This prevents rollback of the list operations when saving the edited draft.
     ///
     /// @author kongweiguang
     fn mutate_keyword_rule(
@@ -1778,7 +1785,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 切换规则启用状态同步已暂存草稿，避免恢复旧草稿时回滚列表操作。
+    /// Switching the rule enablement status will synchronize the cached drafts, preventing rollbacks during the restoration of old drafts.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn toggle_keyword_rule(
@@ -1790,7 +1797,7 @@ impl PreferencesPanel {
         self.mutate_keyword_rule(id, cx, |rule| rule.enabled = enabled);
     }
 
-    /// 列表动作与打开或暂存的同一规则同步，避免之后保存编辑草稿覆盖用户刚选择的动作。
+    /// The list of actions is synchronized with the actions selected for opening or saving. This ensures that any changes made to the draft during the editing process will not overwrite the actions chosen by the user.
     /// @author kongweiguang
     pub(in crate::features::preferences) fn set_keyword_rule_trigger(
         &mut self,
@@ -1801,7 +1808,7 @@ impl PreferencesPanel {
         self.mutate_keyword_rule(id, cx, |rule| rule.trigger_action = action);
     }
 
-    /// 保存期间禁止重排，避免列表操作和待确认的规则快照相互覆盖。
+    /// During the saving process, rearrangement is prohibited to avoid overlapping of list operations with rules snapshots that need to be confirmed.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn move_keyword_rule(
@@ -1832,7 +1839,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 拖放按稳定 ID 定位并服从保存门禁，不依赖筛选结果的临时位置。
+    /// Drag-and-drop operations are located based on the stable ID, and they follow the rules for saving the gate. They do not rely on temporary locations determined by filtering results.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn move_keyword_rule_before(
@@ -1869,7 +1876,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 删除保留原顺序和当前草稿，撤销时两者一起恢复。
+    /// Deleting a file will keep its original order and current status as a draft. When canceling the operation, both will be restored to their previous states.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn delete_selected_keyword_rule(
@@ -1942,7 +1949,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 撤销仅在原规则 ID 尚未出现时恢复，先暂存当前草稿以免覆盖后续编辑。
+    /// The undo operation only works when the original rule ID still exists. It saves the current draft temporarily to prevent overwriting any subsequent edits.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn undo_keyword_rule_delete(
@@ -1956,7 +1963,7 @@ impl PreferencesPanel {
         let Some(receipt) = self.keyword_editor.undo_receipt.take() else {
             return;
         };
-        // 计时器可能尚未取得 UI 线程；仍以截止时间与删除代次检查，防止迟到点击复活旧规则。
+        // The timer may not have acquired the UI thread yet. It still uses the deadline and generation deletion checks to prevent late clicks from resurrecting old rules.
         if receipt.generation != self.keyword_editor.undo_generation
             || receipt.expires_at <= Instant::now()
         {
@@ -2011,7 +2018,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 在重载时恢复已有规则的清洁编辑基线，规则身份始终由 application 构造器生成。
+/// When under heavy load, the existing clean editing baseline with predefined rules can be restored. The identity of these rules is always determined by the application constructor.
 ///
 /// @author kongweiguang
 fn existing_session(rule: TerminalKeywordHighlightRule, generation: u64) -> KeywordEditSession {
@@ -2025,7 +2032,7 @@ fn existing_session(rule: TerminalKeywordHighlightRule, generation: u64) -> Keyw
     }
 }
 
-/// 只推进已提交的基线；若会话已产生更新输入，回执不能覆盖这些输入。
+/// Only the submitted baselines are promoted; if the session has already generated updated inputs, the receipt cannot overwrite these inputs.
 ///
 /// @author kongweiguang
 fn apply_keyword_save_receipt(
@@ -2041,14 +2048,14 @@ fn apply_keyword_save_receipt(
     session.last_submitted = None;
 }
 
-/// 以 Unicode 字符而非 UTF-8 字节截断，和 main 的字符计数约束保持一致。
+/// Trimming using Unicode characters instead of UTF-8 bytes, maintaining the same character count constraints as in the main version.
 ///
 /// @author kongweiguang
 fn truncate_chars(value: String, limit: usize) -> String {
     value.chars().take(limit).collect()
 }
 
-/// 只接受 #RRGGBB，避免把无效或带透明度的值传入终端颜色映射。
+/// Only values in the format #RRGGBB are accepted. Please avoid submitting invalid or transparent-colored values for the terminal color mapping.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn parse_hex_color(value: &str) -> Option<gpui_kit::Hsla> {
@@ -2059,7 +2066,7 @@ pub(in crate::features::preferences) fn parse_hex_color(value: &str) -> Option<g
     Some(rgb(u32::from_str_radix(digits, 16).ok()?).into())
 }
 
-/// 把八个 main 预设映射到两套主题的完整前景/背景对。
+/// Eight default settings have been mapped to complete sets of foreground/background combinations for both themes.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn preset_custom_colors(
@@ -2088,7 +2095,7 @@ pub(in crate::features::preferences) fn preset_custom_colors(
     }
 }
 
-/// 保存前校验规则上限、文本长度、正则子集与自定义颜色完整性。
+/// Before saving, verify the upper limit of rules, text length, regular expressions, and the integrity of custom colors.
 ///
 /// @author kongweiguang
 fn validate_keyword_rule(
@@ -2215,7 +2222,7 @@ fn validate_keyword_rule(
     None
 }
 
-/// 入库前统一自定义颜色大小写，避免 Hex 大小写造成无意义的设置差异。
+/// Before being stored in the database, the color values and sizes are standardized to avoid any meaningful differences due to case sensitivity issues with hexadecimal values.
 ///
 /// @author kongweiguang
 fn normalize_rule_colors(rule: &mut TerminalKeywordHighlightRule) {

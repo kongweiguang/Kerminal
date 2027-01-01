@@ -1,4 +1,4 @@
-//! 文件工作区来源、单目录外壳与任务查询的隔离回归。
+//! The isolation of file workspace sources, single directory shells, and task queries during regression.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::features::files::action_test_support as support;
 
-/// 同主机文档激活保留已提交列表和选择；不同主机才撤销旧目录的操作资格。
+/// The list of already submitted requests will be retained, and the operation on the old directory will be canceled only for instances on different hosts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -69,7 +69,7 @@ fn file_workspace_preserves_same_filesystem_and_invalidates_cross_host(app: &mut
     });
 }
 
-/// 容器必须保持自己的 endpoint，宿主与容器切换不能借保留浏览缓存串目标。
+/// The container must maintain its own endpoint. The switch between the host and the container cannot rely on retaining the browsing cache string target.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -98,7 +98,7 @@ fn container_workspace_never_maps_to_its_host(app: &mut TestAppContext) {
     });
 }
 
-/// 真实筛选按钮只改变查询；正在准备的创建来源与目录读取代次不能随按钮切换。
+/// The "Real Generation" button only affects the query; the generation of source and directory readings that are currently being prepared cannot be switched with this button.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -143,7 +143,7 @@ fn scope_buttons_keep_creation_origin_and_directory(app: &mut TestAppContext) {
     );
 }
 
-/// 中央目录只挂载同一个 BrowserPanel，不绘制隐藏对侧或传输列表，避免内部标签重复。
+/// The central directory only mounts the same BrowserPanel, and does not display hidden sides or transfer lists, to avoid duplicate internal labels.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -173,7 +173,7 @@ fn central_directory_renders_one_browser_without_transfer_chrome(app: &mut TestA
     assert!(visual.debug_bounds("files-transfer-scope-all").is_none());
 }
 
-/// 已提交写入的 busy 不因对话框被撤销而放行，未决确认也必须保留其明确 owner。
+/// The busy status of already submitted writes cannot be cleared simply by canceling the dialog boxes. Unresolved confirmations also need to retain their designated owners.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -200,7 +200,7 @@ fn directory_close_keeps_mutation_receipt_owner(app: &mut TestAppContext) {
     });
 }
 
-/// 使用独立闸门控制归档仓储，确保测试覆盖服务执行与 UI 回执之间的真实在途窗口。
+/// Use independent gateways to control the archiving process, ensuring that testing covers all real-time interactions between service execution and UI notifications.
 struct GatedRecoveryRepository {
     inner: InMemoryTransferRecoveryRepository,
     started: AtomicBool,
@@ -211,7 +211,7 @@ struct GatedRecoveryRepository {
 
 #[async_trait::async_trait]
 impl TransferRecoveryRepository for GatedRecoveryRepository {
-    /// 普通读取使用真实内存仓储，使筛选后的可见记录与归档证据保持一致。
+    /// For regular reading operations, the actual memory storage is utilized, ensuring that the filtered results are consistent with the archived evidence.
     async fn list(
         &self,
         cancellation: CancellationToken,
@@ -219,7 +219,7 @@ impl TransferRecoveryRepository for GatedRecoveryRepository {
         self.inner.list(cancellation).await
     }
 
-    /// 测试种子通过原仓储写入，避免自造不同于应用契约的恢复状态。
+    /// Test seeds are written to the original storage system to avoid creating a recovery state that differs from the application contract.
     async fn upsert(
         &self,
         record: TransferRecoveryRecord,
@@ -228,12 +228,12 @@ impl TransferRecoveryRepository for GatedRecoveryRepository {
         self.inner.upsert(record, cancellation).await
     }
 
-    /// 未使用的删除入口仍委托真实仓储，避免测试替身悄悄伪造成功。
+    /// Unused deleted entries are still assigned to the real storage system, to prevent any attempts at falsifying test results.
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.inner.remove(id, cancellation).await
     }
 
-    /// 固定暂停提交时序，使切换来源和折叠队列发生在真实回执之前。
+    /// It fixes the timing of submission pauses, ensuring that changes to sources and folding queues occur before the actual acknowledgment message is sent.
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.started.store(true, Ordering::Release);
         self.release.notified().await;
@@ -246,7 +246,7 @@ impl TransferRecoveryRepository for GatedRecoveryRepository {
         result
     }
 
-    /// 沿用真实分页结果，断言成功归档时不会只验证 UI 忙态。
+    /// Continue to use the actual pagination results. When the assertion indicates that the file has been successfully archived, only the UI status will be verified, not just the UI state.
     async fn list_archived(
         &self,
         cursor: Option<TransferId>,
@@ -257,17 +257,17 @@ impl TransferRecoveryRepository for GatedRecoveryRepository {
     }
 }
 
-/// 本测试只归档恢复记录，不允许意外启动真实传输。
+/// This test only archives recovery records; real transmissions are not allowed to be initiated unexpectedly.
 struct RecoveryOnlyTransferBackend;
 
 #[async_trait::async_trait]
 impl TransferBackend for RecoveryOnlyTransferBackend {
-    /// 禁止测试把恢复归档误解释成传输准入。
+    /// It is prohibited to misinterpret the restoration of archives as an admission for transmission.
     fn supports(&self, _: &TransferRequest) -> bool {
         false
     }
 
-    /// 意外执行表明测试越过了只读恢复边界，应立即暴露错误。
+    /// An unexpected execution indicates that the test has exceeded the read-only recovery boundary. This situation should be reported as an error immediately.
     async fn execute(
         &self,
         _: TransferExecutionContext,
@@ -276,7 +276,7 @@ impl TransferBackend for RecoveryOnlyTransferBackend {
     }
 }
 
-/// 同一套受控归档覆盖成功与失败，避免仅靠手动修改 busy 标志推断回执生命周期。
+/// The same set of controlled archiving rules is used to determine both success and failure cases. This prevents the need to rely solely on manual modification of the “busy” flag to determine the lifecycle of acknowledgments.
 ///
 /// @author kongweiguang
 fn assert_recovery_archive_close_guard(app: &mut TestAppContext, fail: bool, rebind: bool) {
@@ -425,7 +425,7 @@ fn assert_recovery_archive_close_guard(app: &mut TestAppContext, fail: bool, reb
     assert_eq!(archived.records.iter().any(|row| row.id == id), !fail);
 }
 
-/// 归档成功也要等原面板处理回执；折叠和切换范围不能解除关闭门禁。
+/// Even after the archiving is successful, it is still necessary to wait for the original panel to process the receipt. Folding and changing the range cannot be done while the gate is still closed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -433,7 +433,7 @@ fn directory_close_waits_for_hidden_recovery_archive_success(app: &mut TestAppCo
     assert_recovery_archive_close_guard(app, false, false);
 }
 
-/// 归档失败回执必须留给原 owner 处理，隐藏恢复行不能提前放行关闭。
+/// The archive failure notification must be left for the original owner to handle. The hidden recovery steps cannot be terminated prematurely.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -441,7 +441,7 @@ fn directory_close_waits_for_hidden_recovery_archive_failure(app: &mut TestAppCo
     assert_recovery_archive_close_guard(app, true, false);
 }
 
-/// 来源切换也不能释放原 owner，失败回执不得覆盖新来源的状态。
+/// Even when the source is changed, the original owner cannot be released. If there is a failure, the status of the new source should not be overwritten.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -449,7 +449,7 @@ fn directory_close_waits_for_recovery_archive_after_origin_switch(app: &mut Test
     assert_recovery_archive_close_guard(app, true, true);
 }
 
-/// 多条归档互不合并，任一原回执未到都必须继续保留目录实体。
+/// Multiple archives are not merged together. As long as any original receipt has not arrived, the directory structure must be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -472,7 +472,7 @@ fn directory_close_waits_for_every_recovery_archive(app: &mut TestAppContext) {
     });
 }
 
-/// 顶层标签更换Entity时复制浏览值而不共享滚动控制器，首个文件绑定不重新读取父目录。
+/// When the top-level tag is changed to an Entity, the browsing values are copied instead of sharing the scrolling controller. Additionally, the first file bound does not need to read the parent directory again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -555,7 +555,7 @@ fn browser_snapshot_handoff_preserves_listing_selection_and_scroll(app: &mut Tes
     );
 }
 
-/// 有效清单必须与精确端点一致；导航、写入和异步树不能作为已完成快照转交。
+/// The valid list must be consistent with the precise endpoints; navigation, writing, and asynchronous trees cannot be transferred as completed snapshots.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -596,7 +596,7 @@ fn browser_snapshot_rejects_in_flight_or_inconsistent_context(app: &mut TestAppC
     });
 }
 
-/// 已完成树缓存可转交展开、子项选择和独立滚动；Loading子树仍由源视图独占。
+/// The tree cache has been updated, now allowing for expansion of branches, selection of sub-items, and independent scrolling. The loading of child trees remains exclusive to the source view.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -712,7 +712,7 @@ fn loaded_tree_snapshot_rebuilds_without_sharing_widget_or_requests(app: &mut Te
     });
 }
 
-/// 缺少绑定只代表不可用，不能再次依赖 None 推断文件来源并跟随父目录。
+/// The absence of a binding indicates that the resource is unavailable. In such cases, it’s not possible to rely on “None” to determine the source of the file or follow the parent directory.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -733,7 +733,7 @@ fn missing_terminal_binding_is_not_a_file_workspace(app: &mut TestAppContext) {
     });
 }
 
-/// 树形模式打开子目录文件只更新树选区、不污染根列表 selection，且即使根选区含陈旧名称也不拒收树快照。
+/// In the tree mode, opening sub-directory files only updates the tree selection without contaminating the root list selection. Even if the root selection contains outdated names, the tree snapshot will not be rejected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -799,7 +799,7 @@ fn tree_open_entry_avoids_root_selection_pollution_and_restores_tree_snapshot(
                 .expect("树形打开子目录文件后应能捕获完整树快照")
         })
     });
-    // 即使快照携带旧版遗留的非根 selection 项，树模式恢复也不应因此整包拒收。
+    // Even if the snapshot contains legacy non-root selection items from earlier versions, tree mode restoration should not result in the entire package being rejected.
     snapshot.selection.select_only("nested.txt");
     let destination =
         support::entity_fixture(app, directory.clone(), |pane| pane.compact_layout = true);
@@ -819,8 +819,10 @@ fn tree_open_entry_avoids_root_selection_pollution_and_restores_tree_snapshot(
     });
 }
 
-/// 空队列下点击共享传输台「全部 / 当前来源」或后台刷新时，绝不能闪出折叠按钮，
-/// 且分段按钮必须稳定落在传输底栏内部并保有上下留白，不再顶边裁切。
+/// When clicking on “All/Current Sources” in the empty queue, or when refreshing from the backend,
+/// the collapse button should not disappear immediately. Additionally, the segmentation button must
+/// remain firmly positioned within the transmission sidebar, with sufficient space above and below
+/// it—no more cutting off at the top anymore.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -854,8 +856,9 @@ fn scope_toggle_on_empty_queue_never_flashes_disclosure_or_overflows_header(
         visual.simulate_mouse_move(button.center(), None, Default::default());
         visual.simulate_mouse_down(button.center(), MouseButton::Left, Default::default());
         visual.simulate_mouse_up(button.center(), MouseButton::Left, Default::default());
-        // 紧跟点击后立刻绘制：即使 reload_transfers 仍在途（recovery_list_loading = true），
-        // 也不得闪出折叠箭头或改变底栏高度。
+        // Draw the visualization immediately after clicking. Even if reload_transfers is still in
+        // progress (recovery_list_loading = true), there should be no need to hide the fold arrow
+        // or change the height of the sidebar.
         support::draw(visual);
         assert!(
             visual.debug_bounds("rr-files-transfer-history").is_none(),
@@ -871,7 +874,7 @@ fn scope_toggle_on_empty_queue_never_flashes_disclosure_or_overflows_header(
         );
     }
 
-    // 显式模拟 recovery_list_loading = true，确保后台事件回读也不会触发空队列闪烁。
+    // Explicitly simulate recovery_list_loading = true to ensure that the read-back of background events does not trigger the flashing of an empty queue.
     visual.update(|_, cx| {
         pane.update(cx, |pane, cx| {
             pane.queue.recovery_list_loading = true;
@@ -885,7 +888,7 @@ fn scope_toggle_on_empty_queue_never_flashes_disclosure_or_overflows_header(
     );
 }
 
-/// 传输台新建目录与重命名统一走 Root 模态弹框，与右栏 SFTP 共享同一套表单与焦点闭环。
+/// The creation and renaming of new directories on the right rail are all handled through the Root modal dialog box. This process shares the same form and focus mechanism as the SFTP functionality on the right rail.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -924,7 +927,7 @@ fn workbench_name_actions_use_global_dialog(app: &mut TestAppContext) {
     });
 }
 
-/// 从「全部」切到「当前来源」在途时，旧全局已结束记录绝不能短暂触发清理垃圾桶按钮闪烁。
+/// When switching from “All” to “Current Source” during an ongoing process, it is essential that the flashing of the trash can button cannot be triggered unexpectedly due to existing global records that have already been processed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -979,8 +982,9 @@ fn switching_from_all_to_current_never_flashes_clear_button_for_foreign_rows(
         MouseButton::Left,
         Default::default(),
     );
-    // 切换瞬间（回读完成前）transfer_rows 仍为旧 All 快照，但 transfer_rows_scope != transfer_query_scope，
-    // 绝不能短暂闪现清理按钮。
+    // During the transition moment (before the read-back is completed), transfer_rows remains the
+    // old All snapshot, but transfer_rows_scope!= transfer_query_scope. The cleanup button must not
+    // be displayed for a short period of time.
     support::draw(visual);
     visual.update(|_, cx| {
         let pane_ref = pane.read(cx);

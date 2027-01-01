@@ -1,4 +1,4 @@
-//! Root 快捷键动作分发；只复用已有 view/entity 和 workspace reducer，不复制资源状态。
+//! Root shortcut actions are distributed directly; only the existing view/entity and workspace reducers are reused, without copying the resource states.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use super::{
 };
 
 impl RootView {
-    /// 临时绘制状态改变时同步独立窗格实体并刷新活动容器；隐藏会话保活。
+    /// Synchronizes independent pane entities and refreshes active containers when the temporary rendering state changes; hides session persistence.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_transient_terminal(&mut self, cx: &mut Context<Self>) {
@@ -43,7 +43,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 缩放只改变本窗口的运行态度量；Canvas 重绘后按新网格尺寸走已有 PTY resize 门禁。
+    /// Scaling only changes the size of the window itself; after the Canvas is redrawn, the existing PTY size is adjusted according to the new grid dimensions.
     ///
     /// @author kongweiguang
     pub(super) fn adjust_terminal_zoom(&mut self, delta: i8, cx: &mut Context<Self>) {
@@ -51,10 +51,13 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 先取消本会话上的 Quick Select 与 Vi 复制模式，再经共享执行器原子核验同代绑定并清空终端与历史。
-    /// 供快捷键、命令面板与终端右键/窗格菜单共同复用；服务侧在单把锁内验证 `UiSessionBinding`
-    /// （session_id、owner、session_generation），成功后显式请求最新渲染快照以覆盖只读历史窗格，
-    /// 失败、冲突或取消均使用双语文案如实反馈。
+    /// First, cancel the Quick Select and Vi copy modes on this session. Then, use the shared
+    /// executor to verify the atomic binding and clear the terminal and history. This allows for
+    /// shared use of shortcut keys, command panels, and right-click menus on the terminal. On the
+    /// service side, verify `UiSessionBinding` within a single lock (session_id, owner,
+    /// session_generation). If successful, explicitly request the latest render snapshot to
+    /// overwrite the read-only history pane. In case of failure, conflict, or cancellation, provide
+    /// accurate feedback in both languages.
     ///
     /// @author kongweiguang
     pub(super) fn clear_scrollback_for_binding(
@@ -139,8 +142,10 @@ impl RootView {
         .detach();
     }
 
-    /// 将快捷键交给同一宿主或 reducer；TerminalPaste 还必须服从 Root 的 Quick Open 模态镜像，
-    /// 而面板选择事件会先解除该镜像再显式执行粘贴，避免既漏到底层也误阻合法动作。
+    /// The shortcut keys should be assigned to the same host or reducer. Additionally,
+    /// TerminalPaste must comply with the Root’s Quick Open modal image. The panel selection event
+    /// will first deactivate this image before performing the paste operation explicitly, thereby
+    /// avoiding both missing the underlying layer and accidentally blocking legitimate actions.
     ///
     /// @author kongweiguang
     pub(super) fn dispatch_keybinding_action(
@@ -200,7 +205,7 @@ impl RootView {
                     cx.notify();
                     return true;
                 };
-                // 同时支持运行态终端与已退出/断开的只读历史终端；open_terminal_search_for_binding 已覆盖两类目标。
+                // It supports both running terminals and read-only historical terminals that have been exited/disconnected. The open_terminal_search_for_binding function can handle both types of targets effectively.
                 let Some(binding) = self
                     .pane_input_handlers
                     .get(&session_id)
@@ -527,7 +532,7 @@ impl RootView {
         true
     }
 
-    /// 复制已就绪 pane 的实际目标；临时外部连接的 lease 不能凭主机名重建，故明确拒绝。
+    /// The actual target of the “Replication Completed” panel has been copied. However, the lease associated with the temporary external connection cannot be re-established using the host name. Therefore, this request is rejected.
     ///
     /// @author kongweiguang
     fn duplicate_current_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -578,7 +583,7 @@ impl RootView {
         self.create_terminal_for_target(request, window, cx);
     }
 
-    /// 按可见 Tab 解析 reducer 中真实 Terminal；共享 SFTP 工作台显示时不能误关底层 active 终端。
+    /// Using the visible Tab key allows you to identify the actual terminal device within the reducer. When the shared SFTP interface is displayed, make sure that the underlying active terminal isn’t accidentally closed.
     ///
     /// @author kongweiguang
     fn active_terminal_tab_id(&self) -> Option<TabId> {
@@ -591,7 +596,7 @@ impl RootView {
             .map(|tab| tab.id().clone())
     }
 
-    /// 只从可见 Terminal 的 layout 选取有效焦点 pane；临时文件 Tab 不借用后台 controller 的 pane 焦点。
+    /// Only the focus pane from the visible Terminal layout is selected as valid; the temporary file tab does not borrow the focus pane from the background controller.
     ///
     /// @author kongweiguang
     fn active_terminal_pane(&self) -> Option<(TabId, PaneId)> {
@@ -610,7 +615,7 @@ impl RootView {
         Some((tab_id, pane_id))
     }
 
-    /// 从已提交布局选择几何上相邻的分屏，再复用工作区焦点与目标同步入口。
+    /// Select the split pane that are geometrically adjacent from the submitted layouts, and then reuse the workspace focus along with the target synchronization entry.
     ///
     /// @author kongweiguang
     fn focus_adjacent_terminal_pane(
@@ -641,7 +646,7 @@ impl RootView {
         }
     }
 
-    /// 使用领域布局计算比例，再通过既有 resize 事件提交，保留持久化与资源门禁。
+    /// Use the layout calculation ratio in the application domain, and then submit it through existing resize events. This ensures persistence and proper management of resources related to the gate.
     ///
     /// @author kongweiguang
     fn resize_adjacent_terminal_pane(
@@ -698,7 +703,7 @@ impl RootView {
         }
     }
 
-    /// 标签编号使用标签栏同一投影顺序，临时标签（SFTP 工作台与设置）沿用统一激活门禁。
+    /// The tag numbers use the same projection order as the tag bar. Temporary tags (used in the SFTP interface and settings) follow the same activation rules as the gate.
     ///
     /// @author kongweiguang
     fn activate_workspace_tab_at(
@@ -741,9 +746,13 @@ impl RootView {
         }
     }
 
-    /// 按标签栏实际投影顺序环绕切换，保留折叠组成员与临时标签（SFTP 工作台/设置）的可见身份语义。
-    /// Controller 负责持久标签顺序，Root 追加当前打开的临时标签；临时项经现有事件路由激活，
-    /// 持久项仅在 reducer 接受后同步 Root 可见页，单项循环不重复触发焦点或资源副作用。
+    /// The items are displayed in the order they were projected, ensuring that members of the fold
+    /// group and temporary labels (such as those from the SFTP dashboard/settings) remain visible.
+    /// The Controller is responsible for maintaining the order of labels; the Root component adds
+    /// any currently active temporary labels to the list. Temporary items are activated based on
+    /// existing event routes, while permanent items are only synchronized to the Root component
+    /// after being processed by the reducer. This prevents duplicate triggering of focus or
+    /// resource-related effects during the item cycle.
     ///
     /// @author kongweiguang
     fn activate_adjacent_workspace_tab(
@@ -806,7 +815,7 @@ impl RootView {
         }
     }
 
-    /// 缺少服务或工作区时给出双语可见状态，动作仍视为已处理以免按键落入 PTY。
+    /// When the service or workspace is unavailable, a bilingual status message will be displayed. The action is still considered processed to prevent the button from being left in an unresponsive state.
     pub(super) fn set_action_status(
         &mut self,
         zh_cn: &'static str,
@@ -818,7 +827,7 @@ impl RootView {
     }
 }
 
-/// 将清空终端历史服务错误码映射为双语状态文案，避免底层内部错误或单语消息直接暴露到界面。
+/// The historical error codes from the terminal will be replaced with bilingual descriptions. This ensures that underlying internal errors or single-language messages are not displayed directly on the interface.
 ///
 /// @author kongweiguang
 fn clear_scrollback_error_status(code: PublicErrorCode) -> SharedString {
@@ -843,7 +852,7 @@ fn clear_scrollback_error_status(code: PublicErrorCode) -> SharedString {
     }
 }
 
-/// 领域操作只改变一处 split；提取精确的 ID 和权重以复用既有 reducer。
+/// Domain operations only involve changes to one location of the split operation. By extracting precise IDs and weights, we can reuse existing reducers.
 ///
 /// @author kongweiguang
 fn changed_split_sizes(
@@ -877,8 +886,11 @@ fn changed_split_sizes(
     }
 }
 
-/// 只依据 Root 提供的 UI 投影选择相邻身份；空集合返回 None，无活动项时从首/末项进入。
-/// 折叠组成员仍保留在 projection 中，因而活动成员即使暂时不可见也能按其真实顺序继续循环。
+/// Only those adjacent identities that are selected based on the UI projections provided by Root
+/// will be displayed. An empty collection will return None. When there are no active items, the
+/// user will be directed to the first or last item available. The members of the folded group
+/// remain stored in the projection list, so even if the active members are not visible at the
+/// moment, they will continue to cycle according to their actual order.
 ///
 /// @author kongweiguang
 fn adjacent_workspace_tab_id(

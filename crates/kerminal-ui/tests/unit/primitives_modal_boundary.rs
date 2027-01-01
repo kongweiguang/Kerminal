@@ -1,4 +1,4 @@
-//! 验证 `ModalBoundaryState` 的焦点接管、防重入关闭、中止恢复与前置焦点归还。
+//! Verified the focus takeover of `ModalBoundaryState`, disabled reentrancy guard, resumed from suspension, and returned the previous focus.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use gpui_kit::TestAppContext;
 
 use super::ModalBoundaryState;
 
-/// 验证真实窗口内 `ModalBoundaryState::open` 接管焦点、防重入关闭锁及 `close` 归还前置焦点。
+/// Verify that in the real window, `ModalBoundaryState::open` takes over the focus, the reentrancy guard is disabled, and `close` returns the previous focus.
 #[gpui_kit::test]
 fn modal_boundary_captures_restores_focus_and_guards_reentrancy(cx: &mut TestAppContext) {
     cx.update(crate::init);
@@ -60,7 +60,7 @@ fn modal_boundary_captures_restores_focus_and_guards_reentrancy(cx: &mut TestApp
         window.draw(cx).clear(cx);
         assert!(view.read(cx).modal.focus_handle().is_focused(window));
 
-        // 异步关闭期间锁定防重入镜像，取消后可恢复交互，最终关闭应归还前置焦点。
+        // During the asynchronous shutdown process, the reentrancy guard is locked. Canceling this operation will restore interaction. Ultimately, the system should return to its previous focus after shutdown.
         view.update(cx, |host, cx| {
             assert!(host.modal.try_begin_close());
             assert!(host.modal.is_closing());

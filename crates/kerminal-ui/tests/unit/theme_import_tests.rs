@@ -1,4 +1,4 @@
-//! 主题导入解析器的真实文件格式与拒绝边界回归。
+//! Regression tests for real file formats and rejection boundaries of the theme import parser.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::{PublicErrorCode, preferences::MAX_THEME_IMPORT_BYTES}
 
 use super::{parse_theme, validate_theme_path};
 
-/// 文件选择器返回的路径可能尚不可读，只用末尾扩展名确定格式，并保留原文件名作为备用名。
+/// The path returned by the file picker may not be readable yet; the format is determined only by the trailing extension, and the original file name is kept as a fallback name.
 /// @author kongweiguang
 #[test]
 fn theme_import_validates_suffix_and_extracts_fallback_name() {
@@ -31,7 +31,7 @@ fn theme_import_validates_suffix_and_extracts_fallback_name() {
     }
 }
 
-/// 生成包含 iTerm2 常见 XML 声明、DOCTYPE 和额外组件的完整色盘。
+/// Generates a complete palette including the XML declaration, DOCTYPE, and extra components commonly found in iTerm2.
 /// @author kongweiguang
 fn itermcolors() -> String {
     let mut text = String::from(
@@ -48,7 +48,7 @@ fn itermcolors() -> String {
     text
 }
 
-/// 真实 plist 可包含额外元数据，颜色仍按 0–1 舍入为完整 RGB。
+/// Real plists may carry extra metadata; colors are still rounded from 0-1 into full RGB.
 /// @author kongweiguang
 #[test]
 fn theme_import_itermcolors_converts_all_components() {
@@ -59,7 +59,7 @@ fn theme_import_itermcolors_converts_all_components() {
     assert!(scheme.ansi.iter().all(|color| color == "#8000FF"));
 }
 
-/// 标准简洁 TOML 可以跨行、注释和字面引号，但每个色值必须独立完整。
+/// Plain standard TOML may span lines and use comments and literal quotes, but every color value must be independently complete.
 /// @author kongweiguang
 #[test]
 fn theme_import_toml_accepts_multiline_arrays_and_comments() {
@@ -75,7 +75,7 @@ fn theme_import_toml_accepts_multiline_arrays_and_comments() {
     assert_eq!(scheme.ansi.len(), 16);
 }
 
-/// 未知、缺失、重复或损坏字段均不能生成可保存的色盘。
+/// Unknown, missing, duplicate, or corrupted fields must never produce a saveable palette.
 /// @author kongweiguang
 #[test]
 fn theme_import_rejects_invalid_toml() {
@@ -101,7 +101,7 @@ fn theme_import_rejects_invalid_toml() {
     }
 }
 
-/// 缺失颜色、NaN、越界与错误闭合不能被容错为另一套主题。
+/// Missing colors, NaN, out-of-range values, and mismatched closing tags must not be tolerated into another theme.
 /// @author kongweiguang
 #[test]
 fn theme_import_rejects_malformed_xml_and_components() {
@@ -131,7 +131,7 @@ fn theme_import_rejects_malformed_xml_and_components() {
     }
 }
 
-/// XML 内建实体和数字实体按 Unicode 解码，不访问声明的外部来源。
+/// XML built-in entities and numeric entities are decoded as Unicode; declared external sources are never accessed.
 /// @author kongweiguang
 #[test]
 fn theme_import_xml_decodes_standard_entities() {
@@ -142,7 +142,7 @@ fn theme_import_xml_decodes_standard_entities() {
     assert_eq!(scheme.ansi[0], "#8000FF");
 }
 
-/// 不可信截断和随机输入均不得触发索引越界或递归栈异常。
+/// Untrusted truncation and random input must never trigger index out-of-bounds or recursive stack faults.
 /// @author kongweiguang
 #[test]
 fn theme_import_malformed_inputs_never_panic() {
@@ -169,7 +169,7 @@ fn theme_import_malformed_inputs_never_panic() {
     }
 }
 
-/// 选用可解析的色盘检验字节预算，确保刚好达到上限时仍可导入，多一个字节即拒绝。
+/// Checks the byte budget with a parseable palette: import must still succeed exactly at the limit and fail with one extra byte.
 /// @author kongweiguang
 #[test]
 fn theme_import_enforces_size_encoding_and_extension() {

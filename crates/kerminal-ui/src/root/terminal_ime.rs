@@ -1,10 +1,10 @@
-//! 将输入法组合与不可变终端绑定关联，避免文本回调根据当前焦点猜目标。
+//! Bind the input method combination with immutable terminals. This prevents the text callback from attempting to determine the target based on the current focus.
 //!
 //! @author kongweiguang
 
 use kerminal_application::sessions::UiSessionBinding;
 
-/// 一次组合文本的身份；组合代次区分同一会话中的连续输入法提交。
+/// It identifies the generation of a text; different generations distinguish between consecutive inputs within the same session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImeCompositionBinding {
     session: UiSessionBinding,
@@ -12,18 +12,18 @@ pub struct ImeCompositionBinding {
 }
 
 impl ImeCompositionBinding {
-    /// 返回组合开始时的完整会话、owner 与重连代次，调用方据此验证提交目标。
+    /// It returns the complete session, owner, and generation at the start of the combination. The caller can use this information to verify the submitted target.
     pub fn session(&self) -> &UiSessionBinding {
         &self.session
     }
 
-    /// 返回当前 handler 内单调递增的组合代次，用于拒绝旧组合回调。
+    /// Returns the continuously increasing generation within the current handler, used to reject old combination callbacks.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 }
 
-/// 通过绑定校验的文本，仍由唯一现有 SessionService 输入路径负责发送。
+/// The message will still be sent through the unique SessionService-based input path. The binding verification process is handled by the text provided for validation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImeBoundText {
     pub session: UiSessionBinding,
@@ -31,14 +31,14 @@ pub struct ImeBoundText {
     pub source: ImeTextSource,
 }
 
-/// 文本来源用于让调用方保留输入协议语义，不从屏幕内容推断 IME 状态。
+/// The text source is used to ensure that the caller understands the semantics of the input protocol. The IME state is not inferred from the screen content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImeTextSource {
     Plain,
     Composition { generation: u64 },
 }
 
-/// 输入回调经过明确绑定检查后的决策；Stale/Unbound 均不得投递到任何会话。
+/// The input callback has passed a clear binding check; neither Stale nor Unbound should be delivered to any session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImeInputDecision {
     Accepted(ImeBoundText),
@@ -47,10 +47,11 @@ pub enum ImeInputDecision {
     CompositionActive,
 }
 
-/// 仅属于一个不可变 UI session binding 的 IME handler 状态。
+/// It represents the state of an IME handler that is associated with a single, immutable UI session binding.
 ///
-/// 每次 pane owner 或会话代次变化都应创建新的状态实例；不要把该状态作为全局焦点的
-/// 可变别名复用，否则平台迟到回调仍可能被错误解释为新焦点的普通文本。
+/// Every time the pane owner or session generation changes, a new state instance should be created.
+/// Do not reuse this state as a variable alias that serves as a global focus. Otherwise, late
+/// platform callbacks may be misinterpreted as ordinary text that serves as a new focus.
 #[derive(Debug)]
 pub struct TerminalImeState {
     handler_session: UiSessionBinding,
@@ -59,7 +60,7 @@ pub struct TerminalImeState {
 }
 
 impl TerminalImeState {
-    /// 创建只服务于一个 session/pane/generation 的输入状态，不在提交时推测当前目标。
+    /// Create input states that are used only for a single session/pane/generation, without attempting to infer the current target value during submission.
     pub fn new(handler_session: UiSessionBinding) -> Self {
         Self {
             handler_session,
@@ -68,12 +69,12 @@ impl TerminalImeState {
         }
     }
 
-    /// 返回该 handler 创建时绑定的目标，Root 可用它验证仍然存活的 pane。
+    /// Returns the target that was associated with this handler when it was created. The Root can use this information to determine whether the pane is still alive.
     pub fn handler_session(&self) -> &UiSessionBinding {
         &self.handler_session
     }
 
-    /// 开始组合或更新同一次组合；相同 handler 的连续 preedit 共用 generation。
+    /// Start combining or updating elements from the same combination. Consecutive pre-edits with the same handler can share the same generation number.
     pub fn begin_or_update_composition(&mut self) -> ImeCompositionBinding {
         if let Some(active) = &self.active {
             return active.clone();
@@ -88,7 +89,7 @@ impl TerminalImeState {
         binding
     }
 
-    /// 按平台/窗口确认的当前 binding 提交组合；迟到、旧代或无来源文本一律不路由。
+    /// Current bindings are submitted based on the platform/window in which they were confirmed. Text that is outdated, no longer valid, or has no source will not be processed at all.
     pub fn commit_composition(
         &mut self,
         token: Option<&ImeCompositionBinding>,
@@ -121,7 +122,7 @@ impl TerminalImeState {
         })
     }
 
-    /// 接受普通平台文本时仍要求精确 handler binding，组合期间拒绝可能重复的文本事件。
+    /// When accepting regular platform texts, it is still necessary to ensure precise handler bindings. Text events that may be duplicated during combination should be rejected.
     pub fn accept_plain_text(
         &self,
         current_session: Option<&UiSessionBinding>,
@@ -143,14 +144,14 @@ impl TerminalImeState {
         })
     }
 
-    /// 焦点离开固定 handler 时撤销当前组合；单独命名以免调用方把 blur 当作关闭会话。
+    /// When the focus moves away from the fixed handler, the current combination is canceled. It’s better to name it separately to prevent the caller from misunderstanding it as the end of a session.
     ///
     /// @author kongweiguang
     pub fn cancel_for_focus_loss(&mut self) -> Option<ImeCompositionBinding> {
         self.active.take()
     }
 
-    /// 关闭绑定的 pane 时撤销组合，返回 token 供 owner 在资源清理期间继续识别旧回调。
+    /// When the associated pane is closed, the combination is canceled, and the token is returned to the owner so that the owner can continue to identify the old callbacks during the resource cleanup process.
     ///
     /// @author kongweiguang
     pub fn cancel_for_close(&mut self) -> Option<ImeCompositionBinding> {

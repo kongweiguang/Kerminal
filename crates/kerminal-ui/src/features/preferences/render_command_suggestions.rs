@@ -1,4 +1,4 @@
-//! 终端命令提示设置页：使用统一限宽流式布局呈现提示策略与数据来源开关。
+//! Terminal command suggestions settings page: presents the suggestion policy and data source switches in the unified width-limited flowing layout.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ enum SuggestionProvider {
     Spec,
 }
 
-/// 数据来源（Provider）行的语义元信息与状态成组传递，避免开关与图标文案错位。
+/// Semantic metadata and state for a data source (provider) row are passed as a group, avoiding mismatch between the switch and the icon text.
 ///
 /// @author kongweiguang
 struct ProviderToggleConfig {
@@ -48,9 +48,9 @@ struct ProviderToggleConfig {
 }
 
 impl PreferencesPanel {
-    /// 按统一限宽滚动画布渲染命令提示页：直接子项 0 为提示策略、子项 1 为数据来源，
-    /// 与导航搜索的 `scroll_index` 严格对齐，并按当前可读列宽自适应 3/2/1 列选择网格；
-    /// 设置快照尚未就绪或加载失败时复用统一加载/错误视图，避免失败态卡在“正在读取…”。
+    /// Render the command suggestions page on the unified width-limited scroll canvas: direct child 0 is the suggestion policy and child 1 is the data sources section,
+    /// strictly aligned with the navigation search `scroll_index`, with a 3/2/1-column picker grid adapting to the current readable width;
+    /// when the settings snapshot is not ready or failed to load, reuse the unified loading/error views so a failure is never stuck on "Loading...".
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn render_command_suggestions(
@@ -366,7 +366,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 复用统一 `settings_field` 渲染命令提示下拉选择器，消除原先双层边框套盒。
+/// Reuse the unified `settings_field` to render the command suggestions dropdown, removing the previous double-bordered nested box.
 ///
 /// @author kongweiguang
 fn suggestion_select_field(
@@ -393,7 +393,7 @@ fn suggestion_select_field(
     )
 }
 
-/// 单条数据来源（Provider）开关行：复用标准细线分隔设置行，包含图标、来源名、说明与受控开关。
+/// A single data source (provider) switch row: reuses the standard hairline-separated settings row with icon, source name, description, and a controlled switch.
 ///
 /// @author kongweiguang
 fn provider_toggle(

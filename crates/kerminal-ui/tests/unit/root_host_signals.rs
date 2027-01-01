@@ -1,4 +1,4 @@
-//! 宿主信号的剪贴板门禁和视觉响铃代次回归。
+//! The clipboard of the host signal, gate, visual alert, and generation have regressed.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::identity::SessionId;
 
 use super::{allows_clipboard_write, expire_visual_bell};
 
-/// 设置未加载时不能假定用户同意，显式关闭后也不得处理 OSC 52。
+/// It should be noted that when the setting is disabled, users are not assumed to have given consent. Even after the setting is explicitly disabled, OSC 52 still cannot be processed.
 ///
 /// @author kongweiguang
 #[test]
@@ -22,7 +22,7 @@ fn clipboard_write_requires_loaded_enabled_settings() {
     assert!(allows_clipboard_write(Some(&settings)));
 }
 
-/// 新响铃覆盖同一会话的旧代次，旧计时器不能删除它，也不影响其他会话。
+/// The new generation covers the same session as the old generation. The old timer cannot delete it, and it does not affect other sessions.
 ///
 /// @author kongweiguang
 #[test]

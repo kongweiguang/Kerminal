@@ -1,4 +1,4 @@
-//! Root 工作台共用的无状态纯函数辅助集，收敛按键映射、布局测量、恢复路径脱敏与焦点来源判定。
+//! The Root workstation shares a stateless pure function auxiliary set, which includes key mapping convergence, layout measurement, recovery path masking, and focus source determination.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 空工作区只说明当前没有可用资源，不伪造 renderer 或绑定到旧 SessionId。
+/// An empty workspace only indicates that there are no available resources currently. It does not create a renderer or bind to an old SessionId.
 ///
 /// @author kongweiguang
 pub(super) fn empty_workbench_slot(
@@ -36,7 +36,7 @@ pub(super) fn empty_workbench_slot(
         .into_any_element()
 }
 
-/// 把 GPUI 修饰键统一映射到终端协议，不让 engine 依赖窗口框架类型。
+/// Map all GPUI modifier keys to corresponding terminal protocols. This ensures that the engine doesn’t rely on window framework types for functionality.
 ///
 /// @author kongweiguang
 pub(super) fn input_modifiers(modifiers: gpui_kit::Modifiers) -> InputModifiers {
@@ -48,7 +48,7 @@ pub(super) fn input_modifiers(modifiers: gpui_kit::Modifiers) -> InputModifiers 
     }
 }
 
-/// 用同一键身份处理按下和释放，避免字母 `f` 被吞掉或将未知系统键伪装成字符。
+/// Use the same key for both pressing and releasing actions. This prevents the character `f` from being ignored, or any unknown system keys from being treated as regular characters.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_key(key: &str) -> Option<TerminalKey> {
@@ -88,7 +88,7 @@ pub(super) fn terminal_key(key: &str) -> Option<TerminalKey> {
     })
 }
 
-/// 仅把 UI 能按事件安全追踪的普通编辑标为 Tracked；粘贴、IME、修饰键和交互控制使正文投影失效。
+/// Only those ordinary editing tools for which the UI allows safe tracking based on events will be marked as “Tracked”. Actions such as pasting, using IME, using modifier keys, and performing interactive controls will cause the text to become ineffective for projection.
 ///
 /// @author kongweiguang
 pub(super) fn tracked_projection_for_input(
@@ -126,7 +126,7 @@ pub(super) fn tracked_projection_for_input(
     }
 }
 
-/// 把只读恢复提示占用的垂直空间从 PTY 网格中扣除，避免窗口显示行数与真实尺寸错位。
+/// The vertical space occupied by the read-only recovery interface is deducted from the PTY grid, thereby avoiding discrepancies between the number of rows displayed in the window and its actual size.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_size_for_window(
@@ -160,7 +160,7 @@ pub(super) fn terminal_size_for_window(
     .unwrap_or_default()
 }
 
-/// 只接收普通相对路径组件，阻止恢复提示意外暴露配置根或路径逃逸内容。
+/// Only accepts ordinary relative path components. Preventing any accidental exposure of the configuration root or path escape contents is essential.
 ///
 /// @author kongweiguang
 pub(super) fn safe_relative_configuration_path(value: &str) -> String {
@@ -182,7 +182,7 @@ pub(super) fn safe_relative_configuration_path(value: &str) -> String {
     components.join("/")
 }
 
-/// 恢复模式固定展示所有安全诊断，并据此为终端行数预留同等空间。
+/// In recovery mode, all security diagnostic results are displayed. Additionally, sufficient space is reserved for the number of lines of text that can be displayed on the terminal.
 ///
 /// @author kongweiguang
 pub(super) fn recovery_banner_height(state: &ConfigurationRecoveryState) -> f32 {
@@ -192,9 +192,11 @@ pub(super) fn recovery_banner_height(state: &ConfigurationRecoveryState) -> f32 
     RECOVERY_BANNER_HEADER_HEIGHT + RECOVERY_ISSUE_ROW_HEIGHT * state.issues.len() as f32
 }
 
-/// 失败关闭重试的焦点票据来源：键盘 click 携带精确控件焦点并需要再次核对；
-/// 鼠标与占位重试没有票据。两种来源都必须走可变 Window 入口，后者在 Pointer 时
-/// 自行捕获当前幸存焦点，不能退回无窗口资源入口而静默丢失交接。
+/// The focus of the retry mechanism for failed operations originates from keyboard clicks, which
+/// carry precise control points and require rechecking. However, when the mouse is involved in the
+/// retry process, there is no focus associated with any resources. Both sources must pass through a
+/// variable window entry point. The latter captures the current focus on its own when the pointer
+/// is activated, preventing the loss of focus due to the absence of a window resource entry point.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,8 +205,10 @@ pub(crate) enum CloseRetryFocusSource {
     Pointer,
 }
 
-/// 只有键盘来源透传控件焦点；Pointer 显式表示由带窗口入口捕获。
-/// 返回值不承载 Window，避免调用方误把来源选择当成可使用后台入口的依据。
+/// Only the focus of the pass-through control from the keyboard is visible; the Pointer explicitly
+/// indicates that it is captured by a window with an entry point. The return value does not carry
+/// any information about the window, to avoid the caller mistakenly assuming that selecting the
+/// source can be used as a basis for accessing backend entries.
 ///
 /// @author kongweiguang
 pub(crate) fn close_retry_focus_source(
@@ -217,8 +221,11 @@ pub(crate) fn close_retry_focus_source(
     }
 }
 
-/// 仅对需要用户处理的读取状态占用工作区区域；成功加载是常态，不应长期挤压编辑空间。
-/// 无效、未来版本和读取错误仍需保留原数据未修改的提示，不能与成功静默规则混为一谈。
+/// The workspace is only used for reading operations that require user intervention. Successful
+/// loading is the norm, and the editing space should not be overused for this purpose. Invalid
+/// data, data from future versions, and errors during reading still need to retain the prompt
+/// indicating that the data has not been modified. This should not be confused with silent rules
+/// for successful operations.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_session_notice(

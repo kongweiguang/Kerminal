@@ -1,11 +1,11 @@
-//! 快捷键录制对 GPUI 规范化修饰键及终端保留键的回归。
+//! The shortcut key recording restores the standardized modifier keys and terminal reserved keys of GPUI.
 //!
 //! @author kongweiguang
 
 use super::shortcut_sequence_issue;
 use crate::keybindings::KeybindingPlatform::{Linux, Mac, Windows};
 
-/// GPUI 将单独的系统键和 Fn 解析成 platform/function，不能误认作可执行主键。
+/// GPUI distinguishes between individual system keys and Fn keys, assigning them to appropriate categories like “platform” or “function”. It is important to avoid confusing these keys with actual functional keys that can be used to execute commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -19,8 +19,11 @@ fn standalone_gpui_modifiers_are_rejected() {
     assert!(shortcut_sequence_issue("Ctrl+Shift+F12", Windows).is_none());
 }
 
-/// Ctrl+Insert 在 Windows/Linux 可录制：没有匹配配置时才用默认复制，配置命中时优先。
-/// Ctrl+C、Ctrl+Shift+C 与 macOS 的 Cmd+C 仍由终端复制/中断先消费。
+/// Ctrl+Insert: In Windows/Linux, this key combination can be used for recording. It will only
+/// perform copy operations when no matching configuration exists; otherwise, default copy operation
+/// will be used instead. If a matching configuration is found, this key combination will take
+/// precedence over other options. Ctrl+C and Ctrl+Shift+C functions in macOS are still controlled
+/// by the terminal’s copy/interrupt mechanisms, so they are processed first.
 ///
 /// @author kongweiguang
 #[test]
@@ -39,7 +42,7 @@ fn ctrl_insert_is_recordable_on_windows_and_linux() {
     assert!(shortcut_sequence_issue("Cmd+C", Mac).is_some());
 }
 
-/// 编辑键仍可用于已有配置；录制控件的 Tab 导航规则不用于拒绝用户保存。
+/// The edit button can still be used for existing configurations. The Tab navigation options in the recording interface are not used to prevent users from saving their changes.
 ///
 /// @author kongweiguang
 #[test]

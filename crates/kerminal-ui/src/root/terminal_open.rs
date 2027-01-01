@@ -1,4 +1,4 @@
-//! Root 所有终端 pane 共用的创建、首帧、取消与清理闭环。
+//! The Root manages the creation, first frame, cancellation, and cleanup of end-to-end processes shared by all terminals.
 //!
 //! @author kongweiguang
 
@@ -46,7 +46,7 @@ use crate::features::workspace_tabs::{
     append_preferences_tab_projection, append_shared_sftp_workbench_projection,
 };
 
-/// 工作区 CAS 回执供 Root 的退出门控使用，未知提交与回读确认必须保持不同结果。
+/// The workspace CAS read-back is used for the exit gating of the Root. It is necessary to maintain different results for unknown submissions and read-back confirmations.
 pub(super) enum WorkspaceSnapshotSaveCompletion {
     NoChanges,
     Saved,
@@ -57,7 +57,7 @@ pub(super) enum WorkspaceSnapshotSaveCompletion {
     Failed(SharedString),
 }
 
-/// 受管 executor 的外层未知回执与仓储未知回执有相同提交风险，必须进入同一只读核对路径。
+/// The outer acknowledgment of the managed executor has the same submission risks as the storage acknowledgment. Both must be processed through the same read-only verification path.
 ///
 /// @author kongweiguang
 pub(super) fn normalize_workspace_save_result(
@@ -71,7 +71,7 @@ pub(super) fn normalize_workspace_save_result(
     }
 }
 
-/// 界面只投影状态机允许的恢复意图，不以暂时隐藏的按钮绕过提交门禁。
+/// The interface only displays the recovery intentions allowed by the state machine, and does not allow bypassing the gate through temporarily hidden buttons.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum WorkspaceRecoveryAction {
     Readback,
@@ -80,7 +80,7 @@ pub(super) enum WorkspaceRecoveryAction {
     RetryFailed,
 }
 
-/// 为每种阻断状态选择安全动作；损坏和未来版本不能被当作可覆盖的有效工作区。
+/// Select secure actions for each blocking state; damaged and future versions cannot be considered valid workspaces that can be overwritten.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_recovery_actions(
@@ -110,14 +110,14 @@ pub(super) fn workspace_recovery_actions(
     }
 }
 
-/// 创建结果保留 subscription 与首帧；Root 接管后 watcher 才开始消费更新。
+/// The creation result retains the subscription and the first frame. The watcher only starts consuming the updates after the Root takes over control.
 struct PreparedWorkspaceSession {
     session: SessionInfo,
     snapshot: RenderSnapshot,
     subscription: SessionSubscription,
 }
 
-/// 初始化失败时显式携带未能关闭的 SessionInfo，防止失去清理重试入口。
+/// If the initialization fails, the unclosed SessionInfo will be explicitly reported to prevent losing the opportunity for cleanup attempts.
 enum WorkspaceSessionOpenResult {
     Ready(PreparedWorkspaceSession),
     Failed {
@@ -128,7 +128,7 @@ enum WorkspaceSessionOpenResult {
     },
 }
 
-/// 一次 pane 会话打开请求必须把资源 owner、恢复代次与取消令牌作为同一身份传递。
+/// In a single session, requests must include the resource owner, generation number, and cancel token as part of the same identity.
 /// @author kongweiguang
 pub(super) struct WorkspaceTerminalOpenRequest {
     pub(super) tab_id: TabId,
@@ -141,7 +141,7 @@ pub(super) struct WorkspaceTerminalOpenRequest {
     pub(super) cancellation: CancellationToken,
 }
 
-/// 订阅、会话身份与取消令牌必须一起交接，避免事件被路由到另一个 pane。
+/// Subscription, session identity, and cancel tokens must be transferred together to avoid routing events to another pane.
 ///
 /// @author kongweiguang
 pub(super) struct WorkspaceTerminalWatchRequest {
@@ -154,7 +154,7 @@ pub(super) struct WorkspaceTerminalWatchRequest {
     pub(super) fresh_terminal_probe_pending: Arc<AtomicBool>,
 }
 
-/// 未发布本机容器 exec 初始化失败时的 owner 交接输入；借用请求身份避免复制异步 session 内容。
+/// Input for the owner transfer when the local container exec initialization fails; the borrowed request identity prevents copying asynchronous session content.
 struct PendingLocalContainerCleanup<'a> {
     tab_id: &'a TabId,
     pane_id: &'a PaneId,
@@ -166,14 +166,14 @@ struct PendingLocalContainerCleanup<'a> {
     status: SharedString,
 }
 
-/// 颜色和滚动缓冲是同一会话显示配置，和目标创建/资源身份分开传递。
+/// Color and scroll buffering are part of the same session display configuration, and are transmitted separately from target creation/resource identification.
 /// @author kongweiguang
 struct TerminalSessionPresentation {
     palette: TerminalPalette,
     scrollback: usize,
 }
 
-/// 生命周期查询共用输入绑定请求序号，使较早启动的查询回执无法改写较新的 pane 状态。
+/// The lifecycle query uses the same input binding for the request sequence number. This ensures that the status of earlier started queries cannot be changed by newer queries.
 ///
 /// @author kongweiguang
 fn next_lifecycle_context_request_generation(generation: &mut u64) -> u64 {
@@ -181,7 +181,7 @@ fn next_lifecycle_context_request_generation(generation: &mut u64) -> u64 {
     *generation
 }
 
-/// 共享票据隔离迟到的查找结果；只有能观察生命周期的查询可以合并输出后的补查。
+/// The results of the search are shared among all participants. Only queries that can observe the entire lifecycle of an object can be combined with subsequent searches.
 ///
 /// @author kongweiguang
 pub(super) struct PaneInputBindingRequest {
@@ -190,7 +190,7 @@ pub(super) struct PaneInputBindingRequest {
     pub(super) output_during_lookup: Option<bool>,
 }
 
-/// Ready 和生命周期观察共用请求票据，输出事件只登记一次补查而不取消在途查询。
+/// “Ready” and lifecycle observation share the same request tickets. The output events are only registered once for further investigation, without canceling the ongoing queries.
 ///
 /// @author kongweiguang
 fn register_lifecycle_context_request(
@@ -219,7 +219,7 @@ fn terminal_echo_probe_may_start(fresh_probe_pending: bool, exact_binding_instal
     fresh_probe_pending && exact_binding_installed
 }
 
-/// 生命周期查询回执只有仍占有 session 请求槽位时才可继续处理；所有结果分支都先经过此门。
+/// The lifecycle query response is only processed when there are still available session request slots available. All possible results must first pass through this step.
 ///
 /// @author kongweiguang
 fn lifecycle_context_request_is_current(
@@ -231,7 +231,7 @@ fn lifecycle_context_request_is_current(
         .is_some_and(|request| request.generation == request_generation && &request.owner == owner)
 }
 
-/// 首次创建 session 时可能尚无服务观察，允许其 context；已观察过的 pane 则拒绝旧代次。
+/// When a session is created for the first time, there may be no service observations available, so it is allowed to use its existing context. However, panes that have already been observed are denied access by older generations.
 ///
 /// @author kongweiguang
 fn lifecycle_context_generation_is_current(
@@ -241,7 +241,7 @@ fn lifecycle_context_generation_is_current(
     observed_generation.is_none_or(|generation| context_generation >= generation)
 }
 
-/// 自然退出和可恢复失败仍持有可读历史；关闭或重连阶段不得沿用旧视口绑定。
+/// Natural exits and recoverable failures still retain readable history; old viewport bindings cannot be used during shutdown or reconnection stages.
 ///
 /// @author kongweiguang
 pub(super) fn lifecycle_retains_terminal_history(lifecycle: SessionLifecycle) -> bool {
@@ -252,9 +252,11 @@ pub(super) fn lifecycle_retains_terminal_history(lifecycle: SessionLifecycle) ->
 }
 
 impl RootView {
-    /// 失败关闭被用户保留后，恢复同一 pane 的输入绑定并主动补读一次快照。
-    /// 关闭发起现在保留 watch/input，但其它失败路径仍可能拆掉绑定；只接受 Ready 且
-    /// session 仍精确映射到该 pane 的运行态，避免为已换代的资源重新打开输入。
+    /// After the failure is closed and retained by the user, the input binding of the same pane is
+    /// restored, and the snapshot is read again. The closure now retains the watch/input, but other
+    /// failed paths may still break the binding. Only runs that are in a Ready state and whose
+    /// sessions are still accurately mapped to that pane are accepted. This prevents reopening
+    /// inputs for resources that have been replaced.
     ///
     /// @author kongweiguang
     pub(super) fn restore_kept_workspace_pane_input(
@@ -289,14 +291,23 @@ impl RootView {
         self.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
     }
 
-    /// Ready 不重放创建前已发布的 Running lifecycle，因此可见首帧接管后显式查 context；后台恢复 pane 等待焦点路径按需绑定。
-    /// lifecycle 仍查询隐藏 pane 以退休历史；只有所属 tab 可见时才安装 Running handler，且每个回执都经过身份与 generation 门禁。
-    /// Starting 停用写入但保留原画面绑定；失败或退出用服务核对的代次恢复只读能力。
-    /// 隐藏时确认 Running 也要撤销阻挡下次聚焦的只读绑定，画面继续由 workspace 缓存。
-    /// 查询中合并到的会话变更可能更新生命周期，隐藏时也要完成补查，但仍延迟输入绑定。
-    /// Fresh probe 只在可见 pane 的精确 binding 真正安装后触发；若 Ready 入场或回执时 pane 已隐藏，
-    /// 则消费 fresh 标记并记录固定拒绝原因，不延迟到用户之后激活 pane 时注入探针。普通输入绑定仍由焦点路径按需恢复。
-    /// 此入口只协调 UI pane，从 tab/pane 派生 owner，避免调用方传入互相矛盾的身份。
+    /// Ready: Does not replay the Running lifecycle that was published before creation. Therefore,
+    /// the context is explicitly checked after the first frame takes over. The pane is restored in
+    /// the background, waiting for the focus path to be bound as needed. The lifecycle still
+    /// queries the hidden pane to retrieve historical data. The Running handler is only installed
+    /// when the corresponding tab is visible, and each notification goes through identity and
+    /// generation gate checks. Starting: Disables writing while retaining the original image
+    /// binding. In case of failure or exit, the generation with service verification is restored to
+    /// read-only status. When hidden, the read-only binding that blocks the next focus is also
+    /// revoked, and the image continues to be cached by the workspace. Changes to sessions merged
+    /// during querying may update the lifecycle. Even when hidden, additional checks must be
+    /// completed, but the binding is still delayed. Fresh probe: Is triggered only after the
+    /// precise binding of the visible pane is actually installed. If the pane is already hidden
+    /// when Ready enters or a notification is received, the fresh flag is consumed, and a fixed
+    /// reason for rejection is recorded. The probe is not delayed until the pane is activated by
+    /// the user. Regular input bindings are still restored by the focus path as needed. This entry
+    /// only coordinates the UI pane, deriving the owner from the tab/pane, to avoid conflicting
+    /// identities passed by the calling party.
     ///
     /// @author kongweiguang
     fn request_terminal_input_context_reconcile(
@@ -480,7 +491,7 @@ impl RootView {
                     }
                     root.refresh_proxy_panel(cx);
                     root.refresh_session_reconnect_state(tab_id, pane_id, cx);
-                    // lifecycle 先换 binding 再读快照；由这里统一补读，避免使用旧 generation 抢先请求。
+                    // For the lifecycle, it is necessary to replace the binding first and then read the snapshot. This process is handled uniformly to avoid conflicts with older generations that may attempt to make requests first.
                     root.request_workspace_pane_snapshot(
                         snapshot_tab_id,
                         snapshot_pane_id,
@@ -492,11 +503,13 @@ impl RootView {
         .detach();
     }
 
-    /// 快照因旧 generation 被拒后只允许一次静默重绑；补读仍由精确 lifecycle binding 决定。
+    /// After a snapshot is rejected due to an old generation, only one silent re-binding is allowed. The decision regarding further reading still depends on the precise lifecycle binding.
     ///
-    /// 这里不创建伪探针，也不把内部 CAS 竞态转成用户错误；若重绑后仍失败，
-    /// 调用方会基于 pane 的失败锁存给出一次真实提示。watch 的合并流可能跳过 lifecycle，
-    /// 因此旧 binding 冲突触发补查时也先撤销目录，避免新 generation 首帧前继承旧进程目录。
+    /// No pseudo-probes are created here, and no internal CAS race conditions are converted into
+    /// user errors. If the re-binding still fails, the caller will receive a real-time notification
+    /// based on the failure latch of the pane. The merge flow of watch may skip the lifecycle, so
+    /// when a conflict with an old binding triggers a retrial, the directory is first revoked to
+    /// prevent the new generation from inheriting the old process directory before the first frame.
     ///
     /// @author kongweiguang
     pub(super) fn request_snapshot_binding_reconcile(
@@ -520,16 +533,28 @@ impl RootView {
         );
     }
 
-    /// 按预留身份接收资源回执；首帧 identity 未核实时不绑定 pane，避免真实 session 留在未发布布局。
-    /// 收尾后仍登记 owner，但不再从迟到 Ready 派发订阅或代理、SFTP 等普通任务。
-    /// Closed 必须立即撤销右栏绑定，不能依赖中央终端当前是否可见。
-    /// 初始 Ready 只为当前显示 tab 安装输入 handler；后台恢复 pane 留给后续显式焦点路径按需绑定。
-    /// lifecycle 仍处理隐藏 pane 的退出与历史退休，Running 新 binding 仅在所属 tab 显示时安装。
-    /// 验收探针仅由精确匹配的 fresh pane generation 或新建 split 输入 binding 首次成功安装触发，恢复和重连不启动探针。
-    /// acceptance-metrics watch task 若早于异步输入绑定启动，会在每次收到变化后重试读取 generation；首次成功后固定该代。
-    /// 新 tab 的持久化失败需将 Ready session 转交 orphan cleanup，避免 pane 不可见后遗留运行资源。
-    /// lifecycle 仅触发换代核对而不终止订阅；合并流跳过 lifecycle 时，可见 pane 的首次输出也能补装绑定。
-    /// 已知自动重连时，输出或标题变化可能覆盖 Running 通知，需要补查 lifecycle，隐藏 pane 也不例外。
+    /// In the right rail, bind the resource receipt receipts according to the reserved identity; if
+    /// the first frame's identity is not verified, do not bind the pane, to avoid keeping the
+    /// actual session in a layout that has not been published. After the cleanup, the owner is
+    /// still registered, but no more tasks such as subscription distribution or proxying, SFTP,
+    /// etc., are performed from the late-ready state. For the Closed state, the binding in the
+    /// right rail must be immediately revoked, without relying on whether the central terminal is
+    /// currently visible. The initial Ready state only installs handlers for the currently
+    /// displayed tabs; the pane is restored in the background for subsequent explicit focus paths
+    /// to be bound as needed. The lifecycle still handles the exit of hidden panes and historical
+    /// retirements. New bindings in the Running state are only installed when the corresponding tab
+    /// is displayed. The acceptance probe is triggered only when the exact matching fresh pane
+    /// generation or newly created split input binding is successfully installed for the first
+    /// time. Recoveries and reconnections do not initiate probes. If the acceptance-metrics watch
+    /// task starts earlier than the asynchronous input binding, it will retry reading the
+    /// generation after each change; once successful, this generation is fixed. If the persistence
+    /// of a new tab fails, the Ready session must be transferred to the orphan cleanup process to
+    /// prevent running resources from remaining unvisible after the pane becomes hidden. The
+    /// lifecycle is only triggered for generation checks, not for terminating subscriptions. When
+    /// merging streams skips the lifecycle, the first output of visible panes can also be re-bound.
+    /// In cases where automatic reconnection is known to occur, changes in output or title may
+    /// override the Running notifications, requiring additional checks on the lifecycle. Hidden
+    /// panes are no exception.
     ///
     /// @author kongweiguang
     pub(super) fn open_workspace_terminal_pane(
@@ -708,7 +733,7 @@ impl RootView {
                 },
             };
 
-            // 用资源首次 Ready 回执时的 generation 捕获绑定；后续异步代理任务不能重查后误认重连为首次连接。
+            // Use the generation from the first Ready receipt to capture the binding; subsequent asynchronous proxy tasks should not mistakenly recognize a reconnection as the initial connection.
             let initial_proxy_binding = if direct_ssh_without_initial_command {
                 if let WorkspaceSessionOpenResult::Ready(prepared) = &result {
                     let session_id = prepared.session.session_id.clone();
@@ -743,8 +768,10 @@ impl RootView {
             let mut external_sftp_after_ready = None;
             let mut initial_proxy_after_ready = None;
             let mut host_key_prompt = None;
-            // 批量分屏中止摘要必须保留到 cleanup 回投之后；用本任务内的标记区分，
-            // 避免异步关闭结果把带真实原因的摘要覆盖成单条清理文案。
+            // The summary of batch split pane termination must be retained until the cleanup task
+            // is completed. Use markers within this task to distinguish between different
+            // scenarios, so that asynchronous closure of results does not overwrite summaries with
+            // valid reasons with just a single cleanup message.
             let mut split_batch_aborted = false;
             let accepted = this.update(cx, |root, cx| {
                 if !root.workspace_restore_is_current(&pane_id, generation) {
@@ -957,8 +984,10 @@ impl RootView {
                         {
                             root.status = Some(error.public_message().to_owned().into());
                         }
-                        // SessionManager 已在返回 Ready 前登记此 session；停止后保留同一 UI owner，
-                        // 由当前 close_all_until 或其重试回收，不再启动订阅、代理或 SFTP follow-up。
+                        // SessionManager has registered this session before returning to the Ready
+                        // state. After stopping, the same UI owner will be retained. The current
+                        // close_all_until or retry reclaiming mechanism will be used. No
+                        // subscription, proxy, or SFTP follow-up will be initiated anymore.
                         if root.host_shutdown_requested {
                             cx.notify();
                             return true;
@@ -1087,8 +1116,11 @@ impl RootView {
                             cleanup_pending.is_some(),
                             cx,
                         );
-                        // CreatePane 的失败回执必须结束该候选的 pending，否则失败项无法重试，
-                        // 资源槽还会永久拒绝标签切换与新建终端。普通新标签没有匹配候选，调用无副作用。
+                        // The failure response from CreatePane must indicate that the candidate
+                        // should be removed from the pending list. Otherwise, the failed operation
+                        // cannot be retried, and resource slots will remain unavailable for tag
+                        // switching and new terminal creation. If there are no matching candidates
+                        // for a new tag, calling this function has no side effects.
                         if let Some(controller) = root.workspace_controller.as_mut() {
                             controller.fail_pending_create_pane(
                                 &tab_id,
@@ -1217,7 +1249,7 @@ impl RootView {
                             }
                             root.refresh_workspace_views(cx);
                         }
-                        // 批量分屏的当前候选失败时停止后续目标；摘要保留已打开数量与本会话的失败原因。
+                        // The current attempt to create a split pane in batches fails, causing the subsequent attempts to be stopped. The summary retains the number of open sessions and the reasons for the failure.
                         let failure_reason = root.status.clone();
                         root.abort_split_batch_for_pane(&pane_id, failure_reason, cx);
                         root.finish_workspace_restore(&pane_id, generation, cx);
@@ -1298,7 +1330,7 @@ impl RootView {
                             let session_id = session.session_id.clone();
                             let target = session.target.clone();
                             let session_size = session.size;
-                            // 代次失效意味着同一 PaneId 可能已进入新一轮恢复，迟到资源不绑定到新运行态。
+                            // Generation failure means that the same PaneId may have already entered a new round of restoration. Resources that arrive late will not be bound to the new running state.
                             let retained = root.workspace_runtime.retain_orphan_cleanup(
                                 OrphanCleanupInput {
                                     tab_id: tab_id.clone(),
@@ -1378,8 +1410,10 @@ impl RootView {
                         {
                             return;
                         }
-                        // 批量摘要只影响可见普通文案；清理 owner 的登记与 orphan 兜底必须始终执行，
-                        // 否则新 session 没有关闭路径，关键失败也会被摘要吞掉。
+                        // The batch summary only affects the visible common text. It is necessary
+                        // to always perform the cleanup of owner registrations and orphan fallback
+                        // operations. Otherwise, new sessions will not have a way to close, and
+                        // critical failures will be included in the summary.
                         root.retain_failed_terminal_open_cleanup(
                             FailedOpenCleanup {
                                 tab_id: tab_id.clone(),
@@ -1427,8 +1461,10 @@ impl RootView {
         Ok(())
     }
 
-    /// 终端订阅集中到同一入口，确保关闭、重连、容器及快照事件沿用现有处理。
-    /// 调用方先登记对应取消令牌；非新建会话的调用不得启用验收探针。
+    /// The terminal subscriptions are centralized at the same entry point. It is ensured that
+    /// handling of cancelations, reconnects, container-related events, and snapshot events
+    /// continues as before. The caller must first register the corresponding cancel tokens; calls
+    /// that are not for new sessions should not enable acceptance probes.
     ///
     /// @author kongweiguang
     pub(super) fn watch_workspace_terminal_session(
@@ -1528,14 +1564,14 @@ impl RootView {
                                         &watch_session_id,
                                     );
                                     root.refresh_proxy_panel(cx);
-                                    // 右栏可能仍在主机详情页可见，不能等待中央终端下一次 snapshot 才撤销旧绑定。
+                                    // The right rail may still be visible on the host details page. There is no need to wait for the central terminal to take another snapshot in order to remove the old binding.
                                     root.refresh_operations_panel_targets(cx);
                                     cx.notify();
                                 }
                             });
                         }
                     } else {
-                        // Ready 与后续 lifecycle 共用同一查询/回执门，避免重连和退出规则分叉。
+                        // The "Ready" status shares the same query/receipt interface with subsequent lifecycle processes, thereby avoiding conflicts between reconnect and exit rules.
                         let _ = this.update(cx, |root, cx| {
                             if !root
                                 .workspace_runtime
@@ -1678,8 +1714,10 @@ impl RootView {
                                 let _ = root.workspace_runtime.defer_snapshot(&pane_id);
                                 return;
                             }
-                            // ensure_pane_input_handler 正在查询上下文，不能被普通输出覆盖或清空目录门禁；
-                            // 仅标记快照待刷新，安装 handler 后由 resume_bound_workspace_snapshot 补读。
+                            // Ensure_pane_input_handler is querying the context, and cannot be
+                            // overwritten or cleared by normal output. It only marks the snapshot for
+                            // refresh. After the handler is installed, it will be read again by
+                            // resume_bound_workspace_snapshot.
                             root.request_workspace_pane_snapshot(
                                 tab_id.clone(),
                                 pane_id.clone(),
@@ -1710,14 +1748,19 @@ impl RootView {
         .detach();
     }
 
-    /// 更新只读投影且先安装组拓扑再安装标签，避免同批组变化撤销新 active 标签的测量请求。
-    /// 无窗口的恢复回调不创建 GPUI Entity，真实会话和布局所有权仍留在 controller；隐藏搜索先撤销计时和提交门。
-    /// 内容插件的显隐在此生命周期同步，避免在 render 中启动读取；标签事件只在投影提交后发布，重复刷新由事件队列去重。
+    /// Update the read-only projection, and install the group topology and tags in sequence to
+    /// avoid canceling measurement requests for newly activated tags due to changes in the same
+    /// group. The windowless recovery callback does not create a GPUI Entity; the ownership of the
+    /// actual session and layout remains with the controller. Hide the search function by canceling
+    /// the timer and submitting the door. The display and hiding of content plugins are
+    /// synchronized during this lifecycle, preventing unnecessary reads during rendering. Tag
+    /// events are only published after the projection is submitted, and duplicate refreshes are
+    /// handled by the event queue.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_workspace_views(&mut self, cx: &mut Context<RootView>) {
         self.sync_plugin_content_visibility(cx);
-        // 仅在原持久化门禁解除后提交仍属于现存标签的最新文件端点；未知结果继续等待显式处理。
+        // Only the latest files that are still associated with existing tags will be submitted after the original persistence of the gate is lifted. Unknown results will continue to be pending explicit processing.
         if self.flush_pending_sftp_transfer_endpoints(cx) {
             self.persist_workspace_snapshot(cx);
         }
@@ -1863,7 +1906,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 重读只更新同一未知请求或冲突证据，不因读取成功直接覆盖磁盘或替换运行中的资源。
+    /// Rereading only updates information related to the same unknown requests or conflicting entries. It does not attempt to overwrite existing data or replace resources that are currently in use, simply because the read operation was successful.
     ///
     /// @author kongweiguang
     fn readback_workspace_persistence(&mut self, cx: &mut Context<RootView>) {
@@ -1912,7 +1955,7 @@ impl RootView {
                     return;
                 };
                 if controller.persistence_state() != &state {
-                    // 迟到结果不能改变后续请求、冲突或已经处理的工作区。
+                    // Late results cannot affect subsequent requests, conflicts, or already processed workpaces.
                     cx.notify();
                     return;
                 }
@@ -1937,7 +1980,7 @@ impl RootView {
                     cx.notify();
                     return;
                 }
-                // 只有原未知请求已被 desired 回读确认，后续变化才能继续原自动保存链。
+                // Only when the originally unknown request has been confirmed by the read-back, can subsequent changes continue along the original automatic save chain.
                 let confirmed = was_unknown
                     && matches!(
                         controller.persistence_state(),
@@ -1965,7 +2008,7 @@ impl RootView {
         .detach();
     }
 
-    /// 已确认未提交与确定失败才可显式重试；未知结果和冲突不能走普通保存快路。
+    /// Only those cases where the submission has been confirmed to be unsuccessful can be retried explicitly. Cases with unknown results or conflicts cannot be sent through the normal saving process.
     ///
     /// @author kongweiguang
     fn retry_workspace_persistence(&mut self, after_readback: bool, cx: &mut Context<RootView>) {
@@ -2008,7 +2051,7 @@ impl RootView {
         self.persist_workspace_snapshot(cx);
     }
 
-    /// 覆盖只针对用户看到的冲突证据二次确认；核对时保留完整运行态和每份编辑草稿。
+    /// The coverage only applies to the conflicting evidence that users see. It serves as a secondary confirmation. During verification, it’s necessary to keep track of the complete running state of the system, along with all edited drafts.
     ///
     /// @author kongweiguang
     fn confirm_workspace_persistence_overwrite(
@@ -2100,8 +2143,10 @@ impl RootView {
         });
     }
 
-    /// 收起持久化恢复浮层而不篡改底层状态机；若控制器已恢复清洁则一并清空残留错误。
-    /// 后续新的保存失败或退出准备阻断会重新展开浮层，保证既不挡住终端也不丢失恢复入口。
+    /// Hide the persistent recovery layer without altering the underlying state machine. If the
+    /// controller has been successfully cleaned, any remaining errors will also be cleared. In case
+    /// of further save failures or exits, the layer will be recreated, ensuring that it neither
+    /// blocks the terminal nor causes loss of the recovery path.
     ///
     /// @author kongweiguang
     fn dismiss_workspace_persistence_notice(&mut self, cx: &mut Context<RootView>) {
@@ -2121,8 +2166,11 @@ impl RootView {
         cx.notify();
     }
 
-    /// 恢复提示悬浮于工作台而非改变终端网格；状态与按钮均来自现有 controller。
-    /// 允许用户临时收起避免长期遮挡终端，同时使用共享浮层材质与密度令牌保持视觉统一。
+    /// The recovery prompt remains suspended above the workbench, rather than changing the layout
+    /// of the terminal grid. Both the status indicators and buttons are derived from the existing
+    /// controller. Users can temporarily hide the prompt to avoid obstructing the terminal for long
+    /// periods of time. At the same time, the shared floating layer material and density tokens
+    /// ensure visual consistency throughout the interface.
     ///
     /// @author kongweiguang
     pub(super) fn render_workspace_persistence_recovery(
@@ -2184,7 +2232,7 @@ impl RootView {
             ),
         };
         let theme = crate::theme::ThemeTokens::current(window, cx);
-        // 位置按窗口实际宽度限界，贴于标题栏下方与右栏左侧，不改变已有工作台或终端布局。
+        // The position is determined by the actual width of the window, located below the title bar and to the left of the right rail. This does not affect the existing layout of the workbench or terminal.
         const TOP_OFFSET: f32 = 48.0;
         const RIGHT_OFFSET: f32 = 56.0;
         const MAX_CARD_WIDTH: f32 = 420.0;
@@ -2322,13 +2370,16 @@ impl RootView {
         ))
     }
 
-    /// CAS 保存唯一 typed snapshot；transient 资源先归一化，再通过同一 application service 落盘。
+    /// CAS saves a unique typed snapshot; transient resources are first normalized, and then persisted to disk through the same application service.
     pub(super) fn persist_workspace_snapshot(&mut self, cx: &mut Context<RootView>) {
         self.persist_workspace_snapshot_with_completion(|_, _, _| {}, cx);
     }
 
-    /// 以唯一 CAS 保存口回报退出门控；保存期间新同步的快照在旧回执后仍为 Dirty 时再排一次 CAS。
-    /// 插件实例提取失败保留可恢复状态；副窗口仅检查内存事务，不依赖或写入持久化服务。
+    /// Save the exit gating with a unique CAS identifier. During the saving process, any newly
+    /// synchronized snapshots that remain “Dirty” after the old receipt are rechecked for CAS. If
+    /// the plugin instance extraction fails, the state can be retained in a recoverable condition.
+    /// The secondary window only checks memory transactions and does not rely on or write to
+    /// persistent services.
     ///
     /// @author kongweiguang
     pub(super) fn persist_workspace_snapshot_with_completion(
@@ -2700,7 +2751,7 @@ impl RootView {
         .detach();
     }
 
-    /// 恢复完成只清理对应的启动提示和精确创建 owner，不能覆盖保存失败或其它 pane 的错误状态。
+    /// After the recovery is completed, only the corresponding startup prompts and the precise creation of the owner need to be cleared. Any errors caused by failed saves or other issues cannot be resolved through this process.
     pub(super) fn finish_workspace_restore(
         &mut self,
         pane_id: &PaneId,
@@ -2737,7 +2788,7 @@ impl RootView {
 #[path = "../../tests/unit/root_terminal_open_lifecycle.rs"]
 mod lifecycle_context_tests;
 
-/// 只为新建且不可持久恢复的本机容器 exec 预留返回清理特例，SSH 与普通 pane 仍走原有 owner 流程。
+/// This is a special case for exec commands issued to newly created containers that cannot be restored permanently. For SSH and regular panes, the usual process still applies.
 ///
 /// @author kongweiguang
 pub(super) fn unpublished_transient_local_container_target(
@@ -2759,8 +2810,10 @@ pub(super) fn unpublished_transient_local_container_target(
     }
 }
 
-/// 先把未能关闭的本机容器 session 交给全局 orphan 清理 owner，再删除无 session 的独占预留。
-/// 任何身份不符都退回原有 pane owner 流程；取消不会伪装成关闭成功，也不会重放 exec。
+/// First, hand over any local container sessions that cannot be closed to the global orphan cleanup
+/// owner. Then, delete any exclusive reservations without sessions. Any instances that do not meet
+/// the requirements will be returned to their original pane owner process. The cancel operation
+/// will not be disguised as a successful close, and the exec operation will not be replayed.
 ///
 /// @author kongweiguang
 fn retain_unpublished_transient_local_container_cleanup(
@@ -2820,7 +2873,7 @@ fn retain_unpublished_transient_local_container_cleanup(
     true
 }
 
-/// 检查 runtime 是否仍只包含指定本机临时容器的新建空 pane，避免清理时误删已绑定资源或其它布局。
+/// Check whether the runtime still only contains empty panes created for temporary containers on this machine, to avoid accidentally deleting bound resources or other layouts during cleanup.
 ///
 /// @author kongweiguang
 pub(super) fn can_discard_unpublished_transient_local_container_reservation(
@@ -2853,7 +2906,7 @@ pub(super) fn can_discard_unpublished_transient_local_container_reservation(
         && layout_panes.first() == Some(pane_id)
 }
 
-/// 仅在 owner 转移成功后移除精确的空预留，并一并清理其独占 tab 布局。
+/// Only remove the exact empty reservations after the owner transfer is successful, and also clean up the exclusive tab layout associated with them.
 ///
 /// @author kongweiguang
 pub(super) fn discard_unpublished_transient_local_container_reservation(
@@ -2872,7 +2925,7 @@ pub(super) fn discard_unpublished_transient_local_container_reservation(
     true
 }
 
-/// 只允许与本机容器 exec 同一 tab、pane、session owner 和容器 ID 的回执转入 orphan 清理。
+/// Only those receipts that share the same tab, pane, session owner, and container ID as the local container’s exec transactions are allowed to be used for orphan container cleanup.
 ///
 /// @author kongweiguang
 pub(super) fn failed_local_container_session_matches(
@@ -2895,7 +2948,7 @@ pub(super) fn failed_local_container_session_matches(
         )
 }
 
-/// 通过已装配的 application service 执行 Direct、容器 exec 或 tmux attach；显示配置合并传递以限制参数散布。
+/// Execute Direct, container exec, or tmux attach using the installed application services. Configure merge to limit the spread of parameters.
 /// @author kongweiguang
 async fn prepare_workspace_session(
     sessions: Arc<dyn SessionService>,
@@ -3045,8 +3098,10 @@ async fn prepare_workspace_session(
     }
 }
 
-/// 已创建但未成功接入 pane 的真实资源；所有身份与 lease 集中传递，
-/// 避免清理回投的调用点逐个复制字段时漏掉关闭所需的 owner 信息。
+/// Real resources that have been created but failed to connect to the pane successfully. All
+/// identities and leases are managed centrally, thereby avoiding errors during the process of
+/// copying fields when closing instances. This ensures that all necessary information about the
+/// owners is still retained.
 pub(super) struct FailedOpenCleanup {
     pub(super) tab_id: TabId,
     pub(super) pane_id: PaneId,
@@ -3060,9 +3115,12 @@ pub(super) struct FailedOpenCleanup {
 }
 
 impl RootView {
-    /// 批量分屏中止只能决定是否用普通清理文案覆盖摘要，不能跳过 orphan 登记：
-    /// 新 session 若没有 cleanup owner，关闭不会提交且真实资源会泄漏。
-    /// 两次登记都失败时必须把关键状态并入批量摘要，避免被“已中止”的摘要吞掉。
+    /// For batch split pane operations, it is only possible to decide whether to use standard
+    /// cleanup scripts to overwrite the summary. It is not possible to skip the orphan
+    /// registrations. In a new session, if there is no cleanup owner, the operation will not be
+    /// submitted, and the actual resources will be lost. If both registrations fail, it is
+    /// necessary to include the critical status in the batch summary to prevent it from being
+    /// overwritten by the “aborted” summary.
     ///
     /// @author kongweiguang
     pub(super) fn retain_failed_terminal_open_cleanup(
@@ -3090,7 +3148,7 @@ impl RootView {
             snapshot.clone(),
             status.clone(),
         );
-        // 失败回执可能发生在 pane 已换代或已被占用之后；此时 orphan 仍是可关闭的真实资源。
+        // The failure notification may occur after the panel has been replaced or occupied by another resource. In such cases, the “orphan” resource can still be closed.
         let (owner_status, owner_registered) = match retained_cleanup {
             Ok(()) => (status, true),
             Err(_) => {
@@ -3122,7 +3180,7 @@ impl RootView {
             }
         };
         if split_batch_aborted {
-            // 批量摘要已携带真实中止原因；只有资源确实没有 owner 时才追加关键失败。
+            // The batch summary already includes the actual reason for termination. Only when the resource truly lacks a owner, will critical failure details be provided.
             if !owner_registered {
                 self.append_split_batch_abort_status(owner_status, cx);
             }

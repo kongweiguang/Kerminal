@@ -1,4 +1,4 @@
-//! 分屏目标选择弹层；只负责搜索、显式选择与关闭，不启动连接或变更 workspace。
+//! Split pane target selection popover; responsible only for searching, explicitly selecting, and disabling, without initiating connections or changing the workspace.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use crate::features::{
 
 use super::{PendingPaneFocusIntent, RootView};
 
-/// 菜单打开时冻结原 tab/pane/session 与分屏方向；确认时 Root 再校验此身份仍 Ready。
+/// When the menu is opened, the original tab/pane/session and the split pane direction become frozen. Upon confirmation, the Root will re-check whether this identity is still valid.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SplitTargetPickerRequest {
     pub tab_id: TabId,
@@ -42,7 +42,7 @@ pub(super) struct SplitTargetPickerRequest {
 }
 
 impl SplitTargetPickerRequest {
-    /// 选择期间 pane 被替换、关闭或失去原 tab owner 时拒绝迟到确认，不把动作重定向到新会话。
+    /// When the session pane is replaced, closed, or loses its original tab owner, the late confirmation will be rejected, and the action will not be redirected to the new session.
     ///
     /// @author kongweiguang
     pub(super) fn matches_source(
@@ -59,21 +59,21 @@ impl SplitTargetPickerRequest {
     }
 }
 
-/// 只把 Root 已捕获的来源和所选目标回传；资源生命周期留在唯一 Root restore 路径。
+/// Only the sources that have been captured by Root will be returned to the selected target. The resource lifecycle remains within the unique Root restore path.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum SplitTargetPickerEvent {
     Confirm {
         request: SplitTargetPickerRequest,
         target: WorkspaceSplitTargetOption,
     },
-    /// 多选批量打开；Root 在每个会话 ACK 后串行启动下一个目标。
+    /// Multiple selections can be opened in batches. The Root starts the next target serially after each session ACK.
     ConfirmMany {
         request: SplitTargetPickerRequest,
         targets: Vec<WorkspaceSplitTargetOption>,
     },
 }
 
-/// 选择弹层不持有连接配置正文，目标由 HostNavigation 的当前分组投影即时重算。
+/// Select the popover without holding any connection configurations. The target will be recalculated based on the current group projection of HostNavigation.
 pub(super) struct SplitTargetPicker {
     navigation: Option<Entity<HostNavigation>>,
     search: Entity<InputState>,
@@ -82,16 +82,16 @@ pub(super) struct SplitTargetPicker {
     request: Option<SplitTargetPickerRequest>,
     status: Option<SharedString>,
     return_focus: Option<FocusHandle>,
-    /// 勾选按主机 target key 保存；分组行只展开为组内主机，打开时无需再区分“目录还是主机”。
+    /// Select the option to save the data based on the host. The grouped rows will only include hosts within the same group. There is no need to distinguish between “directories” and “hosts” when using this feature.
     selected_keys: BTreeSet<String>,
-    /// Shift 连选锚点使用稳定行 key；搜索隐藏锚点后由下一行重新建立。
+    /// For Shift-selective anchor points, use the “stable line” key; after finding hidden anchors, they are re-established in the next line.
     selection_anchor: Option<String>,
 }
 
 impl EventEmitter<SplitTargetPickerEvent> for SplitTargetPicker {}
 
 impl SplitTargetPicker {
-    /// 搜索输入和菜单共享焦点陷阱；本地和远程均沿用主机目录，内部存储类型不成为第二类导航概念。
+    /// The search input and menu sharing features focus on traps; both local and remote systems use the same host directory. Internal storage types are not considered as part of the second category of navigation options.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -125,7 +125,7 @@ impl SplitTargetPicker {
         }
     }
 
-    /// 右键来源保持原 pane；打开弹层本身不激活工作区或创建任何连接资源。
+    /// Right-click on the source to keep the original pane unchanged; opening the popover does not activate the workspace or create any connected resources.
     ///
     /// @author kongweiguang
     pub(super) fn open(
@@ -151,7 +151,7 @@ impl SplitTargetPicker {
         true
     }
 
-    /// 关闭只返回打开前焦点；Root 负责恢复它并决定是否按确认事件启动新 pane。
+    /// Closing this panel will only return the focus to the previous state. The Root component is responsible for restoring it, along with deciding whether to trigger a new panel upon confirmation of the action.
     ///
     /// @author kongweiguang
     pub(super) fn close(
@@ -170,14 +170,14 @@ impl SplitTargetPicker {
         self.return_focus.take()
     }
 
-    /// Root 只处理当前弹层的确认；取消由锚点携带完整来源与代次直接关闭，避免重复事件路径。
+    /// The Root only handles the confirmation of the current popover. Cances are handled by the anchor point, which carries the complete source and generation information. This prevents duplicate event paths.
     ///
     /// @author kongweiguang
     pub(super) fn matches_request(&self, request: &SplitTargetPickerRequest) -> bool {
         self.request.as_ref() == Some(request)
     }
 
-    /// Root 将弹层只投影到捕获请求对应的 pane 与方向按钮。
+    /// Root only projects the popover onto the pane corresponding to the capture request and the direction buttons.
     ///
     /// @author kongweiguang
     pub(super) fn popover_request(&self) -> Option<HostPickerPopoverRequest> {
@@ -193,21 +193,21 @@ impl SplitTargetPicker {
             })
     }
 
-    /// Popover 将焦点放在持久搜索输入上，输入法状态由 picker 自己保留。
+    /// Popover focuses on the persistent search input; the state of the input method is maintained by the picker itself.
     ///
     /// @author kongweiguang
     pub(super) fn search_focus_handle(&self, cx: &App) -> FocusHandle {
         self.search.read(cx).focus_handle(cx)
     }
 
-    /// 根层在模态期间阻断应用快捷键与终端输入，关闭的零尺寸实体不占有输入。
+    /// During the modal state, the root layer blocks both application shortcuts and terminal inputs. Zero-sized entities that are disabled do not occupy any input resources.
     ///
     /// @author kongweiguang
     pub(super) fn is_open(&self) -> bool {
         self.request.is_some()
     }
 
-    /// 只在当前目录仍包含同一 typed target 时发出选择，拒绝配置重载后的旧行目标。
+    /// The selection is only performed if the current directory still contains the same typed target. Any old targets configured after the reload will be rejected.
     ///
     /// @author kongweiguang
     fn select_target(&mut self, selected_target: WorkspaceTargetRef, cx: &mut Context<Self>) {
@@ -226,9 +226,9 @@ impl SplitTargetPicker {
         cx.emit(SplitTargetPickerEvent::Confirm { request, target });
     }
 
-    /// 勾选一行或整组：整组已选时取消，否则补齐；单个主机行因此就是标准勾选切换。
+    /// Check one line or an entire group: Cancel the selection of the entire group. Otherwise, fill in the gaps. Thus, the selection for individual hosts is simply a standard toggle between checked and unchecked states.
     ///
-    /// 勾选集只保存主机 key，分组行不会被单独持久化，打开时自然展开为组内主机。
+    /// If this option is checked, only the host keys will be saved. The groups of hosts will not be persisted separately. When the interface is opened, these groups will be displayed as individual hosts within the group.
     ///
     /// @author kongweiguang
     fn toggle_selected_row(&mut self, row: HostPickerRowSelection, cx: &mut Context<Self>) {
@@ -240,7 +240,7 @@ impl SplitTargetPicker {
         cx.notify();
     }
 
-    /// Shift 连选只追加不取消，保持文件列表的多选直觉；锚点仍指向上一次主动勾选。
+    /// When Shift is used for consecutive selections, only new selections are added, no selections are canceled. This maintains the multi-selection functionality of the file list. The anchor point still points to the last selected item.
     ///
     /// @author kongweiguang
     fn extend_selection(&mut self, row: HostPickerRowSelection, cx: &mut Context<Self>) {
@@ -252,7 +252,7 @@ impl SplitTargetPicker {
         cx.notify();
     }
 
-    /// 按当前目录重核已勾选目标，配置重载后消失的主机不会进入批量启动。
+    /// After the configuration is reloaded, hosts that were previously selected as targets will no longer be included in the batch startup process.
     ///
     /// @author kongweiguang
     fn selected_options(&mut self, cx: &Context<Self>) -> Vec<WorkspaceSplitTargetOption> {
@@ -271,7 +271,7 @@ impl SplitTargetPicker {
             .collect()
     }
 
-    /// 一次打开全部已勾选目标；单个选择仍走既有单次确认，批量由 Root 串行创建。
+    /// All selected targets are opened at once. If you want to select individual targets, the usual confirmation process still applies. The batch creation is performed by Root in a serial manner.
     ///
     /// @author kongweiguang
     fn open_selected_targets(&mut self, cx: &mut Context<Self>) {
@@ -295,7 +295,7 @@ impl SplitTargetPicker {
         }
     }
 
-    /// 每次 render 从导航最新目录投影候选，不在 picker 保存完整连接配置或凭据。
+    /// Each rendering process selects candidates based on the latest directory in the navigation tree. The complete connection configuration and credentials are not saved in the picker.
     ///
     /// @author kongweiguang
     fn options(&self, cx: &Context<Self>) -> Vec<WorkspaceSplitTargetOption> {
@@ -305,7 +305,7 @@ impl SplitTargetPicker {
             .unwrap_or_default()
     }
 
-    /// 把勾选集、锚点和三个动作打包给通用列表；列表不反向持有选择器业务状态。
+    /// The selected elements, anchors, and three actions are packaged into a universal list. The list does not hold the selector’s business state in reverse order.
     ///
     /// @author kongweiguang
     fn multi_select_projection(&self, cx: &Context<Self>) -> HostPickerMultiSelect {
@@ -327,7 +327,7 @@ impl SplitTargetPicker {
         }
     }
 
-    /// 分组标题和 loading/error 状态只读既有导航快照，不触发额外请求或回退目标。
+    /// The group title and loading/error status are read-only for existing navigation snapshots, and do not trigger any additional requests or fallback targets.
     ///
     /// @author kongweiguang
     fn directory_state(&self, cx: &Context<Self>) -> (Vec<HostGroup>, bool, Option<String>) {
@@ -344,7 +344,7 @@ impl SplitTargetPicker {
         )
     }
 
-    /// 将导航目录映射为通用列表投影；搜索包含协议摘要与真实分组名。
+    /// Map the navigation directory to a universal list projection. The search results include protocol summaries as well as actual group names.
     ///
     /// @author kongweiguang
     fn render_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -437,7 +437,7 @@ impl SplitTargetPicker {
     }
 }
 
-/// 确认只接受当前目录仍可见的同一 target ref，拒绝搜索变化后的旧选择。
+/// Confirm that only the same target reference that is still visible in the current directory will be accepted. Changes made after the selection process will not be considered for search purposes.
 ///
 /// @author kongweiguang
 fn current_selected_option(
@@ -451,7 +451,7 @@ fn current_selected_option(
 }
 
 impl Render for SplitTargetPicker {
-    /// 选择器只渲染主机列表内容，布局、方向和关闭由锚定 Popover 与 Root 拥有。
+    /// The selector only renders the list of hosts. The layout, orientation, and closing are controlled by the anchored Popover and the Root.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -466,7 +466,7 @@ impl Render for SplitTargetPicker {
     }
 }
 impl RootView {
-    /// 只为所属 tab 创建锚点投影；popover 内容复用同一 picker Entity 和持久搜索焦点。
+    /// Anchor points are created only for those tabs that they belong to. The popovers use the same picker entity and persistent search focus.
     ///
     /// @author kongweiguang
     pub(super) fn split_target_picker_projection(
@@ -487,7 +487,7 @@ impl RootView {
         })
     }
 
-    /// 只允许仍在原 tab 中、拥有真实 Ready session 的终端 pane 发起选择器请求。
+    /// Only terminals that are still in the original tab and have a valid “Ready” status can send selector requests.
     ///
     /// @author kongweiguang
     pub(super) fn open_split_target_picker(
@@ -584,7 +584,7 @@ impl RootView {
         }
     }
 
-    /// 只接受仍对应当前 popover 请求的关闭事件，旧方向或旧代次不能取消新选择。
+    /// Only closes events that still correspond to the current popover request are accepted. Old directions or old generations cannot cancel the new selection.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_split_target_picker_request(
@@ -622,7 +622,7 @@ impl RootView {
         }
     }
 
-    /// 标签、来源会话或终端页面切换会卸载锚点；只取消旧请求，不恢复已离开的 pane 焦点。
+    /// Switching between tags, source sessions, or terminal pages will unmount the anchors; only the old requests are canceled, and the focus of the left-off panes is not restored.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_split_target_picker(
@@ -671,13 +671,13 @@ impl RootView {
             .popover_request()
             .is_some_and(|current| current == request);
         if still_same_request {
-            // 来源或标签已经变化，旧 pane 的焦点快照不再是可安全恢复的目标。
+            // The source or tags have changed, and the focus snapshot of the old pane is no longer a safe target for recovery.
             self.split_target_picker
                 .update(cx, |picker, cx| picker.close(window, cx));
         }
     }
 
-    /// 分屏复用 CreatePane ACK；显式 ClosePane 捕获受限焦点交接。可变 Window 继续传到资源入口检查真实 Dialog。
+    /// Split pane reuse: CreatePane ACK; explicitly close the split pane to capture the limited focus transition. The variable Window continues to be checked at the resource entry to determine the actual Dialog.
     ///
     /// @author kongweiguang
     pub(super) fn dispatch_split_resource_operation(
@@ -706,7 +706,7 @@ impl RootView {
         }
     }
 
-    /// 只在捕获来源仍拥有同一 Ready session 且仍属于原工作区布局时接受确认。
+    /// It will only accept confirmation when the source still has the same Ready session and still belongs to the original workspace layout.
     ///
     /// @author kongweiguang
     fn split_target_source_is_current(&self, request: &SplitTargetPickerRequest) -> bool {
@@ -737,8 +737,11 @@ impl RootView {
             && self.center_panel == super::CenterPanel::Terminal
     }
 
-    /// Picker 关闭先恢复打开前焦点；之后新 pane 绑定成功才可在用户未改焦点时接管输入。
-    /// 多选确认沿用同一来源校验，批量由 Root 串行启动，选择器本身不持有资源生命周期。
+    /// When the Picker is closed, the focus is restored to its previous position. Only after the
+    /// new panel is successfully bound can it take over the input process, provided that the user
+    /// has not changed the focus yet. The confirmation for multiple selections uses the same
+    /// validation mechanism. Batch operations are initiated by the Root component. The Picker
+    /// itself does not possess any resources related to resource lifecycle management.
     ///
     /// @author kongweiguang
     pub(super) fn handle_split_target_picker_event(
@@ -781,7 +784,7 @@ impl RootView {
         self.start_split_target_batch(request, targets, window, cx);
     }
 
-    /// 单击分屏保持既有单一 CreatePane 路径，不与批量共享额外的队列状态。
+    /// Click on the split pane to maintain the existing single CreatePane path, without adding additional queue states for batch sharing.
     ///
     /// @author kongweiguang
     fn start_split_target(
@@ -827,7 +830,7 @@ impl RootView {
         }
     }
 
-    /// 多选分屏先启动首个目标，其余按会话 ACK 顺序排队，避免 controller 并发候选互相覆盖。
+    /// For multiple split pane operations, start the first target first. The remaining ones should be queued in the order of session ACK to avoid overlapping among concurrent candidates from the controller.
     ///
     /// @author kongweiguang
     fn start_split_target_batch(
@@ -876,7 +879,7 @@ impl RootView {
                     return;
                 };
                 let label = split_batch_progress_label(1, total);
-                // 新批次开始时不能沿用上一次中止摘要，否则失败候选丢弃时会误清当前提示。
+                // When starting a new batch, the summary from the previous attempt cannot be used. Otherwise, any failed candidates will be discarded, causing confusion in the current display of information.
                 self.split_batch_abort_status = None;
                 self.split_open_batch = Some(PendingSplitBatch {
                     tab_id: request.tab_id,
@@ -907,7 +910,7 @@ impl RootView {
         }
     }
 
-    /// 只有当前批次的候选会话真正 Ready 后才推进下一个；迟到或重复 ACK 不重复启动。
+    /// Only when the candidate sessions in the current batch are truly ready, the process will proceed to the next step. Late acknowledgments or duplicate acknowledgments will not trigger a restart.
     ///
     /// @author kongweiguang
     pub(super) fn note_split_batch_pane_opened(
@@ -938,7 +941,7 @@ impl RootView {
         self.schedule_split_batch_continuation(cx);
     }
 
-    /// 续跑放到下一次窗口更新，复用异步 ACK 回调既有的窗口上下文与 Dialog 门禁。
+    /// The continuation of the process is scheduled for the next window update. The asynchronous ACK callback is used to reuse the existing window context and Dialog gate.
     ///
     /// @author kongweiguang
     fn schedule_split_batch_continuation(&mut self, cx: &mut Context<RootView>) {
@@ -951,7 +954,7 @@ impl RootView {
         .detach();
     }
 
-    /// 批次续跑前重新核对来源、插入位置与 controller 空闲；任一失效都收尾并告知已打开数量。
+    /// Before continuing the batch process, recheck the source, insertion location, and whether the controller is idle. If any of these elements fails, stop the process and notify about the number of tasks that have been initiated.
     ///
     /// @author kongweiguang
     pub(super) fn continue_split_batch(&mut self, window: &mut Window, cx: &mut Context<RootView>) {
@@ -1078,7 +1081,7 @@ impl RootView {
         }
     }
 
-    /// 当前候选失败时收起整批；已打开数量和失败原因一次告知，剩余目标不再自动启动。
+    /// If the current candidate fails, the entire batch will be dismissed. The number of items that have been opened and the reasons for failure will be notified immediately. Any remaining targets will no longer be automatically processed.
     ///
     /// @author kongweiguang
     pub(super) fn abort_split_batch_for_pane(
@@ -1098,7 +1101,7 @@ impl RootView {
         true
     }
 
-    /// 用户主动取消或关闭当前分屏时静默收起批次，只保留用户动作自己的结果文案。
+    /// When a user actively cancels or closes the current split pane, the batch will be silently dismissed, and only the result text related to the user's actions will be retained.
     ///
     /// @author kongweiguang
     pub(super) fn discard_split_batch_for_pane(
@@ -1121,7 +1124,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 失败收尾把“已打开/总数/剩余取消”合并成一条可见状态，避免残留进行中文案。
+    /// After the cleanup is completed, combine the "Opened/Total/Remaining to Cancel" information into a single visible status, to avoid leaving any residual information in Chinese.
     ///
     /// @author kongweiguang
     fn abort_split_batch(
@@ -1135,8 +1138,10 @@ impl RootView {
         let cancelled = usize::from(batch.current_pane.is_some()) + batch.remaining.len();
         let label =
             split_batch_failure_label(batch.opened, batch.total, cancelled, reason.as_deref());
-        // 只记录本次中止摘要；自动丢弃失败候选时按同一字符串精确清理，
-        // 不再依赖易漂移的文案前缀判断。
+        // Only the summary of this abort operation is recorded. Failed candidates are automatically
+        // discarded, and the database is cleaned up using the same string pattern. There is no
+        // longer any reliance on potentially misleading prefixes to determine which entries need to
+        // be removed.
         self.split_batch_abort_status = Some(label.clone());
         self.status = Some(label);
         self.refresh_workspace_views(cx);
@@ -1144,8 +1149,11 @@ impl RootView {
         true
     }
 
-    /// 批量中止摘要已占用可见状态时，清理 owner 登记失败必须追加而不是覆盖摘要；
-    /// 同步更新精确记录，避免后续按同一字符串清理时误删或残留关键失败。
+    /// When the batch termination summary is in an occupied state, if attempts to clean up the
+    /// information related to the “owner” fail, it is necessary to add new entries instead of
+    /// overwriting the existing ones. Precise records must be updated simultaneously to prevent
+    /// accidental deletion or retention of critical failure information during subsequent cleanup
+    /// operations.
     ///
     /// @author kongweiguang
     pub(super) fn append_split_batch_abort_status(
@@ -1164,7 +1172,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 新 pane 的会话输入 handler 异步绑定；保留当前焦点快照，只有新 pane Ready 且用户未改焦点才转交。
+    /// The input handler for the new pane is bound asynchronously. The current focused snapshot is retained, and it is only transferred when the new pane is ready and the user has not changed the focus.
     ///
     /// @author kongweiguang
     pub(super) fn remember_split_focus_intent(
@@ -1188,7 +1196,7 @@ impl RootView {
     }
 }
 
-/// 把目标变体和稳定 ID 编成列表键，让键盘高亮不依赖可能重复的显示名称。
+/// List the target variants and stable IDs as key values, ensuring that the keyboard entries are highlighted properly, even when the names may repeat.
 ///
 /// @author kongweiguang
 fn target_option_key(target: &WorkspaceTargetRef) -> String {
@@ -1212,7 +1220,7 @@ fn target_option_key(target: &WorkspaceTargetRef) -> String {
     }
 }
 
-/// 多选分屏批次：一次只占用 controller 的单个候选资源槽位，每个 ACK 后串行启动下一个。
+/// Multiple split pane selections: Only one candidate resource slot of the controller is occupied at a time, and the next one starts after each acknowledgment.
 ///
 /// @author kongweiguang
 pub(super) struct PendingSplitBatch {
@@ -1222,15 +1230,15 @@ pub(super) struct PendingSplitBatch {
     pub(super) before: bool,
     pub(super) total: usize,
     pub(super) opened: usize,
-    /// 当前已派发但尚未 ACK 的候选；旧回执或迟到取消按此精确匹配。
+    /// Candidates that have been dispatched but have not yet been acknowledged; old receipts or late cancellations will be matched precisely according to this criterion.
     pub(super) current_pane: Option<PaneId>,
-    /// before=false 时紧邻上次新 pane 追加，保持选择顺序；before=true 始终贴着来源。
+    /// When before=false, the new panes are arranged next to those added last time, maintaining the order of selection. When before=true, the new panes are always placed alongside the original ones.
     pub(super) last_added_pane: Option<PaneId>,
     pub(super) remaining: VecDeque<(WorkspaceTargetRef, String)>,
     pub(super) last_status: Option<SharedString>,
 }
 
-/// 只接受 CreatePane 作为批次候选，避免把其它资源操作误塞进队列。
+/// Only “CreatePane” is accepted as a candidate for batch processing. This helps prevent the inclusion of other resource-related operations in the queue.
 ///
 /// @author kongweiguang
 fn created_split_pane_id(
@@ -1248,7 +1256,7 @@ fn created_split_pane_id(
     }
 }
 
-/// 进度文案只报告真实 ACK 序号，避免把排队目标提前算成已打开。
+/// The progress report only includes the actual ACK sequence numbers, preventing the situation where waiting targets are counted as already processed prematurely.
 ///
 /// @author kongweiguang
 fn split_batch_progress_label(next: usize, total: usize) -> SharedString {
@@ -1262,7 +1270,7 @@ fn split_batch_progress_label(next: usize, total: usize) -> SharedString {
     }
 }
 
-/// 失败摘要保留已打开数量和取消数量，让用户知道哪些目标没有启动。
+/// The failure summary retains the number of tasks that have been started and the number of tasks that have been canceled, so that users can know which targets have not been executed.
 ///
 /// @author kongweiguang
 fn split_batch_failure_label(

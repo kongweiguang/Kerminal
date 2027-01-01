@@ -1,4 +1,4 @@
-//! 扩展页选择只使用当前平台的受信资产和语义版本。
+//! For extended pages, it is recommended to use only those assets and semantic versions that are trusted by the current platform.
 //! @author kongweiguang
 
 use super::state::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
@@ -43,13 +43,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 测试目录身份只用于把选择绑定到固定快照；摘要内容不参与界面逻辑。
+/// The test directory identity is only used to bind the selected items to a fixed snapshot; the summary content does not participate in the interface logic.
 fn test_identity() -> CatalogIdentity {
     CatalogIdentity::new("test", 0, "a".repeat(64))
 }
 
-/// 行不再携带组字段，分组只由条目序列中的标题决定；测试按标题归属还原分组，
-/// 避免另存一份会与渲染索引漂移的分组逻辑。
+/// Rows no longer carry group fields. Groups are determined solely by the titles in the entry
+/// sequence. Testing is performed based on the titles to restore groups, thereby avoiding the need
+/// to save duplicate groups that could cause discrepancies with the render index.
 fn rows_in_group(entries: &[ListEntry], group: RowGroup) -> Vec<&ExtensionRow> {
     let mut current = None;
     let mut rows = Vec::new();
@@ -63,7 +64,7 @@ fn rows_in_group(entries: &[ListEntry], group: RowGroup) -> Vec<&ExtensionRow> {
     rows
 }
 
-/// 较新的不兼容版本不能覆盖当前平台可安装的旧版本。
+/// Newer incompatible versions cannot replace older versions that are still available on the current platform.
 #[test]
 fn selects_latest_compatible_asset_by_semver() {
     let entry: CatalogPlugin = serde_json::from_value(json!({
@@ -84,7 +85,7 @@ fn selects_latest_compatible_asset_by_semver() {
     assert_eq!(selected.platform, Platform::Any);
 }
 
-/// 没有匹配资产时不能让用户启动安装。
+/// When there are no matching assets available, users cannot be allowed to initiate the installation process.
 #[test]
 fn missing_compatible_asset_disables_install() {
     let entry: CatalogPlugin = serde_json::from_value(json!({
@@ -96,12 +97,12 @@ fn missing_compatible_asset_disables_install() {
     assert!(selection(&entry, "1.0.0", Some(&test_identity())).is_none());
 }
 
-/// 固定指纹只用于观察与确认的绑定，不代表真实目录内容。
+/// Fixed fingerprints are only used for observation and verification purposes; they do not represent the actual directory contents.
 fn fingerprint() -> String {
     format!("v1:{}", "a".repeat(64))
 }
 
-/// 构造一次只读观察，覆盖确认门禁依赖的状态与指纹。
+/// Construct a read-only observation that covers the state and fingerprints required for gate authentication.
 fn drop_in_inspection(
     id: &str,
     status: PluginInstallStatus,
@@ -119,7 +120,7 @@ fn drop_in_inspection(
     }
 }
 
-/// 构造应用层已安装插件只读视图，供列表与操作策略测试共用。
+/// The application layer is configured to use a read-only view for plugins, which is shared among tests related to lists and operational strategies.
 fn installed_view(
     enabled: bool,
     dev_link: bool,
@@ -134,12 +135,12 @@ fn installed_view(
     }
 }
 
-/// 构造应用层已安装且版本为 `1.0.0` 的只读视图。
+/// The application layer has been constructed, and the installed version is `1.0.0`. It operates in read-only mode.
 fn installed_record(status: PluginInstallStatus) -> InstalledPluginView {
     installed_view(false, false, status)
 }
 
-/// 统一列表顺序固定为已安装→待重启→可安装，同一身份只出现一次。
+/// The order of items in the list is fixed as follows: Installed, To Be Restarted, Available for Installation. The same item will only appear once across different entries.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -213,7 +214,7 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
     });
 }
 
-/// 未确认 drop-in 只有就绪且带指纹的观察才能确认；缺失与损坏只允许卸载或清理，不得确认启用。
+/// Unmounted drop-ins can only be confirmed if they are ready and have fingerprints. Missing or damaged items can only be unmounted or cleared; they cannot be confirmed as available.
 ///
 /// @author kongweiguang
 #[test]
@@ -259,37 +260,38 @@ fn drop_in_actions_require_ready_observation() {
     );
 }
 
-/// 手动投放插件只读观察数据；测试用内存记录确认动作实际携带的参数。
+/// The plugin data is only for read-only observation purposes during manual deployment. Use memory records to verify the parameters actually carried out by the actions.
 #[derive(Default)]
 struct FakeCatalog {
     readme_calls: Arc<AtomicUsize>,
-    /// 市场条目图标；默认没有，测试可按需注入一小段已验证 SVG 字节。
+    /// Market entry icon; by default, it is not available. For testing purposes, you can inject a small segment of verified SVG data as needed.
     icon_bytes: Arc<Mutex<Option<Arc<[u8]>>>>,
-    /// 显式刷新需要成功回执时注入快照；默认失败让只读激活路径保持可观察的离线状态。
+    /// Explicit refresh requires a successful acknowledgment before the snapshot is injected; by default, failures cause the read-only activation path to remain in an offline state.
     refresh_snapshot: Arc<Mutex<Option<CatalogSnapshot>>>,
-    /// 激活读取的缓存快照；用于证明目录成功而状态失败时市场仍可浏览。
+    /// Activate the cached snapshot for reading; this is used to prove that the directory is still accessible even when the status indicates failure.
     cached_snapshot: Arc<Mutex<Option<CatalogSnapshot>>>,
-    /// 目录缓存读取失败与状态读取失败必须能独立注入，证明两者不会互相阻断。
+    /// Failed to read the directory cache, as well as failed attempts to read the status information. These errors should be able to be triggered independently of each other, ensuring that they do not interfere with each other.
     fail_cached: Arc<AtomicBool>,
-    /// 一次性闸门让测试在读取进行中离开分类，验证迟到回执不会写回页面。
+    /// The one-time gate allows the test to continue during the reading process, without being classified as failed. This ensures that any late receipts are not written back onto the page.
     cached_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
-    /// 一次性闸门让测试冻结 README 请求，验证切换选择后旧回执按代次丢弃。
+    /// The one-time gate allows testing to freeze the README request. Verify that after switching options, old receipts are discarded by generation.
     readme_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
-    /// 记录每次 README 请求的取消令牌，离开分类后可直接断言取消已传播。
+    /// Record the cancellation tokens for each README request. After leaving the category, the cancellation can be asserted directly.
     readme_tokens: Arc<Mutex<Vec<CancellationToken>>>,
-    /// 网络刷新闸门用于证明目录刷新不再占用写忙态，本地管理可在刷新期间继续。
+    /// The network refresh mechanism is used to ensure that directory refreshes no longer occupy the write-intensive state. Local management can continue during the refresh process.
     refresh_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     refresh_calls: Arc<AtomicUsize>,
-    /// 当前生效来源；空串表示官方默认，与设置快照的存储语义一致。
+    /// Current effective source; an empty string indicates the official default setting, which is consistent with the storage semantics of the snapshot.
     ///
-    /// 测试目录必须真实保存切换结果：页面只应在设置保存成功后才调用
-    /// `set_source_url`，返回无效果的成功会让失败用例假通过。
+    /// The test directory must accurately record the switching results: The page should only call
+    /// `set_source_url` after the settings are successfully saved. A successful outcome without any
+    /// effects may allow failed use cases to pass as valid.
     source_url: Arc<Mutex<String>>,
 }
 
 #[async_trait]
 impl CatalogSource for FakeCatalog {
-    /// 官方默认以空串存储、以真实常量回显；页面据此把输入回填为空。
+    /// By default, the system stores values as empty strings, and real constants are displayed directly. The page accordingly fills in the input fields with empty strings.
     fn source_url(&self) -> String {
         let url = self.source_url.lock().unwrap().clone();
         if url.is_empty() {
@@ -299,11 +301,11 @@ impl CatalogSource for FakeCatalog {
         }
     }
 
-    /// 测试目录必须真实反映来源切换；非法地址显式失败，不能返回无效果的成功。
+    /// The test directory must accurately reflect the effects of different source settings. Invalid addresses should result in explicit failures, and no successful results should be returned at all.
     fn set_source_url(&self, source_url: &str) -> AppResult<()> {
         let trimmed = source_url.trim();
         if !trimmed.is_empty() {
-            // 公开错误文案只能来自源码常量，测试也不把动态输入拼进错误。
+            // Public error messages can only come from constants in the source code. Tests also do not consider dynamic inputs when generating error messages.
             kerminal_plugin_protocol::validate_asset_url(trimmed)
                 .map_err(|_| AppError::invalid("测试目录地址无效"))?;
         }
@@ -311,7 +313,7 @@ impl CatalogSource for FakeCatalog {
         Ok(())
     }
 
-    /// 测试页面直接注入目录快照；缓存读取保持为空，避免触发真实 I/O。
+    /// The test page directly injects the directory snapshot; the cache reading remains empty to avoid triggering actual I/O.
     async fn cached(&self) -> AppResult<Option<CatalogSnapshot>> {
         let gate = self.cached_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -323,8 +325,9 @@ impl CatalogSource for FakeCatalog {
         Ok(self.cached_snapshot.lock().unwrap().clone())
     }
 
-    /// 计数 README 请求是断言“内置与 drop-in 不发网络”的唯一证据；返回带 ID 的
-    /// 文本，让切换选择后能辨认最终落地的是哪一次请求。
+    /// The count of README requests is the only evidence that the assertion “built-in and drop-in
+    /// do not send network traffic”. It returns a text with an ID, allowing for identification of
+    /// which specific request was ultimately processed.
     async fn readme(
         &self,
         id: &PluginId,
@@ -342,7 +345,7 @@ impl CatalogSource for FakeCatalog {
         Ok(Some(format!("readme:{}", id.as_str())))
     }
 
-    /// 图标读取同样只返回注入值；默认 None 让页面走统一占位，不触发真实网络。
+    /// The icon reading also only returns the injected value; by default, it is set to None, allowing the page to use a unified placeholder without triggering any real network operations.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -353,8 +356,10 @@ impl CatalogSource for FakeCatalog {
         Ok(self.icon_bytes.lock().unwrap().clone())
     }
 
-    /// 只有注入快照的用例走成功刷新；默认失败好过伪造一份可安装目录。
-    /// 等待闸门期间必须响应取消令牌，贴合真实目录客户端的协作取消契约。
+    /// Only the use case that injects a snapshot will succeed in the refresh process; by default,
+    /// failing is better than creating a fake installation directory. During the waiting period, it
+    /// is necessary to respond to the cancel token, in order to cooperate with the client’s
+    /// cancellation of the contract based on the actual directory.
     ///
     /// @author kongweiguang
     async fn refresh(&self, cancellation: CancellationToken) -> AppResult<CatalogSnapshot> {
@@ -382,8 +387,9 @@ impl CatalogSource for FakeCatalog {
     }
 }
 
-/// 目录安装的可编排终态：批量测试按调用顺序制造成功、失败、未知、取消与清理告警，
-/// 从而验证串行边界，而不模拟真实磁盘或签名目录。
+/// The cataloged orchestration final state: Batch testing successfully creates alarms for success,
+/// failure, unknown, cancel, and cleanup in the order of calls. This allows for verification of
+/// serial boundaries, without simulating real disks or signature directories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FakeInstallOutcome {
     Success,
@@ -394,40 +400,40 @@ enum FakeInstallOutcome {
     Cancelled,
 }
 
-/// 手动投放的只读状态与确认回执都保存在内存，测试可观察每次调用参数与读回次数。
+/// The manually placed read-only entries, along with their confirmation receipts, are all stored in memory. Testing allows us to observe the parameters used in each operation and the number of times data is read back.
 struct FakeStore {
     overview: Arc<Mutex<ExtensionsOverview>>,
-    /// 已安装插件图标；未注入的身份返回 None，由页面回退 Puzzle。
+    /// The installed plugin icon has been displayed; identities that have not been injected are returned as None, causing the page to fall back to the fallback state.
     icons: Arc<Mutex<std::collections::BTreeMap<PluginId, ExtensionIcon>>>,
     inspections: Arc<Mutex<Vec<DropInInspection>>>,
     state_reads: Arc<AtomicUsize>,
     inspect_reads: Arc<AtomicUsize>,
     confirm_calls: Arc<Mutex<Vec<(PluginId, String)>>>,
     conflict_confirmation: Arc<AtomicBool>,
-    /// 状态读取失败独立注入；市场目录仍应可浏览。
+    /// Failed to read the status information. However, the market directory remains accessible for browsing.
     fail_state: Arc<AtomicBool>,
-    /// 一次性闸门让测试冻结状态读取，证明目录结果可以先独立落地。
+    /// The one-time gate allows for reading of test results in a frozen state, demonstrating that directory results can be processed independently.
     state_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
-    /// 文件预检闸门用于验证离开分类后旧结果不能弹出确认或释放新 busy。
+    /// The file pre-checking mechanism is used to ensure that old results cannot be displayed, thereby preventing any confirmation or release of new tasks.
     inspect_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
     inspect_calls: Arc<AtomicUsize>,
     change_calls: Arc<AtomicUsize>,
-    /// 写入成功后让下一次状态回读失败，覆盖“已提交但回读失败”。
+    /// After the write operation is successful, cause the next read-back operation to fail, thereby overwriting the entries that have been submitted but failed to be read-back.
     fail_state_after_change: Arc<AtomicBool>,
-    /// 写入本身返回未知提交，覆盖“先回读再决定是否重试”。
+    /// The write operation itself returns an unknown result, overriding the policy of “read-back first, then decide whether to retry”.
     change_outcome_unknown: Arc<AtomicBool>,
-    /// 目录安装按调用顺序消费的脚本结果；队列耗尽后回落到失败，避免测试静默成功。
+    /// The directory installation processes scripts in the order they are called. If the queue runs out, the process will fail, preventing any seemingly successful tests from being carried out.
     install_outcomes: Arc<Mutex<VecDeque<FakeInstallOutcome>>>,
-    /// 记录每次目录安装的身份，证明失败或取消后不再启动后续项。
+    /// Record the identity of each directory installation, ensuring that subsequent steps are not initiated if the operation fails or is canceled.
     install_calls: Arc<Mutex<Vec<PluginId>>>,
-    /// 记录每次显式删除扩展数据的身份，用于验证孤儿数据清理闭环。
+    /// Record the identity of each explicit deletion of extended data, to verify the end-to-end process of orphan data cleanup.
     delete_calls: Arc<Mutex<Vec<PluginId>>>,
-    /// 一次性闸门让测试观察写操作在途 (`self.writing == true`) 期间的忙态渲染。
+    /// The one-time gate allows for observing the busy state rendering during the write operation in progress (`self.writing == true`).
     change_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
 }
 
 impl FakeStore {
-    /// 每份夹具独立持有状态与计数器，避免并行测试共享可变证据。
+    /// Each fixture maintains its own independent state and counter, preventing parallel tests from sharing the same variable evidence.
     fn new(overview: ExtensionsOverview, inspections: Vec<DropInInspection>) -> Self {
         Self {
             overview: Arc::new(Mutex::new(overview)),
@@ -454,12 +460,12 @@ impl FakeStore {
 
 #[async_trait]
 impl PluginPackageStore for FakeStore {
-    /// 每次读取都计数，用于证明冲突后确实重新回读了权威状态。
+    /// Counting each read-back to prove that the authoritative state is indeed read-back after a conflict.
     async fn state(&self) -> AppResult<PluginStoreState> {
         Ok(self.overview().await?.state)
     }
 
-    /// 每次读取都计数，用于证明冲突后确实重新回读了权威概览。
+    /// Counting each read-back to prove that authoritative overview was indeed read-back after the conflict.
     async fn overview(&self) -> AppResult<ExtensionsOverview> {
         self.state_reads.fetch_add(1, Ordering::SeqCst);
         let gate = self.state_gate.lock().unwrap().take();
@@ -472,8 +478,10 @@ impl PluginPackageStore for FakeStore {
         Ok(self.overview.lock().unwrap().clone())
     }
 
-    /// 目录安装按脚本顺序返回终态；成功时同步推进记录与 pending，让批量路径的
-    /// 权威回读和“已提交保留 pending”断言都有真实数据可读。
+    /// The directory installation returns to the final state in the order of the script; when
+    /// successful, it synchronizes the records with those that are pending. This ensures that both
+    /// the authoritative read-back of the batch paths and the assertion of “submitted and retained
+    /// pending” have valid data available for reading.
     async fn install_catalog(
         &self,
         selection: CatalogSelection,
@@ -515,7 +523,7 @@ impl PluginPackageStore for FakeStore {
                     },
                 );
                 drop(overview);
-                // 每项提交后让下一次回读失败，覆盖“已提交但回读失败”的停止边界。
+                // After each submission, make the next read-back fail, thereby overwriting the stop boundary of those submissions that failed during the read-back process.
                 if self.fail_state_after_change.swap(false, Ordering::SeqCst) {
                     self.fail_state.store(true, Ordering::SeqCst);
                 }
@@ -558,7 +566,7 @@ impl PluginPackageStore for FakeStore {
         Err(AppError::invalid("测试不安装本地包"))
     }
 
-    /// 外部插件启停写入同一权威状态，供可见行断言重启生效。
+    /// External plugins should be enabled or disabled to maintain the same authoritative state, so that the assertion restart can take effect.
     ///
     /// @author kongweiguang
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
@@ -593,7 +601,7 @@ impl PluginPackageStore for FakeStore {
                 overview.state.dev_links.remove(&id);
             }
         }
-        // 模拟“提交成功、随后回读失败”：下一次 overview() 返回错误，页面必须停写并回读。
+        // Simulate "successful submission, followed by failed read-back": The next overview() will return an error. In this case, the page must stop writing and perform a read-back operation.
         if self.fail_state_after_change.swap(false, Ordering::SeqCst) {
             self.fail_state.store(true, Ordering::SeqCst);
         }
@@ -611,7 +619,7 @@ impl PluginPackageStore for FakeStore {
         Ok(self.inspections.lock().unwrap().clone())
     }
 
-    /// 记录调用参数后按测试开关返回成功或冲突；成功时同步推进记录与观察。
+    /// After recording the parameters used in the call, press the test button to determine whether the operation is successful or involves any conflicts. If the operation is successful, both the recorded data and the observed results will be updated simultaneously.
     async fn confirm_drop_in(
         &self,
         id: PluginId,
@@ -653,8 +661,9 @@ impl PluginPackageStore for FakeStore {
         Ok(())
     }
 
-    /// 已安装图标只按测试注入的内容返回；未注入即“没有可用图标”，
-    /// 页面必须回退统一占位而不是把缺失当成错误。
+    /// The installed icons only return the content injected for testing purposes. If no content is
+    /// injected, it means "no available icons are available". The page must fall back to a
+    /// placeholder instead of treating the absence as an error.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -666,7 +675,7 @@ impl PluginPackageStore for FakeStore {
     }
 }
 
-/// 空目录快照用于证明 README 请求来自选择动作，而不是页面构造或目录读取。
+/// The empty directory snapshot serves to prove that the README request originates from the selection action, rather than from page construction or directory reading.
 fn empty_catalog_snapshot() -> CatalogSnapshot {
     CatalogSnapshot {
         catalog: PluginCatalog {
@@ -681,7 +690,7 @@ fn empty_catalog_snapshot() -> CatalogSnapshot {
     }
 }
 
-/// 目录条目只保留稳定身份与一个可安装版本，测试聚焦详情优先级而非市场契约。
+/// The directory entries only retain the stable version and a installable version. The priority of test focus details is considered over the market contract.
 fn catalog_plugin(id: &str) -> CatalogPlugin {
     serde_json::from_value(json!({
         "id": id,
@@ -709,7 +718,7 @@ fn catalog_plugin(id: &str) -> CatalogPlugin {
     .expect("测试目录条目应可解析")
 }
 
-/// 带目录条目的快照用于证明同 id 时记录详情与目录行不会同时出现。
+/// Snapshots with directory entries are used to ensure that the details of records with the same ID and the directory entries do not appear simultaneously.
 fn catalog_snapshot(plugins: Vec<CatalogPlugin>) -> CatalogSnapshot {
     CatalogSnapshot {
         catalog: PluginCatalog {
@@ -724,7 +733,7 @@ fn catalog_snapshot(plugins: Vec<CatalogPlugin>) -> CatalogSnapshot {
     }
 }
 
-/// 在真实窗口挂载生产扩展页；服务与运行时只存在于当前 headless 测试。
+/// Mount the production extension page in the actual window; services and runtime only exist during the current headless testing.
 fn page_fixture(
     app: &mut TestAppContext,
     store: Arc<FakeStore>,
@@ -753,7 +762,7 @@ fn page_fixture(
     (runtime, page, visual)
 }
 
-/// 交替推进 GPUI 与 Tokio，直到页面回执与观察重读都落地。
+/// Switch between GPUI and Tokio until both the page confirmation process and the rereading of observations are completed.
 fn pump(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..6 {
         visual.run_until_parked();
@@ -763,7 +772,7 @@ fn pump(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 读取当前窗口中可见菜单项的标签；入口断言按文案而不是菜单顺序耦合。
+/// Read the label of the visible menu item in the current window; the entry assertion is coupled based on the text rather than the menu order.
 ///
 /// @author kongweiguang
 fn visible_menu_labels(visual: &mut VisualTestContext) -> Vec<String> {
@@ -776,7 +785,7 @@ fn visible_menu_labels(visual: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// 按可见标签点击菜单项；菜单内容在打开后才生成，所以必须先取真实快照。
+/// Click on the menu item based on the visible label; the menu content is generated only after it is opened, so it is necessary to take a real snapshot first.
 ///
 /// @author kongweiguang
 fn click_menu_item(visual: &mut VisualTestContext, label: &str) {
@@ -795,8 +804,9 @@ fn click_menu_item(visual: &mut VisualTestContext, label: &str) {
     visual.simulate_click(center, Modifiers::default());
 }
 
-/// Button 的键盘激活依赖同一焦点代次内的 KeyDown 与 KeyUp；`simulate_keystrokes`
-/// 只派发 KeyDown，无法覆盖行内按钮真实的 Enter 激活路径。
+/// Button's keyboard activation depends on KeyDown and KeyUp within the same generation.
+/// `simulate_keystrokes` only triggers KeyDown, and cannot override the actual Enter activation
+/// path of buttons within the row.
 fn press_enter(visual: &mut VisualTestContext) {
     let keystroke = Keystroke::parse("enter").expect("enter 键可解析");
     visual.simulate_event(KeyDownEvent {
@@ -807,7 +817,7 @@ fn press_enter(visual: &mut VisualTestContext) {
     visual.simulate_event(KeyUpEvent { keystroke });
 }
 
-/// 外层探针只记录页面没有消费而冒泡上来的 Escape；不创建第二个运行时。
+/// The outer probe only records the Escape events that occur without any consumption of the page; no second runtime is created.
 struct EscapeProbe {
     page: Entity<ExtensionsPage>,
     escapes: Rc<Cell<usize>>,
@@ -826,7 +836,7 @@ impl Render for EscapeProbe {
     }
 }
 
-/// 与 page_fixture 相同的页面装配，但把页面包在外层按键探针里。
+/// The same page assembly as page_fixture, but the page is enclosed within an outer button probe.
 fn probe_fixture(
     app: &mut TestAppContext,
     store: Arc<FakeStore>,
@@ -862,7 +872,7 @@ fn probe_fixture(
     (runtime, page, escapes_out, visual)
 }
 
-/// 选中 drop-in 只切换详情；只有普通目录条目才会向 README 服务发起读取。
+/// Selecting “drop-in” only allows for switching between details. Only ordinary directory entries will be sent to the README service for processing.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -893,11 +903,11 @@ fn selecting_drop_in_skips_readme(app: &mut TestAppContext) {
     });
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    // 对照：已解析的普通目录条目仍会进入 README 路径，证明上面的零计数不是假阴性。
+    // Comparison: The parsed ordinary directory entries still point to the README path, indicating that the zero count mentioned above is not a false negative.
     let other = PluginId::parse("acme.other").unwrap();
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            // README 只服务于 selected_plugin 已解析的目录条目；无条目的身份按详情优先级跳过。
+            // The README file is only applicable to those directory entries that have been parsed by the selected plugin. Entries that do not exist in the database will be skipped, based on their priority.
             page.catalog = Some(catalog_snapshot(vec![catalog_plugin(other.as_str())]));
             page.select(SelectedEntry::Plugin(other), cx)
         });
@@ -906,7 +916,7 @@ fn selecting_drop_in_skips_readme(app: &mut TestAppContext) {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-/// 同 id 的目录条目不能遮住未确认投放记录；只保留带确认入口的记录行。
+/// Directory entries with the same ID cannot override unconfirmed placement records. Only those records with confirmation markers will be retained.
 #[gpui_kit::test]
 fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
@@ -932,8 +942,10 @@ fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppC
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
-        // 统一列表没有市场/已安装模式：同 id 目录行必须被记录行去重，
-        // 只保留带确认入口的记录行，不能出现两行同身份。
+        // In the unified list, there is no distinction between “market” and “installed” categories.
+        // Records with the same ID must be deduplicated; only those records with a valid entry
+        // point should be retained. It is not allowed for two records with the same identity to
+        // exist in the list.
         let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
         assert_eq!(rows.len(), 1, "目录行与记录行不能同时出现");
         assert_eq!(rows[0].element_key, drop_in.id.as_str());
@@ -946,15 +958,17 @@ fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppC
         page.update(app, |page, cx| {
             page.select(SelectedEntry::Plugin(drop_in.id.clone()), cx)
         });
-        // 目录详情被记录分支替代，确认入口可达且不会为手动投放读取 README。
+        // The details of the directory have been replaced with the branch information. Please ensure that the entry is accessible, and avoid reading the README file manually.
         assert!(page.read(app).selected_plugin().is_none());
     });
     pump(&runtime, visual);
     assert_eq!(readme_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 已确认的 drop-in 与市场目录同 ID 时，详情由目录条目接管，README 仍应经签名目录读取；
-/// 只按安装来源提前返回会让可安装条目停在空白详情。
+/// When a confirmed drop-in has the same ID as a listed item in the market directory, the details
+/// of that item will be taken over by the directory entry. However, the README file should still be
+/// read from the signed directory. If the installation source is used directly, the
+/// installationable items will have empty details.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1003,7 +1017,7 @@ fn confirmed_drop_in_with_same_id_catalog_entry_requests_readme(app: &mut TestAp
     );
 }
 
-/// drop-in 重读持有 busy 时离开分类要立即释放，重新进入才能正常加载。
+/// When a “drop-in” instance is in the state of being “busy”, it must be released immediately upon leaving the category. It can only be re-entered after being released, so that it can continue to function properly.
 #[gpui_kit::test]
 fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
@@ -1045,7 +1059,7 @@ fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut Test
     });
 }
 
-/// 工具栏刷新重读磁盘观察，文件修好后无需离开分类即可确认。
+/// The toolbar allows for refreshing and re-examining the disk status. After the files are repaired, you can confirm the results without having to leave the classification interface.
 #[gpui_kit::test]
 fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -1073,7 +1087,7 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
             stored_actions_policy(&overview.installed[&id], page.read(app).drop_ins.first()),
             StoredActionsPolicy::Unavailable
         );
-        // 模拟用户修好磁盘文件；工具栏刷新应取得新的指纹，旧观察不能继续阻塞确认。
+        // The simulated user has successfully repaired the disk files. The toolbar should now display new fingerprints. The previous observations cannot continue to cause any obstruction during the confirmation process.
         *inspections.lock().unwrap() = vec![drop_in_inspection(
             "acme.notes",
             PluginInstallStatus::Ready,
@@ -1103,7 +1117,7 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
     );
 }
 
-/// 确认失败于冲突时不重试旧值，而是提示并重新读取状态与观察。
+/// If the confirmation fails due to conflicts, the old value will not be retried. Instead, an error message will be displayed, and the system will re-read the status and take another action.
 #[gpui_kit::test]
 fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
@@ -1150,7 +1164,7 @@ fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAp
     });
 }
 
-/// 目录缓存失败只记录目录错误；已安装记录仍必须可管理。
+/// If the directory cache fails, only directory-related errors will be recorded. However, the installed records still need to be manageable.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1185,7 +1199,7 @@ fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     });
 }
 
-/// 权威状态失败只记录状态错误；已验签目录仍可浏览，但写入动作由状态门禁禁用。
+/// The failure of the authority status only records status errors; the signed directories can still be accessed, but write operations are disabled due to the status of the gate.
 #[gpui_kit::test]
 fn state_failure_does_not_block_catalog_browsing(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -1215,7 +1229,7 @@ fn state_failure_does_not_block_catalog_browsing(app: &mut TestAppContext) {
     });
 }
 
-/// 目录与状态各自独立落地：状态读取被冻结时，已验签目录仍应立即出现在页面。
+/// The directory and status are handled independently. When the status reading is frozen, the verified signatures in the directory should still be displayed on the page.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1253,7 +1267,7 @@ fn catalog_result_lands_before_state_finishes(app: &mut TestAppContext) {
     });
 }
 
-/// 离开分类会推进代次并取消读取；迟到的目录回执不能写回已离开的页面。
+/// Leaving the category will advance the generation and cancel the reading; late catalog receipts cannot be written back to the pages that have already been left behind.
 #[gpui_kit::test]
 fn leaving_section_discards_late_catalog_result(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -1276,7 +1290,7 @@ fn leaving_section_discards_late_catalog_result(app: &mut TestAppContext) {
     });
 }
 
-/// 确认成功携带观察时的指纹，并回读状态撤下确认入口。
+/// Confirm that the fingerprint carried during observation is successfully captured, and read-back the status to confirm the entry has been removed.
 #[gpui_kit::test]
 fn confirming_drop_in_uses_frozen_observation(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
@@ -1324,8 +1338,11 @@ fn confirming_drop_in_uses_frozen_observation(app: &mut TestAppContext) {
     });
 }
 
-/// 空态必须把状态未知、读取中、搜索无匹配、分类无匹配、目录失败和真实空列表
-/// 分开；统一列表没有“市场/已安装”模式，优先级由同一函数固定。
+/// In the empty state, it’s necessary to distinguish between situations where the status is
+/// unknown, data reading is in progress, no matches were found during search, no matches were found
+/// during classification, directory operations failed, and an empty list was returned. The unified
+/// list does not have a “market/installed” category; priorities are determined by the same
+/// function.
 #[test]
 fn empty_state_distinguishes_failure_filter_and_real_empty() {
     assert_eq!(
@@ -1366,7 +1383,7 @@ fn empty_state_distinguishes_failure_filter_and_real_empty() {
     );
 }
 
-/// 状态未知时页头只说明“未确认”，不能用静态内置数量冒充已安装总数。
+/// When the status is unknown, the page header will only indicate “Unconfirmed”. Therefore, it’s not possible to use staticly defined quantities to represent the total number of installations.
 #[gpui_kit::test]
 fn header_status_marks_unknown_state(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
@@ -1391,7 +1408,7 @@ fn header_status_marks_unknown_state(app: &mut TestAppContext) {
     });
 }
 
-/// 首次安装待重启只保留一条提交事实，不再同时出现“未安装/可用版本/重启后生效”。
+/// During the first installation, only one submission fact will be retained after the system restarts. The message “Not installed/available version, takes effect after restart” will no longer appear.
 #[test]
 fn pending_first_install_status_is_single_submission_fact() {
     let plugin = catalog_plugin("acme.market-two");
@@ -1435,7 +1452,7 @@ fn pending_first_install_status_is_single_submission_fact() {
     );
 }
 
-/// 待重启文案跟随真实变更类型；卸载不能被投影成“更新至”。
+/// The restart message should reflect the actual changes made; unmounting cannot be referred to as "updating to."
 #[test]
 fn pending_version_line_distinguishes_change_kind() {
     let plugin = catalog_plugin("acme.market-two");
@@ -1529,8 +1546,11 @@ fn detail_install_action_is_compact_and_left_aligned(app: &mut TestAppContext) {
     );
 }
 
-/// 商店来源和从文件安装在所有宽度都收在同一更多菜单；宽窄切换不改变入口
-/// 形态，也不把低频动作平铺回页头挤占刷新与重启。
+/// The sources of products come from various stores, and they are displayed in a more comprehensive
+/// manner on the menu. There is no need to switch between different widths; this does not affect
+/// the layout of the pages at all. Additionally, frequent operations are not re-painted onto the
+/// screen, thereby avoiding any issues related to excessive rendering or refresh/restart
+/// requirements.
 #[gpui_kit::test]
 fn header_more_menu_lists_source_and_file_at_all_widths(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -1571,14 +1591,15 @@ fn header_more_menu_lists_source_and_file_at_all_widths(app: &mut TestAppContext
             labels.iter().any(|label| label == file.as_ref()),
             "{stage}更多菜单必须包含从文件安装: {labels:?}"
         );
-        // 关闭菜单后进入下一宽度；Escape 由 Kit 顶层菜单负责。
+        // After closing the menu, proceed to the next width setting. The Escape key-related actions are handled by the top-level menu of Kit.
         visual.simulate_keystrokes("escape");
         pump(&runtime, visual);
     }
 }
 
-/// 商店来源入口在宽窄两种宽度都必须经由更多菜单真实打开编辑器，不能只验证
-/// 菜单文案存在；菜单项顺序无关，按文案定位。
+/// Both wide and narrow versions of the store entrance must be accessed through the editor. It’s
+/// not enough to simply verify that the menu text exists; the order of menu items doesn’t
+/// matter—the positioning is determined by the text content.
 #[gpui_kit::test]
 fn catalog_source_menu_entry_opens_editor_at_all_widths(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -1618,8 +1639,8 @@ fn catalog_source_menu_entry_opens_editor_at_all_widths(app: &mut TestAppContext
     }
 }
 
-/// 删除工具栏独立感叹号后，状态与安装错误仍必须保留原因和恢复入口：入口移到
-/// 页头副标题，点击展开与之前相同的重试/刷新按钮。
+/// After removing the standalone toolbar exclamation mark, status and install errors must still retain their reason and recovery entry: moved into
+/// the header subtitle, expanding the same retry/refresh buttons on click.
 #[gpui_kit::test]
 fn state_error_recovery_lives_in_header_instead_of_toolbar(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -1652,8 +1673,10 @@ fn state_error_recovery_lives_in_header_instead_of_toolbar(app: &mut TestAppCont
         visual.debug_bounds("extensions-status-retry").is_some(),
         "打开页头入口后必须出现刷新状态的恢复按钮"
     );
-    // 入口文字和状态原因来自同一份页面状态；重试按钮可达即证明隐藏的不是
-    // 唯一恢复路径，原因仍随该状态的错误字符串进入弹层内容。
+    // The text and status information for the entry come from the same page status. The fact that
+    // the retry button is accessible indicates that the hidden “unique recovery path” isn’t the
+    // only solution. The reason for the error remains visible in the popover, along with the error
+    // message related to that status.
     visual.update(|_, app| {
         let page = page.read(app);
         assert_eq!(page.state_error.as_deref(), Some("状态不可读"));
@@ -1711,7 +1734,7 @@ fn catalog_source_editor_prefills_and_focuses_input(app: &mut TestAppContext) {
     });
 }
 
-/// 设置保存成功回执到达后才切换运行态来源，并作废旧目录、刷新新来源。
+/// The setting to wait for the confirmation message before switching to the new operating state has been successful. The old directory has been cleared, and the new source has been updated.
 #[gpui_kit::test]
 fn catalog_source_save_success_switches_source_and_refreshes(app: &mut TestAppContext) {
     let catalog = Arc::new(FakeCatalog::default());
@@ -1768,7 +1791,7 @@ fn catalog_source_save_success_switches_source_and_refreshes(app: &mut TestAppCo
     });
 }
 
-/// 保存失败时保留输入和当前生效来源，只显示原因，不能静默伪成功。
+/// If the saving fails, the input parameters and the current effective sources will be retained. Only the reason for the failure will be displayed; no silent successful results will be returned.
 #[gpui_kit::test]
 fn catalog_source_save_failure_keeps_source_and_input(app: &mut TestAppContext) {
     let catalog = Arc::new(FakeCatalog::default());
@@ -1822,8 +1845,9 @@ fn catalog_source_save_failure_keeps_source_and_input(app: &mut TestAppContext) 
     });
 }
 
-/// 离开分类后保存失败的回执只存在于弹层状态；重开编辑器必须保留原因，
-/// 丢弃旧 pending，且不能自动重放或复用失败提交。
+/// The receipt of failed saves after leaving the category only exists in the popover state. When
+/// reopening the editor, it is necessary to retain the reason for the failure, discard any old
+/// pending tasks, and prevent the automatic replay or reuse of failed submissions.
 #[gpui_kit::test]
 fn catalog_source_reopen_keeps_background_failure_without_reusing_pending(
     app: &mut TestAppContext,
@@ -1860,7 +1884,7 @@ fn catalog_source_reopen_keeps_background_failure_without_reusing_pending(
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             assert!(page.source_saving, "提交后必须进入保存中");
-            // 模拟用户离开设置分类：窗口级弹层收起，后台保存继续回读。
+            // Simulate user departure by setting the popover to hide and saving the data in the background for continued read-back.
             page.close_source_dialog(cx);
         });
     });
@@ -1889,7 +1913,7 @@ fn catalog_source_reopen_keeps_background_failure_without_reusing_pending(
     });
 }
 
-/// 恢复官方默认以空串提交；成功后来源回到 application 的官方常量。
+/// Resumed to using the default behavior, where empty strings are used for submission. After successful execution, the source value will be returned as part of the application’s official constants.
 #[gpui_kit::test]
 fn catalog_source_restore_default_applies_official_source(app: &mut TestAppContext) {
     let catalog = Arc::new(FakeCatalog::default());
@@ -1934,7 +1958,7 @@ fn catalog_source_restore_default_applies_official_source(app: &mut TestAppConte
     });
 }
 
-/// 写入期间不能打开来源编辑；关闭后延迟打开不能复活弹层；保存中不能重复提交。
+/// During the writing process, the source editing cannot be opened. After it is closed, the popover cannot be reopened to restore its state. During saving, repeated submissions are not allowed.
 #[gpui_kit::test]
 fn catalog_source_editor_respects_gates_and_close_cancels_open(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -1950,7 +1974,7 @@ fn catalog_source_editor_respects_gates_and_close_cancels_open(app: &mut TestApp
             page.writing = false;
             page.open_source_editor(window, cx);
             assert!(page.source_dialog_open);
-            // 在延迟打开真正执行前关闭，代次必须让旧回调失效。
+            // Close the generation before actually executing it. The generation must cause the old callbacks to become ineffective.
             page.close_source_dialog(cx);
             page.source_saving = true;
             page.request_source_save(cx);
@@ -1964,7 +1988,7 @@ fn catalog_source_editor_respects_gates_and_close_cancels_open(app: &mut TestApp
     );
 }
 
-/// 窄窗返回入口必须保持内容宽度并贴左，不能被详情行容器拉满后居中。
+/// The narrow window return entry must maintain a fixed width and be positioned on the left side. It cannot be centered when the details panel fills the entire space.
 #[gpui_kit::test]
 fn narrow_back_to_list_stays_content_sized(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.aa").unwrap();
@@ -1996,11 +2020,13 @@ fn narrow_back_to_list_stays_content_sized(app: &mut TestAppContext) {
     );
 }
 
-/// 键盘滚动索引直接复用渲染条目：组标题占一个子元素序号，折叠组只留标题。
+/// The keyboard scroll index is directly reused for rendering entries: The group title occupies one sub-element sequence number, and folded groups only retain their titles.
 #[test]
 fn list_entries_keep_header_and_row_indices_aligned() {
-    // 组归属已由相邻 Header 条目表达，行结构不再携带 group；
-    // 参数保留只为让调用处直白标注该行属于哪个分组。
+    // The group affiliation is now indicated through adjacent header entries. The row structure no
+    // longer carries information about the group to which it belongs. The retention of these
+    // parameters is merely for clarity, so that the caller can easily determine which group the row
+    // belongs to.
     fn row(_group: RowGroup, id: &str) -> ExtensionRow {
         ExtensionRow {
             element_key: id.to_owned(),
@@ -2032,7 +2058,7 @@ fn list_entries_keep_header_and_row_indices_aligned() {
     assert_eq!(row_entry_indices(&entries), vec![1, 2, 4]);
 }
 
-/// 已安装行优先使用可信目录元数据，不能把市场插件显示成纯 ID 或“目录不可用”。
+/// Now, the system uses trusted directory metadata in case of line priority situations. It is not possible to display market plugins as mere IDs or indicating that the directory is unavailable.
 #[gpui_kit::test]
 fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -2073,7 +2099,7 @@ fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
     });
 }
 
-/// 窄窗方向键只移动高亮并保持列表可见；Enter/点击才打开详情。
+/// The narrow window direction keys only highlight the selected item and keep the list visible; clicking or pressing Enter will open the details.
 #[gpui_kit::test]
 fn narrow_arrow_selection_keeps_list_visible(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -2110,7 +2136,7 @@ fn narrow_arrow_selection_keeps_list_visible(app: &mut TestAppContext) {
     });
 }
 
-/// 权威状态未知时中央写门禁必须拒绝旧帧到达的写操作，而不只依赖按钮 disabled。
+/// When the authority status is unknown, the central gate must reject any write operations from old frames, rather than relying solely on the button being disabled.
 #[gpui_kit::test]
 fn write_gate_blocks_operations_when_state_unknown(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2141,7 +2167,7 @@ fn write_gate_blocks_operations_when_state_unknown(app: &mut TestAppContext) {
     assert_eq!(change_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 已提交但回读失败时所有写入口停用；安全回读成功后才恢复。
+/// All write-in entries are disabled after submission, but when the read-back fails; they will be restored only after a successful secure read-back.
 #[gpui_kit::test]
 fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2186,7 +2212,7 @@ fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppConte
         "状态未知时第二次写入必须被门禁拒绝"
     );
 
-    // 恢复路径：状态仓储恢复后刷新状态，门禁解除。
+    // Recovery path: After the status is restored in the storage, the status will be refreshed, and the gate will be released.
     fail_state.store(false, Ordering::SeqCst);
     visual.update(|_, app| page.update(app, |page, cx| page.activate(cx)));
     pump(&runtime, visual);
@@ -2197,7 +2223,7 @@ fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppConte
     });
 }
 
-/// 重新进入扩展分类不能抹掉尚未处理的清理警告和重试意图；恢复入口要留给用户。
+/// Re-entering the expanded category does not erase any pending cleanup warnings or retry attempts. The entry point should be reserved for user use.
 #[gpui_kit::test]
 fn activate_preserves_cleanup_warning_and_retry(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -2223,7 +2249,7 @@ fn activate_preserves_cleanup_warning_and_retry(app: &mut TestAppContext) {
         assert_eq!(page.feedback_entry, Some(SelectedEntry::Plugin(id.clone())));
         assert!(page.retry_operation.is_some());
     });
-    // 初始读取收尾会触发按需刷新；刷新只读目录，不能顺手清掉尚未处理的重试意图。
+    // The initial cleanup will trigger an on-demand refresh; the refresh operation only affects read-only directories, and it cannot automatically clean up unprocessed retry intentions.
     pump(&runtime, visual);
     visual.update(|_, app| {
         let page = page.read(app);
@@ -2233,7 +2259,7 @@ fn activate_preserves_cleanup_warning_and_retry(app: &mut TestAppContext) {
     });
 }
 
-/// 未知提交不能盲目重试；安全回读成功后清除停写门禁，但保留提示。
+/// For unknown submission cases, do not retry blindly. After a successful read-back, clear the write-blocking gate, but keep the prompt.
 #[gpui_kit::test]
 fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2250,8 +2276,9 @@ fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
         });
     });
     pump(&runtime, visual);
-    // 未知提交后的安全回读包含状态与 drop-in 两个任务；再推进一轮，确认读盘忙态
-    // 已释放，第二次写入才能证明门禁真正恢复。
+    // The safe read-back after submission contains two tasks: status and drop-in. Proceeding
+    // further, it is confirmed that the disk reading busy state has been released. Only when the
+    // second write operation is completed can it be proven that the gate has truly been restored.
     pump(&runtime, visual);
     visual.update(|_, app| {
         let page = page.read(app);
@@ -2278,7 +2305,7 @@ fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
     );
 }
 
-/// 市场网络刷新只占 refreshing，不占用写忙态；本地已安装管理可在刷新期间继续。
+/// The refresh operation of the market network only involves reading data, and does not require any write operations. The local management system can continue to function during the refresh process.
 #[gpui_kit::test]
 fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2335,8 +2362,11 @@ fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
     });
 }
 
-/// 目录刷新失败后，同一个固定尺寸刷新按钮立即重试；失败不新增错误条、不清空
-/// 旧目录与选择，页头和工具栏位置保持不动，原因进入按钮 tooltip 与无障碍名。
+/// After the directory refresh fails, the refresh button with the same fixed size will be tried
+/// again immediately. If the attempt still fails, no new error messages will be displayed, and the
+/// old directory and selected items will not be cleared. The position of the header and toolbar
+/// remains unchanged. Additionally, the tooltip for the “Enter” button remains visible, ensuring
+/// that the interface is accessible to all users.
 #[gpui_kit::test]
 fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -2362,7 +2392,7 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
             page.select_entry(SelectedEntry::Plugin(id.clone()), false, false, cx);
         });
     });
-    // 窄窗下验证固定槽位：错误出现不能把工具栏和下方列表向下推。
+    // Verifying fixed slots under the narrow window: If an error occurs, it is not possible to push the toolbar and the list below down.
     visual.simulate_resize(size(px(400.), px(600.)));
     pump(&runtime, visual);
     let search_before = visual
@@ -2406,7 +2436,7 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
         (refresh_before.origin, refresh_before.size),
         "刷新按钮必须保持固定尺寸"
     );
-    // 错误只进入同一按钮的 tooltip/无障碍名，不新增独立感叹号或错误横幅。
+    // Errors are only displayed as tooltips or alternative names for the same button. No additional exclamation marks or error messages are displayed.
     let expected = crate::locale::text(
         format!("刷新目录失败：{error}。点击重试"),
         format!("Catalog refresh failed: {error}. Click to retry."),
@@ -2421,7 +2451,7 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
             });
         assert!(found, "刷新按钮的无障碍名必须包含失败原因与重试动作");
     });
-    // 让下一次刷新成功，再点同一个按钮坐标证明立即重试走的是同一入口。
+    // Let the next refresh attempt succeed. By clicking the same button again, we can ensure that the same entry is used for the subsequent retry.
     *catalog.refresh_snapshot.lock().unwrap() = Some(snapshot.clone());
     visual.simulate_click(refresh_after.center(), Modifiers::default());
     pump(&runtime, visual);
@@ -2444,8 +2474,10 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
     });
 }
 
-/// stale 回退是网络失败后的旧缓存，不是一次成功刷新：保留正在查看的目录、选择
-/// 和非目录重试，只让固定刷新按钮原地报错；不新增副标题或第二个重试入口。
+/// The fallback is the old cache that remains after a network failure. It isn’t a successful
+/// refresh: it retains the directory being viewed, the selected options, and no additional retry
+/// options. Only the fixed refresh button will report an error in place; no additional subheaders
+/// or second retry options are added.
 #[gpui_kit::test]
 fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -2462,7 +2494,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
     };
     let mut stale = fresh.clone();
     stale.stale = true;
-    // 回退缓存与界面正在看的目录不是同一份；只有真正被替换时 fetched_at 才会变化。
+    // The cached data and the directory being viewed on the interface are not the same. The `fetched_at` value only changes when the actual replacement occurs.
     stale.fetched_at = 42;
     *catalog.cached_snapshot.lock().unwrap() = Some(fresh.clone());
     *catalog.refresh_snapshot.lock().unwrap() = Some(stale);
@@ -2485,7 +2517,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
             page.retry_operation = Some(retry);
         });
     });
-    // 与真实失败路径一样在窄窗验证固定槽位：stale 不新增副标题或错误条。
+    // Similar to the actual failure path, the narrow window validation for fixed slots also results in “stale” status, without any additional subtitles or errors being generated.
     visual.simulate_resize(size(px(400.), px(600.)));
     pump(&runtime, visual);
     let search_before = visual
@@ -2562,7 +2594,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
             });
         assert!(found, "刷新按钮必须承载 stale 原因与重试动作");
     });
-    // 同一个按钮位置再次点击即可走真实网络重试；成功后恢复在线并清掉旧原因。
+    // Just click the same button again to retry over the real network. If successful, you will be reconnected to the online state, and any previous issues will be resolved.
     *catalog.refresh_snapshot.lock().unwrap() = Some(fresh.clone());
     visual.simulate_click(refresh_after.center(), Modifiers::default());
     pump(&runtime, visual);
@@ -2591,8 +2623,9 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
     });
 }
 
-/// 同源 stale 回退在页面还没有目录时是唯一可用的内容，必须直接补上，不能
-/// 提示正在展示一份并不存在的旧列表；已有选择和非目录重试仍保持不动。
+/// The fallback content is the only available option when the page does not yet have a directory
+/// structure. It must be directly displayed, without showing an old list that does not exist. The
+/// selected items and those that are not in the directory will remain unchanged.
 #[gpui_kit::test]
 fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -2657,8 +2690,11 @@ fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAp
     });
 }
 
-/// 目录失败且整页没有任何其他组可渲染时展示错误摘要，并在空态提供刷新与商店来源恢复入口；
-/// 正在刷新时优先切到加载中态，不再卡死在旧的暂不可用文案。
+/// When the render fails and there are no other groups available for rendering on the entire page,
+/// an error summary should be displayed. In the empty state, there should be options to refresh the
+/// page or restore the source of the product. While refreshing, it is important to switch to the
+/// loading state immediately, so that the page won’t remain stuck with outdated, unavailable
+/// content.
 #[gpui_kit::test]
 fn catalog_unavailable_empty_state_shows_error_and_recovery_actions(app: &mut TestAppContext) {
     let catalog = Arc::new(FakeCatalog::default());
@@ -2711,7 +2747,7 @@ fn catalog_unavailable_empty_state_shows_error_and_recovery_actions(app: &mut Te
     });
 }
 
-/// 目录错误已有固定刷新按钮，不能重复混进状态弹层的原因列表。
+/// The directory error already has a fixed refresh button, so it’s not possible to repeatedly introduce it into the popover list of status changes.
 #[gpui_kit::test]
 fn catalog_error_is_not_repeated_in_status_popover(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
@@ -2739,7 +2775,7 @@ fn catalog_error_is_not_repeated_in_status_popover(app: &mut TestAppContext) {
     });
 }
 
-/// 初始缓存读取没有取消参数，界面不能显示实际无效的取消按钮；网络刷新阶段才可取消。
+/// The initial cache read does not have a cancel parameter, so the interface cannot display an actual cancel button. The cancel operation can only be performed during the network refresh phase.
 #[gpui_kit::test]
 fn initial_catalog_load_does_not_offer_fake_cancel(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2777,7 +2813,7 @@ fn initial_catalog_load_does_not_offer_fake_cancel(app: &mut TestAppContext) {
     });
 }
 
-/// 离开分类后旧预检结果即使返回 Ok 也不能打开确认或释放新一轮读取的 busy。
+/// Even if the old pre-check result is returned as “Ok” after leaving the category, it still cannot be used to open confirmation processes or trigger a new round of reading operations.
 #[gpui_kit::test]
 fn late_preflight_after_reactivate_is_discarded(app: &mut TestAppContext) {
     let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
@@ -2834,7 +2870,7 @@ fn late_preflight_after_reactivate_is_discarded(app: &mut TestAppContext) {
     });
 }
 
-/// 在途写入的 busy 不能被初始读取收尾或离开分类覆盖，否则 writing 会永久挂住。
+/// The busy status of ongoing writes cannot be overwritten by the initial cleanup or exit from the category. Otherwise, the writing operation will remain pending indefinitely.
 #[gpui_kit::test]
 fn writing_busy_survives_initial_load_and_deactivate(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
@@ -2875,8 +2911,9 @@ fn writing_busy_survives_initial_load_and_deactivate(app: &mut TestAppContext) {
     });
 }
 
-/// 窄窗 Enter 打开详情后焦点必须落到已挂载详情；Escape 返回列表并恢复列表焦点，
-/// 窗口级确认打开时详情不能抢走 Escape。
+/// When using the narrow window mode, after pressing Enter to open details, the focus must be moved
+/// to the displayed details. Pressing Escape will return to the list and restore the list focus.
+/// During window-level confirmation, the details cannot be interrupted by pressing Escape.
 #[gpui_kit::test]
 fn narrow_detail_focus_handles_escape_without_closing_settings(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -2902,8 +2939,11 @@ fn narrow_detail_focus_handles_escape_without_closing_settings(app: &mut TestApp
         let list_focus = page.read(app).list_focus.clone();
         window.focus(&list_focus, app);
     });
-    // 分栏阈值来自真实测量宽度；先把窗口缩到单栏区间，再让绘制写入 content_width，
-    // 否则测试窗口默认 900px 会走宽窗分栏，Enter 不会把焦点交给详情。
+    // The column threshold is based on actual measured widths. First, the window is reduced to a
+    // single column width; then, the drawing is written into the content_width property. Otherwise,
+    // the test window, which defaults to 900px in width, will be treated as a wide window for
+    // column-based layout. When the Enter key is pressed, the focus will not be moved to the
+    // details section.
     visual.simulate_resize(size(px(400.), px(600.)));
     pump(&runtime, visual);
     visual.simulate_keystrokes("down enter");
@@ -2915,7 +2955,7 @@ fn narrow_detail_focus_handles_escape_without_closing_settings(app: &mut TestApp
         assert!(!back_to_list);
         assert!(detail_focused, "Enter 打开详情后焦点应落到实际挂载的详情");
         assert!(!list_focused, "不能保留已卸载列表的焦点");
-        // 确认弹层打开时焦点属于 Kit 顶层，详情不能吞掉它的 Escape。
+        // Confirm that when the popover is opened, the focus belongs to the top layer of the Kit. Details cannot be swallowed by Escape.
         page.update(app, |page, _| {
             page.confirmation = Some(Confirmation::Install(
                 selection(&catalog_plugin("acme.bb"), "1.0.0", Some(&test_identity())).unwrap(),
@@ -2945,7 +2985,7 @@ fn narrow_detail_focus_handles_escape_without_closing_settings(app: &mut TestApp
     });
 }
 
-/// 窄窗方向键高亮不读取不可见详情；Enter 打开详情才请求，同项重复 Enter 不重发。
+/// The direction keys corresponding to the narrow windows are highlighted for easy identification, but detailed information is not displayed. Pressing Enter will open the details before making a request. If the same item is already listed, pressing Enter will avoid re-posting it.
 #[gpui_kit::test]
 fn readme_loads_only_when_detail_visible_and_dedupes(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -2995,7 +3035,7 @@ fn readme_loads_only_when_detail_visible_and_dedupes(app: &mut TestAppContext) {
     });
 }
 
-/// 切换选择时旧 README 请求被取消，迟到回执不能覆盖新选择的正文。
+/// When switching selections, the old README request is canceled. The late receipt cannot overwrite the text of the new selection.
 #[gpui_kit::test]
 fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -3023,7 +3063,7 @@ fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
             page.select(SelectedEntry::Plugin(first.clone()), cx)
         });
     });
-    // 让第一次请求真正进入闸门，再切换选择，才能观察到取消与迟到回执。
+    // Only when the first request actually enters the system and then the selection is changed, can we observe the cancel and late receipt notifications.
     pump(&runtime, visual);
     visual.update(|_, app| {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -3046,7 +3086,7 @@ fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
     });
 }
 
-/// 行内更新按钮与批量更新共用同一可更新判定；状态未知时两者一起失效。
+/// Both the individual update button and the batch update function use the same criteria for determining whether an update is necessary. When the status is unknown, both options will be disabled.
 #[gpui_kit::test]
 fn update_action_and_batch_share_eligibility(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -3088,8 +3128,10 @@ fn update_action_and_batch_share_eligibility(app: &mut TestAppContext) {
     });
 }
 
-/// 批量范围只含真实可更新的已安装记录：pending、不支持与已是最新都不进入；
-/// 搜索、分类与折叠不改变范围，状态未知时整体禁用。
+/// The batch range only includes actual, updatable installed records. Pending and those that are
+/// already the latest versions do not belong to this range. Searching, sorting, and collapsing
+/// functions do not affect the range. Items with unknown statuses are completely excluded from the
+/// range.
 #[gpui_kit::test]
 fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppContext) {
     let updatable = PluginId::parse("acme.updatable").unwrap();
@@ -3160,7 +3202,7 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
             "只有已安装且目录版本更高的记录进入批量范围"
         );
 
-        // 搜索与分类只影响展示，不缩小或扩大批量范围。
+        // Search and sorting only affect the way items are displayed, without changing the size of the batch range.
         page.update(app, |page, cx| {
             page.filter.category = Some("不存在".to_owned());
             page.search.update(cx, |input, cx| {
@@ -3193,7 +3235,7 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
     });
 }
 
-/// 批量失败停在安全边界：保留已提交计数、未处理数量与重试入口，并回读权威状态。
+/// Batch failures are stopped at the safety boundary: The submitted counts, unprocessed quantities, and retry entries are retained, and the authoritative status is read-back.
 #[gpui_kit::test]
 fn batch_failure_reports_partial_and_allows_replan(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -3240,7 +3282,7 @@ fn batch_failure_reports_partial_and_allows_replan(app: &mut TestAppContext) {
     });
 }
 
-/// 两项已安装记录与更高目录版本：批量测试只关心串行顺序与终态，不复制目录契约。
+/// Two installed records and a higher directory version: Batch testing only concerns the serial order and final state, without copying the directory contract.
 fn batch_state_and_snapshot(ids: &[&str]) -> (ExtensionsOverview, CatalogSnapshot) {
     let mut overview = ExtensionsOverview::default();
     let mut plugins = Vec::new();
@@ -3257,7 +3299,7 @@ fn batch_state_and_snapshot(ids: &[&str]) -> (ExtensionsOverview, CatalogSnapsho
     (overview, catalog_snapshot(plugins))
 }
 
-/// 通过真实确认入口启动批量，保证测试覆盖冻结计划与串行执行，而不是直接调用内部循环。
+/// Enable batch processing by using the actual entry point. This ensures that testing covers both frozen plans and serial executions, rather than simply invoking internal loops.
 fn start_batch(page: &Entity<ExtensionsPage>, app: &mut gpui_kit::App) {
     page.update(app, |page, cx| page.open_batch_update(cx));
     let plan = match page.read(app).confirmation.clone() {
@@ -3269,7 +3311,7 @@ fn start_batch(page: &Entity<ExtensionsPage>, app: &mut gpui_kit::App) {
     });
 }
 
-/// 成功一项后失败：后续项不再启动，已提交项保留 pending，反馈准确区分已更新与失败。
+/// After one task is completed successfully, the subsequent tasks will no longer be executed. All submitted tasks remain in the “pending” state. Feedback will clearly indicate whether the tasks were successful or failed.
 #[gpui_kit::test]
 fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -3325,7 +3367,7 @@ fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContex
     });
 }
 
-/// 成功一项后结果未知：停在安全边界并回读，不能凭错误文案继续或重放。
+/// After a successful read-back, the result is unknown: it stops at the safe boundary and reads-back. It cannot continue or replay based on incorrect data.
 #[gpui_kit::test]
 fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -3373,7 +3415,7 @@ fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
     });
 }
 
-/// 两项之间取消：已提交项保留 pending，未开始项不提交，并保留重新规划入口。
+/// Cancel between the two items: The submitted items will remain pending, and the unstarted items will not be submitted. Additionally, the re-planning process will be retained.
 #[gpui_kit::test]
 fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) {
     let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
@@ -3385,7 +3427,7 @@ fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) 
         .extend([FakeInstallOutcome::Success, FakeInstallOutcome::Success]);
     let install_calls = store.install_calls.clone();
     let state_reads = store.state_reads.clone();
-    // 冻结第一项提交后的权威回读，让测试有机会在两项之间取消。
+    // Freeze the authoritative read-back after the first submission, allowing the test to have the opportunity to cancel between the two options.
     let (gate_tx, gate_rx) = oneshot::channel();
     *store.state_gate.lock().unwrap() = Some(gate_rx);
     let (runtime, page, visual) =
@@ -3435,7 +3477,7 @@ fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) 
     });
 }
 
-/// 当前项安装被取消：没有已提交项，剩余项不启动，仍允许重新规划。
+/// The installation of the current item has been canceled: There are no submitted items. The remaining items will not be started, but re-planning is still allowed.
 #[gpui_kit::test]
 fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
     let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
@@ -3480,7 +3522,7 @@ fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
     });
 }
 
-/// 提交成功但权威回读失败：停止写入、报告已提交事实，并禁止直接重试。
+/// Read-back failed despite successful submission: Write operations are stopped, the submitted facts are reported, and direct retries are prohibited.
 #[gpui_kit::test]
 fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
     let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
@@ -3526,7 +3568,7 @@ fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
     });
 }
 
-/// 清理残留是磁盘事实：即使批量成功也必须出现在终态反馈里。
+/// Cleaning up residual files is a necessary step for maintaining the integrity of the disk: Even if the batch operation is successful, the results must be reflected in the final feedback.
 #[gpui_kit::test]
 fn batch_surfaces_cleanup_warnings(app: &mut TestAppContext) {
     let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
@@ -3566,7 +3608,7 @@ fn batch_surfaces_cleanup_warnings(app: &mut TestAppContext) {
     });
 }
 
-/// 空批量提示属于整页事实：不能挂到旧对象详情，也不能吞掉仍可用的单项恢复入口。
+/// Empty batch notifications refer to entire pages of information. They cannot be attached to the details of old objects, nor can they incorporate individual restoration entries that are still available.
 #[gpui_kit::test]
 fn empty_batch_feedback_clears_stale_owner_but_keeps_retry(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.aa").unwrap();
@@ -3580,8 +3622,9 @@ fn empty_batch_feedback_clears_stale_owner_but_keeps_retry(app: &mut TestAppCont
             page.overview = Some(ExtensionsOverview::default());
             page.catalog = Some(empty_catalog_snapshot());
             page.active = true;
-            // 模拟上一项失败留下的归属与恢复入口；空批量既没有候选也没有
-            // 新的失败对象，必须只清归属。
+            // This simulates the process of recovering ownership and reopening the entry point
+            // after a previous attempt failed. There are no candidates or new objects to handle in
+            // this case; only the ownership information needs to be cleared.
             page.feedback_entry = Some(SelectedEntry::Plugin(id.clone()));
             page.retry_operation = Some(RetryOperation {
                 operation: Operation::Delete(id.clone()),
@@ -3608,7 +3651,7 @@ fn empty_batch_feedback_clears_stale_owner_but_keeps_retry(app: &mut TestAppCont
     });
 }
 
-/// 批量范围排除不支持记录，详情也不得显示必然失败的更新入口。
+/// Batch operations do not support the exclusion of certain records. Additionally, details related to such updates are not displayed at all. This approach ensures that any attempted updates will inevitably fail.
 #[gpui_kit::test]
 fn detail_blocks_update_for_unsupported_package(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.unsupported").unwrap();
@@ -3648,7 +3691,7 @@ fn detail_blocks_update_for_unsupported_package(app: &mut TestAppContext) {
     );
 }
 
-/// 列表容器必须是真实 Tab 停靠点：从搜索出发只靠 Tab 序列就能到达列表。
+/// The list container must be a real tab docking point: the list can be reached solely using the tab sequence from the search position.
 #[gpui_kit::test]
 fn tab_reaches_list_from_search(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
@@ -3677,7 +3720,7 @@ fn tab_reaches_list_from_search(app: &mut TestAppContext) {
     assert!(reached, "从搜索按 Tab 必须能到达列表容器");
 }
 
-/// 行内按钮的 Enter 不能被列表导航吞掉；真实 Tab 聚焦按钮后应执行自身安装动作。
+/// The Enter key for inline buttons cannot be overwritten by list navigation; the Tab-focused button should execute its own installation actions after that.
 #[gpui_kit::test]
 fn row_action_button_enter_executes_its_action(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.aa").unwrap();
@@ -3697,7 +3740,7 @@ fn row_action_button_enter_executes_its_action(app: &mut TestAppContext) {
         let handle = search.read(app).focus_handle(app);
         window.focus(&handle, app);
     });
-    // 先只按 Tab 到列表，避免在工具栏按钮上触发 Enter。
+    // Just use the Tab key to navigate through the list. Avoid pressing the Enter key on the toolbar buttons.
     let mut on_list = false;
     for _ in 0..20 {
         visual.simulate_keystrokes("tab");
@@ -3707,7 +3750,7 @@ fn row_action_button_enter_executes_its_action(app: &mut TestAppContext) {
         }
     }
     assert!(on_list, "Tab 必须先到达列表");
-    // 再 Tab 到行内按钮并按 Enter；按钮自己的动作应打开安装确认。
+    // Then use the Tab key to navigate to the button within the row, and press Enter. The button should then trigger the installation confirmation process.
     let mut confirmed = false;
     for _ in 0..4 {
         visual.simulate_keystrokes("tab");
@@ -3727,7 +3770,7 @@ fn row_action_button_enter_executes_its_action(app: &mut TestAppContext) {
     pump(&runtime, visual);
 }
 
-/// 行内安装按钮的点击不能冒泡成整行选择；窄窗里那会把列表换成详情。
+/// Clicking the button for installing items within a row does not trigger a full-row selection operation. In narrow windows, the list will be replaced with detailed information.
 #[gpui_kit::test]
 fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.aa").unwrap();
@@ -3743,12 +3786,12 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
             page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
-        // 模拟宽窗键盘选择：高亮第一条但保留列表视图。
+        // Simulated wide-keyboard selection: Highlight the first item in the list, while keeping the list view intact.
         page.update(app, |page, cx| {
             page.select_entry(SelectedEntry::Plugin(id.clone()), false, true, cx)
         });
     });
-    // 元素注册表在绘制后才有行内按钮；先让上一步的更新完成自动重绘，再取真实布局。
+    // The element layout will only have inline buttons after the drawing is completed. First, let the previous update process complete and then automatically redraw the layout.
     let bounds = visual.update(|window, _| {
         let selector: gpui::ElementId = format!("extension-action-{}", id.as_str()).into();
         gpui_kit::base::test_support::find(window, &[], &selector)
@@ -3770,7 +3813,7 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
     pump(&runtime, visual);
 }
 
-/// 窄窗工具栏换行后搜索与“全部更新”仍必须可达；统一列表不再有模式切换。
+/// After the narrow window toolbar is displayed horizontally, the “Search” and “Update All” functions must still be accessible. There is no longer any need for mode switching between different lists.
 #[gpui_kit::test]
 fn narrow_toolbar_keeps_search_and_update_all_reachable(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -3806,7 +3849,7 @@ fn narrow_toolbar_keeps_search_and_update_all_reachable(app: &mut TestAppContext
     );
 }
 
-/// 用真实滚轮事件核对宽窄两种布局，防止滚动条轨道跟随行内容移动。
+/// Use real scroll events to verify both wide and narrow layouts, ensuring that the scroll bar track does not move along with the content.
 #[gpui_kit::test]
 fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
@@ -3851,7 +3894,7 @@ fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
     }
 }
 
-/// 三类组标题与列表行首图标槽共享同一条左侧脊线，所有行文字严格对齐。
+/// The titles of the three categories share the same left-side border line with the icons at the beginning of each list item. All text in these items is strictly aligned horizontally.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3910,7 +3953,7 @@ fn group_headers_share_left_spine(app: &mut TestAppContext) {
         );
     }
 
-    // 行首固定图标槽与组标题同缘；三类行的文字列也严格同缘。
+    // The icon slots for each row are aligned with the group titles; also, the text columns of all three types of rows are strictly aligned with each other.
     let row_selectors = [
         (
             "extension-row-icon-acme.installed",
@@ -3952,8 +3995,9 @@ fn group_headers_share_left_spine(app: &mut TestAppContext) {
     }
 }
 
-/// 行首图标槽始终是固定 32px：内置映射、已安装图标、缺失图标与未知内置名
-/// 都不能改变槽尺寸或挤动文字列。
+/// The icon slots at the top of the row always have a fixed size of 32px. Whether there are
+/// built-in icons, missing icons, or unknown names for the icons, it doesn’t affect the slot size
+/// or the text displayed in those slots.
 #[gpui_kit::test]
 fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     let good = PluginId::parse("acme.good").unwrap();
@@ -3976,7 +4020,7 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
         .lock()
         .unwrap()
         .insert(good.clone(), ExtensionIcon::Builtin("globe".to_owned()));
-    // 未知内置名必须安全回退 Puzzle；这里同时证明不会因解析失败让整行消失。
+    // The unknown built-in name must be safely fallbacked. This also ensures that the entire row will not disappear due to parsing failures.
     store.icons.lock().unwrap().insert(
         bad.clone(),
         ExtensionIcon::Builtin("not-a-kit-icon".to_owned()),
@@ -4006,7 +4050,7 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     }
 }
 
-/// 列表已可见时 Escape 不再被页面吞掉；外层监听器必须收到冒泡事件。
+/// When the list becomes visible, the “Escape” element will no longer be hidden by the page itself. The outer listener must receive the bubbling event accordingly.
 #[gpui_kit::test]
 fn escape_in_visible_list_bubbles_to_parent(app: &mut TestAppContext) {
     let (runtime, page, escapes, visual) = probe_fixture(
@@ -4032,7 +4076,7 @@ fn escape_in_visible_list_bubbles_to_parent(app: &mut TestAppContext) {
     });
 }
 
-/// 搜索隐藏旧高亮后 Enter 不能打开列表里看不到的项。
+/// After searching for hidden items that were previously highlighted, pressing Enter will not allow you to open those items, as they are not visible in the list.
 #[gpui_kit::test]
 fn enter_ignores_selection_hidden_by_filter(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -4072,7 +4116,7 @@ fn enter_ignores_selection_hidden_by_filter(app: &mut TestAppContext) {
     });
 }
 
-/// 窄窗方向键高亮不读被遮住的详情；窗口变宽使详情可见后应补读一次。
+/// The details of the narrow window direction keys are not displayed when they are highlighted; only after the window becomes wider, the details become visible, at which point they should be read again.
 #[gpui_kit::test]
 fn hidden_highlight_reads_readme_when_detail_becomes_visible(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -4116,7 +4160,7 @@ fn hidden_highlight_reads_readme_when_detail_becomes_visible(app: &mut TestAppCo
     });
 }
 
-/// 离开分类必须取消 README 并复位去重；重新进入且详情可见时应再次读取。
+/// When leaving the category, it is necessary to cancel the README and reset the deduplication process. When re-entering, the details should be read again.
 #[gpui_kit::test]
 fn deactivate_cancels_readme_and_reentry_reads_again(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -4179,7 +4223,7 @@ fn deactivate_cancels_readme_and_reentry_reads_again(app: &mut TestAppContext) {
     pump(&runtime, visual);
 }
 
-/// 宽窗列表持焦后缩窄会卸载列表；焦点必须交给可见详情，反向切回列表也对称。
+/// When the wide window list is focused and then narrowed down, the list will be unmounted. The focus must be moved to the visible details. Reverting back to the list also follows the same principle.
 #[gpui_kit::test]
 fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
@@ -4224,8 +4268,9 @@ fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) 
     });
 }
 
-/// 商店来源弹层按 Enter 触发保存而不提前关闭或锁死；保存失败后可正常取消并再次打开，
-/// 保存成功后由 `apply_catalog_source` 关闭并刷新目录。
+/// The popover from the store source can be saved by pressing Enter, without having to close or
+/// lock it in advance. If the save fails, you can cancel and reopen it again. After successful
+/// saving, it will be closed by `apply_catalog_source` and the directory will be refreshed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4264,7 +4309,7 @@ fn catalog_source_enter_submits_without_locking_and_closes_on_apply(app: &mut Te
         assert_eq!(page.source_pending.as_deref(), Some(new_url));
     });
 
-    // 保存失败后仍可按 Escape 正常关闭，再次打开绝不锁死。
+    // Even if the save operation fails, you can still close the application using the Escape key. The application will not be locked once it is reopened.
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.fail_catalog_source_save("保存失败".to_owned(), cx);
@@ -4304,8 +4349,10 @@ fn catalog_source_enter_submits_without_locking_and_closes_on_apply(app: &mut Te
     });
 }
 
-/// 在 `state.enabled` 中已登记为 `false` 的市场与本地插件保持正常“已禁用”状态，
-/// 不得误判为未确认 drop-in，市场插件仍展示 README/三页签/仓库/更新入口与“启用”按钮。
+/// In `state.enabled`, the markets registered as `false` remain in a “disabled” state. It is
+/// important not to mistakenly assume that these are unconfirmed drop-ins. The market plugins still
+/// display the README file, three tabs, a repository section, an update button, and an “enable”
+/// button.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4382,7 +4429,7 @@ fn registered_disabled_extension_is_not_treated_as_drop_in(app: &mut TestAppCont
         );
     });
 
-    // 纯本地已登记但停用插件也不得误判为“手动放入/确认并启用”。
+    // It is important to avoid misclassifying purely local, registered plugins that have been disabled as having been manually added/activated.
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.select(SelectedEntry::Plugin(local_id.clone()), cx);
@@ -4408,8 +4455,10 @@ fn registered_disabled_extension_is_not_treated_as_drop_in(app: &mut TestAppCont
     });
 }
 
-/// 孤儿数据在独立分组与市场目录详情均暴露“清理残留扩展数据…”并完成 `Confirmation::DeleteData` 闭环；
-/// 仍已安装/待卸载的扩展则受生命周期保护禁用删除。
+/// orphan data is exposed in both the independent group and market catalog details, with the
+/// "cleanup residual extension data..." process completed and the `Confirmation::DeleteData`
+/// end-to-end process finished; extensions that are still installed/unmounted are protected by the
+/// lifecycle mechanism and cannot be deleted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4449,7 +4498,7 @@ fn orphan_data_cleanup_flow_and_installed_delete_protection(app: &mut TestAppCon
         "从目录条目打开孤儿数据扩展详情也必须暴露清理残留扩展数据入口"
     );
 
-    // 选中不在市场目录中的孤儿数据条目，点击清理按钮并确认完成清理。
+    // Select the orphan data entries that are not listed in the market directory, click the “Cleanup” button, and confirm the completion of the cleanup process.
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.select(SelectedEntry::Plugin(orphan_local.clone()), cx);
@@ -4500,7 +4549,7 @@ fn orphan_data_cleanup_flow_and_installed_delete_protection(app: &mut TestAppCon
         );
     });
 
-    // 对仍已安装扩展的保护判定：必须禁止删除并给出清晰原因。
+    // For those extensions that are still installed, protection measures must be taken to prevent their deletion. Clear reasons should also be provided for such actions.
     let (disabled, reason) =
         super::detail_sections::delete_data_protection(false, false, true, false);
     assert!(disabled);
@@ -4511,7 +4560,7 @@ fn orphan_data_cleanup_flow_and_installed_delete_protection(app: &mut TestAppCon
     assert!(reason_pending.is_some());
 }
 
-/// 分类空态提供“清除筛选”按钮，点击后一键复位分类与搜索条件。
+/// In the empty category view, there is a “Clear Filters” button. Clicking on this button allows you to reset both the categories and search conditions with just one click.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4546,8 +4595,10 @@ fn category_empty_state_clears_filter_and_search(app: &mut TestAppContext) {
     });
 }
 
-/// 页头在不同加载/错误/提示状态下高度保持恒定，不挤动下方工具栏与列表；
-/// 无重试动作的状态气泡提供“关闭”按钮并在点击后清除 `self.status` 且关闭气泡。
+/// The height of the page header remains constant regardless of the current loading status, errors,
+/// or warnings. The toolbar and list below the header do not get compressed. In cases where
+/// retrying is not necessary, a “Close” button is provided for the notification bubble. Upon
+/// clicking this button, `self.status` will be cleared, and the notification bubble will disappear.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4622,7 +4673,7 @@ fn header_height_stays_constant_and_status_dismiss_clears_status(app: &mut TestA
     );
 }
 
-/// 已经完成读取并匹配当前选中插件的 README 缓存在 `deactivate` 后保留，切回扩展页不闪断也不重复拉取。
+/// The reading and matching of the README files associated with the currently selected plugins have been completed. These files are stored in `deactivate` for later use. When returning to the extended page, there will be no interruptions or redundant downloads.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4670,7 +4721,7 @@ fn deactivate_preserves_cached_readme_until_selection_changes(app: &mut TestAppC
     );
 }
 
-/// `self.writing` 期间在详情头部展示写阶段忙态指示器，操作完成回读后清零。
+/// During `self.writing`, a busy indicator is displayed at the details section during the write phase. This indicator is cleared after the read-back operation is completed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4722,7 +4773,7 @@ fn writing_state_exposes_stage_indicator_and_clears_on_finish(app: &mut TestAppC
     );
 }
 
-/// 空或无效 `repository` 地址不渲染无用的“仓库”按钮；宽窗方向键选中与点击一样置 `back_to_list = false`。
+/// If the address is empty or invalid, the "Repository" button will not be rendered. In the case of a wide window direction key selection, the state will be set to `back_to_list = false`, just like when clicking.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4773,7 +4824,7 @@ fn empty_or_invalid_repository_omits_button_and_wide_arrow_unifies_back_to_list(
     );
 }
 
-/// 取消首次网络目录刷新后不能永久卡死在“正在读取市场目录…”，必须回落到可提供刷新和改源的恢复空态。
+/// After canceling the first network directory refresh, it is not possible to remain stuck in “Reading market directory…” permanently. The system must return to the recovery state where refreshing and changing sources are possible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4832,8 +4883,10 @@ fn cancelling_initial_catalog_refresh_falls_back_to_recoverable_empty_state(
     );
 }
 
-/// `dev_link` 开发链接扩展必须被 `update_selection` 与 `update_candidates` 跳过，
-/// 详情页展示解除开发链接说明；非 drop-in 冲突错误必须保留 `error.public_message()` 具体原因。
+/// `dev_link` development-related extensions must be skipped in `update_selection` and
+/// `update_candidates`. Details regarding how to resolve these issues can be found on the relevant
+/// pages. For errors that are not due to drop-in conflicts, the specific reason for
+/// `error.public_message()` must be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4892,7 +4945,7 @@ fn dev_link_excluded_from_updates_and_conflict_preserves_specific_reason(app: &m
         "dev_link 详情必须展示解除开发链接说明"
     );
 
-    // 验证非 drop-in Conflict 错误保留具体业务原因。
+    // It is necessary to specify the specific business reasons for any non-drop-in Conflict errors.
     let target = selection(&normal_plugin, "1.0.0", Some(&snapshot.identity)).unwrap();
     visual.update(|_, app| {
         page.update(app, |page, cx| {
@@ -4911,8 +4964,9 @@ fn dev_link_excluded_from_updates_and_conflict_preserves_specific_reason(app: &m
     });
 }
 
-/// 启停或确认 drop-in 即使不写入 `overview.pending`，只要回执 `restart_required == true`，
-/// 页头也必须立即展示“立即重启”按钮；同时 `render_catalog_detail` 中损坏条目只展示卸载入口。
+/// Even if no `overview.pending` is written, as long as `restart_required == true` is returned, the
+/// "Restart Now" button must be displayed immediately at the page header. Additionally, for entries
+/// that are damaged in `render_catalog_detail`, only the unmount entry will be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4990,7 +5044,7 @@ fn restart_required_shows_header_restart_and_corrupt_catalog_entry_hides_toggle(
     );
 }
 
-/// 来源编辑器保存失败后取消关闭再重开，必须清零旧的 `source_error` 不再残留。
+/// If the save operation in the source editor fails, cancel it and reopen the editor. The old `source_error` must be cleared to prevent any residual data from remaining.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -5022,7 +5076,7 @@ fn catalog_source_cancel_and_reopen_clears_stale_source_error(app: &mut TestAppC
         );
     });
 
-    // Escape 关闭弹层走 clear_source_dialog，旧错误应立刻清零，重开不再残留。
+    // Escape closes the popover and exits the clear_source_dialog. Old errors should be cleared immediately, and no remnants will remain after reopening.
     visual.simulate_keystrokes("escape");
     pump(&runtime, visual);
     visual.update(|window, app| {
@@ -5040,8 +5094,10 @@ fn catalog_source_cancel_and_reopen_clears_stale_source_error(app: &mut TestAppC
     });
 }
 
-/// 扩展详情正文容器必须将长简介与 Markdown README 约束在右侧详情栏宽度内自动换行，
-/// 不能因缺少 `min_w(0)` 在 flex 行容器内撑开到无换行内容宽度而水平裁切。
+/// The expansion details container must ensure that long introductions and Markdown-formatted
+/// README texts are wrapped automatically within the width of the right-side details panel. It is
+/// important to avoid horizontal cutting of the content due to insufficient space for `min_w(0)` to
+/// expand beyond the boundaries of the flex panel.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -5092,9 +5148,9 @@ fn detail_body_wraps_long_overview_and_readme_within_pane(app: &mut TestAppConte
     });
 }
 
-/// 测试与验收读取当前生效来源；运行态只能经设置保存回执切换，不暴露可变入口。
+/// Testing and acceptance processes involve reading the currently effective source. In the running state, only through proper configuration can a record be saved; no variable entries are allowed.
 ///
-/// 访问器只服务断言，放在测试模块里，生产源码不必为测试构建保留入口。
+/// The accessor only serves the assertion, and it is placed in the test module. There is no need to reserve an entry for testing in the production source code.
 ///
 /// @author kongweiguang
 impl ExtensionsPage {
@@ -5102,23 +5158,23 @@ impl ExtensionsPage {
         self.service.source_url()
     }
 
-    /// 测试与验收读取来源保存是否仍在等待回执；运行态不暴露可变入口。
+    /// Testing and acceptance phase: verifying that the sources for reading data are still being processed, and there are no pending acknowledgments. In the running state, no mutable entries should be exposed.
     ///
     /// @author kongweiguang
     pub(crate) fn catalog_source_saving(&self) -> bool {
         self.source_saving
     }
 
-    /// 测试与验收读取来源保存失败原因；没有错误时返回 None。
+    /// Failed to save test and acceptance data sources. Returns None if there are no errors.
     ///
     /// @author kongweiguang
     pub(crate) fn catalog_source_error(&self) -> Option<&str> {
         self.source_error.as_deref()
     }
 
-    /// 测试从真实页面入口提交来源，确保面板保存路径与页面待确认状态一致。
+    /// The test involves submitting requests from real-page entries, ensuring that the panel’s storage path matches the status of the pages being verified.
     ///
-    /// 只用于 UI 测试：生产路径必须由用户点击保存按钮触发，不能绕过忙碌门禁。
+    /// Only used for UI testing: The production path must be triggered by the user clicking the save button; it cannot bypass the busy gate.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_source_url_for_test(
@@ -5132,10 +5188,11 @@ impl ExtensionsPage {
         self.request_source_save(cx);
     }
 
-    /// 可见行投影保留给测试断言；生产渲染和键盘导航使用完整条目序列。
+    /// It can be seen that the row projection is reserved for testing assertions; the production render and keyboard navigation use the full sequence of entries.
     ///
-    /// 生产路径不再消费它，避免两套索引再次分叉，因此实现留在测试模块，
-    /// 源码只保留 `list_entries` 这一份真实投影。
+    /// The production path no longer consumes this data, thereby preventing another divergence of
+    /// the two indexes. Therefore, this implementation is kept in the test module. Only one copy of
+    /// the source code remains, which actually represents the true projection of `list_entries`.
     ///
     /// @author kongweiguang
     fn visible_rows(&self, plugins: &[CatalogPlugin], query: &str) -> Vec<ExtensionRow> {

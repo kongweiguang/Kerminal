@@ -1,4 +1,4 @@
-//! 焦点上下文分类与 chord 焦点身份追踪。
+//! Focused context classification and chord-based focus tracking.
 //!
 //! @author kongweiguang
 
@@ -8,10 +8,12 @@ use super::keybindings::KeybindingFocusScope;
 
 const TEXT_INPUT_CONTEXTS: [&str; 3] = ["Input", "TextInput", "KerminalTextInput"];
 
-/// 按 GPUI 当前焦点路径分类快捷键作用域；任何文本控件优先于其工作区/终端祖先。
+/// Category shortcuts for the workspace based on the current focus path of GPUI; any text control takes precedence over its workspace/terminal ancestors.
 ///
-/// Kit 输入框使用通用 `Input` context，不能只依赖 Kerminal 自定义标记；将输入检查放在
-/// Terminal 之前，避免左栏搜索和右侧 Agent 输入误触发继承自祖先的工作区快捷键。
+/// The Kit input box uses a universal `Input` context, and cannot rely solely on Kerminal custom
+/// markers. Input validation should be performed before the Terminal section, to prevent accidental
+/// triggering of workspace shortcuts inherited from the parent workspace during left-side search or
+/// right-side agent input operations.
 pub(super) fn classify_focus_scope(
     contexts: &[KeyContext],
     modal_active: bool,
@@ -34,13 +36,15 @@ pub(super) fn classify_focus_scope(
     KeybindingFocusScope::App
 }
 
-/// 判断当前焦点路径是否落在系统或应用的文本编辑控件中。
+/// Determine whether the current focus path lies within the text editing controls of the system or application.
 pub(super) fn is_text_input_context(contexts: &[KeyContext]) -> bool {
     context_present(contexts, &TEXT_INPUT_CONTEXTS)
 }
 
-/// 模态只阻断底层动作，不吞焦点文本框依赖的原生字符；修饰快捷键仍由模态处理。
-/// AltGr/死键沿用平台的字符优先事实，不以 ASCII 白名单猜测键盘布局。
+/// The modal only blocks underlying actions, without affecting the native characters that depend on
+/// the focus text box. The modification of shortcut keys is still handled by the modal.
+/// AltGr/deadkeys continue to follow the platform's character priority principle, and do not use
+/// the ASCII allowlist to guess keyboard layouts.
 pub(super) fn modal_key_uses_platform_text(contexts: &[KeyContext], event: &KeyDownEvent) -> bool {
     if !is_text_input_context(contexts) {
         return false;
@@ -60,12 +64,12 @@ pub(super) fn modal_key_uses_platform_text(contexts: &[KeyContext], event: &KeyD
             .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
-/// 活动预编辑期间把 pane 按键留给平台 IME，避免菜单、快捷键或 PTY 抢走候选键。
+/// During the pre-editing phase of the activity, it’s important to reserve the keys for the platform’s IME. This prevents the menu options, shortcut keys, or other functions from taking over these keys.
 pub(super) fn pane_key_is_owned_by_ime(ime_composing: bool) -> bool {
     ime_composing
 }
 
-/// 组合文本尚未提交时隐藏候选 UI，防止旧候选看起来仍可接受。
+/// The candidate UI is hidden until the combined text is submitted, to prevent old candidates from appearing to be still acceptable.
 pub(super) fn suggestion_overlays_visible(
     ime_composing: bool,
     menu_matches_binding: bool,
@@ -74,21 +78,21 @@ pub(super) fn suggestion_overlays_visible(
     !ime_composing && (menu_matches_binding || has_inline_ghost)
 }
 
-/// 在整条焦点路径搜索一个或多个 context 名称，保留祖先 scope 供后续优先级判定。
+/// Search for one or more context names along the entire path. Keep the ancestor scope for subsequent priority determination purposes.
 fn context_present(contexts: &[KeyContext], names: &[&str]) -> bool {
     contexts
         .iter()
         .any(|context| names.iter().any(|name| context.contains(name)))
 }
 
-/// 跟踪当前 GPUI 焦点；chord 只在同一个具体控件获得两次按键时保持有效。
+/// Tracks the current GPUI focus. The “chord” mechanism only remains effective when the same control is pressed twice within a certain period of time.
 pub(super) struct KeybindingFocusTracker<T> {
     focused: Option<T>,
     initialized: bool,
 }
 
 impl<T> Default for KeybindingFocusTracker<T> {
-    /// 初始焦点尚未观察，首个事件将建立明确边界并清掉可能残留的 chord。
+    /// The initial focus has not yet been observed. The first event will establish clear boundaries and remove any possible remaining “chords”.
     fn default() -> Self {
         Self {
             focused: None,
@@ -98,7 +102,7 @@ impl<T> Default for KeybindingFocusTracker<T> {
 }
 
 impl<T: PartialEq> KeybindingFocusTracker<T> {
-    /// 保存当前焦点并返回其是否不同于上次观察值；首次观察也视为边界。
+    /// Save the current focus and determine whether it differs from the last observed value. The first observation is also considered as a boundary.
     pub(super) fn observe(&mut self, focused: Option<T>) -> bool {
         let changed = !self.initialized || self.focused != focused;
         self.focused = focused;
@@ -106,7 +110,7 @@ impl<T: PartialEq> KeybindingFocusTracker<T> {
         changed
     }
 
-    /// 明确的 Tab 或中心面板切换会让旧焦点身份失效，即使 GPUI 尚未报告新焦点。
+    /// A clear switch between the tab-based interface and the central panel will cause the previous focus to become ineffective, even if the GPUI has not yet reported the new focus.
     pub(super) fn reset(&mut self) {
         self.focused = None;
         self.initialized = false;

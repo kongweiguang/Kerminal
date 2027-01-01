@@ -1,4 +1,4 @@
-//! 画布坐标和远端输入的纯逻辑回归，不启动窗口或访问用户配置。
+//! Pure-logic regression for canvas coordinates and remote input, without starting a window or touching user configuration.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::{
 };
 use gpui_kit::{Keystroke, Modifiers};
 
-/// 直接构造实际 GPUI 键名，避免解析器对大写和符号的修饰键归一化掩盖平台输入。
+/// Constructs real GPUI key names directly, avoiding parser normalization of uppercase/symbol modifiers masking platform input.
 fn stroke(key: &str) -> Keystroke {
     Keystroke {
         key: key.to_owned(),
@@ -16,7 +16,7 @@ fn stroke(key: &str) -> Keystroke {
     }
 }
 
-/// 使用明确期望值检查按下和释放，防止扩展位或释放状态在同一键上不一致。
+/// Uses explicit expectations for press and release, preventing inconsistent extended bits or release state on the same key.
 fn assert_key(key: &str, scancode: u8, extended: bool) {
     let encoder = RdpKeyboardEncoder::default();
     for pressed in [true, false] {
@@ -32,7 +32,7 @@ fn assert_key(key: &str, scancode: u8, extended: bool) {
     }
 }
 
-/// 字母和数字使用 XT 物理键位的非连续表，大小写不改变扫描码。
+/// Letters and digits use the non-contiguous XT physical-position table; casing does not change the scancode.
 #[test]
 fn rdp_input_maps_all_letters_and_digits() {
     for (key, scancode) in [
@@ -78,7 +78,7 @@ fn rdp_input_maps_all_letters_and_digits() {
     }
 }
 
-/// Windows 和 Linux 均可能把 Shift 后的符号作为键名，仍须映射到同一物理位置。
+/// Windows and Linux may both report shifted symbols as key names; they must still map to the same physical position.
 #[test]
 fn rdp_input_maps_shifted_and_unshifted_us_punctuation() {
     for (unshifted, shifted, scancode) in [
@@ -109,7 +109,7 @@ fn rdp_input_maps_shifted_and_unshifted_us_punctuation() {
     }
 }
 
-/// 功能键、编辑键和扩展导航键分别验证标准码，避免小键盘与方向键混淆。
+/// Function, editing, and extended navigation keys each verify standard codes, avoiding numpad/arrow-key confusion.
 #[test]
 fn rdp_input_maps_navigation_function_and_lock_keys() {
     for (key, code, extended) in [
@@ -149,7 +149,7 @@ fn rdp_input_maps_navigation_function_and_lock_keys() {
     }
 }
 
-/// 契约无法表达 Pause 的 E1 前缀时明确拒绝，不能误触发 NumLock。
+/// When the contract cannot express Pause's E1 prefix, reject explicitly instead of misfiring NumLock.
 #[test]
 fn rdp_input_rejects_unrepresentable_or_unknown_keys() {
     let encoder = RdpKeyboardEncoder::default();
@@ -158,7 +158,7 @@ fn rdp_input_rejects_unrepresentable_or_unknown_keys() {
     }
 }
 
-/// 远端系统组合键的按下顺序和逆序释放必须完整，防止遗漏释放造成远端卡键。
+/// Remote system combos must press in order and release in exact reverse, preventing stuck keys from missed releases.
 #[test]
 fn rdp_input_encodes_special_combinations_in_order() {
     use RdpEncodedInput::KeyScancode as Key;
@@ -258,7 +258,7 @@ fn rdp_input_encodes_special_combinations_in_order() {
     }
 }
 
-/// 修饰键快照只发送发生变化的键；失焦释放全部并可安全重复调用。
+/// Modifier snapshots only send keys that changed; losing focus releases everything and is safely repeatable.
 #[test]
 fn rdp_input_tracks_modifier_transitions_and_focus_loss() {
     use RdpEncodedInput::KeyScancode as Key;
@@ -347,7 +347,7 @@ fn rdp_input_tracks_modifier_transitions_and_focus_loss() {
     );
 }
 
-/// IME 提交支持中文、补充平面字符与多个字符，不把控制字符当作可打印输入。
+/// IME commit supports Chinese, supplementary-plane characters, and multi-character input without treating control characters as printable.
 #[test]
 fn rdp_input_encodes_committed_unicode_and_skips_c0() {
     use RdpEncodedInput::UnicodeChar as Char;
@@ -391,7 +391,7 @@ fn rdp_input_encodes_committed_unicode_and_skips_c0() {
     assert!(RdpKeyboardEncoder::encode_ime_text("").is_empty());
 }
 
-/// 只把专用退出快捷键留给本地，其他 Ctrl+Alt+Shift 组合仍可传给远端。
+/// Only the dedicated exit shortcut stays local; other Ctrl+Alt+Shift combos still pass through to the remote.
 #[test]
 fn rdp_input_detects_dedicated_capture_release_shortcut() {
     for (key, expected) in [
@@ -410,7 +410,7 @@ fn rdp_input_detects_dedicated_capture_release_shortcut() {
     }
 }
 
-/// Fit 模式严格按图像命中：横向黑边和纵向黑边均不得发送远端点击。
+/// Fit mode hits strictly by image: neither horizontal nor vertical letterboxing may send remote clicks.
 #[test]
 fn rdp_input_fit_mapping_excludes_letterbox_and_pillarbox() {
     let letterbox = RdpViewportGeometry::new(800.0, 800.0, 1600, 900, true);
@@ -436,7 +436,7 @@ fn rdp_input_fit_mapping_excludes_letterbox_and_pillarbox() {
     assert_eq!(pillarbox.map_pointer(900.0, 300.0), None);
 }
 
-/// 原生尺寸小于视口时居中，溢出时从左上角开始并可准确命中滚动后的四角。
+/// Smaller-than-viewport native sizes center; overflow starts at the top-left and scroll-corrected corners must hit accurately.
 #[test]
 fn rdp_input_native_mapping_handles_centering_and_scrolling() {
     let smaller = RdpViewportGeometry::new(1000.0, 800.0, 600, 400, false);
@@ -461,7 +461,7 @@ fn rdp_input_native_mapping_handles_centering_and_scrolling() {
     assert_eq!(mixed.map_pointer(100.0, 0.0), Some((0, 100)));
 }
 
-/// 1:1 画布上的整数坐标必须保持原像素，避免除法舍入让鼠标事件偏移。
+/// Integer coordinates on a 1:1 canvas must keep exact pixels, avoiding division-rounding mouse offsets.
 #[test]
 fn rdp_input_native_mapping_keeps_integer_pixel_positions() {
     let geometry = RdpViewportGeometry::new(800.0, 600.0, 3000, 2000, false);
@@ -470,7 +470,7 @@ fn rdp_input_native_mapping_keeps_integer_pixel_positions() {
     }
 }
 
-/// 无效或尚未布局的尺寸和非有限指针不产生坐标，避免除零与饱和转换产生误点击。
+/// Invalid or unlaid-out sizes and non-finite pointers produce no coordinates, preventing divide-by-zero and saturating-conversion misclicks.
 #[test]
 fn rdp_input_invalid_geometry_never_maps_a_pointer() {
     for (width, height, remote_width, remote_height) in [

@@ -1,4 +1,4 @@
-//! 文件宿主的 Root 导航与编辑器回执回归；文件端口全部为内存实现。
+//! The root navigation and editor feedback of the file host have regressed; all file ports are implemented in memory.
 //!
 //! @author kongweiguang
 
@@ -35,17 +35,17 @@ use tokio::{runtime::Runtime, sync::Notify};
 use crate::features::workspace_controller::{WorkspaceController, WorkspaceRestoreFailure};
 use crate::root::AppServices;
 
-/// 所有端点只读内存正文，跨主机测试不会访问磁盘、网络或真实用户根。
+/// All endpoints use read-only memory for storing data. Cross-host tests do not involve access to disks, networks, or real users.
 struct MemoryFiles;
 
 #[async_trait]
 impl FileAccessProvider for MemoryFiles {
-    /// 完整端点身份由生产服务保留，fixture 不以协议差异拒绝读取。
+    /// The complete endpoint identity is retained by the production service. Fixtures do not reject reads due to protocol differences.
     fn supports(&self, _: &FileEndpoint) -> bool {
         true
     }
 
-    /// 本组不模拟目录内容，防止把导航状态测试误称为目录 I/O 验收。
+    /// This group does not simulate directory contents, thereby avoiding the risk of mistaking navigation state tests for actual directory I/O acceptance tests.
     async fn list_directory(
         &self,
         _: CancellationToken,
@@ -56,7 +56,7 @@ impl FileAccessProvider for MemoryFiles {
         ))
     }
 
-    /// 不经预览入口读取正文，保持测试只覆盖生产编辑用例。
+    /// Do not read the main content through the preview interface. Ensure that the testing only covers production editing use cases.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -66,7 +66,7 @@ impl FileAccessProvider for MemoryFiles {
         Err(AppError::unsupported("memory fixture does not preview"))
     }
 
-    /// 同一正文与 revision 允许真实编辑器计算 dirty，不伪造 UI 标志。
+    /// The same text and revisions can be used to trigger calculations for the “dirty” flag, without attempting to manipulate UI indicators.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -88,7 +88,7 @@ impl FileAccessProvider for MemoryFiles {
         })
     }
 
-    /// 保存不是本次导航测试目标，明确拒绝而不伪造写入成功。
+    /// Saving is not a target of this navigation test. The request is clearly rejected, and no successful write operation is performed.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -97,12 +97,12 @@ impl FileAccessProvider for MemoryFiles {
         Err(AppError::unsupported("memory fixture does not write"))
     }
 
-    /// 禁止 fixture 意外创建真实目录。
+    /// It is prohibited to create actual directories during the process of setting up fixtures.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("memory fixture does not mutate"))
     }
 
-    /// 禁止 fixture 意外重命名真实文件。
+    /// It is prohibited to accidentally rename real files using fixtures.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -112,12 +112,12 @@ impl FileAccessProvider for MemoryFiles {
         Err(AppError::unsupported("memory fixture does not mutate"))
     }
 
-    /// 禁止 fixture 意外修改真实权限。
+    /// It is prohibited to modify the actual permissions of fixtures unexpectedly.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("memory fixture does not mutate"))
     }
 
-    /// 禁止 fixture 意外删除真实文件。
+    /// It is prohibited to accidentally delete the actual files through the fixture.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -128,17 +128,17 @@ impl FileAccessProvider for MemoryFiles {
     }
 }
 
-/// 书签不属于宿主导航，使用无持久副作用的端口。
+/// Bookmarks are not part of the host's navigation system. They use ports that have no persistent side effects.
 struct NoBookmarks;
 
 #[async_trait]
 impl FileBookmarkRepository for NoBookmarks {
-    /// 不读取真实书签，以免 fixture 引入用户状态。
+    /// Do not read real bookmarks, to avoid introducing user state into the fixture.
     async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
 
-    /// 不允许导航测试顺带写入书签。
+    /// It is not allowed to write bookmarks while performing navigation tests.
     async fn set(
         &self,
         _: CancellationToken,
@@ -151,7 +151,7 @@ impl FileBookmarkRepository for NoBookmarks {
     }
 }
 
-/// 交替推进两个真实执行器，确保断言覆盖异步回执而不依赖固定休眠。
+/// Alternately activate both real executors to ensure that the assertion covers asynchronous notifications without relying on fixed sleep periods.
 fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..32 {
         visual.run_until_parked();
@@ -160,12 +160,12 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 复用既有 Root 假服务，只注入内存编辑器并显式安装空工作区，不启动普通持久化服务。
+/// Reuse the existing Root fake service, only inject the memory editor and explicitly install an empty workspace. Do not start the regular persistent service.
 fn fixture(app: &mut TestAppContext) -> (Runtime, Entity<RootView>, &mut VisualTestContext) {
     fixture_with(app, |services| services)
 }
 
-/// 在隔离 Root 装配上叠加测试指定的冻结服务，避免每个门禁用例复制整套假端口。
+/// Overlay the frozen services specified in the test on the isolated Root assembly, to avoid duplicating the entire set of fake ports for each gate use case.
 fn fixture_with(
     app: &mut TestAppContext,
     configure: impl FnOnce(AppServices) -> AppServices,
@@ -193,7 +193,7 @@ fn fixture_with(
     (runtime, root, visual)
 }
 
-/// 冻结启用视图只关闭指定主机类型，其余核心贡献保持以 `kerminal` 静态注册；用于验证协议门禁。
+/// The frozen enablement view only disables the specified host type, while the rest of the cores continue to be registered statically as `kerminal`. It is used to verify the protocol gate.
 ///
 /// @author kongweiguang
 fn gated_plugins(disabled: &[&str]) -> Arc<PluginRegistry> {
@@ -235,7 +235,7 @@ fn gated_plugins(disabled: &[&str]) -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("valid gated registry"))
 }
 
-/// 权威确认回执的三种测试结局：配置中缺失、持久协议与读取失败。
+/// There are three possible outcomes when verifying the authority confirmation receipt: missing in configuration, persistent protocol issues, or read failure.
 #[derive(Clone, Copy)]
 enum FixtureHostLookup {
     Absent,
@@ -243,15 +243,17 @@ enum FixtureHostLookup {
     Failed,
 }
 
-/// 只实现读取路径的主机仓储；写操作显式失败，避免夹具触碰真实配置目录。
+/// Only read operations are allowed on the host storage; write operations fail explicitly, preventing the fixture from accessing the actual configuration directory.
 struct FixtureHosts {
     control: FixtureHostControl,
 }
 
-/// 夹具读取句柄：可在恢复完成后切换后续权威读取的结局，并可选挂起请求。
+/// Handle reading: After the recovery is completed, you can switch to the subsequent authoritative reading mode. You can also choose to suspend the request.
 ///
-/// 文件目标名称解析也会走同一个主机服务；因此断言不能只数总读取次数，而是用
-/// “切换为失败后目录仍不得创建”反证激活确实重新确认，而不是复用旧结论。
+/// The resolution of file target names also involves the same host service. Therefore, the
+/// assertion cannot simply count the total number of reads. Instead, it should use the condition
+/// “failure to create in the directory after switching” as a counterproof to confirm that the
+/// reconfirmation is indeed necessary, rather than reusing the old conclusion.
 #[derive(Clone)]
 struct FixtureHostControl {
     lookup: Arc<std::sync::Mutex<FixtureHostLookup>>,
@@ -261,22 +263,22 @@ struct FixtureHostControl {
 }
 
 impl FixtureHostControl {
-    /// 只改变后续读取的返回，不触碰已完成的恢复状态。
+    /// Only the results of subsequent reads are changed, without affecting the already completed recovery process.
     fn set_lookup(&self, lookup: FixtureHostLookup) {
         *self.lookup.lock().expect("fixture host lookup") = lookup;
     }
 
-    /// 已发起的权威读取次数；用于确认竞态用例确实制造了在途窗口。
+    /// The number of authoritative reads that have been initiated; used to confirm that the race condition use case indeed creates a pending window.
     fn loads(&self) -> usize {
         self.loads.load(Ordering::SeqCst)
     }
 
-    /// 控制后续读取是否挂起；测试用它把确认稳定停在回执之前。
+    /// Determines whether subsequent reads should be delayed. It’s useful for testing scenarios where confirmation needs to be delayed before the receipt is sent.
     fn set_blocked(&self, blocked: bool) {
         self.blocked.store(blocked, Ordering::SeqCst);
     }
 
-    /// 放行已挂起的读取，并让后续读取按当前结局直接完成。
+    /// Allows the currently pending reads to proceed, ensuring that subsequent reads are completed according to the current outcome.
     fn release(&self) {
         self.blocked.store(false, Ordering::SeqCst);
         if let Some(notify) = &self.notify {
@@ -287,22 +289,24 @@ impl FixtureHostControl {
 
 #[async_trait]
 impl HostManagementRepository for FixtureHosts {
-    /// 夹具不提供配置写权限。
+    /// The fixture does not provide permissions for configuration modification.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Err(AppError::unsupported(
             "fixture host repository is read only",
         ))
     }
 
-    /// 导航目录保持为空，确保测试只观察 `load_host` 的权威协议确认。
+    /// The navigation directory remains empty. This ensures that the test only examines the authoritative protocols related to `load_host`.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(Arc::from([]))
     }
 
-    /// 按测试结局返回持久协议、缺失身份或读取失败；失败不能被当成缺失放行。
+    /// If the test results indicate persistent issues, missing identities, or failed reads, the test results should be considered valid. Failure cannot be treated as a sign of deficiency.
     ///
-    /// 先计数再等待门闩，测试可以据此确认请求已发出且仍未被回执消费；结局在等待
-    /// 之后读取，允许测试在在途期间切换后续请求的返回。
+    /// First, count the number of requests, then wait for the door to be closed. This allows
+    /// testing to confirm that the request has been sent and that no acknowledgments have been
+    /// consumed yet. The outcome is read after waiting, allowing testing to switch between
+    /// different requests during their processing.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         self.control.loads.fetch_add(1, Ordering::SeqCst);
         if self.control.blocked.load(Ordering::SeqCst)
@@ -320,7 +324,7 @@ impl HostManagementRepository for FixtureHosts {
         }
     }
 
-    /// 夹具不保存主机。
+    /// The fixture does not save the host device.
     async fn save_host(
         &self,
         _: HostId,
@@ -332,19 +336,19 @@ impl HostManagementRepository for FixtureHosts {
         ))
     }
 
-    /// 夹具不删除主机。
+    /// The fixture does not delete the host.
     async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
         Err(AppError::unsupported(
             "fixture host repository is read only",
         ))
     }
 
-    /// 空分组让导航保持“未同步”而不是伪造持久主机条目。
+    /// Empty groups help keep the navigation status as “unsynchronized”, rather than creating fake persistent host entries.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot::default())
     }
 
-    /// 夹具不保存分组。
+    /// The fixture does not save any groups.
     async fn save_group(
         &self,
         _: HostGroupDraft,
@@ -355,7 +359,7 @@ impl HostManagementRepository for FixtureHosts {
         ))
     }
 
-    /// 夹具不删除分组。
+    /// The fixture does not delete the group.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -369,7 +373,7 @@ impl HostManagementRepository for FixtureHosts {
     }
 }
 
-/// 构造最小持久主机身份；字段只服务协议判定，不携带凭据或真实端点。
+/// Constructs a minimal persistent host identity. This field is used solely for protocol validation purposes, and does not contain any credentials or actual endpoints.
 fn fixture_managed_host(id: HostId, protocol: RemoteProtocol) -> ManagedHost {
     ManagedHost {
         id,
@@ -400,12 +404,12 @@ fn fixture_managed_host(id: HostId, protocol: RemoteProtocol) -> ManagedHost {
     }
 }
 
-/// 注入同一冻结启用视图的主机服务，保证导航与恢复共享协议门禁。
+/// Inject the host services from the same frozen enabled view to ensure that navigation and recovery share the same protocol gate.
 fn host_service(lookup: FixtureHostLookup, disabled: &[&str]) -> HostManagementService {
     observed_host_service(lookup, disabled, None).0
 }
 
-/// 可观察或可切换读取结局的主机服务；`notify` 只用于需要挂起权威读取的关闭竞态用例。
+/// Host services that can observe or switch between different read outcomes; `notify` is only used for use cases where authoritative reading needs to be suspended to avoid race conditions.
 fn observed_host_service(
     lookup: FixtureHostLookup,
     disabled: &[&str],
@@ -426,7 +430,7 @@ fn observed_host_service(
     )
 }
 
-/// 端点仅包含不可连接的测试身份，文件路径变化不得改变同一主机宿主。
+/// The endpoint only contains test identities that cannot be connected. The file path should not be changed on the same host.
 fn remote(host: &str, path: &str) -> FileEndpoint {
     FileEndpoint::Remote {
         host_id: HostId::parse(host).expect("fixture host"),
@@ -434,7 +438,7 @@ fn remote(host: &str, path: &str) -> FileEndpoint {
     }
 }
 
-/// 普通打开调用生产入口，而不是在测试里手动拼接顶层 FileWorkspace。
+/// It automatically calls the production entry point, rather than requiring manual concatenation of the top-level FileWorkspace in the testing phase.
 fn open(root: &Entity<RootView>, visual: &mut VisualTestContext, endpoint: FileEndpoint) -> TabId {
     visual.update(|window, app| {
         root.update(app, |root, cx| {
@@ -450,7 +454,7 @@ fn open(root: &Entity<RootView>, visual: &mut VisualTestContext, endpoint: FileE
     })
 }
 
-/// 只改控制器已提交的活动标签，模拟用户切走/切回；不触发额外的恢复入口。
+/// Only the activity tags of controllers that have already been submitted are modified. This simulates a user switching between states; no additional recovery mechanisms are triggered.
 fn activate_committed_tab(root: &Entity<RootView>, visual: &mut VisualTestContext, tab: &TabId) {
     visual.update(|_window, app| {
         root.update(app, |root, _cx| {
@@ -464,7 +468,7 @@ fn activate_committed_tab(root: &Entity<RootView>, visual: &mut VisualTestContex
     });
 }
 
-/// 只从 controller 读取权威状态，避免测试误把运行态副本当作已提交导航。
+/// Only read the authoritative state from the controller, to avoid testing situations where the running copy of the data is mistakenly considered to be already committed.
 fn owner_state(root: &RootView, owner: &TabId) -> FileWorkspaceState {
     let tab = root
         .workspace_controller
@@ -481,7 +485,7 @@ fn owner_state(root: &RootView, owner: &TabId) -> FileWorkspaceState {
     state.clone()
 }
 
-/// 中间标签只由生产文档按钮命中切换；宿主不提供新建目录或定位入口，标签带保持极简。
+/// The intermediate tags are only switched when the production document button is clicked. The host does not provide tools for creating new directories or locating entries. The tags remain minimal in complexity.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn production_document_tab_click_keeps_the_same_owner(app: &mut TestAppContext) {
@@ -502,7 +506,7 @@ fn production_document_tab_click_keeps_the_same_owner(app: &mut TestAppContext) 
     for _ in 0..2 {
         visual.update(|window, app| window.draw(app).clear(app));
     }
-    // 锁定版 debug_bounds 要求静态选择器；仅测试进程保留这一条动态身份字符串。
+    // For the locked version of the debugBounds function, a static selector is required. Only the testing process retains this dynamic identifier string.
     let selector = Box::leak(format!("host-file-item-{}", first_id.as_str()).into_boxed_str());
     let bounds = visual
         .debug_bounds(selector)
@@ -540,7 +544,7 @@ fn production_document_tab_click_keeps_the_same_owner(app: &mut TestAppContext) 
     );
 }
 
-/// 外层文档右键复用原编辑器菜单，复制冻结端点路径而不是宿主或另一份活动文档。
+/// Right-click on the outer document to reuse the original editor menu. Copy the frozen endpoint path, rather than the host or another active document.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn production_document_menu_copies_the_captured_path(app: &mut TestAppContext) {
@@ -594,7 +598,7 @@ fn production_document_menu_copies_the_captured_path(app: &mut TestAppContext) {
     });
 }
 
-/// 通过生产取消按钮验证读取反馈只替换工具栏槽位，避免绕过点击接线而漏掉正文跳动。
+/// By using the cancel button, it is ensured that the read feedback only replaces the toolbar slots, thereby avoiding missing the main text content due to bypassing the click interface.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn reload_feedback_does_not_displace_the_document(app: &mut TestAppContext) {
@@ -668,7 +672,7 @@ fn reload_feedback_does_not_displace_the_document(app: &mut TestAppContext) {
     );
 }
 
-/// 保存未知与其它资源操作必须在释放正文前拦截内部关闭；门禁解除后原目标可继续关闭而不遗留幽灵标签。
+/// The saving of unknown and other resources must be intercepted before releasing the main text; once the gate is lifted, the original target can continue to be closed without leaving any ghost tags behind.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn blocked_internal_close_preserves_buffers_and_recovers_after_the_gate(app: &mut TestAppContext) {
@@ -683,7 +687,7 @@ fn blocked_internal_close_preserves_buffers_and_recovers_after_the_gate(app: &mu
         settle(&runtime, visual);
         visual.update(|window, app| {
             root.update(app, |root, cx| {
-                // 内部关闭回归直接构造第二个目录项，验证目录与文档共用同一资源门禁。
+                // The internal closure regression directly constructs a second directory entry, verifying that the directory and documents share the same resources.
                 root.update_host_file_state(&owner, |state| {
                     let path = state.items.first().map(|item| item.path().to_owned());
                     let directory = TabId::new();
@@ -773,7 +777,7 @@ fn blocked_internal_close_preserves_buffers_and_recovers_after_the_gate(app: &mu
     }
 }
 
-/// 恢复中断可能留下没有编辑器登记的文档；缺少服务或无法解析端点时仍应只提交描述删除。
+/// Documents that were interrupted during the recovery process may not be registered with the editor. In such cases, it’s still necessary to describe the issue in detail. Services may be unavailable, or endpoints may not be accessible.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn interrupted_unregistered_document_can_close_without_an_editor_tab(app: &mut TestAppContext) {
@@ -869,7 +873,7 @@ fn interrupted_unregistered_document_can_close_without_an_editor_tab(app: &mut T
     }
 }
 
-/// 跨 owner 的同端点脏稿不能被未装配描述误当作自己的缓冲；两类 controller 门禁解除后才提交关闭。
+/// Cross-owner gate dirty drafts cannot be mistakenly interpreted as their own buffers due to incomplete descriptions; both types of controllers only submit closures after the gate is unlocked.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn unregistered_close_preserves_shared_dirty_buffer_and_obeys_gates(app: &mut TestAppContext) {
@@ -916,7 +920,7 @@ fn unregistered_close_preserves_shared_dirty_buffer_and_obeys_gates(app: &mut Te
                         .contains_key(&(original_owner.clone(), original_document))
                 );
 
-                // 模拟恢复快照中另一 owner 的文档尚未装配，但已有 owner 正在引用同一共享缓冲。
+                // The document from another owner in the snapshot cannot be assembled yet, but the current owner is already referencing the same shared buffer.
                 let mut snapshot = root
                     .workspace_controller
                     .as_ref()
@@ -1023,7 +1027,7 @@ fn unregistered_close_preserves_shared_dirty_buffer_and_obeys_gates(app: &mut Te
     }
 }
 
-/// 已登记文档不能走孤儿快路，真实脏稿关闭仍需等待编辑器的显式授权。
+/// Registered documents cannot use the “orphan fast path”. For real-world dirty manuscripts, explicit authorization from the editor is still required.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn registered_dirty_document_still_requests_close_confirmation(app: &mut TestAppContext) {
@@ -1068,7 +1072,7 @@ fn registered_dirty_document_still_requests_close_confirmation(app: &mut TestApp
     });
 }
 
-/// 编辑器已经结束关闭但宿主登记尚未收到投影时，也必须经 controller 事务清除残余描述。
+/// When the editor has completed the closing process, but the host has not yet received the projection information, it is necessary to clear any remaining descriptions through the controller transaction.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn closed_editor_with_stale_document_registration_can_finish_cleanup(app: &mut TestAppContext) {
@@ -1102,7 +1106,7 @@ fn closed_editor_with_stale_document_registration_can_finish_cleanup(app: &mut T
     });
 }
 
-/// 登记身份与权威描述不一致时不能关闭任何共享缓冲，恢复一致后仍沿正常授权路径处理。
+/// When the registered identity does not match the described authority, it is necessary to keep all shared buffers open. After the inconsistency is resolved, requests will continue to be processed according to the normal authorization process.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn inconsistent_registered_document_is_retained_until_identity_recovers(app: &mut TestAppContext) {
@@ -1163,7 +1167,7 @@ fn inconsistent_registered_document_is_retained_until_identity_recovers(app: &mu
             *target = WorkspaceTargetRef::Ssh {
                 host_id: HostId::parse("other-identity-host").unwrap(),
             };
-            // runtime anchor 仍为旧端点，不能只比较路径和缓存 endpoint 而忽略权威宿主身份。
+            // The runtime anchor remains the old endpoint. It is not possible to compare only the path and cache endpoint while ignoring the authoritative host identity.
             assert_eq!(
                 root.workspace_files
                     .host_document_endpoint(&owner, &document),
@@ -1206,7 +1210,7 @@ fn inconsistent_registered_document_is_retained_until_identity_recovers(app: &mu
     });
 }
 
-/// 最后目录关闭失败后原选择器仍占有准备闩锁，完成选择器后才能重新发起上传。
+/// After the final directory closure fails, the original selector still holds the lock. It will take some time for the selector to be freed before the upload can be resumed.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn last_directory_rejection_preserves_upload_preparation(app: &mut TestAppContext) {
@@ -1315,7 +1319,7 @@ fn last_directory_rejection_preserves_upload_preparation(app: &mut TestAppContex
                     .directories
                     .contains_key(&(owner.clone(), directory.clone()))
             );
-            // 即使迟到关闭事件仍指向一个目录实体，也不能在确认 item 不存在前取消它的准备。
+            // Even if the cancellation occurs after the event has already closed, it still points to a directory entity. Therefore, it is not possible to cancel the preparation before confirming that the item no longer exists.
             let stale = TabId::new();
             let pane = root
                 .workspace_files
@@ -1340,7 +1344,7 @@ fn last_directory_rejection_preserves_upload_preparation(app: &mut TestAppContex
     for _ in 0..2 {
         visual.update(|window, app| window.draw(app).clear(app));
     }
-    // 若错误地取消准备，第二次上传会打开另一个选择器；原选择器收到回执后仍会留下它。
+    // If the preparation is canceled incorrectly, another selector will be opened during the second upload. The original selector will still remain after receiving the confirmation message.
     let upload = visual.debug_bounds("rr-files-upload-menu").unwrap();
     visual.simulate_click(upload.center(), Default::default());
     visual.run_until_parked();
@@ -1407,7 +1411,7 @@ fn last_directory_rejection_preserves_upload_preparation(app: &mut TestAppContex
     });
 }
 
-/// 普通打开跨目录文件仍进入同一主机宿主，保留首目录且不伪造终端 pane。
+/// When opening files across directories, the process still occurs on the same host. The root directory is retained, and no fake terminal pane is created.
 #[gpui_kit::test]
 fn ordinary_files_across_paths_share_one_top_level_owner(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1432,7 +1436,7 @@ fn ordinary_files_across_paths_share_one_top_level_owner(app: &mut TestAppContex
     });
 }
 
-/// 未装配或恢复失败的文档也参与去重，连点不能追加别名文档或第二个主机页。
+/// Documents that have not been assembled or whose restoration failed will also be included in the deduplication process. In this case, it is not possible to add any additional aliases or secondary host pages to these documents.
 #[gpui_kit::test]
 fn repeated_pending_or_failed_file_retains_internal_identity(app: &mut TestAppContext) {
     let (_runtime, root, visual) = fixture(app);
@@ -1498,7 +1502,7 @@ fn repeated_pending_or_failed_file_retains_internal_identity(app: &mut TestAppCo
     }
 }
 
-/// 本机、不同 HostId、容器 ID 与 runtime 都是文件系统身份边界，同名路径不能串宿主。
+/// The local machine, different HostIds, container IDs, and runtime are all boundaries of file system identities. Paths with the same name cannot conflict with each other.
 #[gpui_kit::test]
 fn local_hosts_and_container_filesystems_remain_isolated(app: &mut TestAppContext) {
     let (_runtime, root, visual) = fixture(app);
@@ -1578,7 +1582,7 @@ fn local_hosts_and_container_filesystems_remain_isolated(app: &mut TestAppContex
     });
 }
 
-/// 内部切换不关宿主，干净文档收到真实关闭投影后回到保留目录。
+/// The internal switching does not affect the host. After receiving the clean document and truly turning off the projection, it returns to the reserved directory.
 #[gpui_kit::test]
 fn closing_last_document_returns_to_directory_without_closing_owner(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1631,7 +1635,7 @@ fn closing_last_document_returns_to_directory_without_closing_owner(app: &mut Te
     });
 }
 
-/// 隐藏的内部文档仍让宿主显示 dirty，切到目录不能把未保存正文藏成干净状态。
+/// The hidden internal documents still cause the host to display them as "dirty". When switching to the directory, the unsaved text cannot be hidden in a clean state.
 #[gpui_kit::test]
 fn inactive_dirty_document_marks_the_owner_title(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1698,7 +1702,7 @@ fn inactive_dirty_document_marks_the_owner_title(app: &mut TestAppContext) {
     });
 }
 
-/// 关闭后旧恢复结果、编辑器投影和内部导航请求都不得复活已移除的 owner。
+/// After it is disabled, any old recovery results, editor projections, and internal navigation requests cannot be restored for the removed owners.
 #[gpui_kit::test]
 fn late_results_after_owner_removal_cannot_recreate_navigation(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1754,8 +1758,9 @@ fn late_results_after_owner_removal_cannot_recreate_navigation(app: &mut TestApp
     });
 }
 
-/// 文件工作区把文件上下文行（宿主描述与保存）放在文档标签带上方；目录不进入标签带，
-/// 切到目录时标签带仍停在同一行，不会上下跳动。
+/// The file workspace places the file context lines (host description and storage) above the
+/// document tabs. Directories do not enter the tab area; when switching to a directory, the tab
+/// area remains stationary on the same line, without any movement up or down.
 #[gpui_kit::test]
 fn host_file_workspace_lists_editor_toolbar_above_document_tabs(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1804,8 +1809,10 @@ fn host_file_workspace_lists_editor_toolbar_above_document_tabs(app: &mut TestAp
         visual.debug_bounds(directory_selector).is_none(),
         "SFTP directory must not appear as a tab inside the file workspace"
     );
-    // 目录活动时仍保留文档标签带，上下文行换成宿主+目录说明；位置必须与文档态一致，
-    // 否则用户在目录与文档之间切换时标签带会上下跳动。
+    // When the directory is active, the document tag remains intact. The context line is replaced
+    // with the host name and directory description. The position must be consistent with the
+    // document state; otherwise, the tag will jump up and down when the user switches between the
+    // directory and the document.
     let strip_top = strip.origin.y;
     visual.update(|window, app| {
         root.update(app, |root, cx| {
@@ -1834,7 +1841,7 @@ fn host_file_workspace_lists_editor_toolbar_above_document_tabs(app: &mut TestAp
     assert!(visual.debug_bounds("host-file-locate-file").is_none());
 }
 
-/// 顶层活动标签是文件工作区时，残留的文件面板选择不能把中央切回双端 SFTP 工作台。
+/// When the top activity tab is the file workspace, the remaining file panel selection cannot switch back to the dual-end SFTP workbench.
 #[gpui_kit::test]
 fn stale_files_panel_selection_cannot_replace_the_active_file_workspace(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -1864,8 +1871,10 @@ fn stale_files_panel_selection_cannot_replace_the_active_file_workspace(app: &mu
     );
 }
 
-/// 文件工作区目录门禁：SFTP/SSH 按导航快照收紧，快照缺失且 SSH 禁用时无法确认协议必须拒绝；
-/// 容器目录还要求 SSH 与 containers 单元，本机目录不门禁。
+/// File workspace directory gate: SFTP/SSH. Snapshots must be secured; if snapshots are missing and
+/// SSH is disabled, the protocol cannot be confirmed, and it should be rejected. The container
+/// directory also requires SSH to work with the containers unit. The local directory does not
+/// require a gate.
 ///
 /// @author kongweiguang
 #[test]
@@ -1899,7 +1908,7 @@ fn host_file_workspace_restore_gate_rejects_disabled_or_unconfirmed_protocols() 
         ),
         FileWorkspaceTargetGate::ProtocolDisabled(RemoteProtocol::Ssh)
     );
-    // 快照明确为纯 SFTP 主机时只按 SFTP 判定，SSH 单元禁用不影响该目标。
+    // When the snapshot is clearly defined as a pure SFTP host, it will be determined based on SFTP alone. Disabling SSH units does not affect this target.
     assert_eq!(
         file_workspace_target_gate(
             &ssh_target,
@@ -1909,7 +1918,7 @@ fn host_file_workspace_restore_gate_rejects_disabled_or_unconfirmed_protocols() 
         ),
         FileWorkspaceTargetGate::Allowed
     );
-    // 快照缺失时若 SSH 仍启用，仍按 SFTP 单条件放行；SSH 也禁用则无法确认协议。
+    // If the snapshot is missing but SSH is still enabled, it will still be allowed based on SFTP alone. If SSH is disabled, the protocol cannot be confirmed.
     assert_eq!(
         file_workspace_target_gate(&ssh_target, None, |_| true, false),
         FileWorkspaceTargetGate::Allowed
@@ -1963,8 +1972,9 @@ fn host_file_workspace_restore_gate_rejects_disabled_or_unconfirmed_protocols() 
     assert!(containers.1.public_message().contains("原标签和状态仍保留"));
 }
 
-/// 快照缺失时，`load_host` 的权威结论必须区分纯 SFTP/external、持久 SSH 与读取失败；
-/// SFTP 禁用仍是终态拒绝，失败结论永远不能放行远端 I/O。
+/// When the snapshot is missing, the authoritative conclusion of `load_host` must distinguish
+/// between pure SFTP/external, persistent SSH, and read failure. If SFTP is disabled, it will still
+/// result in a final denial, and the failure conclusion will never allow remote I/O to proceed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1988,7 +1998,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
     };
     let ssh_disabled = |protocol| protocol != RemoteProtocol::Ssh;
 
-    // 快照缺失 + SFTP 启用 + 权威结论不是持久主机：external/临时目标应放行。
+    // Snapshot is missing. SFTP is enabled. The authoritative conclusion is that the persistent host is not valid: The external/temporary target should be allowed.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &ssh_target,
@@ -1998,7 +2008,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
         ),
         Some(FileWorkspaceTargetGate::Allowed)
     );
-    // 持久 SSH 主机在 SSH 禁用时仍是协议禁用，不能因确认路径重新放行。
+    // A persistent SSH host remains disabled even when SSH is disabled. It cannot be re-enabled by simply confirming the path again.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &ssh_target,
@@ -2010,7 +2020,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
             RemoteProtocol::Ssh
         ))
     );
-    // 持久纯 SFTP 主机只要求 SFTP，SSH 单元禁用不影响恢复。
+    // For persistent pure SFTP hosts, only SFTP is required. Disabling SSH components does not affect the ability to restore the system.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &ssh_target,
@@ -2020,7 +2030,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
         ),
         Some(FileWorkspaceTargetGate::Allowed)
     );
-    // SFTP 本身禁用时，无论确认结果如何都不能放行。
+    // When SFTP is disabled, no action can be taken to allow access, regardless of the confirmation result.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &ssh_target,
@@ -2032,7 +2042,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
             RemoteProtocol::Sftp
         ))
     );
-    // 读取失败没有权威结论，必须保持不可放行，不能降级成“非持久主机”。
+    // There is no authoritative conclusion regarding the failure to read the data. Therefore, this instance must remain prohibited from being allowed access. It cannot be downgraded to a “non-persistent host” status.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &ssh_target,
@@ -2042,7 +2052,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
         ),
         None
     );
-    // 非 SSH 目标不受这条确认路径改变语义。
+    // Non-SSH targets are not affected by this change in the validation path semantics.
     assert_eq!(
         file_workspace_confirmed_target_gate(
             &local_target,
@@ -2074,8 +2084,10 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
     );
 }
 
-/// 快照缺失且 SSH 禁用时，权威读取确认目标不在持久配置中（external/临时 lease）应放行；
-/// 后续目录激活必须重新读取并完成装配，不能因同一快照缺失而误拒或复用旧结论。
+/// When the snapshot is missing and SSH is disabled, it should be allowed if the authoritative read
+/// confirms that the target is not permanently configured (external/temporary lease). Subsequent
+/// directory activations must re-read and complete the process; no false rejection or reuse of old
+/// conclusions should occur due to the same snapshot being missing.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2090,7 +2102,7 @@ fn unpersisted_target_restores_after_authoritative_confirmation(app: &mut TestAp
         );
         control = Some(host_control);
         services.hosts = Some(hosts);
-        // 目录装配还要求文件与传输端口；测试用拒绝真实 I/O 的内存端口，只为验证门禁放行。
+        // The directory assembly also requires files and transmission ports; the memory port used for testing is set to reject real I/O, only for verifying the gate’s permission to allow access.
         let (directory_rt, files, transfers, _, _) =
             crate::features::files::action_test_support::services();
         directory_runtime = Some(directory_rt);
@@ -2104,7 +2116,7 @@ fn unpersisted_target_restores_after_authoritative_confirmation(app: &mut TestAp
     let owner = open(&root, visual, endpoint);
     settle(&runtime, visual);
 
-    // 权威读取默认挂起，恢复必须停在 Pending，并已发出至少一次真实 load_host。
+    // Authoritative reading is currently suspended by default. To resume, it is necessary to enter the “Pending” state, and at least one real load_host operation must have been performed.
     assert!(
         control.loads() >= 1,
         "restore must issue an authoritative host read"
@@ -2132,7 +2144,7 @@ fn unpersisted_target_restores_after_authoritative_confirmation(app: &mut TestAp
     });
     let loads_after_restore = control.loads();
 
-    // Ready 后的目录激活发生在导航仍未同步时；必须重新读取，而不是复用恢复结论。
+    // The activation of directories after reaching the “Ready” state occurs even when the navigation data is not yet synchronized. It is necessary to read the data again, rather than simply reusing the previously obtained results.
     let directory = root.read_with(visual, |root, _| {
         owner_state(root, &owner)
             .items
@@ -2178,10 +2190,12 @@ fn unpersisted_target_restores_after_authoritative_confirmation(app: &mut TestAp
     });
 }
 
-/// 恢复完成后的目录激活必须重新取得权威结论，不能复用恢复阶段取得的放行结论。
+/// After the recovery is completed, the activation of the directory requires re-evaluation. The approval decisions made during the recovery phase cannot be reused.
 ///
-/// 在恢复完成后把夹具结局切换为读取失败：如果激活复用旧结论，目录会被直接创建；
-/// 正确实现会重新读取、保持 Ready，只提示目录失败而不发起远端访问。
+/// After the recovery is completed, switch the fixture’s outcome to “read failure”. If the old
+/// conclusion is reused, the directory will be created directly. In a correct implementation, the
+/// system would read the data again, keep it in a “ready” state, and only indicate a failure in the
+/// directory, without attempting any remote access.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2193,7 +2207,7 @@ fn directory_activation_reconfirms_instead_of_reusing_restore_conclusion(app: &m
             observed_host_service(FixtureHostLookup::Absent, &["kerminal.ssh"], None);
         control = Some(host_control);
         services.hosts = Some(hosts);
-        // 目录装配需要真实的文件与传输端口；内存实现拒绝任何远端 I/O。
+        // Directory assembly requires actual files and transfer ports; memory prevents any remote I/O operations.
         let (directory_rt, files, transfers, _, _) =
             crate::features::files::action_test_support::services();
         directory_runtime = Some(directory_rt);
@@ -2262,7 +2276,7 @@ fn directory_activation_reconfirms_instead_of_reusing_restore_conclusion(app: &m
     });
 }
 
-/// 权威确认结果为持久 SSH 主机时，SSH 禁用仍沿用既有协议禁用失败，不创建远端实体。
+/// When the authority determines that it is a persistent SSH host, if the SSH connection still fails to be established using the current protocol, no remote entity will be created.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2300,8 +2314,10 @@ fn persisted_ssh_target_stays_rejected_after_authoritative_confirmation(app: &mu
     });
 }
 
-/// 主机配置读取失败必须保留恢复材料并显示失败，不能伪装成“非持久主机”去创建 pane；
-/// 失败页上的激活也不能重新发起远端 I/O 或覆盖原故障文案。
+/// Failed to read host configuration. It is necessary to retain all relevant materials and display
+/// the failure status. Attempting to create a “non-persistent host” as a solution is not allowed.
+/// The activation information on the failure page cannot be used to resume remote I/O operations,
+/// nor can it be used to replace the original error message.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2320,7 +2336,7 @@ fn host_read_failure_keeps_failure_page_and_skips_remote_io(app: &mut TestAppCon
         else {
             panic!("expected host read failure");
         };
-        // 文案随全局语言选择切换；断言两种受支持语言中的稳定前缀。
+        // The copy text can be switched according to the global language selection; the assertion uses stable prefixes in both supported languages.
         assert!(
             message.contains("主机配置读取失败")
                 || message.contains("Reading the host configuration failed"),
@@ -2364,10 +2380,12 @@ fn host_read_failure_keeps_failure_page_and_skips_remote_io(app: &mut TestAppCon
     });
 }
 
-/// 权威读取尚未返回时关闭 Tab，回执必须在应用前被丢弃，不能复活宿主或创建远端实体。
+/// When the authoritative read has not been returned, close the tab. The reply must be discarded before the application starts; neither the host nor any remote entities can be revived.
 ///
-/// 在途表没有测试专用观察入口（src 中的 test-only 项会触发架构门禁），因此用行为
-/// 断言回执无效；条目移除由回执入口的无条件消费与 UI 回调失败路径的结构保证。
+/// The in-transit table does not have a dedicated test observation entry (the `test-only` item in
+/// `src` will trigger the gate). Therefore, assertions regarding the invalid receipt are not valid.
+/// The removal of entries is ensured by the unconditional consumption of the receipt entry and the
+/// failure of the UI callback mechanism.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2453,10 +2471,13 @@ fn closing_owner_while_confirmation_in_flight_discards_result(app: &mut TestAppC
     });
 }
 
-/// 目录确认在途时用户切到其它标签，回执不得激活非前台工作区或抢占共享编辑器。
+/// When the directory is in transit, users can switch to other tags. However, the receipt cannot activate non-front-end workpaces or preempt shared editors.
 ///
-/// 回执若仍按旧逻辑应用，会清掉共享编辑器当前活动文档、为非活动 Tab 建 FilesPane
-/// 并把中心页切成 Editor。切回原标签再次点击目录时必须重新确认并成功装配。
+/// If the receipt is still processed according to the old logic, it will remove all currently
+/// active documents in the shared editor, create FilesPanes for non-active tabs, and convert the
+/// central page into an Editor interface. To return to the original tab and click on the directory
+/// again, it is necessary to confirm the changes once more, ensuring that everything is properly
+/// assembled.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2486,7 +2507,7 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
     let other = open(&root, visual, remote("other-tab-host", "/srv/b.txt"));
     settle(&runtime, visual);
 
-    // 让目标 Tab 重新成为已提交的活动标签，模拟用户停留在文件目录页。
+    // Make the target tab once again a submitted activity label, simulating a user who remains on the file directory page.
     activate_committed_tab(&root, visual, &owner);
     let directory = root.read_with(visual, |root, _| {
         owner_state(root, &owner)
@@ -2498,7 +2519,7 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
             .clone()
     });
 
-    // 挂起目录确认，再切到另一个已提交 Tab。
+    // Suspend the directory operation, then switch to another tab that has been submitted.
     let loads_before_confirmation = control.loads();
     control.set_blocked(true);
     visual.update(|window, app| {
@@ -2508,8 +2529,11 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
         });
     });
     settle(&runtime, visual);
-    // 只用“没有 pane”无法区分“根本未发起确认”和“确认被正确丢弃”；权威读取已计数
-    // 说明请求确实发出，而阻塞门闩保证它在切换 Tab 时仍在途。
+    // Using just “no pane” doesn’t allow for distinguishing between situations where no
+    // confirmation was ever given at all, and those where the confirmation was properly discarded.
+    // The fact that authoritative reads have been counted indicates that the request was indeed
+    // sent. Additionally, the “blocking latch” ensures that the request remains in progress during
+    // tab switching.
     assert!(
         control.loads() > loads_before_confirmation,
         "the directory activation must issue an authoritative host read before it can be discarded"
@@ -2527,9 +2551,11 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
             .workspace_projection()
             .active_endpoint
     });
-    // 原断言取释放前的中心页再比较，旧缺陷若在释放后把中心页切成 Editor 但仍与
-    // 释放前相等就会漏检；这里显式置于文件页，使“迟到的目录回执抢占中心页”能被
-    // 后续的唯一断言独立发现。
+    // The original assertion compares the central page before release. If there are old defects
+    // that cause the central page to be split into an editor after release, but it still remains
+    // equal to that of before release, this will lead to missed detections. By explicitly placing
+    // it on the file page, the phenomenon of "late directory acknowledgment occupying the central
+    // page" can be independently detected by subsequent assertions.
     root.update(visual, |root, _| {
         root.center_panel = CenterPanel::Files;
     });
@@ -2576,7 +2602,7 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
         );
     });
 
-    // 切回原标签再点目录：这是一次新的权威确认，成功后应正常建 pane。
+    // Return to the original label, then click on “Directory”. This is a new authoritative confirmation process; once successful, the pane should be created properly.
     activate_committed_tab(&root, visual, &owner);
     visual.update(|window, app| {
         root.update(app, |root, cx| {
@@ -2596,7 +2622,7 @@ fn inactive_tab_discards_directory_confirmation_without_touching_editor(app: &mu
     });
 }
 
-/// 读取失败没有权威结论；内部 helper 不能回退到快照门禁而放行远端目录。
+/// There is no authoritative conclusion regarding the failure to read the data; the internal helper cannot fall back to the snapshot gate while allowing access to the remote directory.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2615,9 +2641,9 @@ fn failed_authoritative_lookup_never_falls_back_to_snapshot(app: &mut TestAppCon
     });
 }
 
-/// 容器能力禁用的展示文案必须按界面语言选择，不能在英文界面显示静态中文。
+/// The message describing the disabled container capabilities must be selected according to the interface language. It is not allowed for static Chinese text to be displayed on the English interface.
 ///
-/// 该测试直接调用纯辅助而不改全局 locale，避免影响并行用例。
+/// This test directly calls pure auxiliary functions without modifying the global locale, thereby avoiding affecting parallel use cases.
 ///
 /// @author kongweiguang
 #[test]

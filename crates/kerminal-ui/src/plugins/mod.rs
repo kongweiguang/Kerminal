@@ -1,4 +1,4 @@
-//! 内置插件的 GPUI 工厂边界；数据贡献仍定义在 application。
+//! GPUI factory boundary for built-in plugins; data contributions are still defined in application.
 //!
 //! @author kongweiguang
 

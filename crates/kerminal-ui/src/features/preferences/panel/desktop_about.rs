@@ -1,4 +1,4 @@
-//! 桌面设置与内嵌 About 状态；不复制共享配置或更新事务。
+//! Desktop settings and embedded About state; never duplicates shared configuration or the update transaction.
 //!
 //! @author kongweiguang
 
@@ -8,14 +8,14 @@ use crate::features::updates::UpdatesPanel;
 
 use super::PreferencesPanel;
 
-/// 只保存 Disclosure 的本地呈现状态，其余值始终从设置快照和共享更新面板读取。
+/// Only keeps the local presentation state of Disclosure; all other values are always read from the settings snapshot and the shared updates panel.
 #[derive(Default)]
 pub(in crate::features::preferences) struct DesktopAboutState {
     pub(in crate::features::preferences) advanced_expanded: bool,
 }
 
 impl PreferencesPanel {
-    /// 把已由 Root 订阅生命周期事件的 UpdatesPanel 挂到 About；observe 只触发重绘。
+    /// Attach the UpdatesPanel whose lifecycle events are already subscribed by Root to About; observe only triggers repainting.
     ///
     /// @author kongweiguang
     pub(crate) fn attach_inline_updates(
@@ -28,7 +28,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 关于页的更新操作只转交唯一的 UpdatesPanel，安装仍经过 Root 退出保护。
+    /// About update actions are only forwarded to the single UpdatesPanel; installation still goes through the Root exit protection.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn run_inline_update_action(

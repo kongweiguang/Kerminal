@@ -1,4 +1,4 @@
-//! 容器终端标签右栏只读信息页（紧凑页头、刷新与打开文件入口、三段页签与结构化资源监控）。
+//! Right rail: Read-only information page for container terminal labels (compact header, refresh and file opening entries, three-tabbed interface, and structured resource monitoring).
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
     header_icon_button, segmented_tab_button,
 };
 
-/// 容器终端只读页与宿主详情页保持统一顶栏与分段页签；「资源」页签直接复用结构化监控面板。
+/// The read-only pages of the container terminal and the host details page share the same top bar and segmented tabs. The "Resources" tab directly uses the structured monitoring panel.
 ///
 /// @author kongweiguang
 pub(super) fn render_container_info(

@@ -1,4 +1,4 @@
-//! SSH 连接预检的请求取消与迟到结果隔离测试。
+//! Testing the isolation of cancelation results for SSH connection pre-check requests that are delayed.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::ConnectionRequestEpoch;
 
-/// 新请求会取消旧远端令牌，并且旧 generation 不能再发布挑战或连接动作。
+/// The new request will cancel the old remote token, and the old generation can no longer issue challenges or initiate connections.
 #[test]
 fn starting_new_request_cancels_old_preflight_and_rejects_its_result() {
     let mut epoch = ConnectionRequestEpoch::new();
@@ -23,7 +23,7 @@ fn starting_new_request_cancels_old_preflight_and_rejects_its_result() {
     assert!(epoch.is_current(new_generation, &new_request));
 }
 
-/// 取消发生在任务启动前也会传递；应用 executor 关闭同样会取消已绑定的操作令牌。
+/// Canceling will also be reflected before a task starts; closing the application’s executor will also cancel any bound operation tokens.
 #[test]
 fn cancellation_before_bind_and_executor_shutdown_reach_operation() {
     let mut epoch = ConnectionRequestEpoch::new();

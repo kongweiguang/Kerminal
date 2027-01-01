@@ -1,4 +1,4 @@
-//! 验证 `ConfirmHost` 防连击堆叠与令牌 CAS 释放语义。
+//! Verified that `ConfirmHost` supports stacking multiple attacks and handles the semantics related to token release.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use gpui_kit::{SharedString, component::button::ButtonVariant};
 
 use super::{ConfirmHost, ConfirmRequest};
 
-/// 确认请求默认危险语义并保留对象键与业务代次。
+/// Confirm the request with default dangerous semantics and retain the object keys along with the business generation.
 #[test]
 fn confirm_request_defaults_to_danger_variant() {
     let req = ConfirmRequest::new("删除主机？", "将移除主机配置。", "删除主机")
@@ -20,7 +20,7 @@ fn confirm_request_defaults_to_danger_variant() {
     assert_eq!(non_destructive.ok_variant(), ButtonVariant::Primary);
 }
 
-/// 活跃期间拒绝第二个确认请求，旧令牌无法释放新确认框。
+/// During the active period, second confirmation requests are rejected. As a result, the old token cannot be used to release the new confirmation box.
 #[test]
 fn confirm_host_blocks_reentrant_requests_and_validates_tokens() {
     let mut host = ConfirmHost::new();
@@ -33,7 +33,7 @@ fn confirm_host_blocks_reentrant_requests_and_validates_tokens() {
     assert_eq!(host.active_key().map(|s| s.as_ref()), Some("host-1"));
     assert!(host.matches_token(first));
 
-    // 防连击堆叠
+    // Prevent consecutive attacks from stacking together.
     assert_eq!(host.begin_request(SharedString::from("host-2")), None);
     assert!(host.matches_token(first));
     assert!(!host.complete_token(first + 1));
@@ -50,7 +50,7 @@ fn confirm_host_blocks_reentrant_requests_and_validates_tokens() {
     assert!(!host.matches_token(first));
     assert!(host.matches_token(second));
 
-    // 外部绕过 dismiss_if_active 关闭后可通过 reset_active 恢复协调器状态。
+    // After the external bypass mechanism is disabled using dismiss_if_active, the coordinator’s state can be restored through reset_active.
     assert_eq!(host.reset_active(), Some(second));
     assert!(!host.is_open());
     assert_eq!(host.reset_active(), None);

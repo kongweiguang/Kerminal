@@ -1,4 +1,4 @@
-//! 终端工具右栏的 GPUI 组合视图；业务动作统一以类型化事件交回 Root。
+//! In the right rail of the terminal tools, there is a GPUI combined view. Business actions are uniformly returned to Root as typed events.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ use super::{
     validate_terminal_link,
 };
 
-/// 终端 UI 统一发布用户意图，由 Root 验证会话并调用 Application 用例。
+/// The terminal UI conveys user intentions, while the Root verifies the session and invokes the Application use case.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalToolsEvent {
     Search {
@@ -117,7 +117,7 @@ pub enum TerminalToolsEvent {
     },
 }
 
-/// Root 保持业务服务与 session registry；本视图只组合工具控件和只读投影。
+/// The Root component is responsible for maintaining business services and the session registry. This view only includes tool controls and read-only projections.
 pub struct TerminalToolsView {
     session_id: Option<SessionId>,
     search: Entity<TerminalSearchToolbar>,
@@ -143,7 +143,7 @@ pub struct TerminalToolsView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// 保存滚动条开始时的几何和完整 owner，使重绘后的 move 仍映射到同一条视口轨道。
+/// Saves the geometry and position of the scroll bar at the beginning, ensuring that the redrawn position still corresponds to the same viewport track.
 #[derive(Clone, Debug, PartialEq)]
 struct TerminalScrollbarDrag {
     binding: UiSessionBinding,
@@ -153,14 +153,14 @@ struct TerminalScrollbarDrag {
     thumb_travel: f32,
 }
 
-/// 只缓存一个可见快照的搜索投影，避免同一帧反复比较行见证或分配高亮。
+/// Only the search projection of a visible snapshot is cached to avoid repeated comparisons of the same frame or highlighting of certain elements.
 struct SearchOverlayCache {
     snapshot: RenderSnapshot,
     overlays: Arc<[TerminalCellOverlay]>,
 }
 
 impl SearchOverlayCache {
-    /// 行 Arc 身份区分同 revision 的滚动快照，拓扑水位防止跨网格复用坐标。
+    /// The Arc identity distinguishes between rolling snapshots of the same revision. The topology level prevents cross-grid reuse of coordinates.
     fn matches(&self, snapshot: &RenderSnapshot) -> bool {
         self.snapshot.session_id == snapshot.session_id
             && self.snapshot.revision == snapshot.revision
@@ -176,7 +176,7 @@ impl SearchOverlayCache {
 impl EventEmitter<TerminalToolsEvent> for TerminalToolsView {}
 
 impl TerminalToolsView {
-    /// 注入当前目标会话并为子控件建立事件转发，保持 GPUI 子状态与 Root 业务状态分层。
+    /// Inject the current target session and establish event forwarding for child controls. Maintain a hierarchical structure between the GPUI sub-state and the Root business state.
     pub fn new(session_id: Option<SessionId>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TerminalSearchToolbar::new(session_id.clone(), window, cx));
         let selection = cx.new(|_| SelectionControls::new(session_id.clone()));
@@ -269,7 +269,7 @@ impl TerminalToolsView {
                 if view.session_id.as_ref() != Some(&session_id) {
                     return;
                 }
-                // 使用事件携带的代次，避免同批 effect flush 中先执行 Clear 时提前拉高代次而误吞后续 Search。
+                // Use the generation carried by events to avoid prematurely raising the generation level when Clear is executed first within the same batch of effect flush, thereby preventing errors in subsequent Search operations.
                 view.active_search_request_id = request_id;
                 view.clear_search_result();
                 cx.emit(TerminalToolsEvent::ClearSearch { session_id });
@@ -371,8 +371,10 @@ impl TerminalToolsView {
         }
     }
 
-    /// 目标切换后重置会话与搜索坐标，并从 toolbar 同步代次以承接尚未回投的挂起事件。
-    /// Clear 可能因旧 session 在异步订阅中被丢弃，因此父 view 不自行猜测子实体推进了几次。
+    /// After the target is switched, the session and search coordinates are reset, and the
+    /// generation is synchronized from the toolbar to continue handling pending suspended events.
+    /// Clearing may result in old sessions being discarded during asynchronous subscription, so the
+    /// parent view does not automatically guess how many times the sub-entity has advanced.
     ///
     /// @author kongweiguang
     pub fn set_session(
@@ -407,7 +409,7 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 将语言切换投影到已保留的搜索输入，避免重建工具面板而丢失用户的查询状态。
+    /// The language will be displayed alongside the search input field, ensuring that users’ query status is not lost due to the need to rebuild the tool panel.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -415,7 +417,7 @@ impl TerminalToolsView {
             .update(cx, |search, cx| search.refresh_locale(window, cx));
     }
 
-    /// 只为构造时绑定的 session 打开并聚焦搜索，拒绝将旧 action 转投到另一个终端。
+    /// Only the session bound during construction is opened and focused for searching. Old actions are not transferred to another terminal.
     ///
     /// @author kongweiguang
     pub fn open_search_for(
@@ -429,7 +431,7 @@ impl TerminalToolsView {
         }
         let changed = !self.search_visible;
         self.search_visible = true;
-        // 打开前对齐请求代次，确保期间被丢弃的关闭态草稿不会让后续查询永久失步。
+        // Align the request generation before opening it, ensuring that any discarded draft files in the closed state will not cause permanent out-of-sync during subsequent queries.
         self.active_search_request_id = self.search.read(cx).current_request_id();
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
@@ -439,14 +441,14 @@ impl TerminalToolsView {
         true
     }
 
-    /// 只暴露当前 pane 已打开且仍绑定有效会话的搜索控件，供中心终端绘制浮层。
+    /// Only the search controls that are currently open and still bound to valid sessions are exposed, allowing the central terminal to draw floating layers.
     ///
     /// @author kongweiguang
     pub(crate) fn search_overlay(&self) -> Option<Entity<TerminalSearchToolbar>> {
         (self.search_visible && self.session_id.is_some()).then(|| self.search.clone())
     }
 
-    /// 只让仍打开的同 session 搜索栏重查已提交查询，尺寸/主题刷新不会恢复隐藏搜索。
+    /// Only those still open in the same session will be allowed to re-enter the submitted queries. Updates related to dimensions/tags will not restore the hidden search functionality.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_search_after_view_revision(
@@ -461,7 +463,7 @@ impl TerminalToolsView {
             .update(cx, |search, cx| search.refresh_after_view_revision(cx))
     }
 
-    /// 结果与同次扫描捕获的行见证一起保存；请求身份和坐标投影分别阻止迟到与错位。
+    /// The results are stored together with the rows captured during the same scan. Requests for identity verification and coordinate projection help to prevent delays and misalignments.
     ///
     /// @author kongweiguang
     pub fn set_search_result(
@@ -492,7 +494,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 隐藏或失效的 pane 取消搜索生命周期并清除坐标；恢复时只重查仍打开的查询。
+    /// The hidden or invalid pane cancels the search lifecycle and clears the coordinates; when restored, only the queries that are still open will be rechecked.
     ///
     /// @author kongweiguang
     pub(crate) fn set_search_suspended(&mut self, suspended: bool, cx: &mut Context<Self>) -> bool {
@@ -505,7 +507,7 @@ impl TerminalToolsView {
         })
     }
 
-    /// 搜索失败清空旧坐标及其 revision，避免错误后残留无法对应当前快照的高亮。
+    /// If the search fails, clear the old coordinates and their revisions to avoid leaving highlights that do not correspond to the current snapshot after an error occurs.
     ///
     /// @author kongweiguang
     pub fn set_search_error(
@@ -527,7 +529,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 搜索受 Root 请求状态驱动，按钮禁用只反映真实异步操作。
+    /// The search operation is driven by the status of the root request. The disabled buttons only indicate actual asynchronous operations that are still ongoing.
     pub fn set_search_busy(
         &mut self,
         session_id: &SessionId,
@@ -545,7 +547,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 回投真实 selection 的字符数；不存在文本时隐藏复制操作。
+    /// Number of characters returned from the real selection process; copying operations are hidden if no text is found.
     pub fn set_selection_summary(
         &mut self,
         session_id: &SessionId,
@@ -557,7 +559,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 仅展示 Root 提供的会话投影，选择器不会从 UI 顺序或活动 Tab 推断广播目标。
+    /// Only the session projections provided by the Root are displayed. The selector does not infer the broadcast target based on the UI order or active tabs.
     pub fn set_broadcast_targets(
         &mut self,
         targets: Vec<BroadcastTargetProjection>,
@@ -567,7 +569,7 @@ impl TerminalToolsView {
             .update(cx, |picker, cx| picker.set_targets(targets, cx));
     }
 
-    /// 广播状态由 Root 在应用层启动或停止成功后回投，按钮点击本身不代表已生效。
+    /// The broadcast status is determined by the Root at the application layer. The broadcasting can be started or stopped once it is successfully initiated. Clicking the button does not necessarily mean that the change has been applied.
     pub fn set_broadcast_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.broadcast
             .update(cx, |picker, cx| picker.set_active(active, cx));
@@ -575,13 +577,13 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// Root 在广播用例期间锁定目标操作，避免相同目标被重复启动或停止。
+    /// Root locks the target operation during the broadcast use case, preventing the same target from being started or stopped repeatedly.
     pub fn set_broadcast_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
         self.broadcast
             .update(cx, |picker, cx| picker.set_pending(pending, cx));
     }
 
-    /// 报告广播失败且保留服务端确认的 active 状态，供用户修正目标后重试。
+    /// The report broadcasting failed. The server remains in an “active” state, allowing users to attempt the operation again after making any necessary adjustments to the target.
     pub fn set_broadcast_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         let message = message.into();
         self.broadcast
@@ -590,7 +592,7 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 只有实际装配日志服务时才显示日志控件，避免出现不可用的假按钮。
+    /// The log control panel will only be displayed when the CLS is actually installed, thereby avoiding the appearance of useless buttons.
     pub fn set_log_available(&mut self, available: bool, cx: &mut Context<Self>) {
         if self.log_available == available {
             return;
@@ -599,7 +601,7 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 回投日志真实状态并解锁待处理操作。
+    /// The system now restores the actual status of the log, and unlocks all pending operations.
     pub fn set_log_state(
         &mut self,
         session_id: &SessionId,
@@ -610,7 +612,7 @@ impl TerminalToolsView {
             .update(cx, |logs, cx| logs.set_state(session_id, state, cx));
     }
 
-    /// 显示日志用例失败，保留服务端返回的准确状态而不假装启动或停止成功。
+    /// Display the failure of the use case, and retain the accurate status returned by the server without pretending that the start or stop was successful.
     pub fn set_log_error(
         &mut self,
         session_id: &SessionId,
@@ -622,7 +624,7 @@ impl TerminalToolsView {
             .update(cx, |logs, cx| logs.set_error(session_id, message, cx));
     }
 
-    /// 日志状态查询、启动或停止期间避免重复派发并可由 Root 解除 pending。
+    /// Allows for avoiding duplicate deliveries during the process of querying log status, as well as during startup or shutdown. This functionality can also be resolved by the Root entity.
     pub fn set_log_pending(
         &mut self,
         session_id: &SessionId,
@@ -634,7 +636,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 返回当前会话录制可用性、活动态、忙碌态与格式，供页头录制按钮只读投影。
+    /// Returns the availability, active status, busy status, and format of the current session recording, which can be used as read-only information for the recording button at the page header.
     ///
     /// @author kongweiguang
     pub fn log_status_projection(&self, cx: &App) -> (bool, bool, bool, Option<SessionLogFormat>) {
@@ -647,7 +649,7 @@ impl TerminalToolsView {
         )
     }
 
-    /// 命令块只接收实际 OSC/shell integration 投影；空列表在界面中隐藏。
+    /// The command block only accepts projections that are actually integrated with OSC/shell. Empty lists will be hidden in the interface.
     pub fn set_command_blocks(
         &mut self,
         session_id: &SessionId,
@@ -664,7 +666,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 显示快照读取的脱敏业务错误并保留 rail 可见性，便于用户重试刷新。
+    /// Display the masking errors encountered during snapshot reading, while maintaining the visibility of the rail. This allows users to retry the refresh process.
     pub fn set_command_block_snapshot_error(
         &mut self,
         session_id: &SessionId,
@@ -679,7 +681,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 回投可信 transcript 查询结果；不同 pane、generation 或已驱逐区块的迟到正文会被忽略。
+    /// Returned transactions with valid transcripts are displayed as results. Late transcripts from different panes, generations, or already evicted blocks will be ignored.
     pub fn set_command_block_content(
         &mut self,
         session_id: &SessionId,
@@ -696,7 +698,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 仅在捕获块仍属于同一 binding 时展示复制/Agent 操作回执。
+    /// The replication/Agent operation notifications are only displayed when the captured blocks still belong to the same binding.
     pub fn set_command_block_notice(
         &mut self,
         session_id: &SessionId,
@@ -713,7 +715,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// 将未知提交风险投影到仍属于当前会话代次的卡片，不把新输出当作写入回执。
+    /// Project unknown submission risks onto cards that still belong to the current session generation. Do not consider the new output as a written receipt.
     pub(crate) fn mark_agent_submission_unknown(
         &mut self,
         session_id: &SessionId,
@@ -736,7 +738,7 @@ impl TerminalToolsView {
         });
     }
 
-    /// Root 只从发起实体的当前 projection 读取复制内容，不重新查询活动 pane 或终端网格。
+    /// Root only retrieves the copied content from the current projection of the initiating entity. It does not need to query the active pane or terminal grid again.
     pub(crate) fn command_block_export_text(
         &self,
         block_id: kerminal_application::sessions::CommandBlockId,
@@ -745,7 +747,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).export_text(block_id)
     }
 
-    /// 供 Root 的 clipboard/Agent 动作绑定当前输出代次，避免确认期间内容被替换。
+    /// The clipboard/Agent actions provided to the Root are bound to the current generation, to prevent the content from being replaced during confirmation.
     pub(crate) fn command_block_export_revision(
         &self,
         block_id: kerminal_application::sessions::CommandBlockId,
@@ -754,7 +756,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).export_revision(block_id)
     }
 
-    /// 按当前卡片状态确认输出已展开，避免 watcher 为隐藏块读取 transcript。
+    /// Confirm that the output is expanded according to the current state of the card, to prevent the watcher from reading the transcript as if it were a hidden block.
     pub(crate) fn command_block_is_expanded(
         &self,
         block_id: kerminal_application::sessions::CommandBlockId,
@@ -763,7 +765,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).is_expanded(block_id)
     }
 
-    /// 只导出仍属于权威快照的 block 身份，供 Root 裁剪已驱逐区块的异步任务。
+    /// Only the blocks that still belong to authoritative snapshots are exported, so that the Root can clip the asynchronous tasks that have already evicted the blocks.
     pub(crate) fn command_block_ids(
         &self,
         cx: &App,
@@ -771,7 +773,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).block_ids()
     }
 
-    /// 仅查询用户明确展开的区块，避免每次输出通知都读取整个 session 的 transcript。
+    /// Only those blocks that are explicitly selected by the user will be queried. This prevents the need to read the entire session’s transcript every time a notification is generated.
     pub(crate) fn expanded_command_block_ids(
         &self,
         cx: &App,
@@ -779,7 +781,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).expanded_block_ids()
     }
 
-    /// 判断操作来源是否仍在当前快照中，及时忽略复用组件后的迟到按钮事件。
+    /// Determine whether the operation source is still within the current snapshot, and promptly ignore late button events after reusing components.
     pub(crate) fn contains_command_block(
         &self,
         block_id: kerminal_application::sessions::CommandBlockId,
@@ -788,7 +790,7 @@ impl TerminalToolsView {
         self.command_blocks.read(cx).contains_block(block_id)
     }
 
-    /// 异步操作只能基于当前投影里的 OSC generation，不从 session ID 推断重连代次。
+    /// Asynchronous operations can only be based on the OSC generation in the current projection. The reconnection generation is not inferred from the session ID.
     pub(crate) fn command_block_binding(&self, cx: &App) -> Option<(SessionId, u64)> {
         self.command_blocks
             .read(cx)
@@ -796,7 +798,7 @@ impl TerminalToolsView {
             .map(|(session_id, generation)| (session_id.clone(), generation))
     }
 
-    /// 只向 Root 暴露当前已确认命令的稳定 block 身份，输出仍须经 Application transcript 查询。
+    /// Only the stable block identifier of the currently confirmed command is exposed to the Root. The output still needs to be retrieved through the Application’s transcript mechanism.
     ///
     /// @author kongweiguang
     pub(crate) fn latest_submitted_command_block(
@@ -814,7 +816,7 @@ impl TerminalToolsView {
         timeline.latest_submitted_command_block()
     }
 
-    /// 设置命令块时间线的策略可见性；折叠只隐藏投影，不清空当前会话数据。
+    /// Set the visibility of the command block timeline; folding only hides the projection, without clearing the current session data.
     pub fn set_command_block_rail_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.command_block_rail_visible == visible {
             return;
@@ -823,12 +825,12 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 暴露当前绑定，供宿主在异步返回前检查事件目标是否仍然有效。
+    /// Expose the current binding, allowing the host to check whether the event target is still valid before asynchronous return.
     pub fn session_id(&self) -> Option<&SessionId> {
         self.session_id.as_ref()
     }
 
-    /// 仅在投影或可见错误变化时通知，失败时保留上次有效规则并显示不回显输入的提示。
+    /// Only notify when there are significant changes in the projection or visibility of errors. In case of failure, the last valid rules will be retained, and a prompt indicating the incorrect input will be displayed.
     pub fn update_keyword_rules(
         &mut self,
         settings: TerminalKeywordHighlightSettings,
@@ -861,7 +863,7 @@ impl TerminalToolsView {
         }
     }
 
-    /// 搜索与关键词分别投影到当前网格；持续输出只校验有界行见证，不重扫历史。
+    /// The search results and keywords are projected onto the current grid respectively. Only those valid entries are displayed, and historical data is not rechecked.
     ///
     /// @author kongweiguang
     pub(crate) fn render_overlays(&self, snapshot: &RenderSnapshot) -> Arc<[TerminalCellOverlay]> {
@@ -886,14 +888,14 @@ impl TerminalToolsView {
         Arc::from(overlays)
     }
 
-    /// 所有结束、切换及新查询路径一起清除结果和缓存，避免保留已失效的行见证。
+    /// All completed operations, switched paths, and new query results are cleared along with any cached data. This helps prevent the retention of outdated or ineffective data.
     fn clear_search_result(&mut self) {
         self.search_result = None;
         self.search_result_revision = None;
         *self.search_overlay_cache.get_mut() = None;
     }
 
-    /// 真实引擎结果按行见证映射新坐标；无见证结果仅允许原 revision，不能猜测有效性。
+    /// The results from the real engine are presented row by row, showing the mapped new coordinates. There are no results available for those that have not been verified; only the original revisions can be used. It’s not possible to infer the validity of these results based on them alone.
     fn search_overlays(&self, snapshot: &RenderSnapshot) -> Arc<[TerminalCellOverlay]> {
         let Some(result) = self.search_result.as_ref() else {
             return Arc::from([]);
@@ -967,7 +969,7 @@ impl TerminalToolsView {
         overlays
     }
 
-    /// 画布先把像素换算为 viewport cell，再经统一事件将选择写入当前 session。
+    /// The canvas first converts the pixels into viewport cells, and then uses a unified mechanism to write the selected elements into the current session.
     ///
     /// @author kongweiguang
     pub fn emit_viewport_selection(
@@ -997,7 +999,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 保留原有拖动入口；默认不附加清除意图，避免其他调用方意外改变选择语义。
+    /// The original drag-and-drop interface remains unchanged. By default, no cleanup intention is attached to the interface, to prevent other parties from accidentally altering the selection semantics.
     ///
     /// @author kongweiguang
     pub fn begin_terminal_selection_drag(
@@ -1009,7 +1011,7 @@ impl TerminalToolsView {
         self.begin_terminal_selection_drag_with_clear(session_id, start, open_link_on_click, false)
     }
 
-    /// 为当前 pane/session 保存按下时核验的清除意图，清除决策留到 release 以避免事件重排。
+    /// Save the cleared intention determined during the pressing operation for the current pane/session. The clearing decision will be postponed until the release phase, to avoid any potential rearrangements of events.
     ///
     /// @author kongweiguang
     pub fn begin_terminal_selection_drag_with_clear(
@@ -1037,8 +1039,11 @@ impl TerminalToolsView {
         true
     }
 
-    /// 为 Canvas 建立 owner-bound anchor 并冻结坐标、revision、viewport 与点击策略，避免异步端点交叉。
-    /// 保留该边界参数组可避免临时 DTO 穿过 Canvas 调用链，也防止字段从不同按下事件拼接。
+    /// Create owner-bound anchors for the Canvas, and freeze the coordinates, revisions, viewport
+    /// settings, as well as click strategies. This helps prevent conflicts between asynchronous
+    /// endpoints. By retaining this set of boundary parameters, we can avoid temporary DTOs passing
+    /// through the Canvas invocation chain, and ensure that fields are not concatenated from
+    /// different events.
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -1054,7 +1059,7 @@ impl TerminalToolsView {
         clear_selection_on_click: bool,
         cx: &mut Context<Self>,
     ) -> Option<TerminalSelectionGestureToken> {
-        // 新 press 必须先废弃旧 runtime anchor；否则同一 ToolsView 的迟到 Move 仍可能落入旧手势。
+        // The new version of Press must first abandon the use of the old runtime anchor mechanism. Otherwise, moves made later in the same ToolsView may still be associated with the old gesture.
         if self.selection_drag.is_some() {
             self.cancel_canvas_selection_gesture(cx);
         }
@@ -1097,7 +1102,7 @@ impl TerminalToolsView {
         Some(token)
     }
 
-    /// 仅接受当前手势的指针和视口，已排队的边缘滚动由帧回调自行收尾，避免快速穿越边缘时重复排队。
+    /// Only accepts the pointer and viewport of the current gesture. Queued edge scrolling is handled by the frame callback to avoid requeuing when crossing edges quickly.
     ///
     /// @author kongweiguang
     pub(crate) fn update_canvas_selection_gesture(
@@ -1132,7 +1137,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 滚动请求在新 offset 快照提交前只更新鼠标 cell、半区与边缘态，不伪造选择行号。
+    /// The scroll request only updates the mouse cell, half-cell, and edge states before the snapshot is submitted. It does not falsify the selected row numbers.
     ///
     /// @author kongweiguang
     pub(crate) fn update_canvas_selection_pointer(
@@ -1158,7 +1163,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 为指定手势登记唯一在途自动滚动；request id 将它与异步 Root ACK 精确关联。
+    /// Register a unique identifier for the specified gesture, with automatic scrolling during transmission. The request ID will be used to accurately associate this identifier with the asynchronous Root ACK message.
     ///
     /// @author kongweiguang
     pub(crate) fn register_canvas_selection_scroll(
@@ -1175,7 +1180,7 @@ impl TerminalToolsView {
         drag.register_pending_scroll(binding, gesture_id, offset, requested_at)
     }
 
-    /// 只保存精确 owner、gesture 和 request 的成功 ACK；后续要等 Canvas 实际持有该 revision 快照。
+    /// Only the successful acknowledgments for the exact owner, gesture, and request are saved. The actual revision snapshot will be held by Canvas later on.
     ///
     /// @author kongweiguang
     pub(crate) fn acknowledge_canvas_selection_scroll(
@@ -1198,7 +1203,7 @@ impl TerminalToolsView {
         acknowledged
     }
 
-    /// 真实滚动 ACK 与最小 snapshot revision 到达后恢复从当前快照更新端点。
+    /// After the real rolling ACK and the minimum snapshot revision are reached, the update endpoint is restored from the current snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_canvas_pending_scroll(
@@ -1218,7 +1223,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// release 撞上在途滚动时保留 release 信息，待新 offset 快照后再提交最终绝对行与半区。
+    /// When the release occurs during the ongoing rolling process, the release information is retained. Only after the new offset snapshot is created will the final absolute row and half-row be submitted.
     ///
     /// @author kongweiguang
     pub(crate) fn defer_canvas_selection_release(
@@ -1249,7 +1254,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 自动滚动逐帧从 view 读取小型坐标状态，避免长寿命回调持有过期 snapshot 或 Canvas geometry。
+    /// Automatically scrolls through each frame to retrieve small-scale coordinate data from the view. This prevents issues related to long-lived callbacks holding outdated snapshots or Canvas geometries.
     ///
     /// @author kongweiguang
     pub(crate) fn canvas_selection_gesture_frame(
@@ -1264,7 +1269,7 @@ impl TerminalToolsView {
             .frame_state(token.binding(), token.generation())
     }
 
-    /// 只把当前 binding 对应的拖动 token 暴露给 Canvas，鼠标 move 不从活动 pane 猜目标。
+    /// Only the drag token associated with the current binding is exposed to the Canvas. Mouse movements are not calculated based on the active pane.
     ///
     /// @author kongweiguang
     pub(crate) fn active_canvas_selection_gesture(
@@ -1277,14 +1282,14 @@ impl TerminalToolsView {
         self.selection_drag.as_ref()?.token_for_binding(binding)
     }
 
-    /// 给 Root 的 Ctrl+C gate 使用；旧或其他 pane 的手势不阻止当前 binding 的中断键。
+    /// Used for the Ctrl+C shortcut in Root mode. Gestures used in other panes do not interfere with the interrupt keys used in the current binding.
     ///
     /// @author kongweiguang
     pub(crate) fn has_active_selection_gesture(&self, binding: &UiSessionBinding) -> bool {
         self.active_canvas_selection_gesture(binding).is_some()
     }
 
-    /// 不同 Canvas 命中时撤销旧 owner 的拖拽，避免跨 pane 的指针移动继续驱动旧视口。
+    /// When different Canvas elements are hit simultaneously, the dragging action of the previous owner is canceled. This prevents the pointer from continuing to move across different panes, thereby avoiding the possibility of affecting the old viewport.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_canvas_interaction_for_other_binding(
@@ -1305,7 +1310,7 @@ impl TerminalToolsView {
         }
     }
 
-    /// 取消未完成的 Canvas 手势并通知 Root 废弃同一 anchor token；已提交的选择保持不变。
+    /// Cancel the unfinished Canvas gesture and notify the Root to abandon the same anchor token. The selected options that have been submitted remain unchanged.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_canvas_selection_gesture(&mut self, cx: &mut Context<Self>) {
@@ -1322,7 +1327,7 @@ impl TerminalToolsView {
         self.cancel_viewport_selection_drag();
     }
 
-    /// Root 的迟到 ACK 只能取消其原 gesture，不能清掉之后刚启动的新鼠标拖选。
+    /// The late ACK from Root can only cancel the original gesture, and cannot clear the newly initiated mouse drag selection.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_canvas_selection_gesture_if(
@@ -1341,7 +1346,7 @@ impl TerminalToolsView {
         matches
     }
 
-    /// 同一手势仅排入一条动画链；滚动 ACK 在途时即使指针回到画布内也需保留该帧链。
+    /// The same gesture can only be included in one animation sequence. Even when the pointer returns to the canvas during the scrolling process of the ACK, this frame sequence must remain intact.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_canvas_autoscroll_schedule(
@@ -1362,7 +1367,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 只清除本次 owner/代次的动画链标记，迟到旧帧不能撤销新拖动排队的链。
+    /// Only the animation chain markers of the current generation are cleared. The animation chains that were delayed in previous frames cannot be undone due to the new dragging and queuing process.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_canvas_autoscroll_schedule(
@@ -1375,7 +1380,7 @@ impl TerminalToolsView {
         }
     }
 
-    /// 只在同一拖选仍停留于边缘时按 50ms 节拍允许一次滚动，避免高刷新率机器把历史瞬间冲过。
+    /// Only scrolling is allowed every 50 milliseconds, provided that the cursor remains on the edge during the dragging process. This prevents issues caused by high refresh rates, which might cause the system to display past moments too quickly.
     ///
     /// @author kongweiguang
     pub(crate) fn should_autoscroll_canvas_gesture(
@@ -1399,7 +1404,7 @@ impl TerminalToolsView {
         elapsed
     }
 
-    /// 完成前核 owner 和代次，并把 End endpoint 所属 viewport 一起发出，避免 resize/scroll 下重用旧映射。
+    /// Complete the generation of the nuclear owner and generation, and also send out the viewport belonging to the End endpoint. This helps prevent reusing the same mapping due to resizing or scrolling.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_canvas_selection_gesture(
@@ -1447,7 +1452,7 @@ impl TerminalToolsView {
         Some(completed)
     }
 
-    /// 保留原有结束入口；未显式核验 release 时一律不触发点击清除。
+    /// The original exit point remains intact. If the release is not explicitly verified, clicking to clear the item will not be triggered.
     ///
     /// @author kongweiguang
     pub fn finish_terminal_selection_drag(
@@ -1459,7 +1464,7 @@ impl TerminalToolsView {
         self.finish_terminal_selection_drag_after_release(session_id, end, false, cx)
     }
 
-    /// 完成同 session 手势后只发一种选择事件；清理需按下和抬起都核验为普通空白单击。
+    /// After completing the gestures during the same session, only one type of selection event will be triggered. Both pressing and releasing gestures are considered as normal click events.
     ///
     /// @author kongweiguang
     pub fn finish_terminal_selection_drag_after_release(
@@ -1493,7 +1498,7 @@ impl TerminalToolsView {
         Some(completed)
     }
 
-    /// 终端进入鼠标协议模式或失去目标时清除未完成拖动，避免后续误提交旧坐标。
+    /// When the terminal enters mouse protocol mode or loses its target, any unfinished drags will be cleared to prevent the submission of outdated coordinates in future operations.
     ///
     /// @author kongweiguang
     pub fn cancel_viewport_selection_drag(&mut self) {
@@ -1504,7 +1509,7 @@ impl TerminalToolsView {
         self.scrollbar_drag = None;
     }
 
-    /// 固定滚动条按下时的 offset 与 thumb 行程，避免拖动期间布局重绘改变比例锚点。
+    /// When the fixed scroll bar is pressed, ensure that the offset and thumb movement are consistent, to avoid layout repainting and changes in scale during dragging.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_terminal_scrollbar_drag(
@@ -1538,7 +1543,7 @@ impl TerminalToolsView {
         true
     }
 
-    /// 窗口级拖出画布监听据此只放行当前绑定持有的滚动条拖拽，不干扰其他 pane。
+    /// This window-level drag-and-drop mechanism allows only the dragging of the scroll bars that are currently bound to the canvas. It does not interfere with other panels.
     ///
     /// @author kongweiguang
     pub(crate) fn has_active_scrollbar_drag(&self, binding: &UiSessionBinding) -> bool {
@@ -1549,7 +1554,7 @@ impl TerminalToolsView {
                 .is_some_and(|drag| &drag.binding == binding)
     }
 
-    /// 拖动期间按 owner 核验并把像素位移换算为 offset；恶意 NaN 或零行程不改变视口。
+    /// During the dragging process, verify the values using the “owner” parameter, and convert pixel displacements into offsets. Any malicious use of NaN or zero values will not affect the viewport configuration.
     ///
     /// @author kongweiguang
     pub(crate) fn update_terminal_scrollbar_drag(
@@ -1569,7 +1574,7 @@ impl TerminalToolsView {
         )
     }
 
-    /// 抬起或离开时清除滚动条锚点，避免下一次终端点击继承旧拖动。
+    /// When lifting or moving the object, clear the scroll bar anchor points to prevent the next click from inheriting the previous drag behavior.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_terminal_scrollbar_drag(&mut self, binding: &UiSessionBinding) -> bool {
@@ -1585,7 +1590,7 @@ impl TerminalToolsView {
         }
     }
 
-    /// 终端 OSC 8 点击必须先通过 HTTP(S) 白名单，再把不可伪造的安全链接交给 Root。
+    /// The terminal OSC 8 must first pass through the HTTP(S) allowlist before it can provide a secure link that cannot be forged to Root.
     pub fn emit_open_link(
         &mut self,
         raw_uri: &str,
@@ -1596,7 +1601,7 @@ impl TerminalToolsView {
         Ok(())
     }
 
-    /// 关闭结束查询组合态、清除高亮并作废旧结果；Root 只向仍有效的同一 pane 恢复焦点。
+    /// The query is terminated, any highlighted items are cleared, and the results are discarded. The focus is then restored to the same panel that was still active before the query ended.
     ///
     /// @author kongweiguang
     pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1617,7 +1622,7 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 活跃广播不能因面板折叠被隐式停止；取消草稿时才清除显式目标选择。
+    /// Active broadcasts cannot be implicitly stopped due to panel folding; explicit target selections are only cleared when the draft is canceled.
     fn toggle_broadcast(&mut self, cx: &mut Context<Self>) {
         let is_active = self.broadcast_active(cx);
         if is_active || self.broadcast.read(cx).is_pending() {
@@ -1632,16 +1637,18 @@ impl TerminalToolsView {
         cx.notify();
     }
 
-    /// 从 picker 读取真实活动状态，避免仅靠右栏按钮推测 Root 的广播状态。
+    /// Read the actual activity status from the picker, to avoid relying solely on the buttons in the right rail to determine the broadcast status of the Root.
     fn broadcast_active(&self, cx: &Context<Self>) -> bool {
         self.broadcast.read(cx).is_active()
     }
 }
 
 impl Render for TerminalToolsView {
-    /// 搜索栏只由 pane 顶部 overlay 挂载；右栏保留搜索开关及其它真实工具投影。
-    /// 命令识别数据继续供导航与其它工具使用；此处只挂载用户仍可配置的搜索、广播和日志。
-    /// 所有副作用仍经 Root 和 Application 服务，避免同一搜索 Entity 被重复渲染。
+    /// The search bar is only mounted on the overlay at the top of the pane; the right rail retains
+    /// the search switch and other essential tools. Command recognition data is still available for
+    /// navigation and other tools. Only the search, broadcast, and log functions that can be
+    /// configured by users are mounted here. All side effects still go through the Root and
+    /// Application services to prevent the same search entity from being rendered repeatedly.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1688,7 +1695,7 @@ impl Render for TerminalToolsView {
                             .compact()
                             .label(search_label)
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                // 统一经 Root 切换搜索，确保取消选区手势、清理命令建议并刷新分屏浮层。
+                                // Unify the search by switching to the Root mode, ensure that the selection gesture is canceled, clear the command suggestions, and refresh the split pane overlay.
                                 if let Some(session_id) = view.session_id.clone() {
                                     cx.emit(TerminalToolsEvent::ToggleSearch { session_id });
                                 }
@@ -1735,7 +1742,7 @@ impl Render for TerminalToolsView {
     }
 }
 
-/// 解析用户主题策略；System 仅在系统深色外观下选择深色关键词调色板。
+/// Parsing user theme policies; The System only uses dark-colored keyword palettes when the system’s appearance is set to dark mode.
 fn effective_dark_theme(mode: ThemeMode, appearance: WindowAppearance) -> bool {
     match mode {
         ThemeMode::Dark => true,

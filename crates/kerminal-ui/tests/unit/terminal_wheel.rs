@@ -1,4 +1,4 @@
-//! GPUI 滚轮输入的小数累计与方向契约。
+//! GPUI: The cumulative count and direction of decimal inputs using the scroll wheel.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use gpui_kit::{ScrollDelta, TouchPhase, point, px};
 
 use super::{TerminalWheelAccumulator, TerminalWheelSteps};
 
-/// 像素 delta 要跨事件累计，避免触控板每个小幅移动都被独立舍入成零。
+/// The pixel delta values need to be accumulated over multiple events, so that even slight movements of the touchpad don’t result in individual values being rounded to zero.
 #[test]
 fn pixel_deltas_accumulate_independently_by_axis() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -37,7 +37,7 @@ fn pixel_deltas_accumulate_independently_by_axis() {
     );
 }
 
-/// 线 delta 保持 GPUI 正负方向，并通过截零保留反向滚动的小数余量。
+/// The line delta maintains the positive and negative directions of GPUI, and ensures that fractional values during reverse scrolling are retained by crossing zero.
 #[test]
 fn line_deltas_preserve_direction_and_fractional_remainder() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -63,7 +63,7 @@ fn line_deltas_preserve_direction_and_fractional_remainder() {
     );
 }
 
-/// Started 清除旧手势余量后仍消费首个 delta，后续 Moved 只接着累计其分数部分。
+/// After starting the process of clearing old gesture remnants, the first “delta” is still consumed. Subsequent movements only continue to accumulate points for that “delta”.
 #[test]
 fn started_resets_old_remainder_and_consumes_its_delta_once() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -105,7 +105,7 @@ fn started_resets_old_remainder_and_consumes_its_delta_once() {
     );
 }
 
-/// 即使 Started 没有 delta，也必须清除旧余量，避免跨手势拼成一个滚动步。
+/// Even if there is no difference between the initial state and the final state, it’s still necessary to clear any old remnants, to prevent any potential issues during the combination of gestures.
 #[test]
 fn started_with_zero_delta_clears_old_remainder() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -144,7 +144,7 @@ fn started_with_zero_delta_clears_old_remainder() {
     );
 }
 
-/// 结束或取消只清除当前手势余量，不把终止事件里的 delta 发送给终端。
+/// Ending or canceling will only clear the remaining gesture data, without sending any delta information from the termination event to the terminal.
 #[test]
 fn ended_and_cancelled_events_clear_remainder_without_applying_their_delta() {
     for phase in [TouchPhase::Ended, TouchPhase::Cancelled] {
@@ -180,7 +180,7 @@ fn ended_and_cancelled_events_clear_remainder_without_applying_their_delta() {
     }
 }
 
-/// 纯水平滚动只能产生水平步数，避免调用方把 y=0 错当成向上的 wheel。
+/// Pure horizontal scrolling only produces horizontal movements. This prevents the calling party from misunderstanding y=0 as an upward movement.
 #[test]
 fn horizontal_delta_never_creates_vertical_scroll() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -199,7 +199,7 @@ fn horizontal_delta_never_creates_vertical_scroll() {
     );
 }
 
-/// 非法行高和非有限增量都不应污染后续正常输入状态。
+/// Neither illegal operations nor unlimited increments should contaminate the state of subsequent, legitimate inputs.
 #[test]
 fn invalid_geometry_and_non_finite_delta_do_not_emit_or_corrupt_state() {
     let mut accumulator = TerminalWheelAccumulator::default();
@@ -224,7 +224,7 @@ fn invalid_geometry_and_non_finite_delta_do_not_emit_or_corrupt_state() {
     );
 }
 
-/// 超大输入饱和为有界步数并清掉异常余数，避免后续正常滚动长期失真。
+/// The input is padded to a maximum size, and any excess values are discarded. This prevents issues caused by excessive amounts of data during normal scrolling.
 #[test]
 fn oversized_delta_saturates_without_retaining_unbounded_remainder() {
     let mut accumulator = TerminalWheelAccumulator::default();

@@ -1,4 +1,4 @@
-//! 服务器信息与系统监控的纯格式化、排序、筛选与状态文案投影。
+//! Pure formatting, sorting, filtering, and status-copy projection for server info and system monitoring.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ pub(super) const SERVER_PROCESS_DEFAULT_LIMIT: usize = 8;
 pub(super) const SERVER_PROCESS_EXPANDED_LIMIT: usize = 25;
 pub(super) const SERVER_NETWORK_DISPLAY_LIMIT: usize = 6;
 
-/// 进程排序只影响当前投影；CPU 是传统默认顺序，内存列可随时恢复原排序。
+/// Process sorting only affects the current projection; CPU is the traditional default order, and the memory column can always restore the original order.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,16 +31,16 @@ pub(in crate::features::operations) enum ServerProcessSort {
     Memory,
 }
 
-/// 已有快照时绝不在页头与正文之间挂载额外反馈条，彻底消除正文 Y 坐标跳动；
-/// 仅在尚无快照时渲染正文空态或错误态。
+/// When a snapshot already exists, never mount an extra feedback bar between header and content, completely eliminating content Y-coordinate jumps;
+/// only render the content empty or error state when there is no snapshot yet.
 ///
 /// @author kongweiguang
 pub(super) fn should_render_server_feedback<T>(state: &SectionState<T>) -> bool {
     state.data().is_none()
 }
 
-/// 页头始终提供当前服务器的刷新入口；无目标或显式前台采集中时禁用以防重入，
-/// 后台静默轮询不禁用刷新按钮，允许用户随时立即手动刷新。
+/// The header always offers a refresh entry for the current server; it is disabled when there is no target or during explicit foreground sampling to prevent re-entry,
+/// while silent background polling does not disable the refresh button, letting the user trigger an immediate manual refresh anytime.
 ///
 /// @author kongweiguang
 pub(super) fn server_refresh_disabled(
@@ -51,8 +51,8 @@ pub(super) fn server_refresh_disabled(
     !target_available || (phase == SectionPhase::Loading && !background_refreshing)
 }
 
-/// 采样状态文案原地显示在页头固定状态槽；后台静默轮询不把“实时采集中”闪成“正在采集”，
-/// 已有快照遇到失败或取消时明确切为“采样失败”/“已取消”，连续失败熔断后显示“连续失败已暂停”。
+/// Sampling status copy is shown in place in the header's fixed status slot; silent background polling never flickers "Live sampling" into "Sampling",
+/// failures or cancellations on existing snapshots explicitly switch to "Sampling failed"/"Cancelled", and consecutive failures show "Paused after failures" after circuit-breaking.
 ///
 /// @author kongweiguang
 pub(super) fn server_sampling_status(
@@ -86,7 +86,7 @@ pub(super) fn server_sampling_status(
     }
 }
 
-/// 健康点沿用语义色阶；后台静默刷新保持既有状态色，连续失败熔断使用暂停语义色。
+/// The health dot keeps the semantic color scale; silent background refresh keeps the existing status color, and consecutive-failure circuit-breaking uses the paused semantic color.
 ///
 /// @author kongweiguang
 pub(super) fn server_sampling_color(
@@ -115,7 +115,7 @@ pub(super) fn server_sampling_color(
     }
 }
 
-/// 页头固定状态槽的 Tooltip：失败与取消附脱敏可读原因与重试提示，熔断暂停时说明已停止自动建连。
+/// Tooltip of the header's fixed status slot: failures and cancellations carry a redacted readable reason plus retry hint; circuit-broken pauses explain that automatic connections have stopped.
 ///
 /// @author kongweiguang
 pub(super) fn server_header_status_tooltip(
@@ -186,7 +186,7 @@ pub(super) fn server_header_status_tooltip(
     }
 }
 
-/// 页头主标题优先直接展示保存连接名或采集到的主机名，不再用“远程服务器”等泛化标题浪费纵深。
+/// The header's main title directly shows the saved connection name or sampled hostname first, instead of wasting vertical space on generic titles like "Remote server".
 ///
 /// @author kongweiguang
 pub(super) fn server_header_primary_title(
@@ -240,7 +240,7 @@ pub(super) fn server_header_primary_title(
     }
 }
 
-/// 页头标题的悬停提示汇总目标类型、端点与主机 ID，压缩页头后仍保持完整可核对信息。
+/// The header title's hover tooltip aggregates target type, endpoint, and host ID, keeping complete verifiable information even after the header is compressed.
 ///
 /// @author kongweiguang
 pub(super) fn server_header_target_tooltip(
@@ -298,7 +298,7 @@ pub(super) fn server_header_target_tooltip(
     SharedString::from(parts.join(" · "))
 }
 
-/// 服务器页只负责页面几何和窄栏摊平，阅读底色由内部卡片绘制，避免外壳再次叠色。
+/// The server page only handles page geometry and narrow-column flattening; the reading background is painted by inner cards, avoiding the shell stacking color again.
 ///
 /// @author kongweiguang
 pub(super) fn server_section_page(
@@ -318,7 +318,7 @@ pub(super) fn server_section_page(
     page.child(content)
 }
 
-/// 概览折叠系统卡的标题摘要：优先操作系统名，缺失时退回架构或短横线。
+/// Title summary of the overview's collapsed system card: prefer the OS name, falling back to architecture or a dash when missing.
 ///
 /// @author kongweiguang
 pub(super) fn server_system_summary(snapshot: &ServerInfoSnapshot) -> String {
@@ -341,7 +341,7 @@ pub(super) fn server_system_summary(snapshot: &ServerInfoSnapshot) -> String {
     "—".to_owned()
 }
 
-/// CPU 概览卡片的 1m / 5m 负载副标；仅在存在有效有限值时拼接，不伪造零负载。
+/// The 1m / 5m load subtitle of the CPU overview card; only assembled when valid finite values exist, never fabricating zero load.
 ///
 /// @author kongweiguang
 pub(super) fn server_load_pair_label(values: &[f64]) -> String {
@@ -359,7 +359,7 @@ pub(super) fn server_load_pair_label(values: &[f64]) -> String {
     }
 }
 
-/// 网络趋势右上角的峰值标尺文本；尚无有效观测时返回短横线占位以维持两列等高对齐。
+/// Peak scale text at the top-right of network trends; returns a dash placeholder when no valid observation exists to keep the two columns height-aligned.
 ///
 /// @author kongweiguang
 pub(super) fn network_peak_label(samples: &[ServerInfoMetricSample]) -> String {
@@ -378,7 +378,7 @@ pub(super) fn network_peak_label(samples: &[ServerInfoMetricSample]) -> String {
     }
 }
 
-/// 将 uptime 秒数压成一行可扫读时长；不推导开机时间或使用本机时区。
+/// Compress uptime seconds into one scannable duration line; never derives boot time or uses the local timezone.
 ///
 /// @author kongweiguang
 pub(super) fn server_uptime_label(seconds: Option<u64>) -> String {
@@ -407,7 +407,7 @@ pub(super) fn server_uptime_label(seconds: Option<u64>) -> String {
     }
 }
 
-/// Used/total 缺失或自相矛盾时不推算百分比，只有同一快照的有效容量对参与计算。
+/// Never infer a percentage when used/total is missing or self-contradictory; only valid capacity pairs from the same snapshot participate.
 ///
 /// @author kongweiguang
 pub(super) fn server_memory_percent(memory: &MemorySnapshot) -> Option<f64> {
@@ -421,7 +421,7 @@ pub(super) fn server_memory_percent(memory: &MemorySnapshot) -> Option<f64> {
     (used <= total).then(|| used as f64 / total as f64 * 100.0)
 }
 
-/// 根分区百分比优先用已用量，缺失时才由同一挂载点的总量与可用量推导。
+/// Root-partition percentage prefers the used value, deriving from the same mount's total and available only when missing.
 ///
 /// @author kongweiguang
 pub(super) fn server_disk_percent(disk: &DiskSnapshot) -> Option<f64> {
@@ -434,7 +434,7 @@ pub(super) fn server_disk_percent(disk: &DiskSnapshot) -> Option<f64> {
     (used <= total).then(|| used as f64 / total as f64 * 100.0)
 }
 
-/// 只将 POSIX 根挂载或 Windows 驱动器根视为根分区，避免把首个任意挂载误标为系统盘。
+/// Only POSIX root mounts or Windows drive roots count as the root partition, avoiding mislabeling the first arbitrary mount as the system disk.
 ///
 /// @author kongweiguang
 pub(super) fn server_root_disk(disks: &[DiskSnapshot]) -> Option<&DiskSnapshot> {
@@ -449,7 +449,7 @@ pub(super) fn server_root_disk(disks: &[DiskSnapshot]) -> Option<&DiskSnapshot> 
     })
 }
 
-/// 用二进制单位展示人类可读容量，不在未知时借用 0 或其他采样层级的值。
+/// Show human-readable capacity in binary units, never borrowing zero or values from other sampling levels when unknown.
 ///
 /// @author kongweiguang
 pub(super) fn server_bytes_label(value: Option<u64>) -> String {
@@ -473,7 +473,7 @@ pub(super) fn server_bytes_label(value: Option<u64>) -> String {
     }
 }
 
-/// 网络速率沿用采样中占位和字节单位；非法读数保持未知，不伪装成有效速率。
+/// Network rates keep the sampling placeholder and byte units; invalid readings stay unknown instead of masquerading as valid rates.
 ///
 /// @author kongweiguang
 pub(super) fn server_rate_label(value: Option<f64>) -> String {
@@ -496,7 +496,7 @@ pub(super) fn server_rate_label(value: Option<f64>) -> String {
     }
 }
 
-/// 设备数只在探针成功且本次存在采样时间时输出，防止“未采样”被渲染成零张卡。
+/// The device count is only output when the probe succeeded and a sample timestamp exists this round, preventing "not sampled" from rendering as zero cards.
 ///
 /// @author kongweiguang
 pub(super) fn server_device_count_label(
@@ -512,7 +512,7 @@ pub(super) fn server_device_count_label(
     crate::locale::text(format!("{count} {unit_zh}"), format!("{count} {unit_en}")).to_string()
 }
 
-/// 简短接口角色名帮助用户理解筛选结果，同时保留原始系统接口名称。
+/// Short interface role names help users understand filter results while the raw system interface names are preserved.
 ///
 /// @author kongweiguang
 pub(super) fn network_role_label(role: ServerNetworkRole) -> String {
@@ -525,7 +525,7 @@ pub(super) fn network_role_label(role: ServerNetworkRole) -> String {
     }
 }
 
-/// 可选进程读数按降序比较，未知或非有限值排在有效观测之后。
+/// Optional process readings compare descending; unknown or non-finite values sort after valid observations.
 ///
 /// @author kongweiguang
 pub(super) fn compare_server_processes(
@@ -550,8 +550,8 @@ pub(super) fn compare_server_processes(
         .then_with(|| left.pid.cmp(&right.pid))
 }
 
-/// 先按当前选定列（CPU 或内存）对全量进程排序，再按展开态截断至前 8 条或前 25 条，
-/// 避免高内存低 CPU 进程在按内存排序前就被 CPU 排名提前裁掉。
+/// First sort all processes by the currently selected column (CPU or memory), then truncate to the top 8 or top 25 according to expansion state,
+/// avoiding high-memory low-CPU processes being cut off early by CPU ranking before memory sorting.
 ///
 /// @author kongweiguang
 pub(super) fn server_processes_for_display(
@@ -570,7 +570,7 @@ pub(super) fn server_processes_for_display(
     candidates
 }
 
-/// None 和坏 CPU 读数置后，读取值按从高到低排序以保持榜单可预测。
+/// None and bad CPU readings sort last; read values sort high-to-low to keep the ranking predictable.
 ///
 /// @author kongweiguang
 fn compare_optional_cpu_desc(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
@@ -585,7 +585,7 @@ fn compare_optional_cpu_desc(left: Option<f64>, right: Option<f64>) -> std::cmp:
     }
 }
 
-/// None 内存读数排在已采集值后面，避免用零参与资源排行。
+/// None memory readings sort after sampled values, avoiding zero participating in resource ranking.
 ///
 /// @author kongweiguang
 fn compare_optional_memory_desc(left: Option<u64>, right: Option<u64>) -> std::cmp::Ordering {
@@ -597,7 +597,7 @@ fn compare_optional_memory_desc(left: Option<u64>, right: Option<u64>) -> std::c
     }
 }
 
-/// 进程 CPU 可能超过 100%（多核并行），只拒绝负数和非有限采样。
+/// Process CPU may exceed 100% (multi-core parallelism); only negative and non-finite samples are rejected.
 ///
 /// @author kongweiguang
 pub(super) fn server_process_percent(value: Option<f64>) -> String {
@@ -606,7 +606,7 @@ pub(super) fn server_process_percent(value: Option<f64>) -> String {
         .map_or_else(|| "—".to_owned(), |value| format!("{value:.1}%"))
 }
 
-/// GPU 使用快照内带时间戳的可用探针读数；坏值、未采样或失败均保持未知而非零。
+/// GPU uses timestamped available probe readings inside the snapshot; bad values, unsampled, or failures all stay unknown rather than zero.
 ///
 /// @author kongweiguang
 pub(super) fn server_gpu_utilization(
@@ -625,7 +625,7 @@ pub(super) fn server_gpu_utilization(
     (!readings.is_empty()).then(|| readings.iter().sum::<f64>() / readings.len() as f64)
 }
 
-/// 百分比仅接受已验证的 0–100 读数；越界采样保持未知，不伪装成有效边界值。
+/// Percentages only accept verified 0-100 readings; out-of-range samples stay unknown instead of masquerading as valid boundary values.
 ///
 /// @author kongweiguang
 pub(super) fn percentage_label(value: Option<f64>) -> String {
@@ -634,7 +634,7 @@ pub(super) fn percentage_label(value: Option<f64>) -> String {
         .map_or_else(|| "—".to_owned(), |value| format!("{value:.1}%"))
 }
 
-/// 网络曲线只从有效观测值推导量程；无观测时返回 None，由绘图层另取安全下界。
+/// Network curves derive their range only from valid observations; None is returned when there is none, letting the paint layer pick a safe lower bound instead.
 ///
 /// @author kongweiguang
 pub(super) fn dynamic_rate_max(samples: &[ServerInfoMetricSample]) -> Option<f64> {
@@ -646,7 +646,7 @@ pub(super) fn dynamic_rate_max(samples: &[ServerInfoMetricSample]) -> Option<f64
         .map(|maximum| if maximum <= 0.0 { 1.0 } else { maximum * 1.1 })
 }
 
-/// 探针状态与最后真实采样时间并列展示，区分未采样、无设备和采集失败。
+/// Probe status and last real sample time are shown side by side, distinguishing unsampled, no-device, and sampling failure.
 ///
 /// @author kongweiguang
 pub(super) fn probe_sample_label(
@@ -679,7 +679,7 @@ pub(super) fn probe_sample_label(
     }
 }
 
-/// 时间戳以相对时长呈现，慢速数据保留在界面时不会被误读为当前采样。
+/// Timestamps render as relative durations, so slow data remaining on screen is not misread as the current sample.
 ///
 /// @author kongweiguang
 fn sample_age_label(sampled_at_unix_ms: u64) -> String {
@@ -701,7 +701,7 @@ fn sample_age_label(sampled_at_unix_ms: u64) -> String {
     }
 }
 
-/// 页头与悬停提示显示本地绝对采样时刻；超出 Chrono 可表示范围时回退为未知。
+/// Header and hover tooltips show the local absolute sampling moment; values beyond Chrono's representable range fall back to unknown.
 ///
 /// @author kongweiguang
 pub(super) fn server_timestamp_label(sampled_at_unix_ms: Option<u64>) -> String {
@@ -717,7 +717,7 @@ pub(super) fn server_timestamp_label(sampled_at_unix_ms: Option<u64>) -> String 
         .unwrap_or_else(|| "-".to_owned())
 }
 
-/// 离开资源/进程页时恢复默认筛选与排序；在同页切换不丢弃用户选择。
+/// Restore default filters and sorting when leaving the resource/process pages; switching within the page never discards user choices.
 ///
 /// @author kongweiguang
 pub(super) fn server_panel_control_state(
@@ -736,7 +736,7 @@ pub(super) fn server_panel_control_state(
     (network_filter, process_sort)
 }
 
-/// 页面主标题显示已保存主机名；HostId 只作为缺名回退和辅助技术提示。
+/// The page main title shows the saved host name; HostId only serves as a missing-name fallback and assistive technical hint.
 ///
 /// @author kongweiguang
 pub(super) fn server_target_label(target: &ServerInfoTarget, host_name: Option<&str>) -> String {
@@ -767,7 +767,7 @@ pub(super) fn server_target_label(target: &ServerInfoTarget, host_name: Option<&
     }
 }
 
-/// 目标副标题优先展示连接端点；缺少端点元数据时回退到已有名称，容器附加其精确范围。
+/// The target subtitle prefers the connection endpoint; falls back to the existing name when endpoint metadata is missing, with containers appending their precise scope.
 ///
 /// @author kongweiguang
 pub(super) fn server_target_subtitle(
@@ -806,14 +806,14 @@ pub(super) fn server_target_subtitle(
     }
 }
 
-/// SSH 页面只显示端点；协议名由页面类型表达，其他连接类型的摘要不在此处改写。
+/// SSH pages only show the endpoint; the protocol name is expressed by the page type, and summaries of other connection types are not rewritten here.
 ///
 /// @author kongweiguang
 pub(super) fn server_ssh_endpoint_subtitle(subtitle: &str) -> &str {
     subtitle.strip_suffix(" · SSH").unwrap_or(subtitle)
 }
 
-/// 只从精确目标提取 HostId 用于提示和辅助技术，不参与任何目标选择或操作 binding。
+/// HostId is only extracted from the exact target for hints and assistive tech, never participating in any target selection or operation binding.
 ///
 /// @author kongweiguang
 pub(super) fn server_target_host_id(target: &ServerInfoTarget) -> Option<&HostId> {
@@ -824,7 +824,7 @@ pub(super) fn server_target_host_id(target: &ServerInfoTarget) -> Option<&HostId
     }
 }
 
-/// 标题保留已保存名称原样；仅在名称缺省时退回协议与稳定 ID。
+/// Titles keep the saved name verbatim; only when the name is missing do they fall back to protocol and stable ID.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) fn operations_target_label(
@@ -836,7 +836,7 @@ pub(in crate::features::operations::render) fn operations_target_label(
         .unwrap_or_else(|| format!("SSH · {}", host_id.as_str()))
 }
 
-/// 返回非空白的已保存主机名，不改写用户自定义前缀或空格。
+/// Return the non-blank saved host name, without rewriting user-defined prefixes or spaces.
 ///
 /// @author kongweiguang
 pub(super) fn saved_host_display_name<'a>(
@@ -849,7 +849,7 @@ pub(super) fn saved_host_display_name<'a>(
         .filter(|name| !name.trim().is_empty())
 }
 
-/// 按目标类型标出本机、远程主机或容器，避免把所有监控页都叫作同一泛化标题。
+/// Mark targets as local machine, remote host, or container by type, avoiding every monitoring page sharing the same generic title.
 ///
 /// @author kongweiguang
 pub(super) fn server_page_title(target: &ServerInfoTarget) -> SharedString {
@@ -860,7 +860,7 @@ pub(super) fn server_page_title(target: &ServerInfoTarget) -> SharedString {
     }
 }
 
-/// 只保留进程总数/运行数信息；显式接收语言可避免摘要投影依赖全局 locale。
+/// Only keep process total/running counts; explicitly receiving the language avoids the summary projection depending on the global locale.
 ///
 /// @author kongweiguang
 pub(super) fn server_process_summary_label(
@@ -881,7 +881,7 @@ pub(super) fn server_process_summary_label(
     }
 }
 
-/// 生成 CPU load 文本时保留采集结果的精度且不将空数组解释成 0。
+/// CPU load text preserves the precision of sampled results and never interprets an empty array as 0.
 ///
 /// @author kongweiguang
 pub(super) fn numeric_list(values: &[f64]) -> String {
@@ -896,7 +896,7 @@ pub(super) fn numeric_list(values: &[f64]) -> String {
     }
 }
 
-/// 已用/总量均按统一二进制单位格式化，不将未采集字段填成零。
+/// Used/total are both formatted with unified binary units; unsampled fields are never filled with zero.
 ///
 /// @author kongweiguang
 pub(super) fn memory_pair(used: Option<u64>, total: Option<u64>) -> String {
@@ -907,7 +907,7 @@ pub(super) fn memory_pair(used: Option<u64>, total: Option<u64>) -> String {
     )
 }
 
-/// 设备、磁盘等百分比只接受有限的 0–100 读数；进程 CPU 的多核语义单独处理。
+/// Percentages for devices, disks, etc. only accept finite 0-100 readings; process CPU's multi-core semantics are handled separately.
 ///
 /// @author kongweiguang
 pub(super) fn percent(value: Option<f64>) -> String {

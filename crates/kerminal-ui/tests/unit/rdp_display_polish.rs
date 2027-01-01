@@ -1,10 +1,10 @@
-//! 内置 RDP 显示配置读取与取消竞态回归。
+//! Regression tests for built-in RDP display-config reads and cancellation races.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 控制主机元数据读取顺序，确保自动连接不能绕过尚未完成的显示配置。
+/// Controls the host metadata read order so auto-connect cannot bypass the still-pending display configuration.
 struct GatedDisplayHosts {
     host: kerminal_application::connections::management::ManagedHost,
     gate: Arc<tokio::sync::Semaphore>,
@@ -12,18 +12,18 @@ struct GatedDisplayHosts {
 
 #[async_trait]
 impl kerminal_application::connections::management::HostManagementRepository for GatedDisplayHosts {
-    /// 测试只读主机，任何写入都是越界。
+    /// The test host is read-only; any write is out of bounds.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Err(AppError::unsupported("read only"))
     }
-    /// 目录列表不属于该连接场景。
+    /// Directory listing is not part of this connection scenario.
     async fn list_hosts(
         &self,
     ) -> AppResult<std::sync::Arc<[kerminal_application::connections::management::ManagedHost]>>
     {
         Ok(std::sync::Arc::from([self.host.clone()]))
     }
-    /// 等待测试释放读取，便于复现视图激活早于配置返回的竞态。
+    /// Waits for the test to release the read, reproducing the race where the view activates before the config returns.
     async fn load_host(
         &self,
         _: &HostId,
@@ -31,7 +31,7 @@ impl kerminal_application::connections::management::HostManagementRepository for
         self.gate.acquire().await.expect("gate").forget();
         Ok(Some(self.host.clone()))
     }
-    /// 未授权写入路径不可使用。
+    /// Unauthorized write paths must not be usable.
     async fn save_host(
         &self,
         _: HostId,
@@ -40,7 +40,7 @@ impl kerminal_application::connections::management::HostManagementRepository for
     ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
         Err(AppError::unsupported("read only"))
     }
-    /// 未授权删除路径不可使用。
+    /// Unauthorized delete paths must not be usable.
     async fn delete_host(
         &self,
         _: &HostId,
@@ -48,13 +48,13 @@ impl kerminal_application::connections::management::HostManagementRepository for
     ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
         Err(AppError::unsupported("read only"))
     }
-    /// 本测试不访问分组。
+    /// This test does not read groups.
     async fn load_groups(
         &self,
     ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("no groups"))
     }
-    /// 本测试不写入分组。
+    /// This test does not write groups.
     async fn save_group(
         &self,
         _: kerminal_application::connections::management::HostGroupDraft,
@@ -62,7 +62,7 @@ impl kerminal_application::connections::management::HostManagementRepository for
     ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("no groups"))
     }
-    /// 本测试不删除分组。
+    /// This test does not delete groups.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -74,15 +74,15 @@ impl kerminal_application::connections::management::HostManagementRepository for
     }
 }
 
-/// 会话服务使用独立的只读目标快照，记录是否真正进入拨号。
+/// The session service uses a dedicated read-only target snapshot and records whether dialing is actually entered.
 struct DialHosts;
 #[async_trait]
 impl HostConnectionRepository for DialHosts {
-    /// 普通终端 profile 不属于本测试。
+    /// Plain terminal profiles are not part of this test.
     async fn load(&self, _: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::unsupported("RDP only"))
     }
-    /// 构造可通过应用校验的无凭据端点。
+    /// Builds a credential-less endpoint that passes application validation.
     async fn load_rdp_host(
         &self,
         id: &HostId,
@@ -104,12 +104,12 @@ impl HostConnectionRepository for DialHosts {
     }
 }
 
-/// 记录目标尺寸而不连接网络或保留真实资源。
+/// Records the target size without connecting to the network or holding real resources.
 type DisplayRequests = Arc<Mutex<Vec<(u16, u16, u16)>>>;
 struct DialFactory(DisplayRequests);
 #[async_trait]
 impl RdpSessionFactory for DialFactory {
-    /// 目标尺寸来自完整的显示配置与窗口 DPI 快照。
+    /// The target size comes from the complete display-config and window-DPI snapshot.
     async fn open(
         &self,
         target: RdpSessionTarget,
@@ -127,7 +127,7 @@ impl RdpSessionFactory for DialFactory {
     }
 }
 
-/// 将异步运行时和画布 owner 一起持有，确保测试期间的资源生命周期一致。
+/// Holds the async runtime and canvas owner together so resource lifetimes stay consistent for the test duration.
 struct GatedDisplayFixture<'a> {
     runtime: tokio::runtime::Runtime,
     view: Entity<RdpSessionView>,
@@ -136,7 +136,7 @@ struct GatedDisplayFixture<'a> {
     requests: DisplayRequests,
 }
 
-/// 使用受控异步主机读取和内存 session，既能验证竞态也能验证取消。
+/// Uses controlled async host reads and an in-memory session, verifying both the race and cancellation.
 fn mount_with_gated_display(app: &mut TestAppContext) -> GatedDisplayFixture<'_> {
     use kerminal_application::connections::management::{
         HostAuthenticationMode, HostRouteSettings, HostSftpOptions, HostTerminalOptions,
@@ -222,7 +222,7 @@ fn mount_with_gated_display(app: &mut TestAppContext) -> GatedDisplayFixture<'_>
     }
 }
 
-/// 配置返回前不可拨号；完成后首次握手必须使用保存的固定分辨率。
+/// No dialing before the config returns; the first handshake after completion must use the saved fixed resolution.
 #[gpui_kit::test]
 fn rdp_open_waits_for_host_display_before_dial(app: &mut TestAppContext) {
     let GatedDisplayFixture {
@@ -249,7 +249,7 @@ fn rdp_open_waits_for_host_display_before_dial(app: &mut TestAppContext) {
     assert_eq!(*requests.lock().unwrap(), vec![(1920, 1080, 150)]);
 }
 
-/// 等待主机配置期间取消，应完成 pending 回收且从未开始拨号。
+/// Cancelling while waiting for host config must finish pending cleanup and never start dialing.
 #[gpui_kit::test]
 fn rdp_cancel_while_host_display_loads_never_dials(app: &mut TestAppContext) {
     let GatedDisplayFixture {

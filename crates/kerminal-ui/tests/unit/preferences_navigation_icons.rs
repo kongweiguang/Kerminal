@@ -1,4 +1,4 @@
-//! 设置页分类与同步后端图标回归：校验可见分类图标唯一、Profile 与本地主机同源、SVG 资源可达。
+//! Set category and synchronization backend icons for regression: verify that visible category icons are unique, the Profile is consistent with the local host, and SVG resources are accessible.
 //!
 //! @author kongweiguang
 

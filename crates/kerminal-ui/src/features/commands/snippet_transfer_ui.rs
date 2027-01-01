@@ -1,4 +1,4 @@
-//! 片段 JSON 交换与目录管理的 UI 协调；文件 I/O 和批次语义留在 application。
+//! The UI for JSON fragment exchange and directory management is well integrated with the rest of the application. File I/O and batch processing operations remain within the application framework.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use super::CommandsView;
 
 const SNIPPET_HISTORY_LIMIT: usize = 20;
 
-/// 导入候选只暴露用户选择所需的安全摘要；原始定义与变量默认值不交给 renderer。
+/// The imported candidates only reveal the security summaries that the user has selected. The original definitions and default values of the variables are not passed to the renderer.
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct SnippetImportCandidateRow {
     pub(super) source_index: usize,
@@ -31,7 +31,7 @@ pub(super) struct SnippetImportCandidateRow {
     pub(super) selected: bool,
 }
 
-/// 导入确认阶段明确区分可编辑预览、未提交、结果未知和已完成。
+/// During the import confirmation phase, it is necessary to clearly distinguish between editable previews, unfinished tasks, results that are yet to be determined, and tasks that have already been completed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SnippetImportPhase {
     Reviewing,
@@ -41,7 +41,7 @@ pub(super) enum SnippetImportPhase {
     Committed,
 }
 
-/// renderer 读取安全摘要与阶段；完整候选和可重试请求仅保留在此 leaf 内存中。
+/// The renderer reads the security digest and phase information; all valid candidates and retryable requests are stored only in this leaf memory.
 pub(super) struct SnippetImportReview {
     #[cfg(feature = "right-rail-acceptance")]
     pub(super) file_name: String,
@@ -56,7 +56,7 @@ pub(super) struct SnippetImportReview {
 }
 
 impl SnippetImportReview {
-    /// 由摘要行统计选择数，不让 UI 读取或复制含有敏感默认值的完整定义。
+    /// The number of selections is determined based on the summary rows. This prevents the UI from accessing or copying complete definitions that contain sensitive default values.
     pub(super) fn selected_count(&self) -> usize {
         self.candidates
             .iter()
@@ -64,7 +64,7 @@ impl SnippetImportReview {
             .count()
     }
 
-    /// 写入批次正在提交或结果未知时锁住选择，确保重试仍指向同一组定义。
+    /// The write operation is being processed, or the results are unknown. In such cases, the selection should be locked until the operation is completed. Ensure that the retry attempts still target the same set of definitions.
     ///
     /// @author kongweiguang
     fn can_change_selection(&self) -> bool {
@@ -76,7 +76,7 @@ impl SnippetImportReview {
 }
 
 impl CommandsView {
-    /// 打开系统文件选择器后由 application 读取并解析；迟到选择结果受 transfer generation 隔离。
+    /// After the system file selector is opened, the files are read and parsed by the application. The selection results are independent of transfer generation processes.
     ///
     /// @author kongweiguang
     pub fn preview_snippet_import(&mut self, cx: &mut Context<Self>) {
@@ -158,7 +158,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Acceptance 直接送入相同文件读取与 application 预览链，避免打开系统 picker 或重复触发在途请求。
+    /// The acceptance process involves directly sending the same files for previewing and application testing, thereby avoiding the need to open the system picker or triggering repeated requests during the processing phase.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -203,7 +203,7 @@ impl CommandsView {
         Ok(true)
     }
 
-    /// 只接受指定文件的单候选安全预览，未完成读取时返回 false 供原生验收继续等待。
+    /// Only accepts single candidate security previews for specified files. If the reading process fails, false is returned, allowing for further waiting before proceeding with the native acceptance process.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -245,7 +245,7 @@ impl CommandsView {
         Ok(true)
     }
 
-    /// 用户修改选择后旧批次请求不再复用；Unknown 阶段只能先查询提交状态。
+    /// After the user makes changes and selects a new batch of requests, the old batch will no longer be reused. During the “Unknown” phase, only the submission status can be checked.
     ///
     /// @author kongweiguang
     pub fn set_snippet_import_candidate_selected(
@@ -283,7 +283,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 提交一次用户确认的完整批次；仅明确 NotCommitted 才能重用同一批次请求。
+    /// A complete batch of requests is submitted for user confirmation. Only when the status is set to “NotCommitted” can the same batch of requests be reused.
     ///
     /// @author kongweiguang
     pub fn confirm_snippet_import(&mut self, cx: &mut Context<Self>) {
@@ -358,7 +358,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Unknown 结果只查 journal；此查询失败时保留 Unknown 并禁止重复提交。
+    /// For unknown results, only the journal data is checked. If this query fails, the “Unknown” result will be retained, and duplicate submissions will be prevented.
     ///
     /// @author kongweiguang
     pub fn reconcile_snippet_import(&mut self, cx: &mut Context<Self>) {
@@ -397,7 +397,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 关闭预览仅丢弃未提交选择；提交中或结果未知时保留批次身份供后续查询。
+    /// Disabling preview will only discard those selections that have not been submitted yet. Those in the process of submission or with unknown results will retain their batch identities for future reference.
     ///
     /// @author kongweiguang
     pub fn cancel_snippet_import_review(&mut self, cx: &mut Context<Self>) {
@@ -420,7 +420,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 导出始终从 application 读取完整 User 目录，不受当前分类、搜索或分页影响。
+    /// The export process always retrieves the entire User directory from the application, and this does not depend on current sorting criteria, search results, or pagination options.
     ///
     /// @author kongweiguang
     pub fn export_snippets(&mut self, cx: &mut Context<Self>) {
@@ -506,7 +506,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Root 以该联合状态维持唯一模态层，编辑器、管理器与导入复核共用同一 overlay 生命周期。
+    /// In this combined state, Root maintains a single modal layer. The editor, manager, and import review processes share the same lifecycle.
     ///
     /// @author kongweiguang
     pub(crate) fn snippet_overlay_open(&self) -> bool {
@@ -515,7 +515,7 @@ impl CommandsView {
             || self.snippet_import_review.is_some()
     }
 
-    /// Escape 与遮罩关闭统一分发到最上层弹层，导入提交中和结果未知继续受批次门禁保护。
+    /// “Escape” and “mask” are both distributed to the topmost popover layer. The status during import and submission remains unknown, and continues to be protected by batch gate controls.
     ///
     /// @author kongweiguang
     pub(crate) fn close_snippet_overlay(&mut self, cx: &mut Context<Self>) {
@@ -528,7 +528,7 @@ impl CommandsView {
         }
     }
 
-    /// 将初始焦点交给共享 modal 中实际可见的表单；导入复用 manager focus handle，避免新增 owner 状态。
+    /// Transfer the initial focus to the form that is actually visible in the shared modal. Use the same focus handling mechanism as before, to avoid creating new “owner” states.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_snippet_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -539,7 +539,7 @@ impl CommandsView {
         }
     }
 
-    /// 打开管理器时撤销未完成的新建意图并重置临时查询；目录与 validator 文本仍来自 Root 投影。
+    /// When the manager is opened, any unfinished creation intentions are canceled, and temporary queries are reset. The directory structure and validator texts still originate from the Root projection.
     ///
     /// @author kongweiguang
     pub fn open_snippet_library_manager(&mut self, cx: &mut Context<Self>) {
@@ -559,7 +559,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 有 pane 时读取其最近命令，否则沿用 main 的全局历史；冻结可空目标以拒绝迟到响应。
+    /// When a pane is available, it retrieves the latest commands associated with that pane. Otherwise, the global history stored in the main pane is used instead. Targets that are “frozen” can be left empty to prevent delayed responses from being processed.
     ///
     /// @author kongweiguang
     pub(super) fn load_snippet_history(&mut self, cx: &mut Context<Self>) {
@@ -621,7 +621,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只接受仍属于当前冻结可空目标的历史行，再走统一脏稿门禁创建可编辑副本。
+    /// Only historical records that still belong to the currently frozen, nullable targets are accepted. Then, proceed to create an editable copy of the unified dirty draft gate.
     ///
     /// @author kongweiguang
     pub(super) fn select_snippet_history_entry(
@@ -661,7 +661,7 @@ impl CommandsView {
         self.request_new_snippet(Some(command), window, cx);
     }
 
-    /// 清理前先展示影响范围；收藏保留由 application repository 的原子契约保证。
+    /// Before cleaning up, it is necessary to display the affected area; the atomic contracts maintained by the application repository should be preserved.
     ///
     /// @author kongweiguang
     pub(super) fn request_clear_snippet_usage_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -673,7 +673,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 取消确认只退出决策状态，不触碰收藏或使用记录。
+    /// Canceling does not actually exit the decision-making state; it simply removes the item from favorites or usage records.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_clear_snippet_usage(&mut self, cx: &mut Context<Self>) {
@@ -685,7 +685,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 仅在二次确认后调用 application 的原子清理用例，并锁住关闭/重复提交直到结果收敛。
+    /// Only after a second confirmation, should the atomic cleanup of the application be called. The process involves locking and closing/republishing until the results converge.
     ///
     /// @author kongweiguang
     pub(super) fn clear_snippet_usage(&mut self, cx: &mut Context<Self>) {
@@ -728,7 +728,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// X、遮罩与 Escape 在操作忙碌时保持弹层，避免把一次普通关闭解释为取消业务。
+    /// X, Mask and Escape keep the popover active during operations, preventing a normal close from being interpreted as a cancel.
     ///
     /// @author kongweiguang
     pub fn close_snippet_library_manager(&mut self, cx: &mut Context<Self>) {
@@ -742,7 +742,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// main 的完成按钮允许离开管理器；已提交写入保留代次与回执，仅读取可撤销。
+    /// The "Complete" button for the main section allows users to exit the manager. Submitted data is stored in the reserved generation and receipt files, and only read operations are reversible.
     ///
     /// @author kongweiguang
     pub(super) fn finish_snippet_library_manager(&mut self, cx: &mut Context<Self>) {
@@ -755,7 +755,7 @@ impl CommandsView {
         }
     }
 
-    /// 统一普通关闭与按钮的忙碌判定，防止出现可点击但无法关闭的入口。
+    /// We have unified the criteria for determining whether buttons are “busy” or not, thereby preventing situations where elements that can be clicked still cannot be closed.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_library_manager_busy(&self) -> bool {
@@ -765,14 +765,14 @@ impl CommandsView {
             || self.snippet_usage_clear_running
     }
 
-    /// 编辑器从管理历史打开时只清理管理状态，不短暂关闭共享 modal 丢失原始返回焦点。
+    /// When the editor opens from the management history, it only clears the management status. The shared modal window is not temporarily closed, ensuring that the original focus remains intact.
     ///
     /// @author kongweiguang
     fn close_snippet_library_manager_for_editor(&mut self, _cx: &mut Context<Self>) -> bool {
         self.close_snippet_library_manager_state(false)
     }
 
-    /// 关闭时只撤销读取与临时视图；完成按钮可跳过忙碌门禁，已提交写入继续收敛。
+    /// When the gate is closed, only the reading and temporary views are canceled. The completion button allows skipping the busy gate, and the already submitted writes continue to be processed.
     ///
     /// @author kongweiguang
     fn close_snippet_library_manager_state(&mut self, allow_busy: bool) -> bool {
@@ -795,7 +795,7 @@ impl CommandsView {
         true
     }
 
-    /// 复用 application validator 报告相对配置路径和安全诊断，不在 UI 复制 TOML 规则。
+    /// The reuse application validator reports are related to configuration paths and security diagnostics. TOML rules are not copied to the UI.
     ///
     /// @author kongweiguang
     pub fn validate_snippet_configuration(&mut self, cx: &mut Context<Self>) {
@@ -849,7 +849,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 目录按钮只调用固定 Snippets 目录 application port，不接受或拼接用户路径。
+    /// The Directory button only uses predefined Snippets to determine the application port. It does not accept or combine user-defined paths.
     ///
     /// @author kongweiguang
     pub fn open_snippet_configuration_directory(&mut self, cx: &mut Context<Self>) {
@@ -892,7 +892,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 使用受限 application 文件端口读取并生成安全预览，不在 UI 线程解析磁盘内容。
+    /// The secure preview is generated by reading from the port specified in the restricted application file, without any processing being done on the UI thread.
     ///
     /// @author kongweiguang
     fn read_snippet_import(
@@ -993,7 +993,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 成功后关闭预览并切到我的片段；未知结果保留批次身份，禁止重复提交。
+    /// After success, close the preview mode and switch to the “My Clips” section. If the result is unknown, keep the batch identity intact, and avoid submitting the same request again.
     ///
     /// @author kongweiguang
     fn apply_snippet_import_result(
@@ -1058,7 +1058,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 新文件操作替换旧 UI 请求并推进代次；已提交的应用任务仍由 executor 跟踪。
+    /// The new file operation replaces the old UI requests and advances the generation. The submitted application tasks are still tracked by the executor.
     ///
     /// @author kongweiguang
     fn begin_snippet_transfer(&mut self) -> RequestTicket {
@@ -1066,7 +1066,7 @@ impl CommandsView {
         self.snippet_transfer_request.begin()
     }
 
-    /// 只释放当前操作代次，防止迟到的 picker/future 清除新操作的 busy 状态。
+    /// Only the current generation is released, to prevent late pickers/futures from clearing the busy status of new operations.
     ///
     /// @author kongweiguang
     fn finish_snippet_transfer(&mut self, ticket: &RequestTicket) -> bool {
@@ -1077,14 +1077,14 @@ impl CommandsView {
         true
     }
 
-    /// validator 与目录启动共用一个代次，使关闭管理层能取消并隔离迟到结果。
+    /// The validator shares the same generation as the directory startup, allowing the shutdown layer to cancel and isolate late results.
     ///
     /// @author kongweiguang
     fn begin_snippet_manager_operation(&mut self) -> RequestTicket {
         self.snippet_manager_request.begin()
     }
 
-    /// 仅当前 manager 操作可释放它自己的 token 槽。
+    /// Only the current manager can release their own token slot.
     ///
     /// @author kongweiguang
     fn finish_snippet_manager_operation(&mut self, ticket: &RequestTicket) -> bool {
@@ -1092,7 +1092,7 @@ impl CommandsView {
     }
 }
 
-/// 统一标记批次提交结果为未知，禁止重提交并保留查询状态所需的原批次信息。
+/// The result of the batch submission is unknown. Re-submission is prohibited. The original batch information must be retained for further investigation purposes.
 ///
 /// @author kongweiguang
 fn mark_import_outcome_unknown(review: &mut SnippetImportReview) {
@@ -1103,7 +1103,7 @@ fn mark_import_outcome_unknown(review: &mut SnippetImportReview) {
     ));
 }
 
-/// 复用命令工作区统一 locale 消息 helper，避免跨子模块维护两份相同包装。
+/// Reuse the command workspace to unify the locale message helpers, thereby avoiding the need to maintain two identical packages across different sub-modules.
 ///
 /// @author kongweiguang
 fn transfer_message(

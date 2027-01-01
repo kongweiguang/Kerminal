@@ -1,4 +1,4 @@
-//! 工作区标签与真实资源关闭协调；仅在资源回执后提交 reducer 候选。
+//! The workspace tags are coordinated with the actual resources. Reducer candidates are only submitted after the resource acknowledgment is received.
 //!
 //! @author kongweiguang
 
@@ -19,14 +19,14 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 资源 descriptor 保留 pane/tab 的持久身份，队列来源与 descriptor 分开核对。
+/// The resource descriptor retains the persistent identity of the pane/tab. The source of the queue is verified separately from the descriptor.
 #[derive(Clone, Debug, PartialEq)]
 struct TransferCloseTarget {
     origin: TransferOrigin,
     descriptor: TransferCloseDescriptor,
 }
 
-/// 终端来源由 PaneId 唯一定位，但仍携带父 Tab descriptor 验证 pane 未被布局替换。
+/// The source of the terminal is uniquely determined by PaneId. However, it still carries the parent Tab descriptor to ensure that the pane is not replaced by another layout.
 #[derive(Clone, Debug, PartialEq)]
 enum TransferCloseDescriptor {
     Tab(WorkspaceSessionTab),
@@ -36,7 +36,7 @@ enum TransferCloseDescriptor {
     },
 }
 
-/// 异步核对后沿原始用户事件或 controller 资源操作继续；可选的大型焦点票据盒装，避免撑大普通事件。
+/// After asynchronous verification, the process continues with the original user events or controller resources. Optional large-scale focus boxes can be used to avoid overcrowding regular events.
 #[derive(Clone, Debug)]
 enum PendingTransferCloseAction {
     WorkspaceEvent(WorkspaceTabEvent),
@@ -47,7 +47,7 @@ enum PendingTransferCloseAction {
     },
 }
 
-/// 关闭确认前冻结全部待查来源；迟到查询不能应用到替换后的 pane/tab。
+/// Before confirming the closure, all pending queries will be frozen. Delayed queries cannot be applied to the newly replaced pane/tab.
 #[derive(Clone, Debug)]
 pub(super) struct PendingTransferCloseGuard {
     generation: u64,
@@ -56,7 +56,7 @@ pub(super) struct PendingTransferCloseGuard {
 }
 
 impl PendingTransferCloseGuard {
-    /// 关闭请求按来源及完整 descriptor 快照校验；标签被替换或请求换代时丢弃迟到回执。
+    /// Close requests and verify the snapshot based on the source and complete descriptor information. Retain late receipts when tags are replaced or requests are updated.
     ///
     /// @author kongweiguang
     fn new(
@@ -71,7 +71,7 @@ impl PendingTransferCloseGuard {
         }
     }
 
-    /// 代次及每个来源的完整持久身份必须同时匹配；pane 还须仍属于原 layout。
+    /// The generation and the complete, persistent identity of each source must match simultaneously; moreover, the pane must still belong to the original layout.
     ///
     /// @author kongweiguang
     fn is_current(&self, generation: u64, current_tabs: &[WorkspaceSessionTab]) -> bool {
@@ -92,7 +92,7 @@ impl PendingTransferCloseGuard {
     }
 }
 
-/// 将关闭目标内每种持久文件来源映射到稳定 TransferOrigin，临时工作台不进入工作区快照。
+/// The mapping of each persistent file source within the target to the stable TransferOrigin will be disabled. Temporary workstations will not access the workspace snapshots.
 ///
 /// @author kongweiguang
 fn transfer_close_targets_for_tab(tab: &WorkspaceSessionTab) -> Vec<TransferCloseTarget> {
@@ -131,7 +131,7 @@ fn transfer_close_targets_for_tab(tab: &WorkspaceSessionTab) -> Vec<TransferClos
     }
 }
 
-/// 批次按点击时捕获的目标集合收集 TerminalPane、SFTP 与 WorkspaceFile 来源。
+/// Batches collect data from TerminalPane, SFTP, and WorkspaceFile based on the target sets captured during the click operation.
 ///
 /// @author kongweiguang
 fn transfer_close_targets_for_event(
@@ -151,7 +151,7 @@ fn transfer_close_targets_for_event(
         .collect()
 }
 
-/// 独立资源操作也走同一来源门禁，覆盖单 pane 与非批量 CloseTab 的直接回执入口。
+/// Independent resource operations also use the same gate, covering both individual panes and non-batch CloseTab operations with direct feedback mechanisms.
 ///
 /// @author kongweiguang
 fn transfer_close_targets_for_operation(
@@ -184,7 +184,7 @@ fn transfer_close_targets_for_operation(
     }
 }
 
-/// 保留来源顺序并逐个读取 application owner；共享 cancellation token 贯穿整批预检。
+/// Keep the order of source files intact, and read each application owner one by one. The shared cancellation token is used throughout the entire batch of pre-checks.
 ///
 /// @author kongweiguang
 async fn query_transfer_close_blockers(
@@ -204,7 +204,7 @@ async fn query_transfer_close_blockers(
     Ok(blockers)
 }
 
-/// 退出路径、缺少传输服务或没有可查来源时不建立关闭门禁。
+/// The gate will not be established or closed when there is no exit path, lack of transmission services, or no reliable source from which to obtain information.
 ///
 /// @author kongweiguang
 fn should_start_transfer_close_guard(
@@ -215,7 +215,7 @@ fn should_start_transfer_close_guard(
     !host_shutdown_requested && transfer_service_available && target_count > 0
 }
 
-/// 将一份 application 查询结果转换为唯一的关闭决策；查询错误和任一 blocker 都不允许回投。
+/// Convert a set of application query results into a unique decision for closing the transaction. Any query errors or any blockers must be addressed before proceeding with the transaction.
 ///
 /// @author kongweiguang
 fn transfer_close_guard_decision(
@@ -228,7 +228,7 @@ fn transfer_close_guard_decision(
     }
 }
 
-/// 批次只有零 blocker 才能应用；错误单独保留安全错误文案。
+/// Only when there are zero blockers can the batch be applied. Any errors will be recorded as security errors.
 #[derive(Debug)]
 enum TransferCloseGuardDecision {
     Allow,
@@ -259,7 +259,7 @@ use crate::features::{
     },
 };
 
-/// 只有 Activate 被 reducer 接受时才允许 Root 同步可见 pane；拒绝、未就绪和资源操作都必须闭合导航门禁。
+/// Only when “Activate” is accepted by the reducer, does the Root become visible to the pane. Rejections, unavailability, and resource operations must close the navigation gate.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_tab_activation_accepted<E>(
@@ -275,7 +275,7 @@ pub(super) fn workspace_tab_activation_accepted<E>(
         )
 }
 
-/// 分屏创建占用 reducer 唯一资源槽时保留原始关闭目标，避免并发事件覆盖用户意图。
+/// When creating a split pane that occupies a unique resource slot of the reducer, it is necessary to retain the original closed target to prevent concurrent events from overriding user intentions.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -285,7 +285,7 @@ pub(super) enum WorkspaceDeferredCloseIntent {
     Batch(WorkspaceCloseBatchIntent),
 }
 
-/// 重复事件保持幂等；较晚的不同目标不得替换最先保存的关闭意图。
+/// Duplicate events remain idempotent; later targets cannot replace the first saved closure intention.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -296,7 +296,7 @@ pub(super) enum WorkspaceDeferredCloseRequest {
 }
 
 impl WorkspaceDeferredCloseIntent {
-    /// 只把创建源、候选 pane 或其所属 Tab 的关闭关联到 split，避免误取消其它工作区操作。
+    /// Only associate the cancellation of the creation source, candidate pane, or the tab it belongs to with the split, to avoid accidentally canceling operations in other workspaces.
     ///
     /// @author kongweiguang
     pub(super) fn targets_split(
@@ -316,8 +316,9 @@ impl WorkspaceDeferredCloseIntent {
     }
 }
 
-/// 只有关闭目标确实是已提交布局中的唯一 pane 才进入关闭 Tab 确认门禁。
-/// 候选分屏尚未提交到该树，不能被它的 pane 数量误认成最后一个原有 pane。
+/// Only when the target is indeed the only pane in the submitted layout can you close the tab to
+/// confirm the gate closure. The candidate split pane has not been submitted to this tree yet, so
+/// it cannot be mistakenly identified as the last original pane due to its number of panes.
 ///
 /// @author kongweiguang
 pub(super) fn is_last_committed_workspace_pane(
@@ -330,7 +331,7 @@ pub(super) fn is_last_committed_workspace_pane(
     })
 }
 
-/// 关闭意图重放时，已取消的候选 pane 已从 runtime 移除；将该精确 stale close 视为已满足。
+/// When the intention to replay is canceled, the cancelled candidate pane is removed from the runtime; this precise stale close is considered to have been satisfied.
 ///
 /// @author kongweiguang
 pub(super) fn is_removed_uncommitted_workspace_pane(
@@ -341,8 +342,10 @@ pub(super) fn is_removed_uncommitted_workspace_pane(
     !runtime_has_pane && !layout.is_some_and(|layout| layout.contains_pane(pane_id))
 }
 
-/// 创建/取消分屏的过渡文案在候选退役或自动丢弃后不再对应可操作对象；
-/// 集中判定避免两处收尾逻辑各写一份中英文列表。
+/// The transition text for creating/canceling split pane operations no longer corresponds to any
+/// actionable objects after they are retired or automatically discarded. It is better to handle
+/// this issue through centralized decision-making to avoid having separate lists in both Chinese
+/// and English for the cleanup logic.
 ///
 /// @author kongweiguang
 fn is_split_creation_status(status: &str) -> bool {
@@ -355,7 +358,7 @@ fn is_split_creation_status(status: &str) -> bool {
     )
 }
 
-/// 在既有 pane→操作映射项中合并准入、取消和关闭焦点意图，不另建队列或状态机。
+/// Merge the admission, cancel, and close focus intentions into the existing pane→operation mapping item. No additional queues or state machines are required.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -369,7 +372,7 @@ pub(super) struct WorkspaceResourceOperationEntry {
 }
 
 impl WorkspaceResourceOperationEntry {
-    /// 新 reducer 操作从未测量、未取消且无焦点票据状态开始，避免继承前一代 pane 的清理状态。
+    /// The new reducer operation starts without any measurements, cancellations, or focusable tickets, thereby avoiding inheriting the cleanup state of the previous generation of panes.
     ///
     /// @author kongweiguang
     pub(super) fn new(operation_id: String) -> Self {
@@ -383,8 +386,10 @@ impl WorkspaceResourceOperationEntry {
         }
     }
 
-    /// 失败分屏转入 ClosePane 时继承原关闭意图与焦点票据：只有真实资源关闭成功后才交出票据，
-    /// 关闭失败仍由同一 entry 保留重试入口，期间 cancel_requested 禁止重新准入。
+    /// When the split pane fails to transfer to ClosePane, it inherits the original closing
+    /// intention and focus ticket. Only after the real resource is successfully closed will the
+    /// ticket be handed over. If the closure fails, the same entry will still retain the retry
+    /// entrance. During this period, cancel_requested prevents re-admission.
     ///
     /// @author kongweiguang
     pub(super) fn new_deferred_close(
@@ -403,22 +408,24 @@ impl WorkspaceResourceOperationEntry {
         }
     }
 
-    /// 只读暴露操作身份，供 controller 与异步回执做精确匹配。
+    /// It exposes the identity of the operator, enabling precise matching between the controller and the asynchronous notifications.
     ///
     /// @author kongweiguang
     pub(super) fn operation_id(&self) -> &str {
         &self.operation_id
     }
 
-    /// 区分关闭到达前是否已有真实布局测量准入，以决定撤销占位或等待资源 ACK；
-    /// 已测量但恢复任务结束失败的空白候选不再等待回执。
+    /// Determine whether there is already a real layout measurement admission before the task
+    /// completion, to decide whether to remove the placeholder or wait for resource acknowledgment.
+    /// Blank candidates that have been measured but failed to complete the task will no longer wait
+    /// for acknowledgments.
     ///
     /// @author kongweiguang
     pub(super) fn split_measurement_started(&self) -> bool {
         self.split_measured_layout_generation.is_some()
     }
 
-    /// 仅允许精确且未取消的操作记录一次测量准入，迟到事件不能复活已取消 split。
+    /// Only precise and uncanceled operation records are allowed for one-time measurement admission. Late events cannot revive canceled splits.
     ///
     /// @author kongweiguang
     pub(super) fn try_admit_split_measurement(
@@ -436,7 +443,7 @@ impl WorkspaceResourceOperationEntry {
         true
     }
 
-    /// 只重置同一失败操作的测量标记；调用方须先确认无 session、orphan 与取消意图。
+    /// It only resets the measurement markers for the same failed operation; the caller must ensure that there are no sessions,orphans, or cancellation intentions.
     ///
     /// @author kongweiguang
     pub(super) fn reset_split_measurement_for_retry(&mut self, operation_id: &str) -> bool {
@@ -450,7 +457,7 @@ impl WorkspaceResourceOperationEntry {
         true
     }
 
-    /// 在同一 entry 中关闭测量门并保留首个关闭目标，避免第二份 map 与主状态分叉。
+    /// Close the measurement gates in the same entry, and keep the first target as closed. This helps prevent a bifurcation between the second map and the main state.
     ///
     /// @author kongweiguang
     pub(super) fn defer_close(
@@ -468,7 +475,7 @@ impl WorkspaceResourceOperationEntry {
         }
     }
 
-    /// 同一 split owner 首次接收关闭时一起保存 pane 与 tab 的原焦点票据，重复请求不能升级票据。
+    /// The pane and tab focus documents are saved together when the same split owner receives notifications for the first time after a task is closed. Repeated requests will not result in an upgraded version of the document.
     ///
     /// @author kongweiguang
     fn defer_close_with_focus_tickets(
@@ -485,8 +492,10 @@ impl WorkspaceResourceOperationEntry {
         request
     }
 
-    /// 标签级关闭命中失败 ClosePane 时，把 Tab 意图与首个焦点票据挂到该 pane 的 entry；
-    /// 已有其它意图（例如先前关闭分屏候选）时保留原意图但仍允许重试，不能覆盖用户原始目标。
+    /// When closing a pane at the tag level, the Tab intention is associated with the first
+    /// focusable item in that pane. If there are other intentions already in place (such as
+    /// previous attempts to close split panes), the original intentions remain intact, but retries
+    /// are still allowed. The user's original goal cannot be overridden.
     ///
     /// @author kongweiguang
     fn retain_tab_close_after_failed_pane(
@@ -503,7 +512,7 @@ impl WorkspaceResourceOperationEntry {
         };
         match self.deferred_close.as_ref() {
             Some(existing) if existing == &intent => {}
-            // 原关闭意图优先；本次标签关闭只负责重试同一 ClosePane，成功后仍按原意图重放。
+            // The original closing intention is still prioritized; this time, the tag only responsible for retrying the same ClosePane operation. If it succeeds, the original intention will be followed again.
             Some(_) => return true,
             None => {
                 self.cancel_requested = true;
@@ -516,7 +525,7 @@ impl WorkspaceResourceOperationEntry {
         true
     }
 
-    /// Restore 已有 Close operation 时仅借用同一 pane→entry 保留首个来源，不改变取消、资源 ACK 或测量状态。
+    /// When canceling a previous Close operation, only the same pane→entry is borrowed. The first source entry remains unchanged; the cancelation, resource ACK, and measurement states remain unaffected.
     ///
     /// @author kongweiguang
     fn retain_restore_close_focus(
@@ -536,7 +545,7 @@ impl WorkspaceResourceOperationEntry {
         true
     }
 
-    /// Restore 等待期间为 terminal tab 关闭保留独立导航票据，不与 pane survivor 焦点资料混用。
+    /// During the restoration wait period, the terminal tab will have a separate navigation panel, ensuring that it doesn’t overlap with the focus of the remaining panels.
     ///
     /// @author kongweiguang
     fn retain_restore_close_tab_focus(
@@ -556,14 +565,14 @@ impl WorkspaceResourceOperationEntry {
         true
     }
 
-    /// 暴露取消事实但不转移其所有权，避免 UI 再维护独立取消表。
+    /// Expose the canceled facts without transferring their ownership, to avoid requiring additional maintenance for an independent cancellation table in the UI.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_requested(&self) -> bool {
         self.cancel_requested
     }
 
-    /// 一次性取得 deferred close 的原始目标及两类独立焦点票据，防止 ACK 回放时重捕获较新的用户焦点。
+    /// Achieve the original goal of deferred closure in one go, while also managing two types of independent focusable documents. This helps prevent re-capturing of newer user focuses during ACK playback processes.
     ///
     /// @author kongweiguang
     fn take_deferred_close_after_cleanup_with_focus(
@@ -598,8 +607,10 @@ enum RestoreCloseAction {
     Reject,
 }
 
-/// 只有已准入的恢复才等待资源回执；未显示且从未准入的占位没有可等待的任务。
-/// 已取消的准入仍算在途，不能从 token 不再 current 推断资源已经收尾。
+/// Only those admissions that have been confirmed can wait for resource acknowledgments.
+/// Placeholders that are not displayed and have never been admitted do not have any pending tasks.
+/// Canceled admissions are still considered in progress, and it cannot be inferred from the token
+/// being no longer current that the resources have been cleaned up.
 ///
 /// @author kongweiguang
 fn restore_close_action(
@@ -622,8 +633,10 @@ fn restore_close_action(
     }
 }
 
-/// 关闭撤销的是尚未准入的恢复意图，不是伪造资源 ACK；两份既有投影必须同时变为可重试失败。
-/// 混合标签的真实 close 若失败，此占位不会因取消墓碑而永远等待不存在的任务。
+/// The cancel operation affects only those recovery intentions that have not yet been admitted, and
+/// does not affect the forged resource ACK. Both existing projections must become retryable
+/// failures simultaneously. If the real close operation fails due to mixed tags, this placeholder
+/// will not wait indefinitely for a task that no longer exists, as a result of the cancel flag.
 ///
 /// @author kongweiguang
 fn cancel_unadmitted_restore_for_close(
@@ -653,7 +666,7 @@ struct SessionCloseRequest {
     owner: CleanupOwnerSnapshot,
 }
 
-/// Async close 回执可能迟到；它自带原始资源资料，不能从已经换代的 pane 猜 owner。
+/// The async close notification may be delayed. It contains the original resource information, but the owner cannot be determined from the deprecated Panes.
 #[derive(Clone)]
 struct CleanupOwnerSnapshot {
     tab_id: TabId,
@@ -665,14 +678,14 @@ struct CleanupOwnerSnapshot {
     transient: bool,
 }
 
-/// 只携带本次关闭前的用户焦点意图和完整幸存 binding；持有旧焦点句柄只用于核对，不延长 session 生命周期。
+/// It only carries the user's focus intent and complete surviving binding before this closure. The old focus handle is used only for verification purposes, and does not extend the session lifecycle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CloseSurvivorFocusIntent {
     focus: PendingPaneFocusIntent,
     binding: UiSessionBinding,
 }
 
-/// 活动 terminal tab 关闭只保留导航/焦点代次与可比较句柄，不持有 session 或重连所有权。
+/// The active terminal tab is disabled, retaining only the navigation/focus generation and comparable handles. It does not hold ownership of sessions or reconnections.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -685,7 +698,7 @@ pub(super) struct CloseTabFocusIntent {
     closing_search_focus: Option<FocusHandle>,
 }
 
-/// 确认框前的焦点快照按请求代次保存；`None` 也表示已捕获但不具备交接资格。
+/// The snapshot in front of the confirmation box will be saved according to the requested generation; `None` also indicates that it has been captured but does not qualify for transfer.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -696,7 +709,7 @@ pub(super) struct PendingCloseTabConfirmationFocus {
     confirmed: bool,
 }
 
-/// 批量关闭确认前的焦点快照只对原始固定目标集和请求代次有效。
+/// The focus snapshot used for batch disabling is only valid for the original fixed target set and the requesting generation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingCloseBatchConfirmationFocus {
     request_id: u64,
@@ -707,7 +720,7 @@ pub(super) struct PendingCloseBatchConfirmationFocus {
 }
 
 impl PendingCloseBatchConfirmationFocus {
-    /// 即使捕获时没有合格终端焦点，也保留请求身份，防止 ACK 或重试时按新焦点补造票据。
+    /// Even if the request is not processed with a valid terminal focus, the request identity will still be retained. This helps prevent the creation of new invoices during ACK or retry operations, based on the new focus.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -730,7 +743,7 @@ impl PendingCloseBatchConfirmationFocus {
         }
     }
 
-    /// 只有相同代次和固定 intent 的弹框回执可以改变请求状态。
+    /// Only pop-up receipts from the same generation and with the same intent can change the request status.
     ///
     /// @author kongweiguang
     pub(super) fn confirm(&mut self, request_id: u64, intent: &WorkspaceCloseBatchIntent) -> bool {
@@ -741,14 +754,14 @@ impl PendingCloseBatchConfirmationFocus {
         true
     }
 
-    /// 取消仅撤销当前精确请求，迟到取消不会触及更新的批次。
+    /// Canceling only revokes the current precise request. Late cancellations will not affect the updated batches.
     ///
     /// @author kongweiguang
     pub(super) fn cancel(&self, request_id: u64, intent: &WorkspaceCloseBatchIntent) -> bool {
         self.request_id == request_id && self.intent == *intent
     }
 
-    /// 批次事件只消费一次确认票据；`None` 焦点仍保留以防失败重试重新捕获。
+    /// Batch events only consume the confirmation ticket once. The `None` identifier remains active in case retrying is necessary due to failures.
     ///
     /// @author kongweiguang
     pub(super) fn take_confirmed(
@@ -764,7 +777,7 @@ impl PendingCloseBatchConfirmationFocus {
     }
 }
 
-/// 跨越所有 CloseTab ACK 保留同一焦点来源；只在固定批次完整成功后允许 Root 交接。
+/// It maintains the same focus source across all CloseTab ACK operations. Only after a complete batch of operations is successfully executed is a transfer allowed between roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingCloseBatchFocus {
     intent: WorkspaceCloseBatchIntent,
@@ -775,7 +788,7 @@ pub(super) struct PendingCloseBatchFocus {
 }
 
 impl PendingCloseBatchFocus {
-    /// 过滤临时工作台后若原活动 tab 已不在目标集中，就撤销其焦点资格但仍保留批次身份。
+    /// After filtering out temporary workstations, if the original activity tab is no longer included in the target set, its focus status will be revoked, but its batch identity will remain intact.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -797,7 +810,7 @@ impl PendingCloseBatchFocus {
         }
     }
 
-    /// 失败及重试保持初始来源；只记录目标 tab 在本固定批次中真实成功提交。
+    /// Failures and retries remain recorded from the initial source; only those successful submissions in this specific batch are recorded.
     ///
     /// @author kongweiguang
     pub(super) fn note_tab_closed(&mut self, tab_id: &TabId) {
@@ -806,7 +819,7 @@ impl PendingCloseBatchFocus {
         }
     }
 
-    /// 整批 ACK 完成时一次性消费原票据；目标未成功关闭或 intent 换代都不产生交接。
+    /// When a whole batch of ACKs is completed, the original ticket can be consumed at once. There is no need for any transfer process if the target cannot be successfully closed or if the intention changes.
     ///
     /// @author kongweiguang
     pub(super) fn take_after_successful_batch(
@@ -820,7 +833,7 @@ impl PendingCloseBatchFocus {
         Some(self.target_closed.then(|| self.focus.take()).flatten())
     }
 
-    /// 同一失败批次只能复用首次捕获的来源，菜单重试的新焦点不能替换票据。
+    /// Only the source captured during the first attempt can be reused for the same failed batch. The new focus selected in the menu cannot replace the original ticket.
     ///
     /// @author kongweiguang
     fn matches_intent(&self, intent: &WorkspaceCloseBatchIntent) -> bool {
@@ -829,7 +842,7 @@ impl PendingCloseBatchFocus {
 }
 
 impl PendingCloseTabConfirmationFocus {
-    /// 新确认覆盖已取消或过期请求，焦点票据只对这一稳定 TabId 和代次有效。
+    /// The newly confirmed requests have canceled or expired. The focus ticket is only valid for this stable TabId and generation.
     ///
     /// @author kongweiguang
     pub(super) fn new(request_id: u64, tab_id: TabId, focus: Option<CloseTabFocusIntent>) -> Self {
@@ -841,7 +854,7 @@ impl PendingCloseTabConfirmationFocus {
         }
     }
 
-    /// 只有同一请求的确认回调能授权后续 Close 事件消费预弹层焦点。
+    /// Only the confirmation callback for the same request can authorize the subsequent Close event to consume the pre-popover focus.
     ///
     /// @author kongweiguang
     pub(super) fn confirm(&mut self, request_id: u64, tab_id: &TabId) -> bool {
@@ -852,14 +865,14 @@ impl PendingCloseTabConfirmationFocus {
         true
     }
 
-    /// 取消只清除同一确认请求，迟到的取消不能擦掉较新的票据。
+    /// Cancel only removes the same confirmation request. Late cancellations cannot erase newer tickets.
     ///
     /// @author kongweiguang
     pub(super) fn cancel(&self, request_id: u64, tab_id: &TabId) -> bool {
         self.request_id == request_id && self.tab_id == *tab_id
     }
 
-    /// Close 只消费已确认的完全匹配票据；内层 None 禁止 modal 中途重新捕获焦点。
+    /// “Close” only consumes those fully matched tickets that have been confirmed. The “None” option prevents the focus from being reclaimed during the modal process.
     ///
     /// @author kongweiguang
     pub(super) fn take_confirmed(
@@ -875,7 +888,7 @@ impl PendingCloseTabConfirmationFocus {
     }
 }
 
-/// Restore ACK 只移走精确 Close owner 的原始焦点资料；split 的取消状态和其它代次 entry 均保持原样。
+/// The Restore ACK only removes the original focus data of the exact Close owner; the cancel status of the split entries and other generation entries remain unchanged.
 ///
 /// @author kongweiguang
 fn take_restore_close_focus(
@@ -894,7 +907,7 @@ fn take_restore_close_focus(
     owners.remove(pane_id)?.close_focus
 }
 
-/// Restore ACK 只消费同一 CloseTab owner 的首个焦点票据；失败、取消及旧操作代次不移除 entry。
+/// The Restore ACK only consumes the first focus ticket from the same CloseTab owner; failed, canceled, and old generation entries are not removed.
 ///
 /// @author kongweiguang
 fn take_restore_close_tab_focus(
@@ -913,7 +926,7 @@ fn take_restore_close_tab_focus(
     owners.remove(pane_id)?.close_tab_focus
 }
 
-/// 与 reducer 保持相同的 close 后 focused pane：关闭非当前 pane 不改变原焦点，绝不在回执时重新择邻。
+/// Keep the same focus behavior as the reducer after closing the panel: The focus remains unchanged unless the panel is not the current one. Never re-select a different panel during the confirmation process.
 ///
 /// @author kongweiguang
 fn close_survivor_pane(
@@ -931,7 +944,7 @@ fn close_survivor_pane(
     }
 }
 
-/// 关闭回执不能选择新目标；用户导航、真实焦点、恢复代次和 session owner 任一改变都使原交接失效。
+/// When the receipt is closed, no new target can be selected. Any change in user navigation, actual focus, generation restoration, or session owner will render the original transfer ineffective.
 ///
 /// @author kongweiguang
 fn close_survivor_focus_is_current(
@@ -949,7 +962,7 @@ fn close_survivor_focus_is_current(
         && expected_restore_generation == current_restore_generation
 }
 
-/// CloseTab ACK 只能沿仍未换代的原活动 tab 意图交接，焦点边界由窗口检查结果明确传入。
+/// CloseTab ACK can only be transferred along the existing active tabs that have not yet been replaced. The focus boundary is determined based on the results of the window inspection.
 ///
 /// @author kongweiguang
 fn close_tab_focus_is_current(
@@ -965,9 +978,12 @@ fn close_tab_focus_is_current(
         && focus_still_owned
 }
 
-/// 搜索关闭票据只允许原查询框、其退役后留下的无焦点态、原 pane 或 Root 继续完成交接。
-/// GPUI 在精确 FocusHandle 对应的节点退出渲染树后会把 dispatch path 回退到 App；仅对票据中的原搜索/pane 句柄接受该回退。
-/// Modal、其它 Editor 和新代次仍由此所有权门及调用方的导航/焦点代次门拒绝。
+/// The search for closing tickets only allows the original query box, the unfocused state left
+/// after it is retired, the original pane, or the Root to continue the process of handing over.
+/// After the node corresponding to the precise FocusHandle exits the render tree, GPUI will fall
+/// back to App; this fallback applies only to the original search/pane handles within the ticket.
+/// Modals, other editors, and new generations are still rejected by the ownership window and the
+/// caller's navigation/focus generation window.
 ///
 /// @author kongweiguang
 fn close_tab_focus_owner_is_current<T: Eq>(
@@ -1020,7 +1036,7 @@ fn close_tab_focus_owner_is_current<T: Eq>(
     })
 }
 
-/// 按同一个绝对截止时间逐个关闭资源，并保留每项独立回执，确保一项失败不会跳过后续 owner。
+/// Close resources one by one, following the same absolute deadline. Keep track of each operation’s status separately to ensure that any failure in one process does not cause issues in subsequent processes.
 async fn close_sessions_until<F, Fut>(
     requests: Vec<SessionCloseRequest>,
     deadline: SessionDeadline,
@@ -1039,8 +1055,11 @@ where
 }
 
 impl RootView {
-    /// 只记录待关闭输入 owner 的物理焦点，或该关闭按钮原生键盘 click 证明的精确控件焦点。
-    /// 固定 reducer close 后的 focused survivor；未绑定 pane 不自动创建或改绑，ACK 也不得重新择邻。
+    /// It only records the physical focus of the element whose visibility is to be disabled, or the
+    /// exact control focus confirmed by the keyboard click when the disable button is pressed. The
+    /// focused element remains unchanged after the reduction process. If the element is not bound
+    /// to a specific panel, it will not be automatically recreated or re-bound. Additionally, the
+    /// element cannot be reassigned to another neighbor during this process.
     ///
     /// @author kongweiguang
     fn capture_close_survivor_focus(
@@ -1065,8 +1084,10 @@ impl RootView {
         )
     }
 
-    /// Split 仍占资源槽时没有 Close operation，故以原始 pane 身份捕获同一交接资料；ACK 重放不能调用此入口。
-    /// 仅精确的未提交 preview pane 可借用现有候选布局定位幸存者，普通关闭仍只依据已提交布局。
+    /// When Split still occupies a resource slot without a Close operation, the same transfer data
+    /// is captured as the original pane. ACK replay cannot call this entry. Only the precisely
+    /// unsubmitted preview pane can borrow the existing candidate layout to locate the survivor.
+    /// Regular closures still only rely on the already submitted layout.
     ///
     /// @author kongweiguang
     fn capture_close_survivor_focus_for_pane(
@@ -1165,8 +1186,11 @@ impl RootView {
         })
     }
 
-    /// 只在原 close 操作成功提交后排窗口交接；用户切焦点、模态或退出准备都优先于晚 ACK。
-    /// 完整 binding 与恢复代次仍相同时复用原焦点入口，不直发按键、不绕过关闭或退出门禁。
+    /// The generation of the window is only submitted after the original close operation is
+    /// successful. User focus switching, modal states, or exit preparations take precedence over
+    /// late acknowledgments. If the complete binding and the generation of the window remain the
+    /// same, the original focus entry will be reused. No button presses are performed directly, and
+    /// the gate is not closed or exited bypassing any procedures.
     ///
     /// @author kongweiguang
     fn complete_close_survivor_focus(
@@ -1228,9 +1252,13 @@ impl RootView {
         .detach();
     }
 
-    /// 仅在原活动 terminal tab 的关闭提交后交接；使用导航代次和原焦点句柄拒绝晚 ACK 抢占新目标。
-    /// 有剩余 terminal pane 时保留 reducer 选中的 pane；若下一活动标签是文件/传输标签，复用统一激活入口切换面板。
-    /// 工作区确实为空时只把快捷键焦点交还 Root，避免关闭 ACK 抢占稍后产生的其它焦点。
+    /// The handover is only performed after the original activity’s terminal tab is closed and
+    /// submitted. The navigation generation and the original focus handle are used to prevent late
+    /// ACK from preempting the new target. If there are remaining terminal panes, the pane selected
+    /// by the reducer will be retained. If the next active label is a file/transfer label, the
+    /// unified activation entry will be reused to switch panels. When the workspace is indeed
+    /// empty, only the shortcut key focus will be returned to Root, avoiding the situation where
+    /// closing ACK may preempt other focuses that arise later.
     ///
     /// @author kongweiguang
     fn complete_close_tab_focus(
@@ -1338,7 +1366,7 @@ impl RootView {
                         if let Some(pane_id) = next_pane {
                             root.request_workspace_pane_focus(tab_id, pane_id, window, cx);
                         } else {
-                            // 非终端活动标签没有 pane；统一入口负责切换 Editor/Files 并加载对应文档或传输视图。
+                            // Non-terminal activity labels do not have their own separate panels. The unified interface is responsible for switching between Editor/Files modes, as well as loading corresponding documents or transferring views between different documents.
                             root.activate_workspace_tab(&tab_id, window, cx);
                         }
                     } else if workspace_is_empty {
@@ -1352,8 +1380,11 @@ impl RootView {
         .detach();
     }
 
-    /// Root 内的快捷键和最后 pane 关闭路径已持有 Root 可变借用；同步捕获焦点后抑制子视图 hook，
-    /// 避免确认请求回调重入 Root，同时保留 UI 菜单路径的同一关闭确认和请求代次语义。
+    /// The shortcut keys within the Root and the path where the last pane closes currently hold a
+    /// variable borrow from the Root. After capturing the focus, the hook for suppressing child
+    /// views is activated to prevent reentrancy of the Root during confirmation requests. At the
+    /// same time, the semantics of the same close confirmation and request generation are preserved
+    /// in the UI menu path.
     ///
     /// @author kongweiguang
     pub(super) fn request_workspace_tab_close_with_confirmation(
@@ -1376,8 +1407,11 @@ impl RootView {
         }
     }
 
-    /// 只为确认前仍活动且无真实 Dialog/Prompt 的 terminal tab 保存焦点来源；可变 Window 让真实 toolkit dialog 参与门禁。
-    /// 精确属于待关闭 session 的搜索输入可携带自身句柄，ACK 仍须通过导航与焦点代次门禁。
+    /// It is only used to confirm that the terminal tab with no active state and no real
+    /// Dialog/Prompt still retains its focus source. The variable Window allows the real toolkit
+    /// dialog to participate in the gate control. The search input belonging to the session that is
+    /// about to be closed can carry its own handle, and ACK still needs to be managed through the
+    /// navigation and the generation of focus in the gate control.
     ///
     /// @author kongweiguang
     fn capture_close_tab_focus(
@@ -1395,7 +1429,7 @@ impl RootView {
         self.capture_close_tab_focus_for_tab(tab_id, window, cx)
     }
 
-    /// Deferred CloseTab 尚未有 reducer operation 时，仍按同一窗口和当前 active-tab 证据捕获原始焦点代次；可变 Window 用于 dialog 门禁。
+    /// When there is no reducer operation for Deferred CloseTab, the original focus generation is still captured based on the same window and the current active-tab. Variable Window is used for dialog gate operations.
     ///
     /// @author kongweiguang
     pub(super) fn capture_close_tab_focus_for_tab(
@@ -1483,8 +1517,10 @@ impl RootView {
         })
     }
 
-    /// 只识别当前聚焦且属于待关闭 tab 的终端搜索框；退出态 binding 由 Root 保留供历史视图使用。
-    /// 用查询 Entity 的确切 FocusHandle 做 ACK 比对，避免把其它 Editor 焦点当作关闭意图。
+    /// It only identifies the terminal search box that is currently focused and belongs to a tab
+    /// that needs to be closed. The exit state binding is reserved by Root for use in historical
+    /// views. The exact FocusHandle of the queried Entity is used for ACK comparison, to avoid
+    /// treating the focus of other Editors as an intention to close.
     ///
     /// @author kongweiguang
     fn focused_terminal_search_focus_for_tab(
@@ -1531,8 +1567,10 @@ impl RootView {
         None
     }
 
-    /// 有真实窗口的用户关闭才可携带焦点意图；可变 Window 供真实 dialog 门禁使用，后台 ACK 不重捕获。
-    /// 后台 ACK 重入不凭当前选择重新捕获用户意图，仍走无焦点参数的资源入口。
+    /// Only when the user closes the real window can they carry the focus intention; the variable
+    /// window is used for real dialog gate operations. Backend ACK does not re-capture the user's
+    /// intentions. Backend ACK reentrancy does not rely on the current selection to re-capture the
+    /// user's intentions; it still uses the resource entry without focus parameters.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_resource_operation_from_window(
@@ -1551,7 +1589,7 @@ impl RootView {
         );
     }
 
-    /// 已确认弹层传入 `Some(ticket)` 时使用弹层前快照；可变 Window 供 dialog 门禁使用，`Some(None)` 禁止迟到补捕获。
+    /// It has been confirmed that the popover snapshot is used before the popover is transmitted when `Some(ticket)` is used; the variable Window is provided for the dialog gate. When `Some(None)` is enabled, late captures are not allowed.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_resource_operation_from_window_with_tab_focus(
@@ -1573,7 +1611,7 @@ impl RootView {
         self.handle_workspace_resource_operation_with_focus(operation, handoff, tab_handoff, cx);
     }
 
-    /// 捕获/确认/取消都用稳定 TabId 和请求代次相关联；可变 Window 检查真实 dialog，Requested 在弹层打开前同步运行。
+    /// Catching, confirming, and canceling are all associated with the stable TabId and request generation. The variable Window checks the actual dialog, and the Requested process runs in parallel before the popover opens.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_tab_close_confirmation_focus(
@@ -1639,7 +1677,7 @@ impl RootView {
         }
     }
 
-    /// 批次只捕获仍活动且处于固定目标快照中的 terminal tab；可变 Window 用于真实 dialog 门禁。
+    /// The batch only captures terminals that are still active and located in fixed snapshot locations; the variable Window is used for real-time dialogs with gatekeepers.
     ///
     /// @author kongweiguang
     fn capture_close_batch_focus_for_intent(
@@ -1686,7 +1724,7 @@ impl RootView {
         Some(focus)
     }
 
-    /// CloseBatch 仅消费与原始固定目标集匹配的一次确认，不让迟到弹层读取当前活动标签。
+    /// CloseBatch only consumes the one-time confirmation that matches the original fixed target set, preventing late popovers from reading the current active tags.
     ///
     /// @author kongweiguang
     fn take_confirmed_close_batch_confirmation_focus(
@@ -1700,8 +1738,10 @@ impl RootView {
         Some(focus)
     }
 
-    /// begin close 后撤销 live 输入；只保留自然退出时冻结的 exact view binding，供失败 ACK 恢复只读历史。
-    /// 不向即将退役的会话补发 blur，也不释放 session cleanup owner。
+    /// Cancel the live input after the begin and close operations. Only retain the exact view
+    /// binding that was frozen during natural exits, to restore the read-only history for failed
+    /// ACKs. Do not send any blur notifications to sessions that are about to be retired, nor
+    /// release the session cleanup owner.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_workspace_session_input_for_close(
@@ -1733,7 +1773,7 @@ impl RootView {
         self.session_commands.cancel_pending(session_id)
     }
 
-    /// 批量关闭先检查全部目标，避免已受理中的一个面板被部分关闭丢失回执。
+    /// When closing multiple panels at once, ensure that all targets are checked first. This prevents any partially closed panels from causing loss of acknowledgments for those panels that have already been processed.
     ///
     /// @author kongweiguang
     fn prepare_transfer_panes_for_close(
@@ -1777,7 +1817,7 @@ impl RootView {
         true
     }
 
-    /// 仅在工作区批量关闭时预检全部持久传输来源；普通退出路径不经过此入口。
+    /// Only during batch shutdown in the workspace will all persistent transmission sources be pre-checked; the normal exit path does not pass through this entry.
     ///
     /// @author kongweiguang
     fn defer_transfer_close_until_clear(
@@ -1803,7 +1843,7 @@ impl RootView {
         )
     }
 
-    /// ClosePane/CloseTab 复用同一来源票据；只在异步持有时盒装焦点意图，回投仍使用原所有权。
+    /// ClosePane/CloseTab reuses the same source ticket; only applies to asynchronous operations. The focus remains locked to that ticket, and the original ownership is still retained.
     ///
     /// @author kongweiguang
     fn defer_transfer_resource_operation(
@@ -1834,7 +1874,7 @@ impl RootView {
         )
     }
 
-    /// 同一单槽门禁覆盖窗口事件和直接资源操作；服务缺失时沿原流程关闭，已装配服务的查询错误则失败关闭。
+    /// The same gate covers both window events and direct resource operations. When the service is unavailable, it will be closed along the original process. If there are query errors related to already installed services, the closing process will fail.
     ///
     /// @author kongweiguang
     fn begin_transfer_close_guard(
@@ -1910,7 +1950,7 @@ impl RootView {
         true
     }
 
-    /// 受理屏障按冻结批次来源核对，面板切换不使在途提交失去门禁；仅取消当前匹配来源的未提交准备。
+    /// The acceptance barrier is checked based on the source of the frozen batch. Panel switching does not cause the pending submissions to lose their gate status; only the unsubmitted items from the current matching sources are canceled.
     ///
     /// @author kongweiguang
     fn prepare_transfer_close_targets(
@@ -1962,7 +2002,7 @@ impl RootView {
         true
     }
 
-    /// 异步结果先验证请求代次和完整目标 descriptor；回投前解包原焦点票据，不重建当前选择意图。
+    /// For asynchronous results, first verify the request generation and the complete target descriptor. Before returning the response, unpack the original focus ticket without reconstructing the current selection intent.
     ///
     /// @author kongweiguang
     fn finish_transfer_close_guard(
@@ -2065,7 +2105,7 @@ impl RootView {
         }
     }
 
-    /// 资源入口没有 Window 时仍刷新精确来源队列；窗口事件另外激活对应工作区与 SFTP 工具。
+    /// Even when there is no Window in the resource entry, the precise source queue is still refreshed. The window event additionally activates the corresponding workspace and SFTP tools.
     ///
     /// @author kongweiguang
     fn reveal_transfer_close_sources(
@@ -2118,7 +2158,7 @@ impl RootView {
         }
     }
 
-    /// 用户看到的既有 SFTP 工具已打开时不调用 toggle，防止阻塞反馈反而隐藏队列。
+    /// The system does not trigger the toggle function when the SFTP tool is already open. This prevents blocking of feedback, and also avoids hiding the queue.
     ///
     /// @author kongweiguang
     fn reveal_sftp_tool_if_needed(&mut self, window: &mut Window, cx: &mut Context<RootView>) {
@@ -2128,7 +2168,7 @@ impl RootView {
         }
     }
 
-    /// 资源操作已经由 controller 占有时，阻塞回执必须释放为可重试失败，不能悬置 pending owner。
+    /// When resource operations are already occupied by the controller, the blocked acknowledgments must be released so that failures can be retried. The resources cannot remain in a pending state without proper handling.
     ///
     /// @author kongweiguang
     fn reject_transfer_blocked_resource_operation(
@@ -2145,9 +2185,13 @@ impl RootView {
         }
     }
 
-    /// Root 单独接管共享工作台临时 Tab，持久标签与资源 ACK 仍由 controller 更新和关闭。
-    /// 返回值只表示 Activate 已接受：持久标签须获 reducer 的 Changed/Unchanged，临时工作台须仍有效；其它路径一律拒绝 Root 导航。
-    /// CloseTab 只在窗口入口捕获原活动 tab 的焦点代次，后台 ACK 不按届时的 active tab 重建意图。
+    /// The Root only takes over the temporary Tab of the shared workspace. The persistent tags and
+    /// resources are still updated and closed by the controller. The return value only indicates
+    /// that the Activate has been accepted: The persistent tags must receive a Changed/Unchanged
+    /// status from the reducer, and the temporary workspace must remain valid. All other paths will
+    /// reject the Root navigation. The CloseTab only captures the focus of the original active tab
+    /// at the window entrance. The background ACK does not attempt to re-create the intended active
+    /// tab.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_tab_event(
@@ -2168,15 +2212,16 @@ impl RootView {
         if self.defer_transfer_close_until_clear(event, window, cx) {
             return false;
         }
-        // 已结束失败且无真实资源的候选不应阻塞其它标签的关闭或结构操作；
-        // 激活仍保留失败项可见，由用户显式选择是否丢弃。
+        // Completed failed candidates that no longer represent real resources should not block
+        // other processes or operations. The failed items remain visible, and users can explicitly
+        // decide whether to discard them or keep them.
         if !matches!(event, WorkspaceTabEvent::Activate(_)) {
             self.discard_unresourced_failed_split_candidate(cx);
         }
         self.apply_workspace_tab_event(event, window, cx)
     }
 
-    /// 关闭来源门禁回执确认无待办后直接应用冻结事件，避免再次触发异步预检。
+    /// After confirming that there are no pending tasks through the closure of the source gate receipt, the freeze event can be applied directly to prevent further triggering of asynchronous pre-checks.
     ///
     /// @author kongweiguang
     fn apply_workspace_tab_event(
@@ -2363,7 +2408,7 @@ impl RootView {
                 if close_preferences_after_batch {
                     self.preferences_close_after_batch = close_after_batch_targets.clone();
                 }
-                // 批次重试同样立即进入等待回执态，Retry/Keep 不能对在途关闭继续显示。
+                // After a batch of retries, the system immediately enters a state of waiting for acknowledgments. Retry/Keep options cannot be used to continue displaying notifications even after the transactions have been closed during transit.
                 if let Some(controller) = self.workspace_controller.as_mut() {
                     controller.mark_resource_operation_retrying(operation.operation_id());
                 }
@@ -2388,8 +2433,10 @@ impl RootView {
                     WorkspaceResourceOperation::CreatePane { .. } => false,
                 });
             if let Some(operation) = retry {
-                // 失败 ClosePane 只重试该 pane；标签级关闭必须先保存 Tab 意图，
-                // 成功后由既有 replay 关闭余下 pane 并移除标签。
+                // If ClosePane fails, it will only attempt to close the specified pane. To close a
+                // tab-level component, it is necessary to save the current state of the tab first.
+                // After successful execution, the system will use the existing replay mechanism to
+                // close any remaining panes and remove the corresponding tabs.
                 if matches!(operation, WorkspaceResourceOperation::ClosePane { .. })
                     && !self.retain_failed_close_tab_intent(
                         &operation,
@@ -2403,7 +2450,7 @@ impl RootView {
                     cx.notify();
                     return false;
                 }
-                // 标签关闭重试派发后立即清失败标记，等待态不再暴露 Retry/Keep。
+                // After the retry distribution is completed, the failed tags will be cleared. In this state, neither Retry nor Keep mechanisms will be used anymore.
                 if let Some(controller) = self.workspace_controller.as_mut() {
                     controller.mark_resource_operation_retrying(operation.operation_id());
                 }
@@ -2426,7 +2473,7 @@ impl RootView {
             .map(|controller| controller.apply_tab_event(effective_event));
         let activation_accepted = workspace_tab_activation_accepted(event, result.as_ref());
         if activation_accepted {
-            // 只有持久标签切换已提交后，才撤销旧关闭批次留下的临时视图意图。
+            // Only after the persistent tag switching operations are successfully submitted, will the temporary views associated with the closed batches be removed.
             self.sftp_workbench_close_after_batch = None;
             self.preferences_close_after_batch = None;
         }
@@ -2476,7 +2523,7 @@ impl RootView {
         activation_accepted
     }
 
-    /// 关闭只移除共享工作台视图并推进导航代次；当前传输仍由 FilesPane 持有，不触碰运行任务。
+    /// Closing only removes the shared workbench view and advances the navigation generation. The current transfer is still held by FilesPane, so no tasks are interrupted.
     ///
     /// @author kongweiguang
     pub(super) fn close_shared_sftp_workbench(
@@ -2517,7 +2564,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 批量关闭的临时标签延后至全部持久目标提交成功，避免失败回执顺带丢掉当前工作台。
+    /// The batch deletion of temporary tags will be postponed until all persistent targets have been successfully submitted. This ensures that any failure reports won’t be lost, thereby avoiding issues in the current workflow.
     ///
     /// @author kongweiguang
     fn close_shared_sftp_workbench_after_successful_batch(&mut self, cx: &mut Context<RootView>) {
@@ -2545,7 +2592,7 @@ impl RootView {
         });
     }
 
-    /// 批量关闭包含设置标签时，待全部持久目标提交成功后再经统一关闭门禁收起设置（保留脏稿确认）。
+    /// When closing the gate in batches while setting tags, wait until all persistent targets are successfully submitted before closing the gate and storing the settings (retaining the dirty draft confirmation).
     ///
     /// @author kongweiguang
     fn close_preferences_tab_after_successful_batch(&mut self, cx: &mut Context<RootView>) {
@@ -2573,8 +2620,11 @@ impl RootView {
         });
     }
 
-    /// 分屏创建走唯一 open ACK，关闭则等待文件门禁或共享 deadline 下的资源回执后提交；controller 是标签状态唯一来源。
-    /// Orphan 回执独立于布局操作代次，并与清理面板共用唯一资源退役入口。
+    /// Split pane creation uses a unique open ACK. When disabled, it waits for resource
+    /// acknowledgments from the file gate or sharing deadlines before submission. The controller is
+    /// the sole source of tag status information. The orphan acknowledgment is independent of the
+    /// layout operation generation and shares a unique resource retirement entry with the cleanup
+    /// panel.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_resource_operation(
@@ -2585,8 +2635,11 @@ impl RootView {
         self.handle_workspace_resource_operation_with_focus(operation, None, None, cx);
     }
 
-    /// 两类焦点票据随同一次资源任务持有；等待恢复 ACK 时借用同一 entry，只有原 operation 成功提交才可交接。
-    /// 失败或未知清理继续保留原 owner，旧回执不能从当前选择重新取得焦点意图。
+    /// Two types of focus tickets are held together with a single resource task. When waiting to
+    /// restore the ACK, the same entry is borrowed. Only when the original operation is
+    /// successfully submitted can it be transferred to another owner. If it fails or is not
+    /// cleared, it will continue to be retained by the original owner. The old acknowledgment
+    /// cannot be reclaimed from the current selection.
     ///
     /// @author kongweiguang
     fn handle_workspace_resource_operation_with_focus(
@@ -2612,8 +2665,10 @@ impl RootView {
         );
     }
 
-    /// 传输与可取消的文件草稿门禁先完成，再开始不可逆的工具和内容资源关闭。
-    /// 扩展标签先交还其内容 owner 收尾，不能误用文件标签的空资源关闭路径。
+    /// The cleanup of the draft files that can be canceled should be completed first, then the
+    /// irreversible tools and content resources can be closed. The extended tags should be returned
+    /// to their original owners for cleanup; it is important not to misuse the empty resource paths
+    /// associated with file tags.
     ///
     /// @author kongweiguang
     pub(super) fn apply_workspace_resource_operation_with_focus(
@@ -2682,7 +2737,7 @@ impl RootView {
             .cloned()
             .collect::<Vec<_>>();
         if !restore_pending.is_empty() {
-            // 只有 ClosePane 可携带 survivor 交接；沿既有 entry 保留来源，后续恢复 ACK 不再读取当前焦点。
+            // Only ClosePane can carry the “survivor handover” function. The original entry remains intact, and subsequent restoration of the ACK will no longer involve reading the current focus.
             if pane_ids.len() == 1 && close_focus.is_some() {
                 self.workspace_resource_operations
                     .entry(pane_ids[0].clone())
@@ -2710,7 +2765,7 @@ impl RootView {
             return;
         }
 
-        // 恢复 ACK 或用户重试只消费同一 Close owner 的原始来源；不删除其它代次/仍属 split 的 entry。
+        // Restoring ACKs or allowing users to retry only consumes the original sources of the same Close owner; other generations/entries that are still in a split state are not deleted.
         let retained_focus = pane_ids.first().and_then(|pane_id| {
             if remove_tab_layout_on_success {
                 None
@@ -2895,7 +2950,7 @@ impl RootView {
                     ),
                 ) {
                     Ok(generation) => generation,
-                    // 全局清理面板或另一项关闭已持有此 SessionId，避免重复 close。
+                    // Perform a global cleanup of the panel, or close any other instances that currently hold this SessionId. This prevents duplicate closes from occurring.
                     Err(_) => continue,
                 };
                 sessions_to_close.push(SessionCloseRequest {
@@ -2908,8 +2963,11 @@ impl RootView {
 
         let mut cancelled_work = QueueDropSummary::default();
         for request in &sessions_to_close {
-            // 不可见 orphan 只在清理面板重试，关闭开始即可撤销输入与订阅；
-            // 可见 pane 则把撤销推迟到真实 close 成功，失败或用户保留后终端仍要保持可交互。
+            // The “invisible orphan” state is only cleared during retries after the panel has been
+            // cleaned. You can undo any inputs and subscriptions by closing the panel. The “visible
+            // pane” state delays the undo operation until the actual close operation is successful.
+            // In case of failure, or if the user decides to keep the panel active, it will still
+            // remain interactive.
             if matches!(request.resource, WorkspaceCloseResource::Orphan { .. }) {
                 cancelled_work
                     .merge(self.cancel_workspace_session_input_for_close(&request.session_id, cx));
@@ -3016,7 +3074,7 @@ impl RootView {
                     .and_then(|controller| controller.pending_resource_operation())
                     .is_some_and(|pending| pending.operation_id() == operation_id_for_task);
                 if !current_operation {
-                    // Controller 操作可能已换代，但孤立资源 close ACK 仍须按 owner generation 收敛。
+                    // The operations of the Controller may have changed, but the process of closing ACK for isolated resources still needs to be carried out according to the original rules.
                     for (request, result) in close_results {
                         let WorkspaceCloseResource::Orphan { generation } = request.resource
                         else {
@@ -3035,15 +3093,19 @@ impl RootView {
                 }
                 let mut failures: Vec<String> = Vec::new();
                 let mut cancelled_work = cancelled_work_for_task;
-                // 不可见 pane 的关闭失败已经转交 orphan owner，controller pending 随之丢弃；
-                // 后续不能再按同一 operation 提交成功回执，否则会用“回执已过期”覆盖清理提示。
+                // The attempt to close the invisible pane failed. The issue has been reported to
+                // the orphan owner, and the controller is now pending disposal. No more
+                // acknowledgments can be issued using the same operation; otherwise, a message
+                // indicating that the acknowledgment has expired will be displayed.
                 let mut invisible_close_handed_to_orphan = false;
                 for (request, result) in close_results {
                     let session_id = request.session_id;
                     match result {
                         Ok(()) => {
-                            // 真实 close 已确认，才撤销仍在运行的 watch、输入与工具来源；
-                            // 失败回执会保留它们，供用户保留终端后继续交互。
+                            // Only after the operation is confirmed can the currently running watches,
+                            // inputs, and related tools be removed. If the operation fails, these
+                            // elements will still be retained, allowing users to continue interacting
+                            // with the system after closing the terminal.
                             cancelled_work.merge(
                                 root.cancel_workspace_session_input_for_close(&session_id, cx),
                             );
@@ -3103,14 +3165,19 @@ impl RootView {
                                             pane.session_id.as_ref() == Some(&session_id)
                                         });
                                     if pane_retains_session {
-                                        // 先回到可重试失败态，后续不可见移交与普通 Keep/Retry 都以该
-                                        // 真实回执为前提，不能把仍在 Closing 的 pane 直接转交 orphan。
+                                        // First, return to the state where attempts can be made to retry the
+                                        // operation. In subsequent steps, invisible transfers and regular
+                                        // Keep/Retry operations will all rely on this actual receipt as a
+                                        // prerequisite. It is not possible to directly transfer the pane that is
+                                        // still in the Closing state to an orphaned state.
                                         let marked = root
                                             .workspace_runtime
                                             .mark_close_failed(&pane_id, &session_id);
-                                        // 失败分屏转 ClosePane 后，候选不在任何已提交布局；
-                                        // 若仍保留不可见的 Keep/Retry pending，保存、新建终端和退出都会被
-                                        // 永久挡住。把 session 交给可见的 orphan 清理面板，并丢弃精确 pending。
+                                        // After a split pane fails and is converted to ClosePane, the candidate no
+                                        // longer appears in any submitted layouts. If the invisible Keep/Retry
+                                        // pending state is still retained, saving, creating new terminals, and
+                                        // exiting will all be permanently blocked. Pass the session to the visible
+                                        // orphan cleanup panel and discard the precise pending state.
                                         let pane_in_committed_layout = root
                                             .workspace_controller
                                             .as_ref()
@@ -3161,8 +3228,11 @@ impl RootView {
                                                 continue;
                                             }
                                         }
-                                        // CloseFailed 仍保留 session，关闭按钮和标签关闭都会重试同一操作；
-                                        // 在 pane 文案里指明入口，避免用户只看到失败原因却找不到重试动作。
+                                        // When CloseFailed occurs, the session is still retained. Both the “Close”
+                                        // button and tag-based closures will attempt to perform the same action
+                                        // again. It’s important to clearly indicate the entry point in the panel
+                                        // text, so users can understand why the attempt failed, while also knowing
+                                        // how to retry the operation.
                                         let retry_message = SharedString::from(format!(
                                             "{visible}{}",
                                             crate::locale::text(
@@ -3235,7 +3305,7 @@ impl RootView {
                     }
                 }
                 if invisible_close_handed_to_orphan {
-                    // 该 ClosePane 的唯一 pending 已在移交时丢弃，不能再用原 operation 提交回执。
+                    // The only pending request related to ClosePane has been discarded during the transfer process. Therefore, it cannot be processed using the original operation to generate a confirmation message.
                     root.refresh_workspace_orphan_cleanup(cx);
                     cx.notify();
                     return;
@@ -3276,8 +3346,10 @@ impl RootView {
                             ),
                         ));
                     }
-                    // 失败 ClosePane 的显式重试入口就是再次关闭该标签；摘要必须指向它，
-                    // 否则用户只能看到失败原因却不知道如何继续真实资源回收。
+                    // The explicit retry mechanism for the failed ClosePane is to close the tab
+                    // again. The summary must point to it; otherwise, users will only be able to
+                    // see the reason for the failure without knowing how to proceed with the actual
+                    // resource reclaiming process.
                     if root
                         .workspace_controller
                         .as_ref()
@@ -3366,7 +3438,7 @@ impl RootView {
         .detach();
     }
 
-    /// 文件标签先通过共享编辑器脏状态门禁；Entity 更新无同步错误结果，关闭决定由事件回报。
+    /// The file tags have been processed through the shared editor’s dirty state gate. The Entity update has no synchronization errors, and the decision to close is determined by the event results.
     ///
     /// @author kongweiguang
     fn begin_workspace_file_tab_close(
@@ -3424,8 +3496,11 @@ impl RootView {
         self.close_guarded_nonterminal_tab(operation_id, tab_id, cx);
     }
 
-    /// 编辑器明确未关闭时撤销候选并保留文档/lease，不能把用户取消留成阻断后续导航的资源失败。
-    /// 草稿确认后才回收工具并提交工作区；未知写入仍由编辑器自身的保存门禁持有。
+    /// When the editor is not explicitly closed, the cancel option is retained, and the
+    /// document/lease remains intact. It is not possible to cancel the user’s actions, as this
+    /// would result in a failure to reclaim resources for subsequent navigation. Only after
+    /// confirmation of the draft can the tool be reclaimed, and the workspace can be submitted; any
+    /// unknown writes remain under the editor’s own save gate.
     pub(super) fn handle_workspace_file_close_result(
         &mut self,
         operation_id: String,
@@ -3476,7 +3551,7 @@ impl RootView {
         }
     }
 
-    /// 整组关闭回执只结算原宿主资源操作，取消不能留下阻断导航的候选。
+    /// For the entire group, only the original host resource operations will be settled when canceling. No candidates for retaining the blocked navigation will be left.
     /// @author kongweiguang
     pub(super) fn handle_workspace_file_group_close_result(
         &mut self,
@@ -3526,7 +3601,7 @@ impl RootView {
         }
     }
 
-    /// generation 在取消后仍存在，是 RestorePending 等待旧 ACK 的保守证据；裸占位只有两份记录都缺席才未准入。
+    /// The placeholder still exists after the cancel, serving as a conservative indication that RestorePending is waiting for the old ACK. A bare placeholder is considered not admitted only when both records are absent.
     ///
     /// @author kongweiguang
     fn has_recorded_workspace_restore_admission(&self, pane_id: &PaneId) -> bool {
@@ -3534,7 +3609,7 @@ impl RootView {
             || self.workspace_restore_cancellations.contains_key(pane_id)
     }
 
-    /// 只撤销尚未准入真实 restore 的候选分屏；精确身份、无会话 owner 和无孤儿资源是安全前提。
+    /// Only the split pane that has not yet been admitted will be revoked; accurate identity verification, absence of session owners, and no orphan resources are essential for security.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_unadmitted_workspace_split(
@@ -3566,8 +3641,10 @@ impl RootView {
         let has_no_resources = self
             .workspace_runtime
             .has_no_session_or_orphan(&preview.pane_id);
-        // open 任务已经失败结束时不会再有清理回执；此时允许用户取消空白候选。
-        // 仍在途的测量/恢复必须继续等待真实 ACK，不能把“已放行”误当成资源已回收。
+        // When an open task fails and ends, there will be no more cleanup of the receipt. At this
+        // point, users can cancel the empty candidates. Measurements or recoveries that are still
+        // in progress must continue to wait for the actual ACK. Do not mistake the “Released”
+        // status as a sign that the resources have been reclaimed.
         let completed_failure =
             pane_phase == Some(RuntimePanePhase::RestoreFailed) && has_no_resources;
         if owner.split_measurement_started() && !completed_failure {
@@ -3595,7 +3672,7 @@ impl RootView {
             return true;
         }
 
-        // 未准入时没有异步 restore owner；先退役代次，再清理空占位和 reducer 候选。
+        // When not admitted, there is no asynchronous restore of the owner. First, the generation is retired, and then the empty placeholders and reducer candidates are cleared.
         self.cancel_workspace_restore(&preview.pane_id);
         if !matches!(
             self.workspace_runtime.remove_empty_pane(&preview.pane_id),
@@ -3622,7 +3699,7 @@ impl RootView {
             return true;
         }
         self.workspace_resource_operations.remove(&preview.pane_id);
-        // 当前候选被用户撤销后，队列中的其余目标也不再启动，避免静默残留进行中状态。
+        // After the current candidate is revoked by the user, all remaining targets in the queue will no longer be initiated, thereby avoiding any lingering processes that are still running in the background.
         self.discard_split_batch_for_pane(&preview.pane_id, cx);
         self.status = Some(crate::locale::text(
             "已取消新分屏，原终端保持不变。",
@@ -3634,8 +3711,10 @@ impl RootView {
         true
     }
 
-    /// 已结束失败的空白候选不会再产生清理回执；只要仍有 session 或 orphan owner，
-    /// 就必须等待真实资源回执，不能把界面解除误当成资源已回收。
+    /// Blank candidates that have been reclaimed from failed attempts will no longer generate
+    /// cleanup receipts. As long as there are still sessions or orphan owners, it is necessary to
+    /// wait for the actual resource receipts. Do not mistake the interface as indicating that the
+    /// resources have been reclaimed.
     /// @author kongweiguang
     fn failed_split_candidate_without_resources(&self, pane_id: &PaneId) -> bool {
         self.workspace_runtime.pane(pane_id).is_some_and(|pane| {
@@ -3643,10 +3722,13 @@ impl RootView {
         }) && self.workspace_runtime.has_no_session_or_orphan(pane_id)
     }
 
-    /// Ready 后的收尾失败已经结束 CreatePane 的资源创建，不会再产生清理 ACK。
-    /// 写回 controller 失败并停止批量队列，让候选显示可关闭/可重试状态而不是锁住宿主。
-    /// 批量摘要使用调用方传入的真实失败原因，而不是调用时可能仍是“正在启动”的旧 status。
-    /// 返回是否确实中止了批量队列，调用方据此避免后续 cleanup 回投覆盖批量摘要。
+    /// The cleanup after the “Ready” phase failed. The resource creation via CreatePane has been
+    /// completed, and no further cleanup actions will be performed. Writing back to the controller
+    /// failed, causing the batch queue to stop. The candidate status is now marked as
+    /// “closed/tryable” instead of locked. The batch summary uses the actual reason for failure
+    /// provided by the caller, rather than the old status that might still indicate “starting”. It
+    /// returns whether the batch queue has indeed been stopped. This prevents subsequent cleanup
+    /// actions from overwriting the batch summary.
     ///
     /// @author kongweiguang
     pub(super) fn fail_workspace_split_after_ready(
@@ -3669,8 +3751,10 @@ impl RootView {
         batch_aborted
     }
 
-    /// 已结束失败的 CreatePane 候选若只剩界面占位，就不再以“未完成资源”阻塞其它结构操作。
-    /// 只有精确 pending、匹配 entry 且运行态确实无 session/orphan 时才丢弃。
+    /// If the failed CreatePane operation has already been completed, and there is only a
+    /// placeholder left, it will no longer block other operations with the status of "uncompleted
+    /// resources". Only when the operation is precisely pending, matches an entry, and there are
+    /// indeed no sessions/orphans in the running state, will it be discarded.
     ///
     /// @author kongweiguang
     pub(super) fn discard_unresourced_failed_split_candidate(
@@ -3698,7 +3782,7 @@ impl RootView {
             return false;
         }
         if let Some(entry) = self.workspace_resource_operations.get(&pane_id) {
-            // 已有关闭意图的候选由 deferred close 自己收尾，自动丢弃不能抢走焦点票据。
+            // Candidates with the intention of closing will be cleaned up by deferred close. Those that cannot be taken away from the focus will be automatically discarded.
             if entry.operation_id() != operation_id || entry.cancel_requested() {
                 return false;
             }
@@ -3739,16 +3823,19 @@ impl RootView {
             self.workspace_resource_operations.remove(&pane_id);
         }
         self.discard_split_batch_for_pane(&pane_id, cx);
-        // 失败候选被自动丢弃后，原 pane 的创建/取消文案与批量中止摘要都不再指向可达对象；
-        // 只清精确匹配的文案，避免抹掉用户后来触发的其它操作提示。
+        // After the failed candidates are automatically discarded, the creation/cancelation
+        // messages and batch termination summaries of the original pane no longer refer to any
+        // accessible objects. Only those messages that exactly match the actual situation will be
+        // cleared, to avoid erasing other operation prompts triggered by users later on.
         self.clear_discarded_split_status(failed_candidate_status.as_ref());
         self.refresh_workspace_views(cx);
         cx.notify();
         true
     }
 
-    /// 丢弃空白失败候选后清掉同一候选留下的分屏摘要；共享批次中止摘要单独记录，
-    /// 以免仅凭字符串前缀猜测而误清其它状态。
+    /// After discarding the empty candidate, the split pane summary left by that candidate is
+    /// cleared. The summary of the shared batch termination is recorded separately to avoid
+    /// mistakenly clearing other states based on string prefixes.
     ///
     /// @author kongweiguang
     fn clear_discarded_split_status(&mut self, candidate_status: Option<&SharedString>) {
@@ -3763,8 +3850,11 @@ impl RootView {
         }
     }
 
-    /// 失败 ClosePane 放弃分屏后，占位“重试恢复”、pane 关闭和 tab 关闭必须回到同一失败操作，
-    /// 不能新建第二条关闭管线；未收到失败回执的在途关闭仍只能等待，避免并发重复关闭。
+    /// If the split pane operation fails, after canceling the split pane, actions such as "retry
+    /// restoration", pane closing, and tab closing must be performed in the same failed operation.
+    /// No new closing operations are allowed. If no failure acknowledgment is received for the
+    /// closing operation, it can only wait until the process is completed, to avoid duplicate
+    /// closing operations.
     ///
     /// @author kongweiguang
     pub(super) fn retry_failed_close_pane_for_target(
@@ -3787,9 +3877,11 @@ impl RootView {
             })
     }
 
-    /// 标签级关闭命中失败 ClosePane 时，成功回执必须继续关闭余下 pane；先把 Tab 意图
-    /// 和标签焦点票据挂到该 pane 的 entry。entry 缺失时按同一 operation_id 新建，
-    /// 使普通 ClosePane 失败也能在成功重试后重放标签关闭。
+    /// When attempting to close a panel using the ClosePane function, it is necessary to
+    /// successfully close all remaining panels as well. First, attach the tab intentions and tab
+    /// focus information to the corresponding panel’s entry. If the entry is missing, create a new
+    /// one with the same operation_id. This way, even if the initial ClosePane attempt fails, the
+    /// panel can still be closed again after a successful retry.
     ///
     /// @author kongweiguang
     fn retain_failed_close_tab_intent(
@@ -3811,8 +3903,10 @@ impl RootView {
             .retain_tab_close_after_failed_pane(operation_id, tab_id, close_tab_focus)
     }
 
-    /// 不可见 pane 的关闭失败已交给 orphan 清理面板后，精确丢弃 controller pending、
-    /// 对应 entry 及关闭焦点票据；资源门禁必须一起释放，不能留下用户看不见的永久 Closing。
+    /// The attempt to close the invisible pane failed. After handing over the orphan cleanup panel,
+    /// the controller pending state, corresponding entries, and the focus ticket were precisely
+    /// discarded. The resource gate must be released together; no permanent closing that users
+    /// cannot see should remain.
     ///
     /// @author kongweiguang
     fn discard_invisible_failed_close_pending(&mut self, operation_id: &str, pane_id: &PaneId) {
@@ -3831,14 +3925,17 @@ impl RootView {
             self.workspace_resource_operations.remove(pane_id);
         }
         if discarded {
-            // 精确 close 的焦点票据已经随 entry 失效；继续保留只会被后来的关闭错误复用。
+            // The precisely closed focus tickets have become invalid due to the entry. Keeping them will only result in further closure errors in the future.
             self.pending_close_tab_confirmation_focus = None;
             self.pending_close_batch_focus = None;
         }
     }
 
-    /// 已收到失败回执的关闭允许用户明确保留终端/标签：只丢弃 controller pending、匹配 entry
-    /// 与焦点票据，不关闭真实 session。随后保存、新建终端和退出准备恢复可用，用户仍可再次普通关闭。
+    /// Users who have received failure notifications can now explicitly retain certain
+    /// terminals/tags. Only controller pending requests, those matching the selected entry, and
+    /// relevant tickets will be discarded. The actual sessions remain intact. After saving,
+    /// creating new terminals, or exiting the system, the system will become available again. Users
+    /// can still close the system normally at any time.
     ///
     /// @author kongweiguang
     pub(super) fn keep_failed_close_operation(
@@ -3893,8 +3990,9 @@ impl RootView {
             cx.notify();
             return false;
         }
-        // 保留必须建立在真实失败回执之上；任一目标仍在 Closing 或仍是活动 session 时拒绝，
-        // 避免丢弃在途回执后把 pane 永久留在 Closing。
+        // Reservations must be based on actual failure reports. Any requests that are still in the
+        // “Closing” stage or remain active should not be rejected, to avoid permanently keeping the
+        // panel in the “Closing” state after the failed requests have been discarded.
         let all_targets_keepable = retained_panes.iter().all(|retained_pane| {
             self.workspace_runtime
                 .pane(retained_pane)
@@ -3933,13 +4031,18 @@ impl RootView {
                 .workspace_runtime
                 .keep_close_failed_pane(&retained_pane)
             {
-                // 关闭发起时刻意保留 watch/input，但其它路径仍可能已拆掉绑定；
-                // Keep 后统一补建输入绑定并补读一次快照，避免终端显示存活却无法输入或刷新。
+                // The snapshot is retained at the time of shutdown, but other paths may have been
+                // unbound. After keeping it, the input binding will be re-established, and the
+                // snapshot will be read again to avoid situations where the terminal appears to be
+                // alive, but no input or refreshment can occur.
                 self.restore_kept_workspace_pane_input(tab_id, &retained_pane, cx);
             }
         }
-        // 失败关闭的确认/批次焦点票据与临时标签延迟收起标记已无对应操作，
-        // 继续保留会让后续无关关闭错误复用旧焦点或顺带关掉 SFTP 工作台与设置标签。
+        // For tickets that have been closed due to failures, there is no longer any action
+        // available regarding the temporary labels or markers associated with those tickets.
+        // Continuing to retain these tickets could lead to issues in future processes, as they may
+        // be reused for handling similar errors or even cause the SFTP workspace and related
+        // settings to be disabled.
         self.pending_close_tab_confirmation_focus = None;
         self.pending_close_batch_focus = None;
         self.sftp_workbench_close_after_batch = None;
@@ -3961,8 +4064,9 @@ impl RootView {
         true
     }
 
-    /// 只读核对失败 CreatePane 的完整身份；Ready 收尾失败与 deferred close 共用同一判定，
-    /// 在途候选不会被误当成已结束失败而提前关闭资源。
+    /// The cleanup failed. The full identity of CreatePane is still being processed. The failure to
+    /// complete the cleanup is treated the same as deferred close. Resources that are still in
+    /// progress will not be mistakenly closed as if they had already failed.
     fn failed_split_pending_matches(
         &self,
         operation_id: &str,
@@ -3987,9 +4091,11 @@ impl RootView {
             })
     }
 
-    /// 失败候选仍有 retained session/orphan 时，把原 CreatePane 精确替换为 ClosePane，
-    /// 让真实资源走既有 CloseSession 生命周期；关闭成功后再重放原关闭意图。
-    /// 任一身份不匹配都保留原状态，避免误关其它代次资源。
+    /// When there are still retained sessions/orphan resources among the failed candidates, the
+    /// original CreatePane should be replaced with ClosePane. This ensures that the actual
+    /// resources follow the existing CloseSession lifecycle. After successful closure, the original
+    /// closure intention should be reimplemented. If any identity mismatch occurs, the original
+    /// state should be preserved to avoid accidentally closing resources of other generations.
     ///
     /// @author kongweiguang
     fn abandon_failed_split_with_resources(
@@ -4019,7 +4125,7 @@ impl RootView {
         let Some(operation) = self.workspace_controller.as_mut().and_then(|controller| {
             controller.replace_failed_create_pane_with_close(tab_id, pane_id, operation_id)
         }) else {
-            // 控制器状态已经换代时不能丢失用户关闭意图，把票据放回原 entry 等待重试。
+            // When the controller’s state changes, it is essential to retain the user’s intention to close the transaction. The transaction should be returned to the original entry and retried later.
             self.workspace_resource_operations.insert(
                 pane_id.clone(),
                 WorkspaceResourceOperationEntry::new_deferred_close(
@@ -4044,8 +4150,9 @@ impl RootView {
         true
     }
 
-    /// ClosePane 成功后重放失败分屏的原始关闭意图；票据只从精确 entry 取一次，
-    /// 迟到或重复成功回执不能再次关闭其它 pane。
+    /// After ClosePane is successful, the original intention of closing the split pane fails to be
+    /// recreated. The ticket is retrieved only once from the exact entry. Late or duplicate success
+    /// receipts cannot be used to close other panes again.
     ///
     /// @author kongweiguang
     fn replay_failed_split_close_after_success(
@@ -4081,8 +4188,12 @@ impl RootView {
         .detach();
     }
 
-    /// Split 独占 reducer 资源槽时先保留关闭意图与原始焦点代次；仅首个请求捕获，重复请求不能升级或替换来源。
-    /// 未测量候选可立即撤销；已测量但 open 任务已失败结束的空白候选也立即收尾，其余在途创建仍等待真实 ACK。
+    /// When a generation occupies all the reducer resource slots, the intention to close and the
+    /// original focus generation are retained. Only the first request can be captured; repeated
+    /// requests cannot upgrade or replace the source. Unmeasured candidates can be immediately
+    /// revoked. Blank candidates that have been measured but whose open tasks have failed will also
+    /// be immediately cleaned up. The remaining candidates still in progress will continue to wait
+    /// for real acknowledgments.
     ///
     /// @author kongweiguang
     pub(super) fn defer_workspace_split_close_intent(
@@ -4111,8 +4222,9 @@ impl RootView {
                     source_pane_id.clone(),
                     pane.id.clone(),
                 )),
-                // 只有尚未完成的 CreatePane 需要在这里保存关闭意图；failed ClosePane/CloseTab
-                // 已由显式重试入口接管，重复关闭不能再次替换为另一项操作。
+                // Only those CreatePane operations that are not yet completed need to be saved
+                // here. Failed ClosePane/CloseTab operations have been handled through explicit
+                // retry mechanisms. Repeated closures cannot be replaced with another action.
                 WorkspaceResourceOperation::ClosePane { .. }
                 | WorkspaceResourceOperation::CloseTab { .. } => None,
             });
@@ -4120,7 +4232,7 @@ impl RootView {
             return false;
         };
         if intent.targets_split(&split_tab_id, &source_pane_id, &split_pane_id) {
-            // 用户关闭来源、候选或整个标签时，批量队列无法继续，先收起队列再沿用原关闭门禁。
+            // When users close the source, candidate, or entire tag, the batch queue cannot continue. It is necessary to hide the queue first before continuing with the original closure of the gate.
             self.discard_split_batch_for_pane(&source_pane_id, cx);
         }
         if !intent.targets_split(&split_tab_id, &source_pane_id, &split_pane_id) {
@@ -4193,8 +4305,10 @@ impl RootView {
             WorkspaceDeferredCloseRequest::Stored if measurement_started => {
                 self.cancel_workspace_restore(&split_pane_id);
                 if self.failed_split_candidate_without_resources(&split_pane_id) {
-                    // open 任务已失败结束，不会再有资源清理回执；立即收尾并回放原关闭意图，
-                    // 否则 deferred_close 会永久等待一个不存在的 ACK。
+                    // The open task has failed, and no more resource cleanup receipts will be
+                    // generated. It is necessary to perform the cleanup immediately and resume the
+                    // original closure intent. Otherwise, deferred_close will permanently wait for
+                    // an non-existent ACK.
                     self.finalize_cancelled_workspace_split_after_cleanup(
                         &split_tab_id,
                         &split_pane_id,
@@ -4207,8 +4321,10 @@ impl RootView {
                     &split_tab_id,
                     &split_pane_id,
                 ) {
-                    // Ready 收尾失败仍可能保留 session/orphan；改走 ClosePane，不能等待
-                    // 一个已经结束的创建任务回执。仍有在途资源但未写回失败时继续等待。
+                    // Ready. Even if the cleanup fails, sessions/orphans may still be retained. It
+                    // is recommended to use ClosePane instead of waiting for the acknowledgment
+                    // from a completed creation task. Resources that are still in transit will
+                    // continue to wait until they are written back after failure.
                     if !self.abandon_failed_split_with_resources(
                         &split_tab_id,
                         &split_pane_id,
@@ -4232,7 +4348,7 @@ impl RootView {
                 }
             }
             WorkspaceDeferredCloseRequest::Stored => {
-                // 尚未进入测量门，因此没有 open task 持有资源或可能返回迟到 ACK。
+                // The system has not yet entered the measurement phase, so there are no resources held by any open tasks, and no late-returning ACKs need to be processed.
                 self.cancel_workspace_restore(&split_pane_id);
                 self.finalize_cancelled_workspace_split_after_cleanup(
                     &split_tab_id,
@@ -4246,7 +4362,7 @@ impl RootView {
         true
     }
 
-    /// 仅退役身份精确且无 session/orphan owner 的已取消候选，再单次重放原关闭意图与焦点票据。
+    /// Only those canceled candidates with precise retirement status and no session/orphan owners will be considered again, after the original closure intention and focus tickets are replayed once more.
     ///
     /// @author kongweiguang
     fn finalize_cancelled_workspace_split_after_cleanup(
@@ -4331,7 +4447,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Tab/批量与最后一个 pane 仍走原保护入口；回放直接携带首个请求的票据，禁止 ACK 时重新捕获焦点。
+    /// For Tab/Batch mode, the last pane still uses the original protection mechanism. In playback mode, only the first request’s ticket is carried forward; re-capturing the focus during ACK is prohibited.
     ///
     /// @author kongweiguang
     fn replay_deferred_workspace_close(
@@ -4358,7 +4474,7 @@ impl RootView {
                         self.workspace_runtime.pane(&pane_id).is_some(),
                         &pane_id,
                     ) {
-                        // 精确 split 取消 ACK 已移除此 preview；只消费先前来源，不能在此按当前焦点重新捕获。
+                        // Cancel the precise split. The ACK has removed this preview; only the previous source can be consumed. It is not possible to re-capture the current focus here.
                         self.complete_close_survivor_focus(close_focus, cx);
                         return;
                     }
@@ -4426,7 +4542,7 @@ impl RootView {
         }
     }
 
-    /// 将精确取消回执排入窗口下一轮更新；身份复核与 entry 移除共同保证重复回调不重放。
+    /// Cancel the precise cancellation receipts and schedule them for the next round of updates in the window. Identity verification and the removal of entries ensure that duplicate callbacks are not replayed.
     ///
     /// @author kongweiguang
     pub(super) fn schedule_cancelled_workspace_split_finalize(
@@ -4482,7 +4598,7 @@ impl RootView {
         .detach();
     }
 
-    /// 所有恢复任务都返回后才续跑被取消的关闭；仍有 orphan 时保留操作供用户重试清理。
+    /// All canceled tasks will be retried after they are returned; if there are still orphan tasks, the operations can be retained for users to retry cleaning.
     pub(super) fn complete_pending_workspace_close_after_restore_ack(
         &mut self,
         pane_id: &PaneId,
@@ -4566,7 +4682,7 @@ impl RootView {
         self.handle_workspace_resource_operation(operation, cx);
     }
 
-    /// 可见页面与 controller 的后台选择分别校验，避免共享工作台或中心工具页被后台文件关闭抢占。
+    /// It can be seen that both the page content and the backend settings of the controller are verified separately, thereby preventing any conflicts with other applications or tools on the same platform. This ensures that the shared workspace or central tools page remains unobstructed by backend processes.
     ///
     /// @author kongweiguang
     pub(super) fn nonterminal_workspace_tab_is_visible(&self, tab_id: &TabId) -> bool {
@@ -4601,9 +4717,12 @@ impl RootView {
         })
     }
 
-    /// 非终端标签经 editor guard 后提交关闭，再释放独立实体；后继页面读取 reducer 的最新选择。
-    /// 无窗口回调只延后一轮同步，导航代次变化时让位于用户较新的选择。
-    /// 扩展实例只有在资源关闭和 controller 提交都成功后才能移除。
+    /// The non-terminal tag is submitted and closed after passing through the editor guard, and
+    /// then the independent entity is released. The subsequent page reads the latest selection of
+    /// the reducer. There are no window callbacks; only one round of synchronization is delayed.
+    /// When the navigation generation changes, it yields to the user’s newer selection. Extended
+    /// instances can only be removed after both resource closure and controller submission are
+    /// successful.
     ///
     /// @author kongweiguang
     pub(super) fn complete_nonterminal_workspace_tab_close(
@@ -4662,7 +4781,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 资源关闭失败时保留 controller 的失败候选，供用户显式重试。
+    /// If the resource closure fails, the failed candidates of the controller will be retained for explicit retrying by users.
     pub(super) fn complete_workspace_resource_failure(
         &mut self,
         operation_id: &str,
@@ -4715,8 +4834,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 仅在当前 tab 获得成功资源 ACK 后启动固定快照中的下一项；直接派发避免弱实体回投丢失关闭意图。
-    /// 批次成功后才异步请求移除临时 SFTP 工作台，失败回执不会改变当前视图。
+    /// Only start the next item in the fixed snapshot after successful resource ACK in the current
+    /// tab. Direct distribution prevents the loss of weak entity feedback. Only after the batch is
+    /// successful will an asynchronous request be made to remove the temporary SFTP workbench. If
+    /// it fails, the current view will not change.
     ///
     /// @author kongweiguang
     fn advance_workspace_tab_close_batch(&mut self, cx: &mut Context<RootView>) {
@@ -4759,7 +4880,7 @@ impl RootView {
         }
     }
 
-    /// 批量关闭只保留首个有效焦点快照，重试不得用当前菜单/标签焦点替换它。
+    /// Batch closing only retains the first valid focus snapshot. Retries cannot replace it with the current menu/tag focus.
     ///
     /// @author kongweiguang
     fn retain_close_batch_focus(
@@ -4788,7 +4909,7 @@ impl RootView {
         self.pending_close_batch_focus = Some(ticket);
     }
 
-    /// 只有成功提交 CloseTab 的资源 ACK 才能标记批次中的焦点目标已真正移除。
+    /// Only when the request to CloseTab is successfully processed, can the ACK indicate that the targeted resource has indeed been removed from the batch.
     ///
     /// @author kongweiguang
     fn note_close_batch_tab_success(&mut self, tab_id: &TabId) {
@@ -4797,7 +4918,7 @@ impl RootView {
         }
     }
 
-    /// 关闭提交后按 reducer 的真实布局同步运行态 pane 布局索引，并释放已完成回收的标签工具。
+    /// After closing the submission, synchronize the running state pane layout index according to the actual layout of the reducer, and release the tags that have been reclaimed.
     fn update_runtime_layout_after_close(&mut self, tab_id: &TabId, remove_tab: bool) {
         if remove_tab {
             self.finalize_plugin_tab_tools(tab_id);
@@ -4835,7 +4956,7 @@ mod tests;
 #[path = "../../tests/unit/workspace_close_transfer_guard.rs"]
 mod transfer_close_guard_tests;
 
-/// 只撤销同一文件的 CloseTab 候选；迟到取消不得释放其它资源操作的所有权。
+/// Only the CloseTab candidates for the same file can be canceled; resources that are not released due to delays cannot be freed.
 ///
 /// @author kongweiguang
 fn cancel_unclosed_file_tab_operation(

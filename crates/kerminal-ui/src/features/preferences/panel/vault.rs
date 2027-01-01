@@ -1,4 +1,4 @@
-//! 设置初始化期间读取 Vault readiness；同步密钥编辑由独立的 connectivity 状态管理。
+//! Read Vault readiness during settings initialization; sync key editing is managed by the separate connectivity state.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::{PublicErrorCode, connections::credentials::VaultKeyAv
 use super::PreferencesPanel;
 
 impl PreferencesPanel {
-    /// 初始化只刷新 typed readiness，不创建或修改密钥，避免设置面板打开产生写副作用。
+    /// Initialization only refreshes typed readiness and never creates or modifies keys, avoiding write side effects when the settings panel opens.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn refresh_vault_availability(

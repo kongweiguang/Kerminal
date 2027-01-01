@@ -1,31 +1,31 @@
-//! 外部认证回退只对可交互的精确失败开放。
+//! The fallback only applies to precise failures that are interactive.
 //!
 //! @author kongweiguang
 
-// 共用此处的隔离 Root 服务验证退出订阅，避免另一套真实会话或磁盘依赖。
+// Use the isolated Root service here to verify the exit of the subscription, avoiding reliance on other real sessions or disks.
 #[path = "root_preferences_quit.rs"]
 mod preferences_quit;
 
-// Quick Open 焦点回归复用真实 Root 与内存服务，避免另造模态事件桥接。
+// Quick Open focuses on reusing the actual Root and memory services, avoiding the need for additional modal event bridges.
 #[path = "root_quick_open_focus.rs"]
 mod quick_open_focus;
 
-// 分屏目录回归复用隔离 Root，确保真实事件入口读取运行态而不是旧的工作区启动目录。
+// The split pane directory regression reuse isolation Root ensures that real-time events are read from the running state, rather than from the old workspace startup directory.
 #[path = "root_split_directory.rs"]
 mod split_directory;
 
-// Lifecycle 必须保留同一真实订阅，使用显式内存模式与认证失败样本隔离。
+// The Lifecycle must maintain the same real subscription, using the explicit memory mode to isolate it from failed authentication samples.
 #[path = "root_split_lifecycle.rs"]
 mod split_lifecycle;
 
 #[path = "root_external_username.rs"]
 mod username;
 
-// 文件关闭回归在 Root 创建前注入内存编辑器，保留生产确认订阅和关闭回执。
+// Before the file is closed, the regression process is performed by injecting the memory editor before creating the Root. This ensures that production confirmation of subscriptions and the closure of receipts are properly handled.
 #[path = "root_plugin_file_close.rs"]
 mod plugin_file_close;
 
-// 复用隔离 Root 验证工厂已创建但生命周期失败后的实际恢复按钮。
+// Reuse Isolation Root Verification: The factory was successfully created, but its lifecycle failed. Here’s how to restore it again.
 #[path = "root_plugin_content_recovery.rs"]
 mod plugin_content_recovery;
 
@@ -110,7 +110,7 @@ use crate::root::{
     workspace_files::{FilesWorkspaceSelection, WorkspaceFileRuntime, sftp_transfer_tab_for_host},
 };
 
-/// 测试只接收内存请求；任何未预期的端口调用都不能访问本机或网络。
+/// The test only accepts memory-related requests. Any unexpected port calls should not be allowed to access the local machine or the network.
 ///
 /// @author kongweiguang
 fn unavailable<T>() -> AppResult<T> {
@@ -121,14 +121,14 @@ struct EmptyConfiguration;
 
 #[async_trait]
 impl SettingsRepository for EmptyConfiguration {
-    /// 使用默认快照隔离用户设置。
+    /// Use the default snapshot to isolate user settings.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         Ok(VersionedSettings {
             settings: SettingsSnapshot::default(),
             revision: None,
         })
     }
-    /// 重试不应写设置。
+    /// The “Retry” field should not be set to “Write”.
     async fn save_settings(
         &self,
         _: SettingsSnapshot,
@@ -140,18 +140,18 @@ impl SettingsRepository for EmptyConfiguration {
 
 #[async_trait]
 impl ConfigurationRepository for EmptyConfiguration {
-    /// 不依赖真实配置根的恢复状态。
+    /// Does not rely on the recovery state determined by the actual configuration root.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
             issues: Vec::new(),
         }
     }
-    /// 重试不读取配置文档。
+    /// Retrying does not result in the configuration document being loaded.
     async fn read(&self, _: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         unavailable()
     }
-    /// 重试不写配置文档。
+    /// Retries are not included in the configuration documentation.
     async fn write(
         &self,
         _: ConfigDocumentPath,
@@ -164,19 +164,19 @@ impl ConfigurationRepository for EmptyConfiguration {
 
 #[async_trait]
 impl ProfileRepository for EmptyConfiguration {
-    /// 避免读取本机终端配置。
+    /// Avoid reading the local terminal configuration.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
-    /// 两个目录入口保持一致。
+    /// The two directory entries are consistent with each other.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(Vec::new())
     }
-    /// 不允许解析磁盘 Profile。
+    /// Parsing disk profiles is not allowed.
     async fn get_profile(&self, _: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(None)
     }
-    /// 密码重试不保存 Profile。
+    /// If the password is retried, the profile will not be saved.
     async fn save_profile(
         &self,
         _: ProfileDraft,
@@ -184,11 +184,11 @@ impl ProfileRepository for EmptyConfiguration {
     ) -> AppResult<VersionedProfile> {
         unavailable()
     }
-    /// 密码重试不删除 Profile。
+    /// If the password is retried, the profile will not be deleted.
     async fn delete_profile(&self, _: &str, _: ConfigRevision) -> AppResult<bool> {
         unavailable()
     }
-    /// 密码重试不改变默认 Profile。
+    /// Retrying the password does not affect the default profile settings.
     async fn set_default_profile(
         &self,
         _: &str,
@@ -199,7 +199,7 @@ impl ProfileRepository for EmptyConfiguration {
 }
 
 impl DefaultLocalShellProvider for EmptyConfiguration {
-    /// 不因渲染 Root 而探测本机 shell。
+    /// Do not detect the local shell due to rendering the Root.
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         unavailable()
     }
@@ -212,19 +212,19 @@ struct EmptyHosts {
 
 #[async_trait]
 impl HostManagementRepository for EmptyHosts {
-    /// 未授权的配置写入必须失败。
+    /// Unauthorized configuration changes must fail.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         unavailable()
     }
-    /// 构造器只读取测试提供的主机快照，不访问用户配置目录。
+    /// The constructor only reads the host snapshot provided by the test, and does not access the user configuration directory.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(Arc::from(self.saved.clone()))
     }
-    /// 名称投影与列表使用同一测试快照，临时目标不会被推断为保存主机。
+    /// The name of the snapshot is used for both projection and listing purposes. The temporary target will not be inferred as a storage host.
     async fn load_host(&self, id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(self.saved.iter().find(|host| &host.id == id).cloned())
     }
-    /// 重试不保存主机。
+    /// Retries without saving the host information.
     async fn save_host(
         &self,
         _: HostId,
@@ -233,15 +233,15 @@ impl HostManagementRepository for EmptyHosts {
     ) -> AppResult<ManagedHost> {
         unavailable()
     }
-    /// 重试不删除主机。
+    /// The host will not be deleted after retrying.
     async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
         unavailable()
     }
-    /// 空目录不引用用户的分组。
+    /// Empty directories do not reference any users' groups.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot::default())
     }
-    /// 重试不保存分组。
+    /// Retries without saving the group.
     async fn save_group(
         &self,
         _: HostGroupDraft,
@@ -249,7 +249,7 @@ impl HostManagementRepository for EmptyHosts {
     ) -> AppResult<HostGroupSnapshot> {
         unavailable()
     }
-    /// 重试不删除分组。
+    /// Retries without deleting the group.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -265,7 +265,7 @@ struct NoRemote;
 
 #[async_trait]
 impl RemoteConnectionService for NoRemote {
-    /// 本测试不能建立真实连接。
+    /// This test cannot establish any actual connections.
     async fn connect(
         &self,
         _: HostId,
@@ -283,12 +283,12 @@ struct TemporaryTargets {
 }
 
 impl ExternalTargetLeaseOwner for TemporaryTargets {
-    /// 捕获独立所有权的获取，验证失效回执不会取得新资源。
+    /// Once the independent ownership is acquired, any invalidation notifications will no longer trigger the acquisition of new resources.
     fn retain_scope(&self, _: &HostId) -> AppResult<()> {
         *self.retains.lock().unwrap() += 1;
         Ok(())
     }
-    /// 精确记录最后的 scope 释放，不触及用户配置或凭据。
+    /// Accurately record the final release of the scope, without affecting user configurations or credentials.
     fn release_scope(&self, host_id: &HostId) {
         self.releases.lock().unwrap().push(host_id.clone());
     }
@@ -296,15 +296,15 @@ impl ExternalTargetLeaseOwner for TemporaryTargets {
 
 #[async_trait]
 impl ExternalTemporaryTargetRegistry for TemporaryTargets {
-    /// 测试直接建立 lease，不允许额外注册目标。
+    /// The test involves directly establishing a lease relationship; additional registrations of targets are not allowed.
     async fn register(&self, _: ExternalTemporaryTargetSpec) -> AppResult<ExternalTargetLease> {
         unavailable()
     }
-    /// 本测试不提交真实口令。
+    /// No actual passwords are submitted during this test.
     async fn set_password(&self, _: &HostId, _: Zeroizing<String>) -> AppResult<()> {
         unavailable()
     }
-    /// 不持有真实凭据或外部资源。
+    /// No real credentials or external resources are available.
     async fn clear_all(&self) -> AppResult<()> {
         Ok(())
     }
@@ -312,7 +312,7 @@ impl ExternalTemporaryTargetRegistry for TemporaryTargets {
 
 #[async_trait]
 impl SavedExternalTargetLookup for TemporaryTargets {
-    /// 本测试不查询持久主机，也不推测其凭据。
+    /// This test does not attempt to retrieve persistent hosts, nor does it attempt to infer any credentials related to those hosts.
     async fn find_exact(&self, _: &ExternalTargetIdentity) -> AppResult<Option<HostId>> {
         Ok(None)
     }
@@ -323,19 +323,19 @@ struct CapturingSessions {
     creates: Mutex<Vec<CreateSessionRequest>>,
     live: Mutex<Option<split_lifecycle::LiveSession>>,
     closed: Mutex<Vec<SessionId>>,
-    /// 关闭重试回归需要先记录必然失败，再切换为成功验证 pending/entry 收敛。
+    /// To close the retry mechanism for regression, it is necessary to first record the inevitable failures, and then switch to a successful verification status, with the process converging towards the entry state.
     close_succeeds: AtomicBool,
-    /// 重试在途回归用一对 Notify 冻结 close_until，验证等待态不会继续暴露 Retry/Keep。
+    /// Retries during the regression process are handled using a pair of Notify commands to freeze the close_until function. This ensures that the verification in the waiting state does not continue to expose Retry/Keep scenarios.
     close_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 #[async_trait]
 impl SessionService for CapturingSessions {
-    /// 任何非可取消创建都违反测试的生命周期边界。
+    /// Any non-cancelable creation violates the lifecycle boundaries of testing.
     async fn create(&self, _: CreateSessionRequest) -> AppResult<SessionInfo> {
         unavailable()
     }
-    /// 默认仍模拟认证失败；显式 live 样本仅返回内存身份，不启动 PTY 或联网。
+    /// By default, it still simulates an authentication failure. The explicit “live” samples only return information related to the memory identity, without initiating any PTY or networking operations.
     async fn create_cancellable(
         &self,
         request: CreateSessionRequest,
@@ -350,7 +350,7 @@ impl SessionService for CapturingSessions {
         }
         Err(AppError::authentication_failed())
     }
-    /// 只查询显式启用的单个内存 session，外部认证样本不获得额外能力。
+    /// Only explicitly enabled memory sessions are queried. External authentication samples do not have any additional capabilities.
     async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         let live = self.live.lock().unwrap();
         let Some(live) = live.as_ref() else {
@@ -368,7 +368,7 @@ impl SessionService for CapturingSessions {
         .into_iter()
         .collect())
     }
-    /// 输入上下文从同一内存会话和代次生成，用于检验生产 lifecycle 重绑门禁。
+    /// The input context is generated from the same memory session and generation, used to verify the re-binding of the production lifecycle to the gate.
     async fn terminal_command_context(
         &self,
         session_id: SessionId,
@@ -382,26 +382,26 @@ impl SessionService for CapturingSessions {
         };
         Ok(live.command_context())
     }
-    /// 无会话资源可查询。
+    /// No session resources available for querying.
     async fn runtime_metadata(&self, _: SessionId) -> AppResult<SessionRuntimeMetadata> {
         unavailable()
     }
-    /// 不向真实终端写入。
+    /// No writing to the actual terminal.
     async fn write(&self, _: SessionId, _: Vec<u8>) -> AppResult<()> {
         unavailable()
     }
-    /// 不发送真实输入。
+    /// No actual input is sent.
     async fn write_input(&self, _: SessionId, _: TerminalInputEvent) -> AppResult<()> {
         unavailable()
     }
-    /// 不向任何 UI owner 发送命令。
+    /// No commands are sent to any of the UI owners.
     async fn submit_ui_command_line(
         &self,
         _: UiCommandLineRequest,
     ) -> AppResult<TerminalCommandContext> {
         unavailable()
     }
-    /// 只有显式安装的内存终端参与尺寸回执，确保布局回归经过真实网格重排和 watcher。
+    /// Only the memory terminals that are explicitly installed participate in the size notification process. This ensures that the layout regression is carried out through real-time grid rearrangement and watcher operations.
     ///
     /// @author kongweiguang
     async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()> {
@@ -423,7 +423,7 @@ impl SessionService for CapturingSessions {
             });
         Ok(())
     }
-    /// 只读取内存引擎快照，使生命周期与 Output 回归经过实际快照接受链路。
+    /// Only the snapshot of the memory engine is read, ensuring that the lifecycle and Output are regressed through the actual snapshot acceptance link.
     async fn render_snapshot(
         &self,
         session_id: SessionId,
@@ -438,7 +438,7 @@ impl SessionService for CapturingSessions {
         };
         Ok(live.engine.render_snapshot(request))
     }
-    /// 内存样本允许初始化显示配置，默认认证样本仍拒绝操作。
+    /// Memory samples allow for the initialization of display configurations. By default, authentication samples still reject such operations.
     async fn set_palette(&self, _: SessionId, _: TerminalPalette) -> AppResult<()> {
         if self.live.lock().unwrap().is_some() {
             Ok(())
@@ -446,7 +446,7 @@ impl SessionService for CapturingSessions {
             unavailable()
         }
     }
-    /// 只回执内存样本的初始化请求，不改变用户终端历史容量。
+    /// It only initiates the initialization process for the memory sample, without altering the historical capacity of the user terminal.
     async fn set_scrollback_limit(&self, _: SessionId, lines: usize) -> AppResult<usize> {
         if self.live.lock().unwrap().is_some() {
             Ok(lines)
@@ -454,7 +454,7 @@ impl SessionService for CapturingSessions {
             unavailable()
         }
     }
-    /// 不读取真实终端文本。
+    /// Does not read the actual terminal text.
     async fn plaintext_snapshot(
         &self,
         _: SessionId,
@@ -462,23 +462,23 @@ impl SessionService for CapturingSessions {
     ) -> AppResult<PlainTextSnapshot> {
         unavailable()
     }
-    /// 不滚动真实终端。
+    /// Do not scroll through the actual terminal interface.
     async fn scroll(&self, _: SessionId, _: ScrollRequest) -> AppResult<()> {
         unavailable()
     }
-    /// 不对可见 UI 会话执行滚动。
+    /// Do not perform scrolling on visible UI sessions.
     async fn scroll_ui(&self, _: UiSessionBinding, _: ScrollRequest) -> AppResult<()> {
         unavailable()
     }
-    /// 不修改真实终端选择。
+    /// The actual terminal selection remains unchanged.
     async fn set_selection(&self, _: SessionId, _: Option<TerminalSelection>) -> AppResult<()> {
         unavailable()
     }
-    /// 不读取真实终端选择。
+    /// No real terminal selection is performed.
     async fn selected_text(&self, _: SessionId) -> AppResult<Option<String>> {
         unavailable()
     }
-    /// 不搜索真实终端历史。
+    /// Does not search through the actual terminal history.
     async fn search(
         &self,
         _: SessionId,
@@ -486,7 +486,7 @@ impl SessionService for CapturingSessions {
     ) -> AppResult<TerminalSearchResult> {
         unavailable()
     }
-    /// 初次重试必须创建原 pane，不应调用已有会话的重连。
+    /// For the first retry, it is necessary to create a new pane. Do not call for the reconnection of an existing session.
     async fn reconnect_cancellable(
         &self,
         _: SessionId,
@@ -494,7 +494,7 @@ impl SessionService for CapturingSessions {
     ) -> AppResult<SessionInfo> {
         unavailable()
     }
-    /// 失败样本立即拒绝，取消样本明确进入挂起端口后等待 token，避免依赖调度时机制造取消。
+    /// Failed samples are immediately rejected. Canceled samples will definitely enter the suspended state and wait for the token. This prevents cancellations caused by reliance on the scheduling mechanism.
     async fn restart_cancellable(
         &self,
         session_id: SessionId,
@@ -514,7 +514,7 @@ impl SessionService for CapturingSessions {
         }
         unavailable()
     }
-    /// 记录关闭尝试供 split 收尾回归断言；默认保留清理 owner 重试路径，显式切换后模拟真实成功。
+    /// Record the attempt to close for cleanup, and perform a regression assertion after cleanup. By default, the cleanup owner retry path is retained. After an explicit switch, it simulates a real success.
     async fn close(&self, session_id: SessionId) -> AppResult<()> {
         self.closed.lock().unwrap().push(session_id);
         if self.close_succeeds.load(Ordering::Relaxed) {
@@ -523,8 +523,10 @@ impl SessionService for CapturingSessions {
             unavailable()
         }
     }
-    /// 记录按时限关闭尝试；真实关闭失败由调用方降级为可重试清理。
-    /// 可选门闩让重试在途态可观察，回执成功与否仍由同一 close_succeeds 决定。
+    /// Records attempts to close within the specified time limit; if a successful close fails, the
+    /// error is downgraded to a retryable cleanup operation. The optional feature allows for
+    /// observation of retry attempts during transit. Whether the cleanup is successful or not is
+    /// still determined by the same `close_succeeds` function.
     async fn close_until(&self, session_id: SessionId, _: SessionDeadline) -> AppResult<()> {
         self.closed.lock().unwrap().push(session_id);
         let gate = self.close_gate.lock().unwrap().clone();
@@ -538,11 +540,11 @@ impl SessionService for CapturingSessions {
             unavailable()
         }
     }
-    /// 不操作进程外的会话。
+    /// Do not manipulate sessions that are outside of the process.
     async fn close_all(&self) -> AppResult<()> {
         unavailable()
     }
-    /// 使用真实 SessionSubscription 合并流验证 watch 循环，不访问真实终端。
+    /// Use a real SessionSubscription to merge streams and verify the watch cycle. No actual terminals are accessed during this process.
     async fn subscribe(&self, session_id: SessionId) -> AppResult<SessionSubscription> {
         let live = self.live.lock().unwrap();
         let Some(live) = live
@@ -553,7 +555,7 @@ impl SessionService for CapturingSessions {
         };
         Ok(SessionSubscription::from_receiver(live.changes.subscribe()))
     }
-    /// 不执行远端命令。
+    /// Do not execute remote commands.
     async fn execute_shell_command(
         &self,
         _: ShellCommandRequest,
@@ -563,7 +565,7 @@ impl SessionService for CapturingSessions {
     }
 }
 
-/// 在真实 Root 中装配隔离服务，保留生产密码模态和会话投递路径。
+/// Install isolation services in the real Root, and retain the production password modal and session delivery path.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -578,7 +580,7 @@ fn fixture(
     fixture_with_configuration(app, Arc::new(EmptyConfiguration))
 }
 
-/// 只替换设置端口以检查布局保存回执，其余 Root 资源与认证测试共用同一隔离边界。
+/// Only the port settings are changed to check whether the layout saves the receipt. All other Root resources and authentication tests share the same isolation boundary.
 ///
 /// @author kongweiguang
 fn fixture_with_configuration(
@@ -594,7 +596,7 @@ fn fixture_with_configuration(
     fixture_with_configuration_and_services(app, preferences, |services| services)
 }
 
-/// 创建前注入窄服务，让依赖编辑器的回归使用 Root 自己建立的订阅，避免测试重写事件桥接。
+/// Inject the narrow service before creation, so that the regression of the dependency editor can use the subscriptions established by Root. This avoids testing the rewritten event bridge.
 ///
 /// @author kongweiguang
 fn fixture_with_configuration_and_services(
@@ -645,7 +647,7 @@ fn fixture_with_configuration_and_services(
     (runtime, root, sessions, temporary, visual)
 }
 
-/// 文件宿主回归复用真实 Root 装配与隔离端口，避免另一测试复制私有 fake 或启动真实资源。
+/// The file host regresses to the real Root configuration and isolates ports, preventing another test from copying private fake resources or launching real resources.
 /// @author kongweiguang
 pub(in crate::root) fn host_file_workspace_fixture(
     app: &mut TestAppContext,
@@ -656,7 +658,7 @@ pub(in crate::root) fn host_file_workspace_fixture(
     (runtime, root, visual)
 }
 
-/// 交替推进生产 GPUI 与 Tokio 回执，避免仅断言同步投递。
+/// Alternately promote the production of GPUI and Tokio receipts to avoid only asserting synchronous delivery.
 ///
 /// @author kongweiguang
 fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
@@ -666,7 +668,7 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     }
 }
 
-/// 所有目标均为内存临时身份，命令参数含空格以检验 argv 不被重新拼接。
+/// All targets are temporary memory identities. Command parameters containing spaces are allowed, as this ensures that the argv array is not reassembled incorrectly.
 ///
 /// @author kongweiguang
 fn routed_target(temporary: Arc<TemporaryTargets>, id: &str) -> ExternalRoutedTarget {
@@ -692,7 +694,7 @@ fn routed_target(temporary: Arc<TemporaryTargets>, id: &str) -> ExternalRoutedTa
     }
 }
 
-/// 保存一个失败的原 pane、目标与代次，避免用当前焦点或新 Tab 推测重试位置。
+/// Save a failed original pane, target, and generation to avoid using the current focus or new tabs to determine the retry location.
 ///
 /// @author kongweiguang
 fn failed_pane(
@@ -759,7 +761,7 @@ fn failed_pane(
     (tab_id, pane_id, generation, session_target)
 }
 
-/// 保证关闭、清理挂起与网络失败不会在迟到回执中打开密码提示。
+/// Ensured that options like “close”, “clean up”, “suspend”, and “network failure” will not trigger the display of password prompts in the late receipt notifications.
 ///
 /// @author kongweiguang
 #[test]
@@ -802,7 +804,7 @@ fn password_retry_requires_authentication_failure_and_live_reclaimed_target() {
     ));
 }
 
-/// 只有当前认证失败打开真实密码提示，成功回执必须保留原 pane 的 owner、目标和 argv。
+/// Only when the current authentication fails will the real password prompt be displayed. In cases of successful authentication, the original parameters such as owner, target, and argv must still be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -894,7 +896,7 @@ fn authentication_failure_offers_password_and_retries_original_pane(app: &mut Te
     assert_eq!(*temporary.retains.lock().unwrap(), 1);
 }
 
-/// 已提交的密码再次认证失败时重新提示，但取消和关闭必须释放目标且不能自动重连。
+/// When the submitted password fails to pass the re-authentication again, a prompt will be displayed. However, when canceling or closing the process, the target must be released, and automatic reconnection is not allowed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -906,7 +908,7 @@ fn failed_password_retry_prompts_again_and_cancel_releases_target(app: &mut Test
     let (tab_id, pane_id, session_target) = visual.update(|window, app| {
         root.update(app, |root, cx| {
             let (tab_id, pane_id, generation, session_target) = failed_pane(root, &target);
-            // 票据代表原 Agent 尝试已获得密码回退资格，并且用户已提交口令、通过预检。
+            // The ticket indicates that the original agent has attempted to obtain the password fallback qualification, and the user has submitted the password and passed the pre-check.
             root.external_ssh_attempts.remove(&pane_id);
             root.pending_external_password_retry = Some(ExternalPasswordRetryTicket {
                 host_id: host_id.clone(),
@@ -999,7 +1001,7 @@ fn failed_password_retry_prompts_again_and_cancel_releases_target(app: &mut Test
     );
 }
 
-/// 关闭、换代和退出后迟到的口令回执只能消费 ticket，不能获取新 lease 或创建会话。
+/// Password receipts that are delayed after closing, replacing, or exiting cannot be used to consume tickets, nor can they be used to obtain a new lease or create a session.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1060,7 +1062,7 @@ fn stale_password_receipts_do_not_retry_or_create_targets(app: &mut TestAppConte
     assert!(sessions.creates.lock().unwrap().is_empty());
 }
 
-/// 第二次认证失败必须等待首个提示关闭，且只为原失败 pane 接管下一次密码输入。
+/// If the second authentication fails, you must wait for the first prompt to disappear before proceeding. Only the original failed panel will be responsible for handling the next password entry process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1130,7 +1132,7 @@ fn simultaneous_authentication_failures_are_prompted_in_order(app: &mut TestAppC
     assert!(sessions.creates.lock().unwrap().is_empty());
 }
 
-/// 排队期间关闭原 pane 要立即释放其临时目标，首个提示结束后不得重新打开已关闭目标。
+/// When queuing, closing the original panel will immediately release its temporary resources. Once the prompt ends, the closed target cannot be reopened again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1191,7 +1193,7 @@ fn closing_queued_pane_releases_target_and_skips_its_prompt(app: &mut TestAppCon
     assert!(sessions.creates.lock().unwrap().is_empty());
 }
 
-/// 被新的恢复代次取代的队列项不能再弹提示，也不能阻塞后续仍有效的请求。
+/// Queue items that are replaced by new generations cannot receive further notifications, nor can they block subsequent requests that are still valid.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1242,7 +1244,7 @@ fn queued_offer_skips_replaced_generation_and_continues(app: &mut TestAppContext
     assert!(sessions.creates.lock().unwrap().is_empty());
 }
 
-/// 用拒绝 IO 的文件端口挂载真实 Root 桥接，预检通道由哨兵占用以稳定观察左右排队。
+/// Mount the real Root bridge using the file port that rejects IO. The pre-check channel is occupied by the sentinel to maintain stability and monitor the queuing process.
 ///
 /// @author kongweiguang
 fn file_queue_fixture(
@@ -1299,7 +1301,7 @@ fn file_queue_fixture(
     (runtime, file_runtime, root, pane, visual)
 }
 
-/// 隔离的真实 Root 使用本机端点和拒绝 IO 的服务，保证文件导航测试不访问用户文件。
+/// The isolated real root uses local endpoints and denies certain IO requests, ensuring that file navigation tests do not access user files.
 ///
 /// @author kongweiguang
 fn compact_editor_fixture(
@@ -1378,7 +1380,7 @@ fn compact_editor_fixture(
     (runtime, file_runtime, root, pane, directory, entry, visual)
 }
 
-/// 从真实组件的可访问快照取命中位置，确保回归经过生产按钮与 Root 订阅。
+/// Extract the hit location from the accessible snapshot of the real component, ensuring that the regression occurs through the production button and Root subscription.
 ///
 /// @author kongweiguang
 fn click_root_button(visual: &mut VisualTestContext, selector: &str) {
@@ -1398,7 +1400,7 @@ fn click_root_button(visual: &mut VisualTestContext, selector: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 点击真实标签的正文命中区域，避免把关闭按钮或直接发事件当作导航验收。
+/// Click on the text area corresponding to the actual label. Avoid using the “Close” button or directly triggering events as part of the navigation process.
 ///
 /// @author kongweiguang
 fn click_root_tab(visual: &mut VisualTestContext, tab_id: &TabId) {
@@ -1414,7 +1416,7 @@ fn click_root_tab(visual: &mut VisualTestContext, tab_id: &TabId) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 共享工作台与右栏必须持有不同实体，避免测试通过重复挂载掩盖真实宿主切换。
+/// The shared workbench and the right rail must contain different entities, to avoid testing failures due to repeated mounting that could mask the actual host switch.
 ///
 /// @author kongweiguang
 fn attach_fixture_shared_files(root: &Entity<RootView>, visual: &mut VisualTestContext) {
@@ -1429,7 +1431,7 @@ fn attach_fixture_shared_files(root: &Entity<RootView>, visual: &mut VisualTestC
     });
 }
 
-/// 复用带文件抽屉的真实 Root，注册独立传输标签但不预先激活其工具栏状态。
+/// Reuse the real Root of the file drawer. Register separate transfer tags, but do not activate their toolbar states yet.
 ///
 /// @author kongweiguang
 fn compact_transfer_fixture(
@@ -1478,7 +1480,7 @@ fn compact_transfer_fixture(
     (runtime, file_runtime, root, editor_id, transfer_id, visual)
 }
 
-/// 通过真实命中与键盘输入验证中央面板拥有搜索，而非只检查控件的绘制 bounds。
+/// The central panel allows for searching through actual hits and keyboard inputs, rather than simply checking the bounds of the controls.
 ///
 /// @author kongweiguang
 fn assert_transfer_host_search_receives_input(visual: &mut VisualTestContext, value: &str) {
@@ -1506,7 +1508,7 @@ fn assert_transfer_host_search_receives_input(visual: &mut VisualTestContext, va
     });
 }
 
-/// 首次进入传输标签时继承的文件抽屉不能遮住中央主机搜索，目录结果未到也可交互。
+/// When entering the transfer tab for the first time, the file drawer inherited from previous sessions cannot block the central host’s search functionality. Even if the directory results are not yet available, interactions can still take place.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1530,7 +1532,7 @@ fn compact_transfer_tab_inherited_drawer_does_not_block_host_search(app: &mut Te
     assert!(root.read_with(visual, |root, _| !root.compact_tool_drawer_open));
 }
 
-/// 已访问标签恢复自身的打开顺序时同样要让中央面板可命中，手动打开工具仍然有效。
+/// When the accessed tags restore their original order of opening, it is still necessary for the central panel to be able to hit those tags. Manual activation of tools remains effective in such cases.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1550,7 +1552,7 @@ fn compact_transfer_tab_cached_drawer_does_not_block_host_search(app: &mut TestA
     assert!(root.read_with(visual, |root, _| root.compact_tool_drawer_open));
 }
 
-/// 面板已受理即显示双端，即使隔离 provider 随后拒绝目录读取也保留可操作的搜索与重试入口。
+/// Once the request is accepted by the panel, both ends will be displayed. Even if the isolation provider later refuses to allow directory access, the search functionality and retry mechanisms will still remain available.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1598,7 +1600,7 @@ fn compact_transfer_tab_directory_failure_keeps_center_accessible(app: &mut Test
     }));
 }
 
-/// 文件服务缺失导致面板未受理时，不能借导航动作收起原来的工具抽屉。
+/// When the file service is missing, the panel cannot process any commands. As a result, it’s not possible to use navigation gestures to close the original tool drawer.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1617,7 +1619,7 @@ fn compact_transfer_tab_unavailable_keeps_drawer(app: &mut TestAppContext) {
     });
 }
 
-/// 宽窗激活独立传输标签继续保留原 Dock 状态，避免把窄窗遮罩语义写入停靠布局。
+/// The wide window activates a separate transmission label, allowing the original Dock state to be maintained. This prevents the semantic information of narrow windows from being overwritten in the docking layout.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1646,7 +1648,7 @@ fn wide_transfer_tab_keeps_docked_tool(app: &mut TestAppContext) {
     });
 }
 
-/// 上层设置模态持有焦点时，迟到的标签激活不能卸载原抽屉或移动模态焦点。
+/// When the upper-level setting modal has focus, delayed labels cannot unmount the original drawer or move the modal focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1674,7 +1676,7 @@ fn compact_transfer_tab_modal_does_not_take_drawer_focus(app: &mut TestAppContex
     });
 }
 
-/// 关闭回执等后台导航不应因恢复旧工具抽屉而夺走已经属于正文的焦点。
+/// Closing background processes such as email notifications should not distract from the focus that should be on the main content. Reverting to the old tool interface should not interfere with this focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1700,7 +1702,7 @@ fn compact_transfer_tab_background_activation_does_not_steal_focus(app: &mut Tes
     });
 }
 
-/// 顶部入口必须让中央传输台在下一帧保持可见，旧标签的 SFTP 投影不能夺回焦点。
+/// The top entrance must ensure that the central transmission platform remains visible in the next frame. The old SFTP projections cannot regain focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1731,7 +1733,7 @@ fn compact_host_sftp_workbench_reveals_center_and_can_reopen_tool(app: &mut Test
     assert!(root.read_with(visual, |root, _| root.compact_tool_drawer_open));
 }
 
-/// 已存在的共享标签和顶部主机入口必须使用同一个抽屉交接；标签已有焦点时不能重新抢回工作区根。
+/// Existing shared tags and top host entries must be transferred using the same drawer. When a tag already has focus, it cannot be reclaimed from the workspace root.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1773,7 +1775,7 @@ fn compact_existing_sftp_workbench_tab_reveals_center(app: &mut TestAppContext) 
     assert!(root.read_with(visual, |root, _| root.compact_tool_drawer_open));
 }
 
-/// 没有活动标签时仍使用真实 Root 的空标签投影，覆盖 controller 缺失与已创建两种窗口状态。
+/// Even when there are no activity tags, the projection of the empty root tag is still used. This covers both cases where the controller is missing, and those where it has been created.
 ///
 /// @author kongweiguang
 fn assert_compact_host_workbench_without_active_tab(app: &mut TestAppContext, controller: bool) {
@@ -1841,7 +1843,7 @@ fn assert_compact_host_workbench_without_active_tab(app: &mut TestAppContext, co
     assert!(root.read_with(visual, |root, _| root.compact_tool_drawer_open));
 }
 
-/// 旧工作台标签仍可见但服务缺失时，激活失败必须保留当前工具抽屉。
+/// When the labels of the old workbench are still visible, but the service is unavailable, the activation fails. In such cases, it’s necessary to keep the current tool drawer intact.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1865,7 +1867,7 @@ fn compact_sftp_workbench_tab_unavailable_keeps_tool_drawer(app: &mut TestAppCon
     });
 }
 
-/// 没有 controller 的空工作区也必须能显式关闭旧遮罩并重新打开工具。
+/// Even empty workpaces without a controller must be able to explicitly close the old mask and reopen the tool.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1873,7 +1875,7 @@ fn compact_host_sftp_workbench_without_controller(app: &mut TestAppContext) {
     assert_compact_host_workbench_without_active_tab(app, false);
 }
 
-/// 已创建但没有活动标签的 controller 与无 controller 使用相同的空标签语义。
+/// Controllers that have been created but lack active tags use the same empty tag semantics as those without any controllers at all.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1881,7 +1883,7 @@ fn compact_host_sftp_workbench_with_empty_controller(app: &mut TestAppContext) {
     assert_compact_host_workbench_without_active_tab(app, true);
 }
 
-/// 文件服务缺失时工具栏自动隐藏 SFTP 工作台入口，迟到打开请求给出错误并保留主机抽屉，避免失败后丢失原操作位置。
+/// When the file service is unavailable, the toolbar automatically hides, and the entry to the SFTP interface becomes inaccessible. If an attempt to open the file fails, an error message will be displayed, and the host drawer will remain active, ensuring that users can still restore their previous actions in case the operation fails.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1909,7 +1911,7 @@ fn compact_host_sftp_workbench_unavailable_keeps_host_drawer(app: &mut TestAppCo
     });
 }
 
-/// 模态打开后的迟到入口不能收起原抽屉或抢走模态焦点。
+/// After the modal window is opened, the “Late Entrance” cannot be hidden or taken away from its original position.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1944,7 +1946,7 @@ fn compact_host_sftp_workbench_modal_rejection_keeps_host_drawer(app: &mut TestA
     });
 }
 
-/// 宽窗从固定主机侧栏进入共享传输台时继续保留既有的 SFTP 停靠与折叠状态。
+/// When the window enters the shared transfer interface from the fixed host sidebar, it maintains its existing SFTP docked and folded state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1975,7 +1977,7 @@ fn wide_host_sftp_workbench_preserves_docked_tool(app: &mut TestAppContext) {
     });
 }
 
-/// 列表打开和菜单复用都以实际目标标签收起窄窗遮罩，手动打开后不会重新出现旧遮罩。
+/// Both the list view and the menu are covered with narrow windows based on the actual target labels. After manually opening them, the old coverings will no longer appear again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2045,7 +2047,7 @@ fn compact_sftp_file_navigation_reveals_editor_and_can_reopen(app: &mut TestAppC
         source.update(app, |pane, cx| {
             file_support::request_fixture_open(
                 pane,
-                // 同宿主不会换掉右栏 Entity；再次发布同一文件仍必须复用内部文档。
+                // The same host will not replace the right rail Entity; the same file must be reused from within the internal documentation when published again.
                 entry.endpoint.clone(),
                 cx,
             );
@@ -2142,7 +2144,7 @@ fn compact_sftp_file_navigation_reveals_editor_and_can_reopen(app: &mut TestAppC
     });
 }
 
-/// 编辑服务缺失时导航未受理，原抽屉、来源和目录必须继续可用。
+/// When the editing service is unavailable, navigation still functions normally. The original drawer, source, and directory structures must remain accessible.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2177,7 +2179,7 @@ fn compact_sftp_failed_file_navigation_keeps_drawer(app: &mut TestAppContext) {
     });
 }
 
-/// 文件夹进入仍是原文件面板内的浏览动作，不应收起当前抽屉。
+/// The folder navigation remains a browsing action within the original file panel; the current drawer should not be collapsed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2222,7 +2224,7 @@ fn compact_sftp_directory_navigation_keeps_drawer(app: &mut TestAppContext) {
     });
 }
 
-/// 正常宽窗里的文件右栏继续停靠；打开文件不改变目标标签的宽窗工具布局。
+/// The files in the right rail continue to be docked within the normal-width window; opening files does not change the layout of the target tab in the wide window tool.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2266,8 +2268,10 @@ fn wide_sftp_file_navigation_keeps_the_docked_tool(app: &mut TestAppContext) {
     });
 }
 
-/// 真实 Root 的窄窗文件菜单必须先取得焦点，第一次 Escape 关闭菜单，第二次才关闭抽屉。
-/// 远端清单由已激活文件标签提供目标，避免无来源时被生产绑定逻辑撤销。
+/// The narrow window file menu of the actual Root node must first receive focus. The menu is closed
+/// on the first attempt, and only on the second attempt is the drawer closed. The remote inventory
+/// provides targets based on activated file labels, thereby avoiding any potential issues related
+/// to binding logic being revoked due to lack of source information.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2420,7 +2424,7 @@ fn compact_sftp_context_menu_escape_preserves_drawer_until_second_press(app: &mu
     });
 }
 
-/// 受理屏障只阻挡原目标；等待真实异步预检回执后，验证其他标签和已解除屏障的标签可关闭。
+/// The acceptance barrier only blocks the original target. After waiting for the real-time asynchronous confirmation message, it is possible to verify other tags, as well as those that have been unblocked by the barrier.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2529,7 +2533,7 @@ fn transfer_enqueue_blocks_only_targeted_close_and_batch(app: &mut TestAppContex
     });
 }
 
-/// 只构造内存里的 SFTP 主机，确保目录刷新不会把本测试目标当作已删除配置。
+/// Only the SFTP hosts in memory are created. This ensures that directory updates do not mark these targets as deleted.
 ///
 /// @author kongweiguang
 fn saved_sftp_host(id: HostId) -> ManagedHost {
@@ -2562,7 +2566,7 @@ fn saved_sftp_host(id: HostId) -> ManagedHost {
     }
 }
 
-/// 远端主机删除确认属于 Root 模态：切到其它页面仍可见，Escape 可取消并清除 pending。
+/// The confirmation of remote host deletion is in the Root mode: It remains visible on other pages. You can use Escape to cancel and clear any pending actions.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2611,7 +2615,7 @@ fn remote_host_deletion_confirmation_is_root_modal_and_cancellable(app: &mut Tes
             "deletion confirmation must be mounted in the root overlay"
         );
         root.update(app, |root, cx| {
-            // 切到其它中央页面不能把确认层留在不可见的连接面板里。
+            // When switching to other central pages, the confirmation layer must not remain hidden in the connection panel.
             root.center_panel = CenterPanel::Terminal;
             cx.notify();
         });
@@ -2634,7 +2638,7 @@ fn remote_host_deletion_confirmation_is_root_modal_and_cancellable(app: &mut Tes
     });
 }
 
-/// 从左栏右键触发主机删除或分组删除时，必须保持当前活动终端工作区，绝不切到空白“选择一台主机”连接页。
+/// When clicking the right mouse button in the left column to delete a host or group, it is necessary to keep the current active terminal workspace. Do not switch to the blank "Select a Host" connection page.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2814,7 +2818,7 @@ fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut Test
         assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
         assert!(!root.read(app).connection_prompt_modal_open);
 
-        // 模拟选中待删主机后收到删除完成事件，Root 必须清理过期 selected_host_id 并保持当前终端工作区。
+        // After simulating the selection of the host to be deleted, a deletion completion event is received. The Root must clean up the expired selected_host_id and maintain the current terminal workspace.
         root.update(app, |root, cx| {
             let deleted_id = HostId::new();
             root.selected_host_id = Some(deleted_id);
@@ -2835,7 +2839,7 @@ fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut Test
     });
 }
 
-/// 两侧真实事件各自排队；同侧新意图替换旧项，取消首项后继续原来的另一侧。
+/// The real events on both sides are queued separately. The new intention on the same side replaces the old one. After canceling the first item, the process continues on the other side as before.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2903,7 +2907,7 @@ fn file_selection_queue_keeps_other_side_when_replaced_or_cancelled(app: &mut Te
     });
 }
 
-/// 用户离开中央文件页后，旧主机预检即使回报成功也不能改写原侧或抢回页面。
+/// Even if the pre-check on the old host returns a successful result after the user leaves the central file page, the original data cannot be overwritten or the page can be reclaimed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2946,7 +2950,7 @@ fn late_file_selection_receipt_after_navigation_does_not_rebind(app: &mut TestAp
     });
 }
 
-/// 新建主机的保存回执在模态真实关闭后才可回投，且继续使用原侧和原代次。
+/// The receipt for saving the new host can only be sent back after the modal state is truly closed. Additionally, the original side and generation remain in use as before.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2991,7 +2995,7 @@ fn file_host_creation_waits_for_modal_close_and_preserves_original_side(app: &mu
     });
 }
 
-/// CAS 冲突期间保留最新目录，明确解除冲突后同步；关闭标签后待写内容不能重新创建标签。
+/// During a CAS conflict, the latest version of the directory is retained. Once the conflict is resolved, the changes are synchronized. After closing the tag, any content that was written cannot be recreated under the same tag.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3177,7 +3181,7 @@ fn transfer_endpoint_changes_wait_for_cas_and_cannot_revive_closed_tab(app: &mut
     settle(&runtime, visual);
 }
 
-/// 真实挂载紧凑文件栏并断言文件行占满宿主正文；三种非右栏方向共享同一验证。
+/// The real mounted compact file column and the assertion that the file line occupies the entire host text; three directions other than the right rail share the same verification.
 ///
 /// @author kongweiguang
 fn assert_compact_files_placement_keeps_rows(
@@ -3227,7 +3231,7 @@ fn assert_compact_files_placement_keeps_rows(
     let _runtime = runtime;
 }
 
-/// 左侧停靠必须与右栏使用同一满高宿主，不能把文件正文压成横向工具栏高度。
+/// The docking on the left side must use the same full height as the right rail. The text of the file cannot be displayed at a height that is less than the height of the horizontal toolbar.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3235,7 +3239,7 @@ fn left_tool_panel_host_preserves_compact_files_browser_height(app: &mut TestApp
     assert_compact_files_placement_keeps_rows(app, ToolRailPanelPlacement::Left, 240.);
 }
 
-/// 底部停靠按可读下限分配高度，保留文件行和传输条，不让工具栏吃掉正文。
+/// The bottom portion of the window is allocated a certain minimum height for readability. Space is also reserved for file rows and transmission bars, ensuring that the toolbar doesn’t cover up the main text content.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3243,7 +3247,7 @@ fn bottom_tool_panel_host_preserves_compact_files_browser_height(app: &mut TestA
     assert_compact_files_placement_keeps_rows(app, ToolRailPanelPlacement::Bottom, 100.);
 }
 
-/// 浮窗宿主由外层几何提供确定高度，文件正文仍要占满除工具栏外的剩余空间。
+/// The height of the floating window host is determined by the outer geometry. The main content of the file still needs to fill the remaining space, excluding the toolbar.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

@@ -1,13 +1,15 @@
-//! 内容恢复失败就地展示；重试复用原 Tab 和状态，不建立第二个实例。
+//! Content recovery failed; attempting to display the content directly. Retrying with the same tab and status. No new instance will be created.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 绘制仅使用实例和已记录错误，网络与工厂只由显式重试动作触发。
-    /// 已创建但激活失败的实体继续保留，恢复回执决定挂载，不能让它遮住重试入口。
-    /// 未安装的提供方及正在关闭的实例不提供无效重试按钮。
+    /// The drawing only uses instances and recorded errors. Network and factory actions are
+    /// triggered only by explicit retry mechanisms. Entities that have been created but failed to
+    /// be activated are still retained. Recoveries are decided based on the mount status; they
+    /// should not block the retry mechanism. Providers that are not installed and instances that
+    /// are being shut down do not provide invalid retry buttons.
     ///
     /// @author kongweiguang
     pub(super) fn render_plugin_content(&self, cx: &mut Context<Self>) -> AnyElement {

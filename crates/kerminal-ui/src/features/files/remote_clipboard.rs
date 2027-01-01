@@ -1,4 +1,4 @@
-//! 文件路径的系统文本剪贴板动作；文件传输继续使用明确的队列入口。
+//! It operates as a system clipboard function for file paths; file transfer continues to use the designated queue entry.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::FilesPane;
 use crate::locale;
 
 impl FilesPane {
-    /// 系统文本剪贴板只接收无损路径；成功不打断文件浏览，无法无损复制时才反馈错误。
+    /// The system’s clipboard only accepts lossless file paths. If the copy operation is successful, no interruption to the file browsing process occurs. Only when lossless copying is not possible will an error be reported.
     ///
     /// @author kongweiguang
     pub(super) fn copy_path_to_clipboard(
@@ -34,6 +34,6 @@ impl FilesPane {
             return;
         };
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path));
-        // 成功由剪贴板本身承载，不新增或覆盖底部状态；真正失败仍保留可见反馈。
+        // Success is recorded by the clipboard itself; no additional information or overrides are added to the status field. Failure, on the other hand, still results in visible feedback being retained.
     }
 }

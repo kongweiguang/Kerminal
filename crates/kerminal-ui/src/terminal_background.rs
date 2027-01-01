@@ -1,4 +1,4 @@
-//! 通过 GPUI 资源缓存异步绘制终端工作区背景，不在 UI 线程自行读取或解码图片。
+//! Paints the terminal workspace background asynchronously through the GPUI asset cache, never reading or decoding images on the UI thread itself.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use crate::theme::ThemeTokens;
 
 const MAX_TILE_PAINTS: usize = 256;
 
-/// 投影终端背景所需设置，避免绘制层依赖配置文件与完整偏好 DTO。
+/// Projects only the settings the terminal background needs, so the paint layer does not depend on config files or the full preference DTO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TerminalBackgroundSettings {
     enabled: bool,
@@ -27,7 +27,7 @@ pub(crate) struct TerminalBackgroundSettings {
 }
 
 impl TerminalBackgroundSettings {
-    /// 从已加载的设置快照提取背景字段；空路径保持为空，不尝试猜测默认图片。
+    /// Extracts background fields from the loaded settings snapshot; empty paths stay empty and no default image is ever guessed.
     ///
     /// @author kongweiguang
     pub(crate) fn from_snapshot(settings: &SettingsSnapshot) -> Self {
@@ -40,13 +40,13 @@ impl TerminalBackgroundSettings {
     }
 }
 
-/// 背景层与其状态提示分开装配，Root 可把状态提示放到透明工作区前景。
+/// The background layer and its status hint are assembled separately, so Root can place the status hint in front of the transparent workspace.
 pub(crate) struct TerminalBackgroundLayers {
     pub(crate) underlay: AnyElement,
     pub(crate) status: Option<AnyElement>,
 }
 
-/// 从可选偏好快照构造完整窗口底层和独立状态层；未加载时只返回安全主题底色。
+/// Builds the full window underlay and the independent status layer from an optional preference snapshot; before loading completes, only the safe theme base color is returned.
 ///
 /// @author kongweiguang
 pub(crate) fn render_layers(
@@ -58,7 +58,7 @@ pub(crate) fn render_layers(
     TerminalBackgroundLayers { underlay, status }
 }
 
-/// 每帧先绘制主题根底色，再按主题材料透明度叠加图片和遮罩，绝不把终端文字一并淡化。
+/// Each frame first paints the theme root base color, then layers the image and overlay according to theme-material opacity, never fading the terminal text along with it.
 ///
 /// @author kongweiguang
 fn render_underlay(
@@ -179,7 +179,7 @@ fn render_underlay(
     root.into_any_element()
 }
 
-/// 仅在用户打开背景功能时创建加载状态；普通工作区不会为未配置图片挂占位元素。
+/// Loading state is only created when the user enables the background feature; an ordinary workspace never mounts placeholder elements for an unconfigured image.
 ///
 /// @author kongweiguang
 fn render_status(
@@ -241,7 +241,7 @@ fn render_status(
     )
 }
 
-/// 在无图片时显示轻量提示；背景图片状态不应遮挡工作区或暗示设置已写入。
+/// Shows a lightweight hint when there is no image; background image status must neither cover the workspace nor imply the setting has been persisted.
 ///
 /// @author kongweiguang
 fn render_status_card(message: SharedString, theme: ThemeTokens, is_error: bool) -> AnyElement {
@@ -260,7 +260,7 @@ fn render_status_card(message: SharedString, theme: ThemeTokens, is_error: bool)
         .into_any_element()
 }
 
-/// 用一致的浅深主题表面承载异步状态文字，避免加载失败退化为无提示空白。
+/// Carries asynchronous status text on a consistent light/dark theme surface, so load failures do not degrade into hintless blankness.
 ///
 /// @author kongweiguang
 fn status_badge(message: SharedString, theme: ThemeTokens, is_error: bool) -> impl IntoElement {
@@ -281,7 +281,7 @@ fn status_badge(message: SharedString, theme: ThemeTokens, is_error: bool) -> im
         .child(message)
 }
 
-/// 按 GPUI 已缓存的解码结果计算绘制位置；超小平铺图会受绘制上限保护。
+/// Computes paint positions from GPUI's cached decode result; extremely small tiles are protected by the draw-call cap.
 ///
 /// @author kongweiguang
 fn paint_tile_background(
@@ -323,7 +323,7 @@ fn paint_tile_background(
     }
 }
 
-/// 在工作区范围内裁剪一块平铺图，并用统一帧索引保持动画同步。
+/// Clips one tile within the workspace bounds and keeps animation synchronized through a unified frame index.
 ///
 /// @author kongweiguang
 fn paint_one(
@@ -358,7 +358,7 @@ struct TileAnimationState {
     last_frame_at: Option<Instant>,
 }
 
-/// 用稳定图片路径保存平铺 GIF/WebP 的帧时钟，避免 resize 或重绘重复解码。
+/// Stores the frame clock of tiled GIF/WebP keyed by the stable image path, avoiding repeated decoding on resize or repaint.
 ///
 /// @author kongweiguang
 fn advance_tile_animation(
@@ -407,7 +407,7 @@ fn advance_tile_animation(
     }
 }
 
-/// 仅在图片未就绪或加载失败时绘制状态层，文字与图片透明度保持相互独立。
+/// Only paints the status layer when the image is not ready or failed to load; text and image opacity stay independent of each other.
 ///
 /// @author kongweiguang
 fn paint_status(
@@ -454,7 +454,7 @@ struct TilePlan {
     rows: usize,
 }
 
-/// 限制超小图片的 draw-call 数量；必要时等比放大 tile，而不构造巨量 GPUI 子元素。
+/// Caps the draw-call count for extremely small images; when necessary the tile is scaled up proportionally instead of constructing massive numbers of GPUI child elements.
 fn tile_plan(
     viewport_width: f32,
     viewport_height: f32,

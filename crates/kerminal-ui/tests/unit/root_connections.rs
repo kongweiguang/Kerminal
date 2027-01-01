@@ -1,4 +1,4 @@
-//! 外部连接转发的纯类型映射测试。
+//! Pure type-mapping tests for external connection forwarding.
 //!
 //! @author kongweiguang
 
@@ -56,10 +56,10 @@ use crate::root::{
     workspace_runtime::{RuntimePanePhase, WorkspaceRuntime},
 };
 
-/// 连接前门禁只覆盖可禁用的传输协议；本地与容器保持原生命周期判定。
+/// The pre-connect gate only covers disablable transfer protocols; local and containers keep original lifecycle determination.
 ///
-/// Root handler 在创建会话前调用同一映射，再查询注入后的冻结视图；禁用协议时只写入
-/// 现有状态通道，不创建会话或启动进程。
+/// The Root handler invokes the same mapping before creating sessions, then queries the injected frozen view; disabled protocols only write to
+/// existing state channels, creating no sessions or launching no processes.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +106,7 @@ fn connect_target_protocol_only_gates_protocol_targets() {
     );
 }
 
-/// 同一主机的旧操作和用户切页后的成功都不能抢当前页面；确认模态没有中央导航则可继续。
+/// Neither old operations on the same host nor post-switch successes may steal the current page; confirmation modals without central navigation may continue.
 ///
 /// @author kongweiguang
 #[test]
@@ -120,7 +120,7 @@ fn sftp_preflight_receipt_requires_original_request_and_navigation() {
     assert!(!request.accepts("request-current", 9));
 }
 
-/// 被新预检替代的旧回执不得消费新 request，也不得把最新预检的状态改成过期提示。
+/// Old receipts replaced by newer prechecks must not consume the new request nor regress the newest precheck state to a stale hint.
 ///
 /// @author kongweiguang
 #[test]
@@ -148,7 +148,7 @@ fn stale_sftp_receipt_preserves_newer_request_and_duplicates_are_ignored() {
     );
 }
 
-/// 用户显式创建的独立传输标签在切页后仍加入持久工作区，但只在原页面时激活。
+/// Explicitly user-created standalone transfer tabs still join the persistent workspace after page switches, but activate only while on the original page.
 ///
 /// @author kongweiguang
 #[test]
@@ -171,7 +171,7 @@ fn sftp_transfer_result_activates_only_when_navigation_is_unchanged() {
     );
 }
 
-/// 新建主机保存回投同时绑定 flow、临时共享 Tab 身份和导航代次，切页或重建视图都会失效。
+/// New-host save bounce-backs bind flow, temporary shared Tab identity, and navigation generation simultaneously; page switches or view rebuilds invalidate them.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,7 +222,7 @@ fn sftp_host_creation_return_requires_original_workbench_source() {
     ));
 }
 
-/// 无命令的 SSH 外部请求保留交互式 shell 语义。
+/// Command-less SSH external requests keep interactive shell semantics.
 #[test]
 fn empty_external_command_keeps_interactive_shell() {
     let host_id = HostId::new();
@@ -235,7 +235,7 @@ fn empty_external_command_keeps_interactive_shell() {
     ));
 }
 
-/// 外部程序和参数逐项映射，空格与 shell 元字符仍留在各自 argv 元素内。
+/// External programs and arguments map item by item; spaces and shell metacharacters stay within their own argv elements.
 #[test]
 fn external_ssh_command_preserves_argv_boundaries() {
     let host_id = HostId::new();
@@ -256,7 +256,7 @@ fn external_ssh_command_preserves_argv_boundaries() {
     ));
 }
 
-/// 不接受没有程序名的非空 argv，避免启动时被误当成默认 shell。
+/// Non-empty argv without a program name is rejected, avoiding misinterpretation as the default shell at launch.
 #[test]
 fn external_ssh_command_rejects_empty_program() {
     let host_id = HostId::new();
@@ -266,7 +266,7 @@ fn external_ssh_command_rejects_empty_program() {
     assert_eq!(error.public_message(), "外部 SSH 命令缺少可执行程序");
 }
 
-/// 本地主机详情与左栏双击共用 ProfileId，避免统一目录时误转成远端 HostId。
+/// Local host details and left-rail double-click share ProfileId, avoiding mistranslation into remote HostId under unified directories.
 /// @author kongweiguang
 #[test]
 fn local_profile_connect_preserves_stable_profile_identity() {
@@ -278,7 +278,7 @@ fn local_profile_connect_preserves_stable_profile_identity() {
     ));
 }
 
-/// pane 关闭阶段不再显示为活动连接，只有资源关闭失败才保留失败提示。
+/// Panes in close phase no longer display as active connections; only resource-close failures keep failure hints.
 #[test]
 fn host_projection_does_not_report_closing_panes_as_ready() {
     assert_eq!(
@@ -300,7 +300,7 @@ fn host_projection_does_not_report_closing_panes_as_ready() {
     assert_eq!(session_status_for_phase(RuntimePanePhase::Closing), None);
 }
 
-/// 固定同一稳定容器身份会更新展示信息；选择和移除不会改动终端标签或焦点。
+/// Pinning the same stable container identity updates display info; selection and removal never modify terminal tabs or focus.
 /// @author kongweiguang
 #[test]
 fn pinned_container_snapshot_updates_selection_without_switching_tabs() {
@@ -345,7 +345,7 @@ fn pinned_container_snapshot_updates_selection_without_switching_tabs() {
     assert!(!remove_pinned_container_snapshot(&mut snapshot, &stable_id));
 }
 
-/// 固定容器的自动跳转要求唯一 TabId/PaneId；多个匹配 pane 时不猜焦点。
+/// Auto-jump to pinned containers requires unique TabId/PaneId; with multiple matching panes focus is never guessed.
 /// @author kongweiguang
 #[test]
 fn existing_container_session_activation_requires_a_unique_target() {
@@ -372,10 +372,10 @@ fn existing_container_session_activation_requires_a_unique_target() {
     );
 }
 
-/// 保存重命名和取消共用返回规则；显式离开连接页后迟到回执不得夺回中心工作区。
+/// Save-rename and cancel share return rules; late receipts after explicitly leaving the connection page must not seize the central workspace.
 ///
 /// @author kongweiguang
-/// 门禁只查询冻结启用视图，任何目录写入或读取都不应发生；实现保持失败以证明路径未进入。
+/// The gate only queries the frozen enabled view; no directory writes or reads should occur; the implementation stays failing to prove the path was never entered.
 struct GatedHostDirectory;
 
 #[async_trait]
@@ -431,7 +431,7 @@ impl HostManagementRepository for GatedHostDirectory {
     }
 }
 
-/// 推进真实 GPUI 与 Tokio 回执，确保 Root 初始化完成后再触发入口。
+/// Advances real GPUI and Tokio receipts, ensuring Root initialization completes before triggering entries.
 fn settle(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     for _ in 0..8 {
         visual.run_until_parked();
@@ -439,7 +439,7 @@ fn settle(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
     }
 }
 
-/// SFTP 禁用时工作台新建主机入口在捕获来源和打开模态前拒绝，原选择与工作区材料不变。
+/// With SFTP disabled the workbench new-host entry refuses before capture-source and modal-open, leaving original selection and workspace material unchanged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -494,7 +494,7 @@ fn disabled_sftp_workbench_entry_fails_without_opening_the_editor(app: &mut Test
     });
 }
 
-/// 保存重命名和取消共用返回规则；显式离开连接页后迟到回执不得夺回中心工作区。
+/// Save-rename and cancel share return rules; late receipts after explicitly leaving the connection page must not seize the central workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -519,7 +519,7 @@ fn group_rename_return_restores_only_while_connections_remain_active() {
     );
 }
 
-/// 主机选择候选测试只返回内存快照；任何写操作都说明选择器越过了只读范围。
+/// Host-selection candidate tests return only in-memory snapshots; any write means the selector crossed the read-only boundary.
 struct PickerDirectory {
     rows: Vec<ManagedHost>,
 }
@@ -577,7 +577,7 @@ impl HostManagementRepository for PickerDirectory {
     }
 }
 
-/// 冻结测试插件视图；核心贡献以 `kerminal` 静态注册，被关闭项归属到停用测试提供方。
+/// Freezes test plugin views; core contributions register statically as `kerminal`, and closed items attribute to the disabled test provider.
 ///
 /// @author kongweiguang
 fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
@@ -633,7 +633,7 @@ fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
-/// 候选过滤测试主机默认启用主机级 SFTP；只改变协议，避免测试复制另一套默认值。
+/// Candidate filtering tests default-enable host-level SFTP; only protocols change, avoiding copying another set of defaults into tests.
 fn picker_host(protocol: RemoteProtocol) -> ManagedHost {
     ManagedHost {
         id: HostId::new(),
@@ -664,7 +664,7 @@ fn picker_host(protocol: RemoteProtocol) -> ManagedHost {
     }
 }
 
-/// 在空 v3 工作区中固定一个容器并清空选中态，使禁用路径能证明快照未被改写。
+/// In an empty v3 workspace pins one container and clears selection state so disabled paths can prove snapshots were not rewritten.
 fn install_pinned_container(root: &mut RootView, host_id: &HostId) -> String {
     let mut controller = WorkspaceController::from_missing().expect("空 v3 基线应有效");
     let mut snapshot = controller.snapshot().clone();
@@ -688,7 +688,7 @@ fn install_pinned_container(root: &mut RootView, host_id: &HostId) -> String {
     stable_id
 }
 
-/// 共享工作台入口是 SFTP 功能路径；SFTP 禁用时事件不得打开文件工作区。
+/// The shared workbench entry is an SFTP feature path; with SFTP disabled events must not open file workspaces.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -725,8 +725,8 @@ fn disabled_sftp_workbench_event_is_rejected(app: &mut TestAppContext) {
     });
 }
 
-/// 面板与导航快照可能不同步；Root 在 complete 前复核 SFTP 单元，禁用时取消来源
-/// 选择并推进队列，确保文件面板不会读取远端目录。
+/// Panel and navigation snapshots may be out of sync; Root rechecks the SFTP unit before complete, and when disabled cancels the source
+/// selection and advances the queue, ensuring the file panel never reads remote directories.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -758,7 +758,7 @@ fn disabled_sftp_selection_ready_is_cancelled_before_complete(app: &mut TestAppC
             captured.set(Some(event.generation))
         })
     });
-    // 订阅在下一轮效果刷新后才激活；先让 GPUI 完成挂载，再触发真实面板选择。
+    //Subscriptions activate only after the next effect refresh; let GPUI finish mounting first, then trigger real panel selection.
     visual.run_until_parked();
     let host_id = HostId::new();
     visual.update(|_, app| {
@@ -823,8 +823,8 @@ fn disabled_sftp_selection_ready_is_cancelled_before_complete(app: &mut TestAppC
     drop(subscription);
 }
 
-/// 固定容器只有在新建/重开时才门禁 SSH 与 containers；禁用时不得改写选中快照
-/// 或创建终端资源，已有会话复用路径仍保留原行为。
+/// Pinned containers gate SSH and containers only on create/reopen; when disabled they must neither rewrite selection snapshots
+/// nor create terminal resources, while existing-session reuse paths keep original behavior.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -896,8 +896,10 @@ fn pinned_container_open_rejects_disabled_ssh_or_containers(app: &mut TestAppCon
     });
 }
 
-/// 已有唯一容器会话在 SSH 与 containers 同时禁用时仍直接复用、不新建；新门禁只作用于
-/// 新建/重开路径，避免插件停用截断正在运行的目标。
+/// Even when both SSH and containers are disabled, a previously existing unique container session
+/// can still be reused directly, without the need for recreation. The new gateway only affects
+/// newly created or reopened paths, thereby avoiding interruptions to ongoing processes caused by
+/// plugin failures.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pinned_container_open_reuses_existing_session_when_units_disabled(app: &mut TestAppContext) {
@@ -1016,9 +1018,11 @@ fn pinned_container_open_reuses_existing_session_when_units_disabled(app: &mut T
     });
 }
 
-/// 容器文件集中门禁必须早于“文件服务未配置”分支；用 `files_pane = None` 作为哨兵，
-/// 通过状态文案判断实际命中的分支，避免为测试构造真实 FilesPane。本地容器不依赖 SSH，
-/// 只按 containers 单元判定，放行后应自然落到服务缺失状态。
+/// The gate for container files must be earlier than the "Fileservice not configured" branch. Use
+/// `files_pane = None` as a sentinel, and determine the actual affected branch based on the status
+/// message. This prevents creating a fake FilesPane for testing purposes. Local containers do not
+/// rely on SSH; they are only judged based on the containers unit. After being allowed access, they
+/// will naturally fall into a state where the service is unavailable.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn container_file_gate_precedes_missing_service_and_keeps_local_containers(
@@ -1106,8 +1110,9 @@ fn container_file_gate_precedes_missing_service_and_keeps_local_containers(
     });
 }
 
-/// 固定项文件入口复用同一 containers 门禁；禁用时不得创建 pane，主机缺失时保留原
-/// SSH 主机状态。测试只验证状态与哨兵，不构造真实文件服务。
+/// The entry for fixed items reuse the same containers as the gate. When disabled, no panes should
+/// be created. In case of a missing host, the original SSH host status should be retained. The test
+/// only verifies the status with respect to the sentinel system; no real file services are created.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pinned_container_files_gate_blocks_before_any_pane(app: &mut TestAppContext) {
@@ -1165,9 +1170,11 @@ fn pinned_container_files_gate_blocks_before_any_pane(app: &mut TestAppContext) 
     });
 }
 
-/// containers 启用且导航中存在有效 SSH 主机时，固定项文件入口必须放行 wrapper 并到达
-/// 共享 `open_container_files` 的 files 服务检查；用 `files_pane = None` 作哨兵，以状态
-/// 文案区分共享入口的文件服务缺失分支和 wrapper 再次拦截。
+/// When containers are enabled and there are valid SSH hosts in the navigation path, the entry for
+/// the fixed-item file must allow access to the wrapper component, and then reach the files service
+/// responsible for checking `open_container_files`. Use `files_pane = None` as a sentinel to
+/// distinguish between missing branches in the shared file service and normal states. The wrapper
+/// component will then intercept any such situations.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pinned_container_files_reach_shared_entry_when_enabled_and_host_present(
@@ -1219,8 +1226,10 @@ fn pinned_container_files_reach_shared_entry_when_enabled_and_host_present(
     });
 }
 
-/// 主机选择候选与面板预检共用冻结视图：SFTP 关闭时整体为空，SSH 主机还要求
-/// SSH 启用；本地项和离线装配不在该列表内，保持原有行为。
+/// The list of host candidates and the pre-check results are displayed together in a frozen view.
+/// When SFTP is disabled, this list remains empty. For SSH hosts, it’s still necessary to ensure
+/// that SSH is enabled. Local items and offline configurations are not included in this list, and
+/// their behavior remains unchanged.
 ///
 /// @author kongweiguang
 #[test]

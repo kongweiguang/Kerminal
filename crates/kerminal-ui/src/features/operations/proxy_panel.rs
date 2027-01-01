@@ -1,4 +1,4 @@
-//! SOCKS 代理应用控制叶子；只消费显式快照并向 Root 发布带原始绑定的意图。
+//! The SOCKS proxy application controls the leaf node; it only consumes explicit snapshots and publishes the intention with the original binding to the Root.
 //!
 //! @author kongweiguang
 
@@ -11,18 +11,18 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// Root 在产生快照时冻结的终端身份；按钮点击不再查询当前活动 Tab。
+/// The terminal identity that is frozen when the snapshot is created; clicking the button will no longer trigger the query of the currently active tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxyCurrentSession {
     pub host_id: HostId,
     pub binding: UiSessionBinding,
     pub availability: ProxyCurrentAvailability,
     pub application: ProxyCurrentApplication,
-    /// 仅来自可信运行态元数据；未知方言不作为 profile 脚本默认值。
+    /// Only from trusted metadata in a valid state; unknown dialects are not used as default values for profile scripts.
     pub shell_dialect: RemoteShellDialect,
 }
 
-/// 当前 shell 中最近一次代理回执的投影；未知结果必须由 Root 刷新后才能再操作。
+/// It represents the last proxy response received in the current shell. Unknown results need to be refreshed by the Root before further processing can be performed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyCurrentApplication {
     NotApplied,
@@ -30,7 +30,7 @@ pub enum ProxyCurrentApplication {
     OutcomeUnknown,
 }
 
-/// 当前终端不可应用代理时的已知原因，避免 UI 根据屏幕内容或活动标签猜测能力。
+/// Known reasons why proxies cannot be applied to the current terminal. This helps prevent the UI from making assumptions based on screen content or active tabs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyCurrentAvailability {
     Ready,
@@ -40,7 +40,7 @@ pub enum ProxyCurrentAvailability {
     UnsupportedTarget,
 }
 
-/// Future policy 只展示应用层回读结果；UI 不把隧道启动或旧 scope 元数据当作已启用。
+/// Future policy only displays the read-back results at the application layer; the UI does not consider the tunnel startup or old scope metadata as being enabled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProxyFutureProjection {
     Loading {
@@ -59,7 +59,7 @@ pub enum ProxyFutureProjection {
     },
 }
 
-/// 已由应用层生成、可供人工审阅的用户配置脚本；面板只展示和复制，不会写入用户配置。
+/// These are user configuration scripts that have been generated at the application layer and can be reviewed manually. The panel only displays these scripts without any changes being made to the actual user configurations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxyReviewScript {
     pub shell_dialect: RemoteShellDialect,
@@ -67,7 +67,7 @@ pub struct ProxyReviewScript {
     pub restore: String,
 }
 
-/// 应用层回执经 Root 映射为 UI 投影；包含精确终端身份，避免旧请求污染新 pane。
+/// The application-layer receipts are mapped to the UI interface through the Root mapping mechanism. This includes detailed information about the terminal identity, ensuring that old requests do not contaminate the new panel.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxyCurrentOperationResult {
     pub forward_id: String,
@@ -77,7 +77,7 @@ pub struct ProxyCurrentOperationResult {
     pub history: Option<ProxyHistoryResult>,
 }
 
-/// Current apply/restore 的结果分类与应用层语义保持一一对应。
+/// The categories used for current apply/restore operations correspond precisely to the semantics at the application layer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProxyCurrentResultOutcome {
     Applied,
@@ -87,7 +87,7 @@ pub enum ProxyCurrentResultOutcome {
     NotApplied(ProxyUnavailableReason),
 }
 
-/// 命令历史回执单独展示，不把历史写入失败误报成 shell 代理应用失败。
+/// The command history is displayed separately, ensuring that false reports of failure to write historical data are not attributed to failures in the shell proxy application.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProxyHistoryResult {
     Recorded,
@@ -97,7 +97,7 @@ pub enum ProxyHistoryResult {
     Unavailable,
 }
 
-/// Root 向叶子同步的只读投影；所有会话绑定必须来自同一时刻的 runtime 快照。
+/// The snapshot is a read-only projection that synchronizes with the leaves. All session bindings must come from the same runtime snapshot at the same time.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProxyPanelProjection {
     pub host_id: Option<HostId>,
@@ -107,22 +107,22 @@ pub struct ProxyPanelProjection {
 }
 
 impl Default for ProxyFutureProjection {
-    /// 缺少策略回读时禁用修改操作，而不是猜测未启用或继承历史调用意图。
+    /// Disables modification operations when read-back is required, rather than guessing whether it is not enabled or inheriting historical call intentions.
     fn default() -> Self {
         Self::Unavailable { host_id: None }
     }
 }
 
-/// 叶子只发出明确的应用操作；Root 持有取消令牌并调用统一的 TerminalProxyApplication。
+/// The leaf only performs specific application operations; the Root holds a cancel token and calls the unified TerminalProxyApplication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProxyPanelEvent {
-    /// 本地前置条件失败没有远端回执，交给 Root 的统一短暂提示显示。
+    /// Local preconditions failed; no remote acknowledgment was received. The issue will be reported to Root for further assistance.
     OperationError {
         host_id: Option<HostId>,
         binding: Option<UiSessionBinding>,
         message: SharedString,
     },
-    /// 选中的活动 SOCKS forward 变化后，Root 必须重新核对当前 shell 的跟踪状态。
+    /// After the selected activity's SOCKS forwarding settings are changed, the Root user must recheck the tracking status of the current shell.
     SelectionChanged {
         host_id: Option<HostId>,
         forward_id: Option<String>,
@@ -158,7 +158,7 @@ pub enum ProxyPanelEvent {
     },
 }
 
-/// 回执状态刻意区分“未应用”和“提交结果未知”；未知时不发起自动重试。
+/// The receipt status is carefully categorized into “Not Applied” and “Submission Result Unknown”. In cases where the result is unknown, no automatic retries are initiated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProxyOperationStatus {
     Applying,
@@ -175,7 +175,7 @@ pub enum ProxyOperationStatus {
     Reconciled,
 }
 
-/// 隧道行只读投影的代理入口状态；详细异步生命周期仍由此面板唯一持有。
+/// It indicates the status of the proxy entry for read-only projection in the tunnel. Detailed asynchronous lifecycle information is still uniquely stored within this panel.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,7 +194,7 @@ pub(super) struct ProxyForwardActionState {
     pub cancel_requested: bool,
 }
 
-/// 用例未执行或拒绝代理应用时，展示稳定原因并允许用户继续查看安全脚本。
+/// When a use case is not executed or the proxy application is rejected, the reason for the failure is displayed, allowing users to continue reviewing the security script.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyUnavailableReason {
     NoExplicitSession,
@@ -248,7 +248,7 @@ struct PendingProxyOperation {
     cancellable: bool,
 }
 
-/// 一次代理操作的完整目标与并发预期，避免调用时拆散需共同冻结的上下文。
+/// The complete objectives of each proxy operation, along with expected concurrency levels, are determined to prevent the context from being broken up during calls. It’s important to freeze this context together to ensure its integrity.
 ///
 /// @author kongweiguang
 struct ProxyOperationRequest {
@@ -262,7 +262,7 @@ struct ProxyOperationRequest {
     cancellable: bool,
 }
 
-/// SOCKS 控制区只持有用户选择、请求序号和回执展示，不拥有 SSH 或端口转发资源。
+/// The SOCKS control zone only stores the user-selected request IDs and feedback messages. It does not possess any resources related to SSH connections or port forwarding.
 pub struct ProxyApplicationPanel {
     projection: ProxyPanelProjection,
     selected_forward_id: Option<String>,
@@ -281,7 +281,7 @@ pub struct ProxyApplicationPanel {
 impl EventEmitter<ProxyPanelEvent> for ProxyApplicationPanel {}
 
 impl ProxyApplicationPanel {
-    /// 正在提交或尚未核对的代理结果绑定原窗口；普通已确认的只读快照可以重建。
+    /// The proxy result binding to the original window is being submitted or has not yet been verified. However, ordinary confirmed read-only snapshots can be recreated.
     ///
     /// @author kongweiguang
     pub(crate) fn window_transfer_blocked(&self) -> bool {
@@ -291,7 +291,7 @@ impl ProxyApplicationPanel {
             || self.review_script.is_some()
     }
 
-    /// Profile 脚本只对可信 shell 方言开放；Unknown 不能被静默当作 POSIX。
+    /// The Profile script is only available to trusted shell implementations. Unknown implementations cannot be treated as POSIX-compliant.
     ///
     /// @author kongweiguang
     fn profile_script_supported(&self) -> bool {
@@ -301,7 +301,7 @@ impl ProxyApplicationPanel {
             .is_some_and(|session| session.shell_dialect != RemoteShellDialect::Unknown)
     }
 
-    /// 初始化为只读快照；刷新标志独立于投影，避免旧值被误认为当前回执。
+    /// Initialize as a read-only snapshot; the refresh flag is independent of projection, to avoid mistaking old values for current receipts.
     ///
     /// @author kongweiguang
     pub fn new(projection: ProxyPanelProjection) -> Self {
@@ -324,7 +324,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 同步只读快照并保留仍有效的选择；跨主机或会话时不沿用原刷新状态。
+    /// Synchronize the read-only snapshot and retain those that are still valid; do not use the original refresh state when crossing hosts or sessions.
     ///
     /// @author kongweiguang
     pub fn set_projection(&mut self, projection: ProxyPanelProjection, cx: &mut Context<Self>) {
@@ -375,7 +375,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// OperationsView 仅同步运行列表；空态可收起展示，但异步 owner 和 Root 的 session binding 保持有效。
+    /// OperationsView only syncs the list of items that need to be processed. The list can be hidden when it is empty, but the session bindings for the asynchronous owners and Root remain effective.
     ///
     /// @author kongweiguang
     pub fn set_host_forwards(
@@ -419,27 +419,27 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 返回投影主机，Root 通过它读取同一主机的未来策略，不能借用全局连接选择。
+    /// Return to the projection host. The Root uses it to read the future policies of the same host, and cannot borrow global connection options.
     pub fn host_id(&self) -> Option<&HostId> {
         self.projection.host_id.as_ref()
     }
 
-    /// 公开当前人工选择，Root 用同一 ID 做 reconcile；不能用列表首项代替用户选择。
+    /// The current manual selection is made public. Root uses the same ID for reconciliation purposes. Users cannot use the first item in the list to replace their own selections.
     pub fn selected_forward_id(&self) -> Option<&str> {
         self.selected_forward_id.as_deref()
     }
 
-    /// 返回当前冻结的 UI binding，Root 用于拒绝过期的脚本审阅事件。
+    /// Returns the currently frozen UI binding. The Root component is used to reject any expired script review events.
     pub fn current_session(&self) -> Option<&ProxyCurrentSession> {
         self.projection.current_session.as_ref()
     }
 
-    /// Root 只可使用回读证明的原转发 ID；停止态转发不会由列表选择重新推断。
+    /// The Root can only use the original forwarding ID proven through read-back. Forwarding in a stopped state will not be re-inferred from the list.
     pub fn current_recovery_forward_id(&self) -> Option<&str> {
         self.recovery_forward_id.as_deref()
     }
 
-    /// 显示资格基于最后核实的快照；读取期间单独禁用动作，防止按钮与选中态闪烁。
+    /// The display of qualifications is based on the last verified snapshot. Actions are disabled during reading to prevent the button from flashing when it is selected.
     ///
     /// @author kongweiguang
     pub(super) fn action_state_for_forward(&self, forward_id: &str) -> ProxyForwardActionState {
@@ -582,7 +582,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 判断当前是否存在可协作取消的在途代理操作。
+    /// Determine whether there are any ongoing proxy operations that can be canceled together.
     ///
     /// @author kongweiguang
     pub(super) fn can_cancel_operation(&self) -> bool {
@@ -591,7 +591,7 @@ impl ProxyApplicationPanel {
             .is_some_and(|pending| pending.cancellable)
     }
 
-    /// 判断当前代理操作是否已提交取消请求，防止重复点击。
+    /// Determine whether the current proxy operation has been canceled, to prevent double-clicking.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_requested(&self) -> bool {
@@ -601,21 +601,21 @@ impl ProxyApplicationPanel {
         )
     }
 
-    /// 返回当前已生成的按 Shell 方言审阅脚本，供右栏展示与复制。
+    /// Return to the script that has been generated and reviewed in the Shell dialect, for display and copying in the right rail.
     ///
     /// @author kongweiguang
     pub(super) fn review_script(&self) -> Option<&ProxyReviewScript> {
         self.review_script.as_ref()
     }
 
-    /// 同一面板的回读和写入都占用操作门禁，但不会改变已确认的显示身份。
+    /// Both the read-back and write operations for the same panel require the use of the gate, but they will not change the confirmed displayed identity.
     ///
     /// @author kongweiguang
     pub(super) fn is_busy(&self) -> bool {
         self.pending.is_some() || self.current_refreshing || self.future_refreshing
     }
 
-    /// 只有外部确认的完整 session binding 相同时才保留代理事务；未知代次立即清空。
+    /// Proxy transactions are only retained if the complete session binding is confirmed from the outside; sessions of unknown generation are immediately cleared.
     ///
     /// @author kongweiguang
     fn begin_current_refresh_state(
@@ -636,7 +636,7 @@ impl ProxyApplicationPanel {
         self.current_refreshing = true;
     }
 
-    /// 读取期间保持同代终端的已知展示，同时阻止过期操作进入执行队列。
+    /// During the reading process, it maintains the known states of terminals of the same generation. At the same time, it prevents any expired operations from being added to the execution queue.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_current_refresh(
@@ -649,7 +649,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 同代回读失败只保留能由最新服务观察确认的原事务；其结果改为未知以允许显式核对。
+    /// If the read-back fails for the same generation, only the transactions that can be confirmed by the latest service observations will be retained. The result is marked as unknown to allow explicit verification.
     ///
     /// @author kongweiguang
     fn finish_failed_current_refresh_state(
@@ -677,7 +677,7 @@ impl ProxyApplicationPanel {
         self.current_refreshing = false;
     }
 
-    /// 失败回执保留同代事务，但不会将旧代理状态再次作为成功显示。
+    /// The failure receipt retains information about previous transactions, but the old proxy status will not be marked as successful again.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_failed_current_refresh(
@@ -690,7 +690,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 同主机只标记读取，保留上次策略；新主机不得借用旧主机的选择和 revision。
+    /// The same host can only be marked for reading, and the previous policy should be retained. New hosts are not allowed to borrow the options and revisions of the old host.
     ///
     /// @author kongweiguang
     fn begin_future_refresh_state(&mut self, host_id: &HostId) {
@@ -706,7 +706,7 @@ impl ProxyApplicationPanel {
         self.future_refreshing = true;
     }
 
-    /// 未来策略读取独立于当前终端，刷新完成前仍禁止发起 CAS。
+    /// The future strategy for reading data is independent of the current terminal. No CAS requests are allowed until the refresh operation is completed.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_future_refresh(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
@@ -714,7 +714,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 仅同主机已确认的策略可保留为历史勾选；失败后禁用写入直到权威回读。
+    /// Only policies confirmed by the host can be retained as historical selections. If a failure occurs, writing will be disabled until an authoritative read-back is performed.
     ///
     /// @author kongweiguang
     fn finish_failed_future_refresh_state(&mut self, host_id: &HostId) {
@@ -737,7 +737,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 读取失败不伪造策略已关闭，也不允许基于旧 revision 修改。
+    /// Reading failed. The system does not support falsifying policies, and modifications based on older revisions are also not allowed.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_failed_future_refresh(
@@ -749,14 +749,14 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// Root 在跳过探针期间保留待刷新标记，操作结束后由同一实体恢复读取。
+    /// During the period when the probe is skipped, Root retains the markers that need to be refreshed. After the operation ends, these markers are restored and read by the same entity.
     ///
     /// @author kongweiguang
     pub(crate) fn is_current_refreshing(&self) -> bool {
         self.current_refreshing
     }
 
-    /// Root 同步回读后的完整 binding 与恢复 ID；回执落地时才释放读取门禁。
+    /// The Root synchronizes the complete binding and recovery ID after the read-back; the read gate is released only when the receipt is processed.
     ///
     /// @author kongweiguang
     pub fn set_current_session(
@@ -776,7 +776,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// Root 只回写与当前请求序号相同的结果，迟到回执不会覆盖后续操作状态。
+    /// The Root only updates the result corresponding to the current request number. Late acknowledgments will not overwrite the status of subsequent operations.
     pub fn set_operation_status(
         &mut self,
         request_id: u64,
@@ -807,7 +807,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 完成应用、恢复或只读核对并保留独立历史回执，避免异步状态互相覆盖。
+    /// Complete application processes, restore data, or set the state to read-only. Keep separate historical records for each operation, to avoid overlapping of asynchronous status changes.
     ///
     /// @author kongweiguang
     pub fn finish_current_operation(
@@ -841,9 +841,9 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 只接受 request ID、forward 和完整 session binding 均匹配的 current 回执。
+    /// Only requests with a valid request ID, as well as those that match the requirements for forward and full session binding, will be accepted.
     ///
-    /// 身份错配视为结果未知并释放 busy 状态；禁止把旧 pane 的成功写入当前会话投影。
+    /// If the identity mismatch is detected, it is considered an unknown result, and the busy state is released. It is also prohibited to write successful data from the old pane into the current session projection.
     pub fn set_current_result(
         &mut self,
         request_id: u64,
@@ -903,7 +903,7 @@ impl ProxyApplicationPanel {
         true
     }
 
-    /// 只接受当前人工请求的脚本回执，并保留在 UI 供审阅或复制。
+    /// It only accepts the script responses related to the current manual requests, and these responses are stored in the UI for review or copying.
     pub fn set_review_script(
         &mut self,
         request_id: u64,
@@ -928,7 +928,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 已验证策略替换历史投影，同时解除读取与未知状态门禁。
+    /// The policy replacement history has been verified. At the same time, read operations and access to gates in unknown states are disabled.
     ///
     /// @author kongweiguang
     fn set_future_projection_state(&mut self, future: ProxyFutureProjection) {
@@ -937,7 +937,7 @@ impl ProxyApplicationPanel {
         self.future_uncertain = false;
     }
 
-    /// 只接受原主机的策略回读并解除读取门禁，不把旧结果投向新主机。
+    /// Only the policy read-back from the original host is accepted, and the read gate is disabled. The old results are not transferred to the new host.
     ///
     /// @author kongweiguang
     pub fn set_future_projection(&mut self, future: ProxyFutureProjection, cx: &mut Context<Self>) {
@@ -951,7 +951,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 校验 Future policy 的 CAS 回执 revision 与期望值；仅同主机结果解除读取门禁。
+    /// Verify that the CAS reply revision of the Future policy matches the expected value. Only when the result is from the same host can the read gate be lifted.
     ///
     /// @author kongweiguang
     pub fn set_future_result(
@@ -1007,14 +1007,14 @@ impl ProxyApplicationPanel {
         true
     }
 
-    /// 当前会话绑定变更时旧脚本不再作为新目标的建议展示。
+    /// When the binding of the current session changes, the old script is no longer displayed as a recommended target.
     pub fn clear_review_script(&mut self, cx: &mut Context<Self>) {
         self.review_script = None;
         self.last_history_result = None;
         cx.notify();
     }
 
-    /// 刷新与请求互斥；请求 ID 允许 Root 忽略旧请求的迟到异步回执。
+    /// Refreshing and requesting are mutually exclusive operations. The request ID allows the Root to ignore those late asynchronous acknowledgments from previous requests.
     ///
     /// @author kongweiguang
     fn begin_operation(&mut self, request: ProxyOperationRequest) -> Option<u64> {
@@ -1042,7 +1042,7 @@ impl ProxyApplicationPanel {
         Some(request_id)
     }
 
-    /// 取消仅请求 Root 停止当前应用任务；直到用例回执到达前仍保留 busy 状态。
+    /// Cancel only requests the Root to stop the current application task; keep the busy state until the use case acknowledgment arrives.
     ///
     /// @author kongweiguang
     pub(super) fn request_cancel(&mut self, cx: &mut Context<Self>) {
@@ -1065,7 +1065,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 用户选择必须仍存在于当前 Active 动态转发投影，旧的停止/失败转发不能被提交。
+    /// Users must choose to keep the selected forwarding rules active in the current configuration. Any previously stopped/failed forwarding rules cannot be resubmitted.
     fn selected_forward(&self) -> Option<&PortForwardSnapshot> {
         let selected = self.selected_forward_id.as_deref()?;
         eligible_socks_forwards(&self.projection)
@@ -1073,7 +1073,7 @@ impl ProxyApplicationPanel {
             .find(|forward| forward.forward.id == selected)
     }
 
-    /// 当前 Apply 只携带拍摄快照时的 UiSessionBinding，要求同主机 SSH 且真实 shell integration 可用。
+    /// The current Apply only carries the UiSessionBinding from the time of the snapshot capture. It is required to be compatible with the host’s SSH protocol, and the real shell integration must be available.
     fn current_binding_for_forward(
         &self,
         forward_id: &str,
@@ -1111,7 +1111,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 旧选择器入口继续使用统一的目标身份校验，不让绘制层推断当前转发。
+    /// The old selector interface still uses the same unified identity verification mechanism, preventing the drawing layer from making any inferences about the current forwarding situation.
     fn current_binding(&self) -> Result<UiSessionBinding, ProxyUnavailableReason> {
         let selected = self
             .selected_forward_id
@@ -1120,7 +1120,7 @@ impl ProxyApplicationPanel {
         self.current_binding_for_forward(selected)
     }
 
-    /// 恢复按原记录定位而非活动转发；同时要求 UI owner、主机、generation 与提示符状态仍可信。
+    /// The restoration process will be performed by locating the original record, rather than using active forwarding mechanisms. It is also required that the status of the UI owner, host, generation, and prompt remains reliable.
     fn recovery_binding(
         &self,
         expected_application: ProxyCurrentApplication,
@@ -1164,7 +1164,7 @@ impl ProxyApplicationPanel {
         Ok((forward_id, current.host_id.clone(), current.binding.clone()))
     }
 
-    /// 把明确的转发目标和冻结 session binding 发送给 Root，不读取绘制时活动 pane。
+    /// Send clear forwarding targets and session binding information to Root. Do not read any data from the active pane during rendering.
     fn apply_to_current(&mut self, cx: &mut Context<Self>) {
         let Some(forward) = self.selected_forward().cloned() else {
             self.set_local_status(
@@ -1212,13 +1212,13 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 行内操作先绑定用户点选的隧道，再复用原提示符、session generation 和请求回执门禁。
+    /// For internal operations, first bind the tunnel selected by the user, then reuse the original prompt, session generation, and request acknowledgment mechanisms.
     pub(super) fn apply_to_current_forward(&mut self, forward_id: String, cx: &mut Context<Self>) {
         self.select_forward(forward_id, cx);
         self.apply_to_current(cx);
     }
 
-    /// 只恢复唯一回读出的原记录，不要求原转发仍活动，避免停止隧道后丢失清理入口。
+    /// Only the original record read-back is restored. It is not required that the original forwarding process remains active. This prevents loss of data during the termination of the tunnel.
     pub(super) fn restore_current(&mut self, cx: &mut Context<Self>) {
         let (forward_id, host_id, binding) =
             match self.recovery_binding(ProxyCurrentApplication::Applied) {
@@ -1248,7 +1248,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 未知状态只对原事务做只读核对；核对完成前不发起恢复或新的应用。
+    /// In the unknown state, only read-only checks are performed on the original transaction. No recovery or new applications are initiated until the checks are completed.
     pub(super) fn reconcile_current(&mut self, cx: &mut Context<Self>) {
         let (forward_id, host_id, binding) =
             match self.recovery_binding(ProxyCurrentApplication::OutcomeUnknown) {
@@ -1278,7 +1278,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 修改未来应用策略时传递选中 SOCKS forward 和同一主机 ID，禁止将当前 Tab 当作目标。
+    /// When modifying the future application policy, please include the selected SOCKS forwarding option and the same host ID. Do not use the current tab as the target.
     fn toggle_future(&mut self, cx: &mut Context<Self>) {
         let Some(forward) = self.selected_forward().cloned() else {
             self.set_local_status(
@@ -1324,13 +1324,13 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// Future policy 仍按主机 revision 做 CAS，只把行 ID 明确选中后委托原用例。
+    /// Future policies will still be managed based on host revisions. Only when the row ID is explicitly selected, the original use case will be delegated.
     pub(super) fn toggle_future_for_forward(&mut self, forward_id: String, cx: &mut Context<Self>) {
         self.select_forward(forward_id, cx);
         self.toggle_future(cx);
     }
 
-    /// 从隧道行菜单按 Shell 方言请求只读配置脚本；先显式选中原隧道再复用原方言门禁。
+    /// From the tunnel menu, select “Shell dialect” to request the read-only configuration script. First, explicitly select the original tunnel, then reuse the original dialect for gate access.
     ///
     /// @author kongweiguang
     pub(super) fn request_profile_script_for_forward(
@@ -1342,7 +1342,7 @@ impl ProxyApplicationPanel {
         self.request_profile_script(cx);
     }
 
-    /// 请求生成配置示例前要求同一主机有可信 shell 方言；未知时不回退到 POSIX。
+    /// Before requesting the generation of configuration examples, it is required that the same host has a trusted shell dialect; in the event of unknown situations, no fallback to POSIX will be used.
     fn request_profile_script(&mut self, cx: &mut Context<Self>) {
         let Some(forward) = self.selected_forward().cloned() else {
             self.set_local_status(
@@ -1393,7 +1393,7 @@ impl ProxyApplicationPanel {
         cx.notify();
     }
 
-    /// 本地拒绝没有 pending 回执，携带当前身份通知 Root，防止提示投递到新目标。
+    /// The local rejection does not have a pending acknowledgment. Please bring the current identity certificate along with the Root certificate to prevent the message from being delivered to a new destination.
     ///
     /// @author kongweiguang
     fn set_local_status(&mut self, status: ProxyOperationStatus, cx: &mut Context<Self>) {
@@ -1420,7 +1420,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 选择器与隧道详情入口共用活动 SOCKS5 资格校验，不读取旧 proxy_apply_scope 字段。
+    /// The selector and tunnel details interface share the same active SOCKS5 authentication mechanism. The old proxy_apply_scope field is not used for validation.
     /// @author kongweiguang
     pub(super) fn select_forward(&mut self, forward_id: String, cx: &mut Context<Self>) {
         if eligible_socks_forwards(&self.projection)
@@ -1437,7 +1437,7 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// 通知 Root 只读回当前明确选择对应的 shell 状态，避免误把旧 forward 绑定带给新选择。
+    /// Notify the Root to revert to the currently selected shell state only, to prevent accidentally binding the old forward state to the new selection.
     fn emit_selection_changed(&self, cx: &mut Context<Self>) {
         cx.emit(ProxyPanelEvent::SelectionChanged {
             host_id: self.projection.host_id.clone(),
@@ -1445,7 +1445,7 @@ impl ProxyApplicationPanel {
         });
     }
 
-    /// 回执仅更新仍指向原 binding 的当前会话投影，避免切换 pane 后污染新目标。
+    /// The receipt is updated only for the current session projections that still point to the original binding, to avoid contaminating the new target after switching panes.
     fn update_current_application(
         &mut self,
         pending: &PendingProxyOperation,
@@ -1461,12 +1461,12 @@ impl ProxyApplicationPanel {
         }
     }
 
-    /// Unknown 结果会锁住同一会话的再次注入入口，其他 session 的投影保持原样。
+    /// The unknown result will lock the injection entry for the same session again, while the projections of other sessions remain unchanged.
     fn mark_current_application_unknown(&mut self, pending: &PendingProxyOperation) {
         self.update_current_application(pending, ProxyCurrentApplication::OutcomeUnknown);
     }
 
-    /// 应用用例返回通用未知错误时锁住同一操作目标，等待 Root 重新读取真实状态。
+    /// When the application returns a generic unknown error, it locks the same operation target and waits for the Root to read the actual status again.
     ///
     /// @author kongweiguang
     fn mark_operation_outcome_unknown(&mut self, pending: &PendingProxyOperation) {
@@ -1490,7 +1490,7 @@ impl ProxyApplicationPanel {
     }
 }
 
-/// 只将失败或未确认结果转成短暂提示；成功和主动取消由当前状态本身表达。
+/// Only those failures or unconfirmed results are displayed as temporary alerts; successes and actively canceled cases are indicated by their current status.
 ///
 /// @author kongweiguang
 pub(crate) fn proxy_status_error(status: &ProxyOperationStatus) -> Option<SharedString> {
@@ -1505,7 +1505,7 @@ pub(crate) fn proxy_status_error(status: &ProxyOperationStatus) -> Option<Shared
     }
 }
 
-/// 只暴露目标主机当前活动且已返回 SOCKS endpoint 的 Dynamic/RemoteDynamic forward。
+/// Only those dynamic/remote forwarding mechanisms for the target host that are currently active and have returned SOCKS endpoints will be exposed.
 fn eligible_socks_forwards(projection: &ProxyPanelProjection) -> Vec<&PortForwardSnapshot> {
     let Some(host_id) = projection.host_id.as_ref() else {
         return Vec::new();
@@ -1526,7 +1526,7 @@ fn eligible_socks_forwards(projection: &ProxyPanelProjection) -> Vec<&PortForwar
 }
 
 impl ProxyFutureProjection {
-    /// 每种异步状态都携带主机身份，使切换主机后的迟到回读可以直接丢弃。
+    /// Each asynchronous state carries the host identity, allowing late read-back after switching hosts to be discarded directly.
     fn host_id(&self) -> Option<&HostId> {
         match self {
             Self::Loading { host_id }
@@ -1537,7 +1537,7 @@ impl ProxyFutureProjection {
     }
 }
 
-/// 生成 Future policy 的 CAS 修改目标；未知/加载状态不得伪造 revision 或默认关闭。
+/// The CAS used to generate the Future policy is being modified. For unknown/loaded states, generating revisions should be avoided, or default values should be used instead.
 fn desired_future_target(
     host_id: &HostId,
     selected_forward_id: &str,
@@ -1568,7 +1568,7 @@ fn desired_future_target(
     Ok((*revision, desired))
 }
 
-/// 只接受完全匹配的应用回执，避免不同 forward 或旧 generation 冒充当前操作成功。
+/// Only applications that match exactly the requirements will be accepted. This helps prevent situations where different forwards or old versions of the application are mistakenly reported as successful.
 fn pending_current_result_matches(
     pending: &PendingProxyOperation,
     result: &ProxyCurrentOperationResult,
@@ -1580,7 +1580,7 @@ fn pending_current_result_matches(
         })
 }
 
-/// 仅把明确递增一次且目标与请求一致的 Future CAS 回执显示为成功。
+/// Only those Future CAS responses that have been explicitly incremented by one and whose targets match the requests will be marked as successful.
 fn future_result_matches(
     pending: &PendingProxyOperation,
     host_id: &HostId,
@@ -1599,7 +1599,7 @@ fn future_result_matches(
             .is_some_and(|desired| desired.as_deref() == forward_id)
 }
 
-/// 只有 Apply 对应 Applied、Restore 对应 Restored 才接受成功结果。
+/// Only results corresponding to "Apply" will be considered successful, and results corresponding to "Restore" will also be considered successful.
 fn current_result_kind_matches(
     pending: &PendingProxyOperation,
     outcome: &ProxyCurrentResultOutcome,
@@ -1621,7 +1621,7 @@ fn current_result_kind_matches(
 #[path = "proxy_panel_render.rs"]
 mod proxy_panel_render;
 
-/// 过滤条件与 application 再次校验保持保守一致，操作层不会把旧 proxy scope 当成动作。
+/// The filtering criteria should be verified again with the application, maintaining consistency. At the operational level, the old proxy scope will not be considered as valid options.
 fn unavailable_reason_text(reason: ProxyUnavailableReason) -> SharedString {
     match reason {
         ProxyUnavailableReason::NoExplicitSession | ProxyUnavailableReason::SessionNotFound => {

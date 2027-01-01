@@ -1,4 +1,4 @@
-//! Root 工作区祖先快捷键适配；全局快捷键统一复用现有解析运行时。
+//! Adapting shortcut keys for the Root workspace ancestors; unifying global shortcut keys and reusing existing parsing runtime functions.
 //!
 //! @author kongweiguang
 
@@ -9,10 +9,12 @@ use super::{
     keybindings::{KeybindingDispatch, KeybindingFocusScope, RootKeybindingRuntime},
 };
 
-/// 在工作区祖先处理 App/Workspace 快捷键，并仅将 Editor 中的退出与设置动作送入既有入口。
+/// In the workspace, handle the App/Workspace shortcuts, and only send the exit and settings actions from the Editor to the existing entries.
 ///
-/// GPUI 会跳过已经被子控件停止传播的事件，因此这里不重复处理终端 Canvas 的快捷键；Editor 只开放
-/// 独立编译白名单中的动作，其他编辑键、IME 和 Modal 输入仍由焦点控件处理。
+/// GPUI will skip events that have been stopped from being propagated by child controls. Therefore,
+/// the shortcut keys of the terminal Canvas are not processed again here. The Editor only allows
+/// actions listed in the independently compiled allowlist. Other editing keys, IME, and modal
+/// inputs are still handled by the focus control.
 ///
 /// @author kongweiguang
 pub(super) fn handle_app_key_down(
@@ -52,7 +54,7 @@ pub(super) fn handle_app_key_down(
     }
 }
 
-/// App/Workspace 使用完整 keymap；Editor 仅借用退出和打开设置动作的独立受限 keymap。
+/// The App/Workspace uses the full keymap; the Editor only borrows the independent, restricted keymaps for exiting and opening settings actions.
 ///
 /// @author kongweiguang
 fn resolve_app_key(

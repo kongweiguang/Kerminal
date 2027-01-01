@@ -1,4 +1,4 @@
-//! SSH Config 导入向导及同一窗口内的面板导航关联。
+//! The SSH Config import wizard is linked to the panel navigation within the same window.
 //!
 //! @author kongweiguang
 
@@ -44,10 +44,10 @@ use crate::theme::ThemeTokens;
 #[path = "ssh_config_import_render.rs"]
 mod render;
 
-/// 复用同一通知槽位，避免连续导入产生多条堆叠提示。
+/// Reuse the same notification slot to avoid multiple stacked notifications due to continuous imports.
 struct SshConfigImportNotification;
 
-/// 窗口身份是关联边界，弱引用不延长面板或导航生命周期。
+/// The window identity serves as a connection point between components. Weak references do not extend the lifespan of panels or navigation elements.
 #[derive(Default)]
 struct WindowImports {
     panels: HashMap<WindowId, WeakEntity<ConnectionsPanel>>,
@@ -55,7 +55,7 @@ struct WindowImports {
 }
 impl Global for WindowImports {}
 
-/// 连接面板在构造时登记所属窗口，关闭窗口后弱引用自然失效。
+/// The connection panel registers the window to which it belongs during construction. Once the window is closed, the weak reference becomes invalid.
 /// @author kongweiguang
 pub(super) fn register_panel(window: &Window, cx: &mut Context<ConnectionsPanel>) {
     let id = window.window_handle().window_id();
@@ -68,7 +68,7 @@ pub(super) fn register_panel(window: &Window, cx: &mut Context<ConnectionsPanel>
     registry.panels.insert(id, panel);
 }
 
-/// 导入成功后只刷新同窗口的主机树，不能借用其他工作区的导航实体。
+/// After the import is completed, only the host tree in the same window will be refreshed. Navigation entities from other workpaces cannot be borrowed.
 /// @author kongweiguang
 pub(super) fn register_navigation(window: &Window, cx: &mut Context<HostNavigation>) {
     let id = window.window_handle().window_id();
@@ -83,7 +83,7 @@ pub(super) fn register_navigation(window: &Window, cx: &mut Context<HostNavigati
     registry.navigation.insert(id, navigation);
 }
 
-/// 服务未注入时不提供可执行入口；只读恢复也不能发起写入。
+/// When the service is not injected, no executable entry point is provided; read-only recovery also cannot be used to initiate writing operations.
 /// @author kongweiguang
 pub(super) fn available(window: &Window, app: &App) -> bool {
     app.try_global::<WindowImports>()
@@ -92,7 +92,7 @@ pub(super) fn available(window: &Window, app: &App) -> bool {
         .is_some_and(|panel| panel.read(app).ssh_config_import_available())
 }
 
-/// 提交完成同步刷新全部已登记存活窗口的主机树与未编辑中的连接面板，避免多窗口目录陈旧或触发 CAS 冲突。
+/// Submission is complete. All registered host trees and connection panels that have not been edited will be refreshed to prevent outdated directory information or conflicts with other processes.
 ///
 /// @author kongweiguang
 fn refresh_navigation(_window_id: WindowId, cx: &mut App) {
@@ -120,7 +120,7 @@ fn refresh_navigation(_window_id: WindowId, cx: &mut App) {
     }
 }
 
-/// 任务回执由视图持有，只有已确认完成的导入才通知目录更新。
+/// The task notification is stored in a view. Only those imports that have been confirmed to be completed will trigger the update of the directory.
 #[derive(Clone, Debug)]
 pub(super) enum SshConfigImportEvent {
     Finished {
@@ -137,7 +137,7 @@ enum Phase {
     Importing,
 }
 
-/// 列表框内切换可导入主机与冲突/忽略项，保持弹框总高度固定不跳动。
+/// In the list box, you can switch between hosts that can be imported, as well as those that cause conflicts or can be ignored. The height of the dialog box remains fixed throughout the process.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ImportViewTab {
     #[default]
@@ -145,7 +145,7 @@ enum ImportViewTab {
     Issues,
 }
 
-/// 扫描结果是冻结快照；同路径重扫保留用户勾选偏好与滚动位，手动修改路径立即使旧预览失效。
+/// The scanning result is a frozen snapshot. Re-scaning the same path while retaining the user's selected preferences and scroll position will automatically make the old preview ineffective upon manual modification of the path.
 pub(crate) struct SshConfigImportDialog {
     service: Arc<dyn SshConfigImportService>,
     hosts: HostManagementService,
@@ -178,7 +178,7 @@ pub(crate) struct SshConfigImportDialog {
 impl EventEmitter<SshConfigImportEvent> for SshConfigImportDialog {}
 
 impl SshConfigImportDialog {
-    /// 留空代表系统默认路径，由服务解析主目录；避免 UI 猜测 Windows 用户目录。
+    /// Leave the field empty to use the system’s default path. The service will automatically determine the home directory, preventing the UI from having to guess the Windows user directory.
     /// @author kongweiguang
     fn new(
         service: Arc<dyn SshConfigImportService>,
@@ -258,7 +258,7 @@ impl SshConfigImportDialog {
         }
     }
 
-    /// 手动编辑路径后立即失效旧扫描快照与勾选，避免把旧路径主机误提交到新路径上下文。
+    /// After manually editing the path, the old scan snapshot will become invalid immediately. This prevents accidentally submitting the old path hosts to the new path context.
     /// @author kongweiguang
     fn invalidate_preview_for_path_edit(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
@@ -273,14 +273,14 @@ impl SshConfigImportDialog {
         cx.notify();
     }
 
-    /// 把默认路径映射为 None，其它输入保持用户指定的原始路径。
+    /// Map the default path to None. All other input values will remain as the user-defined original paths.
     /// @author kongweiguang
     fn selected_path(&self, cx: &App) -> Result<Option<PathBuf>, AppError> {
         let text = self.path.read(cx).value().to_string();
         resolve_import_path(&text)
     }
 
-    /// 扫描时保留已有预览与用户选择避免全框闪烁；结果到达后按同源路径原子合并。
+    /// During scanning, existing previews are retained, and users can choose to avoid full-screen flashing. Once the results are available, they are merged using the same origin path.
     /// @author kongweiguang
     fn scan(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Importing || self.unknown {
@@ -369,7 +369,7 @@ impl SshConfigImportDialog {
         }));
     }
 
-    /// 扫描顺带同步最新分组列表；若原选中分组已被删除则安全回退到“未分组”。
+    /// While scanning, the latest group list will also be synchronized. If the originally selected group has been deleted, the system will revert to a state where no groups are selected.
     /// @author kongweiguang
     fn sync_group_options(&mut self, groups: &[HostGroup], cx: &mut Context<Self>) {
         if let Some(selected_id) = &self.target_group_id
@@ -388,7 +388,7 @@ impl SshConfigImportDialog {
         });
     }
 
-    /// 当前预览中的冲突与忽略条目总数，用于页签计数与空态切换。
+    /// The total number of conflicts and ignored items currently previewed, used for tab counting and switching between states.
     /// @author kongweiguang
     fn issues_count(&self) -> usize {
         self.preview
@@ -396,7 +396,7 @@ impl SshConfigImportDialog {
             .map_or(0, |preview| preview.conflicts.len() + preview.skipped.len())
     }
 
-    /// 清除搜索筛选词，立即恢复完整候选视图而不改动勾选状态。
+    /// Clear the search filters, and the complete list of candidates will be displayed again, without changing the selected items.
     /// @author kongweiguang
     fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter
@@ -404,7 +404,7 @@ impl SshConfigImportDialog {
         cx.notify();
     }
 
-    /// 切换单条主机选中态；导入中或未知结果门禁期间禁止修改。
+    /// Switch to the selected state of a single host; modifications are prohibited during the import process or when the result is unknown.
     /// @author kongweiguang
     fn toggle_candidate(&mut self, name: &str, checked: bool, cx: &mut Context<Self>) {
         if self.phase == Phase::Importing || self.unknown {
@@ -418,7 +418,7 @@ impl SshConfigImportDialog {
         cx.notify();
     }
 
-    /// 全选或取消全选仅作用于当前可见的筛选结果，避免误改动被筛选隐藏的主机。
+    /// Select all or cancel selection only affects the currently visible filtered results, to avoid accidentally modifying hosts that are already hidden from the filter.
     /// @author kongweiguang
     fn toggle_visible_selection(
         &mut self,
@@ -441,7 +441,7 @@ impl SshConfigImportDialog {
         cx.notify();
     }
 
-    /// 切换列表框内的“可导入 / 冲突与忽略”页签，固定高度内平滑切换。
+    /// Switch between the “Importable/Conflicting and Ignored” tabs in the list box. The switching between these tabs occurs smoothly within a fixed height range.
     /// @author kongweiguang
     fn switch_tab(&mut self, tab: ImportViewTab, cx: &mut Context<Self>) {
         if self.active_tab == tab {
@@ -451,7 +451,7 @@ impl SshConfigImportDialog {
         cx.notify();
     }
 
-    /// 选择器只回填本次窗口的路径，用户取消不改变现有扫描结果；回填后平滑过渡到新扫描。
+    /// The selector only fills in the path of this window. If the user cancels, the existing scan results will not be changed. After filling in, a smooth transition to the new scan occurs.
     /// @author kongweiguang
     fn choose_file(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Importing || self.unknown || self.picking {
@@ -515,7 +515,7 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 只提交已勾选的预览条目并应用所选目标分组；结果未知时禁止重放。
+    /// Only the preview entries that are selected will be submitted, and the selected target group will be applied to them. If the results are unknown, playback will be prohibited.
     /// @author kongweiguang
     fn import_selected(&mut self, cx: &mut Context<Self>) {
         if self.phase != Phase::Idle || self.unknown || self.picking {
@@ -582,7 +582,7 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 全部导入成功时自动关闭弹框并发送轻提示；存在失败、跳过或未知结果时留在弹框核对。
+    /// When all imports are successful, the pop-up window will automatically close and a prompt will be sent. In case of failures, skipped items, or unknown results, the pop-up window will remain open for further verification.
     /// @author kongweiguang
     fn finish_report(&mut self, report: SshConfigImportReport, cx: &mut Context<Self>) {
         let unknown = report
@@ -673,7 +673,7 @@ impl SshConfigImportDialog {
         }
     }
 
-    /// 对未知写入按原 HostId 定向读回；只有读取成功后才解除重试门禁，不自动重放。
+    /// For unknown writes, read back using the original HostId. The retry mechanism is only activated after the read operation is successful. No automatic replay is performed.
     /// @author kongweiguang
     fn readback_unknown(&mut self, cx: &mut Context<Self>) {
         if !self.unknown
@@ -736,7 +736,7 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 取消只结束当前对话框并取消在途扫描；未知结果保留实体和恢复材料供再次打开核对。
+    /// Cancel will only close the current dialog box and stop the ongoing scanning process. Unknown results will retain the entities and recovered materials for further verification upon reopening.
     /// @author kongweiguang
     fn detach_from_owner(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
@@ -758,13 +758,13 @@ impl SshConfigImportDialog {
         }
     }
 
-    /// 提交及未知结果读回在途时必须保留窗口，直到收到真实结果才能释放恢复材料。
+    /// When submitting a request, it’s necessary to keep the window open until the actual result is received. Only then can the resources be released and the process can continue.
     /// @author kongweiguang
     pub(super) fn close_blocked(&self) -> bool {
         self.phase == Phase::Importing || (self.unknown && self.phase == Phase::Scanning)
     }
 
-    /// 点击关闭与 Escape 共用相同生命周期门禁，不能丢弃进行中的提交。
+    /// Click to close the gate, which shares the same lifecycle as Escape. The ongoing submissions cannot be abandoned.
     /// @author kongweiguang
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_blocked() {
@@ -775,7 +775,7 @@ impl SshConfigImportDialog {
     }
 }
 
-/// 同路径重新扫描保留用户既有的勾选/取消偏好，只对新出现的条目默认勾选；换路径则全选新快照。
+/// Scan the same path again to retain the user's existing checked/canceled preferences. Only newly appear items will be checked by default; if switching paths, all items in the new snapshot will be selected.
 /// @author kongweiguang
 fn merge_selection_after_scan(
     previous_preview: Option<&SshConfigImportPreview>,
@@ -817,7 +817,7 @@ fn merge_selection_after_scan(
         .collect()
 }
 
-/// 默认路径交由后端解析，其它 ~/ 路径按当前平台用户主目录展开，不猜测其他用户目录。
+/// The default path is handled by the backend system. Other ~/ paths are resolved based on the current platform user’s home directory. No guesses are made regarding other users’ directories.
 /// @author kongweiguang
 fn resolve_import_path(text: &str) -> Result<Option<PathBuf>, AppError> {
     let text = text.trim();
@@ -839,7 +839,7 @@ fn resolve_import_path(text: &str) -> Result<Option<PathBuf>, AppError> {
     Ok(Some(PathBuf::from(text)))
 }
 
-/// 使用别名匹配选择集，禁止将冲突条目混入提交请求。
+/// Use aliases to match the selection set. It is prohibited to include conflicting entries in the submission request.
 /// @author kongweiguang
 fn selected_entries(
     preview: &SshConfigImportPreview,
@@ -854,7 +854,7 @@ fn selected_entries(
 }
 
 impl ConnectionsPanel {
-    /// 返回当前连接面板是否允许发起 SSH Config 导入；只读恢复或未注入服务时不暴露可执行入口。
+    /// Returns whether the current connection panel allows SSH Config import. During read-only recovery or when the service is not injected, no executable entry will be exposed.
     /// @author kongweiguang
     pub(crate) fn ssh_config_import_available(&self) -> bool {
         self.ssh_config_import_service.is_some()
@@ -862,7 +862,7 @@ impl ConnectionsPanel {
                 != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
     }
 
-    /// 预检面板侧是否允许拉起导入弹框，供 Root 结合窗口级模态门禁后再收起紧凑主机抽屉。
+    /// Whether the pre-check panel allows the import dialog box to be opened, so that the Root can combine the window-level modal gate with the compact host drawer before closing it.
     ///
     /// @author kongweiguang
     pub(crate) fn can_open_ssh_config_import(&self) -> bool {
@@ -879,7 +879,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 弹层在系统窗口级打开，即使主机面板未显示也能接收 Escape 并由 Kit 归还焦点。
+    /// The popover opens at the system window level. Even if the host panel is not displayed, it can still receive an Escape key press, and the focus will be returned to the Kit.
     /// @author kongweiguang
     pub(crate) fn open_ssh_config_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(service) = self.ssh_config_import_service.clone() else {

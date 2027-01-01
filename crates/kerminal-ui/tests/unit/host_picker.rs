@@ -1,4 +1,4 @@
-//! 主机选择列表搜索匹配规则的纯单元测试。
+//! It's a pure unit test that verifies the search matching rules in the host selection list.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ struct HostPickerRefreshHarness {
 }
 
 impl Render for HostPickerRefreshHarness {
-    /// 以生产列表与同一输入实体验证刷新期间的行位置和键盘选择。
+    /// It uses the production list along with the input data to verify the row positions and keyboard selections during the refresh process.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -40,7 +40,7 @@ impl Render for HostPickerRefreshHarness {
     }
 }
 
-/// 两次绘制完成命中测试和文本测量，避免用未布局的列表断言行位置。
+/// Complete the two rendering processes to pass the tests and measure the text, avoiding interruptions caused by unorganized lists.
 ///
 /// @author kongweiguang
 fn draw_picker(cx: &mut VisualTestContext) {
@@ -49,7 +49,7 @@ fn draw_picker(cx: &mut VisualTestContext) {
     cx.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 有旧结果的刷新不能插入顶置状态行；方向键滚动与 Enter 仍对应同一可见目标。
+/// Refreshing with old results cannot insert top-level status lines; the direction keys for scrolling still correspond to the same visible target as Enter.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -115,7 +115,7 @@ fn refreshing_keeps_rows_fixed_and_keyboard_targets_aligned(cx: &mut TestAppCont
     assert_eq!(selected.borrow().as_slice(), &["beta"]);
 }
 
-/// 搜索统一覆盖稳定 ID、主机信息和真实分组标题，避免三个入口各自维护过滤规则。
+/// The search function covers both stable IDs, host information, and actual group titles. This helps prevent conflicts between the three different entry points, as they each maintain their own filtering rules.
 ///
 /// @author kongweiguang
 #[test]
@@ -162,7 +162,7 @@ fn host_picker_search_matches_identity_details_and_group_title() {
     ));
 }
 
-/// IME 组合期间不改变高亮或提交；普通方向键限制在可见结果边界内。
+/// During the IME input period, highlighting or submission actions are not allowed. Normal arrow keys can only be used within the visible result range.
 ///
 /// @author kongweiguang
 #[test]
@@ -197,7 +197,7 @@ fn host_picker_keyboard_navigation_respects_ime_and_result_bounds() {
     );
 }
 
-/// 分组勾选是整组原子操作：部分选中时补齐，整组已选时整组取消，主机行复用同一规则。
+/// Group selection means that all atomic operations in the group are affected: when some items are selected, the rest will be filled in; when the entire group is selected, the whole group will be canceled. The same rules apply to the host rows.
 #[test]
 fn toggling_host_keys_flips_whole_group_atomically() {
     let keys = |values: &[&str]| {
@@ -222,7 +222,7 @@ fn toggling_host_keys_flips_whole_group_atomically() {
     );
 }
 
-/// Shift 连选只覆盖可见行；锚点被搜索隐藏时退化为当前行并请求 adopt_anchor。
+/// When Shift is pressed consecutively, only the visible rows are covered. If the anchor points being searched become invisible, the operation reverts to the current row, and a request to adopt_anchor is made.
 #[test]
 fn range_selection_respects_visible_groups_and_missing_anchor() {
     let row = |key: &str, hosts: &[&str]| {
@@ -256,7 +256,7 @@ fn range_selection_respects_visible_groups_and_missing_anchor() {
     );
 }
 
-/// 多选harness保留搜索输入（搜索行右侧的“打开所选”按钮依赖它）并记录列表回调。
+/// Select multiple harnesses to keep them in the search list (the “Select All” button on the right side of the search interface depends on this choice). Also, record the list of selected harnesses during the callback process.
 struct HostPickerMultiHarness {
     search: gpui_kit::Entity<InputState>,
     options: Vec<HostPickerOption<String>>,
@@ -267,7 +267,7 @@ struct HostPickerMultiHarness {
 }
 
 impl Render for HostPickerMultiHarness {
-    /// 使用生产多选列表，勾选与打开回调只记录意图，不创建业务资源。
+    /// Use the production multi-choice list. Check the boxes and enable callbacks to record intentions only, without creating any actual business resources.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -357,7 +357,7 @@ fn debug_center(visual: &mut VisualTestContext, id: &str) -> gpui_kit::Point<gpu
         .center()
 }
 
-/// 勾选槽位只切换选择，不触发“直接打开”；未勾选时单击主机仍默认打开。
+/// Selecting a slot only indicates a choice of the host, and does not trigger an immediate opening of the host. If no slot is selected, clicking on the host will still result in its opening.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -379,7 +379,7 @@ fn multi_select_checkbox_toggles_without_opening(cx: &mut TestAppContext) {
     assert_eq!(&*clicks.borrow(), &["a".to_owned()]);
 }
 
-/// 已有勾选后单击行改为勾选切换，搜索行右侧按钮一次打开全部所选。
+/// After making selections, simply click on the rows to toggle their selection status. The button on the right side of each row allows you to select all the selected items at once.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

@@ -1,4 +1,4 @@
-//! 按终端画布的真实布局尺寸计算 PTY 网格。
+//! Computes the PTY grid from the terminal canvas's real layout dimensions.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use crate::terminal_metrics::TerminalMetrics;
 
 const MIN_SCROLLBAR_THUMB_HEIGHT: f32 = 22.0;
 
-/// 可见滚动轨道和 thumb 的纯几何投影，避免 Canvas 事件与绘制各自推导 offset 比例。
+/// Pure geometric projection of the visible scroll track and thumb, so Canvas events and painting do not each derive their own offset ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TerminalScrollbarGeometry {
     pub track_top: f32,
@@ -22,7 +22,7 @@ pub(crate) struct TerminalScrollbarGeometry {
     pub max_offset: usize,
 }
 
-/// 以相同 inset、等宽列和行高把 IME/选择/链接的窗口点映射到真实快照行。
+/// Maps window points for IME/selection/links onto real snapshot rows using the same inset, monospace columns and line height.
 ///
 /// @author kongweiguang
 pub(crate) fn canvas_pointer_to_cell(
@@ -42,10 +42,10 @@ pub(crate) fn canvas_pointer_to_cell(
     crate::terminal_canvas::interaction::clamp_viewport_cell(rows, columns, cell)
 }
 
-/// 在 `canvas_pointer_to_cell` 基础上同步返回指针命中的单元格水平半区（Left/Right）。
+/// Builds on `canvas_pointer_to_cell` and additionally returns which horizontal half (Left/Right) of the cell the pointer hit.
 ///
-/// 指针落在左内边距或画布左侧时夹到第 0 列 `Left`，落在末列右边界之外时夹到末列 `Right`，
-/// 格内以水平中点切分，使正反向框选首尾字符与单字符拖选和主流终端手感一致。
+/// A pointer in the left padding or off the canvas's left edge clamps to column 0 `Left`; beyond the last column's right edge it clamps to the last column `Right`.
+/// Inside a cell the horizontal midpoint splits the halves, so forward/backward selection of edge characters and single-character drags feel consistent with mainstream terminals.
 ///
 /// @author kongweiguang
 pub(crate) fn canvas_pointer_to_cell_and_side(
@@ -74,7 +74,7 @@ pub(crate) fn canvas_pointer_to_cell_and_side(
     Some((cell, side))
 }
 
-/// 依照总历史和视口行数计算可拖 thumb；offset=0 锚定底部，最大 offset 锚定顶部。
+/// Computes the draggable thumb from total history and viewport rows; offset=0 anchors the bottom, maximum offset anchors the top.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_scrollbar_geometry(
@@ -111,7 +111,7 @@ pub(crate) fn terminal_scrollbar_geometry(
     })
 }
 
-/// 将滚动条 thumb 位移转换为 scrollback offset，向上增加历史量且夹在引擎边界内。
+/// Converts scrollbar thumb displacement into a scrollback offset, increasing the amount of history upward and clamped within engine bounds.
 ///
 /// @author kongweiguang
 pub(crate) fn scrollbar_drag_offset(
@@ -131,14 +131,14 @@ pub(crate) fn scrollbar_drag_offset(
     Some(offset.round().clamp(0.0, max_offset as f64) as usize)
 }
 
-/// Canvas 首次布局或分屏变化后送往 Root 的不可变 resize 请求。
+/// Immutable resize request sent to Root after the Canvas's first layout or a split change.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CanvasResizeRequest {
     pub binding: UiSessionBinding,
     pub size: TerminalSize,
 }
 
-/// 只在匹配同一个 pane、session owner 与重连代次时接受迟到的 Canvas 请求。
+/// A late Canvas request is only accepted when it matches the same pane, session owner and reconnect generation.
 ///
 /// @author kongweiguang
 pub(crate) fn binding_matches_current(
@@ -148,7 +148,7 @@ pub(crate) fn binding_matches_current(
     &request.binding == current
 }
 
-/// 用 Canvas 逻辑 bounds 推导网格，并将 drawable pixel 尺寸换算为设备像素供 PTY 使用。
+/// Derives the grid from Canvas logical bounds and converts the drawable pixel size into device pixels for the PTY.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_size_for_canvas(
@@ -167,7 +167,7 @@ pub(crate) fn terminal_size_for_canvas(
     )
 }
 
-/// 网格保持在 GPUI 逻辑像素中计算，只有 PTY 的 drawable pixel 字段按 DPI 换算到设备像素。
+/// The grid stays computed in GPUI logical pixels; only the PTY's drawable pixel fields are converted to device pixels per DPI.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_size_for_canvas_dimensions(
@@ -212,7 +212,7 @@ pub(crate) fn terminal_size_for_canvas_dimensions(
     TerminalSize::new(columns, rows, pixel_width, pixel_height).ok()
 }
 
-/// 把逻辑 drawable extent 换成物理设备像素；舍入方式与 GPUI `to_device_pixels` 保持一致。
+/// Converts the logical drawable extent into physical device pixels; rounding matches GPUI's `to_device_pixels`.
 ///
 /// @author kongweiguang
 fn device_pixel_extent(logical_extent: f32, scale_factor: f32) -> Option<u16> {

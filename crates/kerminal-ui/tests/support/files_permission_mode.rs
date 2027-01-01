@@ -1,10 +1,10 @@
-//! 文件权限输入的边界测试，不创建窗口或访问本机文件。
+//! Boundary tests for file permission input; no window is created and no local files are accessed.
 //!
 //! @author kongweiguang
 
 use super::{format_octal_mode, format_symbolic_mode, parse_octal_mode};
 
-/// 显式输入保留特殊位并拒绝非法数字与不完整 mode。
+/// Explicit input preserves special bits and rejects illegal digits and incomplete modes.
 #[test]
 fn parses_complete_octal_modes_without_guessing() {
     assert_eq!(parse_octal_mode("755"), Some(0o755));
@@ -17,7 +17,7 @@ fn parses_complete_octal_modes_without_guessing() {
     assert_eq!(parse_octal_mode(""), None);
 }
 
-/// POSIX 符号格式显式呈现 setuid、setgid 和 sticky 的执行位组合。
+/// POSIX symbolic format explicitly renders setuid, setgid and sticky execution-bit combinations.
 #[test]
 fn formats_special_bits_and_full_octal_value() {
     assert_eq!(format_octal_mode(0o4755), "4755");

@@ -1,9 +1,10 @@
-//! Logs 的历史范围与迟到响应回归测试。
+//! The historical range of logs and the late response during regression testing.
 //!
 //! @author kongweiguang
 
-// 真实视图接线回归复用隔离命令服务，避免测试读取用户配置或历史数据库。
-// 共享 fixture 在 crate 根只声明一次，这里用 use 引入，避免重复载入同一文件。
+// The real view wiring regression reuse isolation command service is used to avoid testing user
+// configurations or historical databases. The shared fixture is declared only once at the root of
+// the crate; it is introduced using `use` to prevent repeated loading of the same file.
 use crate::root_commands_service;
 
 use std::{
@@ -64,8 +65,10 @@ use super::{
 };
 
 impl LogsView {
-    /// 真实 LogsView 回归需要确定性的“系统允许动效”前提，避免测试依赖当前桌面设置。
-    /// 注入方法放在外置测试模块，src 只保留常驻字段与 `cfg!(test)` 读取分支。
+    /// For regression testing in LogsView, it is necessary to ensure that the system allows dynamic
+    /// effects to occur. This avoids relying on current desktop settings during testing. The
+    /// injection method is placed in an external test module, and the src file only retains the
+    /// persistent fields and the `cfg!(test)` read branch.
     ///
     /// @author kongweiguang
     pub(crate) fn set_motion_allowed_for_test(&mut self, allowed: bool) {
@@ -73,14 +76,14 @@ impl LogsView {
     }
 }
 
-/// 构造绑定一致的 UI 会话样本，确保测试使用与 Root 相同的稳定身份字段。
+/// Construct a session with consistent UI behavior, ensuring that the test uses the same stable identity fields as the Root.
 ///
 /// @author kongweiguang
 fn ui_session(target: SessionTarget) -> (UiSessionBinding, SessionInfo, PaneId) {
     ui_session_identity(target, "session-logs-test", "pane-logs-test")
 }
 
-/// 允许同一 Tab 下构造不同的 session/pane，覆盖真实右栏目标切换而不改共享默认样本。
+/// It allows for the creation of different sessions/panes under the same tab, covering the real right rail targets without changing the shared default samples.
 ///
 /// @author kongweiguang
 fn ui_session_identity(
@@ -111,7 +114,7 @@ fn ui_session_identity(
     (binding, info, pane_id)
 }
 
-/// 构造最小历史行；UI 展示测试只控制命令上下文，不依赖仓库、数据库或终端进程。
+/// Construct the minimal possible history record. The UI only controls the command context during testing, without relying on repositories, databases, or terminal processes.
 ///
 /// @author kongweiguang
 fn history_entry() -> CommandHistoryEntry {
@@ -131,7 +134,7 @@ fn history_entry() -> CommandHistoryEntry {
     }
 }
 
-/// 旧 Logs 以 pane、目标和可信 host 过滤，不把短生命周期 session 写入历史 scope。
+/// Old logs are filtered based on source, destination, and trusted hosts. Sessions with short lifespans are not recorded in the historical data.
 ///
 /// @author kongweiguang
 #[test]
@@ -164,7 +167,7 @@ fn telnet_scope_keeps_pane_target_and_host_without_session_filter() {
     assert_eq!(clear.session_id, None);
 }
 
-/// SSH 可以从已解析的强类型会话目标获得 HostId，而不会读取或解析 endpoint 文本。
+/// SSH can obtain the HostId from a resolved, strongly typed session target, without having to read or parse the endpoint text.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +187,7 @@ fn ssh_scope_uses_typed_host_id_fallback() {
     assert_eq!(target.scope().session_id, None);
 }
 
-/// 片段管理器的历史副本来源跟随 pane，不能被 Logs 的主机/协议筛选缩窄而遗漏旧命令。
+/// The historical copies stored in the segment manager are tracked through this panel. They cannot be overlooked due to filtering based on host/protocol, thereby preventing the omission of older commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -207,7 +210,7 @@ fn snippet_history_scope_keeps_only_pane_and_limit() {
     assert_eq!(request.source, None);
 }
 
-/// typed pane target 构造拒绝冲突的 SSH HostId，并要求 Telnet/Serial host 由同 pane 映射提供。
+/// The “typedPaneTarget” component is used to generate an SSH HostId that can resolve conflicts. It also requires that the Telnet/Serial host be mapped to the same pane as the other components.
 ///
 /// @author kongweiguang
 #[test]
@@ -291,7 +294,7 @@ fn ui_target_constructor_validates_ssh_host_and_never_guesses_telnet_serial_host
     assert!(LogsTarget::from_ui_target(agent_binding, &ssh_info.target, None,).is_none());
 }
 
-/// 串口无主机映射时不猜设备身份；本地和容器历史不继承传入的远端 host 筛选。
+/// When there is no host mapping available for the serial port, the device identity is not determined. Additionally, local and container-related histories do not inherit any filtering rules from remote hosts.
 ///
 /// @author kongweiguang
 #[test]
@@ -333,7 +336,7 @@ fn missing_or_inapplicable_host_mapping_does_not_guess_scope() {
     assert_eq!(container.scope().remote_host_id, None);
 }
 
-/// 后台 Agent、MCP 和 Service session 不作为用户 Logs pane，且 binding 必须精确匹配快照。
+/// Background Agents, MCP, and Service sessions are not displayed in the user’s Logs pane. Additionally, the binding must exactly match the snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -367,7 +370,7 @@ fn logs_target_rejects_mismatched_or_non_ui_binding() {
     assert!(LogsTarget::from_ui_session(wrong_session, &info, None).is_none());
 }
 
-/// 命令工作区历史仍按显式 session 筛选；Logs pane scope 则保持 session 为空。
+/// The history of command workpaces is still filtered based on explicit sessions; the scope of the Logs pane remains empty for sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -387,7 +390,7 @@ fn history_scopes_preserve_distinct_workspace_and_logs_contracts() {
     assert_eq!(logs.clear_request().session_id, None);
 }
 
-/// 初始八条容量在第一次布局前仍可分页；空列表及超界页码始终确定性夹紧。
+/// The initial eight items can still be paginated before the first layout; empty lists and pages beyond the limit will always be fixed in place.
 ///
 /// @author kongweiguang
 #[test]
@@ -397,7 +400,7 @@ fn page_window_clamps_empty_partial_and_out_of_range_pages() {
     assert_eq!(page_window(usize::MAX, 100, PAGE_SIZE), (13, 96, 100));
 }
 
-/// 空列表或只有一页时不展示无法使用的分页按钮；超过页容量后才需要分页交互。
+/// When the list is empty or consists of only one page, the pagination buttons will not be displayed. Pagination functionality becomes necessary only when the number of pages exceeds the maximum allowed limit.
 ///
 /// @author kongweiguang
 #[test]
@@ -407,7 +410,7 @@ fn pagination_is_hidden_until_more_than_one_page_exists() {
     assert!(super::pagination_visible(PAGE_SIZE + 1, PAGE_SIZE));
 }
 
-/// 分页容量始终与实际绘制的密度及 rem 保持一致，临界高度必须容纳完整末行。
+/// The pagination capacity always remains consistent with the actual density of elements displayed, and the critical height must be sufficient to accommodate the entire last row of elements.
 ///
 /// @author kongweiguang
 #[test]
@@ -443,7 +446,7 @@ fn logs_capacity_uses_card_height_and_reserves_pagination_only_when_needed() {
     }
 }
 
-/// 动态分页在窗口缩放、删除和空结果时仍覆盖真实末页，不遗失或重复划分记录。
+/// Dynamic pagination ensures that even when the window is resized, deleted, or results are empty, the actual last page remains intact. This prevents any loss of records or duplicate entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -461,7 +464,7 @@ fn logs_dynamic_pages_clamp_and_partition_all_entries() {
     assert_eq!(super::logs_page_window(0, 0, 16), (1, 0, 0));
 }
 
-/// 页内范围按 UI 的一基起始位置显示，空列表和越界范围都保持可读的零计数。
+/// The range within each page is indicated based on the starting position defined by the UI. Both empty lists and areas that exceed the boundaries are represented as zero counts, making it easy to read.
 ///
 /// @author kongweiguang
 #[test]
@@ -472,7 +475,7 @@ fn history_range_label_matches_recent_commands_header() {
     assert_eq!(super::history_range_label(8, 20, 11), "9-11 / 11");
 }
 
-/// 损坏或历史格式的时间不能被强制转成1970年；合法Unix秒按当前系统时区投影。
+/// Dates that are damaged or in incorrect format cannot be converted to the year 1970. Legal Unix timestamps are calculated based on the current system time zone.
 ///
 /// @author kongweiguang
 #[test]
@@ -489,7 +492,7 @@ fn history_timestamp_preserves_unknown_values_and_uses_local_time() {
     assert_eq!(super::history_timestamp(&seconds.to_string()), expected);
 }
 
-/// 来源筛选菜单维持“全部 + 每种来源各一项”，防止收拢按钮时遗漏历史类型。
+/// The source filtering menu remains set to “All + One Item per Source”. This ensures that no historical types are missed when using the “Combine” button.
 ///
 /// @author kongweiguang
 #[test]
@@ -509,7 +512,7 @@ fn source_filter_options_cover_every_history_source_once() {
     );
 }
 
-/// cwd 优先显示为路径；缺失时明确展示真实主机/会话或终端目标上下文。
+/// When not available, the system will explicitly display the actual host/session or terminal target context.
 ///
 /// @author kongweiguang
 #[test]
@@ -551,7 +554,7 @@ fn history_entry_context_prefers_cwd_then_labeled_fallbacks() {
     );
 }
 
-/// 可见上下文优先采用已加载的主机显示名，但可访问文本仍携带稳定 ID 以便精确核对目标。
+/// It can be seen that the system prefers to use the already loaded host names for display purposes. However, accessible text still carries a stable ID, which facilitates accurate identification of targets.
 ///
 /// @author kongweiguang
 #[test]
@@ -570,7 +573,7 @@ fn history_context_uses_host_display_name_and_preserves_host_id_in_details() {
     assert!(detail.contains(host_id.as_str()));
 }
 
-/// 隐藏期间仍接受同一请求结果，筛选、代次或目标变化则阻止旧回执进入当前 Logs Entity。
+/// During the hiding period, the same request results are still accepted. However, if there are any changes in filtering, generation, or targets, old receipts will be prevented from being recorded in the current Logs Entity.
 ///
 /// @author kongweiguang
 #[test]
@@ -634,7 +637,7 @@ fn late_responses_follow_request_identity_after_deactivation() {
     assert!(!operation_matches_target(true, Some(&new_target), &target));
 }
 
-/// 行内发送必须与应用层单行 Paste 约束一致，不能让历史换行隐式执行终端命令。
+/// Inbound messages must comply with the same constraints as those in the application layer. It is not allowed for the implicit handling of line breaks to trigger any terminal commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -646,7 +649,7 @@ fn history_fill_allows_single_line_and_rejects_internal_newlines() {
     assert!(!history_fill_command_is_valid("echo first\recho second"));
 }
 
-/// 历史填入完成后只有原 pane、原代次及已确认回执能触发焦点返回。
+/// After the history is filled in, only the original pane, the original generation, and those with confirmed receipts can trigger the focus return.
 ///
 /// @author kongweiguang
 #[test]
@@ -723,7 +726,7 @@ fn history_fill_focus_ticket_rejects_stale_or_unconfirmed_target() {
     ));
 }
 
-/// 新列表交互只移除已确认反馈；错误和需要用户核对的未知结果不能被刷新或筛选吞掉。
+/// In the new list interface, only those feedbacks that have been confirmed will be removed. Errors and unknown results that require user verification cannot be filtered out or ignored.
 ///
 /// @author kongweiguang
 #[test]
@@ -756,7 +759,7 @@ fn history_list_interaction_keeps_unresolved_fill_feedback() {
     assert_eq!(feedback.status, None);
 }
 
-/// 用户在回执到达前操作列表时，旧成功不得复现或抢焦点，但迟到的失败和未知仍须可见。
+/// When users access the list of actions before the receipt arrives, previous successful operations cannot be re-observed or prioritized. However, delayed failed operations and those with unknown status still need to be visible.
 ///
 /// @author kongweiguang
 #[test]
@@ -797,19 +800,19 @@ fn history_list_interaction_rejects_stale_success_and_keeps_late_failures() {
     assert_eq!(feedback.unknown_target, Some(target));
 }
 
-/// 只满足 LogsView 组合所需的空会话端口；任何真实终端操作都显式失败，避免 fixture 假装能力。
+/// Only the empty session ports required by the LogsView combination are satisfied; any actual terminal operations fail explicitly, preventing fixtures from pretending to have capabilities.
 ///
 /// @author kongweiguang
 struct EmptySessionService;
 
 #[async_trait]
 impl SessionService for EmptySessionService {
-    /// 测试不创建真实会话，显式拒绝避免隐藏 fake 能力。
+    /// The test does not create real sessions; explicit rejection is used to avoid hiding the fake capabilities.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 取消路径与 create 同样拒绝，保持 fake 的边界可见。
+    /// Canceling the path will also result in rejection, keeping the boundaries of the fake object visible.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -821,22 +824,22 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test session create"))
     }
 
-    /// 快照只读取空列表，确保运行态数据来自实际 application service。
+    /// The snapshot only reads an empty list, ensuring that the data in the running state comes from the actual application service.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         Ok(Vec::new())
     }
 
-    /// 测试 fake 没有真实 transport 元数据。
+    /// The test indicates that the fake system does not have real transport metadata.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         Err(AppError::unsupported("test runtime metadata"))
     }
 
-    /// 测试 fake 不模拟输入字节流。
+    /// The test for "fake" does not simulate input byte streams.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         Err(AppError::unsupported("test terminal write"))
     }
 
-    /// 测试 fake 不模拟 GPUI 键盘编码。
+    /// The fake testing mechanism does not simulate the GPUI keyboard encoding.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -845,7 +848,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test terminal input event"))
     }
 
-    /// 测试 fake 不实现可见 UI 的命令行提交。
+    /// Test the ability to submit commands without displaying any visible UI.
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
@@ -853,12 +856,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test UI command line"))
     }
 
-    /// 测试 fake 不调整真实网格。
+    /// The test uses a fake configuration; the actual grid is not adjusted at all.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         Err(AppError::unsupported("test terminal resize"))
     }
 
-    /// 测试 fake 不维护主题 palette。
+    /// The test indicates that the fake theme palette is not maintained properly.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -867,7 +870,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test palette"))
     }
 
-    /// 测试 fake 不裁剪 scrollback。
+    /// Test: The fake does not clip the scrollback.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -876,7 +879,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test scrollback limit"))
     }
 
-    /// 测试 fake 不生成 GPUI 渲染快照。
+    /// The test fake does not generate a GPUI render snapshot.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -885,7 +888,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test render snapshot"))
     }
 
-    /// 测试 fake 不生成纯文本快照。
+    /// The test shows that fake instances do not generate pure text snapshots.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -894,12 +897,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test plaintext snapshot"))
     }
 
-    /// 测试 fake 不维护滚动视口。
+    /// The test involves using a fake environment; no real scrolling viewport is used.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         Err(AppError::unsupported("test scroll"))
     }
 
-    /// 测试 fake 不维护 UI 绑定滚动。
+    /// The test involves using a fake interface without maintaining any UI elements or scrolling mechanisms.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -908,7 +911,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test UI scroll"))
     }
 
-    /// 测试 fake 不维护网格选择。
+    /// The test involves using a fake configuration; no actual grid is maintained during the process.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -917,12 +920,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test selection"))
     }
 
-    /// 测试 fake 没有选中文本。
+    /// The test failed; no selected text was found.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 测试 fake 不实现 scrollback 搜索。
+    /// The test involves checking whether the fake implementation actually does not support scrollback searching.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -931,7 +934,7 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test search"))
     }
 
-    /// 测试 fake 没有可重连目标。
+    /// The test showed that there are no targets available for reconnection.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -943,12 +946,12 @@ impl SessionService for EmptySessionService {
         Err(AppError::unsupported("test reconnect"))
     }
 
-    /// 测试 fake 没有可关闭会话。
+    /// The test for fake scenarios shows that no sessions can be closed.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         Err(AppError::not_found("session not found"))
     }
 
-    /// 测试 fake 立即完成关闭，不维护独立 deadline。
+    /// The testing of the fake version will be completed immediately. There is no need to maintain any separate deadlines.
     async fn close_until(
         &self,
         session_id: SessionId,
@@ -957,17 +960,17 @@ impl SessionService for EmptySessionService {
         self.close(session_id).await
     }
 
-    /// 测试 fake 没有可清理的会话。
+    /// The test shows that there are no sessions that need to be cleaned in the fake scenario.
     async fn close_all(&self) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试 fake 不广播 UI 更新。
+    /// Test whether the fake system does not broadcast UI updates.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         Err(AppError::unsupported("test subscribe"))
     }
 
-    /// 测试 fake 不执行交互 shell 命令。
+    /// The test for "fake" scenario does not involve executing any interactive shell commands.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -980,8 +983,10 @@ impl SessionService for EmptySessionService {
     }
 }
 
-/// 按调用序号返回脚本结果，并可在指定序号挂起，便于检查目标/筛选变化后的真实等待窗口。
-/// 未列出的调用默认返回空列表，避免测试读取真实数据库或无限等待。
+/// The script results are returned based on the call order. It’s also possible to pause at specific
+/// call positions, which helps in checking the actual waiting window after any changes occur. Calls
+/// that aren’t listed will return an empty list by default, preventing unnecessary testing that
+/// involves accessing the real database or causing infinite waiting.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -1001,13 +1006,15 @@ struct ScriptedHistory {
 
 #[async_trait]
 impl CommandHistoryRepository for ScriptedHistory {
-    /// 历史服务可用；测试只控制 list，不触碰真实存储。
+    /// The historical data service is available. The test only involves controlling the list of items, without actually modifying the actual storage data.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 先计数再等待门控，让测试能区分“请求已发起”和“结果已接纳”；
-    /// 失败与空结果都走真实响应路径，不用同步布尔函数模拟。
+    /// First, count the results, then wait for the gating process to complete. This ensures that
+    /// the test can distinguish between “request initiated” and “result accepted”. Both failed
+    /// attempts and empty results will follow the real-time response path, without the need for any
+    /// simulation using boolean functions.
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -1051,25 +1058,28 @@ impl CommandHistoryRepository for ScriptedHistory {
         }
     }
 
-    /// 脚本只覆盖读取，任何历史写入都必须显式失败。
+    /// The script only covers the portion where data is read; any historical writes must be explicitly failed.
     async fn append(&self, _draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         Err(AppError::unsupported("scripted history append"))
     }
 
-    /// 脚本只覆盖读取，删除必须显式失败。
+    /// The script only covers the portion related to reading data; any attempts to delete files must fail explicitly.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         Err(AppError::unsupported("scripted history delete"))
     }
 
-    /// 脚本只覆盖读取，清理必须显式失败。
+    /// The script only covers the part related to reading data; any attempts to clean up resources must fail explicitly.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         Err(AppError::unsupported("scripted history clear"))
     }
 }
 
-/// 同时脚本化读取、删除与清理结果，用于验证写操作成功后的权威回读是否保留确认提示。
-/// 删除/清理调用计数独立记录，测试据此确认写操作真实发生，而不是只看到刷新；
-/// 读取可按调用序号门控或失败，从而分别观察回读等待、成功和失败三种边界。
+/// At the same time, script-based read-back of results is performed to verify whether authoritative
+/// read-back retains confirmation prompts after write operations are successful. The counts for
+/// deletion/cleanup are recorded separately, allowing verification that write operations actually
+/// occur rather than just seeing a refresh. Read-back can be controlled by call sequence or based
+/// on failures, enabling observation of read-back wait times, successful outcomes, and failed
+/// scenarios.
 ///
 /// @author kongweiguang
 struct ScriptedMutationHistory {
@@ -1079,7 +1089,7 @@ struct ScriptedMutationHistory {
     gate_list_call: Option<usize>,
     gate: Option<Arc<Semaphore>>,
     fail_list_call: Option<usize>,
-    /// 删除回执门控，用于制造“用户先换筛选、删除回执后到”的迟到场景。
+    /// Deletes the receipt gate control, creating a scenario where users first change their filters, and then delete the receipts after that. This helps simulate situations where users are late.
     delete_gate: Option<Arc<Semaphore>>,
     entries: Vec<CommandHistoryEntry>,
     delete_result: AppResult<bool>,
@@ -1088,13 +1098,14 @@ struct ScriptedMutationHistory {
 
 #[async_trait]
 impl CommandHistoryRepository for ScriptedMutationHistory {
-    /// 测试历史始终可用，避免把装配失败误判为业务失败。
+    /// The test history is always available, ensuring that failed installations are not mistakenly attributed to actual business failures.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 首次读取返回脚本条目；指定调用序号可停在门控或返回错误，
-    /// 让写操作确认在“回读等待”“回读成功”“回读失败”下都被真实观察到。
+    /// Read-back the script entries for the first time; specify the call sequence to stop at the
+    /// gate control or return an error. Ensure that write operations are truly observed under
+    /// "Read-back Pending," "Read-back Successful," and "Read-back Failed."
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -1111,13 +1122,15 @@ impl CommandHistoryRepository for ScriptedMutationHistory {
         Ok(self.entries.clone())
     }
 
-    /// 测试不追加历史，显式失败以免伪造成功。
+    /// The test does not add any historical data; failures are indicated explicitly to prevent false successes.
     async fn append(&self, _draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         Err(AppError::unsupported("scripted mutation append"))
     }
 
-    /// 返回预设删除结果；调用计数证明写操作真实发生。
-    /// 可选门控用于让回执晚于用户的新筛选，验证旧确认不会写回新交互。
+    /// Return the preset deletion results; the call count ensures that the write operation actually
+    /// occurred. Optionally, gatekeeping can be used to delay the response until after the user’s
+    /// new filters have been applied, thereby preventing old confirmations from being written back
+    /// into the new interaction.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         self.delete_calls.fetch_add(1, Ordering::AcqRel);
         if let Some(gate) = self.delete_gate.as_ref() {
@@ -1129,7 +1142,7 @@ impl CommandHistoryRepository for ScriptedMutationHistory {
         }
     }
 
-    /// 返回预设清理结果；调用计数证明写操作真实发生。
+    /// Return the preset cleanup results; the call count serves as evidence that the write operations actually occurred.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         self.clear_calls.fetch_add(1, Ordering::AcqRel);
         match &self.clear_result {
@@ -1139,7 +1152,7 @@ impl CommandHistoryRepository for ScriptedMutationHistory {
     }
 }
 
-/// 有界推进 GPUI 与 Tokio，直到真实可观察条件成立；超时明确失败，不依赖固定调度次数。
+/// The bounded progression of GPUI and Tokio continues until the real, observable conditions are met; a timeout indicates a clear failure, without relying on a fixed number of scheduled iterations.
 ///
 /// @author kongweiguang
 fn wait_until(
@@ -1163,7 +1176,7 @@ fn wait_until(
     }
 }
 
-/// 绘制两帧，确保 debug selector 读到最新加载/空态/行内容。
+/// Draw two frames to ensure that the debug selector can read the latest loaded/empty state information as well as the actual row contents.
 ///
 /// @author kongweiguang
 fn draw_logs(visual: &mut VisualTestContext) {
@@ -1173,7 +1186,7 @@ fn draw_logs(visual: &mut VisualTestContext) {
     }
 }
 
-/// 读取实际绘制后的无障碍计数名称；未知状态必须与视觉占位分开表达。
+/// Read the name of the non-obstacle count after actual rendering; unknown states must be separated from visual placeholders.
 ///
 /// @author kongweiguang
 fn rendered_count_label(visual: &mut VisualTestContext) -> Option<String> {
@@ -1184,12 +1197,15 @@ fn rendered_count_label(visual: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-/// 单独核对计数节点暴露的真实角色与值：`test_support` 在角色为 `None` 时仍会记录
-/// `aria_label`，只看 label 的断言无法发现“有名称但没有 AccessKit 节点”的假绿。
-/// AccessKit 的 Label 角色把文本内容放在 value，Windows 可访问名称只读 value，
-/// 因此角色和值必须同时存在。这里只能证明元素声明了可进入无障碍树的静态文本语义，
-/// 真实 AccessKit 树需要系统无障碍客户端激活；headless 测试平台没有适配器，
-/// 不能据此宣称读屏验收通过。
+/// It is necessary to manually verify that the actual role and value exposed by the counting node,
+/// namely `test_support`, are still recorded when the role is `None`. Only by checking the
+/// assertion based on the label cannot we detect the false green status where there is a name but
+/// no AccessKit node exists. The Label role of AccessKit places text content within the value, and
+/// Windows can access the read-only value. Therefore, both the role and the value must exist
+/// simultaneously. This only proves that the element declares static text semantics that allow
+/// access to the tree without any obstacles. In reality, the AccessKit tree requires system-based
+/// client activation to function properly. Since the headless testing platform lacks an adapter, it
+/// cannot be claimed to have passed the accessibility testing.
 ///
 /// @author kongweiguang
 fn rendered_count_a11y(visual: &mut VisualTestContext) -> (Option<gpui_kit::Role>, Option<String>) {
@@ -1201,7 +1217,7 @@ fn rendered_count_a11y(visual: &mut VisualTestContext) -> (Option<gpui_kit::Role
     })
 }
 
-/// 复用产品本地化入口构造期望文案，避免测试把当前界面语言硬编码成中文或英文。
+/// Please create the desired copy for the localized entry point of the reuse product. Avoid hardcoding the current interface language as Chinese or English during testing.
 ///
 /// @author kongweiguang
 fn unknown_count_aria_label() -> String {
@@ -1212,7 +1228,7 @@ fn unknown_count_aria_label() -> String {
     .to_string()
 }
 
-/// 由同一 Tab 下的不同 pane/session 构造目标，确保 A/B 是真实可区分的历史 scope。
+/// The target is constructed from different panes/sessions under the same tab. This ensures that A and B can be clearly distinguished as separate historical entities.
 ///
 /// @author kongweiguang
 fn logs_target(target: SessionTarget, session: &str, pane: &str) -> LogsTarget {
@@ -1220,8 +1236,9 @@ fn logs_target(target: SessionTarget, session: &str, pane: &str) -> LogsTarget {
     LogsTarget::from_ui_session(binding, &info, None).expect("matching UI binding creates a target")
 }
 
-/// 挂载真实 LogsView 并返回实体句柄与窗口上下文，避免每个写操作回归重复窗口样板。
-/// 借用生命周期跟随 `app`，调用方仍持有唯一的可视上下文。
+/// Mount the actual LogsView and return the entity handle along with the window context, thereby
+/// avoiding the need for repeated window templates during each write operation. The lifecycle of
+/// the borrowed resource follows `app`, and the caller still retains a unique visual context.
 ///
 /// @author kongweiguang
 fn mount_logs_view(
@@ -1243,8 +1260,9 @@ fn mount_logs_view(
     (view, visual)
 }
 
-/// 构造属于指定 pane 的两条历史行；删除前的 scope 复核要求 pane 与目标一致，
-/// 因此不能复用没有 pane 的默认样本。
+/// Construct two historical records that belong to the specified pane. Before deletion, the scope
+/// requirement for the pane must match the target. Therefore, it is not possible to reuse the
+/// default samples without a pane.
 ///
 /// @author kongweiguang
 fn mutation_entries(pane: &PaneId) -> Vec<CommandHistoryEntry> {
@@ -1260,7 +1278,7 @@ fn mutation_entries(pane: &PaneId) -> Vec<CommandHistoryEntry> {
         .collect()
 }
 
-/// 本地目标样本：写操作回归只需要一个真实可区分的 pane scope。
+/// Local target samples: For write operations, only one truly distinguishable pane scope is required.
 ///
 /// @author kongweiguang
 fn local_logs_target(session: &str, pane: &str) -> LogsTarget {
@@ -1276,8 +1294,11 @@ fn local_logs_target(session: &str, pane: &str) -> LogsTarget {
     )
 }
 
-/// 隐藏期间完成的首个目标结果也必须消费入场，否则重显后的同目标刷新会再次压暗可见数据。
-/// 这里走真实 set_target/set_active 与异步历史读取，不复用纯状态机的直接调用。
+/// The results of the first goal that are achieved during the hiding period must also be consumed
+/// before they can become active again. Otherwise, when the same goal is redisplayed, the visible
+/// data will once again be hidden. Instead of using the direct invocation of the state machine,
+/// this approach relies on both synchronous set_target/set_active operations and asynchronous
+/// historical data retrieval mechanisms.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1325,7 +1346,7 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
         "pane-logs-b",
     );
 
-    // 先让 A 真正成功并建立“初始挂载”基线；它的首个结果不播放入场。
+    // First, ensure that A is successfully mounted and a “initial mount” baseline is established. The first result of this process is not broadcast.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_motion_allowed_for_test(true);
@@ -1354,7 +1375,7 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
         );
     });
 
-    // B 的目标变化必须先登记等待并发起查询，随后才在隐藏期间成功。
+    // The changes in B's objectives must be registered first, followed by initiating queries. Only after that can the changes be successfully applied during the hidden period.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_b), cx));
     });
@@ -1394,7 +1415,7 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
         assert!(!logs.data_entrance.is_running(Instant::now()));
     });
 
-    // 重显后的同目标刷新必须真实成功完成，且不得重放隐藏期已消费的入场。
+    // The redisplayed events must successfully complete the target refresh process. Additionally, it is not allowed to replay any actions that have already been consumed during the hidden period.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_active(true, cx));
     });
@@ -1432,8 +1453,10 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
     });
 }
 
-/// 目标切换等待期保留列表容器但清空旧行；同筛选刷新保留可信空态与计数，
-/// 新筛选和新目标等待期使用中性计数且不显示空态；成功后才显示可信 `0 / 0`。
+/// The target switching wait period retains the list of containers, but clears the old entries. The
+/// filtered and refreshed lists retain valid entries and counts. New filters and new target waiting
+/// periods use neutral counts, and empty entries are not displayed. Only after successful
+/// processing will the valid entries be displayed `0 / 0`.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1498,7 +1521,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
         "pane-logs-b",
     );
 
-    // A 先返回一条可识别记录，证明旧行真实进入列表而不是空夹具误通过。
+    // First, return a recognizable record to prove that the old row indeed appeared in the list, rather than being an error caused by an empty fixture being incorrectly processed.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_active(true, cx);
@@ -1528,9 +1551,10 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
         Some("1-1 / 1"),
         "trusted A snapshot should render its range"
     );
-    // 名称与角色必须同时存在：只有 label 而没有角色时 GPUI 不会创建 AccessKit 节点，
-    // 该计数节点不会出现在无障碍树中，也就无法由此读出计数。
-    // 该断言在移除 `.role(Role::Label)` 后立即变红。
+    // The name and role must exist simultaneously: If there is only a label but no role, GPUI will
+    // not create an AccessKit node. Such nodes will not appear in the accessibility tree, and their
+    // counts cannot be retrieved from them. This assertion becomes red immediately after
+    // `.role(Role::Label)` is removed.
     assert_eq!(
         rendered_count_a11y(visual),
         (Some(gpui_kit::Role::Label), Some("1-1 / 1".to_owned())),
@@ -1541,7 +1565,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
         .debug_bounds("rr-logs-list")
         .expect("A history list should be rendered");
 
-    // B 读取停在门控上：旧 A 行立即消失，但列表容器保留，按钮继续忙态，计数用中性占位。
+    // B reads and stays in the placeholder state: The old A row disappears immediately, but the list container remains intact. The button continues to be in a busy state, and the counter is set to a neutral placeholder.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_b), cx));
     });
@@ -1574,15 +1598,16 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
         visual.debug_bounds("rr-logs-empty").is_none(),
         "loading must not show the empty-history state"
     );
-    // 读屏名称解释“尚未确认”，视觉子文本仍保持中性占位；两者不能共用同一字符串。
+    // The screen reading name is marked as "not confirmed", and the visual subtitles remain in a neutral placeholder state. These two cannot share the same string.
     assert_eq!(history_count_label(false, 0, 0, 0), "— / —");
     assert_eq!(
         rendered_count_label(visual).as_deref(),
         Some(unknown_count_aria_label().as_str()),
         "unknown count should expose a localized accessibility name instead of a dash placeholder"
     );
-    // 未知占位同样需要真实角色和 Label value，否则“数量尚未确认”这句读屏名称
-    // 既不会进入树，也不会被 Windows 作为可访问名称读取。
+    // The placeholder also requires a real role and Label value. Otherwise, the reading name
+    // “Quantity not confirmed” will neither be displayed in the tree structure nor will it be read
+    // as an accessible name by Windows.
     assert_eq!(
         rendered_count_a11y(visual),
         (
@@ -1597,7 +1622,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
     );
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_none());
 
-    // B 成功返回空列表后，未知数量才变成可信的 0 / 0，并恢复既有空态。
+    // After the B function successfully returns an empty list, the unknown quantity becomes credible, denoted as 0 / 0. The system reverts to its initial empty state again.
     b_gate.add_permits(1);
     wait_until(&runtime, visual, "B empty success", |visual| {
         visual.update(|_, app| {
@@ -1626,7 +1651,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
     );
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_some());
 
-    // 同目标刷新在已有可信空快照时保留 0 / 0，不因重新加载退回未知占位。
+    // When refreshing the same target on an existing trusted empty snapshot, it retains 0/0. It will not revert to an unknown placeholder due to reloading.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.reload_history(cx));
     });
@@ -1663,7 +1688,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
     assert!(visual.debug_bounds("rr-logs-empty").is_some());
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_some());
 
-    // 新筛选在途：旧空快照不属于当前 query，计数与空态都不能沿用。
+    // New filter in transit: The old empty snapshot does not belong to the current query. Neither the count nor the empty state can be used.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("filtered".to_owned(), cx));
     });
@@ -1703,7 +1728,7 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
     assert_eq!(rendered_count_label(visual).as_deref(), Some("0 / 0"));
     assert!(visual.debug_bounds("rr-logs-empty").is_some());
 
-    // 切回另一 target 仍保留查询：新 target 等待期必须清掉旧筛选的确认状态。
+    // Returning to another target still requires maintaining the query state: The new target must clear the confirmation status of the old filters before proceeding.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_a.clone()), cx));
     });
@@ -1740,8 +1765,10 @@ fn target_change_wait_keeps_list_container_and_trusted_empty_count(app: &mut Tes
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_some());
 }
 
-/// 新筛选失败后不得借用旧空快照；重试等待仍保持中性，成功后才恢复空态。
-/// 隐藏期间成功的同筛选结果仍更新可信 key，重显刷新等待继续保留空态与计数。
+/// If the new filtering fails, it is not allowed to borrow the old empty snapshot. The retry wait
+/// remains neutral until success, after which the empty state can be restored. The successfully
+/// filtered results during the hidden period still update the trusted keys. When the display is
+/// resumed, the waiting time continues to maintain the empty state and count.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1823,7 +1850,7 @@ fn filter_failure_retry_and_hidden_result_keep_only_current_trusted_empty_state(
     assert_eq!(rendered_count_label(visual).as_deref(), Some("0 / 0"));
     assert!(visual.debug_bounds("rr-logs-empty").is_some());
 
-    // 新筛选失败：旧的空快照不属于当前 query，失败态显示时不能同时保留空态或旧计数。
+    // New filtering failed: The old empty snapshot does not belong to the current query. When the operation fails, it is not possible to retain both the empty state and the old count at the same time.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("failure".to_owned(), cx));
     });
@@ -1846,7 +1873,7 @@ fn filter_failure_retry_and_hidden_result_keep_only_current_trusted_empty_state(
     assert!(visual.debug_bounds("rr-logs-empty").is_none());
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_some());
 
-    // 重试同一筛选：等待期仍是未知状态，成功后才建立当前可信空快照。
+    // Retry with the same filters: The waiting period remains unknown. Only after success will a current trusted empty snapshot be created.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.reload_history(cx));
     });
@@ -1881,7 +1908,7 @@ fn filter_failure_retry_and_hidden_result_keep_only_current_trusted_empty_state(
     assert_eq!(rendered_count_label(visual).as_deref(), Some("0 / 0"));
     assert!(visual.debug_bounds("rr-logs-empty").is_some());
 
-    // 隐藏期间的同筛选成功也必须更新可信 key，否则重显后的刷新会退回未知占位。
+    // The trusted key must also be updated if the same filter is successful during the hiding period. Otherwise, the refresh after redisplay will result in unknown placeholders.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("hidden".to_owned(), cx));
     });
@@ -1942,8 +1969,10 @@ fn filter_failure_retry_and_hidden_result_keep_only_current_trusted_empty_state(
     assert!(visual.debug_bounds("rr-logs-refresh-idle").is_some());
 }
 
-/// 未加载/未请求不等于成功空结果：inactive 时换目标或换筛选后，空态和计数都必须保持未知。
-/// 只有实际成功的当前筛选快照能证明空历史；该测试不经过任何 loading 窗口，锁住该可达分支。
+/// The snapshot has not been loaded/requested, which means the result is empty and indicates
+/// failure. When switching to a new target or filtering data, both the empty state and the count
+/// must remain unknown. Only successfully filtered snapshots can prove the existence of an empty
+/// history. This test does not involve any loading process, and the reachable branch is locked.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1991,7 +2020,7 @@ fn inactive_unknown_target_or_filter_never_shows_confirmed_empty_state(app: &mut
         "pane-logs-inactive",
     );
 
-    // inactive 换目标不会发起请求：这是“未知但未 loading”，不能显示空态。
+    // When the target is inactive, no requests will be initiated. This status is “unknown and not yet loaded”; therefore, it cannot be displayed as empty.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target.clone()), cx));
     });
@@ -2011,7 +2040,7 @@ fn inactive_unknown_target_or_filter_never_shows_confirmed_empty_state(app: &mut
     );
     assert!(visual.debug_bounds("rr-logs-empty").is_none());
 
-    // 成功空快照建立后，inactive 换筛选同样不发起请求，旧快照必须立即失效。
+    // After a successful snapshot is created, no requests are sent for the inactive snapshots. The old snapshots must become invalid immediately.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_active(true, cx));
     });
@@ -2050,8 +2079,11 @@ fn inactive_unknown_target_or_filter_never_shows_confirmed_empty_state(app: &mut
     );
 }
 
-/// 非空旧快照在换筛选等待/失败/重试期间不能继续渲染，也不能开放行动作、清理或分页。
-/// 新筛选成功后恢复新行；同筛选刷新仍保留可信旧行，仅由按钮忙态/动作门禁收敛。
+/// Non-empty old snapshots cannot continue to be rendered during the waiting, failure, or retry
+/// periods of filtering. They also cannot be used for actions, cleanup, or pagination. After a new
+/// filter is successfully applied, new rows are restored; however, the trusted old rows remain
+/// intact during the refresh of the same filter. Only the button busy state and gate access can be
+/// adjusted accordingly.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2112,7 +2144,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
         "pane-logs-stale",
     );
 
-    // 先建立两条可识别旧行，确保后续“不可见”不是空夹具造成的假通过。
+    // First, create two identifiable old lines. This ensures that the subsequent “invisible” status isn’t caused by false passes due to empty fixtures.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_active(true, cx);
@@ -2149,7 +2181,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
     );
     assert!(visual.debug_bounds("rr-logs-clear-enabled").is_some());
 
-    // 新筛选等待：旧行仍在内存，但 display/动作/清理/分页都必须关闭。
+    // New filtering in progress: The old rows are still in memory, but all features such as display, actions, cleanup, and pagination must be disabled.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("b".to_owned(), cx));
     });
@@ -2165,7 +2197,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
         assert!(!logs.history_snapshot_is_current());
         assert_eq!(logs.page, 1);
     });
-    // 旧快照不可复制/翻页；用状态副作用验证门禁，不触碰真实剪贴板。
+    // The old snapshot cannot be copied/paged; the gate is verified using state side effects, without touching the actual clipboard.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             assert!(view.status.is_none());
@@ -2204,7 +2236,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
     assert!(visual.debug_bounds("rr-logs-clear-disabled").is_some());
     assert!(visual.debug_bounds("rr-logs-empty").is_none());
 
-    // 新筛选成功后才替换为 B 行并恢复动作/清理。
+    // Only after the new filter is successfully applied will the data be replaced with row B, and the corresponding actions/cleanup processes will be resumed.
     filter_gate.add_permits(1);
     wait_until(&runtime, visual, "filter B success", |visual| {
         visual.update(|_, app| {
@@ -2239,7 +2271,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
         Some(unknown_count_aria_label().as_str())
     );
 
-    // 新筛选失败：旧 B 行仍在内存，但当前 key 不匹配，不能显示或允许动作。
+    // New filter selection failed: The old B-row entries are still in memory, but the current key does not match them. As a result, they cannot be displayed or any actions can’t be performed on them.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("fail".to_owned(), cx));
     });
@@ -2280,7 +2312,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
     assert!(visual.debug_bounds("rr-logs-pagination").is_none());
     assert!(visual.debug_bounds("rr-logs-clear-disabled").is_some());
 
-    // 重试等待仍不显示旧行；成功后才恢复当前筛选结果。
+    // The retry wait still does not display the previous results. The current filtering results will only be displayed after a successful attempt.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.reload_history(cx));
     });
@@ -2326,7 +2358,7 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
     );
     assert!(visual.debug_bounds("rr-logs-clear-enabled").is_some());
 
-    // 同筛选刷新：可信行保持可见，等待只由刷新按钮忙态表达。
+    // Same filtering and refreshing mechanism: Trusted rows remain visible, with the only indication of activity being the busy state of the refresh button.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.reload_history(cx));
     });
@@ -2372,8 +2404,11 @@ fn stale_filter_snapshot_hides_rows_and_actions_until_current_result(app: &mut T
     assert!(visual.debug_bounds("rr-logs-clear-enabled").is_some());
 }
 
-/// 已建立基线后切目标，首个可见成功结果才真正启动一次入场；同目标刷新只更新可信数据，
-/// 不重新压暗列表。系统动效结论用仅测试注入固定，避免依赖当前 Windows 桌面设置。
+/// After establishing the baseline and selecting the target, only when the first successful result
+/// is achieved will the actual process begin. All updates related to the target only involve
+/// modifying reliable data, without reverting the list back to its previous state. The system’s
+/// animation effects are designed to be tested in a controlled environment, avoiding any reliance
+/// on current Windows desktop settings.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2435,7 +2470,7 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
         "pane-logs-visible-b",
     );
 
-    // 首屏成功只建立基线，不播放入场。
+    // The first screen only establishes the baseline structure, without any actual content being displayed.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_motion_allowed_for_test(true);
@@ -2456,7 +2491,7 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
         assert!(logs.history_snapshot_is_current());
     });
 
-    // 切到真正不同的目标：等待真实结果，首个可见成功才启动一次入场。
+    // Choose a truly different goal: Wait for real results before taking action, only initiating the process when success is visible.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_b), cx));
     });
@@ -2489,7 +2524,7 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
         assert!(!logs.data_entrance.awaiting_result());
     });
 
-    // 同目标刷新仍更新可信内容，但不能再次启动入场。
+    // Even though the target is updated with reliable information, it still cannot be used to restart the entry process.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.reload_history(cx));
     });
@@ -2512,7 +2547,7 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
     });
 }
 
-/// 仅展示 detail 变化不改变真实历史身份：不重读、不清可信快照，计数和行保持原样。
+/// Only the changes in details are shown; the actual historical identity remains unchanged: no rereading, unreliable snapshots, and the count and rows remain the same.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2588,7 +2623,7 @@ fn detail_only_target_update_keeps_trusted_snapshot_without_reading(app: &mut Te
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(renamed), cx));
     });
-    // detail-only 不应发起新请求；给受控 runtime 一次真实推进机会，避免只靠 GPUI 泵误判“没有读取”。
+    // Only detailed information should be used to initiate new requests. Give the controlled runtime a chance to make real progress, rather than relying solely on GPUI to avoid false conclusions like “no data read”.
     visual.run_until_parked();
     runtime.block_on(tokio::task::yield_now());
     visual.run_until_parked();
@@ -2620,8 +2655,9 @@ fn detail_only_target_update_keeps_trusted_snapshot_without_reading(app: &mut Te
     );
 }
 
-/// 真实异步 A 挂起、B 成功后再释放 A：旧回执必须被代次和目标校验拒绝，
-/// B 的行、计数、目标与可信快照都不能被覆盖。
+/// After generation A is suspended and B is successful, A can be released. The old receipt must be
+/// rejected by the generation and target verification. The row, count, target, and trusted snapshot
+/// of B cannot be overwritten.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2681,7 +2717,7 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
         "pane-logs-stale-b",
     );
 
-    // A 请求已真实进入 repository 并挂起。
+    // The A request has successfully entered the repository and is now pending processing.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_active(true, cx);
@@ -2693,7 +2729,7 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
     });
     visual.update(|_, app| assert!(view.read(app).loading));
 
-    // 切到 B 后 B 先成功；此时 A 仍挂在门控上。
+    // After cutting to point B, B succeeds first. At this point, A is still stuck in the gated state.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_b.clone()), cx));
     });
@@ -2729,14 +2765,16 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
     );
     assert_eq!(rendered_count_label(visual).as_deref(), Some("1-2 / 2"));
 
-    // 释放 A 的旧回执；必须等拒绝计数真实递增，证明旧回执已进入 `!response_is_current`
-    // 分支，而不是固定泵次数下的假通过。超时仍明确失败，不无限等待。
+    // Release the old receipt of A. It is necessary to wait until the rejection count actually
+    // increases, indicating that the old receipt has entered the `!response_is_current` branch,
+    // rather than being a false pass under fixed pump counts. If the timeout occurs, it will be
+    // considered a failure, and no infinite waiting will be allowed.
     let reads_before_release = history_calls.load(Ordering::Acquire);
     a_gate.add_permits(1);
     wait_until(&runtime, visual, "stale A receipt rejected", |visual| {
         visual.update(|_, app| view.read(app).telemetry().stale_responses_rejected >= 1)
     });
-    // 拒绝分支之后再多推进几次，确认迟到的状态更新没有在下一次回调中回写 B。
+    // After rejecting the branch, try advancing a few more times to ensure that any delayed state updates are not overwritten in the next callback.
     for _ in 0..4 {
         visual.run_until_parked();
         runtime.block_on(tokio::task::yield_now());
@@ -2780,7 +2818,7 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
     assert_eq!(rendered_count_label(visual).as_deref(), Some("1-2 / 2"));
 }
 
-/// 应用内减少动效即使允许系统动效也不启动入场，且不会留下等待窗口。
+/// Reducing animation effects within the application means that even if system-related animations are allowed, they will not be triggered. Additionally, no waiting window will be displayed during this process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2857,8 +2895,10 @@ fn reduce_motion_target_success_does_not_start_entrance(app: &mut TestAppContext
     wait_until(&runtime, visual, "reduce target read", |_| {
         history_calls.load(Ordering::Acquire) >= 2
     });
-    // B 仍在等待真实结果：此时必须已 armed，且绑定时的缓存动效结论为不允许，
-    // 这样成功后的“无启动”才证明 reduce_motion 门禁生效，而不是没有等待窗口。
+    // B is still waiting for the actual result: At this point, it must be in the armed state, and
+    // the cached conclusion during binding should indicate that it is not allowed. Only then can
+    // the successful “no startup” indicate that the reduce_motion gate has taken effect, rather
+    // than simply not waiting for a window.
     visual.update(|_, app| {
         let logs = view.read(app);
         assert!(
@@ -2891,8 +2931,10 @@ fn reduce_motion_target_success_does_not_start_entrance(app: &mut TestAppContext
     });
 }
 
-/// 删除成功后紧接着的权威回读不能再清掉确认：成功和清理成功都必须保留提示，
-/// 直到用户开启新交互或目标切换；后台回读成功只更新列表。
+/// After deletion, the subsequent authoritative read-back cannot clear the confirmation status.
+/// Both success and cleared success statuses must be retained until the user initiates a new
+/// interaction or switches to a different target. The successful background read-back only updates
+/// the list.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2912,8 +2954,9 @@ fn mutation_success_confirmation_survives_authoritative_reload(app: &mut TestApp
         list_calls: list_calls.clone(),
         delete_calls: delete_calls.clone(),
         clear_calls: clear_calls.clone(),
-        // 写操作成功后的第一次回读停在门控上，先验证等待期确认仍在；
-        // 再释放门控验证成功落盘后也不会被清空。
+        // The first read-back after a successful write operation stops at the gate control. First,
+        // it verifies that the waiting period has not expired; then, once the gate control is
+        // released and confirmed to have persisted to disk, it will not be cleared again.
         gate_list_call: Some(1),
         gate: Some(reload_gate.clone()),
         fail_list_call: None,
@@ -2948,7 +2991,7 @@ fn mutation_success_confirmation_survives_authoritative_reload(app: &mut TestApp
         assert!(logs.status.is_none());
     });
 
-    // 删除成功：确认立即写入，权威回读仍在门控上时提示必须保持可见。
+    // Deletion successful: Confirm to write immediately. If the authoritative read-back is still enabled, a prompt will appear asking whether it must remain visible.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.delete_entry("history-entry-a1", cx));
     });
@@ -2966,7 +3009,7 @@ fn mutation_success_confirmation_survives_authoritative_reload(app: &mut TestApp
         );
     });
 
-    // 回读成功落盘：列表被权威替换，但确认不能被同一结果抹除。
+    // Read-back succeeded and persisted to disk: The list has been replaced by an authoritative version, but it cannot be erased with the same result.
     reload_gate.add_permits(1);
     wait_until(&runtime, visual, "delete reload settled", |visual| {
         visual.update(|_, app| {
@@ -2986,7 +3029,7 @@ fn mutation_success_confirmation_survives_authoritative_reload(app: &mut TestApp
     });
     assert!(visual.debug_bounds("rr-logs-action-status").is_some());
 
-    // 清空成功同样保留提示；这里不需要门控，验证成功后立即落盘的成功路径。
+    // The persistence to disk process is successful, but a prompt is still displayed. No gatekeeping is required here; the persistence to disk process is completed immediately after verification.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.clear_history(cx));
     });
@@ -3009,7 +3052,7 @@ fn mutation_success_confirmation_survives_authoritative_reload(app: &mut TestApp
     assert!(visual.debug_bounds("rr-logs-action-status").is_some());
 }
 
-/// 删除返回“已不存在”同样是权威结果，其确认不能被紧随其后的回读清掉。
+/// Deleting and then returning “no longer exist” still results in an authoritative outcome. This confirmation cannot be cleared by a subsequent read-back.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3080,7 +3123,7 @@ fn missing_entry_confirmation_survives_authoritative_reload(app: &mut TestAppCon
     assert!(visual.debug_bounds("rr-logs-action-status").is_some());
 }
 
-/// 权威回读失败不能被旧确认掩盖：错误显示时确认必须作废，避免用户误以为列表已核对。
+/// The read-back failed due to lack of authority; this error cannot be masked by old confirmations. When an error occurs, the confirmation must be invalidated to prevent users from mistakenly thinking that the list has been verified.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3100,7 +3143,7 @@ fn mutation_confirmation_is_cleared_when_authoritative_reload_fails(app: &mut Te
         clear_calls: Arc::new(AtomicUsize::new(0)),
         gate_list_call: None,
         gate: None,
-        // 写操作后的第一次回读失败，锁住“失败必须替换确认”的边界。
+        // The first read-back after the write operation failed, locking the boundary marked as "failure must be replaced and confirmed".
         fail_list_call: Some(1),
         delete_gate: None,
         entries: mutation_entries(&pane),
@@ -3150,8 +3193,10 @@ fn mutation_confirmation_is_cleared_when_authoritative_reload_fails(app: &mut Te
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
 }
 
-/// 新搜索、来源筛选和目标切换都开启新的交互上下文：保留过的删除确认必须立即作废，
-/// 不能搭新查询的等待窗口继续显示，也不能污染另一目标。
+/// The new search function, source filtering, and target switching all involve new types of
+/// interactions. The confirmation for deleting previously retained items must be immediately
+/// invalidated; it cannot continue to be displayed within the window waiting for a new query, nor
+/// can it affect other targets.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3214,7 +3259,7 @@ fn mutation_confirmation_expires_on_new_interaction_and_target_change(app: &mut 
         })
     });
 
-    // 新搜索：旧确认立即失效，新查询等待期不能继续显示“已删除”。
+    // New searches: Old confirmations become invalid immediately. For new queries, the “deleted” status cannot be displayed anymore.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_query("other".to_owned(), cx));
     });
@@ -3241,7 +3286,7 @@ fn mutation_confirmation_expires_on_new_interaction_and_target_change(app: &mut 
     });
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
 
-    // 目标切换同样作废旧提示，旧目标确认不能出现在另一目标上。
+    // The target switching mechanism also eliminates the need for any notifications. Previously identified targets cannot appear as targets in another target list.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_target(Some(other_target.clone()), cx)
@@ -3261,7 +3306,7 @@ fn mutation_confirmation_expires_on_new_interaction_and_target_change(app: &mut 
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
 }
 
-/// 用户在删除回执到达前换了搜索：迟到成功仍须刷新列表，但不能把旧确认写回新交互。
+/// The user changed their search method before the receipt was deleted. Even if the deletion is successful, the list still needs to be refreshed. However, the old confirmation cannot be written back into the new interaction.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3308,7 +3353,7 @@ fn late_mutation_receipt_does_not_write_back_into_new_interaction(app: &mut Test
         })
     });
 
-    // 删除请求进入仓储并挂起，用户随后换了搜索。
+    // The deletion request has been sent to the storage system and is now pending. Users can resume searching at any time.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.delete_entry("history-entry-a1", cx));
     });
@@ -3333,7 +3378,7 @@ fn late_mutation_receipt_does_not_write_back_into_new_interaction(app: &mut Test
     });
     let reads_before_receipt = list_calls.load(Ordering::Acquire);
 
-    // 释放迟到回执：回执仍触发一次权威刷新，但旧“已删除”不能回到新交互界面。
+    // Release of delayed receipts: The receipt still triggers an authoritative refresh, but the old “deleted” status cannot be restored to the new interface.
     delete_gate.add_permits(1);
     wait_until(&runtime, visual, "late delete settled", |visual| {
         visual.update(|_, app| {
@@ -3352,7 +3397,7 @@ fn late_mutation_receipt_does_not_write_back_into_new_interaction(app: &mut Test
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
 }
 
-/// 非 User 来源的悬浮说明不得重复拼接工作目录或主机名，并仍保留稳定 HostId 便于核对。
+/// Floating instructions originating from non-User sources should not reuse the working directory or host name. It is also important to maintain a stable HostId for easy verification purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -3384,7 +3429,7 @@ fn non_user_history_metadata_tooltip_never_duplicates_cwd_or_host() {
             "tooltip must not duplicate cwd for {source:?}: {tooltip}"
         );
 
-        // 无 cwd、有主机显示名时，悬浮说明补出稳定 ID，但不能重复拼接主机名称。
+        // When there is no CWD, and the host name is displayed, the floating indicator indicates a stable ID. However, the host names cannot be concatenated together to form duplicate IDs.
         entry.cwd = None;
         entry.remote_host_id = Some(host_id.clone());
         let (host_visible, host_tooltip) =
@@ -3406,7 +3451,7 @@ fn non_user_history_metadata_tooltip_never_duplicates_cwd_or_host() {
     }
 }
 
-/// 命令工作区历史行与录制打开提示使用统一本地化标签与本机时间格式，不泄露原始枚举或 Unix 秒。
+/// The command workspace's history rows and the prompts for recording should use a unified localization label and local time format. This ensures that the original enumeration or Unix seconds are not disclosed.
 ///
 /// @author kongweiguang
 #[test]
@@ -3449,7 +3494,7 @@ fn workspace_history_metadata_formats_localized_labels_and_local_timestamp() {
     assert_ne!(cast_tooltip, log_tooltip);
 }
 
-/// 右栏清空命令历史必须经过二次确认，且目标切换后旧目标确认立即失效，不得误清当前终端。
+/// The command to clear the right rail must be confirmed twice. Additionally, the confirmation for the old target becomes invalid immediately after the target is switched. Therefore, it is important not to clear the current terminal accidentally.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3496,7 +3541,7 @@ fn clear_history_requires_confirmation_and_rejects_stale_target(app: &mut TestAp
         })
     });
 
-    // 发起确认仅冻结目标，不立即触发清空；取消后保持 0 次清空调用。
+    // The confirmation only freezes the target, without immediately triggering a cleanup; after cancellation, it retains 0 cleanup calls.
     let armed = visual
         .update(|_, app| view.update(app, |view, cx| view.arm_clear_history_confirmation(cx)));
     assert_eq!(armed, Some(target_a.clone()));
@@ -3510,7 +3555,7 @@ fn clear_history_requires_confirmation_and_rejects_stale_target(app: &mut TestAp
     );
     assert_eq!(clear_calls.load(Ordering::Acquire), 0);
 
-    // 再次发起确认后切换目标：旧目标确认必须自动作废，迟到确认不得误清空新目标。
+    // After confirming again, switch to the new target. The previous target must be automatically invalidated; no new targets should be cleared due to late confirmations.
     let armed = visual
         .update(|_, app| view.update(app, |view, cx| view.arm_clear_history_confirmation(cx)));
     assert_eq!(armed, Some(target_a.clone()));
@@ -3528,7 +3573,7 @@ fn clear_history_requires_confirmation_and_rejects_stale_target(app: &mut TestAp
     assert!(!stale_confirmed);
     assert_eq!(clear_calls.load(Ordering::Acquire), 0);
 
-    // 切回原目标后确认清空才会真正调用一次仓储清理。
+    // Only after returning to the original target and confirming that all data has been cleared, will the storage cleanup be executed once.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.set_target(Some(target_a.clone()), cx));
     });
@@ -3555,7 +3600,7 @@ fn clear_history_requires_confirmation_and_rejects_stale_target(app: &mut TestAp
     assert_eq!(clear_calls.load(Ordering::Acquire), 1);
 }
 
-/// 常规复制/删除反馈留在固定头部槽位，绝不改变历史卡片或列表容器高度而触发分页重算跳动。
+/// For regular copy/deletion operations, the feedback is stored in a fixed header slot. This ensures that the height of the historical cards or lists remains unchanged, thereby avoiding any issues with pagination calculations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3608,7 +3653,7 @@ fn action_status_keeps_history_card_and_list_bounds_stable(app: &mut TestAppCont
         .expect("history list should render");
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
 
-    // 复制成功设置局部图标标记并展示头部反馈，卡片与列表边界必须完全不变。
+    // Copying succeeded. Local icon markers have been set up, and head-level feedback is also displayed. The boundaries between cards and lists remain completely unchanged.
     visual.update(|_, app| {
         view.update(app, |view, cx| view.copy_entry("history-entry-a1", cx));
     });
@@ -3630,7 +3675,7 @@ fn action_status_keeps_history_card_and_list_bounds_stable(app: &mut TestAppCont
     );
 }
 
-/// 筛选命中 0 条时展示“无匹配”与一键清除筛选按钮，点击后一次重置搜索词与来源并恢复列表。
+/// When no results are found, an option to “No matches found” will be displayed, along with a button to reset the filters instantly. Clicking this button will reset the search criteria and source information, and restore the list to its original state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3731,7 +3776,7 @@ fn no_match_shows_clear_filters_and_resets_query_and_source(app: &mut TestAppCon
     assert!(visual.debug_bounds("rr-logs-clear-filters").is_none());
 }
 
-/// 录制管理测试用的内存日志仓储：支持列表读取、删除计数与错误注入，不触碰真实磁盘。
+/// Records the memory logs used for testing purposes. Supports reading from lists, deleting logs, and injecting errors without affecting the actual disk storage.
 ///
 /// @author kongweiguang
 struct ScriptedSessionLogRepository {
@@ -3788,7 +3833,7 @@ impl kerminal_application::sessions::logging::SessionLogRepository
     }
 }
 
-/// 停止录制防重入与回执收敛、删除录制二次确认、切页/隐藏清理瞬态状态与保存片段事件闭环。
+/// Stop recording the reentrancy guard, end-to-end convergence, second confirmation for deleting recordings, clearing transient states and saving fragment events.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3881,7 +3926,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
         },
     );
 
-    // 历史行“保存为片段…”发出类型化事件。
+    // The historical action "Save as Fragment..." has triggered a type-related event.
     let saved = visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.save_entry_as_snippet("history-entry-a1", cx)
@@ -3895,7 +3940,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
         })
     );
 
-    // 停止录制防重入：在途期间第二次点击被忽略；失败回执解除忙态并展示错误；成功回执解除忙态并刷新。
+    // Stop reentrancy guard: The second click during the process is ignored; the failed acknowledgment is removed from the busy state, and an error is displayed; the successful acknowledgment is removed from the busy state, and the status is refreshed.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.select_tab(LogsPanelTab::Recordings, cx)
@@ -3961,7 +4006,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
     );
     assert!(visual.update(|_, app| view.read(app).recordings.stopping_sessions.is_empty()));
 
-    // 删除录制二次确认：拒绝活动录制；接受已结束录制；切页或隐藏自动清理瞬态状态与待确认态。
+    // Confirm deletion of the recorded content twice: Deny recording of ongoing activities; accept recordings that have already been completed. Also, hide those temporary states that require confirmation from the user.
     assert!(!visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.arm_delete_recording_confirmation("active.cast".to_owned(), cx)
@@ -3990,7 +4035,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
     }));
     assert_eq!(delete_calls.load(Ordering::Acquire), 0);
 
-    // 切回录制页并完成二次确认后才真正删除文件。
+    // The file will be actually deleted only after returning to the recording page and completing the second confirmation step.
     visual.update(|_, app| {
         view.update(app, |view, cx| {
             view.select_tab(LogsPanelTab::Recordings, cx)
@@ -4037,7 +4082,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
     });
 }
 
-/// 录制列表的格式/导出徽标与右侧操作按钮在整行垂直中轴上齐平，且跨行格式徽标保持固定纵列车道。
+/// The format of the recording list/exported logos is arranged horizontally, with the buttons on the right side positioned at the same height as the logos. The logos that are displayed across multiple lines remain fixed in their vertical position.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

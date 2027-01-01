@@ -1,4 +1,4 @@
-//! 原生 list/table/tree 共用虚拟行绘制；插件只提供数据而不控制宿主样式。
+//! The native list/table/tree shares a common virtual row layout; plugins only provide data and do not control the host's styling.
 //!
 //! @author kongweiguang
 
@@ -52,7 +52,7 @@ struct TreeSlot {
     row: Option<Value>,
 }
 
-/// 每个集合保留自身滚动、选择与展开状态；分页权威状态仍由 ViewState 持有。
+/// Each collection retains its own state regarding scrolling, selection, and expansion capabilities. The authoritative status of each page is still stored in the ViewState.
 pub struct NativeCollection {
     config: NativeCollectionConfig,
     scroll: gpui_kit::base::VirtualListScrollHandle,
@@ -65,8 +65,10 @@ pub struct NativeCollection {
     tree_positions: BTreeMap<CollectionQuery, BTreeMap<usize, String>>,
     #[cfg(feature = "right-rail-acceptance")]
     rendered_visible_rows: Vec<(usize, String)>,
-    /// 验收计数只在同一集合生命周期内累积；成功页会清除可见错误文本，
-    /// 但这里的计数保留曾发生的请求、成功和失败，避免旧错误被成功结果掩盖。
+    /// The acceptance count is only accumulated throughout the lifecycle of a particular
+    /// collection. The error messages on the success page will be cleared, but the count remains
+    /// intact, allowing us to keep track of all requests, both successful and failed. This ensures
+    /// that old errors aren’t obscured by successful results.
     #[cfg(feature = "right-rail-acceptance")]
     acceptance_fetch_requests: u64,
     #[cfg(feature = "right-rail-acceptance")]
@@ -84,7 +86,7 @@ pub struct NativeCollection {
 impl EventEmitter<CollectionEvent> for NativeCollection {}
 
 impl NativeCollection {
-    /// 验收只驱动同一原生滚动句柄，不直接改可视范围或伪造分页事件。
+    /// The acceptance process only drives the same native scroll handle, and does not directly modify the visible range or manipulate pagination events.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn external_plugin_acceptance_scroll_to(
         &mut self,
@@ -100,7 +102,7 @@ impl NativeCollection {
         true
     }
 
-    /// 采样只返回真正构造过业务行的绘制回调记录，刚到达但尚未绘制的缓存不能冒充可见内容。
+    /// The sampling process only returns those drawing callback records that have actually been generated for the business rows. Caches that have just been updated but not yet drawn to the screen cannot be used as visible content.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn external_plugin_acceptance_snapshot(&self) -> Value {
         let (total, _) = self.rows_for(&self.last_query);
@@ -115,7 +117,7 @@ impl NativeCollection {
             "fetch_requests":self.acceptance_fetch_requests,"fetch_successes":self.acceptance_fetch_successes,"fetch_errors":self.acceptance_fetch_errors})
     }
 
-    /// 构造时只冻结静态节点与初始数据；RPC 集合首屏请求延后到首帧后发出。
+    /// During construction, only static nodes and initial data are frozen. RPC requests for the first page of the interface are delayed until after the first frame is rendered.
     pub fn new(
         config: NativeCollectionConfig,
         _window: &mut Window,
@@ -124,7 +126,7 @@ impl NativeCollection {
         Self::from_config(config)
     }
 
-    /// 纯构造保持初始状态可独立检验，窗口适配只负责把实体挂入 GPUI 生命周期。
+    /// The pure construction method allows for independent verification of its initial state. The window adaptation mechanism is merely responsible for integrating entities into the GPUI lifecycle.
     fn from_config(config: NativeCollectionConfig) -> Self {
         let is_rpc = collection_source(&config.node) == Some(CollectionSource::Rpc);
         Self {
@@ -154,7 +156,7 @@ impl NativeCollection {
         }
     }
 
-    /// 页回执只复制一次必要数据；渲染共享不可变快照，缓存淘汰不改变业务键选择和滚动坐标。
+    /// The page receipt only copies the necessary data once; the render shared immutable snapshot ensures that cache eviction does not affect the selection of business keys and scrolling coordinates.
     pub fn apply_page(
         &mut self,
         query: &CollectionQuery,
@@ -212,7 +214,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 展开结构只保留坐标和业务键，完整 JSON 仅保护本帧全部可见查询和刚到达页。
+    /// The expanded structure only includes coordinates and business-related keys. The complete JSON format ensures that only those queries that are visible during the current frame, as well as information from the just-reached page, are preserved.
     fn trim_cached_rows(&mut self, incoming_query: &CollectionQuery, incoming: Range<usize>) {
         let count = self
             .pages
@@ -269,7 +271,7 @@ impl NativeCollection {
         }
     }
 
-    /// 固定行高只有数量或字体尺寸改变才重新分配，普通帧复用同一份十万行尺寸快照。
+    /// The fixed row height is only reallocated when the number or font size changes. The same snapshot with a size of one hundred thousand rows is reused for regular frames.
     fn row_sizes(
         &mut self,
         count: usize,
@@ -286,7 +288,7 @@ impl NativeCollection {
         Rc::clone(&self.row_sizes)
     }
 
-    /// 内联列表来自 ViewState 的合并快照；直接替换数据而不改写分页缓存。
+    /// The inline list comes from the merged snapshot of ViewState; the data is replaced directly without modifying the pagination cache.
     pub fn apply_data(&mut self, data: Value, cx: &mut Context<Self>) {
         self.config.data = data;
         if collection_source(&self.config.node) != Some(CollectionSource::Rpc) {
@@ -299,7 +301,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 分页失败保留先前行；错误由宿主传入已本地化文案并提供原位重试。
+    /// Page splitting failed. Retaining the previous state is necessary. The error has been reported by the host, and localized error messages have been provided for retry at the original location.
     pub fn apply_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         #[cfg(feature = "right-rail-acceptance")]
         {
@@ -309,7 +311,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 从协议节点与已合并数据构造当前查询，树父键与表格排序共同区分页缓存。
+    /// The current query is constructed based on the protocol nodes and the merged data. The tree parent keys and table sorting mechanisms are used to distinguish between different page caches.
     pub fn query(&self) -> CollectionQuery {
         CollectionQuery {
             parent_key: None,
@@ -317,7 +319,7 @@ impl NativeCollection {
         }
     }
 
-    /// 树只接受已展开父项的结果；其他集合必须与当前排序查询完全一致。
+    /// The tree only accepts results of expanded parent items; all other collections must be exactly consistent with the current sorted query.
     fn accepts_query(&self, query: &CollectionQuery) -> bool {
         if query.sort != self.sort {
             return false;
@@ -331,12 +333,12 @@ impl NativeCollection {
         }
     }
 
-    /// 选择由稳定业务键保存，排序、插页和树折叠都不会把索引误当身份。
+    /// Choose to save the index using the stable business key. Sorting, inserting pages, and collapsing trees will not cause the index to be misused as part of the identity.
     pub fn selected_keys(&self) -> &BTreeSet<String> {
         &self.selected
     }
 
-    /// 逐父查询累积本帧实际可视范围；last_query 仅用于原有重试入口，不再代表完整视口。
+    /// Query the actual visible area of the current frame based on previous queries. “last_query” is only used for the original retry mechanism and no longer represents the entire viewport.
     fn schedule_visible(
         &mut self,
         range: Range<usize>,
@@ -346,8 +348,10 @@ impl NativeCollection {
     ) {
         self.visible = range.clone();
         self.last_query = query.clone();
-        // 同一范围/查询的连续重绘不应膨胀请求计数；只有范围或查询真正变化时才记录一次，
-        // 与布局层按 ViewState 去重后的分页请求节奏保持同向。
+        // Continuous redraws within the same range/query should not inflate the request count. Only
+        // when the range or query actually changes should a record be created. This ensures that
+        // the paging rate of requests is consistent with that of the layout layer, which is
+        // determined by ViewState.
         #[cfg(feature = "right-rail-acceptance")]
         {
             let request = (range.clone(), query.clone());
@@ -363,7 +367,7 @@ impl NativeCollection {
         });
     }
 
-    /// 用户点击行后更新稳定键选择；双击才触发声明的打开动作。
+    /// When a user clicks on a row, the stable key is updated accordingly; only by double-clicking can the opening action be triggered.
     fn activate_or_select(&mut self, item_key: String, event: &ClickEvent, cx: &mut Context<Self>) {
         self.selected.clear();
         self.selected.insert(item_key.clone());
@@ -379,7 +383,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 键盘路径让选择与激活动作共用同一稳定键，不依赖鼠标双击才能完成主操作。
+    /// The keyboard-based interface allows for the combination of selection and activation actions using the same key. This means that the main operation can be performed without the need for double-clicking the mouse.
     fn activate_or_select_key(&mut self, item_key: String, activate: bool, cx: &mut Context<Self>) {
         self.selected.clear();
         self.selected.insert(item_key.clone());
@@ -393,7 +397,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 展开状态在实体本地保留，子节点拉取通过独立 parent_key 查询交给宿主。
+    /// The expanded state is retained locally by the host, and the sub-nodes are retrieved through an independent parent_key query and handed over to the host.
     fn toggle_tree_parent(
         &mut self,
         parent_key: String,
@@ -430,7 +434,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// 点击可排序列切换方向并向宿主请求新快照，旧查询行继续可见。
+    /// Click to sort the columns, switch the direction, and request a new snapshot from the host. The old query rows will remain visible.
     fn toggle_sort(&mut self, column: &TableColumn, cx: &mut Context<Self>) {
         if column.sortable == Some(false) {
             return;
@@ -456,7 +460,7 @@ impl NativeCollection {
         cx.notify();
     }
 
-    /// RPC 只克隆快照句柄，不在每帧复制分页 JSON；内联列表仍按有界静态数据排序。
+    /// RPC only clones the snapshot handle, without copying the paginated JSON data for each frame; the inline list is still sorted according to bounded static data.
     fn rows_for(&self, query: &CollectionQuery) -> (usize, Rc<BTreeMap<usize, Value>>) {
         if collection_source(&self.config.node) == Some(CollectionSource::Rpc) {
             if let Some((_, page)) = self.pages.iter().find(|(key, _)| key == query) {
@@ -482,12 +486,12 @@ impl NativeCollection {
         (rows.len(), Rc::new(rows.into_iter().enumerate().collect()))
     }
 
-    /// 显示字段只按协议声明的对象键读取，不把插件自定义 HTML 当成界面内容。
+    /// The displayed fields only include values corresponding to the object keys defined in the protocol. Custom HTML created by plugins is not considered part of the interface content.
     fn display_field(&self, row: &Value, field: &str) -> SharedString {
         row.get(field).map(display_value).unwrap_or_default().into()
     }
 
-    /// 完整空态优先使用插件声明文案，缺少声明时按节点种类选择宿主双语默认值。
+    /// In the complete empty state, priority should be given to using the plugin declaration text. If no declaration is available, the default bilingual values of the host should be used based on the type of node.
     fn empty_state(&self, empty: Option<&EmptyState>, cx: &App) -> AnyElement {
         let title = if let Some(empty) = empty {
             self.localized(&empty.title)
@@ -515,8 +519,8 @@ impl NativeCollection {
             .into_any_element()
     }
 
-    /// 仅当非 RPC 集合为空，或 RPC 集合已经至少确认过一页且当前无错误时才展示空态；
-    /// 首帧 `view.fetch` 等待与首次分页失败均抑制 `"没有项目"` 占位，避免闪烁或误报。
+    /// Shows the empty state only when a non-RPC collection is empty, or when an RPC collection has confirmed at least one page with no current error;
+    /// suppresses the empty-list placeholder during initial `view.fetch` loading and first-page failures to avoid flicker or false reports.
     ///
     /// @author kongweiguang
     fn should_show_empty_state(&self, count: usize) -> bool {
@@ -529,7 +533,7 @@ impl NativeCollection {
         true
     }
 
-    /// 翻译模板按 `%key%` 查找当前集合冻结的语言映射，其他文本保持原样。
+    /// The translation template searches for the language mapping related to the currently frozen collection, using `%key%` as the reference. Other texts remain unchanged.
     fn localized(&self, text: &str) -> String {
         text.strip_prefix('%')
             .and_then(|text| text.strip_suffix('%'))
@@ -538,7 +542,7 @@ impl NativeCollection {
             .unwrap_or_else(|| text.to_owned())
     }
 
-    /// 列表行的稳定菜单动作通过同一 Activate 事件出口，不暴露运行时句柄给插件视图。
+    /// The stable menu actions of the list row are processed through the same Activate event, ensuring that the runtime handle is not exposed to the plugin view.
     fn row_menu(&self) -> Vec<MenuItem> {
         match &self.config.node.kind {
             NativeNodeKind::List { menu, .. }
@@ -548,19 +552,19 @@ impl NativeCollection {
         }
     }
 
-    /// 树展开父键使用节点声明的稳定业务键，缺失标记则视作叶子。
+    /// When a tree expands, it uses the stable business keys declared by the nodes. Nodes that are missing such keys are considered to be leaves.
     fn tree_has_children(&self, row: &Value) -> bool {
         row.get("has_children").and_then(Value::as_bool) == Some(true)
     }
 
-    /// 展开树递归生成虚拟槽位；未加载位置仍按真实总数占位，供可见回调换算父查询范围。
+    /// The tree is recursively expanded to generate virtual slots. The unloaded positions still occupy the placeholder positions, which can be used for visible callback calculations to determine the parent query range.
     fn flatten_tree(&self) -> Vec<TreeSlot> {
         let mut result = Vec::new();
         self.append_tree_slots(None, 0, &mut result);
         result
     }
 
-    /// 离屏展开父行即使已淘汰 JSON，也用轻量坐标继续保留子树槽位，避免滚动长度跳变。
+    /// Even though JSON is no longer used, the parent row is still displayed beyond the screen boundary. This ensures that the sub-tree slots are preserved using lightweight coordinates, thereby avoiding sudden changes in the scroll length.
     fn append_tree_slots(
         &self,
         parent_key: Option<String>,
@@ -611,7 +615,7 @@ impl NativeCollection {
 }
 
 impl Render for NativeCollection {
-    /// 集合主体共享行数据与固定尺寸快照，只有可视范围生成元素；RPC 继续延至下一帧分发。
+    /// The collection entity shares row data with fixed-size snapshots, with only elements generated within the visible range; RPC continues to be distributed to the next frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let node = self.config.node.clone();
         let entity = cx.entity().clone();
@@ -749,7 +753,7 @@ impl Render for NativeCollection {
                 format!("native-collection-list-{}", self.config.node_key),
                 row_sizes,
                 move |this, range, window, cx| {
-                    // 测量回调和绘制回调分别重建各自完整的范围，避免把上帧不可见行永久钉住。
+                    // The measurement callback and drawing callback respectively reconstruct the entire range of data, preventing any invisible lines from the previous frame from being permanently fixed in place.
                     this.visible_queries.clear();
                     #[cfg(feature = "right-rail-acceptance")]
                     this.rendered_visible_rows.clear();
@@ -850,7 +854,7 @@ impl Render for NativeCollection {
     }
 }
 
-/// 列表只按视口范围构造业务行；验收记录在构造处更新，不能把仅缓存到达误当作已绘制。
+/// The list is organized only based on the viewport boundaries. Acceptance records are updated at the location where they are created. It’s important not to mistake those that are merely cached as being actually rendered.
 fn render_flat_range(
     this: &mut NativeCollection,
     node: &NativeNode,
@@ -873,8 +877,10 @@ fn render_flat_range(
         .collect()
 }
 
-/// 树完整收集所有可见父查询范围，并只在真正构造业务行时记录验收键；
-/// 仅当集合声明了远端 `source_rpc` 时才触发 `view.fetch` 调度，内联树绝不发起多余 RPC。
+/// The tree fully captures all visible parent queries. The acceptance key is only recorded when
+/// actual business operations are performed. The `view.fetch` scheduling mechanism is triggered
+/// only when the collection statement specifies a remote `source_rpc` endpoint. Inline trees never
+/// initiate any unnecessary RPC calls.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -924,7 +930,7 @@ fn render_tree_range(
     elements
 }
 
-/// 单行交互统一处理选择、双击激活、树展开与协议菜单。
+/// Single-line interactive operations include selection, double-click activation, tree expansion, and protocol menu navigation.
 fn render_row(
     this: &mut NativeCollection,
     node: &NativeNode,
@@ -1145,7 +1151,7 @@ fn render_row(
     }
 }
 
-/// 绑定数据只接受 JSON 对象键链；数组索引和表达式仍由协议校验层拒绝。
+/// Bound data can only be represented as JSON object chains of keys. Arrays and expressions are still rejected by the protocol verification layer.
 fn inline_rows(data: &Value, node: &NativeNode) -> Vec<Value> {
     let path = match &node.kind {
         NativeNodeKind::List { items, .. }
@@ -1159,7 +1165,7 @@ fn inline_rows(data: &Value, node: &NativeNode) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// 不重排插件自有行对象，键路径用于用户选择和动作身份。
+/// The reordering plugin does not manipulate the underlying data objects. The key paths are used for user selection and action identification purposes.
 fn row_key(row: &Value, node: &NativeNode) -> Option<String> {
     let key = match &node.kind {
         NativeNodeKind::List { key, .. }
@@ -1172,7 +1178,7 @@ fn row_key(row: &Value, node: &NativeNode) -> Option<String> {
         .filter(|key| !key.is_empty())
 }
 
-/// 可访问名称优先使用用户可读字段，只有表格才回退到第一列，稳定键不暴露为主文案。
+/// For accessible names, it is recommended to use fields that are readable by users. Only in cases where tables are necessary will the first column be used as the fallback option. Stable keys should not be exposed as the main text.
 fn row_accessible_label(row: &Value, node: &NativeNode) -> String {
     let field = match &node.kind {
         NativeNodeKind::List { title, .. } | NativeNodeKind::Tree { title, .. } => Some(title),
@@ -1186,7 +1192,7 @@ fn row_accessible_label(row: &Value, node: &NativeNode) -> String {
         .unwrap_or_else(|| crate::locale::text("集合行", "Collection row").to_string())
 }
 
-/// 激活动作按节点变体读取，避免用平铺字段猜测协议动作。
+/// Activate dynamic parsing based on node variants, avoiding the need to guess protocol actions through flat-field analysis.
 fn activation_action(node: &NativeNode) -> Option<&str> {
     match &node.kind {
         NativeNodeKind::List { on_activate, .. }
@@ -1196,13 +1202,13 @@ fn activation_action(node: &NativeNode) -> Option<&str> {
     }
 }
 
-/// 数据绑定从可选 `$` 后沿对象键读取，不执行插件表达式。
+/// Data binding reads values from the object keys starting after `$`; plugin expressions are not executed in this case.
 fn resolve_binding<'a>(data: &'a Value, path: &str) -> Option<&'a Value> {
     let path = path.strip_prefix('$').unwrap_or(path);
     path.split('.').try_fold(data, |value, key| value.get(key))
 }
 
-/// 只从集合节点的协议变体读取 source，避免把普通节点误判为 RPC 数据。
+/// Only read the source from the protocol variants of the collection nodes. This prevents mistakenly identifying ordinary nodes as RPC data.
 fn collection_source(node: &NativeNode) -> Option<CollectionSource> {
     match &node.kind {
         NativeNodeKind::List { source, .. }
@@ -1212,7 +1218,7 @@ fn collection_source(node: &NativeNode) -> Option<CollectionSource> {
     }
 }
 
-/// 在延迟构建上下文菜单时复用冻结的翻译映射，不捕获已结束的绘制借用。
+/// Reuse the frozen translation mapping when delaying the construction of the context menu, without capturing any completed drawing borrows.
 fn localize(translations: &BTreeMap<String, String>, text: &str) -> String {
     text.strip_prefix('%')
         .and_then(|text| text.strip_suffix('%'))
@@ -1221,7 +1227,7 @@ fn localize(translations: &BTreeMap<String, String>, text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
-/// 表格排序只比较标量值，复合 JSON 使用规范化文本维持确定顺序。
+/// Table sorting only compares scalar values. For complex JSON structures, normalized text is used to maintain a consistent order.
 fn compare_values(left: Option<&Value>, right: Option<&Value>) -> std::cmp::Ordering {
     match (left, right) {
         (Some(Value::Number(left)), Some(Value::Number(right))) => left

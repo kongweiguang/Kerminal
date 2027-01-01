@@ -1,4 +1,4 @@
-//! 配置文件恢复时的固定目录打开交互。
+//! Interaction for opening the fixed directory during configuration recovery.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::configuration_directory::ConfigurationDirectoryKind;
 use super::{PreferencesPanel, RecoveryDirectoryStatus};
 
 impl PreferencesPanel {
-    /// 通过固定目录用例请求系统文件管理器打开配置根；界面不拼路径也不写入恢复文件。
+    /// Request the system file manager to open the config root through the fixed-directory use case; the UI neither builds paths nor writes recovery files.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn open_recovery_configuration_directory(

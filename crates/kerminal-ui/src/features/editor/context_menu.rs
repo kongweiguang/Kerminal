@@ -1,4 +1,4 @@
-//! 文件编辑器右键菜单复用 GPUI Kit PopupMenu，统一主题和键盘操作上下文。
+//! The file editor’s right-click menu utilizes the GPUI Kit PopupMenu, ensuring consistent themes and keyboard interactions across different contexts.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::files::editor::SaveResolution;
 use super::workspace::FileEditorWorkspace;
 use crate::{locale, theme::ThemeTokens};
 
-/// 为编辑区装配带只读门禁的菜单项，动作仍分发给原编辑器以保留光标和选择。
+/// A menu item with a read-only gate is added to the editing area. The actions are still distributed to the original editor to maintain the cursor and selection.
 ///
 /// @author kongweiguang
 pub(super) fn editor_context_menu(
@@ -99,7 +99,7 @@ pub(super) fn editor_context_menu(
         )
 }
 
-/// 为编辑器内部文件标签提供路径复制和安全重载；目标取右键时捕获的 endpoint 与读取代次。
+/// Provide paths for internal file tags in the editor, as well as features for safe reloading. The target is determined by capturing the endpoint when right-clicking.
 ///
 /// @author kongweiguang
 pub(crate) fn editor_tab_context_menu(

@@ -2,7 +2,7 @@ use super::{EditorTabProjection, EditorWorkspaceProjection, workspace_projection
 use kerminal_domain::files::FileEndpoint;
 use std::path::PathBuf;
 
-/// 用稳定本机路径构造身份，避免测试快照依赖真实文件系统状态。
+/// Construct the identity using the stable local path to avoid testing the snapshot dependent on the actual file system state.
 ///
 /// @author kongweiguang
 fn local_endpoint(path: &str) -> FileEndpoint {
@@ -11,7 +11,7 @@ fn local_endpoint(path: &str) -> FileEndpoint {
     }
 }
 
-/// 只构造 Files 可见的标签字段，使回归聚焦投影变化而不复制编辑器状态。
+/// Only the tag fields that are visible to the Files will be created, ensuring that the regression focuses on projection changes rather than copying the editor state.
 ///
 /// @author kongweiguang
 fn tab(endpoint: FileEndpoint, active: bool) -> EditorTabProjection {
@@ -25,7 +25,7 @@ fn tab(endpoint: FileEndpoint, active: bool) -> EditorTabProjection {
     }
 }
 
-/// 版本号单独变化不应通知 FilesPane，也避免编辑器普通重绘产生空广播。
+/// If the version number changes independently, there is no need to notify FilesPane. This also helps prevent unnecessary broadcasts caused by the editor’s automatic redrawing process.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn unchanged_projection_content_does_not_trigger_an_event() {
     assert!(!workspace_projection_content_changed(&previous, &current));
 }
 
-/// 文件关闭和活动标签切换都改变 FilesPane 可见列表，需要推送最新快照。
+/// Both file closure and activity tag switching will change the visible list of FilesPane, requiring the latest snapshot to be pushed.
 ///
 /// @author kongweiguang
 #[test]

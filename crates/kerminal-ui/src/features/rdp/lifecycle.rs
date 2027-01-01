@@ -1,10 +1,10 @@
-//! RDP 会话打开、取消、重试与关闭的资源所有权。
+//! Resource ownership of RDP session open, cancel, retry, and close.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 固定尺寸只在宽高成对且未选自适应时生效，其余配置按窗口计算。
+/// Fixed size only takes effect when width and height come as a pair and auto-fit is not selected; other configurations follow the window.
 fn fixed_dimensions(display: &RdpDisplayOptions) -> Option<(u16, u16)> {
     if display.fullscreen {
         None
@@ -13,7 +13,7 @@ fn fixed_dimensions(display: &RdpDisplayOptions) -> Option<(u16, u16)> {
     }
 }
 
-/// 物理尺寸与 DPI 使用同一快照，未测量画布时保留安全的默认尺寸。
+/// Physical size and DPI use the same snapshot; a safe default size is kept before the canvas is measured.
 pub(super) fn display_dimensions(
     display: &RdpDisplayOptions,
     bounds: Option<Bounds<Pixels>>,
@@ -45,18 +45,18 @@ pub(super) fn display_dimensions(
     kerminal_application::connections::rdp_session::normalize_rdp_dimensions(width, height, percent)
 }
 
-/// 关闭 future 被取消或完成时释放并发门禁，超时后同一资源可重新等待。
+/// The concurrency gate is released when the close future is cancelled or completes, so the same resource can be awaited again after timeout.
 struct ClosingGuard(Arc<AtomicBool>);
 
 impl Drop for ClosingGuard {
-    /// 资源 owner 仍由视图持有，释放门禁不代表底层资源已经关闭。
+    /// The resource owner is still held by the view; releasing the gate does not mean the underlying resource is closed.
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
 }
 
 impl RdpSessionView {
-    /// 自适应尺寸独立于本地缩放；窗口变化仍合并，手动选项则立即请求。
+    /// Auto-fit size is independent of local scaling; window changes are still coalesced while manual options request immediately.
     pub(in crate::features::rdp) fn canvas_resized(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -68,7 +68,7 @@ impl RdpSessionView {
         }
         self.canvas_bounds = Some(bounds);
         self.scale_factor = scale_factor;
-        // 实际画布变窄可能触发工具栏图标布局，下一帧复用更新后的测量值。
+        // A narrower actual canvas may trigger toolbar icon layout; the next frame reuses the updated measurement.
         cx.notify();
         self.native_scroll = super::super::input::RdpViewportGeometry::clamp_native_scroll(
             f32::from(bounds.size.width),
@@ -115,7 +115,7 @@ impl RdpSessionView {
         .detach();
     }
 
-    /// 切换会话尺寸时取消旧防抖请求；自适应使用当前画布，预设不受 DPI 缩放。
+    /// Switching session size cancels the old debounced request; auto-fit uses the current canvas and presets are not DPI-scaled.
     pub(in crate::features::rdp) fn select_display_size(
         &mut self,
         fixed: Option<(u16, u16)>,
@@ -148,12 +148,12 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 等待打开结果的共享 future 同时供关闭流程持有，取消后不会遗失迟到会话的回收责任。
+    /// The shared future awaiting the open result is also held by the close flow, so cancelling never loses responsibility for reclaiming a late session.
     pub(in crate::features::rdp) fn connect(&mut self, cx: &mut Context<Self>) {
         self.connect_with_password(None, cx);
     }
 
-    /// 打开前以可取消的主机快照确定显示模式；密码只用于本次请求并由 Zeroizing 清除。
+    /// Before opening, the display mode is determined from a cancellable host snapshot; the password is used only for this request and cleared by Zeroizing.
     fn connect_with_password(
         &mut self,
         password: Option<Zeroizing<String>>,
@@ -173,11 +173,11 @@ impl RdpSessionView {
         let host_id = self.saved.host_id.clone();
         let bounds = self.canvas_bounds;
         let scale_factor = self.scale_factor;
-        // 等待当前连接的主机配置，不能用上次连接的固定/自适应模式发送 resize。
+        // Wait for the host configuration of the current connection; resize must not be sent with the fixed/auto-fit mode of the previous connection.
         self.display = None;
         let pending = PendingOpen::new();
         self.pending_open = Some(pending.clone());
-        // 新连接必须等待自己的元数据，不能沿用上一次握手的证书或剪贴板状态。
+        // A new connection must wait for its own metadata and cannot reuse the certificate or clipboard state of the previous handshake.
         self.metadata = RdpSessionMetadata {
             resolution: (0, 0),
             rtt_ms: None,
@@ -194,7 +194,7 @@ impl RdpSessionView {
             let result = executor
                 .run_cancellable(cancellation, move |cancel| async move {
                     let host = if let Some(hosts) = hosts {
-                        // 只读主机加载可安全取消；复用现有 token 而不让 UI 依赖 Tokio 宏。
+                        // Read-only host loading is safe to cancel; the existing token is reused instead of letting the UI depend on Tokio macros.
                         let loaded = cancel
                             .run_until_cancelled(hosts.load_host(&host_id))
                             .await
@@ -257,7 +257,7 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 事件流由应用执行器等待；每次只回投到建立它的会话代次。
+    /// The event stream is awaited by the application executor; each event is only delivered back to the session generation that established it.
     fn observe(&self, session: Arc<dyn RdpSessionHandle>, generation: u64, cx: &mut Context<Self>) {
         let mut stream = session.subscribe();
         let executor = self.executor.clone();
@@ -324,12 +324,12 @@ impl RdpSessionView {
         .detach();
     }
 
-    /// 断开与重连先确认旧资源已关闭；失败继续保留句柄供用户重试。
+    /// Disconnect and reconnect first confirm the old resource is closed; on failure the handle is kept for user retry.
     pub(in crate::features::rdp) fn disconnect(&mut self, reconnect: bool, cx: &mut Context<Self>) {
         self.disconnect_with_password(reconnect, None, cx);
     }
 
-    /// 认证失败后的输入仅随这次重试传递，旧会话关闭失败时立即零化。
+    /// Input after authentication failure is only passed with this retry and is zeroized immediately if closing the old session fails.
     pub(in crate::features::rdp) fn retry(&mut self, cx: &mut Context<Self>) {
         let password = self.password.update(cx, |input, _| input.take());
         if self.session.is_some() || self.pending_open.is_some() {
@@ -339,7 +339,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 重连必须先回收旧连接，并保持待用的一次性密码受零化所有权保护。
+    /// Reconnect must first reclaim the old connection and keep the pending one-time password under zeroizing ownership.
     fn disconnect_with_password(
         &mut self,
         reconnect: bool,
@@ -390,7 +390,7 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 取消连接并等待迟到打开结果，失败时宿主仍持有实体供重试关闭。
+    /// Cancels the connection and awaits the late open result; on failure the host still owns the entity for close retry.
     pub(in crate::features::rdp) fn begin_close(
         &mut self,
         deadline: Instant,
@@ -402,7 +402,7 @@ impl RdpSessionView {
         let guard = ClosingGuard(self.closing.clone());
         self.password.update(cx, |password, _| password.clear());
         if let Err(error) = self.release_capture() {
-            // 输入队列已失效也必须继续关闭会话，避免失焦错误永久阻止资源回收。
+            // The session must still close even if the input queue is already invalid, so a blur error never permanently blocks resource reclamation.
             self.detail = Some(error.public_message().to_owned());
         }
         self.reset_clipboard();

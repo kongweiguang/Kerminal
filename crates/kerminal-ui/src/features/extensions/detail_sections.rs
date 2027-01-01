@@ -1,5 +1,6 @@
-//! 扩展中心右侧详情的子区段与可复用渲染部件：操作分体菜单、反馈条、README、
-//! 权限声明页签与元信息属性表。
+//! The sub-segments on the right side of the center and the reusable rendering components: operate
+//! the split menu, feedback bar, README, permission statement tab, and meta information attribute
+//! table.
 //!
 //! @author kongweiguang
 
@@ -30,7 +31,7 @@ use kerminal_application::extensions::{
 };
 use kerminal_domain::plugins::PluginId;
 
-/// 扩展分体管理按钮的元素 ID 与待处理状态，避免多参函数散落重复保护逻辑。
+/// Extended split management buttons now have their element IDs and status information associated with pending tasks. This prevents duplicate protection logic from being applied to multiple parameters.
 ///
 /// @author kongweiguang
 pub(super) struct ExtensionButtonTarget {
@@ -42,7 +43,7 @@ pub(super) struct ExtensionButtonTarget {
 }
 
 impl ExtensionButtonTarget {
-    /// 组装目标扩展与按钮标识，保持调用点简洁可读。
+    /// Assemble the target components and button indicators, ensuring that the call points are simple and easy to read.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -63,7 +64,7 @@ impl ExtensionButtonTarget {
 }
 
 impl ExtensionsPage {
-    /// 统一构建扩展管理分体按钮与受保护数据清理菜单，消除三处重复的禁用门禁与下拉装配。
+    /// Unified construction of extended management buttons and protected data cleanup menus, eliminating duplicate disabled gate controls and dropdown components in three locations.
     ///
     /// @author kongweiguang
     fn build_manage_dropdown(
@@ -114,7 +115,7 @@ impl ExtensionsPage {
             })
     }
 
-    /// 已安装扩展的统一管理分段按钮：左侧执行启用/禁用，右侧下拉菜单收纳卸载与受保护的数据清理项。
+    /// The installed extended unified management segmentation button: On the left side, there are options to enable/disable it. On the right side, a dropdown menu allows you to select options for unmounting and cleaning protected data.
     ///
     /// @author kongweiguang
     pub(super) fn installed_manage_button(
@@ -151,8 +152,11 @@ impl ExtensionsPage {
         self.build_manage_dropdown(&target, false, true, button, cx)
     }
 
-    /// 未确认 drop-in 扩展的分体按钮：左侧执行显式确认并启用，右侧下拉菜单保留卸载与受保护数据清理。
-    /// 目录详情与本地详情共用同一实现，避免两边操作门禁漂移。
+    /// The split button for drop-in mode has not been confirmed yet: The left side requires
+    /// explicit confirmation and activation, while the right-side dropdown menu retains options for
+    /// unmounting and cleaning protected data. The directory details are implemented similarly to
+    /// the local details, to avoid any discrepancies in the operations of the gate between the two
+    /// sides.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_drop_in_button(
@@ -183,7 +187,7 @@ impl ExtensionsPage {
         self.build_manage_dropdown(&target, true, true, button, cx)
     }
 
-    /// 磁盘缺失、损坏或不受支持扩展的统一管理按钮：隐藏无效的启停入口，只保留卸载与受保护数据清理。
+    /// A unified management button for disks that are missing, damaged, or not supported by the extended storage: Hides invalid start/stop entries, retaining only the unmount function and protected data cleanup.
     ///
     /// @author kongweiguang
     pub(super) fn installed_unavailable_button(
@@ -212,7 +216,7 @@ impl ExtensionsPage {
         self.build_manage_dropdown(&target, false, false, button, cx)
     }
 
-    /// 对象级反馈只在反馈来源与当前详情完全一致时出现；没有归属的状态由页头弹层承载。
+    /// Object-level feedback only appears when the source of the feedback is exactly consistent with the current details. States that do not have a specific attribution are displayed in the popover at the top of the page.
     ///
     /// @author kongweiguang
     pub(super) fn feedback_block(
@@ -259,7 +263,7 @@ impl ExtensionsPage {
         Some(block.into_any_element())
     }
 
-    /// README 失败只影响正文并保留重试入口；加载中返回 `None`，避免插入空元素制造额外间距。
+    /// README failures only affect the main text section, with a retry mechanism still available. If `None` is returned during loading, avoid inserting empty elements to prevent creating unnecessary spacing.
     ///
     /// @author kongweiguang
     pub(super) fn readme_section(
@@ -316,7 +320,7 @@ impl ExtensionsPage {
     }
 }
 
-/// 判定“删除扩展数据…”是否受生命周期保护以及禁用原因，防止对仍启用或未卸载生效的插件误清数据。
+/// Determine whether the "deleting extended data..." operation is protected by the lifecycle and the reason for its disabling. This helps prevent accidental deletion of plugins that are still enabled or have not been unmounted.
 ///
 /// @author kongweiguang
 pub(super) fn delete_data_protection(
@@ -362,7 +366,7 @@ pub(super) fn delete_data_protection(
     }
 }
 
-/// 在途写操作忙态指示器：安装进度已有专门行内表达，其他写阶段在详情头部展示紧凑微调与阶段文案。
+/// In-transit writing operation status indicator: The progress of the installation process is described in a dedicated section. For other stages of writing, details are presented in a concise manner at the top of the page, along with relevant stage descriptions.
 ///
 /// @author kongweiguang
 pub(super) fn write_status_indicator(
@@ -400,7 +404,7 @@ pub(super) fn write_status_indicator(
     )
 }
 
-/// 统一构建管理分体菜单中的“卸载”与受生命周期保护的“删除扩展数据…”，消除多处重复菜单定义。
+/// Unify the definitions of "unmount" in the unified build management menu with "Delete Extended Data...", which is protected by the lifecycle. This eliminates duplicate menu definitions in multiple places.
 ///
 /// @author kongweiguang
 pub(super) fn manage_dropdown_menu(
@@ -451,7 +455,7 @@ pub(super) fn manage_dropdown_menu(
     menu
 }
 
-/// 未选择扩展时的安静空态，图标槽尺寸跟随当前 `rem` 缩放。
+/// In the quiet mode where expansion is not selected, the size of the icon slots follows the scaling of the current `rem`.
 ///
 /// @author kongweiguang
 pub(super) fn render_empty_detail(
@@ -491,8 +495,10 @@ pub(super) fn render_empty_detail(
         .into_any_element()
 }
 
-/// 详情身份头：固定比例图标容器在左，右侧依次排列标题、元信息行与动作行，
-/// 图标未到达前占位一致，不改变头部高度或正文起点。
+/// Details identity header: The icon container is placed on the left in a fixed proportion. Title,
+/// meta information rows, and action rows are arranged on the right side in sequence. The
+/// placeholder remains unchanged until the icons are displayed; the height of the header or the
+/// starting point of the text does not change.
 ///
 /// @author kongweiguang
 pub(super) fn detail_header(
@@ -546,7 +552,7 @@ pub(super) fn detail_header(
         .into_any_element()
 }
 
-/// 权限页签正文：顶部访问级别摘要条 + 细分隔线隔开的逐项权限表。
+/// In the Permissions tab, the main section displays a summary of access levels at the top, with individual permissions listed separately, separated by dividing lines.
 ///
 /// @author kongweiguang
 pub(super) fn detail_permissions_view(
@@ -667,7 +673,7 @@ pub(super) fn detail_permissions_view(
     section.into_any_element()
 }
 
-/// 其他信息页签：用双列属性表呈现扩展标识、版本、发布时间、兼容 API、分类与来源。
+/// Other Information tab: Displays additional information such as extension identifier, version, release date, compatible APIs, category, and source.
 ///
 /// @author kongweiguang
 pub(super) fn detail_info_view(
@@ -763,7 +769,7 @@ pub(super) fn detail_info_view(
     detail_meta_table(rows, mono_font, theme)
 }
 
-/// 双列元信息表：左列按当前 `rem` 缩放固定宽度，右列自适应折行；行间用 1px 细线分隔。
+/// Dual-column metadata table: The left column displays values at a fixed width, adjusted according to the current `rem` value. The right column automatically wraps to the next line when necessary. Lines are separated by 1-pixel thin borders.
 ///
 /// @author kongweiguang
 pub(super) fn detail_meta_table(
@@ -806,7 +812,7 @@ pub(super) fn detail_meta_table(
     table.into_any_element()
 }
 
-/// 权威状态未知时所有详情共用的停写说明；恢复路径统一指向页头的刷新状态。
+/// Instructions for pausing updates when the authority status is unknown. The recovery path always points to the refresh state at the top of the page.
 pub(super) fn state_error_note(error: &str, theme: ThemeTokens) -> AnyElement {
     div()
         .text_size(theme.text_xs)
@@ -820,7 +826,7 @@ pub(super) fn state_error_note(error: &str, theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// pending 变更统一提示重启，不把排队状态伪装成已生效。
+/// For all pending changes, a unified prompt for restarting will be displayed. The queuing status will not be disguised as having been successfully applied.
 pub(super) fn pending_restart_text(theme: ThemeTokens) -> AnyElement {
     div()
         .text_size(theme.text_xs)
@@ -832,7 +838,7 @@ pub(super) fn pending_restart_text(theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// 外部仓库与更新日志链接只接受无凭据的 HTTPS 地址；使用轻量行内样式与发布者并排。
+/// For linking external repositories with update logs, only HTTPS addresses without credentials are accepted. The layout should be simple, with the publisher listed alongside the other items.
 ///
 /// @author kongweiguang
 pub(super) fn external_link(

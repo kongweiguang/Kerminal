@@ -1,4 +1,4 @@
-//! 设置颜色选择器的 HSV 映射、输入事件和 retained state 回归。
+//! Set the HSV mapping for the color selector, input events, and retained states to regression.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use super::{ColorPickerView, PickerFormat, hsla_to_hsv, hsv_to_hsla, numeric_values};
 
-/// 颜色写回配置前会经过 HSLA 表示；这些样本锁住字节舍入和半透明 alpha 的往返稳定性。
+/// The colors are processed through HSLA before being written back to the configuration. These samples ensure that the stability of byte rounding and semi-transparent alpha values is maintained throughout the entire process.
 ///
 /// @author kongweiguang
 #[test]
@@ -26,7 +26,7 @@ fn hex_roundtrip_preserves_rgb_bytes_and_alpha() {
     }
 }
 
-/// 中文和 emoji 可作为输入法中间态；按 ASCII HEX 拒绝，且不能在 UTF-8 字节边界 panic。
+/// Chinese characters and emojis can be used as intermediate states during input processing. Users can reject input using ASCII/HEX format, and should avoid panicking at byte boundaries within UTF-8 encoding.
 ///
 /// @author kongweiguang
 #[test]
@@ -37,7 +37,7 @@ fn hex_parser_rejects_unicode_at_six_and_eight_byte_lengths() {
     }
 }
 
-/// 用生产 retained view 挂载共享 picker，并打开真实 Popover 以供输入事件命中。
+/// Use the produced retained view to mount the shared picker, and open the actual Popover for entering event details.
 fn mount_picker(
     app: &mut TestAppContext,
 ) -> (
@@ -71,7 +71,7 @@ fn mount_picker(
     (picker, view, visual)
 }
 
-/// 等待 retained 状态更新并绘制两帧，让实体观察与输入焦点完成同步。
+/// Wait for the retained state to be updated, and draw two frames to ensure that the entity’s observations are synchronized with the input focus.
 fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     for _ in 0..2 {
@@ -79,7 +79,7 @@ fn draw(visual: &mut VisualTestContext) {
     }
 }
 
-/// 通过实际键盘输入替换受控字段内容，不直接调用业务颜色更新方法。
+/// The content of the controlled fields is updated through actual keyboard input, rather than directly invoking the business-related color update mechanism.
 fn type_into_input(
     visual: &mut VisualTestContext,
     input: &Entity<gpui_kit::component::input::InputState>,
@@ -95,7 +95,7 @@ fn type_into_input(
     draw(visual);
 }
 
-/// 读取 retained 数值字段的当前文本，用于比较模式切换和外部颜色变化后的投影。
+/// Read the current text of the “retained value” field. This text is used for comparing the projection after mode switching or changes in external colors.
 fn numeric_input_texts(
     visual: &mut VisualTestContext,
     view: &Entity<ColorPickerView>,
@@ -109,7 +109,7 @@ fn numeric_input_texts(
     })
 }
 
-/// 让一项控制格式状态，并等待 ColorPickerView 的实体观察刷新未聚焦字段。
+/// Let it focus on a control format state, and wait for the ColorPickerView entity to observe and refresh the unfocused fields.
 fn set_format(
     visual: &mut VisualTestContext,
     picker: &Entity<ColorPickerState>,
@@ -122,7 +122,7 @@ fn set_format(
     draw(visual);
 }
 
-/// 用 RGB 数据检查 HSV 平面四角及递增色相顺序，锁住坐标轴方向和非镜像转换。
+/// Use RGB data to check the four corners of the HSV plane, and arrange the colors in ascending hue order. Also, ensure that the coordinate axes are aligned correctly, and there are no mirror reflections during the conversion process.
 #[test]
 fn hsv_plane_corners_and_hue_order_match_color_wheel() {
     let corners = [
@@ -157,7 +157,7 @@ fn hsv_plane_corners_and_hue_order_match_color_wheel() {
     }
 }
 
-/// 真实 RGB、HSL 和 HEX 输入都写回原 ColorPickerState，并沿共享事件发出提交颜色。
+/// The actual RGB, HSL, and HEX values are written back into the original ColorPickerState, and the submitted colors are sent along with the shared events.
 #[gpui_kit::test]
 fn real_rgb_hsl_and_hex_input_update_shared_picker_and_emit_change(app: &mut TestAppContext) {
     let (picker, view, visual) = mount_picker(app);
@@ -204,7 +204,7 @@ fn real_rgb_hsl_and_hex_input_update_shared_picker_and_emit_change(app: &mut Tes
     assert!(!visual.update(|_, app| picker.read(app).is_open()));
 }
 
-/// 切换 RGB/HSL 并由 picker 外部更新颜色时，所有未聚焦字段都跟随共享值刷新。
+/// When switching between RGB/HSL and updating the colors from outside the picker, all unfocused fields will be updated accordingly.
 #[gpui_kit::test]
 fn format_changes_and_external_color_updates_refresh_unfocused_inputs(app: &mut TestAppContext) {
     let (picker, view, visual) = mount_picker(app);

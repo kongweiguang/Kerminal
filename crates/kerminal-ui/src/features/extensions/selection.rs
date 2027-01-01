@@ -1,7 +1,9 @@
-//! 扩展页面的选择状态、README 按需读取、串行图标队列与宽窄布局焦点交接。
+//! The selection state of the expanded page, reading the README as needed, and the transition between the serial icon queue and the width-based layout focus.
 //!
-//! 图标与 README 均按代次与取消令牌隔离，离开页面、切换条目或目录换代时立即
-//! 失效迟到回执；结果到达前使用固定尺寸占位，避免排版与列表行高抖动。
+//! The icons and README are isolated from each other by generation and cancel tokens. They become
+//! invalid immediately when the page is left, entries or directories are switched, or generations
+//! are changed. Fixed-sized placeholders are used before the results arrive to avoid
+//! inconsistencies in layout and list line heights due to jitter.
 //!
 //! @author kongweiguang
 
@@ -20,16 +22,16 @@ use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
-    /// 打开详情的选择入口；详情一旦打开就实际挂载，因此 README 可以读取。
+    /// Open the selection entry for details; once the details are opened, they will be actually mounted, so README can be read.
     ///
     /// @author kongweiguang
     pub(super) fn select(&mut self, entry: SelectedEntry, cx: &mut Context<Self>) {
         self.select_entry(entry, true, true, cx);
     }
 
-    /// 选择与“是否打开详情”分开：窄窗方向键只移动高亮，Enter 或点击才进入详情。
+    /// It’s better to separate the options between “whether to open details” and “whether to enable detailed information display”. In the narrow window mode, the direction keys will only highlight the selected item; you need to press Enter or click to access the details.
     ///
-    /// 同一项重复点击/Enter 且详情已可见时不重置滚动位置，也不重复发起 README 请求。
+    /// If the same click/Enter operation is performed again, and the details are already visible, then the scrolling position will not be reset, and no additional requests for the README file will be made.
     ///
     /// @author kongweiguang
     pub(super) fn select_entry(
@@ -69,7 +71,7 @@ impl ExtensionsPage {
         self.load_readme(cx);
     }
 
-    /// 切换详情页签并回到顶部，避免沿用上一页签的滚动偏移。
+    /// Switch to the “Details” tab and return to the top of the page. This prevents the continuation of the scrolling offset from the previous tab.
     ///
     /// @author kongweiguang
     pub(super) fn select_detail_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
@@ -81,7 +83,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 显式重试针对当前选择重新读取 README，覆盖同项去重标记。
+    /// Explicit retry involves rereading the README file for the current selection, replacing any duplicate entries with new ones.
     ///
     /// @author kongweiguang
     pub(super) fn retry_readme(&mut self, cx: &mut Context<Self>) {
@@ -91,7 +93,7 @@ impl ExtensionsPage {
         self.load_readme(cx);
     }
 
-    /// 发起当前选择的 README 读取；调用方负责确认详情可见且存在目录条目。
+    /// Initiating the reading of the currently selected README file. The caller must ensure that all details are visible and that there are valid directory entries present.
     ///
     /// @author kongweiguang
     fn load_readme(&mut self, cx: &mut Context<Self>) {
@@ -149,7 +151,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 详情因宽窄转换或重新进入而真正可见时按需补读一次 README。
+    /// The details of the README file will become visible once there is a transition between different widths or when re-entering the text. You can read the README file again as needed.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_readme_for_visible_detail(
@@ -163,7 +165,7 @@ impl ExtensionsPage {
         self.load_readme(cx);
     }
 
-    /// 为已安装记录与可浏览目录条目串行补取图标；到达前统一使用固定占位防止抖动。
+    /// Serially supplement icons for the installed records and the browsable directory entries; use fixed placeholders before reaching them to prevent jitter.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_icons(&mut self, cx: &mut Context<Self>) {
@@ -312,7 +314,7 @@ impl ExtensionsPage {
         .detach();
     }
 
-    /// 把条目身份投影成行首与详情头共用的图标，未加载或失败统一回退 Puzzle。
+    /// Project the entry identifier as an icon shared between the header and details section. If the item is not loaded or fails, it will be returned to the fallback state.
     ///
     /// @author kongweiguang
     pub(super) fn entry_icon(&self, selection: &SelectedEntry) -> ToolIcon {
@@ -336,7 +338,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 挂载面切换时把焦点交给仍可见的一侧；只在边沿执行，不按帧抢焦点。
+    /// When switching the mount surface, focus is transferred to the side that is still visible. This operation is performed only at the edges, without competing for focus per frame.
     ///
     /// @author kongweiguang
     pub(super) fn hand_over_focus_on_layout_change(
@@ -378,7 +380,7 @@ impl ExtensionsPage {
         });
     }
 
-    /// 目录替换后按当前目录、安装记录与孤儿数据集合核对选中项，失效则清空。
+    /// After the directory is replaced, please verify the selected items against the current directory, installation records, and orphan data sets. If any items are invalid, please clear them.
     ///
     /// @author kongweiguang
     pub(super) fn prune_selection(&mut self, cx: &mut Context<Self>) {
@@ -413,7 +415,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 目录替换后收敛分类筛选并失效旧目录图标缓存。
+    /// After the directory is replaced, the classification filtering mechanism becomes ineffective. Additionally, the cache related to the old directory icons is also lost.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_catalog_change(&mut self, cx: &mut Context<Self>) {
@@ -438,7 +440,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 列表和详情共用同一受信目录记录；未确认的手动投放优先走本地确认分支。
+    /// The list and detailed information use the same recipient directory record. Manual submissions that have not been confirmed will be processed first through the local confirmation mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn selected_plugin(&self) -> Option<&CatalogPlugin> {
@@ -455,7 +457,7 @@ impl ExtensionsPage {
         })
     }
 
-    /// 行高亮按完整选择来源比较。
+    /// Click to select all sources for comparison.
     pub(super) fn row_selected(&self, entry: &SelectedEntry) -> bool {
         self.selected.as_ref() == Some(entry)
     }

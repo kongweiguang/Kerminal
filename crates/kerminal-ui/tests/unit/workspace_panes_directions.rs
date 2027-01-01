@@ -1,4 +1,4 @@
-//! 分屏按钮与主机选择必须发出原 pane 的稳定方向意图。
+//! The split pane button and host selection must convey a stable direction intention similar to that of the original pane.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use crate::keybindings::KeybindingAction;
 use gpui_kit::assets::IconName;
 use kerminal_domain::{identity::PaneId, workspace::SplitDirection};
 
-/// 类型化方向保留来源 PaneId 与插入位置，不依赖之后的焦点变化。
+/// The typification approach retains the source PaneId and insertion position, without relying on any subsequent changes in focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,7 +66,7 @@ fn split_directions_keep_pane_identity_and_explicit_order() {
     );
 }
 
-/// 目标选择入口只携带触发 pane 和方向意图，确认前不生成资源或切换 pane。
+/// The target selection interface only carries information regarding the trigger event and direction intentions. No resources are generated, nor do any panes are switched before confirmation.
 ///
 /// @author kongweiguang
 #[test]
@@ -90,7 +90,7 @@ fn target_picker_request_keeps_the_original_pane_and_direction() {
     );
 }
 
-/// 列/行图标固定表示分屏轴，布局状态变化不会把按钮图形翻转成抽屉箭头。
+/// The column/row icons fixedly represent the split pane axes. Changes in the layout state will not cause the button icons to transform into drawer arrows.
 ///
 /// @author kongweiguang
 #[test]
@@ -102,8 +102,11 @@ fn split_icons_remain_fixed_for_each_axis() {
     assert_eq!(split_button_icon(SplitDirection::Vertical), IconName::Rows2);
 }
 
-/// 分屏页头“更多终端操作”菜单固定三组实用动作；单分屏或候选锁定时禁用多分屏动作，
-/// 录制/导出服务未装配时禁用对应项，文案随放大状态切换且不增减条目。
+/// The "More Terminal Operations" menu on the split pane page contains three fixed functions.
+/// Multiple split pane operations are disabled when a single split pane is selected or a lock is in
+/// place. Corresponding functions are also disabled when recording/exporting services are not
+/// available. The text content changes with the zoom level, but the number of entries remains
+/// unchanged.
 ///
 /// @author kongweiguang
 #[test]

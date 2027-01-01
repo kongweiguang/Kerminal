@@ -1,4 +1,4 @@
-//! 根窗口中的广播与终端日志动作编排。
+//! Orchestration of broadcast and terminal log actions in the root window.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use super::terminal_tools_runtime::{
     resolve_owner,
 };
 
-/// 广播和日志回执回到发起动作的子视图，不借用全局工具实体或当前活动 Tab。
+/// Broadcast and log receipts return to the child view that initiated the action, never borrowing global tool entities or the currently active tab.
 pub(super) fn handle_terminal_tools_event_from(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -63,7 +63,7 @@ pub(super) fn handle_terminal_tools_event_from(
     }
 }
 
-/// 广播绑定在启动时固定为 pane 当前 UI owner/generation；异步验证不得将重连后的新代次悄悄纳入。
+/// Broadcast bindings are pinned at startup to the pane's current UI owner/generation; asynchronous validation must never silently include a post-reconnect new generation.
 fn start_broadcast(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -206,7 +206,7 @@ pub(super) struct BroadcastStartValidation {
     pub(super) binding_failures: Vec<SessionId>,
 }
 
-/// 先校验会话仍在运行，再逐个确认服务上下文仍匹配启动瞬间捕获的 UI owner 与代次。
+/// Verifies the session is still running first, then confirms one by one that the service context still matches the UI owner and generation captured at startup.
 pub(super) async fn validate_broadcast_start(
     sessions: &dyn SessionService,
     bindings: Vec<UiSessionBinding>,
@@ -242,7 +242,7 @@ pub(super) async fn validate_broadcast_start(
     })
 }
 
-/// 只接受启动事件时已注册的 UI pane binding；没有可验证 owner 的会话不能加入广播。
+/// Only accepts UI pane bindings already registered at the startup event; sessions without a verifiable owner cannot join the broadcast.
 pub(super) fn capture_broadcast_bindings(
     root: &RootView,
     session_ids: &[SessionId],
@@ -267,7 +267,7 @@ pub(super) fn capture_broadcast_bindings(
     }
 }
 
-/// 当前注册项必须仍与启动时快照完全相同，避免迟到校验覆盖 pane 的重连代次。
+/// The current registration must still exactly match the startup snapshot, so late validation cannot overwrite the pane's reconnect generation.
 pub(super) fn stale_registered_broadcast_targets(
     root: &RootView,
     bindings: &[UiSessionBinding],
@@ -286,7 +286,7 @@ pub(super) fn stale_registered_broadcast_targets(
         .collect()
 }
 
-/// 保持广播目标必须是精确的 UI owner binding，而不是仅有相同 SessionId 的新注册项。
+/// A retained broadcast target must be the exact UI owner binding, not a new registration that merely shares the same SessionId.
 fn broadcast_binding_is_current(
     expected: &UiSessionBinding,
     registered: Option<&UiSessionBinding>,
@@ -294,12 +294,12 @@ fn broadcast_binding_is_current(
     is_ui_owned_binding(expected) && registered == Some(expected)
 }
 
-/// 仅接受明确 UI owner；Agent、MCP 和 service 会话不是可见 pane 的广播目标。
+/// Only explicit UI owners are accepted; Agent, MCP and service sessions are not broadcast targets of visible panes.
 fn is_ui_owned_binding(binding: &UiSessionBinding) -> bool {
     matches!(&binding.owner, SessionOwner::Ui { .. })
 }
 
-/// 服务校验必须与捕获时的 session、真实 owner 和重连代次完全相同。
+/// Service validation must exactly match the session, real owner and reconnect generation captured at the time.
 fn ui_binding_matches_context(
     expected: &UiSessionBinding,
     context: &TerminalCommandContext,
@@ -310,7 +310,7 @@ fn ui_binding_matches_context(
         && context.session_generation == expected.session_generation
 }
 
-/// 把绑定缺失或重连的目标列给用户，避免静默改绑到新运行时。
+/// Lists targets whose bindings are missing or reconnected for the user, avoiding silent re-binding to the new runtime.
 fn broadcast_binding_failure_message(session_ids: &[SessionId]) -> String {
     let targets = session_ids
         .iter()
@@ -324,7 +324,7 @@ fn broadcast_binding_failure_message(session_ids: &[SessionId]) -> String {
     .to_string()
 }
 
-/// 停止接收新广播输入并只更新发起控件，避免状态写到非活动工具视图。
+/// Stops accepting new broadcast input and only updates the initiating control, so state is never written to a non-active tool view.
 fn stop_broadcast(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -346,7 +346,7 @@ fn stop_broadcast(
     cx.notify();
 }
 
-/// 仅清除尚未启动的目标草稿，活动广播必须通过 Stop 明确结束。
+/// Only clears target drafts that have not started; an active broadcast must be ended explicitly through Stop.
 fn cancel_broadcast_draft(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -380,7 +380,7 @@ fn cancel_broadcast_draft(
     cx.notify();
 }
 
-/// 只报告队列确认撤销的待发送事件，不暗示正在执行的写入已中断或全部排空。
+/// Only reports pending events the queue confirmed as revoked, never implying in-flight writes were interrupted or fully drained.
 fn broadcast_stop_summary(cancelled_events: usize) -> String {
     if cancelled_events == 0 {
         crate::locale::text(
@@ -397,7 +397,7 @@ fn broadcast_stop_summary(cancelled_events: usize) -> String {
     }
 }
 
-/// 将失效目标与具体生命周期一一列出，便于用户调整选择后重试。
+/// Lists invalid targets alongside their concrete lifecycles, so the user can adjust the selection and retry.
 fn broadcast_target_failure_message(checks: &[BroadcastTargetCheck]) -> String {
     let failures = checks
         .iter()
@@ -445,7 +445,7 @@ struct LogActionResult {
     error: Option<String>,
 }
 
-/// 为工具栏和快捷键串行执行日志用例；变更前核对原会话代次，失败后回读状态以闭合不确定结果。
+/// Serializes log use cases for the toolbar and shortcuts; verifies the original session generation before mutation, and reads back state after failure to close out uncertain results.
 ///
 /// @author kongweiguang
 pub(super) fn run_log_action(
@@ -678,7 +678,7 @@ pub(super) fn run_log_action(
     root.terminal_tools_runtime.install_task(&request, task);
 }
 
-/// 只从仍然注册的 pane/Agent 工具视图读取 session 绑定，避免广播或日志借用当前焦点推断目标。
+/// Only reads session bindings from still-registered pane/Agent tool views, so broadcast or log never infers targets by borrowing the current focus.
 fn source_owner(
     root: &RootView,
     source: &Entity<TerminalToolsView>,
@@ -688,7 +688,7 @@ fn source_owner(
     resolve_owner(root, source, &session_id, cx)
 }
 
-/// 只接受目标仍在共享会话表且 Running 的 start 请求，避免给已关闭会话创建空日志。
+/// Only accepts start requests whose target is still in the shared session table and Running, avoiding empty logs for already-closed sessions.
 async fn find_running_session(
     sessions: &dyn SessionService,
     session_id: &SessionId,
@@ -705,7 +705,7 @@ async fn find_running_session(
     Ok(session)
 }
 
-/// 从会话创建时可信的 target 元数据生成日志头，不读取终端正文推断 shell 或工作目录。
+/// Generates the log header from target metadata trusted at session creation, never reading terminal content to infer the shell or working directory.
 fn session_log_metadata(session: &SessionInfo) -> (String, Option<String>) {
     match &session.target {
         SessionTarget::Local(LocalSessionTarget {

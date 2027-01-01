@@ -1,4 +1,4 @@
-//! Agent 右栏的紧凑入口页、历史列表、待发送预览与状态反馈。
+//! The compact entry page, history list, preview for sending, and status feedback in the right rail of the agent.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ use super::{
     AgentsPanel, header::header_session_title,
 };
 
-/// 一项历史筛选按钮的稳定身份、双语文案和实时计数；theme 与 GPUI 上下文仍显式传入。
+/// It includes a stable identity for the historical filtering button, support for both languages, and real-time counting functions. The theme and GPUI context are still explicitly passed in as parameters.
 ///
 /// @author kongweiguang
 struct HistoryFilterOption {
@@ -58,39 +58,44 @@ struct HistoryFilterOption {
     mode: AgentHistoryMode,
 }
 
-/// 历史区默认展示三条完整行；视口高度固定，记录数量变化不能移动上方入口。
+/// The History section displays three complete rows by default. The height of the viewport is fixed, and the number of records displayed cannot be changed without affecting the position of the upper entry.
 const HISTORY_VISIBLE_ROWS: usize = 3;
 
-/// 行式列表右侧始终为滚动条预留的 gutter；用固定物理像素与 Kit 滚动条宽度对齐，
-/// 不随 rem 放大，避免 3→4 条时正文横向回流。
+/// The right side of the list always contains a scrollbar-suitable space. This space is aligned
+/// with the width of the Kit scrollbar, and does not scale with the rem size. This ensures that
+/// when there are three or four items listed, the text remains horizontally arranged.
 const HISTORY_SCROLLBAR_GUTTER: Pixels = px(16.);
 
-/// 两行紧凑行高：第一行标题与常驻操作共用真实 Button 高度，第二行身份与状态单行。
-/// 普通态和 rename 态都按同一预算取整，输入框高度也计入，避免逐条内容撑高或裁掉按钮。
+/// Two lines of compact text: The first line contains the title and other persistent elements,
+/// using the same height as the actual button. The second line contains information about identity
+/// and status. Both normal and renamed states are processed with the same precision; the height of
+/// the input fields is also taken into account, ensuring that buttons aren’t stretched or cut too
+/// much due to the varying lengths of individual elements.
 ///
 /// @author kongweiguang
 fn history_row_height(theme: ThemeTokens, rem: Pixels) -> Pixels {
-    // 上下 p_2 合计 1rem；两行之间保留 gap_1，让标题行和身份行不互相挤压。
+    // The total height of p_2 is 1rem. A gap of gap_1 is maintained between the two rows, ensuring that the header row and identity row do not overlap each other.
     let padding = rem * 1.0;
     let row_gap = rem * 0.25;
-    // 管理按钮为 Kit 默认 2rem 图标按钮；标题升至 text_sm 后仍落入同一行高预算。
+    // The management button uses the default 2rem icon size. Even when the font size is increased to text_sm, it still remains in the same line of text.
     let first_row = (rem * 2.)
         .max(theme.text_sm * 1.5)
         .max(theme.metrics.control_height);
-    // 第二行文字固定 1.25 行高；14px 下限保证小字号下仍有可读的点击行。
+    // The second line of text has a fixed height of 1.25 lines. The minimum font size of 14px ensures that even at smaller sizes, the clickable text remains readable.
     let second_row = (theme.text_xs * 1.25).max(px(14.));
     (padding + first_row + row_gap + second_row).ceil()
 }
 
-/// 视口高度恒为三条行高；行式列表没有外框，不再补偿不存在的上下边框。
+/// The height of the viewport remains constant, being equal to the height of three lines. The line-based list has no outer border, and therefore no compensation is provided for the absence of upper and lower borders.
 ///
 /// @author kongweiguang
 fn history_viewport_height(theme: ThemeTokens, rem: Pixels) -> Pixels {
     history_row_height(theme, rem) * HISTORY_VISIBLE_ROWS as f32
 }
 
-/// 历史行表面只在真实选中和中性悬停之间切换；选中优先于悬停，
-/// 让“已附着”和“指针经过”保持不同语义。
+/// The historical cursor behavior only switches between the selected state and the hovering state.
+/// In other words, selection takes precedence over hovering, ensuring that “attached” and “past the
+/// cursor” have distinct meanings.
 ///
 /// @author kongweiguang
 fn history_row_surface(theme: ThemeTokens, active: bool, hovered: bool) -> gpui_kit::Hsla {
@@ -103,8 +108,10 @@ fn history_row_surface(theme: ThemeTokens, active: bool, hovered: bool) -> gpui_
     }
 }
 
-/// 行分隔线绝对定位，不参与行高预算；左右内缩并避开滚动条 gutter，
-/// 避免像外框一样包住整行，也避免滚动条出现时压住分隔线。
+/// The row separator line is positioned using absolute positioning, and does not contribute to the
+/// overall row height budget. The left and right margins are reduced accordingly, ensuring that the
+/// separator line remains visible without covering the entire row. This also prevents the separator
+/// line from being obscured when the scroll bar appears.
 ///
 /// @author kongweiguang
 fn history_row_separator(theme: ThemeTokens, rem: Pixels) -> impl IntoElement {
@@ -117,8 +124,10 @@ fn history_row_separator(theme: ThemeTokens, rem: Pixels) -> impl IntoElement {
         .bg(theme.border.opacity(0.5))
 }
 
-/// 第二行身份文案：当前目标筛选下省略重复的“当前目标”，全部筛选才补归属；
-/// 完整身份始终保留 scope，供 tooltip 和可访问名称使用。
+/// Second line of identity information: The current target filters out duplicate entries. Only
+/// those that have been fully filtered are included in the result. The complete identity
+/// information still retains the “scope” field, which is used in tooltips and for easy access by
+/// users.
 ///
 /// @author kongweiguang
 fn history_metadata_text(
@@ -129,8 +138,10 @@ fn history_metadata_text(
     is_current_target: bool,
 ) -> (String, String) {
     let full = format!("{provider} · {scope} · {time}");
-    // 当前目标筛选里所有可见行都属于当前目标，重复文案没有信息量；
-    // 但异常情况下若行不属于当前目标，仍保留 scope，避免身份丢失。
+    // All visible rows in the current target filter belong to the current target. Duplicate entries
+    // contain no useful information. However, in case a row does not belong to the current target,
+    // the “scope” parameter is still retained, to avoid any potential issues related to identity
+    // verification.
     let display = if mode == AgentHistoryMode::CurrentTarget && is_current_target {
         format!("{provider} · {time}")
     } else {
@@ -140,9 +151,11 @@ fn history_metadata_text(
 }
 
 impl Render for AgentsPanel {
-    /// 根容器透出唯一工具宿主的材质，Agent 终端及卡片继续使用各自的内容表面。
-    /// 运行态终端故障由顶栏状态行独占呈现，不再在底部重复绘制；入口页的错误或可取消忙态
-    /// 采用底部覆层条，绝不推挤上方居中入口基线。
+    /// The root container exposes the material of the unique tool host. The Agent terminal and
+    /// cards continue to use their respective surfaces. Faults in the running terminal are
+    /// displayed exclusively on the top bar status line, without being repeated at the bottom.
+    /// Errors or cancelable states are indicated by a bottom overlay bar, ensuring that they do not
+    /// crowd the centrally positioned entrance bar above.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -186,7 +199,7 @@ impl Render for AgentsPanel {
         if has_send_section {
             panel = panel.child(self.render_pending_send(theme, cx));
         }
-        // 运行态终端故障已由顶栏 #agents-terminal-status-row 唯一呈现，此处仅作非运行态兜底。
+        // The failure of the running terminal is uniquely presented in the top bar #agents-terminal-status-row. This section only serves as a fallback for non-running terminals.
         if !terminal_attached && let Some(feedback) = self.visible_terminal_feedback() {
             panel = panel.child(render_terminal_feedback(theme, feedback.message.clone()));
         }
@@ -245,7 +258,7 @@ impl Render for AgentsPanel {
 }
 
 impl AgentsPanel {
-    /// 将 Pending/Unknown 的下一步直接呈现，并标明所属会话标题，避免在多会话场景下误判对象。
+    /// Present the next steps of the Pending/Unknown state directly, and indicate the session title associated with them. This prevents misjudgment of objects in multi-session scenarios.
     ///
     /// @author kongweiguang
     fn render_recovery_banner(
@@ -329,7 +342,7 @@ impl AgentsPanel {
             )
     }
 
-    /// 只将仍选中的 Agent 运行态错误写入该面板，丢弃已切换或已归档会话的迟到结果。
+    /// Only errors of agents that are still selected and in the running state will be written to this panel. Late results of sessions that have been switched or archived will be discarded.
     ///
     /// @author kongweiguang
     pub fn report_terminal_failure(
@@ -349,7 +362,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// Root 将终端操作的 typed 回执与业务状态分离，且不以迟到操作拒绝覆盖真实 runtime 故障。
+    /// Root separates the typed feedback related to terminal operations from the business status. Late operations are not rejected, thereby avoiding the need to cover up real runtime failures.
     ///
     /// @author kongweiguang
     pub fn report_terminal_operation_failure(
@@ -375,12 +388,17 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 入口和历史共用面板内容留白；列只限制最大宽度，避免停靠方向和密度变化时重复缩进。
-    /// 入口与历史作为一组在可用高度内垂直居中；历史视口恒为三条行高，记录数量、筛选、
-    /// 刷新和读取错误只改变视口内部，不移动上方入口。内容高于视口时由外层滚动兜底，
-    /// 居中容器只保证最小高度，不会裁掉超出部分。
-    /// 内容层必须禁止 flex 收缩：panel_content 是 flex_col，默认 shrink 会把高内容压回
-    /// 视口高，justify_center 随即在负空间里把列顶裁出滚动范围，外层也拿不到真实内容高度。
+    /// The content of the entry and history panels is left blank for consistency; the columns are
+    /// limited in maximum width to avoid repeated indentation when the docking direction and
+    /// density change. The entry and history are vertically centered within the available height;
+    /// the history viewport always has three rows high. Changes to the number of records,
+    /// filtering, refreshing, and error reading only affect the viewport itself, without moving the
+    /// upper entry. When the content exceeds the viewport height, it is scrollable outside the
+    /// viewport. The centered container only ensures a minimum height and does not cut off any
+    /// excess content. The content layer must be prevented from shrinking using flex: panel_content
+    /// is flex_col. By default, shrink will push the tall content back into the viewport height,
+    /// while justify_center will then trim the column tops out of the scrollable area, preventing
+    /// the outer layer from accessing the actual content height.
     ///
     /// @author kongweiguang
     fn render_landing_content(
@@ -424,7 +442,7 @@ impl AgentsPanel {
             )
     }
 
-    /// 恢复提示可能在异步刷新期间保持可见；执行前复核原会话身份和当前列表/操作状态。
+    /// The recovery prompt may remain visible during the asynchronous refresh process. It is necessary to recheck the original session identity and the current list/operation status before proceeding.
     ///
     /// @author kongweiguang
     fn ensure_recovery_selection(
@@ -473,14 +491,14 @@ impl AgentsPanel {
         }
     }
 
-    /// 待核对状态只开放原事务核对动作，避免把“继续”按钮变成第二次 CLI 启动。
+    /// The “Pending Verification” status only allows the original verification process to be carried out. This prevents the “Continue” button from being used to initiate a second CLI session.
     ///
     /// @author kongweiguang
     fn can_reconcile_selected(&self) -> bool {
         self.selected_view().is_some_and(agent_can_reconcile)
     }
 
-    /// 过期操作不静默失效也不自动选新目标，把具体原因留在面板状态区。
+    /// Expired operations will not automatically become silent or select a new target. The specific reasons should be indicated in the panel’s status section.
     ///
     /// @author kongweiguang
     pub(super) fn show_action_notice(&mut self, zh: &str, en: &str, cx: &mut Context<Self>) {
@@ -488,8 +506,9 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 选择器与启动动作以共享 `theme.metrics.gap` 分离，各自保持完整圆角与一致双行高度；
-    /// 空目录仍通过选择菜单进入自定义定义管理。
+    /// The selector and the startup action are separated by the `theme.metrics.gap` symbol. Both
+    /// maintain their original rounded corners and consistent row height. Empty directories can
+    /// still be accessed through the selection menu for custom configuration management.
     ///
     /// @author kongweiguang
     fn render_launcher(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -513,8 +532,10 @@ impl AgentsPanel {
                             .child(self.render_launcher_selector(theme, cx)),
                     )
                     .child({
-                        // 顶部“进入”始终创建新会话；运行中会话只能从下方历史行显式继续，
-                        // 因此这里保持唯一主按钮，不再为临时选择切换主次样式。
+                        // The "Enter" button at the top always creates a new session. Running
+                        // sessions can only be explicitly continued from the historical list below.
+                        // Therefore, only one main button is kept here, and there is no need to
+                        // switch between primary and secondary buttons for temporary selection.
                         Button::new("agents-launcher-start")
                             .compact()
                             .primary()
@@ -613,7 +634,7 @@ impl AgentsPanel {
             })
     }
 
-    /// 将设置入口交给 Root 处理；面板不直接修改偏好，也不猜测具体启动失败原因。
+    /// Please leave the configuration of the entry point to Root. The panel neither modifies preferences directly, nor attempts to guess the specific reasons for the failure to start.
     ///
     /// @author kongweiguang
     fn render_launcher_settings_button(
@@ -637,8 +658,9 @@ impl AgentsPanel {
             }))
     }
 
-    /// 沿用目录顺序与安装快照；图标统一从 `ThemeTokens::accent` 取色并去除多余不透明方盒，
-    /// 保持完整 `theme.control_radius` 与左侧对齐线。
+    /// Continue to follow the directory order and install the snapshot. The icons should be colored
+    /// from `ThemeTokens::accent`, and any unnecessary opaque boxes should be removed. Keep
+    /// `theme.control_radius` intact and align it with the left border.
     ///
     /// @author kongweiguang
     fn render_launcher_selector(
@@ -899,7 +921,7 @@ impl AgentsPanel {
             .trigger_width(px(220. * scale), px(320. * scale))
     }
 
-    /// 目标与启动命令详情保持辅助层级；去掉无点击动作的假按钮，用非交互图标与 Tooltip 呈现。
+    /// The details of the target and launch command remain at a secondary level. Any unnecessary buttons that don’t require interaction have been removed, replaced by non-interactive icons and tooltips.
     ///
     /// @author kongweiguang
     fn render_new_chat_target(&self, theme: ThemeTokens) -> impl IntoElement {
@@ -963,7 +985,7 @@ impl AgentsPanel {
             )
     }
 
-    /// 详情提示只显示原始自定义命令或内置启动参数，避免把目标身份混入启动命令提示。
+    /// The details section only displays the original custom commands or built-in startup parameters. This helps prevent the target identity from being mixed together with the other startup commands.
     ///
     /// @author kongweiguang
     fn launcher_technical_detail(&self) -> String {
@@ -995,7 +1017,7 @@ impl AgentsPanel {
             })
     }
 
-    /// 只有目录中的当前 key 才能启动，避免保存失败或配置外部变更后回退到另一 Agent。
+    /// Only the current key in the directory can be used to start the process, to avoid failures during saving or reverting to another Agent due to external changes.
     ///
     /// @author kongweiguang
     pub(super) fn can_create_with_selected_launcher(&self) -> bool {
@@ -1011,7 +1033,7 @@ impl AgentsPanel {
             })
     }
 
-    /// 两段筛选复用共享 `segmented_tab_bar` 同心圆角且不附加阴影；长文案可截断并提供完整提示。
+    /// Two-stage filtering is utilized for reuse `segmented_tab_bar`; rounded corners are used, and no shadows are added. Long texts can be truncated, with complete instructions provided along with the text.
     ///
     /// @author kongweiguang
     fn render_history_filter(
@@ -1081,8 +1103,11 @@ impl AgentsPanel {
             )
     }
 
-    /// 历史区将标题、刷新和分段筛选保持在同一对齐行；窄栏允许筛选收缩并保留完整可访问名称。
-    /// 刷新进度留在标题按钮中，保留原列表几何；错误栏以稳定 ID 持有滚动状态，成功重试后收起。
+    /// In the historical section, titles, refresh options, and segment filtering mechanisms are all
+    /// arranged in the same alignment. Narrow columns allow for more compact filtering options
+    /// while still maintaining complete and accessible names. The refresh progress is displayed
+    /// next to the title button, while the original list layout remains intact. The error section
+    /// maintains its scrolling state despite any successful retries.
     ///
     /// @author kongweiguang
     fn render_session_history(
@@ -1232,9 +1257,13 @@ impl AgentsPanel {
             }
             return history.child(body.child(self.render_empty_state(theme)));
         }
-        // 行式列表去掉卡片外框和底色，只保留行内分隔线；外层视口持有稳定 debug 身份，
-        // 内层滚动容器使用 Kit 滚动条。行内容右侧始终留出 gutter，滚动条出现时不再挤压正文。
-        // 先一次性收集可见行，避免重复遍历和两套过滤条件产生不一致的末行分隔线判断。
+        // The tabular layout removes the border and background color of the cells, leaving only the
+        // vertical separator lines between them. The outer viewport maintains a stable “debug”
+        // state, while the inner scrolling container uses Kit-style scroll bars. A gutter is always
+        // reserved to the right side of the text content; this ensures that the scroll bar doesn’t
+        // overlap the text when it appears. By gathering all visible rows at once, we avoid
+        // unnecessary iterations and conflicting calculations related to filtering conditions,
+        // thereby preventing inconsistent determination of the last row’s separator line.
         let visible: Vec<&AgentSessionView> = self
             .sessions
             .iter()
@@ -1273,9 +1302,12 @@ impl AgentsPanel {
         history.child(body.child(list))
     }
 
-    /// 主按钮继续原会话；改名和删除均捕获稳定身份，避免动作落到后来选中的记录。
-    /// 两行行式布局：第一行标题与固定操作槽，第二行身份与状态；改名态拦截非 IME 组合态的
-    /// 无修饰 Escape 取消编辑并阻止冒泡，避免误关整个右侧工具面板。
+    /// The main button continues the original session; both renaming and deletion capture the
+    /// stable identity, preventing actions from affecting records selected later. Two-line layout:
+    /// the first line contains titles and fixed operation slots, while the second line displays
+    /// identities and statuses. The renaming state intercepts non-IME combined states without any
+    /// modifications. The escape key cancels editing and prevents bubbling, avoiding accidental
+    /// closure of the entire right-side tool panel.
     ///
     /// @author kongweiguang
     fn render_session_row(
@@ -1316,8 +1348,11 @@ impl AgentsPanel {
         } else {
             theme.muted
         };
-        // 两行布局的右侧固定槽：普通态放改名/删除，rename 态在同一位置换成保存/取消。
-        // 槽宽按两个 2rem 图标按钮加 gap_1 预算，标题和输入只占剩余宽度，行高不随状态变化。
+        // On the right side of the two-row layout: In the normal state, it shows “Rename/Delete”.
+        // In the rename state, the same position is used for “Save/Cancel”. The width of the slot
+        // is determined by two 2rem icon buttons plus gap_1 budget. The title and input fields
+        // occupy the remaining space, while the row height remains unchanged regardless of the
+        // state.
         let action_slot = rem * 4.25;
 
         if self
@@ -1375,8 +1410,10 @@ impl AgentsPanel {
                         .items_center()
                         .gap_1()
                         .child(
-                            // 输入框与保存/取消共用第一行；右侧槽位与普通态同宽，
-                            // 切换改名不会让标题列或行高跳动。
+                            // The input field and the save/cancel button are located on the same line.
+                            // The slots on the right side have the same width as the regular state.
+                            // Switching between names will not cause any changes in the title column
+                            // or row height.
                             div()
                                 .debug_selector(|| "rr-agent-rename-input".into())
                                 .flex_1()
@@ -1392,8 +1429,9 @@ impl AgentsPanel {
                         .child(
                             div()
                                 .debug_selector(|| "rr-agent-history-rename-actions".into())
-                                // 与普通态操作槽保持一致：保存/取消按钮之间的间隙也不能
-                                // 穿透到行级命中区，滚轮仍可滚动列表。
+                                // It remains consistent with the operations of ordinary state slots: The
+                                // gap between the save/cancel buttons cannot penetrate into the row-level
+                                // hit area, and the scroll wheel can still scroll through the list.
                                 .block_mouse_except_scroll()
                                 .w(action_slot)
                                 .flex_none()
@@ -1461,14 +1499,19 @@ impl AgentsPanel {
         let continue_title = title.clone();
         let continue_scope = scope.clone();
         let continue_candidate = candidate.clone();
-        // 完整身份与状态写入可访问名称和 tooltip；当前目标筛选下第二行可省略重复 scope，
-        // 但辅助技术仍能读到 provider、归属、时间和真实生命周期。
+        // The complete identity and status information are written into the accessible names and
+        // tooltips. In the current target filtering settings, the “scope” field can be omitted for
+        // the second row of data. However, auxiliary technologies still have access to information
+        // such as the provider, ownership, time, and actual lifecycle of the object.
         let continue_label = crate::locale::text(
             format!("继续对话 {title} · {full_identity} · {status_label}"),
             format!("Continue chat {title} · {full_identity} · {status_label}"),
         );
-        // 整行主按钮用透明自定义变体：ghost() 的 hover 会画强调色，覆盖外行中性表面；
-        // 这里把 normal/hover/active 都设为透明，焦点线仍用正文色保持键盘可见。
+        // The entire main button uses a transparent custom variant: the “ghost()” effect for the
+        // hover state creates a highlighted background, covering the neutral background color of
+        // the rest of the button. All states—normal, hover, and active—are set to transparent. The
+        // focus indicator, however, remains visible on the keyboard, using the same text color as
+        // the main text.
         let transparent = theme.panel.alpha(0.);
         let primary_variant = ButtonCustomVariant::new(cx)
             .color(transparent)
@@ -1554,7 +1597,7 @@ impl AgentsPanel {
             .h(history_row_height(theme, rem))
             .flex_shrink_0()
             .p_2()
-            // 右侧 gutter 固定为 Kit 滚动条宽度；4 条以上出现 thumb 时不再横向回流。
+            // The gutter on the right side is fixed to match the width of the Kit scroll bar. When there are four or more thumbs visible, they no longer flow horizontally.
             .pr(HISTORY_SCROLLBAR_GUTTER)
             .flex()
             .flex_col()
@@ -1573,8 +1616,10 @@ impl AgentsPanel {
                     .items_center()
                     .gap_1()
                     .child(
-                        // 标题与操作同处第一行：操作槽固定宽度，标题占剩余空间并单行省略；
-                        // 完整标题仍在主按钮的可访问名称与 tooltip 中。
+                        // The title and the action button are located on the same line. The action
+                        // button has a fixed width, while the title takes up the remaining space,
+                        // with all its text rendered in a single line. The full title is still
+                        // displayed in both the accessible name of the main button and the tooltip.
                         div()
                             .debug_selector(|| "rr-agent-history-title".into())
                             .flex_1()
@@ -1591,9 +1636,11 @@ impl AgentsPanel {
                     .child(
                         div()
                             .debug_selector(|| "rr-agent-history-actions".into())
-                            // 两个图标按钮之间的 gap 仍属于整行主按钮的命中区；容器必须
-                            // 挡住非滚轮鼠标事件，否则点间隙会误触继续会话。滚轮保持透传，
-                            // 列表仍可在操作槽上滚动。
+                            // The gap between the two icon buttons still belongs to the hit area of
+                            // the main button in that row. The container must block non-roller mouse
+                            // events; otherwise, the click gap may be accidentally triggered, causing
+                            // the session to continue. The roller remains pass through, and the list
+                            // can still scroll on the operation slot.
                             .block_mouse_except_scroll()
                             .w(action_slot)
                             .flex_none()
@@ -1624,7 +1671,7 @@ impl AgentsPanel {
             })
     }
 
-    /// 空态与加载态统一填满固定三行视口，取消固定 16px 文字盒高以防 200% 缩放裁切。
+    /// Both the empty state and the loaded state are uniformly filled with three fixed lines of the viewport. The fixed 16px text box height is canceled to prevent scaling and cropping when the size is doubled.
     ///
     /// @author kongweiguang
     fn render_empty_state(&self, theme: ThemeTokens) -> impl IntoElement {
@@ -1689,8 +1736,10 @@ impl AgentsPanel {
             )
     }
 
-    /// 显示 Root 提供的短期发送预览与可折叠/清空的无正文历史；确认事件只携带 opaque IDs。
-    /// 代码预览消费实色 `theme.code_surface()`，容器消费 `theme.content_surface()` 防止透底。
+    /// It displays the short-term sending preview provided by the root user, along with the
+    /// non-textual historical records that can be collapsed or cleared. Event notifications only
+    /// contain opaque IDs. The code preview uses `theme.code_surface()` for real-color rendering,
+    /// while containers use `theme.content_surface()` to prevent transparency issues.
     ///
     /// @author kongweiguang
     fn render_pending_send(
@@ -1952,7 +2001,7 @@ impl AgentsPanel {
     }
 }
 
-/// 过期预览按失效处理；Root service 仍是发送前最终校验的权威来源。
+/// Items that have exceeded the expiration date will be treated as invalid. The Root Service remains the authoritative source for final verification before sending any data.
 ///
 /// @author kongweiguang
 fn pending_send_preview_expired(preview: &AgentPendingSendPreview) -> bool {
@@ -1975,7 +2024,7 @@ fn pending_source_short_label(label: &str) -> String {
     }
 }
 
-/// 将历史 metadata 渲染为不含正文的可扫读列表。
+/// Render historical metadata into a readable list without text.
 ///
 /// @author kongweiguang
 fn render_send_history(
@@ -1990,7 +2039,7 @@ fn render_send_history(
         .border_t_1()
         .border_color(theme.border);
     for item in history.iter().take(8) {
-        // 发送结果严格使用语义状态色区分成功与排队等待，不混用品牌强调色。
+        // The transmission results are clearly distinguished between successful and pending states, using semantic colors for this purpose. No brand-specific colors are used interchangeably.
         let (outcome, color) = match item.outcome {
             AgentSendOutcome::Sent => (crate::locale::text("已发送", "Sent"), theme.success),
             AgentSendOutcome::Queued => (crate::locale::text("已排队", "Queued"), theme.warning),
@@ -2046,7 +2095,7 @@ fn render_send_history(
     list
 }
 
-/// 把 ISO 时间显示为本地时钟时间；格式无效时保留来源字符串以便故障核对。
+/// Display the ISO time as local clock time. If the format is invalid, retain the source string for troubleshooting purposes.
 ///
 /// @author kongweiguang
 fn send_preview_expiry_label(value: &str) -> String {
@@ -2060,8 +2109,10 @@ fn send_preview_expiry_label(value: &str) -> String {
         .unwrap_or_else(|_| value.to_owned())
 }
 
-/// 身份行固定单行省略；显示文案可省略重复 scope，但 tooltip 始终保留完整身份，
-/// 避免窄栏或 rem2 时换行把状态文字挤出固定行高。
+/// The identity row is fixed at one line; duplicate scopes can be omitted in the display text.
+/// However, the tooltips still maintain their full content. This ensures that the status text
+/// remains within the fixed line height, even when there are multiple lines due to narrow columns
+/// or other factors.
 ///
 /// @author kongweiguang
 fn session_metadata(
@@ -2086,10 +2137,13 @@ fn session_metadata(
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
-/// 状态只用文字和语义色表达，不再画描边 badge；文字本身承载运行/失败/待核对语义，
-/// 颜色只做辅助，避免仅靠颜色区分状态。
-/// 窄行下状态保留最小可读宽度并可收缩省略，完整状态仍由 tooltip 和行主按钮的
-/// 无障碍标签承载；否则长英文状态会横向溢出整行并压住滚动条留白。
+/// States are represented using text and semantic colors, with no need for decorative badges. The
+/// text itself conveys information about whether the operation is successful, failed, or requires
+/// further verification. Colors serve only as visual aids to help distinguish between different
+/// states. States in narrow columns are designed to be readable with minimal space, and can be
+/// omitted when necessary. Complete state information is still provided through tooltips and
+/// accessible labels located at the main buttons on the page. Otherwise, long English text will
+/// overflow the column and cover up the scroll bar space.
 ///
 /// @author kongweiguang
 fn session_status_text(
@@ -2104,8 +2158,11 @@ fn session_status_text(
         .debug_selector(|| "rr-agent-history-status".into())
         .flex_shrink_1()
         .min_w(theme.text_xs * 3.)
-        // 状态最多占第二行六成，给 provider · 相对时间留出非零预算；超出时
-        // 单行省略，完整状态仍由 tooltip 和行主按钮的无障碍标签承载。
+        // The status information occupies up to 60% of the second row. This allows for a non-zero
+        // budget to be allocated for the “provider · relative time” field. If there is insufficient
+        // space, the information in that row can be omitted. However, the full description of the
+        // status remains available through the tooltip and the accessible labels located at the top
+        // of each row.
         .max_w(relative(0.6))
         .overflow_hidden()
         .whitespace_nowrap()
@@ -2117,7 +2174,7 @@ fn session_status_text(
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
-/// 卡片归属标签与 application 的历史筛选保持一致；终端重连不改变会话所属 Tab。
+/// The tag associated with the card remains consistent with the historical filtering results of the application. A reconnection by the terminal does not affect the tab to which the session belongs.
 ///
 /// @author kongweiguang
 fn session_matches_current_target(
@@ -2127,7 +2184,7 @@ fn session_matches_current_target(
     view.session.scope.as_ref() == Some(current_scope)
 }
 
-/// 当前目标记录简称为“当前目标”，其它历史按 main 的 global/tab 权限范围显示。
+/// The current target record is referred to as “Current Target”. All other historical records are displayed within the scope of the main user’s global/tab permissions.
 ///
 /// @author kongweiguang
 fn session_scope_label(view: &AgentSessionView, is_current_target: bool) -> String {
@@ -2154,7 +2211,7 @@ fn session_scope_label(view: &AgentSessionView, is_current_target: bool) -> Stri
     }
 }
 
-/// Provider 标签与 main 历史卡片的词汇保持一致，不把自定义启动命令内容展开到列表。
+/// The Provider tag corresponds to the keywords in the main historical cards. Any custom startup commands are not displayed in the list.
 ///
 /// @author kongweiguang
 pub(super) fn session_provider_label(provider: AgentProvider) -> String {
@@ -2167,17 +2224,20 @@ pub(super) fn session_provider_label(provider: AgentProvider) -> String {
     crate::locale::text(zh, en).to_string()
 }
 
-/// 历史行固定展示会话创建时间：created_at 是 Unix epoch 秒字符串，转成本地时区后
-/// 只保留 M/D HH:MM。updated_at 记录业务状态变化，不能替代创建时间；空、非数字和
-/// 超出 chrono 范围的记录显示未知，不把缺失伪造成当前时间。
+/// The history row displays the session creation time: `created_at` is a string representing the
+/// Unix epoch in seconds. After converting it to the local time zone, only the format `M/D HH:MM`
+/// is retained. `updated_at` records changes in business status and cannot replace the creation
+/// time. Empty, non-numeric, or invalid values are marked as unknown, and missing values are not
+/// falsified with the current time.
 ///
 /// @author kongweiguang
 fn format_session_time(view: &AgentSessionView) -> String {
     format_session_time_for_language(view, crate::locale::current_language())
 }
 
-/// 显式语言版本让测试验证中英文兜底而不改进程级 locale；生产 wrapper 仍只读取
-/// current_language，避免测试并发污染其它模块的全局语言。
+/// The explicit language version allows testing of fallback scenarios without improving the level
+/// of locale settings; the production wrapper still only reads current_language, avoiding
+/// concurrent testing that might affect the global language settings of other modules.
 ///
 /// @author kongweiguang
 fn format_session_time_for_language(view: &AgentSessionView, language: UiLanguage) -> String {
@@ -2199,7 +2259,7 @@ fn format_session_time_for_language(view: &AgentSessionView, language: UiLanguag
         })
 }
 
-/// 将图标身份与安全的短命令提示统一映射，菜单和当前选择不会出现相互矛盾的说明。
+/// The icon identity is now mapped to a concise command prompt. This ensures that there are no conflicting instructions in the menu or when selecting items.
 ///
 /// @author kongweiguang
 pub(super) fn launcher_icon(provider: AgentProvider) -> IconName {
@@ -2211,7 +2271,7 @@ pub(super) fn launcher_icon(provider: AgentProvider) -> IconName {
     }
 }
 
-/// 优先呈现本次目录探测结果；未探测或 Custom 时继续显示来源状态，不推断命令可运行。
+/// The results of this directory detection are displayed first. If no detection is performed, or if the option “Custom” is selected, then the source status will still be displayed, and it cannot be determined whether the command can be executed or not.
 ///
 /// @author kongweiguang
 fn launcher_status_descriptor(provider: AgentProvider, installation: Option<bool>) -> String {
@@ -2233,7 +2293,7 @@ fn launcher_status_descriptor(provider: AgentProvider, installation: Option<bool
     descriptor.to_string()
 }
 
-/// 菜单使用同一份安装快照；未知和 Custom 保持中性来源文案，避免目录成员被误读成可运行。
+/// The menu uses the same installation snapshot; "Unknown" and "Custom" should remain neutral in their descriptions to avoid confusing directory members with executable files.
 ///
 /// @author kongweiguang
 fn launcher_menu_descriptor(provider: AgentProvider, installation: Option<bool>) -> String {
@@ -2251,7 +2311,7 @@ fn launcher_menu_descriptor(provider: AgentProvider, installation: Option<bool>)
     .to_string()
 }
 
-/// 只有 builtin 的明确探测结果才生成安装状态，Custom 与未接入探测的调用返回 None。
+/// Only those installation results that are clearly detected by the built-in system will be considered for processing. Calls related to Custom methods or cases where no detection data is available will return None.
 ///
 /// @author kongweiguang
 fn launcher_installation_descriptor(
@@ -2273,7 +2333,7 @@ fn launcher_installation_descriptor(
     Some(crate::locale::text(format!("{zh} · {command}"), format!("{en} · {command}")).to_string())
 }
 
-/// 技术提示里的默认命令与应用层首次启动 argv 保持一致；可运行状态仍不由静态目录推断。
+/// The default commands in the technical tips are set to match the argv used during the initial startup of the application. However, the status of the application still cannot be determined based on static information.
 ///
 /// @author kongweiguang
 fn launcher_command_detail(provider: AgentProvider) -> String {
@@ -2286,7 +2346,7 @@ fn launcher_command_detail(provider: AgentProvider) -> String {
     })
 }
 
-/// 仅对明确探测结果使用语义色；无探测时以中性点保留原有外观。
+/// Semantic colors are used only for those items whose detection results are confirmed. For items without any detection results, the original appearance is retained.
 ///
 /// @author kongweiguang
 fn launcher_installation_dot(theme: ThemeTokens, installation: Option<bool>) -> impl IntoElement {
@@ -2298,15 +2358,17 @@ fn launcher_installation_dot(theme: ThemeTokens, installation: Option<bool>) -> 
     div().size(px(6.)).rounded_full().bg(color)
 }
 
-/// 计数与标签留在同一不换行文本中，避免窄 flex 段压掉零值。
+/// The counting and labeling elements are placed within the same non-wrapping text area. This ensures that narrow flex items won’t overlap with values that equal zero.
 ///
 /// @author kongweiguang
 fn history_filter_display_text(label: &str, count: usize) -> String {
     format!("{label} {count}")
 }
 
-/// 只在错误或可取消忙态时展开有限高度；入口页采用底部覆层定位，绝不推挤上方居中基线。
-/// 背景消费实色 `theme.panel`，避免 `for_tool_panel()` 透明化导致透底。
+/// It will only expand to a limited height in cases of errors or when it can be canceled. The
+/// entrance page uses a bottom overlay for positioning, ensuring that it never pushes against the
+/// central baseline above it. The background consumes solid colors `theme.panel`, preventing
+/// `for_tool_panel()` from becoming transparent and causing a loss of depth.
 ///
 /// @author kongweiguang
 fn render_status(
@@ -2352,7 +2414,7 @@ fn render_status(
     )
 }
 
-/// 非运行态兜底终端故障条；运行态已由顶栏 `#agents-terminal-status-row` 唯一呈现。
+/// Fallback terminal failure in non-running state; the running state is uniquely presented by the top bar `#agents-terminal-status-row`.
 ///
 /// @author kongweiguang
 fn render_terminal_feedback(theme: ThemeTokens, message: String) -> impl IntoElement {
@@ -2389,7 +2451,7 @@ fn render_terminal_feedback(theme: ThemeTokens, message: String) -> impl IntoEle
         )
 }
 
-/// Agent 启动确认已由终端画布证明，避免在右栏顶栏重复显示并挤压会话名称。
+/// The confirmation of the agent startup has been verified by the terminal canvas, to avoid duplicate display and overcrowding of the session name in the right rail top bar.
 ///
 /// @author kongweiguang
 fn is_terminal_success_notice(status: &str) -> bool {
@@ -2406,7 +2468,7 @@ fn is_terminal_success_notice(status: &str) -> bool {
     )
 }
 
-/// 保留活跃 Agent 的终端投影，包括 Exited 快照；归档与待核对恢复状态回到入口。
+/// Retain the terminal projections of active agents, including those that have exited; archive and pending recovery states are returned to the entry point.
 ///
 /// @author kongweiguang
 pub(super) fn has_agent_terminal_surface(view: &AgentSessionView) -> bool {
@@ -2415,14 +2477,14 @@ pub(super) fn has_agent_terminal_surface(view: &AgentSessionView) -> bool {
         && view.terminal.is_some()
 }
 
-/// 没有选中的会话时绘制 Launcher；切换新建模式只隐藏原终端投影，不改变它的生命周期。
+/// Draw the Launcher when no session is selected. Switching to the new mode only hides the original terminal projection, without changing its lifecycle.
 ///
 /// @author kongweiguang
 fn has_selected_agent_terminal_surface(selected: Option<&AgentSessionView>) -> bool {
     selected.is_some_and(has_agent_terminal_surface)
 }
 
-/// 状态文案同时出现在会话标题和历史行，统一判定避免两处界面给出不同生命周期。
+/// The status description appears both in the session title and in the history row. This ensures consistent determination, preventing different lifecycle information from being displayed on two different interfaces.
 ///
 /// @author kongweiguang
 pub(super) fn lifecycle_label(view: &AgentSessionView) -> String {
@@ -2472,7 +2534,7 @@ pub(super) fn lifecycle_label(view: &AgentSessionView) -> String {
     crate::locale::text(zh, en).to_string()
 }
 
-/// 只把实际处于 Running 的 CLI 当作活动终端，Exited 的历史句柄不能占据运行布局。
+/// Only the CLI that is currently running is considered as an active terminal. Previously exited handles cannot occupy the running layout.
 ///
 /// @author kongweiguang
 pub(super) fn has_running_agent_terminal(view: &AgentSessionView) -> bool {
@@ -2484,7 +2546,7 @@ pub(super) fn has_running_agent_terminal(view: &AgentSessionView) -> bool {
             .is_some_and(|terminal| terminal.lifecycle == SessionLifecycle::Running)
 }
 
-/// 允许复用已退出的终端记录继续会话，但阻止 Starting、Running 或 Closing 时重复启动 CLI。
+/// It allows the reuse of session records from terminated terminals, but prevents the repeated launch of the CLI during the processes of Starting, Running, or Closing.
 ///
 /// @author kongweiguang
 fn terminal_can_be_resumed(terminal: Option<&kerminal_domain::sessions::SessionInfo>) -> bool {
@@ -2496,7 +2558,7 @@ fn terminal_can_be_resumed(terminal: Option<&kerminal_domain::sessions::SessionI
     })
 }
 
-/// 只有显式支持恢复且旧 PTY 已退出、无未决核对时才开放继续；不猜 Custom provider 能力。
+/// Only when recovery is explicitly supported, and the old PTY has been exited, and there are no pending checks, can the process continue. No attempts will be made to use custom providers.
 ///
 /// @author kongweiguang
 pub(super) fn agent_can_resume(view: &AgentSessionView) -> bool {
@@ -2506,21 +2568,21 @@ pub(super) fn agent_can_resume(view: &AgentSessionView) -> bool {
         && terminal_can_be_resumed(view.terminal.as_ref())
 }
 
-/// 核对只针对可见的原恢复事务，与 terminal 是否仍运行无关，便于处理停止后的 Unknown。
+/// The verification is only performed on those restoration transactions that are visible. It has nothing to do with whether the terminal is still running or not. This makes it easier to handle cases where the terminal becomes unavailable.
 ///
 /// @author kongweiguang
 pub(super) fn agent_can_reconcile(view: &AgentSessionView) -> bool {
     view.session.status != AgentSessionStatus::Archived && view.resume_recovery.is_some()
 }
 
-/// 删除会改变 Agent 生命周期并与未完成恢复事务冲突，因此只允许删除已核对记录。
+/// Deleting records will alter the agent’s lifecycle and may cause conflicts with unfinished recovery transactions. Therefore, only those records that have been verified can be deleted.
 ///
 /// @author kongweiguang
 pub(super) fn agent_can_archive(view: &AgentSessionView) -> bool {
     view.session.status != AgentSessionStatus::Archived && view.resume_recovery.is_none()
 }
 
-/// Custom 未命名会话用保存的启动器标签替代通用 provider 标题，同时保留用户填写的会话标题。
+/// For custom sessions that do not have a named title, the saved launcher label will be used instead of the default provider title. However, the session title filled in by the user will still be retained.
 ///
 /// @author kongweiguang
 pub(super) fn session_picker_title(view: &AgentSessionView) -> &str {

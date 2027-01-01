@@ -1,8 +1,8 @@
-//! Logs 面板与命令工作区共用的历史查询范围和分页规则。
+//! The Logs panel shares the same historical query scope and pagination rules with the command workspace.
 //!
 //! @author kongweiguang
 
-/// 读取槽直接复用共享原语 `crate::primitives::AsyncSlot<()>`，消除重复代次与取消逻辑。
+/// The read slots directly reuse the shared primitive `crate::primitives::AsyncSlot<()>`, eliminating the need for duplicate generations and canceling logic.
 pub(super) use crate::primitives::AsyncSlot;
 pub(super) type HistoryReadState = AsyncSlot<()>;
 use gpui_kit::SharedString;
@@ -16,7 +16,7 @@ use kerminal_domain::{
 
 pub(super) const PAGE_SIZE: usize = 8;
 
-/// 查询和清理都从同一不可变范围生成，避免列表展示范围与确认删除范围漂移。
+/// Both the query and cleanup processes generate data from the same immutable range, thereby ensuring that the range of items displayed in the list matches the range used for deleting items.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct HistoryScope {
     pub(super) target: Option<CommandHistoryTarget>,
@@ -26,7 +26,7 @@ pub(super) struct HistoryScope {
 }
 
 impl HistoryScope {
-    /// 命令工作区保留原有的可选会话查询；无会话时的工作区历史仍可显式列全局记录。
+    /// The command workspace retains the original optional session queries; when there are no sessions, the workspace history can still explicitly list global records.
     ///
     /// @author kongweiguang
     pub(super) fn session(session_id: Option<SessionId>) -> Self {
@@ -36,7 +36,7 @@ impl HistoryScope {
         }
     }
 
-    /// Logs 以 pane、目标和可信 host 引用组成旧版兼容 scope，不绑定一次临时 session。
+    /// The “Logs” section consists of panes, targets, and trusted hosts. It serves as a compatibility mechanism for older versions of the system. Logs are not associated with any specific temporary sessions.
     ///
     /// @author kongweiguang
     pub(super) fn pane(
@@ -52,7 +52,7 @@ impl HistoryScope {
         }
     }
 
-    /// 列表和搜索只改变查询字段，不改变调用方冻结的目标范围。
+    /// Both listing and searching only modify the query fields, without affecting the target range that the caller has frozen.
     ///
     /// @author kongweiguang
     pub(super) fn list_request(
@@ -72,7 +72,7 @@ impl HistoryScope {
         }
     }
 
-    /// 清理忽略搜索和来源筛选，但沿用点击时捕获的完整 pane/target/host 范围。
+    /// Ignores search filters and source filtering. However, still uses the complete range of panes/ targets/hosts captured during the click event.
     ///
     /// @author kongweiguang
     pub(super) fn clear_request(&self) -> CommandHistoryClearRequest {
@@ -84,7 +84,7 @@ impl HistoryScope {
         }
     }
 
-    /// 删除前复核行仍属于当前投影范围，避免旧行按钮被重绘延迟误用于新目标。
+    /// The rows that are being deleted still belong to the current projection range. This ensures that the “Delete” button isn’t redrawn, thereby preventing any potential errors in using it for new targets.
     ///
     /// @author kongweiguang
     pub(super) fn contains_entry(&self, entry: &CommandHistoryEntry) -> bool {
@@ -104,7 +104,7 @@ impl HistoryScope {
     }
 }
 
-/// 动态容量和页码一起夹紧；搜索、删除、窗口缩放与验收读取必须使用同一页范围。
+/// Dynamic capacity is combined with page numbers for precise control; searches, deletions, window scaling operations, and verification readings must all occur within the same page range.
 ///
 /// @author kongweiguang
 pub(super) fn page_window(page: usize, total: usize, page_size: usize) -> (usize, usize, usize) {
@@ -115,7 +115,7 @@ pub(super) fn page_window(page: usize, total: usize, page_size: usize) -> (usize
     (page, start, (start + page_size).min(total))
 }
 
-/// 命令历史以 Unix 秒存储并用本机月日时分展示；非数字和非法时间原样保留，避免伪造日期。
+/// The command history is stored in Unix seconds, and is displayed in the format of month/day/hour/minute. Non-numeric and invalid timestamps are kept as they are, to prevent attempts at falsifying dates.
 ///
 /// @author kongweiguang
 pub(super) fn history_timestamp(value: &str) -> String {
@@ -133,7 +133,7 @@ pub(super) fn history_timestamp(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
-/// 历史来源的 UI 标签与领域枚举一一对应，避免直接打印原始 Debug 名称。
+/// The UI labels are correlated with the listed fields in the historical data, thereby avoiding the need to print the original debug names directly.
 ///
 /// @author kongweiguang
 pub(super) fn source_label(source: CommandHistorySource) -> SharedString {
@@ -146,7 +146,7 @@ pub(super) fn source_label(source: CommandHistorySource) -> SharedString {
     }
 }
 
-/// 历史目标类型的本地化短标签，供右栏历史与命令工作区共用。
+/// A localized short label for historical target types, shared between the right rail and the command workspace.
 ///
 /// @author kongweiguang
 pub(super) fn target_label(target: CommandHistoryTarget) -> SharedString {
@@ -159,7 +159,7 @@ pub(super) fn target_label(target: CommandHistoryTarget) -> SharedString {
     }
 }
 
-/// 组装命令工作区历史行的可读元信息，统一本地化来源/目标/工作目录与本机时间戳格式。
+/// Readable metadata for the history row of the assembly command workspace, uniformly localized the source/target/work directory with the local timestamp format.
 ///
 /// @author kongweiguang
 pub(super) fn history_workspace_metadata(entry: &CommandHistoryEntry) -> String {

@@ -1,9 +1,9 @@
-//! 声明式设置区块与表单构造器，统一 `56rem` 设置内容限宽、标签对齐、校验与固定错误槽。
+//! Declarative settings for blocks and form builders. Unified `56rem` for setting content width, label alignment, validation rules, and error handling.
 //!
-//! 设计遵循 `design.md`：
-//! - 表单类设置页默认限宽 `56rem`，滚动容器保持贴右边缘；
-//! - 使用细分隔线与留白分层，禁止卡片套卡片或每行外框；
-//! - 无错误时不额外占用提示高度，有错误时使用图标 + 语义危险色 + 清晰恢复文案。
+//! The design follows `design.md`:
+//! - The form-related settings page has a default width limit of `56rem`. The scrolling container will remain positioned at the right edge.
+//! - Use detailed dividing lines and blank spaces for layering. It is prohibited to use card sleeves or external borders around each row of elements.
+//! - When there are no errors, no additional notification messages are displayed. In case of errors, an icon along with semantic warning colors will be used, accompanied by clear and understandable recovery instructions.
 //!
 //! @author kongweiguang
 
@@ -22,12 +22,12 @@ use gpui_kit::{
 
 use crate::{theme::ThemeTokens, ui_surface};
 
-/// `design.md` 规定的设置页表单类正文最大宽度（滚动条仍贴外层容器右边缘）。
+/// The maximum width of the text content on the settings page, as specified by `design.md` (the scroll bar remains positioned at the right edge of the outer container).
 ///
 /// @author kongweiguang
 pub(crate) const SETTINGS_CONTENT_MAX_WIDTH: Rems = rems(56.);
 
-/// 为设置页表单区域提供统一的 `56rem` 内容宽度上限容器，不附加额外背景卡片或滚动条。
+/// A unified maximum width container for the page form area is provided, without any additional background cards or scroll bars.
 ///
 /// @author kongweiguang
 pub(crate) fn settings_page_container(theme: ThemeTokens) -> Div {
@@ -40,7 +40,7 @@ pub(crate) fn settings_page_container(theme: ThemeTokens) -> Div {
         .gap(theme.metrics.section_gap)
 }
 
-/// 渲染一致的表单/区块级校验或事务恢复错误条（无错误时不调用，防止空槽挤动布局）。
+/// Render consistent form/block-level validation or transaction recovery error messages (not called in the absence of errors to prevent empty slots from disrupting the layout).
 ///
 /// @author kongweiguang
 pub(super) fn render_error_notice(theme: ThemeTokens, message: SharedString) -> Div {
@@ -67,9 +67,9 @@ pub(super) fn render_error_notice(theme: ThemeTokens, message: SharedString) -> 
         .child(div().flex_1().min_w_0().child(message))
 }
 
-/// 设置区块的无状态描述符：承载标题、说明、页头右槽、行集合与可选错误提示。
+/// Setting the stateless descriptor for the block: includes the title, description, right-side slot for the page header, row collection, and optional error messages.
 ///
-/// 通过单条底部分隔线划分层级，避免各设置子页重复拼装圆角容器和间距常量。
+/// Levels are determined using a single bottom separator line, thereby avoiding any duplication in the assembly process for rounded corners and spacing parameters.
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -86,7 +86,7 @@ pub(crate) struct SettingSection {
 }
 
 impl SettingSection {
-    /// 创建一个遵循当前主题与密度的设置区块。
+    /// Create a block that follows the current settings for themes and density.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -107,7 +107,7 @@ impl SettingSection {
         }
     }
 
-    /// 设置区块说明文案。
+    /// Set the description text for the block.
     ///
     /// @author kongweiguang
     pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -115,7 +115,7 @@ impl SettingSection {
         self
     }
 
-    /// 在区块标题行右侧挂载轻量辅助动作（如“重置本组”）。
+    /// Mount lightweight auxiliary actions on the right side of the block title row (such as "Reset This Group").
     ///
     /// @author kongweiguang
     pub(crate) fn trailing(mut self, element: impl IntoElement) -> Self {
@@ -123,7 +123,7 @@ impl SettingSection {
         self
     }
 
-    /// 设置区块级错误提示；传入 `None` 时不占用垂直空间。
+    /// Set up block-level error messages; when `None` is passed in, it does not occupy any vertical space.
     ///
     /// @author kongweiguang
     pub(crate) fn error(mut self, error: Option<SharedString>) -> Self {
@@ -131,7 +131,7 @@ impl SettingSection {
         self
     }
 
-    /// 限制该区块最大宽度（常配合 `SETTINGS_CONTENT_MAX_WIDTH`）。
+    /// Limit the maximum width of this block (usually used in conjunction with `SETTINGS_CONTENT_MAX_WIDTH`).
     ///
     /// @author kongweiguang
     pub(crate) fn max_width(mut self, width: Rems) -> Self {
@@ -139,7 +139,7 @@ impl SettingSection {
         self
     }
 
-    /// 控制区块底部是否绘制单条分隔线（最后一组通常设为 `false` 避免双线）。
+    /// Determine whether a separator line should be drawn at the bottom of the control block. Usually, the last group is set to `false` to avoid double lines.
     ///
     /// @author kongweiguang
     pub(crate) fn bordered(mut self, bordered: bool) -> Self {
@@ -147,7 +147,7 @@ impl SettingSection {
         self
     }
 
-    /// 追加单个设置行或自定义表单元素。
+    /// Add individual setting rows or custom form elements.
     ///
     /// @author kongweiguang
     pub(crate) fn row(mut self, row: impl IntoElement) -> Self {
@@ -155,7 +155,7 @@ impl SettingSection {
         self
     }
 
-    /// 批量追加设置行。
+    /// Add rows in bulk.
     ///
     /// @author kongweiguang
     pub(crate) fn rows(mut self, rows: impl IntoIterator<Item = AnyElement>) -> Self {
@@ -165,7 +165,7 @@ impl SettingSection {
 }
 
 impl RenderOnce for SettingSection {
-    /// 纯声明式输出扁平设置区块，无额外卡片嵌套与状态副作用。
+    /// It provides a pure declarative output for the flat configuration block, with no additional cards nested within it, and no side effects related to state changes.
     ///
     /// @author kongweiguang
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
@@ -231,7 +231,7 @@ impl RenderOnce for SettingSection {
     }
 }
 
-/// 单行设置项：左侧标签与说明可换行，右侧控件保持稳定车道并垂直居中对齐。
+/// Single-line settings: The label on the left side and the description can be displayed on different lines. The control on the right side is arranged in a fixed width layout, with all elements centered vertically.
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -245,7 +245,7 @@ pub(crate) struct SettingRow {
 }
 
 impl SettingRow {
-    /// 创建单行设置条目；通过 `.description()`、`.error()`、`.control()` 链式装配。
+    /// Create a single-line setting entry; arrange the items in a chain using `.description()`, `.error()`, and `.control()`.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -263,7 +263,7 @@ impl SettingRow {
         }
     }
 
-    /// 设置行级辅助说明。
+    /// Set up additional instructions at the line level.
     ///
     /// @author kongweiguang
     pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -271,7 +271,7 @@ impl SettingRow {
         self
     }
 
-    /// 设置行级校验失败提示；替代说明位置并标红显示，避免双重高度跳变。
+    /// Failed to set up row-level validation prompts. The instructions have been moved to a red-colored area for easy identification, thereby avoiding sudden changes in height between different rows.
     ///
     /// @author kongweiguang
     pub(crate) fn error(mut self, error: Option<SharedString>) -> Self {
@@ -279,7 +279,7 @@ impl SettingRow {
         self
     }
 
-    /// 挂载右侧交互控件（如 `Switch`、`Select`、`Input` 或按钮组）。
+    /// Mount the interactive controls on the right side (such as `Switch`, `Select`, `Input` or button groups).
     ///
     /// @author kongweiguang
     pub(crate) fn control(mut self, control: impl IntoElement) -> Self {
@@ -289,7 +289,7 @@ impl SettingRow {
 }
 
 impl RenderOnce for SettingRow {
-    /// 渲染稳定两栏对齐的设置行，窄窗下自动保留标签可读空间不重叠控件。
+    /// Set the render to align two columns stably. Automatically reserve space below the narrow window for labels to be readable, without overlapping controls.
     ///
     /// @author kongweiguang
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
@@ -351,7 +351,7 @@ impl RenderOnce for SettingRow {
     }
 }
 
-/// 单个表单字段的声明式描述符，直接映射到底层 GPUI Kit `form::field()`。
+/// A declarative descriptor for individual form fields, which directly maps to the underlying GPUI Kit `form::field()`.
 ///
 /// @author kongweiguang
 pub(crate) struct FormFieldSpec {
@@ -364,7 +364,7 @@ pub(crate) struct FormFieldSpec {
 }
 
 impl FormFieldSpec {
-    /// 创建一个表单字段描述。
+    /// Create a description for the form field.
     ///
     /// @author kongweiguang
     pub(crate) fn new(label: impl Into<SharedString>, control: impl IntoElement) -> Self {
@@ -378,7 +378,7 @@ impl FormFieldSpec {
         }
     }
 
-    /// 设置字段说明文案（无错误时显示）。
+    /// Set descriptions for fields (displayed when there are no errors).
     ///
     /// @author kongweiguang
     pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -386,7 +386,7 @@ impl FormFieldSpec {
         self
     }
 
-    /// 设置字段校验错误；Kit `Field` 会自动替换说明并附加危险图标。
+    /// Field validation failed. The Kit `Field` will automatically replace the error message with a warning message, and also add a danger icon.
     ///
     /// @author kongweiguang
     pub(crate) fn error(mut self, error: Option<SharedString>) -> Self {
@@ -394,7 +394,7 @@ impl FormFieldSpec {
         self
     }
 
-    /// 标记字段必填。
+    /// The marked field is required.
     ///
     /// @author kongweiguang
     pub(crate) fn required(mut self, required: bool) -> Self {
@@ -402,7 +402,7 @@ impl FormFieldSpec {
         self
     }
 
-    /// 控制字段是否可见，适用于条件显现的协议配置项。
+    /// Determines whether the control field is visible. This setting is applicable to protocol configuration items that require conditional display.
     ///
     /// @author kongweiguang
     pub(crate) fn visible(mut self, visible: bool) -> Self {
@@ -410,7 +410,7 @@ impl FormFieldSpec {
         self
     }
 
-    /// 转换为原生 `gpui_kit::component::form::Field`。
+    /// Converted to native `gpui_kit::component::form::Field` format.
     ///
     /// @author kongweiguang
     fn into_kit_field(self) -> Field {
@@ -424,7 +424,7 @@ impl FormFieldSpec {
     }
 }
 
-/// 基于 GPUI Kit `Form` 的声明式表单构造器，统一布局密度、校验错误区与取消→提交动作排布。
+/// Based on the GPUI Kit `Form` declarative form constructor, it unified the layout density, error checking, and the arrangement of cancel→submit actions.
 ///
 /// @author kongweiguang
 #[derive(IntoElement)]
@@ -440,21 +440,21 @@ pub(crate) struct FormBuilder {
 }
 
 impl FormBuilder {
-    /// 创建标签在控件上方的纵向表单。
+    /// Create a vertical form with labels above the control.
     ///
     /// @author kongweiguang
     pub(crate) fn vertical(theme: ThemeTokens) -> Self {
         Self::with_layout(theme, Axis::Vertical)
     }
 
-    /// 创建标签与控件并排的横向表单。
+    /// Create a horizontal form with labels and controls arranged side by side.
     ///
     /// @author kongweiguang
     pub(crate) fn horizontal(theme: ThemeTokens) -> Self {
         Self::with_layout(theme, Axis::Horizontal)
     }
 
-    /// 按指定方向初始化通用表单配置。
+    /// Initialize the general form configuration in the specified direction.
     ///
     /// @author kongweiguang
     fn with_layout(theme: ThemeTokens, layout: Axis) -> Self {
@@ -470,7 +470,7 @@ impl FormBuilder {
         }
     }
 
-    /// 设置网格列数（独立于标签与控件方向）。
+    /// Set the number of grid columns (independent of the direction of labels and controls).
     ///
     /// @author kongweiguang
     pub(crate) fn columns(mut self, columns: usize) -> Self {
@@ -478,7 +478,7 @@ impl FormBuilder {
         self
     }
 
-    /// 设置横向表单标签列宽度。
+    /// Set the width of the horizontal form label columns.
     ///
     /// @author kongweiguang
     pub(crate) fn label_width(mut self, width: Pixels) -> Self {
@@ -486,7 +486,7 @@ impl FormBuilder {
         self
     }
 
-    /// 设置表单最大宽度（设置页通常传入 `SETTINGS_CONTENT_MAX_WIDTH`）。
+    /// Set the maximum width of the form. The value “`SETTINGS_CONTENT_MAX_WIDTH`” is typically passed when setting the page width.
     ///
     /// @author kongweiguang
     pub(crate) fn max_width(mut self, width: Rems) -> Self {
@@ -494,7 +494,7 @@ impl FormBuilder {
         self
     }
 
-    /// 设置表单级提交或事务异常提示；无错误时不占位。
+    /// Set placeholder for form-level submission or transaction exception notifications; no placeholder if there are no errors.
     ///
     /// @author kongweiguang
     pub(crate) fn error(mut self, error: Option<SharedString>) -> Self {
@@ -502,7 +502,7 @@ impl FormBuilder {
         self
     }
 
-    /// 通过描述符追加一个字段。
+    /// Add a field to the description.
     ///
     /// @author kongweiguang
     pub(crate) fn field_spec(mut self, spec: FormFieldSpec) -> Self {
@@ -510,7 +510,7 @@ impl FormBuilder {
         self
     }
 
-    /// 直接追加原生 `gpui_kit::component::form::Field`。
+    /// Simply append the native `gpui_kit::component::form::Field` there.
     ///
     /// @author kongweiguang
     pub(crate) fn field(mut self, field: Field) -> Self {
@@ -518,7 +518,7 @@ impl FormBuilder {
         self
     }
 
-    /// 按“取消 → 提交”顺序追加底部动作按钮，自动复用 `ui_surface::dialog_actions`。
+    /// Add the bottom action buttons in the order of “cancel → submit”, and `ui_surface::dialog_actions` will be automatically reused.
     ///
     /// @author kongweiguang
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
@@ -528,7 +528,7 @@ impl FormBuilder {
 }
 
 impl RenderOnce for FormBuilder {
-    /// 复用 GPUI Kit `v_form`/`h_form` 与 `ui_surface::dialog_actions`，无副作用地构建表单。
+    /// Reuse the GPUI Kit `v_form`/`h_form` and `ui_surface::dialog_actions` to construct forms without any side effects.
     ///
     /// @author kongweiguang
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {

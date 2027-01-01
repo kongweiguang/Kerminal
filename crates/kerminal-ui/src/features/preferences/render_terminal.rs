@@ -1,4 +1,4 @@
-//! GPUI 终端设置页：保留 main 的主题、字体预览、交互与光标选项。
+//! GPUI Terminal Settings Page: retains the theme, font preview, interactions, and cursor settings of the main interface.
 //!
 //! @author kongweiguang
 
@@ -56,7 +56,7 @@ struct SchemeOption {
     label: &'static str,
 }
 
-/// 下拉控件的字段名、当前值和可选项成组传递，避免调用点遗漏可见标签。
+/// The field names, current values, and optional options of the drop-down control are transmitted in groups, thereby avoiding any oversight in specifying visible labels during the calling process.
 ///
 /// @author kongweiguang
 struct SettingsDropdownSpec<T> {
@@ -69,7 +69,7 @@ struct SettingsDropdownSpec<T> {
     update: fn(&mut SettingsSnapshot, T),
 }
 
-/// 终端设置页整行开关规格，成组传递身份、文案、状态与顶部细线开关，避免长参数列表错位。
+/// On the terminal settings page, switches are arranged in rows. Identities, descriptions, and status information are transmitted in groups along with the checkboxes at the top. This prevents issues caused by misalignment of long parameter lists.
 ///
 /// @author kongweiguang
 struct PolicySwitchSpec {
@@ -138,7 +138,7 @@ pub(in crate::features::preferences) struct TerminalPreviewColors {
     cursor: u32,
 }
 
-/// 随设置页渲染周期保留选择器与订阅；切换设置页后自然释放。
+/// The retention selector and subscription are retained during the render cycle on the settings page; they will be released automatically after switching to the settings page.
 struct SystemFontPicker {
     installed: Vec<String>,
     select: Entity<SelectState<SearchableVec<String>>>,
@@ -146,7 +146,7 @@ struct SystemFontPicker {
 }
 
 impl SystemFontPicker {
-    /// 只在首次显示时枚举系统字体，并在配置读回变化时同步显示实际回退族。
+    /// Only enumerate the system fonts when displayed for the first time, and synchronize the actual fallback family with changes in configuration.
     ///
     /// @author kongweiguang
     fn new(
@@ -210,7 +210,7 @@ impl SystemFontPicker {
 }
 
 impl PreferencesPanel {
-    /// 初始化 Kit 数值输入器的边界与步进，使键盘输入、失焦修正和加减按钮共用 main 的范围。
+    /// Initialize the boundaries and steps of the Kit numerical input device, so that keyboard inputs, blur correction, and adjustment buttons can all use the same range.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn configure_settings_number_inputs(
@@ -244,8 +244,11 @@ impl PreferencesPanel {
         configure_number(&inputs.sftp_idle_timeout, 30., 3_600., 1., window, cx);
     }
 
-    /// 围绕同一终端预览组织外观、操作、光标与滚屏历史；直接子项顺序严格对齐导航搜索的
-    /// `scroll_index`（0=外观与字体、1=操作与连接、2=光标、3=滚屏历史），事务错误固定在底栏。
+    /// All elements related to the same terminal are organized around three main categories:
+    /// appearance, operations, and cursor/scroll history. Sub-items are arranged in a specific
+    /// order based on their relevance: navigation/search (`scroll_index`), where 0 refers to
+    /// appearance and font, 1 to operations and connections, 2 to the cursor, and 3 to scroll
+    /// history. Transaction errors are displayed in the bottom bar.
     ///
     /// @author kongweiguang
     pub(super) fn render_terminal(
@@ -848,7 +851,7 @@ impl PreferencesPanel {
             .into_any_element()
     }
 
-    /// 数字格式与领域范围错误就近出现，保留输入中间态；跨页错误仍由正文和状态栏提示。
+    /// Errors related to numerical format and domain scope occur frequently. It’s recommended to retain the intermediate state of the input data. Errors involving cross-page navigation are still indicated by the text and status bars.
     ///
     /// @author kongweiguang
     fn terminal_field_error(
@@ -881,8 +884,10 @@ impl PreferencesPanel {
         )
     }
 
-    /// 固定状态区只投影真实草稿状态，输入错误与待保存不显示成功；与 `render_save_recovery`
-    /// 共用贴边通栏与限宽居中几何，保持底栏视觉连续。
+    /// The Fixed Status Area only displays the actual draft status. Errors and items that need to
+    /// be saved are not marked as “successful”. It shares the same border layout and width-based
+    /// positioning mechanics with `render_save_recovery`. This ensures continuity in the visual
+    /// presentation of the bottom bar.
     ///
     /// @author kongweiguang
     fn render_terminal_save_status(
@@ -969,7 +974,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 为同一组输入器套用 min/max/step；状态本身负责把步进与失焦修正限制在范围内。
+/// Apply min/max/step to the same set of inputers; the state itself is responsible for keeping the step size and blur correction within acceptable limits.
 ///
 /// @author kongweiguang
 fn configure_number(
@@ -987,15 +992,17 @@ fn configure_number(
     });
 }
 
-/// 字段标题与原生控件共用一条对齐线，避免每个字段派生不同层级。
+/// The field titles share the same alignment rules as the native controls, ensuring that each field is displayed at the correct level. This prevents issues where different fields may be displayed at different levels.
 ///
 /// @author kongweiguang
 fn field_label(label: SharedString, theme: ThemeTokens) -> gpui_kit::Div {
     settings_field_label(label, theme)
 }
 
-/// 单一主题按当前应用明暗显示实际色样；使用固定等宽网格并在末行补空槽，
-/// 避免 9 套主题在 2/4 列下出现末项单独拉满整行的失衡。
+/// For each theme, the color samples are displayed with varying levels of brightness and darkness,
+/// based on the current application settings. A fixed-width grid is used, with empty cells added at
+/// the end of each row. This helps prevent any imbalance where one of the nine themes fills an
+/// entire row when it’s placed in the 2nd or 4th column.
 ///
 /// @author kongweiguang
 fn scheme_picker(
@@ -1103,8 +1110,9 @@ fn scheme_picker(
     settings_grid_rows(cards, column_weights, SettingsGridGap::Compact, false)
 }
 
-/// 自定义色盘以稳定 ID 选择和删除；空集合返回 `None` 避免产生额外垂直留白，
-/// 删除当前选择时立即回退到已保存的内置主题。
+/// Custom color palette ensures stable selection and deletion of IDs; an empty collection returns
+/// `None` to avoid additional vertical whitespace. When deleting the current selection, it
+/// immediately reverts to the saved default theme.
 ///
 /// @author kongweiguang
 fn custom_scheme_picker(
@@ -1231,7 +1239,7 @@ fn custom_scheme_picker(
     Some(list.text_color(theme.foreground))
 }
 
-/// 只有完整 RGB 色值可进入预览，避免无效配置误显示为另一套主题。
+/// Only complete RGB color values can be displayed in the preview section. This prevents ineffective configurations from being displayed as part of another theme.
 /// @author kongweiguang
 fn preview_rgb(color: &str) -> Option<u32> {
     let digits = color.strip_prefix('#')?;
@@ -1241,7 +1249,7 @@ fn preview_rgb(color: &str) -> Option<u32> {
     u32::from_str_radix(digits, 16).ok()
 }
 
-/// 字体与光标预览使用当前自定义色盘，而不是仍显示旧的内置主题。
+/// The font and cursor preview uses the current custom color scheme, rather than continuing to display the old default theme.
 /// @author kongweiguang
 fn custom_preview_colors(
     terminal: &kerminal_application::preferences::TerminalSettings,
@@ -1260,7 +1268,7 @@ fn custom_preview_colors(
     })
 }
 
-/// 单一主题同步旧版浅深字段，避免旧配置读取者与当前选择产生不同结果。
+/// Synchronize the old versions of shallow and deep fields for a single topic. This ensures that readers of the old configurations do not get different results from those selected in the current configuration.
 ///
 /// @author kongweiguang
 fn set_terminal_scheme(settings: &mut SettingsSnapshot, value: TerminalColorScheme) {
@@ -1271,8 +1279,10 @@ fn set_terminal_scheme(settings: &mut SettingsSnapshot, value: TerminalColorSche
     settings.terminal.legacy_color_scheme_missing = false;
 }
 
-/// 数值步进输入复用同一 `InputState` 的边界、步进和中间态；高度跟随密度令牌，
-/// 不写死最小宽度，确保在 2/4 列与高缩放下都能安全收缩。
+/// The numerical values represent the boundaries, steps, and intermediate states of the same
+/// `InputState`. The height is determined by the density tokens; the minimum width is not fixed,
+/// ensuring that the component can shrink safely both in 2/4-column layouts and when there is
+/// significant height reduction.
 ///
 /// @author kongweiguang
 fn number_setting_field(
@@ -1321,7 +1331,7 @@ fn number_setting_field(
         })
 }
 
-/// 显示 main 对应的字段标签和尾部箭头，并让当前值与可访问名称保持分离；高度与同排输入对齐。
+/// Displays the field labels corresponding to the “main” element, along with arrows at the end of each field. This ensures that the current value is separated from the accessible name. The height of these fields is aligned with those in the same row.
 ///
 /// @author kongweiguang
 fn settings_dropdown<T>(
@@ -1394,14 +1404,14 @@ where
         )
 }
 
-/// 将用户选择的字重写入 snapshot，字体预览和运行时终端读取同一字段。
+/// The font weight selected by the user is written into the snapshot. The font preview and the actual font used during operation will read the same field.
 ///
 /// @author kongweiguang
 fn set_font_weight(settings: &mut SettingsSnapshot, value: TerminalFontWeight) {
     settings.terminal.font_weight = value;
 }
 
-/// 用唯一终端样本同时反馈配色、字体和光标；字重直接复用运行时映射，避免展示比实际终端更粗的文本。
+/// Use a unique terminal sample to simultaneously reflect the color scheme, font style, and cursor appearance. The font weight is directly derived from the runtime mapping, ensuring that the text displayed matches the actual appearance on the target device. This prevents the display of text with a thicker thickness than what is actually possible on the target device.
 ///
 /// @author kongweiguang
 fn font_preview(
@@ -1412,7 +1422,7 @@ fn font_preview(
 ) -> impl IntoElement {
     let colors = custom_preview_colors(terminal)
         .unwrap_or_else(|| terminal_preview_colors(terminal.color_scheme, is_dark));
-    // 预览模拟终端栅格，因此保留与运行时相同的物理字号和行高，不跟随界面 rem 二次缩放。
+    // The preview uses a simulated terminal grid, thus maintaining the same physical font size and line height as during actual operation. It does not undergo any secondary scaling based on the screen’s rem value.
     let font_size = px(f32::from(terminal.font_size));
     let line_height = px(f32::from(terminal.font_size) * terminal.line_height as f32);
     let weight = font_weight(terminal.font_weight);
@@ -1504,7 +1514,7 @@ fn font_preview(
         )
 }
 
-/// 预览行共用终端解析后的字体、字号和绝对行高，保持回退字体与尺寸行为一致。
+/// The preview row uses the font, size, and absolute line height parsed by the terminal. This ensures that the fallback font and line height remain consistent.
 ///
 /// @author kongweiguang
 fn preview_line(
@@ -1527,7 +1537,7 @@ fn preview_line(
         .child(text)
 }
 
-/// 光标预览遵循当前闪烁设置，并通过 GPUI 重复动画尊重系统减少动态效果偏好。
+/// The cursor preview follows the current blinking settings. The animation is repeated via GPUI, thereby respecting the system’s preferences for reducing dynamic effects.
 ///
 /// @author kongweiguang
 fn cursor_marker(
@@ -1560,7 +1570,7 @@ fn cursor_marker(
     }
 }
 
-/// 预览色值与 main 的 xtermThemeFor 一致，并供终端与关键词预览共用，避免维护重复色盘。
+/// The preview color values are consistent with those used in the main xtermThemeFor configuration. These values can be shared between the terminal and other components that require color previews, thereby avoiding the need to maintain duplicate color palettes.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn terminal_preview_colors(
@@ -1618,8 +1628,10 @@ pub(in crate::features::preferences) fn terminal_preview_colors(
     }
 }
 
-/// 光标形态与闪烁收敛在同一扁平分组中；静态选项只表达形状并显式开启键盘 `focus_ring`，
-/// 唯一终端预览展示闪烁，避免多个动画争夺注意力。
+/// The cursor's shape and flickering behavior are combined into a single group. The static options
+/// only determine the shape of the cursor, while `focus_ring` is explicitly enabled on the
+/// keyboard. Only terminal preview displays flickering effects, to avoid distractions caused by
+/// multiple animations competing for attention.
 ///
 /// @author kongweiguang
 fn cursor_section(
@@ -1764,7 +1776,7 @@ fn cursor_section(
         )
 }
 
-/// 将 terminal font weight 变更提交到同一设置草稿，不派生第二份控件状态。
+/// The selected terminal font weight has been changed and submitted to the same draft setting. No second copy of the control state will be generated.
 ///
 /// @author kongweiguang
 fn font_weight_label(value: TerminalFontWeight) -> SharedString {
@@ -1775,14 +1787,14 @@ fn font_weight_label(value: TerminalFontWeight) -> SharedString {
     }
 }
 
-/// 右键操作保持 main 的三种互斥选择，避免菜单和粘贴同时触发。
+/// Use the right-click button to maintain the three mutually exclusive options of the main function. This prevents both menu options and paste operations from being triggered simultaneously.
 ///
 /// @author kongweiguang
 fn set_right_click(settings: &mut SettingsSnapshot, value: TerminalRightClickBehavior) {
     settings.terminal.right_click_behavior = value;
 }
 
-/// 将当前右键策略映射成明确的菜单按钮名称。
+/// Map the current right-click context menu items to meaningful menu button labels.
 ///
 /// @author kongweiguang
 fn right_click_label(value: TerminalRightClickBehavior) -> SharedString {
@@ -1793,8 +1805,10 @@ fn right_click_label(value: TerminalRightClickBehavior) -> SharedString {
     }
 }
 
-/// 扁平分组内的整行开关：与 `settings_row` 共用左右留白和顶部 1px 细线，
-/// 同时保留整行点击热区与 `{id}-row` 调试选择器；子 Switch 截断冒泡并提供键盘与禁用语义。
+/// Row-level switches within the flat grouping: Shared with `settings_row` regarding left/right
+/// spacing and a 1-pixel thin line at the top. Also, it retains the entire row of clickable areas,
+/// along with the `{id}-row` debugging selector. The sub-switches provide additional functionality
+/// for bubbling effects, as well as keyboard interaction and disablement semantics.
 ///
 /// @author kongweiguang
 fn policy_switch(

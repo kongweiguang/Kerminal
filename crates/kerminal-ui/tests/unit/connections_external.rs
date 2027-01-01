@@ -1,4 +1,4 @@
-//! 外部连接动作的纯逻辑测试。
+//! It’s a pure logical test of the external connection actions.
 //!
 //! @author kongweiguang
 
@@ -27,18 +27,18 @@ use super::{
 struct CountingLeaseOwner(Arc<AtomicUsize>);
 
 impl ExternalTargetLeaseOwner for CountingLeaseOwner {
-    /// 测试 owner 不需持久化；retain 只模拟有效 scope 的成功创建。
+    /// Testing the "owner" role does not require any persistent storage measures. The "retain" operation simply simulates the successful creation of valid scopes.
     fn retain_scope(&self, _host_id: &HostId) -> AppResult<()> {
         Ok(())
     }
 
-    /// 记录过期 UI 回调丢弃最后一个 target 时的 RAII 释放。
+    /// Record the RAII release process when the expired UI callback discards the last target.
     fn release_scope(&self, _host_id: &HostId) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-/// 只允许 SSH terminal 与 SFTP transfer 一一对应，避免外部参数被静默改成别的协议。
+/// Only SSH terminals and SFTP transfers are allowed to be associated with each other. This prevents external parameters from being silently converted into other protocols.
 #[test]
 fn external_intent_requires_its_matching_protocol() {
     let ssh = ExternalLaunchIntent::SshTerminal {
@@ -55,7 +55,7 @@ fn external_intent_requires_its_matching_protocol() {
     assert!(!external_intent_supported(RemoteProtocol::Telnet, &ssh));
 }
 
-/// 显式用户名只做首尾清理，保留大小写并拒绝空值和控制字符。
+/// The explicit username only requires validation at the beginning and end of the string. Case sensitivity is preserved, and null values as well as characters that are used for special purposes are rejected.
 #[test]
 fn external_username_requires_explicit_safe_input() {
     assert_eq!(
@@ -66,7 +66,7 @@ fn external_username_requires_explicit_safe_input() {
     assert!(validate_external_username("alice\nexample").is_err());
 }
 
-/// 取消后迟到的续接结果不得进入工作区，且结果中的临时目标 lease 必须释放。
+/// After canceling, any subsequent connections that are delayed will not be allowed to enter the workspace, and the temporary targets associated with those connections must be released.
 ///
 /// @author kongweiguang
 #[test]

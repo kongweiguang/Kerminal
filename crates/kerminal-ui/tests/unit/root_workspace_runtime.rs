@@ -1,4 +1,4 @@
-//! Workspace runtime 的 pane/session 映射与关闭状态契约。
+//! The mapping between the pane/session of Workspace Runtime and the closed state of the contract.
 //!
 //! @author kongweiguang
 
@@ -84,7 +84,7 @@ fn local_target() -> SessionTarget {
     })
 }
 
-/// 同 SessionId 的换代须拒绝旧在途回执，并允许新引擎从更小 revision 重新建立目录基线。
+/// Submissions with the same SessionId must be rejected, as they contain outdated tracking information. Instead, the new engine should be allowed to re-establish the directory baseline from a more recent version.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn session_snapshot_reset_preserves_frame_but_rejects_old_directory_receipts() {
     );
 }
 
-/// 失败或取消后同代有效快照也能解除门禁；无 OSC7 与日常 resize/滚动不应误禁一键分屏。
+/// Even after a failure or cancellation, valid snapshots of the same generation can still be unlocked from the gate. Without OSC7, daily resizing/scrolling should not cause accidental lockouts in split pane mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -207,7 +207,7 @@ fn session_snapshot_recovery_accepts_unknown_directory_and_survives_viewport_cha
     assert!(runtime.pane_directory_is_current(&pane_id));
 }
 
-/// 构造固定坐标世代且不含目录信号的轻量快照；各目录测试显式设置元数据，避免隐式共享状态。
+/// Construct lightweight snapshots with fixed coordinates that do not contain directory signals. Explicitly set metadata for each directory to avoid implicit sharing states.
 ///
 /// @author kongweiguang
 fn render_snapshot(
@@ -246,7 +246,7 @@ fn render_snapshot(
     }
 }
 
-/// v3 pane 先作为待恢复项展示，只有应用确认真实创建后才绑定 SessionId。
+/// The v3 panel is initially displayed as a list of items pending restoration. The SessionId will be assigned only after it is confirmed that the corresponding applications have indeed been created properly.
 ///
 /// @author kongweiguang
 #[test]
@@ -282,7 +282,7 @@ fn restore_projection_keeps_pending_pane_without_fallback_session() {
     );
 }
 
-/// 创建错误保持原 PaneId/target 并允许同一意图重试，不会生成替代 session。
+/// An error occurred during creation. The PaneId/target remains unchanged, and attempts to retry the same action are allowed. No alternative session will be generated.
 #[test]
 fn restore_failure_remains_retryable_and_duplicate_session_is_rejected() {
     let pane_id = PaneId::new();
@@ -316,7 +316,7 @@ fn restore_failure_remains_retryable_and_duplicate_session_is_rejected() {
     );
 }
 
-/// 只有精确失败空 pane 可重新进入首尺寸测量，运行态拒绝目标漂移、其他阶段和残留 session。
+/// Only when the failure is precise can the system re-enter the initial measurement phase. Goals that are rejected during execution, as well as those from other stages and remaining sessions, cannot be re-entered.
 ///
 /// @author kongweiguang
 #[test]
@@ -367,7 +367,7 @@ fn failed_split_rearm_requires_exact_owner_and_empty_restore_failure() {
     );
 }
 
-/// 非失败阶段、带活动 session 或 pane ID 不匹配时不得修改运行态重试阶段。
+/// It is not allowed to modify the running retry phase during the non-failure stage, when the active session or pane ID does not match expectations.
 ///
 /// @author kongweiguang
 #[test]
@@ -404,7 +404,7 @@ fn failed_split_rearm_rejects_other_phase_session_and_pane_identity() {
     );
 }
 
-/// 关闭请求可见为 in-progress，失败保留可重试资源，成功后才删除运行态映射。
+/// The cancellation request is currently in progress. Resources that have failed can be retried. Only after the cancellation is successful will any remaining mappings be deleted.
 #[test]
 fn close_failure_retains_session_and_close_success_removes_it() {
     let pane_id = PaneId::new();
@@ -560,7 +560,7 @@ fn close_failed_without_retired_ticket_rejects_history_view_operations() {
     );
 }
 
-/// 同一运行态 session 不能在多个 pane 中重复绑定，以免一次输入被意外复制。
+/// The same session cannot be bound to multiple panes simultaneously, to avoid accidental duplication of input data.
 #[test]
 fn duplicate_pane_id_and_duplicate_session_binding_are_rejected() {
     let first_pane = PaneId::new();
@@ -596,7 +596,7 @@ fn duplicate_pane_id_and_duplicate_session_binding_are_rejected() {
     );
 }
 
-/// 目录与已接受快照同源；resize 不使它回退，异 session/迟到代次也不能污染它或持久目标。
+/// The directory and the accepted snapshots share the same origin; the resize does not cause a fallback, and different sessions or late generations cannot contaminate it or affect the persistent target.
 ///
 /// @author kongweiguang
 #[test]
@@ -663,7 +663,7 @@ fn live_directory_tracks_only_accepted_session_snapshots_and_survives_resize() {
     assert_eq!(pane.persisted, persisted);
 }
 
-/// Resize 失败保留确认网格并允许重试；成功 ACK 保留末帧直到新网格快照通过代次与尺寸校验。
+/// Failed to resize. Confirm the grid and allow retrying. If successful, keep the last frame until the new grid snapshot passes the generation and size verification.
 #[test]
 fn resize_size_changes_only_after_ack_and_failed_size_can_retry() {
     let pane_id = PaneId::new();
@@ -740,7 +740,7 @@ fn resize_size_changes_only_after_ack_and_failed_size_can_retry() {
     );
 }
 
-/// Exited 历史只更新 engine view 网格；不得推进 PTY 确认尺寸或持久化 pane。
+/// The Exited history only updates the grid displayed in the engine view. It is not recommended to proceed with PTY confirmation of dimensions or persisting the data in any form.
 ///
 /// @author kongweiguang
 #[test]
@@ -856,7 +856,7 @@ fn history_view_resize_reflows_snapshot_grid_without_claiming_transport_ack() {
     );
 }
 
-/// 输出通知只合并成一次后续读取，滚动代次失效后旧 viewport 回执不能覆盖引擎的新位置。
+/// The notification is only merged into a single read operation later. After the scrolling generation becomes invalid, the old viewport receipts cannot overwrite the new position of the engine.
 ///
 /// @author kongweiguang
 #[test]
@@ -927,7 +927,7 @@ fn snapshot_requests_are_single_flight_and_viewport_changes_reject_stale_frames(
     assert!(!runtime.snapshot_needs_refresh(&pane_id));
 }
 
-/// 输出、滚动和 resize 只刷新引擎快照；UI 不携带或重放 viewport offset。
+/// Output, scrolling, and resizing only refresh the engine snapshot; the UI does not carry or replay the viewport offset.
 ///
 /// @author kongweiguang
 #[test]
@@ -1101,8 +1101,10 @@ fn engine_viewport_snapshot_survives_scroll_refresh_and_resize() {
     assert!(runtime.snapshot_session_is_current(&pane_id, &replacement_session_id));
 }
 
-/// 初始快照后唯一一次输出可能早于 binding；dirty 必须保留至绑定，失败也不能产生并发或热循环。
-/// 隐藏时失败需保留首次重绑机会，否则重新显示可能一直停在旧画面。
+/// The first output after the snapshot might occur earlier than the binding process. The dirty
+/// state must be retained until the binding is completed; no concurrency or hot cycling is allowed
+/// in case of failure. If the attempt fails during hiding, the first chance to rebind should be
+/// preserved. Otherwise, re-display may continue stuck in the old state.
 ///
 /// @author kongweiguang
 #[test]
@@ -1207,7 +1209,7 @@ fn deferred_and_failed_snapshot_remains_retryable_without_parallel_rpc() {
     assert!(runtime.snapshot_needs_refresh(&pane_id));
 }
 
-/// pane 被关闭并以同一 ID 重新创建后，旧 session 回执不能结束新 session 的在途请求。
+/// After a pane is closed and recreated using the same ID, the old session’s acknowledgment message cannot be used to continue the ongoing requests of the new session.
 ///
 /// @author kongweiguang
 #[test]
@@ -1263,7 +1265,7 @@ fn stale_snapshot_completion_cannot_clear_rebound_session_request() {
     );
 }
 
-/// 只接受精确清理代次的关闭成功回执，避免测试绕过生产 owner 状态机直接删记录。
+/// Only accept successful acknowledgments from generations that have been precisely cleaned. This prevents tests from bypassing the production owner state machine and directly deleting records.
 #[test]
 fn orphan_cleanup_owner_is_queryable_and_removed_by_matching_generation() {
     let mut runtime = WorkspaceRuntime::default();
@@ -1321,7 +1323,7 @@ fn orphan_cleanup_owner_is_queryable_and_removed_by_matching_generation() {
     assert!(runtime.orphan_cleanup_sessions().next().is_none());
 }
 
-/// 新 tab 保存失败可把唯一 Ready owner 原子转交现有 orphan 重试流程，避免无 Tab session 泄漏。
+/// If the save operation in the new tab fails, the unique “Ready Owner” information can be transferred to the existing “orphan” instances. This allows for retrying the process, thereby preventing any leaks of data during periods when no Tab sessions are available.
 ///
 /// @author kongweiguang
 #[test]
@@ -1370,7 +1372,7 @@ fn ready_single_pane_owner_moves_atomically_to_orphan_cleanup() {
     assert!(runtime.orphan_cleanup(&session_id).is_none());
 }
 
-/// Runtime 只把全 transient 布局标成完整临时 tab，让持久化投影折叠混合分屏而保留正常 pane。
+/// In Runtime, only the fully transient layout is marked as a permanent tab, allowing the persistent projection to be folded and mixed with the split pane while maintaining the normal pane.
 #[test]
 fn mixed_transient_pane_projects_to_persisted_layout_before_cas_request() {
     let persistent_pane = pane(PaneId::new());

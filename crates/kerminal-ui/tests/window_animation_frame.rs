@@ -1,4 +1,4 @@
-//! 回归 GPUI 在渲染阶段之外接收动画帧请求的窗口契约。
+//! The GPUI contract receives animation frame requests outside of the rendering phase.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use gpui_kit::{Context, Render, TestAppContext, Window, div, point, prelude::*, 
 struct PointerAnimation;
 
 impl Render for PointerAnimation {
-    /// 通过绘制时注册的真实监听器覆盖输入分发，此时没有正在渲染的视图。
+    /// The input distribution is covered by the real listeners registered during rendering. At this time, there is no view being rendered.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().on_mouse_move(|_, window, _| {
             window.request_animation_frame();
@@ -15,7 +15,7 @@ impl Render for PointerAnimation {
     }
 }
 
-/// 输入回调应成功安排下一帧，并在执行后清空该次请求，避免无条件持续刷新。
+/// The input of the callback should successfully schedule the next frame. After execution, the request should be cleared to prevent continuous refreshing without any reason.
 #[gpui_kit::test]
 fn mouse_move_can_schedule_animation_without_a_rendering_view(cx: &mut TestAppContext) {
     let handle = cx.add_window(|_, _| PointerAnimation);

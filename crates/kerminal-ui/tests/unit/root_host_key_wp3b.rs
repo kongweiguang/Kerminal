@@ -1,4 +1,4 @@
-//! 只对类型化未知密钥执行信任，变化密钥必须拒绝继续。
+//! Only trusted keys of known types should be used. Changes to keys must be rejected.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_application::{
 };
 use kerminal_domain::connections::HostEndpoint;
 
-/// 记录调用和回读状态，使测试覆盖确认后真实写入顺序而不是仅检查界面文字。
+/// Record the call and read-back states, so that testing can confirm the actual writing order rather than just checking the interface text.
 #[derive(Default)]
 struct FakeKnownHosts {
     recorded: Mutex<Vec<HostKeyIdentity>>,
@@ -26,7 +26,7 @@ struct FakeKnownHosts {
 
 #[async_trait]
 impl KnownHostsRepository for FakeKnownHosts {
-    /// 未记录时返回 Unknown；已记录时只承认完全相同的公钥。
+    /// If not recorded, “Unknown” will be returned; only completely identical public keys are accepted.
     async fn inspect(
         &self,
         _: &HostEndpoint,
@@ -44,11 +44,11 @@ impl KnownHostsRepository for FakeKnownHosts {
             HostKeyStatus::Unknown
         })
     }
-    /// 自动信任入口在这个测试中不得被调用。
+    /// The Automatic Trust Entry must not be called during this test.
     async fn record(&self, _: &HostEndpoint, _: &HostKeyIdentity) -> AppResult<()> {
         Err(AppError::conflict("不应自动覆盖"))
     }
-    /// 模拟仓储的首次信任原子记录。
+    /// First trust atom record for simulated warehousing systems.
     async fn record_unknown(&self, _: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()> {
         self.recorded
             .lock()
@@ -62,7 +62,7 @@ impl KnownHostsRepository for FakeKnownHosts {
     }
 }
 
-/// 嵌套错误保留原公钥，未知可确认并回读；变化密钥即使收到确认动作也不可写入。
+/// The nested error retains the original public key. Unknown keys can be confirmed and read-back. Changed keys cannot be written even after receiving confirmation actions.
 ///
 /// @author kongweiguang
 #[tokio::test]

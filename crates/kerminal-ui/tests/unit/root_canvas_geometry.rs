@@ -1,4 +1,4 @@
-//! Root Canvas resize 只接受仍匹配注册输入 Entity 的完整 binding。
+//! Root Canvas resize only accepts a complete binding still matching the registered input Entity.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_domain::{
     sessions::{SessionLifecycle, SessionOwner, SessionTarget, TelnetSessionTarget, TerminalSize},
 };
 
-/// 建立 UI pane binding，代次来自受保护的会话上下文而非当前焦点。
+/// Establishes a UI pane binding whose generation comes from the protected session context rather than current focus.
 fn ui_binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse(session).expect("测试 session id 有效"),
@@ -23,7 +23,7 @@ fn ui_binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessio
     }
 }
 
-/// 同标签的真实 close 尚待 ACK 时，旧 deferred probe 即使代次仍相等也不得恢复任何被关闭的 pane。
+/// While a real close in the same tab still awaits ACK, an old deferred probe must not restore any closed pane even if generations still match.
 ///
 /// @author kongweiguang
 #[test]
@@ -67,7 +67,7 @@ fn pending_tab_close_blocks_deferred_probe_for_ready_and_unstarted_siblings() {
     ));
 }
 
-/// 单 pane 关闭只阻断原身份，不能冻结同标签其它尚未显示的 pane。
+/// Single-pane close only blocks the original identity and must not freeze other not-yet-shown panes in the same tab.
 ///
 /// @author kongweiguang
 #[test]
@@ -92,7 +92,7 @@ fn pending_pane_close_blocks_only_its_exact_probe_identity() {
     assert!(!restore_probe_is_owned_by_close(None, &tab_id, &pane_id));
 }
 
-/// 构造固定 UI pane 或 Agent owner 的几何事件。
+/// Constructs geometry events for a fixed UI pane or Agent owner.
 fn request(binding: UiSessionBinding) -> CanvasResizeRequest {
     CanvasResizeRequest {
         binding,
@@ -100,7 +100,7 @@ fn request(binding: UiSessionBinding) -> CanvasResizeRequest {
     }
 }
 
-/// 历史网格 resize 只接受当前只读 binding 的 Exited/Failed UI pane。
+/// Historical grid resize only accepts Exited/Failed UI panes from the current read-only binding.
 ///
 /// @author kongweiguang
 #[test]
@@ -149,7 +149,7 @@ fn history_resize_requires_exact_ended_view_binding() {
     ));
 }
 
-/// 同一 pane 重连后，迟到的旧代次绘制回调不会 resize 新 PTY。
+/// After the same pane reconnects, late stale-generation draw callbacks must not resize the new PTY.
 #[test]
 fn stale_generation_is_rejected_after_reconnect() {
     let old = ui_binding("session-a", "tab-a", "pane-a", 1);
@@ -158,7 +158,7 @@ fn stale_generation_is_rejected_after_reconnect() {
     assert!(!binding_matches_current(&request(old), &current));
 }
 
-/// 重试前拍摄的首帧尺寸不能启动或 resize 新代次。
+/// The first-frame size captured before retry must not start or resize a new generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,7 +169,7 @@ fn stale_restore_probe_generation_is_rejected() {
     assert!(restore_probe_generation_matches(None, None));
 }
 
-/// pane 被另一 session 接管时，旧 Canvas 不能只凭相同 pane ID 调整新 session。
+/// When a pane is taken over by another session, the old Canvas must not resize the new session based on the same pane ID alone.
 #[test]
 fn replaced_session_is_rejected_even_when_owner_is_same() {
     let old = ui_binding("session-old", "tab-a", "pane-a", 1);
@@ -178,7 +178,7 @@ fn replaced_session_is_rejected_even_when_owner_is_same() {
     assert!(!binding_matches_current(&request(old), &current));
 }
 
-/// Agent owner 变化后，迟到 resize 不会转发到右栏当前选中的另一个 Agent。
+/// After the Agent owner changes, a late resize is not forwarded to the other Agent currently selected in the right rail.
 #[test]
 fn replaced_agent_owner_is_rejected() {
     let old = UiSessionBinding {

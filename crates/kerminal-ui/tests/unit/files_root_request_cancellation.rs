@@ -1,4 +1,4 @@
-//! 根目录读取的 cancellation owner 必须真实释放旧 provider，并保护新 generation。
+//! The cancellation owner who retrieves the root directory must truly release the old provider and ensure the protection of the new generation.
 //!
 //! @author kongweiguang
 
@@ -32,12 +32,12 @@ struct SuspendedFileProvider {
 
 #[async_trait]
 impl FileAccessProvider for SuspendedFileProvider {
-    /// 测试 provider 只接受远端 endpoint，避免把其它协议误认为该 SFTP 读取。
+    /// The testing provider only accepts remote endpoints. This prevents other protocols from being mistaken for SFTP connections.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Remote { .. })
     }
 
-    /// 每个读取都先报告启动，再等待 executor 传入的 token；取消回执证明 worker 已退出等待。
+    /// Each read operation first reports the start, and then waits for the token passed by the executor. Canceling the receipt confirms that the worker has exited and is no longer waiting.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -50,7 +50,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::cancelled("test root provider cancelled"))
     }
 
-    /// 根读取测试不请求预览。
+    /// The root read test does not include any preview requests.
     async fn preview_file(
         &self,
         _cancellation: CancellationToken,
@@ -60,7 +60,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test preview unavailable"))
     }
 
-    /// 根读取测试不读取可编辑文本。
+    /// The root read test does not consider editable text.
     async fn read_text_file(
         &self,
         _cancellation: CancellationToken,
@@ -70,7 +70,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test text read unavailable"))
     }
 
-    /// 根读取测试不写文本。
+    /// The root read test does not generate any text output.
     async fn write_text_file(
         &self,
         _cancellation: CancellationToken,
@@ -79,7 +79,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test text write unavailable"))
     }
 
-    /// 根读取测试不创建目录。
+    /// The root read test does not create any directories.
     async fn create_directory(
         &self,
         _cancellation: CancellationToken,
@@ -88,7 +88,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test create unavailable"))
     }
 
-    /// 根读取测试不重命名文件。
+    /// The root read test does not rename the file.
     async fn rename(
         &self,
         _cancellation: CancellationToken,
@@ -98,7 +98,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test rename unavailable"))
     }
 
-    /// 根读取测试不修改权限。
+    /// The root read test does not modify any permissions.
     async fn chmod(
         &self,
         _cancellation: CancellationToken,
@@ -108,7 +108,7 @@ impl FileAccessProvider for SuspendedFileProvider {
         Err(AppError::unsupported("test chmod unavailable"))
     }
 
-    /// 根读取测试不删除文件。
+    /// The root read test does not delete any files.
     async fn delete(
         &self,
         _cancellation: CancellationToken,
@@ -119,7 +119,7 @@ impl FileAccessProvider for SuspendedFileProvider {
     }
 }
 
-/// 构造只会在收到取消后返回的真实 FileAccessProvider 与可观测启动/释放通道。
+/// The construction will only return the actual FileAccessProvider and observable start/stop channels after a cancel is received.
 ///
 /// @author kongweiguang
 fn suspended_provider() -> (
@@ -140,7 +140,7 @@ fn suspended_provider() -> (
     )
 }
 
-/// 通过 production ApplicationTaskExecutor 运行真实 provider method，保留取消到 worker 的完整路径。
+/// Run the actual provider method through the production ApplicationTaskExecutor, while retaining the full path to cancel it on the worker.
 ///
 /// @author kongweiguang
 fn start_root_provider_read(
@@ -160,7 +160,7 @@ fn start_root_provider_read(
     })
 }
 
-/// 有界等待挂起 provider 启动/释放，失败时让测试报告时序问题而不是无限停住。
+/// The bounded waiting mechanism will pause the execution of the provider until it can be started or released. If there is a failure, the system will report timing issues instead of causing an infinite pause in the test process.
 ///
 /// @author kongweiguang
 async fn receive_read_event(receiver: &mut mpsc::UnboundedReceiver<usize>) -> usize {
@@ -170,7 +170,7 @@ async fn receive_read_event(receiver: &mut mpsc::UnboundedReceiver<usize>) -> us
         .expect("root provider event channel should remain open")
 }
 
-/// 有界 join executor 等待者，证明取消后的实际 operation 返回而非只置位 token。
+/// A bounded join executor waiter, which ensures that the actual operation returns after cancellation, rather than just setting the token.
 ///
 /// @author kongweiguang
 async fn wait_for_worker(
@@ -182,7 +182,7 @@ async fn wait_for_worker(
         .expect("root provider worker should remain joinable")
 }
 
-/// 显式匹配取消结果，避免测试依赖 DirectoryListing 的调试格式。
+/// Explicitly match the cancel results to avoid debugging formats that rely on DirectoryListing.
 ///
 /// @author kongweiguang
 fn assert_cancelled(result: AppResult<DirectoryListing>) {
@@ -196,7 +196,7 @@ fn assert_cancelled(result: AppResult<DirectoryListing>) {
     );
 }
 
-/// 旧根读取取消后必须释放 provider；它的回执不能清理新 generation 的 token。
+/// After the cancel of the old root read, it is necessary to release the provider. Its acknowledgment cannot be cleared for tokens from the new generation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -236,7 +236,7 @@ async fn replacing_root_request_releases_old_provider_without_clearing_new_owner
     assert_cancelled(wait_for_worker(second_worker).await);
 }
 
-/// BrowserPanel Drop 取消仍挂起的根 provider，并等待 executor 所有任务持有者回收。
+/// BrowserPanel Drop cancels the remaining suspended root providers and waits for all task holders of the executor to reclaim their resources.
 ///
 /// @author kongweiguang
 #[tokio::test]

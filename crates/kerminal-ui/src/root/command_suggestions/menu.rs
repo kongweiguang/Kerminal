@@ -1,4 +1,4 @@
-//! 命令建议的原生菜单视图；查询、过滤和接受仍由 Root 的唯一 controller 负责。
+//! The native menu view is used to suggest commands. However, tasks such as querying, filtering, and accepting commands are still handled by the sole controller located at the Root level.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use crate::theme::ThemeTokens;
 const MAX_MENU_ROWS_REM: f32 = 15.0;
 const MAX_MENU_REM: f32 = 18.0;
 
-/// Root 提供短期只读候选快照；候选业务状态与接受权限不会复制到菜单。
+/// Root provides short-term read-only candidate snapshots; the candidate business status and permissions do not get copied to the menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalSuggestionMenuProjection {
     pub request_generation: u64,
@@ -33,7 +33,7 @@ pub struct TerminalSuggestionMenuProjection {
     pub(super) partial_failure: bool,
 }
 
-/// 菜单只发出带查询代次的用户意图，Root 必须再次校验当前 session/context/CAS。
+/// The menu only sends out requests for the current generation of users. The Root must re-verify the current session/context/CAS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalCommandSuggestionMenuEvent {
     Accept {
@@ -49,7 +49,7 @@ pub enum TerminalCommandSuggestionMenuEvent {
     },
 }
 
-/// Root 将终端焦点按键翻译成有限菜单键；普通文本与输入法事件不得交给此组件。
+/// Root translates the terminal focus keys into standard menu buttons. Normal text and input method events should not be handled by this component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalCommandSuggestionMenuKey {
     Up,
@@ -58,7 +58,7 @@ pub enum TerminalCommandSuggestionMenuKey {
     Escape,
 }
 
-/// 只保存键盘高亮所需的候选 ID 顺序，不保存候选正文或第二份业务查询状态。
+/// Only the IDs of the candidates whose text needs to be highlighted on the keyboard will be saved. The actual text of the candidates, as well as information related to the second business query, will not be saved.
 #[derive(Default)]
 struct MenuSelection {
     generation: Option<u64>,
@@ -69,7 +69,7 @@ struct MenuSelection {
 }
 
 impl MenuSelection {
-    /// 同代结果必须保留追加内容，ID 相同时也不能把显式选择转移到已变化的命令。
+    /// For results from the same generation, any additional content must be retained. Additionally, explicit selections cannot be transferred to commands that have changed over time.
     fn reconcile(
         &mut self,
         generation: u64,
@@ -115,7 +115,7 @@ impl MenuSelection {
         self.candidate_keys = keys.to_vec();
     }
 
-    /// 在非空列表中环绕移动；无选择时由方向键明确选中首项或末项。
+    /// Move around within the non-empty list. If no item is selected, the first or last item will be automatically selected based on the direction keys used.
     fn move_by(&mut self, delta: isize) -> bool {
         let count = self.candidate_ids.len();
         if count == 0 {
@@ -131,7 +131,7 @@ impl MenuSelection {
         true
     }
 
-    /// 只对当前 generation 的合法索引记录用户显式选择。
+    /// Only those legal index records belonging to the current generation are explicitly selected for display.
     fn select(&mut self, generation: u64, index: usize) -> bool {
         if self.generation != Some(generation) || index >= self.candidate_ids.len() {
             return false;
@@ -141,7 +141,7 @@ impl MenuSelection {
         true
     }
 
-    /// 从只读 projection 中按当前高亮项解析候选 ID。
+    /// Parse the candidate ID based on the currently highlighted item in the read-only projection.
     fn selected_id(&self) -> Option<&str> {
         self.selected_index
             .and_then(|index| self.candidate_ids.get(index))
@@ -149,7 +149,7 @@ impl MenuSelection {
     }
 }
 
-/// 菜单视图只持有最近一次投影和键盘高亮，不持有服务或终端资源。
+/// The menu view only holds information about the most recent projections and keystrokes, and does not contain any information related to services or terminal resources.
 pub struct TerminalCommandSuggestionMenu {
     projection: TerminalSuggestionMenuProjection,
     selection: MenuSelection,
@@ -159,7 +159,7 @@ pub struct TerminalCommandSuggestionMenu {
 impl EventEmitter<TerminalCommandSuggestionMenuEvent> for TerminalCommandSuggestionMenu {}
 
 impl TerminalCommandSuggestionMenu {
-    /// 首次打开时以当前请求快照初始化；Root 仍负责决定菜单锚点和候选接受。
+    /// When opened for the first time, it initializes with the current request snapshot. The Root still has the responsibility of determining menu anchors and candidate acceptances.
     pub fn new(projection: TerminalSuggestionMenuProjection) -> Self {
         let mut selection = MenuSelection::default();
         let candidates = if projection.state == TerminalSuggestionQueryState::Ready {
@@ -180,7 +180,7 @@ impl TerminalCommandSuggestionMenu {
         }
     }
 
-    /// 更新外部唯一候选投影；仅在高亮位置变化时请求滚动，避免后台增量结果打断用户手动浏览。
+    /// Updated the list of potential external unique projections. Scrolls are only requested when the highlighted items change, to prevent background updates from interfering with users’ manual browsing experience.
     pub fn set_projection(
         &mut self,
         projection: TerminalSuggestionMenuProjection,
@@ -213,7 +213,7 @@ impl TerminalCommandSuggestionMenu {
         cx.notify();
     }
 
-    /// 无可选项时把方向键交还 Shell，但仍拦截 Enter 以免误提交终端命令。
+    /// When there are no options available, return the direction keys to Shell. However, Enter key is still blocked to prevent the execution of any terminal commands by mistake.
     pub fn handle_key(
         &mut self,
         key: TerminalCommandSuggestionMenuKey,
@@ -276,7 +276,7 @@ impl TerminalCommandSuggestionMenu {
         true
     }
 
-    /// 鼠标选择仅在当前 Ready projection 中接受候选，并将 generation 一并交给 Root 校验。
+    /// Mouse selection only considers candidates from the currently selected Ready projection. The generated results are then sent to Root for verification.
     fn emit_accept(&self, request_generation: u64, candidate_id: String, cx: &mut Context<Self>) {
         if self.projection.state != TerminalSuggestionQueryState::Ready
             || self.projection.request_generation != request_generation
@@ -295,8 +295,10 @@ impl TerminalCommandSuggestionMenu {
         });
     }
 
-    /// 菜单仅展示投影文本；截断和有界悬浮说明避免长候选挤占来源与其他操作。
-    /// 列表上限跟随界面字体缩放，高亮使用共享的选中表面并保持行几何稳定。
+    /// The menu only displays projected text; truncated and bounded floating annotations are used
+    /// to prevent long descriptions from overcrowding the interface. The maximum number of items in
+    /// the list adjusts accordingly to the font size of the interface. Highlights are rendered
+    /// using a shared selection mechanism, while maintaining the stability of the line geometry.
     ///
     /// @author kongweiguang
     fn render_content(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -525,7 +527,7 @@ impl TerminalCommandSuggestionMenu {
 }
 
 impl Render for TerminalCommandSuggestionMenu {
-    /// 明暗主题共用浮层与面板头令牌；视口和字号共同约束尺寸，不改变终端焦点及目标。
+    /// The light and dark themes share the same floating layer and panel header tokens. The viewport and font size are both used to constrain the dimensions, without affecting the terminal focus or target.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -617,7 +619,7 @@ impl Render for TerminalCommandSuggestionMenu {
     }
 }
 
-/// 说明层按当前窗口与 rem 缩放并留出边距，避免长命令或说明在小窗口越界。
+/// The explanatory text will be scaled according to the size of the current window and the rem value, with sufficient margin around it. This ensures that long commands or explanations don’t overflow the boundaries of the small window.
 ///
 /// @author kongweiguang
 fn suggestion_tooltip_max_size(
@@ -630,7 +632,7 @@ fn suggestion_tooltip_max_size(
     )
 }
 
-/// 历史提供方的固定说明与来源标签重复；其他说明保留，以免隐藏实际上下文。
+/// The fixed description provided by the historical data source coincides with the source tags. Other descriptions remain intact to avoid hiding any important information.
 fn candidate_description(candidate: &CommandSuggestionCandidate) -> Option<&str> {
     candidate
         .description
@@ -642,7 +644,7 @@ fn candidate_description(candidate: &CommandSuggestionCandidate) -> Option<&str>
         })
 }
 
-/// 超长文本只在悬停时展示有界预览，避免 tooltip 抢占整个终端或构造无界布局。
+/// Super-long texts are only displayed in a bounded preview when hovered over, to avoid the tooltip occupying the entire terminal or creating an unbounded layout.
 fn bounded_tooltip_text(text: &str) -> String {
     const MAX_TOOLTIP_CHARS: usize = 512;
     let mut chars = text.chars();
@@ -653,7 +655,7 @@ fn bounded_tooltip_text(text: &str) -> String {
     result
 }
 
-/// 根据已确认的能力状态提示可行恢复路径；未知错误不在此被包装成可重复的操作。
+/// Based on the confirmed capacity status, feasible recovery paths are recommended; for unknown errors, no such paths can be proposed as repeatable actions.
 fn unavailable_message(reason: ShellEditingUnavailableReason) -> gpui_kit::SharedString {
     match reason {
         ShellEditingUnavailableReason::Unsupported => crate::locale::text(
@@ -683,7 +685,7 @@ fn unavailable_message(reason: ShellEditingUnavailableReason) -> gpui_kit::Share
     }
 }
 
-/// 将 provider 枚举映射成不暴露 source ID 的短标签。
+/// Map the provider enumeration to short tags that do not reveal the source ID.
 fn provider_label(provider: SuggestionProviderKind) -> gpui_kit::SharedString {
     match provider {
         SuggestionProviderKind::History => crate::locale::text("历史", "History"),

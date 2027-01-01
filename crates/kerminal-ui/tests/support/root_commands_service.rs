@@ -1,4 +1,4 @@
-//! 只供工作台宿主测试装配命令用例，避免触碰真实配置或历史数据库。
+//! Assemble command use cases only for workbench host tests, avoiding touching real configuration or the history database.
 //!
 //! @author kongweiguang
 
@@ -36,16 +36,16 @@ struct UnusedCommandCatalog {
 }
 struct UnusedSuggestions;
 
-/// 片段/工作流目录读取计数；只统计对应仓储的 list，两个计数互不影响。
+/// Snippet/workflow directory read counters; count only the corresponding repository's list calls, the two counters never affecting each other.
 #[derive(Default)]
 pub struct CatalogCalls {
     pub snippet_lists: AtomicUsize,
     pub workflow_lists: AtomicUsize,
-    /// 历史 list 计数供右栏接线测试区分“空结果成功”和“根本没有发起查询”。
+    /// History list counter lets right-pane wiring tests distinguish "empty result success" from "query never issued".
     pub history_lists: AtomicUsize,
 }
 
-/// 暴露片段目录读取次数，供宿主测试确认切换终端不重启全局目录。
+/// Expose the snippet directory read count so host tests can confirm switching terminals does not restart the global directory.
 pub fn empty_commands_service_with_calls(
     sessions: Arc<dyn SessionService>,
 ) -> (CommandsService, Arc<CatalogCalls>) {
@@ -60,9 +60,9 @@ pub fn empty_commands_service_with_calls(
     (service, calls)
 }
 
-/// 注入带脚本或门控的历史仓储，同时复用隔离的空目录与会话端口。
-/// 该 support 文件会被多个 `#[path]` 测试模块编译，只有右栏接线测试使用此入口；
-/// 这里按函数单独放行未使用警告，不用模块级屏蔽掩盖其他真实问题。
+/// Inject a history repository with scripts or gating while reusing the isolated empty directory and session ports.
+/// This support file is compiled by multiple `#[path]` test modules, but only the right-pane wiring tests use this entry;
+/// the unused warning is allowed per-function here instead of module-level suppression that would mask other real issues.
 ///
 /// @author kongweiguang
 #[allow(dead_code)]
@@ -75,7 +75,7 @@ pub fn commands_service_with_history(
     (service, calls)
 }
 
-/// 目录计数由调用方持有；历史仓储由不同测试按需注入。
+/// The directory counter is held by the caller; the history repository is injected by different tests as needed.
 fn build_commands_service(
     history: Arc<dyn CommandHistoryRepository>,
     sessions: Arc<dyn SessionService>,
@@ -96,12 +96,12 @@ fn build_commands_service(
 
 #[async_trait]
 impl CommandHistoryRepository for UnusedHistoryRepository {
-    /// 标明 fake 仓储可用，历史提交一旦发生仍会进入 append 断言边界。
+    /// Mark the fake repository as usable; once a history commit occurs it still enters the append assertion boundary.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 空历史允许真实视图完成初始加载，同时记录查询次数以排除零请求伪成功。
+    /// Empty history lets the real view finish initial loading while recording query counts to rule out zero-request false success.
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -110,21 +110,21 @@ impl CommandHistoryRepository for UnusedHistoryRepository {
         Ok(Vec::new())
     }
 
-    /// 生命周期 fixture 不提供可信 prompt；如意外记录历史则显式暴露错误。
+    /// The lifecycle fixture provides no trusted prompt; unexpected history recording is surfaced as an explicit error.
     async fn append(&self, _draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
         ))
     }
 
-    /// 本测试不覆盖删除历史工具。
+    /// This test does not cover the delete-history tool.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
         ))
     }
 
-    /// 本测试不覆盖清理历史工具。
+    /// This test does not cover the clear-history tool.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         Err(AppError::unsupported(
             "history storage is not used in this test",
@@ -134,7 +134,7 @@ impl CommandHistoryRepository for UnusedHistoryRepository {
 
 #[async_trait]
 impl SnippetRepository for UnusedCommandCatalog {
-    /// 空内存目录让真实视图完成加载，避免测试读取用户配置文件。
+    /// An empty in-memory directory lets the real view finish loading, avoiding tests reading user configuration files.
     async fn list(
         &self,
         _request: SnippetCatalogListRequest,
@@ -143,7 +143,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         Ok(Vec::new())
     }
 
-    /// 生命周期测试不验证目录身份；拒绝而非伪造“不存在”，避免掩盖意外调用。
+    /// Lifecycle tests do not verify directory identity; reject rather than forge "not found", avoiding masking unexpected calls.
     async fn catalog_identity_exists(
         &self,
         _origin: SnippetCatalogOrigin,
@@ -154,7 +154,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 本测试不执行片段批量导入，保持文件与 journal 完全不触碰。
+    /// This test does not run snippet batch import, keeping files and journal completely untouched.
     async fn commit_import_batch(
         &self,
         _request: SnippetImportBatchRequest,
@@ -164,35 +164,35 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 本测试不查询片段导入状态，避免把未装配的导入服务伪装成状态结果。
+    /// This test does not query snippet import status, avoiding disguising an unwired import service as a status result.
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         Err(AppError::unsupported(
             "snippet import is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不读取用户片段定义。
+    /// Workbench host tests do not read user snippet definitions.
     async fn get_user(&self, _snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不保存片段定义。
+    /// Workbench host tests do not save snippet definitions.
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不删除片段定义。
+    /// Workbench host tests do not delete snippet definitions.
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "snippet catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不读取片段版本快照。
+    /// Workbench host tests do not read snippet version snapshots.
     async fn get_user_versioned(
         &self,
         _snippet_id: String,
@@ -202,7 +202,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 工作台宿主测试 不执行版本化片段保存。
+    /// Workbench host tests do not perform versioned snippet saves.
     async fn save_user_versioned(
         &self,
         _definition: SnippetDefinition,
@@ -213,7 +213,7 @@ impl SnippetRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 工作台宿主测试 不执行版本化片段删除。
+    /// Workbench host tests do not perform versioned snippet deletes.
     async fn delete_user_versioned(
         &self,
         _snippet_id: String,
@@ -227,34 +227,34 @@ impl SnippetRepository for UnusedCommandCatalog {
 
 #[async_trait]
 impl WorkflowRepository for UnusedCommandCatalog {
-    /// 空工作流目录允许测试切换到工作流后再定位片段。
+    /// An empty workflow directory lets tests switch to workflows before locating snippets.
     async fn list(&self, _request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         self.calls.workflow_lists.fetch_add(1, Ordering::AcqRel);
         Ok(Vec::new())
     }
 
-    /// 工作台宿主测试 不读取工作流定义。
+    /// Workbench host tests do not read workflow definitions.
     async fn get(&self, _workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不保存工作流定义。
+    /// Workbench host tests do not save workflow definitions.
     async fn save(&self, _workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不删除工作流定义。
+    /// Workbench host tests do not delete workflow definitions.
     async fn delete(&self, _workflow_id: String) -> AppResult<bool> {
         Err(AppError::unsupported(
             "workflow catalog is not used in this test",
         ))
     }
 
-    /// 工作台宿主测试 不读取工作流版本快照。
+    /// Workbench host tests do not read workflow version snapshots.
     async fn get_versioned(
         &self,
         _workflow_id: String,
@@ -264,7 +264,7 @@ impl WorkflowRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 工作台宿主测试 不执行版本化工作流保存。
+    /// Workbench host tests do not perform versioned workflow saves.
     async fn save_versioned(
         &self,
         _workflow: CommandWorkflow,
@@ -275,7 +275,7 @@ impl WorkflowRepository for UnusedCommandCatalog {
         ))
     }
 
-    /// 工作台宿主测试 不执行版本化工作流删除。
+    /// Workbench host tests do not perform versioned workflow deletes.
     async fn delete_versioned(
         &self,
         _workflow_id: String,
@@ -289,12 +289,12 @@ impl WorkflowRepository for UnusedCommandCatalog {
 
 #[async_trait]
 impl CommandSuggestionProvider for UnusedSuggestions {
-    /// 不声明候选来源，避免测试运行时启动建议 provider。
+    /// Declare no candidate sources, avoiding starting suggestion providers while tests run.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         Vec::new()
     }
 
-    /// 工作台宿主测试 不执行命令建议查询。
+    /// Workbench host tests do not execute command suggestion queries.
     async fn suggest(
         &self,
         _request: CommandSuggestionRequest,

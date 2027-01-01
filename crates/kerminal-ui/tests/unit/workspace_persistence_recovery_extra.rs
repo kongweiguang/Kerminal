@@ -1,8 +1,8 @@
-//! 工作区保存恢复的回执分类、显式动作与 CAS 基线回归。
+//! The workspace saves the recovered receipt categories, explicit actions, and CAS baseline regression.
 //!
 //! @author kongweiguang
 
-// 真实控件回归单独保留夹具，避免把状态机断言误认为用户交互覆盖。
+// Real controls should be kept separate from fixtures to avoid mistaking state machine assertions for user interactions.
 #[path = "workspace_persistence_recovery_ui.rs"]
 mod ui_interactions;
 
@@ -21,7 +21,7 @@ use crate::features::workspace_controller::{
     WorkspaceController, WorkspacePersistenceState, WorkspaceSaveRequest,
 };
 
-/// 使用真实状态机生成待提交请求，确保测试不会绕过 Missing 基线和在途门禁。
+/// Use a real-state machine to generate pending requests, ensuring that tests do not bypass the missing baseline and in-transit gate controls.
 ///
 /// @author kongweiguang
 fn pending_save() -> (WorkspaceController, WorkspaceSaveRequest) {
@@ -33,7 +33,7 @@ fn pending_save() -> (WorkspaceController, WorkspaceSaveRequest) {
     (controller, request)
 }
 
-/// executor 外层未知回执必须和仓储未知回执一样封锁重写，直到只读核对与用户明确重试。
+/// The executor’s outer layer must be locked and rewritten in the same manner as the storage layer’s outer layer. This process should continue until the read-only check confirms that the user has explicitly attempted to retry the operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn executor_unknown_requires_readback_and_explicit_cas_retry() {
     assert_eq!(controller.snapshot(), &request.source_snapshot);
 }
 
-/// 回读确认旧布局未提交时仍须使用磁盘最新 revision，并保留该版本附加的未知字段。
+/// When reading-back to confirm that the old layout has not been submitted, it is still necessary to use the latest revision of the disk, and retain the unknown fields added in that version.
 ///
 /// @author kongweiguang
 #[test]
@@ -133,7 +133,7 @@ fn uncommitted_loaded_readback_retries_against_latest_revision() {
     assert_eq!(retry.desired_snapshot, desired);
 }
 
-/// 回读只确认已提交请求，保存期间的新状态必须继续 Dirty 并使用回读的 revision。
+/// Read-back only confirms the submitted requests. The new status during the saving process must remain “Dirty” and use the read-back version.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,7 +169,7 @@ fn committed_readback_preserves_later_work_and_advances_revision() {
     assert_eq!(next.desired_snapshot, newer);
 }
 
-/// 无效或未来版本只允许重新核对；修复后也仍是冲突，直到用户明确选择覆盖。
+/// Invalid or future versions only allow re-checking. Even after fixing the issue, conflicts may still occur, until the user explicitly chooses to overwrite the existing version.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,7 +231,7 @@ fn invalid_conflict_requires_repair_readback_and_explicit_overwrite() {
     assert_eq!(overwrite.desired_snapshot, request.source_snapshot);
 }
 
-/// 确定取消仍是可重试失败，不能错误地显示为提交未知或要求只读核对。
+/// It is still possible to retry if the cancel operation fails. It should not be incorrectly displayed as a submission of unknown items or a request for read-only verification.
 ///
 /// @author kongweiguang
 #[test]
@@ -248,7 +248,7 @@ fn definite_failure_is_not_reclassified_as_unknown() {
     assert!(controller.begin_save().unwrap().is_some());
 }
 
-/// 声称成功却携带其他布局的回执不可作为基线；保留原请求并强制只读核对。
+/// A receipt that claims success but contains other layouts cannot be used as a baseline; the original request should be retained and forced to read-only mode.
 ///
 /// @author kongweiguang
 #[test]

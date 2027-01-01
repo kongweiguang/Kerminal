@@ -1,4 +1,4 @@
-//! 终端交互策略投影与右键兼容语义的边界测试。
+//! The terminal interaction strategy involves testing the boundaries between projection and right-click functionality, ensuring compatibility with semantic standards.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::preferences::SettingsSnapshot;
 
 use super::TerminalInteractionPolicy;
 
-/// 核对仍被生产输入和选择调用的策略投影；右键与标签序号分别由真实 Canvas、Tab 测试覆盖。
+/// The checks still involve comparing the results of production inputs with those from selected strategies. Right-clicking on tags allows for further verification, with both real Canvas and Tab-based tests being utilized for validation purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -24,7 +24,7 @@ fn projects_interaction_preferences_without_reinterpretation() {
     assert!(!policy.command_block_rail_visible(false));
 }
 
-/// Command block rail 只能在用户开启且当前工作区支持 shell integration 时出现。
+/// The Command block rail can only appear when the user has enabled it and the current workspace supports shell integration.
 #[test]
 fn command_block_rail_requires_preference_and_shell_assist() {
     let mut settings = SettingsSnapshot::default();

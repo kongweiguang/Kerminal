@@ -1,4 +1,4 @@
-//! Agent landing 的真实组件交互与布局回归；所有服务使用隔离内存数据。
+//! The real component interactions and layout of Agent Landing are related to regression; all services use isolated memory data.
 //!
 //! @author kongweiguang
 
@@ -49,7 +49,7 @@ use crate::theme::ThemeTokens;
 
 use crate::features::agents::test_support::FixtureAgentService;
 
-/// 当前目标和全部筛选都在标签后显示计数，零值也必须可见。
+/// Both the current target and all filtered items are displayed with their counts after the labels. Even values of zero should also be visible.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,8 +58,9 @@ fn history_filter_text_keeps_zero_count_visible() {
     assert_eq!(history_filter_display_text("全部", 0), "全部 0");
 }
 
-/// 当前目标筛选省略重复归属，但 tooltip/可访问名称使用的完整身份始终保留 scope；
-/// 全部筛选和非匹配行都不能丢归属。
+/// For current target filtering, duplicate identities are omitted. However, the full identity used
+/// in tooltips or accessible names remains intact. Neither all-filtered results nor non-matching
+/// rows can lose their identities.
 ///
 /// @author kongweiguang
 #[test]
@@ -97,7 +98,7 @@ fn history_metadata_keeps_full_identity_while_omitting_redundant_target() {
     );
 }
 
-/// 选中表面优先于悬停表面，且两者都不等于透明空闲表面；避免把指针经过误认作已附着。
+/// The selected surfaces take precedence over those that are hovered over. Neither of these surfaces can be considered as “transparent, idle surfaces”. This helps prevent the pointer from being misinterpreted as being attached to one of these surfaces.
 ///
 /// @author kongweiguang
 #[test]
@@ -120,7 +121,7 @@ fn history_row_surfaces_distinguish_selected_from_hover() {
     assert_ne!(hover, idle);
 }
 
-/// 固定运行中会话和独立终端 owner，确保点击继续只选择原会话，不启动外部 CLI。
+/// Fix the sessions running in the background and the owners of independent terminals. Ensure that clicking “Continue” only selects the original session, without launching any external CLI.
 fn running_view() -> AgentSessionView {
     let id = AgentSessionId::new();
     let session = AgentSession::new(
@@ -128,7 +129,7 @@ fn running_view() -> AgentSessionView {
         AgentProvider::Codex,
         None,
         "Codex".to_owned(),
-        // 持久化格式是 Unix epoch 秒字符串；用真实格式固定历史行取 created_at 的回归。
+        // The persistent format is a Unix epoch second string; it uses the actual format to fix the regression of the created_at field.
         "1792368000".to_owned(),
         "workspace".to_owned(),
         "workspace/agents/session".to_owned(),
@@ -164,8 +165,10 @@ fn running_view() -> AgentSessionView {
     }
 }
 
-/// 复用完整会话视图，只替换两个时间字段，让时间格式化用例聚焦 created_at/updated_at
-/// 的选择关系，而不必重复搭终端与恢复能力。
+/// By reusing the complete session view, only two time fields need to be replaced. The time
+/// formatting is handled by the use case, which focuses on the relationship between
+/// created_at/updated_at fields. This eliminates the need to duplicate the processes related to
+/// terminal management and recovery capabilities.
 ///
 /// @author kongweiguang
 fn view_with_times(created_at: &str, updated_at: &str) -> AgentSessionView {
@@ -175,7 +178,7 @@ fn view_with_times(created_at: &str, updated_at: &str) -> AgentSessionView {
     view
 }
 
-/// 按样本时刻本身计算本地展示，避免用“当前偏移”判断历史时间，跨夏令时也不会误判。
+/// Calculate the local display based on the sample time itself. Avoid using “current offset” to determine historical times, so as to prevent incorrect calculations during daylight saving time changes.
 ///
 /// @author kongweiguang
 fn local_label(seconds: i64) -> String {
@@ -186,7 +189,7 @@ fn local_label(seconds: i64) -> String {
         .to_string()
 }
 
-/// created_at 的 Unix 秒必须按本地时区显示；updated_at 即使有效也不能替换创建时间。
+/// The Unix timestamp represented by created_at should be displayed in the local time zone. Additionally, even if updated_at is valid, it cannot replace the creation time.
 ///
 /// @author kongweiguang
 #[test]
@@ -205,8 +208,10 @@ fn session_time_uses_created_epoch_seconds_and_local_timezone() {
         "10/19 00:00"
     );
 
-    // 只有样本时刻的本地偏移非零时才要求与 UTC 文本不同；UTC 系统跳过不算验证非 UTC，
-    // 但本地时区换算本身仍由 local_label 的期望值覆盖。
+    // Only when the local offset at the sample time is non-zero, is it required that the display
+    // text differ from the UTC text. The UTC system skips checking whether the time is in UTC;
+    // however, the conversion between local and UTC times is still determined by the expected value
+    // of the local_label field.
     let local_offset = DateTime::from_timestamp(created, 0)
         .unwrap()
         .with_timezone(&Local)
@@ -217,7 +222,7 @@ fn session_time_uses_created_epoch_seconds_and_local_timezone() {
     }
 }
 
-/// updated_at 是业务状态变化时间；只要 created_at 有效，展示必须固定为创建时间。
+/// updated_at indicates the time when the business status changes. As long as created_at is valid, updated_at must also be set to the same creation time.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,7 +236,7 @@ fn session_time_ignores_updated_at() {
     assert_ne!(displayed, local_label(updated));
 }
 
-/// created_at 损坏时不能回退到有效的 updated_at，否则历史行会把状态变化时间伪装成创建时间。
+/// When the created_at field is corrupted, it cannot be rolled back to a valid updated_at value. Otherwise, the status change time of historical rows will be misrepresented as the creation time.
 ///
 /// @author kongweiguang
 #[test]
@@ -245,7 +250,7 @@ fn session_time_does_not_fallback_to_valid_updated_when_created_is_invalid() {
     assert_ne!(displayed, local_label(1_792_368_000));
 }
 
-/// 空、非数字、小数和越界值都稳定落到未知文案；中英文都验证，避免回退成当前时间。
+/// Fallback values, non-numeric values, decimal values, and out-of-range values all stabilize to an unknown text description. Both Chinese and English are verified to avoid falling back to the current time.
 ///
 /// @author kongweiguang
 #[test]
@@ -265,7 +270,7 @@ fn session_time_unknown_for_empty_invalid_and_out_of_range() {
         (UiLanguage::EnUs, "Time unknown"),
     ] {
         for value in invalid_values {
-            // updated_at 保持有效，确认兜底不是靠回退另一个字段得到的。
+            // The `updated_at` field remains valid. It confirms that the fallback method is not obtained by relying on another field.
             let displayed =
                 format_session_time_for_language(&view_with_times(value, "1792368000"), language);
             assert_eq!(displayed, expected, "value {value:?} in {language:?}");
@@ -273,8 +278,10 @@ fn session_time_unknown_for_empty_invalid_and_out_of_range() {
     }
 }
 
-/// 领域没有 0 哨兵，0 仍按 Unix epoch 语义显示为本地时区对应时刻：UTC 是
-/// 1970-01-01 00:00，本地偏移可能改变小时甚至跨日，而不是未知。
+/// In this domain, there are no “0 sentries”. The value 0 still represents the time in the local
+/// time zone, according to Unix epoch standards. UTC corresponds to January 1, 1970, at 00:00. The
+/// local offset can change over hours or even across days, but it is still a valid time stamp, not
+/// just an unknown value.
 ///
 /// @author kongweiguang
 #[test]
@@ -291,7 +298,7 @@ fn session_time_zero_uses_epoch_semantics() {
     );
 }
 
-/// 挂载生产面板及真实 Kit 根，Tokio 和所有服务仅存在于本次 headless 测试。
+/// Mount the production panel and the actual Kit root. Tokio and all services only exist during this headless test.
 fn fixture(
     app: &mut TestAppContext,
 ) -> (
@@ -339,7 +346,7 @@ fn fixture(
     (runtime, service, panel, id, visual)
 }
 
-/// 交替推进两个执行器，确保判断来自查询回执和已绘制的生产帧。
+/// Alternately activate both actuators to ensure that decisions are made based on the query response and the already generated production frames.
 fn pump(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..5 {
         visual.run_until_parked();
@@ -348,8 +355,10 @@ fn pump(runtime: &Runtime, visual: &mut VisualTestContext) {
     draw(visual);
 }
 
-/// Kit 的 Root 插件每帧按主题字号重置窗口 rem；只改窗口 rem 会在下一帧被覆盖，
-/// 因此 rem 缩放测试必须同时更新主题字号，才能让 rem2 的真实几何生效。
+/// Kit’s Root plugin resets the window size based on the selected theme font size for each frame.
+/// However, any changes to the window size will only take effect in the next frame. Therefore, when
+/// testing window size scaling, it’s necessary to update the theme font size simultaneously, so
+/// that the actual geometric properties of the window size can be properly reflected.
 ///
 /// @author kongweiguang
 fn set_rem(visual: &mut VisualTestContext, rem: f32) {
@@ -359,14 +368,16 @@ fn set_rem(visual: &mut VisualTestContext, rem: f32) {
     });
 }
 
-/// 主题字号和界面 locale 是进程级全局状态，而 `#[gpui_kit::test]` 默认并行执行；
-/// 涉及 rem/locale 的用例必须串行，否则另一用例的 rem2 或英文文案会串进当前帧，
-/// 让几何断言随机失败。锁只覆盖这些用例，不改变生产代码。
+/// The theme font size and interface locale are process-level global settings. By default,
+/// `#[gpui_kit::test]` executes in parallel. Use cases involving rem/locale must be executed
+/// serially. Otherwise, the rem2 or English text of another use case will interfere with the
+/// current frame, causing the geometric assertion to fail randomly. The lock only affects these use
+/// cases and does not alter the production code.
 ///
 /// @author kongweiguang
 static GLOBAL_STYLE_LOCK: Mutex<()> = Mutex::new(());
 
-/// 获取全局样式锁；某个用例 panic 后仍可继续，避免毒化让后续用例连锁失败。
+/// Obtain the global style lock; even after a panic in a certain use case, it is still possible to continue, thereby avoiding chain failures of subsequent use cases due to corruption.
 ///
 /// @author kongweiguang
 fn lock_global_style() -> MutexGuard<'static, ()> {
@@ -375,14 +386,14 @@ fn lock_global_style() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 双帧刷新控件快照，避免使用旧帧几何派发鼠标事件。
+/// Use the snapshot of the double-frame refresh control to avoid using old frame geometry to dispatch mouse events.
 fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 从真实 Kit Button 的访问性快照获得命中区域；不可见或缺失明确失败。
+/// Obtain the hit areas from the snapshot of the actual Kit Button accessibility; invisible or missing areas indicate a clear failure.
 fn button_bounds(visual: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
     draw(visual);
     let id: ElementId = id.to_owned().into();
@@ -398,14 +409,14 @@ fn button_bounds(visual: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
     })
 }
 
-/// 用独立控件中心派发真实鼠标事件，验证行内操作按钮不会冒泡为继续会话。
+/// Use the Independent Controls Center to distribute real mouse events. Verify that the operation buttons within the row do not trigger, allowing the session to continue.
 fn click(visual: &mut VisualTestContext, id: &str) {
     let bounds = button_bounds(visual, id);
     visual.simulate_click(bounds.center(), Default::default());
     draw(visual);
 }
 
-/// 各主题复用真实色板切换路径；System 按当前系统深色外观解析。
+/// All themes use the same color palette for switching between different options. The System setting follows the current system’s dark-colored styling.
 fn apply_theme(
     panel: &Entity<AgentsPanel>,
     visual: &mut VisualTestContext,
@@ -421,8 +432,10 @@ fn apply_theme(
     draw(visual);
 }
 
-/// 直接替换面板已核验的历史投影，隔离布局测试与异步服务；不触发筛选、刷新或排序。
-/// 0 条也复用同一构造，确保测试只观察渲染几何，不伪造额外卡片或占位。
+/// Directly replace the previously verified historical projections in the panel, isolating layout
+/// testing from asynchronous services. This prevents triggering filtering, refreshing, or sorting
+/// operations. If there are no results, use the same construction to ensure that the test only
+/// observes the rendered geometry, without creating any additional cards or placeholders.
 ///
 /// @author kongweiguang
 fn set_history_count(panel: &Entity<AgentsPanel>, visual: &mut VisualTestContext, count: usize) {
@@ -455,7 +468,7 @@ fn set_history_count(panel: &Entity<AgentsPanel>, visual: &mut VisualTestContext
     draw(visual);
 }
 
-/// 读取当前可见历史身份，供测试用稳定 ID 定位真实行和操作按钮。
+/// Read the current visible historical identities, for use in testing purposes. Stable IDs are used to identify actual actions and buttons.
 ///
 /// @author kongweiguang
 fn visible_history_ids(
@@ -465,8 +478,9 @@ fn visible_history_ids(
     visual.update(|_, app| panel.read(app).visible_session_ids.clone())
 }
 
-/// 读取真实行的 debug bounds；行 selector 含会话 ID，必须走可接收动态字符串的窗口查询，
-/// 不能用只接受 `&'static str` 的测试上下文入口。
+/// Read the debug bounds of the actual row; the row selector contains the session ID. It is
+/// necessary to use a window query that can accept dynamic strings. The test context entry that
+/// only accepts `&'static str` cannot be used.
 ///
 /// @author kongweiguang
 fn history_row_bounds(visual: &mut VisualTestContext, id: &AgentSessionId) -> Bounds<Pixels> {
@@ -476,7 +490,7 @@ fn history_row_bounds(visual: &mut VisualTestContext, id: &AgentSessionId) -> Bo
         .unwrap_or_else(|| panic!("history row {id:?} missing"))
 }
 
-/// 刷新过程中保留列表原位置；状态标签不得与元数据重叠，并始终停留在行右侧。
+/// The list will be retained in its original position during the refresh process. The status labels must not overlap with the metadata, and they should always be located on the right side of each row.
 #[gpui_kit::test]
 fn running_history_layout_stays_stable_during_refresh(app: &mut TestAppContext) {
     let (runtime, service, panel, id, visual) = fixture(app);
@@ -515,7 +529,7 @@ fn running_history_layout_stays_stable_during_refresh(app: &mut TestAppContext) 
     }
 }
 
-/// 读取失败保留原记录并拒绝不确定操作；成功重试只清除列表错误，不覆盖其它业务反馈。
+/// If the read operation fails, the original record will be retained, and any uncertain operations will be rejected. If the operation succeeds, the list of errors will be cleared, but other business-related information will not be affected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -568,7 +582,7 @@ fn history_failure_preserves_records_and_retry_clears_only_the_read_error(
     assert_eq!(button_bounds(visual, &primary), original_row);
 }
 
-/// 行内编辑、删除与会话继续互不误触；返回后保留同一运行终端。
+/// Inline editing, deletion, and session continuation should not interfere with each other; the same operating terminal should be retained after returning.
 #[gpui_kit::test]
 fn row_actions_and_return_keep_the_same_running_chat(app: &mut TestAppContext) {
     let (runtime, _, panel, id, visual) = fixture(app);
@@ -635,8 +649,10 @@ fn row_actions_and_return_keep_the_same_running_chat(app: &mut TestAppContext) {
     button_bounds(visual, &primary);
 }
 
-/// 普通行右侧操作槽的按钮间隙仍属于整行主按钮命中区，必须由槽容器挡住；
-/// 点击间隙不能继续/绑定，也不能误进改名或删除确认，正文点击仍保持原行为。
+/// The button gaps on the right side of regular rows still belong to the main button area of that
+/// row. They must be blocked by the slot container. Clicking on these gaps will not allow further
+/// operations such as binding changes, or causing accidental confirmation of actions like renaming
+/// or deletion. The text content remains unchanged after clicking on these gaps.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -653,7 +669,7 @@ fn history_action_slot_gap_does_not_continue_or_open_actions(app: &mut TestAppCo
         "rename/delete must leave a real gap: {rename:?} {delete:?}"
     );
     let gap_x = px((rename.right().as_f32() + delete.left().as_f32()) / 2.0);
-    // 间隙横向位于两个按钮之间；纵向取槽顶、槽中和槽底，证明整个 gap 都被容器挡住。
+    // The gap is located horizontally between the two buttons. Vertically, it extends from the top, middle, to the bottom of the slot. This indicates that the entire gap is covered by the container.
     for y in [slot.top() + px(2.), slot.center().y, slot.bottom() - px(2.)] {
         visual.simulate_click(point(gap_x, y), Default::default());
         draw(visual);
@@ -670,7 +686,7 @@ fn history_action_slot_gap_does_not_continue_or_open_actions(app: &mut TestAppCo
     assert_eq!(service.unsupported_operation_count("create"), 0);
     assert_eq!(service.unsupported_operation_count("resume"), 0);
 
-    // 正文仍走原有继续路径，证明槽容器只挡住间隙而不影响整行主按钮。
+    // The main text will still follow the original path, indicating that the slot container only blocks the gap without affecting the main buttons on that row.
     let primary = format!("agent-session-continue-{}", id.as_str());
     let row = button_bounds(visual, &primary);
     visual.simulate_click(
@@ -681,7 +697,7 @@ fn history_action_slot_gap_does_not_continue_or_open_actions(app: &mut TestAppCo
     visual.update(|_, app| assert_eq!(panel.read(app).selected_agent.as_ref(), Some(&id)));
 }
 
-/// 构造与真实 Tab 切换同形的目标候选；测试借此区分“只更新候选”和隐式重读历史。
+/// Candidates for creating an equivalent behavior to the actual tab switching mechanism are identified. This approach allows us to distinguish between cases where only candidates are updated, and those where implicit rewind history is used.
 ///
 /// @author kongweiguang
 fn switched_target_candidate() -> AgentTargetCandidate {
@@ -703,7 +719,7 @@ fn switched_target_candidate() -> AgentTargetCandidate {
     }
 }
 
-/// 启动器菜单图标与触发器图标共用左侧对齐线，在浅、深和跟随系统主题均验证。
+/// The launcher menu icon shares the same alignment with the trigger icon. This has been verified in both light and dark themes, as well as when using the system’s default theme.
 #[gpui_kit::test]
 fn launcher_menu_content_aligns_with_picker(app: &mut TestAppContext) {
     let (_, _, panel, _, visual) = fixture(app);
@@ -729,7 +745,7 @@ fn launcher_menu_content_aligns_with_picker(app: &mut TestAppContext) {
     }
 }
 
-/// 窄工具栏保留启动与筛选的独立命中区；三个主题均检查真实按钮而非内部布局常量。
+/// The narrow toolbar retains separate areas for activation and filtering; all three themes check the actual buttons rather than internal layout constants.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -771,7 +787,7 @@ fn launcher_and_history_controls_fit_narrow_tool_panels(app: &mut TestAppContext
     }
 }
 
-/// 分屏切换终端只更新首选候选：不重读历史、不重置筛选和改名草稿；真实 scope 变化仍会刷新。
+/// The split pane switching only updates the preferred candidates: no rereading of history, no resetting of filters, and no renaming of drafts. However, any actual changes to the scope will still be refreshed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -834,7 +850,7 @@ fn candidate_change_updates_target_without_reloading_history(app: &mut TestAppCo
     });
 }
 
-/// 入口“进入”在存在运行中会话时仍只创建新会话；不选中旧会话、不恢复、不重绑。
+/// When a session is already running, the "entry" still creates a new session. The old session is not selected, nor is it restored or re-bound.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -854,7 +870,7 @@ fn entry_always_creates_a_new_chat(app: &mut TestAppContext) {
         );
     });
 
-    // 历史行仍可显式继续同一运行会话，且不产生第二次创建。
+    // Historical sessions can still be explicitly continued within the same running session, without requiring a second creation.
     click(visual, &format!("agent-session-continue-{}", id.as_str()));
     draw(visual);
     visual.update(|_, app| {
@@ -863,7 +879,7 @@ fn entry_always_creates_a_new_chat(app: &mut TestAppContext) {
     });
 }
 
-/// 历史条数与筛选变化不能移动入口；固定三条视口让第 4 条留在内部滚动范围。
+/// The number of historical items and the filtering options cannot be changed; three items are fixed, and the fourth item remains within the internal scrolling range.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -878,8 +894,11 @@ fn landing_entry_stays_fixed_across_history_counts_and_three_rows_scroll(app: &m
     }
 }
 
-/// 指定 rem 下入口/标题/视口锚点不随条数变化，且三条完整、第四条在内部滚动范围外。
-/// rem 会改变 p_2/gap_1/按钮高度，必须分别跑，不能只用默认 rem16 推断 rem2。
+/// It is specified that the entry/caption/viewport anchors under the rem value remain constant,
+/// regardless of the number of items. Additionally, three anchors must be fully displayed, while
+/// the fourth anchor should be located outside the internal scrolling range. The rem value will
+/// affect the height of p_2/gap_1/button. Therefore, it’s necessary to adjust these values
+/// separately, rather than using the default rem16 value for rem2.
 ///
 /// @author kongweiguang
 fn assert_history_anchor_and_three_row_viewport(
@@ -889,8 +908,10 @@ fn assert_history_anchor_and_three_row_viewport(
 ) {
     let mut baseline: Option<(f32, f32, f32, f32)> = None;
     let mut list_width: Option<f32> = None;
-    // 只比较外层 list 宽不足以证明 3→4 不回流；标题、操作槽和元数据的实际 x/width
-    // 必须逐槽稳定，否则 gutter 或状态收缩会把内容横向推挤。
+    // Just comparing the width of the outer list isn’t sufficient to determine whether there’s any
+    // backflow from step 3 to step 4. The actual x/width values of titles, operation slots, and
+    // metadata must be consistent across all slots. Otherwise, gaps or changes in state could cause
+    // the content to be pushed horizontally.
     let mut row_geometry: Option<[f32; 10]> = None;
     for count in [0, 1, 2, 3, 6, 8] {
         set_history_count(panel, visual, count);
@@ -938,7 +959,7 @@ fn assert_history_anchor_and_three_row_viewport(
         let list = visual
             .debug_bounds("rr-agent-history-list")
             .expect("history list");
-        // 所有条数共用同一视口宽度；滚动条 gutter 常驻，3→4 不横向回流。
+        // All elements share the same window width. The scrollbar gutter is always present. When the number of elements increases from 3 to 4, the horizontal spacing between elements remains unchanged.
         if let Some(base) = list_width {
             assert!(
                 (base - list.size.width.as_f32()).abs() <= 0.5,
@@ -950,7 +971,7 @@ fn assert_history_anchor_and_three_row_viewport(
         }
         if count >= 1 {
             let row = history_row_bounds(visual, &ids[0]);
-            // 两行行式列表必须明显低于原三层卡片；同时保留真实按钮/输入的可点击高度。
+            // The two-row list must be displayed significantly below the original three-column card layout. At the same time, the clickable height of the actual buttons/input fields should be maintained as before.
             assert!(
                 row.size.height >= px(rem * 4.0) && row.size.height <= px(rem * 4.5),
                 "history row is not compact at rem {rem}: {row:?}"
@@ -965,12 +986,12 @@ fn assert_history_anchor_and_three_row_viewport(
             let status = visual
                 .debug_bounds("rr-agent-history-status")
                 .expect("history status");
-            // 状态只保留文字行高；出现 badge 内外边距或描边时这里会超预算。
+            // The status is displayed only in text format, with the line height being preserved. If there are any margins or strokes around the badge, this will exceed the allowed limit.
             assert!(
                 status.size.height <= px(rem * 0.95 + 1.0),
                 "status must be text-only at rem {rem}: {status:?}"
             );
-            // 右侧 gutter 必须覆盖 Kit 滚动条宽度，thumb 出现时不压住状态文字。
+            // The gutter on the right side must cover the entire width of the Kit scroll bar. When the thumb is used, the status text should not be covered by it.
             assert!(
                 row.right() - status.right() >= px(15.5),
                 "scrollbar gutter missing at rem {rem}: {status:?} {row:?}"
@@ -982,7 +1003,7 @@ fn assert_history_anchor_and_three_row_viewport(
             let metadata = visual
                 .debug_bounds("rr-agent-history-metadata")
                 .expect("history metadata");
-            // 状态可以收缩省略，但不能把元数据挤成零宽；完整身份仍由 tooltip 承载。
+            // The status can be omitted, but the metadata must not be reduced to zero width. The complete identity is still stored in the tooltip.
             assert!(
                 metadata.size.width > px(0.5),
                 "metadata budget collapsed at rem {rem}: {metadata:?} {status:?}"
@@ -1035,8 +1056,10 @@ fn assert_history_anchor_and_three_row_viewport(
         }
     }
 
-    // 8 条时从操作槽间隙滚到最后一条：槽容器只挡鼠标点击，滚轮必须继续透传到列表；
-    // 若 block_mouse_except_scroll 误挡滚轮，这里会停在顶部并让最后一行不可达。
+    // When scrolling from the last operation slot to the first one: The slot container only blocks
+    // mouse clicks, but the scroll wheel must continue to pass through to the list. If
+    // block_mouse_except_scroll blocks the scroll wheel incorrectly, the scroll will stop at the
+    // top, and the last row will become inaccessible.
     set_history_count(panel, visual, 8);
     let entry_before = button_bounds(visual, "agents-launcher-start");
     let heading_before = visual
@@ -1045,9 +1068,10 @@ fn assert_history_anchor_and_three_row_viewport(
     let list = visual
         .debug_bounds("rr-agent-history-list")
         .expect("history list before scroll");
-    // 槽容器是每行重复的 selector，debug_bounds 只能拿到最后一行（视口外），
-    // 因此用首条可见行的真实改名/删除按钮定位它们之间的 gap；该 gap 属于被
-    // block_mouse_except_scroll 挡住的槽容器，正好验证滚轮仍能透传到列表。
+    // The slot containers are selectors that repeat for each row. The debug_bounds function can
+    // only access the last row (outside the viewport). Therefore, we use the real rename/delete
+    // buttons of the first visible row to locate the gap between them. This gap is blocked by
+    // block_mouse_except_scroll, but it still allows the wheel to pass through to the list.
     let first = visible_history_ids(panel, visual)
         .first()
         .expect("visible history id before scroll")
@@ -1085,7 +1109,7 @@ fn assert_history_anchor_and_three_row_viewport(
     );
 }
 
-/// 筛选 6->1->0、读取错误和行内改名都留在固定历史视口内，入口位置不变。
+/// Filtering operations such as 6->1->0, read errors, and row renaming all remain in the fixed history viewport. The location of the entry remains unchanged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1100,8 +1124,10 @@ fn history_filter_error_and_rename_keep_entry_fixed(app: &mut TestAppContext) {
     }
 }
 
-/// 指定 rem 下筛选、读取错误和行内改名都不移动入口；普通/rename 行的按钮、输入、
-/// 元数据和状态文字必须落在同一固定行高内，不能只让行外框固定而让子内容溢出。
+/// Specifying “rem” for filtering, reading errors, and renaming lines does not involve any changes
+/// to the entry itself. The buttons for normal/renaming operations, along with input fields,
+/// metadata, and status text, must all be located within the same fixed line height. It’s important
+/// to ensure that the child content doesn’t overflow beyond the boundaries of the row.
 ///
 /// @author kongweiguang
 fn assert_filter_error_and_rename_keep_entry_fixed(
@@ -1230,8 +1256,10 @@ fn assert_filter_error_and_rename_keep_entry_fixed(
     );
 }
 
-/// 入口与历史作为一组在可用高度内垂直居中；固定三槽历史视口保持入口落点，
-/// 极短窗仍由外层滚动兜底，窄栏不横向溢出。
+/// The entrance and the history section are vertically centered within the available height. The
+/// three fixed history windows maintain the position of the entrance, while the extremely short
+/// window still remains within the outer scroll area. The narrow sidebar does not overflow
+/// horizontally.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1297,17 +1325,23 @@ fn landing_group_is_centered_and_scrolls_when_tall(app: &mut TestAppContext) {
     );
 }
 
-/// 进程级 locale 与同测试二进制内并行运行的 connections 用例共享：它们会在渲染和断言时
-/// 读取当前语言，而本用例需要切换中英文。父用例只负责启动、限时等待并回收子进程，自身
-/// 不读写 locale；子进程用 `--exact` 只执行原用例，避免过滤为空时假绿。
+/// The process-level locale is shared with the use cases that run concurrently within the same test
+/// binary. These use cases read the current language during rendering and assertion phases, while
+/// this use case requires switching between Chinese and English. The parent use case is only
+/// responsible for starting the process, waiting for a specified time, and then reclaiming the
+/// child process. It does not read or write the locale itself. The child process uses `--exact` to
+/// execute the original use case, avoiding false positives when filtering is empty.
 ///
 /// @author kongweiguang
 #[test]
 fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows_isolated() {
     let test_name = exact_test_name("history_title_keeps_readable_width_in_narrow_rem_scaled_rows");
-    // 输出落到本次独占创建的临时目录而不是管道：即使子进程无法回收，读取也只是有界
-    // 文件读取，不需要 join 读取线程，也不会因管道缓冲写满而阻塞；独占目录同时避免
-    // 截断 PID 复用后遗留的旧日志。
+    // The data is stored in the temporary directory created for this purpose, rather than being
+    // sent through a pipeline. Even if the child process cannot reclaim the resources, the reading
+    // is still limited to bounded file reading. There is no need to use a separate thread for
+    // reading, and it won’t be blocked due to buffer overflows in the pipeline. By using a
+    // dedicated directory, it is also possible to avoid issues related to old logs remaining after
+    // reusing PID values.
     let output_dir = child_output_dir();
     let stdout_path = output_dir.join("stdout.log");
     let stderr_path = output_dir.join("stderr.log");
@@ -1377,19 +1411,21 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows_isolated() {
     );
 }
 
-/// 子进程哨兵：只有父用例通过 `Command.env` 注入时才执行真实双语布局；普通并行运行时
-/// 直接返回，避免进程级 locale 污染同二进制内的其它用例。
+/// Sub-process sentinel: The real bilingual layout is only executed when the parent use case
+/// injects through `Command.env`; in normal parallel execution, it directly returns to avoid
+/// contaminating other use cases within the same binary with process-level locale settings.
 ///
 /// @author kongweiguang
 const LOCALE_LAYOUT_CHILD_ENV: &str = "KERMINAL_AGENT_LOCALE_LAYOUT_CHILD";
 
-/// 子进程完成标记：父用例用它确认 `--exact` 命中的用例确实跑完，而不只是退出码为 0。
+/// Sub-process completion marker: The parent use case uses it to ensure that the use case where `--exact` was triggered actually completed, rather than just exiting with a code of 0.
 ///
 /// @author kongweiguang
 const LOCALE_LAYOUT_CHILD_MARKER: &str = "KERMINAL_AGENT_LOCALE_LAYOUT_CHILD_OK";
 
-/// libtest 的用例名不含 crate 前缀，因此从 `module_path!()` 去掉首段 crate 名，
-/// 避免模块搬迁后 `--exact` 静默失配。
+/// The use case names in libtest do not contain the "crate" prefix. Therefore, the first part of
+/// the "crate" name is removed from `module_path!()` to avoid silent mismatch issues with `--exact`
+/// after module relocation.
 ///
 /// @author kongweiguang
 fn exact_test_name(test: &str) -> String {
@@ -1400,8 +1436,10 @@ fn exact_test_name(test: &str) -> String {
     format!("{module}::{test}")
 }
 
-/// 每次运行独占创建一个临时目录：`create_dir` 在路径已存在时失败，因此不会截断 PID
-/// 复用或预置同名路径的旧日志；目录名用 pid + 时间戳 + 重试序号兜底同刻碰撞。
+/// Each time it runs, a temporary directory called `create_dir` is created. If the path already
+/// exists, the operation fails, so PID reuse or pre-setting of logs with the same name will not be
+/// interrupted. The directory name is generated by combining the PID, timestamp, and retry number,
+/// to avoid collisions with existing directories at the same time.
 ///
 /// @author kongweiguang
 fn child_output_dir() -> std::path::PathBuf {
@@ -1424,7 +1462,7 @@ fn child_output_dir() -> std::path::PathBuf {
     panic!("无法创建唯一的子进程输出目录: {base:?}");
 }
 
-/// 读取子进程输出文件；读取失败不覆盖原始失败原因，用占位文案保留诊断。
+/// Read the output file of the child process; if the reading fails, the original failure reason will not be overwritten, and the diagnostic information will be retained in a placeholder format.
 ///
 /// @author kongweiguang
 fn read_child_file(path: &Path) -> String {
@@ -1434,9 +1472,13 @@ fn read_child_file(path: &Path) -> String {
     }
 }
 
-/// 超时或 `try_wait` 失败后只回收本进程启动的 child：先 `kill`，再在固定宽限窗口内
-/// `try_wait`。`kill` 失败可能表示进程已退出，也可能是权限等原因，不能据此断言已退出；
-/// 这里不使用无界 `wait`，窗口结束仍未确认时显式报告 pid、错误和未确认回收，并保留输出。
+/// If the timeout occurs or `try_wait` fails, only the child processes initiated by this process
+/// will be reclaimed. First, `kill` is performed, and then within a fixed grace period, `try_wait`
+/// is carried out. A failure of `kill` may indicate that the process has terminated, or it could be
+/// due to reasons such as lack of permissions. However, this does not necessarily mean that the
+/// process has indeed terminated. Here, the unbounded `wait` approach is not used. If the window
+/// ends without confirmation, the pid, error, and unrecovered items will be explicitly reported,
+/// and the output will be retained.
 ///
 /// @author kongweiguang
 fn fail_isolated_child(
@@ -1479,15 +1521,18 @@ fn fail_isolated_child(
     );
 }
 
-/// 窄栏/rem2 下标题与常驻操作同行，标题保留可读预算且不与操作重叠；
-/// rename 输入与保存/取消共用同一行和同一右侧槽位，行高不变。
-/// 双语布局会写进程级 locale，因此只在父用例启动的隔离子进程中执行。
+/// In the narrow column/rem2, the title is placed alongside the regular operations. The title
+/// remains readable and does not overlap with the operations. The rename input and save/cancel
+/// functions share the same line and the same right-side slot. The line height remains unchanged.
+/// The dual-language layout is used for process-level locales, so it is only executed in isolated
+/// processes initiated by parent use cases.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAppContext) {
-    // 进程级 locale 与同测试二进制内并行运行的 connections 用例共享；普通并行运行时
-    // 直接返回，只有父用例启动的隔离子进程才执行真实双语布局。
+    // The process-level locale is shared with the use cases that run concurrently within the same
+    // binary. During normal concurrent execution, the system directly returns results. Only the
+    // isolated processes initiated by the parent use case will execute the actual bilingual layout.
     if std::env::var_os(LOCALE_LAYOUT_CHILD_ENV).is_none() {
         return;
     }
@@ -1500,9 +1545,12 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             cx.notify();
         });
     });
-    // landing 内容列本身 max_w 320px，rem2 下窗口继续加宽也不会超过该列；240px 窗口
-    // 在 rem2 下只剩 120 逻辑 px，低于已批准的 240px 默认字号窄栏起点，不承诺可读。
-    // rem2 按实际内容列宽验证，标题/输入保留 144px（72 逻辑 px）的诚实预算。
+    // The landing content column itself has a maximum width of 320px. If the window width is
+    // increased further under rem2, it will still remain within this limit. In a 240px window, the
+    // available space under rem2 becomes only 120 logical pixels, which is less than the approved
+    // minimum width of 240px for narrow columns. Therefore, readability cannot be guaranteed. The
+    // width of the column is determined based on the actual content. Titles and other elements are
+    // allocated 144px (or 72 logical pixels) of space as a fair allocation.
     for (width, rem, min_title) in [
         (320., 16., 160.),
         (240., 16., 100.),
@@ -1519,7 +1567,7 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             title.size.width.as_f32() >= min_title,
             "title too narrow at {width}/{rem}: {title:?}"
         );
-        // 行高固定后还必须证明子内容仍在行内：rem2 下 p_2/gap_1/图标按钮都会放大。
+        // After the row height is set, it’s necessary to ensure that the sub-content remains within the same row. In rem2, both p_2/gap_1 and the icon button will be enlarged in size.
         let row = history_row_bounds(visual, &id);
         assert!(
             title.top() >= row.top() && title.bottom() <= row.bottom(),
@@ -1558,12 +1606,12 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
         let status = visual
             .debug_bounds("rr-agent-history-status")
             .expect("history status");
-        // 第二行左右两段必须互不重叠；状态不能被单行元数据挤到下一行或压住文字。
+        // The two sections on the second line must not overlap with each other. The status information should not be pushed to the next line or covered by other text elements.
         assert!(
             metadata.right() <= status.left() + px(0.5),
             "metadata overlaps status at {width}/{rem}: {metadata:?} {status:?}"
         );
-        // 第一行标题和两个操作都必须整体位于第二行之上，不能跨行重叠。
+        // Both the first line of the title and the two operations must be located entirely above the second line. They cannot overlap with other elements in the same line.
         let first_row_bottom = title
             .bottom()
             .max(rename_bounds.bottom())
@@ -1582,9 +1630,12 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
         );
     }
 
-    // fixture 默认是 Running 终端，lifecycle_label 会优先返回“运行中”，把
-    // MetadataUnavailable 的长状态遮住。这里显式清空 terminal，同时保留
-    // MetadataUnavailable 且不设置 recovery，既让状态落到真实长文案，也保留改名入口。
+    // By default, a fixture is considered to be in the “Running” state. The lifecycle_label field
+    // will prioritize returning “Running” as the status value, thereby hiding the long-form
+    // description of MetadataUnavailable. Here, we explicitly clear the terminal status, while
+    // still keeping MetadataUnavailable as the status value. Additionally, no recovery action is
+    // taken, allowing the status to reflect the actual long-form description. This approach also
+    // preserves the option to rename the entry.
     visual.update(|_, app| {
         panel.update(app, |panel, cx| {
             panel.sessions[0].terminal = None;
@@ -1592,8 +1643,11 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
         });
     });
     let original_locale = gpui_kit::component::locale().to_string();
-    // 中英文都验证：英文“Check recovery metadata”更长，最容易在窄栏挤压元数据或越过 gutter。
-    // 240px 是默认字号下的窄栏起点；rem2 用当前内容列上限 320px 对应的 480px 窗口验证。
+    // Both Chinese and English versions have been verified. The English phrase “Check recovery
+    // metadata” is longer, which makes it easier for the metadata to be displayed within the narrow
+    // column boundaries or beyond the edges of the window. 240px represents the starting point of
+    // the narrow column at the default font size; rem2 uses a 480px window, corresponding to the
+    // upper limit of the current content column at 320px.
     for (language, locale) in [
         (InterfaceLanguage::ZhCn, "zh-CN"),
         (InterfaceLanguage::EnUs, "en-US"),
@@ -1623,7 +1677,7 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             let normal_status = visual
                 .debug_bounds("rr-agent-history-status")
                 .expect("normal status");
-            // 长状态在窄栏普通态必须有界：元数据保留非零预算，状态不越过 gutter。
+            // In the narrow column mode, the length of the status bar must be limited: Metadata should retain a non-zero budget, and the status should not extend beyond the border of the column.
             assert!(
                 normal_metadata.size.width > px(0.5),
                 "normal metadata collapsed at {width}/{rem} {locale}: {normal_metadata:?} {normal_status:?}"
@@ -1654,7 +1708,7 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             let rename_status = visual
                 .debug_bounds("rr-agent-history-status")
                 .expect("rename status");
-            // rename 态第二行仍保留状态；长状态同样不能把元数据挤成零宽或越过 gutter。
+            // The second line in the “rename” state still retains its original status. The long status also cannot cause the metadata to become too narrow or exceed the boundaries defined by the gutter.
             assert!(
                 rename_metadata.size.width > px(0.5),
                 "rename metadata collapsed at {width}/{rem} {locale}: {rename_metadata:?} {rename_status:?}"
@@ -1685,8 +1739,9 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             );
             let save = button_bounds(visual, &format!("agent-session-save-{}", id.as_str()));
             let cancel = button_bounds(visual, &format!("agent-session-cancel-{}", id.as_str()));
-            // rename 态第一行的输入框和保存/取消也必须整体位于第二行之上，
-            // 不能因长状态或窄栏把第一行内容压进身份行。
+            // In the rename state, the input fields on the first line and the save/cancel option
+            // must also be located entirely above the second line. The content of the first line
+            // should not be pushed into the identity row due to long status or narrow columns.
             let rename_first_row_bottom = input.bottom().max(save.bottom()).max(cancel.bottom());
             assert!(
                 rename_first_row_bottom <= rename_metadata.top() + px(0.5),
@@ -1697,7 +1752,7 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
                 input.right() <= save.left() - px(1.),
                 "rename input overlaps save action at {width}/{rem} {locale}: {input:?} {save:?}"
             );
-            // 普通态改名/删除与 rename 态保存/取消必须落在同一右侧槽位，切换不横向跳动。
+            // In the normal state, renaming/deleting operations must be performed in the same right-side slot as saving/canceling operations. Switching between these states does not cause any horizontal movement.
             assert!(
                 (save.left() - normal_rename.left()).abs() <= px(0.5)
                     && (save.size.width - normal_rename.size.width).abs() <= px(0.5),
@@ -1730,11 +1785,11 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
         }
     }
     gpui_kit::component::set_locale(&original_locale);
-    // 所有断言通过后才输出完成标记；父用例据此区分“真实执行”和“过滤为空”。
+    // The completion marker is only output after all assertions are passed. The parent use case thus distinguishes between "actual execution" and "filtered to empty".
     println!("{}", LOCALE_LAYOUT_CHILD_MARKER);
 }
 
-/// 有可恢复历史时，“进入”仍只创建新会话；不恢复已结束记录，也不展开任何临时选择。
+/// When there is recoverable history, the "enter" operation still only creates a new session. No completed records are restored, and no temporary selections are made.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1757,8 +1812,9 @@ fn entry_with_resumable_history_creates_directly(app: &mut TestAppContext) {
     });
 }
 
-/// 只有 Pending/Unknown 恢复事务时，“进入”仍只创建新会话；未决事务保留在历史中核对，
-/// 不自动恢复、不重放、不绑定。
+/// Only when the transaction is in the Pending/Unknown state, entering the system will still create
+/// a new session. Unresolved transactions are retained in the history for verification purposes,
+/// and do not automatically recover, replay, or be bound to any other sessions.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1806,8 +1862,9 @@ fn entry_with_pending_recovery_still_creates_without_replay(app: &mut TestAppCon
     }
 }
 
-/// 同 launcher/scope 同时存在 Running 与 Pending 时，“进入”只 create，
-/// 不 resume/replay，也不因未决事务阻断新建。
+/// When a launcher/scope has both “Running” and “Pending” statuses at the same time, “Enter” will
+/// only create the task, without resuming or replaying it. Additionally, new tasks will not be
+/// created due to unresolved transactions blocking the task execution.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1842,7 +1899,7 @@ fn entry_with_running_and_pending_only_creates(app: &mut TestAppContext) {
     });
 }
 
-/// 生命周期成功选择（如历史恢复成功）在基线未变时应用所选会话。
+/// The selected session is applied when the baseline remains unchanged, provided that the lifecycle selection is successful (e.g., historical recoveries are successful).
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1859,7 +1916,7 @@ fn lifecycle_success_selection_applies_selected_agent(app: &mut TestAppContext) 
     visual.update(|_, app| assert_eq!(panel.read(app).selected_agent.as_ref(), Some(&id)));
 }
 
-/// 保活标签重新挂载只刷新主题、色盘、候选和摘要投影；不重读历史，也不重置筛选、改名草稿或当前会话选择。
+/// The re-mount of the keep-alive tag only refreshes the topic, color palette, candidates, and summary projections. It does not reread the history, nor reset the filters, rename the drafts, or change the current session selection.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1871,7 +1928,7 @@ fn kept_alive_tab_remount_updates_only_projection(app: &mut TestAppContext) {
     let rename = format!("agent-session-rename-{}", id.as_str());
     click(visual, &rename);
 
-    // 选中会话会切换到终端视图，因此先打开改名草稿再恢复选择，才能同时观察两类非默认状态。
+    // Selecting a session will switch to the terminal view. Therefore, you need to open the renamed draft first and then restore the selection before you can observe both types of non-default states simultaneously.
     visual.update(|_, app| {
         panel.update(app, |panel, cx| panel.select_agent(id.clone(), cx));
     });
@@ -1914,7 +1971,7 @@ fn kept_alive_tab_remount_updates_only_projection(app: &mut TestAppContext) {
     });
 }
 
-/// 历史行内改名按下无修饰 Escape 应取消草稿，不误切入会话且保留列表投影。
+/// When renaming a historical session, if there is no modification, the escape key should cancel the draft, without interfering with the session or retaining the list projection.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1938,7 +1995,7 @@ fn rename_escape_cancels_inline_edit_without_leaving_landing(app: &mut TestAppCo
     });
 }
 
-/// 入口页出现错误状态条时不得推挤居中入口基线；切入运行态会话时清除入口页旧 status。
+/// When an error message appears on the entry page, do not push the center of the entry baseline; clear the old status of the entry page when transitioning to the running session.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1984,7 +2041,7 @@ fn landing_status_overlay_does_not_shift_centered_entry_anchor(app: &mut TestApp
     });
 }
 
-/// 已退出且支持继续的会话在运行态顶栏直接提供“继续”按钮；终端故障只由顶栏状态行呈现，不双份渲染。
+/// For sessions that have been exited but still support continuation, a "Continue" button is directly provided in the top bar during operation. Terminal failures are only indicated by the status bar at the top bar, without duplicate rendering.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2016,7 +2073,7 @@ fn running_header_shows_resume_and_single_terminal_error(app: &mut TestAppContex
     });
 }
 
-/// 顶栏显式重绑按钮仅在存在与当前绑定不同的活跃候选时出现；目标一致时隐藏避免干扰。
+/// The “Rebind Now” button appears only when there are active candidates that differ from the currently bound candidate. It hides when the targets are the same, to avoid causing confusion.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2056,7 +2113,7 @@ fn running_header_rebind_only_appears_for_different_live_candidate(app: &mut Tes
     });
 }
 
-/// 无待确认预览时最近发送历史默认折叠，并支持展开与清空避免长期侵占右栏高度。
+/// The recently sent history is folded by default when previewing, and it supports being expanded or cleared to avoid occupying too much space in the right rail.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

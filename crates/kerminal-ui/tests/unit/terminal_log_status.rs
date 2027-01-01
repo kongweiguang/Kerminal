@@ -1,4 +1,4 @@
-//! 终端日志视图对活动、保存和失败回执的有限状态投影测试。
+//! The Terminal Log View tests the projection of active, saved, and failed receipts in their respective states.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_application::sessions::logging::{
 };
 use kerminal_domain::identity::SessionId;
 
-/// 活动录制持续展示字节计数，并且不会被已有文件路径误投影为完成。
+/// The activity recording continues to display the byte count, and will not be mistakenly perceived as completed based on existing file paths.
 #[test]
 fn active_recording_keeps_the_live_byte_count() {
     assert_eq!(
@@ -21,7 +21,7 @@ fn active_recording_keeps_the_live_byte_count() {
     );
 }
 
-/// 自动关闭或手动停止后依据文件回执显示已保存摘要，不暴露完整路径。
+/// After the system automatically shuts down or manually stops the process, a summary of the saved files is displayed based on the file receipts. The full path of the files is not disclosed.
 #[test]
 fn completed_recording_projects_saved_summary() {
     assert_eq!(
@@ -30,7 +30,7 @@ fn completed_recording_projects_saved_summary() {
     );
 }
 
-/// 以 path 回执而非字节数识别成功完成，空录制仍是已保存结果。
+/// The success was determined based on the path of the recorded file, rather than the number of bytes processed. In this case, even if the recording is empty, it will still be considered a successful operation.
 #[test]
 fn completed_empty_recording_projects_saved_summary() {
     assert_eq!(
@@ -39,7 +39,7 @@ fn completed_empty_recording_projects_saved_summary() {
     );
 }
 
-/// 有缺失输出时优先显示截断结果，同时由视图继续展示稳定失败原因。
+/// When there are missing outputs, the truncated results will be displayed first. At the same time, the view will continue to display information regarding the reasons for the failure.
 #[test]
 fn truncated_recording_keeps_partial_byte_count() {
     assert_eq!(
@@ -54,7 +54,7 @@ fn truncated_recording_keeps_partial_byte_count() {
     );
 }
 
-/// 当前录制触发脱敏或队列安全限制后仍标明正在记录，避免误导用户停止按钮状态。
+/// Keep showing recording as active after redaction or queue safety limits trigger truncation, so users do not misread the stop button state.
 #[test]
 fn active_truncated_recording_remains_distinct_from_stopped_truncation() {
     assert_eq!(
@@ -69,7 +69,7 @@ fn active_truncated_recording_remains_distinct_from_stopped_truncation() {
     );
 }
 
-/// 失败但未标记截断的异常状态仍明确呈现失败，不伪装为已保存。
+/// Even if the failure is unsuccessful and not marked as a critical issue, it will still be clearly indicated as such, without any attempt to conceal the failure.
 #[test]
 fn non_truncated_failure_does_not_look_saved() {
     assert_eq!(
@@ -84,7 +84,7 @@ fn non_truncated_failure_does_not_look_saved() {
     );
 }
 
-/// 未录制状态保留 legacy inactive 快照含义，避免将空数据称为保存成功。
+/// The unrecorded state retains the meaning of legacy inactive snapshots, preventing empty data from being considered successfully saved.
 #[test]
 fn inactive_without_a_log_file_stays_not_recording() {
     assert_eq!(
@@ -93,7 +93,7 @@ fn inactive_without_a_log_file_stays_not_recording() {
     );
 }
 
-/// 格式识别优先采用显式 `SessionLogState.format`，并兼容仅以 `.cast` 结尾的历史路径快照。
+/// For format recognition, explicit `SessionLogState.format` is preferred, while it is also compatible with historical path snapshots that only end with `.cast`.
 ///
 /// @author kongweiguang
 #[test]
@@ -118,7 +118,7 @@ fn state_log_format_prefers_explicit_format_and_falls_back_to_cast_suffix() {
     );
 }
 
-/// 录制状态文案对 `.cast` 回放显式标出后缀，纯文本保持简洁原样，避免冗余占位。
+/// The recording status description explicitly marks the suffix for `.cast` during playback. The plain text remains concise and uncluttered to avoid unnecessary placeholders.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn status_label_distinguishes_asciicast_from_plain_text() {
     assert!(!not_recording.contains("(.cast)"));
 }
 
-/// 切换共享日志控件绑定的会话时必须重置格式草稿为纯文本，且无会话时拒绝修改格式。
+/// When switching the session bound to the shared log control, it is necessary to reset the format draft to plain text. Modifying the format is not allowed when there is no session associated with the control.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -177,7 +177,7 @@ fn set_session_resets_selected_format_to_plain_text(app: &mut TestAppContext) {
     });
 }
 
-/// 构造受控状态快照，测试只验证状态边界而不依赖 locale、GPUI 或真实磁盘路径。
+/// Create a snapshot of the controlled state. The test only verifies the state boundaries, without relying on locale, GPUI, or the actual disk path.
 fn state(
     active: bool,
     path: Option<&str>,

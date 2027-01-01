@@ -1,4 +1,4 @@
-//! 根窗口终端日志元数据投影测试。
+//! Root window terminal log metadata projection test.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use kerminal_domain::{
 };
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-/// 日志头只使用本地目标的 shell 和初始工作目录，不将运行输出解析为可信元数据。
+/// Log headers only use the local target’s shell and initial working directory; no attempt is made to parse the output of the execution into valid metadata.
 #[test]
 fn local_log_metadata_comes_from_the_session_target() {
     let session = session(SessionTarget::Local(LocalSessionTarget {
@@ -34,7 +34,7 @@ fn local_log_metadata_comes_from_the_session_target() {
     );
 }
 
-/// 远端日志使用协议标签和用户请求的工作目录，不尝试访问远端 shell 环境猜测路径。
+/// Remote logging uses protocol headers and the working directory of the user’s request. It does not attempt to access the remote shell environment or guess paths automatically.
 #[test]
 fn ssh_log_metadata_preserves_explicit_remote_working_directory() {
     let session = session(SessionTarget::Ssh(SshSessionTarget {
@@ -49,7 +49,7 @@ fn ssh_log_metadata_preserves_explicit_remote_working_directory() {
     );
 }
 
-/// 不存在可确认工作目录的协议使用稳定标签且不编造 cwd。
+/// There is no protocol that allows for the confirmation of the working directory. Stable labels are used to ensure accuracy, and no fabricated values are used in the cwd field.
 #[test]
 fn non_shell_targets_do_not_invent_a_working_directory() {
     let telnet = session(SessionTarget::Telnet(TelnetSessionTarget {
@@ -74,7 +74,7 @@ fn non_shell_targets_do_not_invent_a_working_directory() {
     );
 }
 
-/// 广播启动和每次输入都依赖 UI 注册的完整绑定，重连代次变化后不能沿用旧目标。
+/// The broadcast startup and each input rely on a complete binding registered through the UI. After the generation of reconnects changes, the old targets cannot be used anymore.
 #[test]
 fn broadcast_binding_rejects_missing_or_reconnected_registration() {
     let binding = ui_binding();
@@ -86,7 +86,7 @@ fn broadcast_binding_rejects_missing_or_reconnected_registration() {
     assert!(!broadcast_binding_is_current(&binding, None));
 }
 
-/// 启动校验必须回读服务端 owner 和 generation，不能用相同 SessionId 掩盖重连或改属。
+/// When initiating verification, it is necessary to read-back the server-side owner and generation information. It is not allowed to use the same SessionId to cover up reconnection or ownership changes.
 #[test]
 fn broadcast_context_must_match_the_captured_ui_binding() {
     let binding = ui_binding();
@@ -115,7 +115,7 @@ fn broadcast_context_must_match_the_captured_ui_binding() {
     ));
 }
 
-/// 用新标识创建一个 UI pane binding，测试不依赖固定 UUID 或真实运行时状态。
+/// Create a UI pane binding using the new identifier. Test the system without relying on fixed UUIDs or actual runtime state.
 fn ui_binding() -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse("session-a").expect("valid fixture session id"),
@@ -127,7 +127,7 @@ fn ui_binding() -> UiSessionBinding {
     }
 }
 
-/// 只构造广播绑定校验需要的可信 context 字段，不声称 prompt 文本可由 UI 推断。
+/// Only the trusted context fields required for broadcasting validation are constructed. It is not claimed that the prompt text can be inferred by the UI.
 fn terminal_context(binding: &UiSessionBinding) -> TerminalCommandContext {
     TerminalCommandContext {
         session_id: binding.session_id.clone(),
@@ -146,7 +146,7 @@ fn terminal_context(binding: &UiSessionBinding) -> TerminalCommandContext {
     }
 }
 
-/// 构造只包含日志投影所需领域字段的运行会话样本。
+/// Construct a session sample that contains only the field(s) required for logging projections.
 fn session(target: SessionTarget) -> SessionInfo {
     SessionInfo {
         session_id: SessionId::parse("session-a").expect("valid fixture session id"),

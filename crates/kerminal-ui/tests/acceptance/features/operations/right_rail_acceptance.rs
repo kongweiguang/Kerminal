@@ -1,4 +1,4 @@
-//! 仅供固定右栏原生验收使用的只读就绪检查。
+//! This is a read-only verification tool designed solely for the fixed right rail during the initial acceptance process.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use super::{
 };
 
 impl OperationsView {
-    /// 布局验收允许正常周期采样，但要求保留同目标快照和监控世代，防止把重绑或重启当成正常 tick。
+    /// The layout acceptance allows for normal periodic sampling, but it is required to retain the same target snapshot and monitoring generation to prevent misinterpreting re-binding or restart as normal operations.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_server_lifecycle(
@@ -53,7 +53,7 @@ impl OperationsView {
         ))
     }
 
-    /// 只对当前固定 SSH 面板返回完成态，避免验收把 dashboard 或旧目标快照当作右栏结果。
+    /// Only the current fixed SSH panel returns a completed status to avoid accepting the dashboard or old target snapshots as results of the right rail.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_ready(
@@ -101,14 +101,14 @@ impl OperationsView {
                 {
                     return Err("tmux 查询目标与验收 SSH 主机不一致".to_owned());
                 }
-                // TmuxSnapshot 不重复保存目标；固定视图在目标代次变化时会清空其 section。
+                // TmuxSnapshot does not save the target repeatedly; the fixed view will be cleared when the target generation changes.
                 let Some(_snapshot) = acceptance_snapshot(&self.tmux, "tmux 会话")? else {
                     return Ok(false);
                 };
                 Ok(true)
             }
             OperationsSection::PortForwards => {
-                // ManagedPortForwardSnapshot 是全局清单，可合法包含其他主机的转发定义。
+                // ManagedPortForwardSnapshot is a global list that can legally contain forwarding definitions for other hosts.
                 let Some(_snapshot) = acceptance_snapshot(&self.forwards, "SSH 隧道")? else {
                     return Ok(false);
                 };
@@ -117,7 +117,7 @@ impl OperationsView {
         }
     }
 
-    /// 切页仅依赖固定 SSH 目标和活动面板；同目标采样处于 Loading 时仍允许切换，截图仍由 Ready 快照门禁决定。
+    /// Page switching relies only on fixed SSH targets and the active panel. Switching is still allowed when the target sampling is in the loading phase. Screenshots are still determined by the Ready snapshot gate.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_select_server_page(
@@ -158,7 +158,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 页面截图只在仍显示同一 SSH host 且当前生产页已切换成功后就绪。
+    /// The page screenshot becomes available only after the same SSH host is still displayed, and the current production page has been successfully switched to.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_server_page_ready(
@@ -182,7 +182,7 @@ impl OperationsView {
         Ok(snapshot.sample_times.slow_at_unix_ms.is_some())
     }
 
-    /// 按固定 fixture 名称从当前 host/runtime 快照选择真实运行容器，避免任意命中其它容器。
+    /// Select the actual running container based on the fixed fixture name from the current host/runtime snapshot, to avoid any interference with other containers.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_container_target_id(
@@ -206,7 +206,7 @@ impl OperationsView {
         }))
     }
 
-    /// 仅在固定 Containers SSH 面板仍绑定 fixture 宿主时回到生产容器列表页。
+    /// Only return to the production container list page when the fixed SSH panel of the container is still bound to the fixture host.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_return_to_container_list(
@@ -224,7 +224,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 打开指定容器的真实 inspector 并通过现有 Root 读请求事件加载详情或监控快照。
+    /// Open the real inspector of the specified container and load details or monitor snapshots through the existing Root read request events.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_container_page(
@@ -267,7 +267,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 验收 inspector 只接受仍属原 SSH host/runtime 的目标及完成回执，不把旧详情当新结果。
+    /// The inspection officer only accepts targets that still belong to the original SSH host/runtime, and those for which the confirmation form has been completed. Old details cannot be used as new results.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_container_page_ready(
@@ -462,7 +462,7 @@ impl OperationsView {
         ))
     }
 
-    /// 只读生产请求代次与呈现状态，验收不通过额外请求或伪造快照掩盖交互问题。
+    /// The read-only production request generation and presentation status are checked. Any additional requests that fail or fake snapshots are used to cover up the interaction issues.
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_presentation(
         &self,
@@ -478,7 +478,7 @@ impl OperationsView {
         ))
     }
 
-    /// 读取当前 tmux 快照内首个属于其 capability target 的真实会话，拒绝跨目标展开。
+    /// Read the first real session within the current tmux snapshot that belongs to its capability target. Rejection of cross-target expansion is allowed.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_session_id(
@@ -510,7 +510,7 @@ impl OperationsView {
             .map(|session| session.id.clone()))
     }
 
-    /// 每次鼠标展开前再次校验 host、tmux server 与 session 身份仍来自同一快照。
+    /// Please verify again before expanding the mouse pointer. Ensure that the identity of the host, tmux server, and session still comes from the same snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_tmux_session_ready(
@@ -524,7 +524,7 @@ impl OperationsView {
         Ok(current_id == session_id)
     }
 
-    /// 通过生产 tmux 折叠状态机设定截图所需状态；不启动窗口详情或额外网络读取。
+    /// By generating the tmux fold state machine, the required states for taking screenshots can be determined. This approach avoids the need to open additional windows or perform additional network operations.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_set_tmux_session_expanded(
@@ -545,7 +545,7 @@ impl OperationsView {
         Ok(current)
     }
 
-    /// 拒绝 dashboard、其他 section、本机和失配 HostId，保证验收读取始终命中固定 SSH 目标。
+    /// Rejecting the dashboard, other sections, local data, and mismatched HostIds ensures that all read operations always target the correct SSH destination.
     ///
     /// @author kongweiguang
     fn validate_acceptance_target(
@@ -567,7 +567,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 容器验收桥共享同一宿主校验，避免生命周期与页面捕获对可用目标作出不同判断。
+    /// The container acceptance bridge shares the same host verification, preventing different judgments being made regarding the available target based on the lifecycle and page capture.
     ///
     /// @author kongweiguang
     pub(super) fn validate_container_host_context(&self, host_id: &HostId) -> Result<(), String> {
@@ -584,7 +584,7 @@ impl OperationsView {
     }
 }
 
-/// SectionPhase::Ready 由完成回执在释放取消票据后设置，因此同时证明快照存在且没有在途读取。
+/// SectionPhase::Ready is set after the completion receipt releases the cancel ticket. Therefore, it also proves that the snapshot exists and there are no ongoing reads.
 ///
 /// @author kongweiguang
 fn acceptance_snapshot<'a, T>(

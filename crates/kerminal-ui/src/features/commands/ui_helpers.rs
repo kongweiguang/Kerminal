@@ -1,7 +1,8 @@
-//! 命令、片段、工作流与历史视图共用的语义尺寸常量、下拉选项与轻量表面构造器。
+//! Semantic constants, dropdown options, and lightweight surface builders that are shared among commands, segments, workflows, and history views.
 //!
-//! 所有颜色、圆角、字号与间距统一取自 `ThemeTokens` 与 `UiMetrics`；
-//! 后续 `primitives::FormBuilder` / `ConfirmHost` / `VirtualCollectionView` 就绪后可平滑替换。
+//! All colors, rounded corners, font sizes, and spacing are derived from `ThemeTokens` and
+//! `UiMetrics`. Once `primitives::FormBuilder` / `ConfirmHost` / `VirtualCollectionView` are ready,
+//! they can be smoothly replaced without any issues.
 //!
 //! @author kongweiguang
 
@@ -12,7 +13,7 @@ use gpui_kit::{
 
 use crate::theme::ThemeTokens;
 
-/// 弹窗与面板的命名语义尺寸常量，集中管理少数非 `UiMetrics` 派生预算。
+/// The names, semantics, and dimensions of pop-ups and panels are defined using constants. This allows for centralized management of those budgets that are not derived from `UiMetrics`.
 pub(super) const HEADER_TARGET_MAX_WIDTH_COMPACT: Pixels = px(150.);
 pub(super) const HEADER_TARGET_MAX_WIDTH_WIDE: Pixels = px(340.);
 pub(super) const COMPOSER_ACTION_WIDTH: Pixels = px(88.);
@@ -35,7 +36,7 @@ pub(super) const STATUS_DOT_SIZE: Pixels = px(6.);
 pub(super) const POPUP_OFFSET_Y: Pixels = px(6.);
 pub(super) const SEGMENT_INSET: Pixels = px(4.);
 
-/// 统一承载本地化标题与强类型领域枚举值的 Select 选项，消除重复的 `SearchableListItem` 包装类型。
+/// Unifies the Select option, which combines localized titles with strongly typed domain enumeration values, thereby eliminating the need for duplicate `SearchableListItem` packaging types.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -45,7 +46,7 @@ pub(in crate::features) struct LabeledOption<T: Clone + PartialEq + 'static> {
 }
 
 impl<T: Clone + PartialEq + 'static> LabeledOption<T> {
-    /// 构造稳定的领域值与本地化展示文本，选择回调不再从界面文案反解析状态。
+    /// Construct stable domain values and localized display texts. It is recommended to choose the callback method, so that the interface text will not be re parsed from the backend data.
     ///
     /// @author kongweiguang
     pub(in crate::features) fn new(value: T, label: SharedString) -> Self {
@@ -56,14 +57,14 @@ impl<T: Clone + PartialEq + 'static> LabeledOption<T> {
 impl<T: Clone + PartialEq + 'static> SearchableListItem for LabeledOption<T> {
     type Value = T;
 
-    /// 标题单独表达选项含义，供下拉列表与辅助技术共用。
+    /// The title clearly indicates the meaning of each option, allowing it to be used together with dropdown lists and other auxiliary technologies.
     ///
     /// @author kongweiguang
     fn title(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 返回强类型领域值，保证跨语言切换不破坏选中状态。
+    /// Return a strongly typed domain value, ensuring that cross-language switching does not affect the selected state.
     ///
     /// @author kongweiguang
     fn value(&self) -> &Self::Value {
@@ -71,7 +72,7 @@ impl<T: Clone + PartialEq + 'static> SearchableListItem for LabeledOption<T> {
     }
 }
 
-/// 命令与片段弹窗状态条的语义色调，禁止各视图散落自定义描边或底色逻辑。
+/// Determines the semantic color tone of the command and segment status bar. It prevents any custom stroke or background colors from appearing randomly across different views.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,7 +81,7 @@ pub(super) enum NoticeTone {
     Error,
 }
 
-/// 统一的字段标签样式，对齐 `design.md` 的 `text_xs` + `field_label` 规范。
+/// A uniform format for field labels, ensuring that `design.md` is aligned with `text_xs` and `field_label`.
 ///
 /// @author kongweiguang
 pub(super) fn command_field_label(theme: ThemeTokens, label: impl Into<SharedString>) -> Div {
@@ -90,7 +91,7 @@ pub(super) fn command_field_label(theme: ThemeTokens, label: impl Into<SharedStr
         .child(label.into())
 }
 
-/// 统一的垂直“标签 + 输入控件”布局，消除 `snippet_dialog` 与 `snippet_advanced` 中重复的 `field_label` 包装。
+/// A unified vertical layout of "labels + input controls" eliminates the repetition of `field_label` in `snippet_dialog` and `snippet_advanced`.
 ///
 /// @author kongweiguang
 pub(super) fn command_labeled_control(
@@ -111,7 +112,7 @@ pub(super) fn command_labeled_control(
         .child(input)
 }
 
-/// 统一的代码预览容器，保持实色阅读面与等宽字体，防止透明窗口下文字对比度下降。
+/// The code preview container is designed to maintain high-quality color rendering and consistent font sizes, ensuring that text readability remains intact even when displayed within transparent windows. This helps to prevent a decrease in text contrast due to the transparency of these windows.
 ///
 /// @author kongweiguang
 pub(super) fn command_code_box(
@@ -135,7 +136,7 @@ pub(super) fn command_code_box(
         .text_color(theme.foreground)
 }
 
-/// 统一的弹窗标题栏几何，对齐 `dialog_padding` 与 `panel_padding`。
+/// The title bar of the pop-up window has a unified layout. The `dialog_padding` and `panel_padding` elements are aligned accordingly.
 ///
 /// @author kongweiguang
 pub(super) fn command_dialog_header(
@@ -164,7 +165,7 @@ pub(super) fn command_dialog_header(
         )
 }
 
-/// 统一的弹窗底部动作栏外壳；内部按钮行直接复用 `ui_surface::dialog_actions`。
+/// The bottom action bar in unified pop-ups has a standardized design; the internal button rows directly use `ui_surface::dialog_actions` for identification.
 ///
 /// @author kongweiguang
 pub(super) fn command_dialog_footer(
@@ -183,7 +184,7 @@ pub(super) fn command_dialog_footer(
         .child(actions)
 }
 
-/// 统一的语义提示条骨架；调用方可追加重试或核对按钮而不重绘外框样式。
+/// A unified semantic prompt bar framework is provided; callers can simply click the retry or confirm button, without the need to redraw the outer border style.
 ///
 /// @author kongweiguang
 pub(super) fn command_notice_bar(
@@ -228,7 +229,7 @@ pub(super) fn command_notice_bar(
         )
 }
 
-/// 统一的小圆点状态指示器，替代各处重复手写 `px(6.)` 圆形节点。
+/// A unified small dot status indicator, replacing the repeated handwritten notation `px(6.)` used as circular nodes throughout the interface.
 ///
 /// @author kongweiguang
 pub(super) fn status_dot(color: gpui_kit::Hsla) -> Div {

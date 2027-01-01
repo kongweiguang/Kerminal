@@ -1,4 +1,4 @@
-//! 单个远程桌面会话的状态、帧缓存和资源生命周期。
+//! State, frame cache, and resource lifecycle of a single remote desktop session.
 //!
 //! @author kongweiguang
 
@@ -52,14 +52,14 @@ mod tests;
 
 type OpenResult = AppResult<Arc<dyn RdpSessionHandle>>;
 
-/// Idle 属于界面恢复状态，协议阶段只在实际打开后出现。
+/// Idle is a UI restore state; protocol phases only appear after an actual open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpViewPhase {
     Idle,
     Session(RdpSessionPhase),
 }
 
-/// Context 面板只读取可展示信息，不持有帧数据、凭据或本地共享路径。
+/// The Context panel only reads displayable information and holds no frame data, credentials, or local share paths.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpViewSnapshot {
     pub host_id: HostId,
@@ -74,12 +74,12 @@ pub struct RdpViewSnapshot {
     pub clipboard_ready: bool,
 }
 
-/// 仅在可展示的会话信息实际变化时发出，画面瓦片不会触发右栏投影。
+/// Emitted only when displayable session information actually changes; frame tiles never trigger the right-panel projection.
 pub(crate) struct RdpContextChanged;
 
 impl EventEmitter<RdpContextChanged> for RdpSessionView {}
 
-/// 只有此实体拥有当前窗口的纹理和对应会话，不跨标签共享焦点或连接。
+/// Only this entity owns the textures and corresponding session of the current window; focus and connection are never shared across tabs.
 pub struct RdpSessionView {
     pub(super) saved: RdpSavedState,
     pub(super) content_identity: Option<ContentInstanceIdentity>,
@@ -129,7 +129,7 @@ pub struct RdpSessionView {
     pub(super) password: Entity<super::password::RdpPasswordInput>,
     pub(super) auth_failed: bool,
     pub(super) capturing: bool,
-    /// 全屏与悬浮栏只属于当前窗口，不写入会话配置。
+    /// Fullscreen and the floating bar belong only to the current window and are never written into session configuration.
     pub(super) fullscreen: super::fullscreen::FullscreenHud,
     pub(super) session: Option<Arc<dyn RdpSessionHandle>>,
     pending_open: Option<PendingOpen>,
@@ -141,7 +141,7 @@ pub struct RdpSessionView {
 }
 
 impl RdpSessionView {
-    /// 保留窗口句柄以便关闭时即使视图不再绘制也能从原 atlas 回收纹理。
+    /// The window handle is kept so textures can be reclaimed from the original atlas at close even when the view no longer paints.
     pub(super) fn new(
         saved: RdpSavedState,
         content_identity: Option<ContentInstanceIdentity>,
@@ -194,7 +194,7 @@ impl RdpSessionView {
                     {
                         view.host_name = host.name;
                         view.endpoint = format!("{}:{}", host.endpoint.host, host.endpoint.port);
-                        // 打开流程自行读取当前显示配置，避免迟到的展示回执覆盖它。
+                        // The open flow reads the current display configuration itself, so a late display acknowledgement cannot overwrite it.
                         if view.opening_generation == 0 {
                             view.display = Some(host.rdp_display);
                         }
@@ -266,7 +266,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 仅暴露上下文面板需要的只读投影，不让调用方访问会话和图像所有权。
+    /// Exposes only the read-only projection the context panel needs, without giving callers access to session or image ownership.
     pub fn snapshot(&self) -> RdpViewSnapshot {
         RdpViewSnapshot {
             host_id: self.saved.host_id.clone(),
@@ -282,7 +282,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 保存状态永远清除瞬时启动意图，秘密和图像不属于该结构。
+    /// Saving state always clears transient launch intents; secrets and images never belong to this structure.
     pub(super) fn saved_state(&self) -> RdpSavedState {
         let mut state = self.saved.clone();
         state.auto_connect = false;
@@ -290,29 +290,29 @@ impl RdpSessionView {
         state
     }
 
-    /// 焦点句柄由内容宿主使用，避免重绘时抢走其他控件焦点。
+    /// The focus handle is used by the content host, avoiding focus theft from other controls during repaint.
     pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }
 
-    /// 关闭 future 结束或被取消后释放门禁，使超时后的相同 owner 可再次回收。
+    /// The gate is released when the close future finishes or is cancelled, so the same owner can be reclaimed again after timeout.
     pub(super) fn is_closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
     }
 
-    /// 仅完成首帧握手的连接接收普通输入，重连期间的手势不能排入新会话。
+    /// Only connections that completed the first-frame handshake receive normal input; gestures during reconnect never queue into the new session.
     pub(crate) fn is_connected(&self) -> bool {
         self.phase == RdpViewPhase::Session(RdpSessionPhase::Connected) && !self.is_closing()
     }
 
-    /// 同一初始连接意图只消费一次，冷启动恢复保持空闲。
+    /// The same initial connection intent is consumed only once; cold-start restore stays idle.
     pub(super) fn activate(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.saved.auto_connect) {
             self.connect(cx);
         }
     }
 
-    /// 仅通知当前代次的宿主保存偏好，不让迟到回调影响同一 TabId 的新实例。
+    /// Only the host of the current generation is notified to save preferences, so late callbacks never affect a new instance of the same TabId.
     pub(super) fn state_changed(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(identity) = &self.content_identity {
             window.dispatch_action(
@@ -324,7 +324,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 仅低频会话事件比较可展示快照，瓦片、光标和剪贴板文本不会触发右栏刷新。
+    /// Only low-frequency session events compare displayable snapshots; tiles, cursor, and clipboard text never trigger right-panel refresh.
     ///
     /// @author kongweiguang
     fn apply_event(&mut self, event: RdpSessionEvent, cx: &mut Context<Self>) {
@@ -432,7 +432,7 @@ impl RdpSessionView {
                 self.receive_clipboard(clipboard::RemoteClipboard::Files { count, paths }, cx);
             }
             RdpSessionEvent::Closed { reason, message } => {
-                // 终态事件证明 actor 已结束；不再向失效队列发送释放或重复关闭。
+                // Terminal events prove the actor has ended; releases or duplicate closes are never sent to the invalid queue again.
                 self.reset_clipboard();
                 self.session = None;
                 self.pending_open = None;
@@ -458,7 +458,7 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 空批次无需遍历或触碰纹理；替换时先退休旧图像，避免 GPU atlas 长期保留。
+    /// Empty batches need no traversal or texture touching; on replacement old images are retired first, avoiding long-term GPU atlas retention.
     fn flush_tiles(&mut self) {
         if self.pending_tiles.is_empty() {
             return;
@@ -477,13 +477,13 @@ impl RdpSessionView {
         }
     }
 
-    /// 分辨率改变和关闭都要统一转交旧纹理回收，不能仅清空 HashMap。
+    /// Resolution change and close both uniformly hand old textures to reclamation; merely clearing the HashMap is not enough.
     fn retire_all(&mut self) {
         self.retired_images
             .extend(self.tiles.drain().map(|(_, image)| image));
     }
 
-    /// 隐藏或失焦即解除捕获，重新显示时再把最新待处理瓦片交给 GPU。
+    /// Capture is released on hide or blur; the latest pending tiles are handed to the GPU when shown again.
     pub(crate) fn visibility_changed(
         &mut self,
         visible: bool,
@@ -515,7 +515,7 @@ impl RdpSessionView {
         Ok(())
     }
 
-    /// 失焦前先交付最新指针位置，释放远端按键后使旧定时器失效；队列失败必须返回。
+    /// Deliver the latest pointer position before losing focus, invalidate old timers after releasing remote keys; queue failure must be reported.
     pub(super) fn release_capture(&mut self) -> AppResult<()> {
         self.cancel_clipboard_read();
         self.capturing = false;
@@ -565,7 +565,7 @@ impl RdpSessionView {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// 输入队列满或关闭时展示真实错误并退出捕获，不能静默丢弃释放事件。
+    /// When the input queue is full or closed, show the real error and exit capture; release events must never be silently dropped.
     pub(super) fn send_input(&mut self, command: RdpInputCommand, cx: &mut Context<Self>) {
         if !self.is_connected() {
             return;
@@ -584,7 +584,7 @@ impl RdpSessionView {
 }
 
 impl Render for RdpSessionView {
-    /// 绘制前回收退休图像；全屏悬浮栏叠在画布上，不占远端桌面的布局高度。
+    /// Retired images are reclaimed before painting; the fullscreen floating bar overlays the canvas and takes no layout height from the remote desktop.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for image in self.retired_images.drain(..) {
             let _ = window.drop_image(image);

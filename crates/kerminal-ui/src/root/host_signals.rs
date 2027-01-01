@@ -1,4 +1,4 @@
-//! 将共享会话宿主信号投影到所属窗口；系统通知继续由桌面桥独立处理。
+//! Project the shared session host signal to the corresponding window; the system will notify that further processing should be handled independently by the desktop bridge.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_domain::identity::SessionId;
 use super::{RootView, RuntimePanePhase};
 
 impl RootView {
-    /// 监听任务由窗口持有，接收器只保存有界广播；窗口释放时停止等待，不建立额外运行时。
+    /// The listening task is managed by the window. The receiver only stores bounded broadcasts. When the window is released, the process stops waiting, and no additional runtime processes are established.
     ///
     /// @author kongweiguang
     pub(super) fn start_host_signal_listener(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -36,7 +36,7 @@ impl RootView {
                         continue;
                     }
                 };
-                // 读取运行时真实代次后再投回窗口，避免队列中的旧连接信号命中重连后的 pane。
+                // Read the actual generation after running, and then reinsert it into the window to avoid old connection signals in the queue hitting the pane after reconnection.
                 let (session_id, _) = signal.session_identity();
                 let session_id = session_id.clone();
                 let sessions = sessions.clone();
@@ -72,8 +72,11 @@ impl RootView {
         }));
     }
 
-    /// 仅消费本窗口仍拥有的活动会话；区分是否已通过 `SessionService::terminal_command_context` 核实权威代次，
-    /// 已核实权威代次的后台标签即使尚未挂载前景 `terminal_view_bindings`，仍可正常触发后台提醒点与 OSC 52。
+    /// Only active sessions that are still available in this window will be consumed. It
+    /// differentiates whether the authoritative generation has been verified through
+    /// `SessionService::terminal_command_context`. After verifying the authoritative generation,
+    /// the backend tags can still trigger background notifications and OSC 52, even if they have
+    /// not yet been mounted as foreground `terminal_view_bindings`.
     ///
     /// @author kongweiguang
     fn handle_host_signal(
@@ -129,14 +132,16 @@ impl RootView {
                     | TerminalBellMode::Notification => {}
                 }
             }
-            // 桌面通知桥已有唯一订阅，不在每个窗口重复发送。
+            // The desktop notification bridge already has a unique subscription. Therefore, notifications are not sent repeatedly for each window.
             TerminalHostSignal::DesktopNotification { .. }
             | TerminalHostSignal::CommandCompleted { .. } => {}
         }
     }
 
-    /// 优先核对前景 `terminal_view_bindings` 代次；后台恢复或后台重连的标签有意不挂载前景绑定，
-    /// 当外层监听已通过运行时 `terminal_command_context` 核实代次且会话归属本窗口 Ready pane/Agent 时放行。
+    /// Prioritize checking the generation of `terminal_view_bindings`; tags that are reconnected or
+    /// restored in the background are not mounted to the foreground. When the outer listening has
+    /// been successfully executed, `terminal_command_context` will verify the generation and allow
+    /// the session to be processed by the Ready pane/Agent of this window.
     ///
     /// @author kongweiguang
     fn owns_active_host_signal_session(
@@ -163,7 +168,7 @@ impl RootView {
         workspace || agent
     }
 
-    /// 每次响铃延长自己的可见期，旧计时器不能提前清除新一轮反馈。
+    /// Each ring will extend the period during which it remains visible. Old timers cannot be cleared in advance to allow for a new round of feedback to be processed.
     ///
     /// @author kongweiguang
     fn activate_visual_bell(
@@ -196,14 +201,14 @@ impl RootView {
     }
 }
 
-/// 设置尚未加载或明确禁用时都拒绝剪贴板写入，避免启动期绕过用户选择。
+/// When the setting is not yet loaded or is explicitly disabled, clipboard writing is rejected. This prevents users from circumventing the settings during startup.
 ///
 /// @author kongweiguang
 fn allows_clipboard_write(settings: Option<&SettingsSnapshot>) -> bool {
     settings.is_some_and(|settings| settings.terminal.osc52_clipboard_write)
 }
 
-/// 只清除计时器所属的那次响铃，避免较旧的回执截断新的视觉反馈。
+/// Only the call notifications associated with that timer are removed, thereby avoiding interference from older notifications that could disrupt the new visual feedback.
 ///
 /// @author kongweiguang
 fn expire_visual_bell(

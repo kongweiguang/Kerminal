@@ -1,4 +1,4 @@
-//! 目录跟随只消费会话已有的目录上报，不修改远端 Shell 启动文件。
+//! The directory is only updated with the existing directory information from the session, without modifying the remote shell startup file.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::files::FileEndpoint;
 use super::FilesPane;
 
 impl FilesPane {
-    /// 显式开启立即同步最新 SSH 目录；关闭仅取消自动跟随读取，保留用户手动导航与现有清单。
+    /// Explicitly enable immediate synchronization of the latest SSH directory; disable automatic follow-up reading, while retaining the option for users to manually navigate the existing list.
     ///
     /// @author kongweiguang
     pub(crate) fn set_follow_terminal_directory(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -46,9 +46,13 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 只给本次自动读取登记取消资格；已经指向相同目录的在途请求继续完成，避免不断重启慢连接。
-    /// `arm_entrance` 只用于分屏切换带来的真实新目录读取：它在请求发起前推进代次并登记目标，
-    /// 让迟到结果按原目标身份失效；同路径请求提前返回时不武装，避免等待一个永远不会消费的窗口。
+    /// Cancel the qualification for automatic reading only for this session; ongoing requests
+    /// directed to the same directory will continue to be processed, avoiding constant restarts of
+    /// slow connections. `arm_entrance` is used only for reading the actual new directory caused by
+    /// split pane switching: it advances the generation and registers the target before the request
+    /// is initiated, ensuring that late results become invalid according to the original target
+    /// identity; requests from the same path are returned in advance without being armed,
+    /// preventing the waiting for a window that will never be consumed.
     ///
     /// @author kongweiguang
     pub(super) fn follow_terminal_directory_to(
@@ -67,14 +71,18 @@ impl FilesPane {
         self.terminal_directory_follow_generation = Some(self.panels[1].generation);
     }
 
-    /// 同时推进代次和取消 provider，迟到成功与失败都不能在关闭跟随后改变目录或错误状态。
-    /// 树沿用已提交缓存，只重新绑定代次，不因取消自动导航丢失用户展开位置。
-    /// disarm 先于 take 的提前返回：目标读取失败时回执已清空取消资格，
-    /// 若只在仍能取消时撤销入场，残留的等待会被之后的普通刷新借用补播。
+    /// At the same time, we should promote both generation and cancellation of providers. Whether
+    /// it is a successful or failed attempt, it cannot be canceled after closing and changing the
+    /// directory or encountering an error. The tree continues to use the already submitted cache;
+    /// only the generation is re-bound, and the user’s expanded position will not be lost due to
+    /// automatic navigation cancellation. The disarm operation returns before take: when the target
+    /// reading fails, the return receipt is cleared, canceling the qualification. If the disarm
+    /// operation is only performed when cancellation is still possible, any remaining waiting time
+    /// will be compensated by subsequent normal refresh operations and borrowing replenishments.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_terminal_directory_follow_request(&mut self, cx: &mut Context<Self>) {
-        // 关闭跟随后不再有属于该目标的“首次成功”；无论取消资格是否还在，等待都必须落位。
+        // Cancel the operation, and there will no longer be any “first-time success” related to that target. Whether the qualification is still valid or not, the waiting period must be completed.
         self.disarm_target_data_entrance(cx);
         let Some(generation) = self.terminal_directory_follow_generation.take() else {
             return;

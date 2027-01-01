@@ -1,4 +1,4 @@
-//! 启动恢复窗口的纯展示投影与键盘门禁回归。
+//! Pure display-projection and keyboard-gating regression for the startup recovery window.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     StartupRecoveryPresentation, StartupRecoveryView, presentation,
 };
 
-/// 基线预检只放需要验证的阻断或问题，避免每个测试复制无关字段。
+/// The baseline precheck only includes blockers or issues relevant to verification, avoiding copying irrelevant fields per test.
 fn inspection(
     blockers: Vec<DataMigrationBlocker>,
     issues: Vec<DataMigrationIssue>,
@@ -48,7 +48,7 @@ fn inspection(
     }
 }
 
-/// 构造完整展示输入；诊断 JSON 使用多行样本验证滚动块与剪贴板内容。
+/// Builds complete display input; the diagnostic JSON uses a multiline sample to verify the scroll block and clipboard content.
 fn presentation(
     inspection: Option<DataMigrationInspection>,
     allow_backup_and_initialize: bool,
@@ -66,8 +66,8 @@ fn presentation(
     }
 }
 
-/// 恢复文案断言必须同时接受两种语言的实际文案；
-/// 进程级 locale 会被同测试二进制内的并行用例改写，不能只断言某一种语言。
+/// Recovery-copy assertions must accept actual copy in both languages;
+/// the process-level locale can be rewritten by parallel tests in the same binary, so asserting one language only is invalid.
 fn is_untouched_reassurance(reassurance: &gpui_kit::SharedString) -> bool {
     reassurance.as_ref() == "原始文件未被修改，仍完整保留在数据目录中。"
         || reassurance.as_ref()
@@ -81,7 +81,7 @@ fn assert_reassurance(reassurance: &gpui_kit::SharedString) {
     );
 }
 
-/// 点击已绘制的真实按钮；缺失或不可点击都视为交互回归。
+/// Clicks the real rendered button; missing or unclickable both count as interaction regressions.
 fn click(visual: &mut VisualTestContext, id: &str) {
     let element_id: ElementId = id.to_owned().into();
     let position = visual.update(|window, app| {
@@ -95,8 +95,8 @@ fn click(visual: &mut VisualTestContext, id: &str) {
     visual.run_until_parked();
 }
 
-/// Kit 按钮的键盘激活依赖同一焦点代次内的 KeyDown 与 KeyUp；
-/// `simulate_keystrokes` 只派发 KeyDown，不能覆盖真实 Enter 激活路径。
+/// Kit button keyboard activation depends on KeyDown and KeyUp within the same focus generation;
+/// `simulate_keystrokes` only dispatches KeyDown and cannot cover the real Enter activation path.
 fn press_enter(visual: &mut VisualTestContext) {
     let keystroke = Keystroke::parse("enter").expect("enter key parses");
     visual.simulate_event(KeyDownEvent {
@@ -107,7 +107,7 @@ fn press_enter(visual: &mut VisualTestContext) {
     visual.simulate_event(KeyUpEvent { keystroke });
 }
 
-/// 按生产控件树判断按钮是否可见，不把内部状态映射冒充界面断言。
+/// Judges button visibility by the production control tree rather than substituting internal-state mapping for UI assertions.
 fn visible(visual: &mut VisualTestContext, id: &str) -> bool {
     let element_id: ElementId = id.to_owned().into();
     visual.update(|window, app| {
@@ -116,7 +116,7 @@ fn visible(visual: &mut VisualTestContext, id: &str) -> bool {
     })
 }
 
-/// 主按钮严格服从预检建议；备份重置被策略禁止时回退到下一个可用安全动作。
+/// The primary button strictly follows precheck recommendations; when backup reset is policy-forbidden it falls back to the next available safe action.
 #[test]
 fn primary_and_secondary_actions_respect_recommendation_and_backup_guard() {
     let issue = DataMigrationIssue {
@@ -185,7 +185,7 @@ fn primary_and_secondary_actions_respect_recommendation_and_backup_guard() {
     );
 }
 
-/// 只有未变更状态能使用“原始文件未修改”文案；部分变更与旧根备份必须展示真实位置。
+/// Only the unchanged state may use the "original files unmodified" copy; partial changes and legacy-root backups must show real locations.
 #[test]
 fn data_state_copy_never_claims_untouched_after_mutation() {
     let mut presentation = presentation(None, false);
@@ -229,7 +229,7 @@ fn data_state_copy_never_claims_untouched_after_mutation() {
     assert!(!backed_up_status.contains("original files are preserved"));
 }
 
-/// 宿主允许独立目录时，即使预检只声明重试/打开目录，也必须保留这一安全出口。
+/// When the host allows a separate directory, that safe exit must remain even if the precheck only declares retry/open-directory.
 #[test]
 fn isolated_workspace_is_offered_when_allowed_even_if_inspection_omits_it() {
     let mut presentation = presentation(
@@ -252,7 +252,7 @@ fn isolated_workspace_is_offered_when_allowed_even_if_inspection_omits_it() {
     assert!(!secondary.contains(&RecoveryAction::OpenIsolatedWorkspace));
 }
 
-/// 阻断项与未知问题码都转成安抚性人话，技术详情只展示净化后的相对路径。
+/// Blockers and unknown problem codes both convert into reassuring plain language; technical details only show sanitized relative paths.
 #[test]
 fn technical_details_translate_blockers_and_sanitize_paths() {
     let blocked = inspection(
@@ -327,7 +327,7 @@ fn technical_details_translate_blockers_and_sanitize_paths() {
     assert_reassurance(&headline.reassurance);
 }
 
-/// 备份重置必须先打开内联确认条；Escape 取消不产生事件，确认后才派发原始动作。
+/// Backup reset must first open the inline confirmation bar; Escape cancels without events, and only confirmation dispatches the original action.
 #[gpui_kit::test]
 fn backup_requires_inline_confirmation_and_escape_cancels(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -401,7 +401,7 @@ fn backup_requires_inline_confirmation_and_escape_cancels(app: &mut TestAppConte
     ));
 }
 
-/// 次级页脚打开备份确认时，Cancel 与 Escape 都必须回到同一个触发按钮，而不是根视图。
+/// When the secondary footer opens backup confirmation, both Cancel and Escape must return to the same triggering button, not the root view.
 #[gpui_kit::test]
 fn secondary_backup_trigger_regets_focus_on_cancel_and_escape(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -432,7 +432,7 @@ fn secondary_backup_trigger_regets_focus_on_cancel_and_escape(app: &mut TestAppC
     assert_eq!(focused.as_ref(), Some(&trigger));
 }
 
-/// 超长宿主错误只能在固定反馈槽内滚动，不能把居中的底部动作区向下推或来回跳动。
+/// Overlong host errors may only scroll within the fixed feedback slot, never pushing the centered bottom action area down or making it jump.
 #[gpui_kit::test]
 fn long_inline_feedback_scrolls_without_moving_footer(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -479,7 +479,7 @@ fn long_inline_feedback_scrolls_without_moving_footer(app: &mut TestAppContext) 
     );
 }
 
-/// 复制诊断写入真实剪贴板并显示短暂确认；技术详情默认折叠且诊断块高度受限。
+/// Copy-diagnostics writes the real clipboard and shows a brief confirmation; technical details collapse by default and the diagnostic block height is capped.
 #[gpui_kit::test]
 fn diagnostics_copy_details_disclosure_and_bounded_block(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -530,7 +530,7 @@ fn diagnostics_copy_details_disclosure_and_bounded_block(app: &mut TestAppContex
     assert!(!visible(visual, "startup-recovery-diagnostic"));
 }
 
-/// 在途操作阻止重入点击且保留原内容；进入忙态收起确认条与旧错误，空闲后可继续操作。
+/// In-flight operations block re-entrant clicks and keep original content; entering busy collapses confirmation bars and old errors, and idle allows operating again.
 #[gpui_kit::test]
 fn busy_state_blocks_reentrant_actions_and_feedback_is_stable(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -580,7 +580,7 @@ fn busy_state_blocks_reentrant_actions_and_feedback_is_stable(app: &mut TestAppC
     ));
 }
 
-/// 小窗口仍能完整渲染并保留外层滚动入口，详情块独立限高不把按钮挤到不可达。
+/// Small windows still render completely and keep the outer scroll entry; detail blocks cap height independently without squeezing buttons out of reach.
 #[gpui_kit::test]
 fn small_window_keeps_recovery_controls_reachable(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -602,7 +602,7 @@ fn small_window_keeps_recovery_controls_reachable(app: &mut TestAppContext) {
     let _ = view;
 }
 
-/// 浅色、深色与跟随系统切换时恢复窗口使用当前语义令牌并保持同一实体。
+/// Across light, dark, and follow-system switching the recovery window uses current semantic tokens and keeps the same entity.
 #[gpui_kit::test]
 fn appearance_modes_reuse_the_same_recovery_view(app: &mut TestAppContext) {
     use gpui_kit::component::Theme as KitTheme;

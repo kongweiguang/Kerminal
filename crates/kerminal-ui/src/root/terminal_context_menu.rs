@@ -1,4 +1,4 @@
-//! 终端 Canvas 右键动作；点击始终回到菜单打开时冻结的 session owner。
+//! Right-click on the Canvas terminal; select “Always return to the menu” to restore the session where you were in before freezing.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use crate::{
     terminal_interaction::TerminalRightClickAction,
 };
 
-/// 菜单动作绑定打开时的 session owner；搜索、全选和输入都不会按之后的焦点重新选目标。
+/// The menu actions bind to the session owner at the time of opening. Searches, selecting items, and entering data do not reset the focus to the desired item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TerminalContextMenuAction {
     CopySelection,
@@ -41,7 +41,7 @@ pub(crate) enum TerminalContextMenuAction {
     },
 }
 
-/// 菜单闭包要区分目标过期与动作不再适用，避免静默拒绝或把失败说成已执行。
+/// It’s important to distinguish between situations where the target has expired, and those where the actions are no longer applicable. This helps prevent silent rejections or misreporting of successful executions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TerminalContextMenuOutcome {
     Completed,
@@ -50,7 +50,7 @@ enum TerminalContextMenuOutcome {
     InputRejected,
 }
 
-/// 创建 kit popup 的实际菜单项；分屏动作明确携带四向位置，并沿用菜单打开时冻结的来源 pane。
+/// The actual menu item for creating a split pane popup; the split pane action explicitly carries four directions, and continues to use the source pane that is frozen when the menu is opened.
 ///
 /// @author kongweiguang
 pub(crate) fn build_terminal_context_menu(
@@ -142,7 +142,7 @@ pub(crate) fn build_terminal_context_menu(
     menu
 }
 
-/// 右键菜单只保留四向直接分屏；选主机分屏仍由 pane 分屏按钮入口提供，避免同一菜单两套重复入口。
+/// The right-click menu only supports four-way split pane functionality. Selecting a host for split pane still requires the use of the pane split button, to avoid duplicate entries in the same menu.
 ///
 /// @author kongweiguang
 fn terminal_split_menu_actions() -> [(TerminalContextMenuAction, &'static str, &'static str); 4] {
@@ -183,7 +183,7 @@ fn terminal_split_menu_actions() -> [(TerminalContextMenuAction, &'static str, &
     ]
 }
 
-/// 绑定菜单点击到打开菜单时的输入实体和工具实体，异步处理不得重新读取活动 pane。
+/// When binding the menu, click on the entity or tool that corresponds to the input entity when the menu is opened. The processing should be done asynchronously, and no re-reading of the active pane is required.
 ///
 /// @author kongweiguang
 fn context_menu_item(
@@ -229,7 +229,7 @@ fn context_menu_item(
 }
 
 impl RootView {
-    /// 菜单打开只确认原 pane 仍有效；只有焦点或输入动作才激活它，避免右键改变工作区位置。
+    /// The menu only confirms that the original pane remains valid. It is activated only when there is a focus or an input action, to avoid changing the position of the workspace by right-clicking.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_terminal_canvas_right_click(
@@ -291,7 +291,7 @@ impl RootView {
         }
     }
 
-    /// 鼠标输入前激活精确 pane；同 binding 已实际持有焦点时跳过重复持久化和快照请求。
+    /// Activate the precise pane before mouse input; skip duplicate persistence and snapshot requests when the binding actually holds the focus.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_terminal_canvas_target(
@@ -315,8 +315,10 @@ impl RootView {
             && terminal_context_target_is_current(self, binding, &input_handler, &tools, cx)
     }
 
-    /// 菜单动作再次校验打开时的 session、owner、generation 和实体身份后复用现有工具入口。
-    /// 分屏前将焦点锚回来源终端，使菜单关闭后的既有 pending-focus 校验仍能识别同一用户意图。
+    /// The menu actions are rechecked to ensure that the session, owner, generation, and entity
+    /// identity are properly set when the split pane is opened. After splitting the pane, the focus
+    /// is anchored back to the original terminal, allowing the existing pending-focus check to
+    /// still recognize the same user intent even after the menu closes.
     ///
     /// @author kongweiguang
     fn handle_terminal_context_menu_action(
@@ -475,9 +477,13 @@ impl RootView {
         }
     }
 
-    /// 将依赖当前逻辑焦点的右键动作锚定回菜单打开时冻结的 `UiSessionBinding`：
-    /// 先核对完整工作台模态/弹框门禁，再按实时 `pane_input_handlers` 注册态判定走运行态画布还是只读历史，
-    /// 使菜单打开期间退出的同代会话也能平滑回退到只读历史锚点，同时绝不跨重连或误投其它终端。
+    /// Anchoring the right-click action that depends on the current logical focus back to the menu
+    /// when it is opened can prevent freezing issues. First, check the complete workbench
+    /// modal/modal window gate, then determine whether to use the running canvas or the read-only
+    /// history based on the real-time `pane_input_handlers` registration state. This ensures that
+    /// sessions that exit during the menu opening process can smoothly return to the read-only
+    /// history anchor point. At the same time, it ensures that no reconnections occur and no errors
+    /// are reported when the action is performed on other terminals.
     ///
     /// @author kongweiguang
     fn anchor_terminal_context_menu_target(
@@ -532,8 +538,11 @@ impl RootView {
         }
     }
 
-    /// 搜索会接管物理焦点，因此先取消已通过完整 owner/generation 校验的原 Canvas 手势与自动滚动链。
-    /// 这也覆盖退休历史页：它没有 pane handler 的 blur 订阅，不能依赖普通输入焦点回调结束拖选。
+    /// The search will take over the physical focus. Therefore, it will first cancel any Canvas
+    /// gestures that have passed the full owner/generation verification, as well as the automatic
+    /// scrolling chain. This also applies to the retired history page: it does not have a blur
+    /// subscription for the pane handler, and cannot rely on the normal input focus callback to end
+    /// the dragging process.
     ///
     /// @author kongweiguang
     pub(super) fn open_terminal_search_for_binding(
@@ -567,7 +576,7 @@ impl RootView {
         } else if !self.focus_terminal_history_target(binding, window, cx) {
             return false;
         }
-        // 先结束绑定自身的选择/滚动手势，再把焦点交给搜索框，避免历史页失焦后旧边缘滚动继续运行。
+        // First, end the gesture of selecting or scrolling by yourself. Then, move the focus to the search box to prevent the old edges from continuing to scroll after the page becomes blurred.
         tools.update(cx, |view, cx| view.cancel_canvas_selection_gesture(cx));
         self.terminal_command_suggestions.clear();
         self.suggestion_menu_binding = None;
@@ -583,7 +592,7 @@ impl RootView {
         opened
     }
 
-    /// Escape 仅关闭绑定 pane 的搜索控件，并将焦点还给该代次的终端输入句柄。
+    /// Escape only closes the search control associated with the binding pane, and returns the focus to the terminal input handle of that generation.
     ///
     /// @author kongweiguang
     pub(super) fn close_terminal_search_for_binding(
@@ -621,7 +630,7 @@ impl RootView {
         false
     }
 
-    /// 搜索视图已先行隐藏时，仍按其原 session generation 恢复焦点，不把 Escape 从终端进程截走。
+    /// When the search view is already hidden, the focus can still be restored to its original state based on the original session generation process. In other words, the Escape key input will not be ignored during this process.
     ///
     /// @author kongweiguang
     pub(super) fn restore_terminal_focus_after_search_close(
@@ -656,7 +665,7 @@ impl RootView {
         true
     }
 
-    /// 使用 Application 的原子 owner/generation 校验全选，并只为仍绑定的只读 pane 刷新视图。
+    /// Use the atomic owner/generation verification function for the selected applications. Only update the view for those components that are still bound to read-only panes.
     ///
     /// @author kongweiguang
     fn start_select_all_for_binding(
@@ -744,7 +753,7 @@ impl RootView {
         task.detach();
     }
 
-    /// 按 owner 类型激活原 pane 或 Agent；不可见/已切换目标不会借当前焦点替换 binding。
+    /// Activate the original pane or agent based on the type of owner. Those that are invisible/changed will not replace the current focus.
     ///
     /// @author kongweiguang
     fn focus_terminal_context_target(
@@ -767,7 +776,7 @@ impl RootView {
     }
 }
 
-/// 清屏沿用旧版向终端发送 Ctrl+L 的行为，不伪装为本地删除 scrollback。
+/// This function continues to use the same behavior as the older version, which involved sending Ctrl+L to the terminal. It does not attempt to disguise this action as a local deletion of the scrollback data.
 ///
 /// @author kongweiguang
 pub(crate) const fn clear_screen_input_event() -> TerminalInputEvent {
@@ -783,7 +792,7 @@ pub(crate) const fn clear_screen_input_event() -> TerminalInputEvent {
     })
 }
 
-/// 限定菜单实体仍对应选中的真实资源；切换 Tab、切换 Agent 或重连都会使旧闭包失效。
+/// The restricted menu entities still correspond to the selected real resources. Switching tabs, switching agents, or reconnecting will cause the old closures to become invalid.
 ///
 /// @author kongweiguang
 fn terminal_context_target_is_current(
@@ -797,14 +806,14 @@ fn terminal_context_target_is_current(
         && root.focused_terminal_session_id().as_ref() == Some(&binding.session_id)
 }
 
-/// Menu 只打开弹层；FocusOnly 与 Paste 仍遵循偏好明确要求把输入焦点交给命中终端。
+/// The Menu only opens the popover; FocusOnly and Paste still follow the preference requirements to focus the input on the matching terminal.
 ///
 /// @author kongweiguang
 fn terminal_right_click_requires_focus(action: TerminalRightClickAction) -> bool {
     action != TerminalRightClickAction::Menu
 }
 
-/// 分屏上下文菜单按来源 pane 将四向布局意图转为既有工作区事件。
+/// The split pane context menu converts the four-way layout intention into existing workspace events based on the source pane.
 ///
 /// @author kongweiguang
 fn workspace_pane_event_for_menu_action(
@@ -821,21 +830,21 @@ fn workspace_pane_event_for_menu_action(
     }
 }
 
-/// 只有会创建并随后接管输入的新分屏动作需要先锚定来源焦点；其它菜单动作沿原策略执行。
+/// Only the new split pane action that creates and then takes over the input requires anchoring the source focus; other menu actions follow the original policy.
 ///
 /// @author kongweiguang
 fn split_menu_action_requires_terminal_focus(action: TerminalContextMenuAction) -> bool {
     matches!(action, TerminalContextMenuAction::Split { .. })
 }
 
-/// 清空历史复用 Root 的逻辑终端动作入口，执行前必须把焦点精确锚定并校验回原 `UiSessionBinding`。
+/// This operation clears the logical terminal entry for reusing the Root context. Before executing this operation, it is necessary to precisely anchor the focus at `UiSessionBinding` and verify that the state has been restored there.
 ///
 /// @author kongweiguang
 fn terminal_context_menu_requires_target_anchor(action: TerminalContextMenuAction) -> bool {
     matches!(action, TerminalContextMenuAction::ClearScrollback)
 }
 
-/// 右键动作在锚定焦点前区分运行态画布、退出后的只读历史以及模态/失配拒绝态。
+/// The right-click action distinguishes between the running state of the canvas before focusing, the read-only history after exiting, and the modal/reject-state when there are discrepancies.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -845,8 +854,10 @@ enum ContextMenuAnchorMode {
     Unavailable,
 }
 
-/// 按当前模态门禁与实时注册态选择锚定路径：模态激活时先拒绝不改焦点；
-/// 菜单打开期间由运行态退入只读历史且绑定未换代时平滑回退到只读历史目标。
+/// Select the anchor path based on the current gate and real-time registration status: When the
+/// modal is activated, the focus is not changed; during the menu opening period, it falls back to
+/// the read-only history state from the running state, and if there is no replacement, it smoothly
+/// returns to the read-only history target.
 ///
 /// @author kongweiguang
 fn resolve_context_menu_anchor_mode(
@@ -865,7 +876,7 @@ fn resolve_context_menu_anchor_mode(
     }
 }
 
-/// 统一无 Window 上下文时的右键模态阻断判定，覆盖 Quick Open、分屏选主机与各类工作台模态。
+/// Unified right-click modal blocking determination without a window context, covering Quick Open, split pane host selection, and various workbench modals.
 ///
 /// @author kongweiguang
 fn terminal_context_modal_blocked(root: &RootView, cx: &App) -> bool {
@@ -884,7 +895,7 @@ fn terminal_context_modal_blocked(root: &RootView, cx: &App) -> bool {
             .is_create_target_picker_open()
 }
 
-/// 菜单动作可作用于同一活动 tab 中的任意分屏；不得要求右键打开时先切换 pane 焦点。
+/// Menu actions can be applied to any split pane within the same active tab; there is no requirement to switch the pane focus before right-clicking to open it.
 ///
 /// @author kongweiguang
 fn terminal_context_menu_target_is_active(
@@ -912,7 +923,7 @@ fn terminal_context_menu_target_is_active(
     }
 }
 
-/// 历史菜单只依赖 Root 保留的只读 view binding 与工具实体，不能把已退出输入句柄当权限凭据。
+/// The historical menu relies only on the read-only view bindings and tool entities retained by the Root. It cannot use the input handle that has been exited as a permission credential.
 fn terminal_context_view_target_is_registered(
     root: &RootView,
     binding: &UiSessionBinding,
@@ -938,7 +949,7 @@ fn terminal_context_view_target_is_registered(
     }
 }
 
-/// 菜单只在当前活动的逻辑目标且无 modal 时操作历史，切换目标后的旧弹层不越界。
+/// The menu is only available when the current logical target is active and there is no modal state. The old popovers that are switched to different targets do not exceed the boundary of the interface.
 ///
 /// @author kongweiguang
 fn terminal_context_view_target_is_active(
@@ -964,7 +975,7 @@ fn terminal_context_view_target_is_active(
     }
 }
 
-/// 右键发生在未激活的分屏时允许先激活其精确资源；这里不要求该 pane 已是键盘焦点。
+/// Right-clicking on an inactive split pane allows you to activate its corresponding resources first. It is not necessary for the pane to be the focus of the keyboard at this time.
 ///
 /// @author kongweiguang
 fn terminal_context_target_is_registered(
@@ -1013,7 +1024,7 @@ fn terminal_context_target_is_registered(
     }
 }
 
-/// 绑定比较必须包含 generation，避免重连后旧菜单闭包被当作相同 session 使用。
+/// The binding must include the `generation` field to avoid using the old menu closure as part of the same session after reconnection.
 ///
 /// @author kongweiguang
 fn binding_matches_exactly(expected: &UiSessionBinding, actual: &UiSessionBinding) -> bool {

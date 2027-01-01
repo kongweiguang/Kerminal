@@ -1,4 +1,4 @@
-//! 通过真实 Kit/GPUI keymap 验证选择器正文不会把文本按键传播给父 Popover。
+//! It has been confirmed through the actual Kit/GPUI keyboard map that the text displayed in the selector does not propagate to the parent Popover.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use gpui_kit::{
     KeyBinding, KeyContext, Keymap, Keystroke, base::actions::Confirm, component::input::Enter,
 };
 
-/// fixture 沿用锁定 Kit 的 Popover 与单行 Input 绑定，应用规则仅追加自己的上下文。
+/// The “fixture” uses the Popover and single-line Input components from the locking framework. The application rules only include its own context-related settings.
 fn picker_keymap() -> Keymap {
     let mut keymap = Keymap::new(vec![
         KeyBinding::new("enter", Confirm { secondary: false }, Some("Popover")),
@@ -25,7 +25,7 @@ fn picker_keymap() -> Keymap {
     keymap
 }
 
-/// 正文空格必须留给文本系统；Enter 只保留 Input action，供选择器捕获一次选择。
+/// Spaces in the text should be reserved for use by the text processing system. The “Enter” key is used solely for input purposes, and can only be captured once by the selector.
 #[test]
 fn picker_keeps_input_enter_and_suppresses_parent_confirm() {
     let keymap = picker_keymap();
@@ -45,7 +45,7 @@ fn picker_keeps_input_enter_and_suppresses_parent_confirm() {
     assert!(space.is_empty());
 }
 
-/// 未使用选择器正文的普通弹层仍可用 Enter/Space 确认，不扩大应用级覆盖范围。
+/// The regular popovers that do not use the selector text can still be confirmed by pressing Enter/Space, without expanding the application-level coverage.
 #[test]
 fn ordinary_popover_confirmation_is_unchanged() {
     let keymap = picker_keymap();

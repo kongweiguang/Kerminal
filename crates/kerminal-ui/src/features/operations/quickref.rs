@@ -1,12 +1,13 @@
-//! tmux 工具栏的安全速查条目；显示文本与发送给目标 pane 的 payload 分开保存。
+//! Security check items in the tmux toolbar; text and the payload sent to the target pane are stored separately.
 //!
 //! @author kongweiguang
 
 use super::TmuxQuickrefKind;
 
-/// 一条可复制或发送的固定参考内容，不接受用户提供的 shell 片段。
-/// 含 `work`/`logs` 等示例占位名的命令标记为 `template_only`，禁止一键回车执行，
-/// 防止用户误点在远端创建垃圾会话或执行报错。
+/// A fixed reference content that can be copied or sent. Shell fragments provided by users are not
+/// accepted. Commands containing example placeholder names such as `work`/`logs` are marked as
+/// `template_only`. They cannot be executed with a single click, to prevent users from accidentally
+/// creating invalid sessions or causing errors.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,14 +186,14 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
     },
 ];
 
-/// 返回旧版工具栏提供的常用命令，保持固定列表且不执行命令。
+/// Returns the common commands provided by the older toolbar interface. The list remains unchanged, and no commands are executed.
 ///
 /// @author kongweiguang
 pub(super) const fn commands() -> &'static [TmuxQuickrefItem] {
     &COMMANDS
 }
 
-/// 返回 tmux 默认 prefix 控制字节和按键组成的固定快捷键列表。
+/// Returns the list of fixed shortcut keys, consisting of control characters and keys, used by tmux under its default prefix.
 ///
 /// @author kongweiguang
 pub(super) const fn shortcuts() -> &'static [TmuxQuickrefItem] {

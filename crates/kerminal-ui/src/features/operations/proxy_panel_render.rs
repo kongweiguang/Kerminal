@@ -1,4 +1,4 @@
-//! SOCKS 代理面板的 GPUI Kit 视图；绘制只依赖只读状态与 typed actions。
+//! GPUI Kit view in the SOCKS proxy panel; the rendering relies solely on read-only states and typed actions.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ struct CurrentRecoveryActions {
     reconcile: bool,
 }
 
-/// 恢复入口依赖唯一原记录和可信提示符，不依赖当前活动转发列表是否为空。
+/// The recovery process relies on the original record and a reliable reference point. It does not depend on whether the current active forwarding list is empty or not.
 ///
 /// @author kongweiguang
 fn current_recovery_actions(
@@ -53,7 +53,7 @@ fn current_recovery_actions(
     }
 }
 
-/// 仅在没有活动目标、应用状态或恢复事项时隐藏重复的 SOCKS 空提示。
+/// Only hide duplicate SOCKS entries when there are no active targets, application statuses, or recovery actions to handle.
 ///
 /// @author kongweiguang
 fn should_suppress_compact_empty_hint(
@@ -87,8 +87,11 @@ fn should_suppress_compact_empty_hint(
 }
 
 impl Render for ProxyApplicationPanel {
-    /// 干净空态不重复展示 SOCKS 提示；详细视图只叠加轻量内容面，避免透明工作台出现整块实色。
-    /// 输入和脚本阅读面仍由各自控件负责，运行、回执、历史与恢复信息不因外观设置而省略。
+    /// In the clean mode, SOCKS notifications are not displayed repeatedly. In the detailed view,
+    /// only the relevant information is shown, avoiding the appearance of solid-colored areas on
+    /// the transparent dashboard. The input and script-related information are still displayed
+    /// using their respective controls. Information such as execution results, receipts, history,
+    /// and recovery options are not omitted due to changes in the visual settings.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -202,7 +205,7 @@ impl Render for ProxyApplicationPanel {
                         let is_selected = selected_id.as_deref() == Some(id.as_str());
                         let label =
                             format!("{} · {}", forward.forward.config.name, forward.actual_bind);
-                        // 转发项选择属于对象切换而非提交，采用 secondary + selected 避免与下方主提交按钮冲突。
+                        // The selection of forwarding items involves object switching rather than submission. The use of “secondary + selected” ensures no conflict with the main submission button below.
                         Button::new(format!("proxy-forward-{id}"))
                             .compact()
                             .secondary()
@@ -230,7 +233,7 @@ impl Render for ProxyApplicationPanel {
             selected.is_some() && selected_host_matches && future_available && !busy;
         root = root.child(
             div()
-                // 操作行必须采用卡片实际宽度并允许换行，避免窄栏把后续操作裁出可视区。
+                // The operation row should use the actual width of the card, with the ability to wrap text across multiple lines. This ensures that narrow columns won’t cut off any necessary operations from being displayed properly.
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -394,7 +397,7 @@ impl Render for ProxyApplicationPanel {
 mod proxy_application_panel_tests;
 
 impl ProxyApplicationPanel {
-    /// 将最近结果锚定到请求时主机，并使用稳定状态码映射文案。
+    /// Anchor the latest results to the host used in the request, and use stable status codes to determine the corresponding descriptions.
     fn render_status(&self, theme: ThemeTokens) -> Option<impl IntoElement> {
         let status = self.last_status.as_ref()?;
         let target =
@@ -492,7 +495,7 @@ impl ProxyApplicationPanel {
         )
     }
 
-    /// 历史保存结果与终端命令结果分开展示，避免把历史故障冒充为代理应用失败。
+    /// The results of historical operations are displayed separately from those of terminal commands. This prevents historical failures from being mistaken for failures caused by proxy applications.
     fn render_history_result(&self, theme: ThemeTokens) -> Option<impl IntoElement> {
         let result = self.last_history_result.as_ref()?;
         let (label, color) = match result {
@@ -540,7 +543,7 @@ impl ProxyApplicationPanel {
         )
     }
 
-    /// 只把人工请求的脚本写入剪贴板，不调用配置仓储、不执行远端命令。
+    /// Only the scripts requested manually are written to the clipboard. No calls to the configuration repository are made, and no remote commands are executed.
     fn render_script(
         &self,
         script: &ProxyReviewScript,
@@ -579,7 +582,7 @@ impl ProxyApplicationPanel {
             )
     }
 
-    /// 复制入口紧邻对应脚本标题并标出类型，只写剪贴板且不暗示应用或保存配置。
+    /// The copy link is placed next to the corresponding script title, and the type of the content is also indicated. Only the clipboard contents are copied, without any indication of whether the configuration should be applied or saved.
     ///
     /// @author kongweiguang
     fn render_script_action(

@@ -1,4 +1,4 @@
-//! GPUI Kit 搜索面板与有界、可取消的应用目录查询。
+//! GPUI Kit search panel and bounded, cancellable application catalog queries.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ use super::{
     },
 };
 
-/// 同一窗口中的 Quick Open 与命令面板共享一个可搜索组件和唯一查询代次。
+/// Quick Open and the command palette in the same window share one searchable component and a single query generation.
 pub struct QuickOpenView {
     services: AppServices,
     command_state: Entity<CommandState>,
@@ -56,14 +56,14 @@ pub struct QuickOpenView {
 impl EventEmitter<QuickOpenEvent> for QuickOpenView {}
 
 impl QuickOpenView {
-    /// Root 仅查询遮罩是否可见，避免短暂提示在被命令面板覆盖时消耗展示时间。
+    /// Root only checks whether the overlay is visible, so transient hints do not consume display time when covered by the command palette.
     ///
     /// @author kongweiguang
     pub(crate) fn is_open(&self) -> bool {
         self.mode.is_some()
     }
 
-    /// 搜索与模态边界各保留稳定句柄，避免 Tab 遍历离开 Command 后进入被遮挡的工作台。
+    /// Search and modal boundaries each keep stable handles, preventing Tab traversal from leaving Command and entering the obscured workbench.
     pub fn new(services: AppServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             services,
@@ -80,7 +80,7 @@ impl QuickOpenView {
         }
     }
 
-    /// 每次打开都使用 Root 新捕获的 workspace 与同代 session binding，旧搜索不会跨窗口状态复用。
+    /// Every open uses Root's freshly captured workspace and same-generation session binding; old searches are never reused across window states.
     pub fn open(
         &mut self,
         mode: QuickOpenMode,
@@ -101,7 +101,7 @@ impl QuickOpenView {
         cx.notify();
     }
 
-    /// 关闭时取消 provider 代次并立即清除短期命令文本与目标快照；重复关闭保持幂等。
+    /// On close, cancels the provider generation and immediately clears short-lived command text and target snapshots; repeated closes stay idempotent.
     ///
     /// @author kongweiguang
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,7 +125,7 @@ impl QuickOpenView {
         cx.notify();
     }
 
-    /// 确认仍在当前渲染代次中的稳定目标；动态目录重载后不使用旧 row index 重定向。
+    /// Confirms a stable target still in the current render generation; dynamic catalog reloads never redirect via stale row indices.
     ///
     /// @author kongweiguang
     fn confirm(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,7 +166,7 @@ impl QuickOpenView {
         cx.notify();
     }
 
-    /// 新查询取消旧 token，并用递增代次隔离异步 service 的迟到结果。
+    /// New queries cancel the old token and isolate late async service results with an incrementing generation.
     ///
     /// @author kongweiguang
     fn start_query(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,7 +277,7 @@ impl QuickOpenView {
         cx.notify();
     }
 
-    /// 将取消信号下发给当前 service 查询；不会以丢弃 future 的方式伪装业务取消。
+    /// Propagates the cancellation signal to the current service query; never fakes business cancellation by dropping the future.
     fn cancel_query(&mut self) {
         if let Some(cancellation) = self.query_cancellation.take() {
             cancellation.cancel();
@@ -285,7 +285,7 @@ impl QuickOpenView {
         self.generation = self.generation.wrapping_add(1).max(1);
     }
 
-    /// 当前快照和固定动作目录构造即时行；随后异步查询再补真实服务目录。
+    /// Builds immediate rows from the current snapshot and fixed action catalog; the async query then supplements real service catalogs.
     fn local_entries(
         &self,
         mode: QuickOpenMode,
@@ -297,10 +297,10 @@ impl QuickOpenView {
 }
 
 impl Render for QuickOpenView {
-    /// Kit 的取消回调在 CommandState 更新期间同步触发；延后完整关闭，避免重入清理查询状态。
-    /// 全窗遮罩建立阻挡命中区域，避免输入框点击与窗口非客户区命中穿到底层 Canvas。
-    /// 搜索结果和状态区共享视口预算，窗口变窄或界面缩放时不让底部反馈落到窗外。
-    /// 模态陷阱由独立容器持有，不与 Command 内部重复追踪同一焦点身份。
+    /// Kit's cancel callback fires synchronously during CommandState updates; full close is deferred to avoid reentrantly clearing query state.
+    /// A full-window overlay establishes a blocking hit region, so input clicks and window non-client hits never fall through to the underlying Canvas.
+    /// Search results and the status area share a viewport budget, so bottom feedback never falls outside the window when it narrows or the UI scales up.
+    /// The modal focus trap is held by a separate container instead of tracking the same focus identity again inside Command.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -465,8 +465,8 @@ impl Render for QuickOpenView {
     }
 }
 
-/// 根据同一 rem 尺度约束浮层与结果列表，给搜索框和可能出现的错误反馈预留空间。
-/// 避免窄窗、矮窗或界面放大时把操作和反馈绘制到窗口外。
+/// Constrains the popup and result list by the same rem scale, reserving space for the search field and possible error feedback.
+/// Avoids drawing actions and feedback outside the window on narrow, short windows or increased UI scale.
 ///
 /// @author kongweiguang
 pub(super) fn quick_open_layout(
@@ -487,7 +487,7 @@ pub(super) fn quick_open_layout(
     }
 }
 
-/// 几何只描述本帧视口，不持有查询或焦点实体。
+/// Geometry only describes this frame's viewport and holds no query or focus entities.
 pub(super) struct QuickOpenLayout {
     pub(super) top: gpui_kit::Pixels,
     pub(super) width: gpui_kit::Pixels,
@@ -495,10 +495,10 @@ pub(super) struct QuickOpenLayout {
     pub(super) list_height: gpui_kit::Pixels,
 }
 
-/// 遮罩必须阻挡鼠标和滚动命中；单纯绘制半透明背景不会在 GPUI 中遮蔽后方 Canvas 或标题栏。
-/// 点击遮罩空白区应关闭面板并截断事件冒泡，且使用 `on_click` 而非 `on_mouse_down` 避免松手事件落到底层终端的鼠标追踪模式。
-/// 保持面板子控件正常接收输入，不用全窗捕获事件吞掉 Input 自己的聚焦、选中或组合输入。
-/// 颜色由调用帧的活动主题提供，已打开的搜索面板换色时也不会残留旧遮罩。
+/// The overlay must block mouse and scroll hits; painting a translucent background alone does not occlude the Canvas or title bar behind it in GPUI.
+/// Clicking empty overlay space should close the panel and stop event bubbling, using `on_click` rather than `on_mouse_down` so the release never lands in the underlying terminal's mouse-tracking mode.
+/// Keeps panel children receiving input normally, without a full-window event capture swallowing Input's own focus, selection, or composition input.
+/// Colors come from the active theme of the calling frame, so an already-open search panel never retains a stale overlay after a theme change.
 ///
 /// @author kongweiguang
 pub(super) fn quick_open_overlay_surface(
@@ -520,7 +520,7 @@ pub(super) fn quick_open_overlay_surface(
         })
 }
 
-/// 面板容器阻挡遮罩命中并截断左键按下与点击冒泡，防止框内点击、禁用项点击及输入框拖选到遮罩松手时误关面板。
+/// The panel container blocks overlay hits and stops left mouse-down and click bubbling, preventing clicks inside the panel, on disabled items, or drag-selection from the Input to the overlay release from closing it by mistake.
 ///
 /// @author kongweiguang
 pub(super) fn quick_open_modal_surface() -> Stateful<Div> {
@@ -531,7 +531,7 @@ pub(super) fn quick_open_modal_surface() -> Stateful<Div> {
         .on_click(|_, _, cx| cx.stop_propagation())
 }
 
-/// 仅展示当前被查询的数据源；插件命令保留打开时捕获的身份和目标，Root 通过精确 ID 再次校验声明。
+/// Only shows the data source currently being queried; plugin commands retain the identity and target captured at open, and Root re-verifies claims by exact ID.
 ///
 /// @author kongweiguang
 pub(super) fn local_search_entries(
@@ -556,8 +556,8 @@ pub(super) fn local_search_entries(
             );
         }
         for action in KeybindingAction::ALL {
-            // 禁用工具的动作和右栏入口共用同一目录视图；先跳过再走文案与禁用原因，
-            // 避免命令面板出现点了也不会执行的“幽灵”动作。
+            /// Disabled-tool actions and right-panel entries share one catalog view; they are skipped before copy and disabled-reason handling,
+            /// avoiding "ghost" actions in the command palette that do nothing when clicked.
             if keybinding_action_tool(action)
                 .is_some_and(|tool| context.disabled_tools.contains(&tool))
             {
@@ -619,8 +619,8 @@ pub(super) fn local_search_entries(
     entries
 }
 
-/// 快捷键动作到右栏工具身份只在这里映射一份；禁用过滤、文案与分类共享同一来源，
-/// 避免新增动作时在列表、命令行和过滤逻辑各维护一份名单而互相漂移。
+/// The mapping from shortcut actions to right-panel tool identities lives in only one place; disabled filtering, copy, and categories share that source,
+/// avoiding separate lists in the list, command line, and filter logic drifting apart when new actions are added.
 ///
 /// @author kongweiguang
 fn keybinding_action_tool(action: KeybindingAction) -> Option<ToolRailToolId> {
@@ -637,7 +637,7 @@ fn keybinding_action_tool(action: KeybindingAction) -> Option<ToolRailToolId> {
     }
 }
 
-/// 命令名称对应 Root 的实际作用范围；工具入口使用面板同名文案，稳定 action ID 仍用于配置和搜索。
+/// Command names correspond to Root's actual scope; tool entries use the panel's own copy, while stable action IDs remain for config and search.
 ///
 /// @author kongweiguang
 fn action_label(action: KeybindingAction) -> String {
@@ -716,7 +716,7 @@ fn action_label(action: KeybindingAction) -> String {
     text(zh, en)
 }
 
-/// 类别按实际作用范围归属；跨类型标签导航归工作区，搜索仍保留旧 action ID。
+/// Categories follow actual scope; cross-type tab navigation belongs to workspace, while search keeps the legacy action ID.
 ///
 /// @author kongweiguang
 fn action_category(action: KeybindingAction) -> String {
@@ -781,7 +781,7 @@ fn action_category(action: KeybindingAction) -> String {
     text(zh, en)
 }
 
-/// 协议名称保持用户可读；主机凭据、vault 引用和连接路由不会进入搜索行。
+/// Protocol names stay user-readable; host credentials, vault references, and connection routes never enter search rows.
 ///
 /// @author kongweiguang
 fn remote_protocol_label(protocol: RemoteProtocol) -> String {
@@ -795,7 +795,7 @@ fn remote_protocol_label(protocol: RemoteProtocol) -> String {
     text(zh, en)
 }
 
-/// 风险文案对用户解释类别，不暴露序列化枚举名或内部值。
+/// Risk copy explains the category to users without exposing serialized enum names or internal values.
 ///
 /// @author kongweiguang
 fn snippet_risk_label(risk: SnippetRisk) -> String {
@@ -808,7 +808,7 @@ fn snippet_risk_label(risk: SnippetRisk) -> String {
     text(zh, en)
 }
 
-/// 主机目录只投影名称、可读协议与标签；认证、vault 引用和 connection route 不进入搜索 UI。
+/// The host catalog projects only names, readable protocols, and tags; auth, vault references, and connection route never enter the search UI.
 ///
 /// @author kongweiguang
 async fn append_hosts(
@@ -849,25 +849,25 @@ async fn append_hosts(
     }
 }
 
-/// 命令内容与历史目录共用打开面板时冻结的禁用工具集合：Snippets 入口归属 commands 单元，
-/// Logs 入口归属 logs 单元，因此不需要在视图层再维护第二套插件映射。
-/// 空集合代表独立界面或离线测试未装配插件服务，沿用旧行为视为启用。
+/// Command body and history catalogs share the set of disabled tools frozen when the panel opened: Snippets entries belong to the commands unit,
+/// and Logs entries belong to the logs unit, so the view layer needs no second plugin mapping.
+/// An empty set means a standalone UI or offline test without assembled plugin services, and follows legacy behavior by treating them as enabled.
 ///
 /// @author kongweiguang
 fn command_catalogs_enabled(context: &QuickOpenOpenContext) -> bool {
     !context.disabled_tools.contains(&ToolRailToolId::Snippets)
 }
 
-/// 历史命令的读取与插入都要求 logs 单元仍启用；与右栏入口读取同一冻结集合。
+/// Reading and inserting history commands both require the logs unit to stay enabled, reading the same frozen set as right-panel entries.
 ///
 /// @author kongweiguang
 fn command_history_enabled(context: &QuickOpenOpenContext) -> bool {
     !context.disabled_tools.contains(&ToolRailToolId::Logs)
 }
 
-/// 历史、片段和工作流保留各自服务状态，并把片段风险转换成用户文案而非内部 enum 名。
-/// 禁用对应单元后不再读取目录，避免列出无法打开或插入的行；过滤后的空结果沿用现有空态，
-/// 不追加额外占位状态，也不让布局因缺少来源而抖动。
+/// History, snippets, and workflows retain their own service states, and snippet risks are converted into user copy instead of internal enum names.
+/// Catalogs are not read once their unit is disabled, avoiding rows that cannot be opened or inserted; filtered empty results reuse the existing empty state,
+/// with no extra placeholder state and no layout jitter from missing sources.
 ///
 /// @author kongweiguang
 async fn append_command_catalogs(
@@ -880,7 +880,7 @@ async fn append_command_catalogs(
 ) {
     let commands_enabled = command_catalogs_enabled(context);
     let history_enabled = command_history_enabled(context);
-    // 两类来源都禁用时连服务句柄都不查询，离线/禁用宿主不会产生“目录未配置”的误导提示。
+    /// When both sources are disabled, even service handles are not queried, so offline/disabled hosts never show a misleading "catalog not configured" hint.
     if !commands_enabled && !history_enabled {
         return;
     }
@@ -1057,7 +1057,7 @@ async fn append_command_catalogs(
     }
 }
 
-/// Agent 目录调用传递同一取消 token，只允许从真实服务列表导航已有会话。
+/// Agent catalog calls pass the same cancellation token, allowing navigation only to existing sessions from the real service list.
 async fn append_agents(
     services: &AppServices,
     query: &str,
@@ -1101,7 +1101,7 @@ async fn append_agents(
     }
 }
 
-/// 面向 Quick Open 的服务失败仅展示受控错误消息，不泄漏错误对象或连接凭据。
+/// Service failures aimed at Quick Open show only controlled error messages, never leaking error objects or connection credentials.
 fn source_error(
     chinese: &'static str,
     english: &'static str,

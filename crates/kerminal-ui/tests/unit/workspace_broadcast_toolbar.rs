@@ -1,4 +1,4 @@
-//! 分屏广播工具栏的目标选择、发送和同步输入交互回归。
+//! The target selection, sending, and synchronization functions of the split pane broadcast toolbar are integrated with the regression process.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use crate::features::workspace_broadcast::{
     },
 };
 
-/// 夹具显式区分可发送、当前和已选择 pane，防止布局数被误当作目标数。
+/// The fixture explicitly distinguishes between the sendable, current, and selected panes, preventing the layout count from being mistaken for the target count.
 ///
 /// @author kongweiguang
 fn target(
@@ -33,7 +33,7 @@ fn target(
     }
 }
 
-/// 菜单文案按当前 pane 和可发送目标数量解释三种稳定模式。
+/// The menu text describes three stable modes, based on the current number of panes and the number of targets that can be sent.
 ///
 /// @author kongweiguang
 #[test]
@@ -41,7 +41,7 @@ fn mode_menu_explains_current_target_and_effective_counts() {
     let projection = WorkspaceBroadcastBarProjection {
         pane_count: 3,
         selected_count: 1,
-        // 仅一个 target 选中时用 Custom 才与 selected_count 自洽；默认 All 会要求全选。
+        // Only when one target is selected, the value “Custom” becomes consistent with selected_count. By default, “All” requires all targets to be selected.
         mode: WorkspaceBroadcastTargetMode::Custom,
         targets: vec![
             target("pane-current", "本地终端", true, true, true),
@@ -64,8 +64,9 @@ fn mode_menu_explains_current_target_and_effective_counts() {
     assert!(options[2].2.contains("1"));
 }
 
-/// 触发标题只显示布局分屏数与当前选中数，模式由弹层选中态和提示承担，
-/// 长主机名也不进入主行，避免挤压命令输入。
+/// When the title is triggered, only the number of split panes in the layout and the currently
+/// selected number are displayed. The mode is determined by the popover selection state and the
+/// prompt. Long host names are not included in the main row to avoid squeezing command input.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +107,7 @@ fn trigger_label_stays_compact_and_uses_pane_and_selection_counts() {
 
     projection.mode = WorkspaceBroadcastTargetMode::All;
     projection.selected_count = 2;
-    // All 模式在生产中会纳入所有可发送分屏，夹具同步选中以保持不变量。
+    // In production, the All mode will include all split panes that can be sent. Clamps are selected synchronously to maintain constant values.
     projection.targets[1].selected = true;
     assert_eq!(
         target_mode_trigger_label(&projection),
@@ -114,8 +115,10 @@ fn trigger_label_stays_compact_and_uses_pane_and_selection_counts() {
     );
 }
 
-/// 简化标签后，提示与无障碍描述仍说明当前模式和两项计数，避免模式身份只剩弹层；
-/// 异常态必须保留同一目标说明并追加结果提示，不能整体替换成错误文案。
+/// After simplifying the labels, the prompts and accessible descriptions still indicate the current
+/// mode and two counts. This prevents the mode description from being reduced to just a popover. In
+/// abnormal states, it is necessary to retain the same target description and add additional result
+/// prompts. The entire text cannot be replaced with error messages.
 ///
 /// @author kongweiguang
 #[test]
@@ -139,7 +142,7 @@ fn trigger_accessibility_keeps_mode_and_counts() {
         )
     );
 
-    // All 模式在生产中会选中所有可发送分屏，夹具同步更新选中数。
+    // In the All mode, all available split panes will be selected for production, and the number of selected items will be updated accordingly.
     projection.mode = WorkspaceBroadcastTargetMode::All;
     projection.selected_count = 2;
     projection.targets[1].selected = true;
@@ -159,8 +162,9 @@ fn trigger_accessibility_keeps_mode_and_counts() {
     );
 }
 
-/// 触发标签第一项固定取布局 pane 数，不能退化为可发送目标数；
-/// 当前聚焦失效时选中数归零仍要如实显示，模式与计数继续由提示承载。
+/// When the focus is set, the number of items in the layout pane is fixed and cannot be reduced to
+/// a sendable target number. When the focus is lost, the selected number should be reset to zero
+/// and still be displayed properly. The mode and count are then handled by the prompt.
 ///
 /// @author kongweiguang
 #[test]
@@ -177,7 +181,7 @@ fn trigger_label_uses_layout_pane_count_not_enabled_target_count() {
         ..WorkspaceBroadcastBarProjection::default()
     };
 
-    // 布局有 3 个 pane，但只有 2 个可发送；标签必须显示 3/2 而非 2/2。
+    // The layout has 3 panes, but only 2 of them can be used for sending messages; the tags must display as 3/2 instead of 2/2.
     assert_eq!(
         target_mode_trigger_label(&projection),
         crate::locale::text("分屏 3/2", "Panes 3/2").to_string()
@@ -190,7 +194,7 @@ fn trigger_label_uses_layout_pane_count_not_enabled_target_count() {
         )
     );
 
-    // 当前聚焦 pane 失效时生产投影给出 0 个选中目标，标签和无障碍都要如实降为 3/0。
+    // When the current focus pane becomes invalid, no selected targets are displayed for the generated projections. Both tags and accessibility settings are reduced to 3/0 accordingly.
     projection.mode = WorkspaceBroadcastTargetMode::Current;
     projection.selected_count = 0;
     assert_eq!(
@@ -206,7 +210,7 @@ fn trigger_label_uses_layout_pane_count_not_enabled_target_count() {
     );
 }
 
-/// Kit Popover 保留 Custom 连续选择目标，并在 Current 或 All 选定后收起。
+/// Kit Popover allows users to continuously select targets using the “Custom” option. The selected targets can be either displayed in the “Current” section or in the “All” section.
 ///
 /// @author kongweiguang
 #[cfg(test)]
@@ -227,7 +231,7 @@ mod toolbar_interaction_gpui {
     }
 
     impl Render for BroadcastToolbarHarness {
-        /// 交互断言经过生产 Render 树，保留 GPUI hitbox 与事件分发行为。
+        /// The interactive assertion goes through the generated Render tree, retaining the GPUI hitboxes and event handling mechanisms.
         ///
         /// @author kongweiguang
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -235,7 +239,7 @@ mod toolbar_interaction_gpui {
         }
     }
 
-    /// 创建真实 Kit Root 和事件订阅，测试仅观察 Root 收到的用户意图。
+    /// Create a real Kit Root and event subscriptions. Test by only observing the user intentions received by the Root.
     ///
     /// @author kongweiguang
     fn fixture(
@@ -269,7 +273,7 @@ mod toolbar_interaction_gpui {
         (harness, visual)
     }
 
-    /// 刷新 hitbox 并处理控件更新，让下一次鼠标事件命中最新一帧。
+    /// Refresh the hitbox and handle any necessary updates to the controls, ensuring that the next mouse event targets the most current frame of data.
     ///
     /// @author kongweiguang
     fn draw(visual: &mut VisualTestContext) {
@@ -278,7 +282,7 @@ mod toolbar_interaction_gpui {
         visual.run_until_parked();
     }
 
-    /// 按 GPUI 鼠标事件顺序点击当前帧中的控件。
+    /// Click the controls in the current frame according to the order of GPUI mouse events.
     ///
     /// @author kongweiguang
     fn click(visual: &mut VisualTestContext, selector: &'static str) {
@@ -294,7 +298,7 @@ mod toolbar_interaction_gpui {
         draw(visual);
     }
 
-    /// 读取真实组件订阅事件，检测每次用户操作是否只提交一个动作。
+    /// Read the subscription events of real components, and ensure that only one action is submitted for each user operation.
     ///
     /// @author kongweiguang
     fn events(
@@ -304,7 +308,7 @@ mod toolbar_interaction_gpui {
         visual.update(|_, app| harness.read_with(app, |harness, _| harness.events.borrow().clone()))
     }
 
-    /// 一个发送点击只发一个事件；空草稿、忙碌和无目标都拒绝发送。
+    /// Only one event can be sent at a time; empty drafts, busy states, and events without a target location will not be sent.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -370,7 +374,7 @@ mod toolbar_interaction_gpui {
         assert_eq!(events(&harness, visual), vec![send]);
     }
 
-    /// 触发区固定为 main 的 36 高，目标小标题和数量始终紧邻目标列表。
+    /// The trigger area is fixed at a height of 36 units from the bottom. The target subtitles and their quantities are always located directly next to the target list.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -416,7 +420,7 @@ mod toolbar_interaction_gpui {
         assert!(detail.right() <= option.right());
     }
 
-    /// Current/All 完成选择后收起菜单，Custom 继续展开以便连续勾选目标。
+    /// After completing the selection for “Current/All”, the menu can be hidden. If chosen as “Custom”, the menu will remain expanded, allowing for sequential selection of targets.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -480,7 +484,7 @@ mod toolbar_interaction_gpui {
         );
     }
 
-    /// 宽窗删除重复目标数量后，触发区、弹性命令输入和右端动作仍在同一行内且不互相重叠。
+    /// After removing duplicate targets through wide windows, the trigger areas, elastic command inputs, and right-side actions will still be displayed on the same line, without any overlap between them.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -514,8 +518,9 @@ mod toolbar_interaction_gpui {
         assert!(input.size.width >= gpui::px(80.));
         assert!(input.right() <= actions.left());
         assert!(actions.right() <= gpui::px(1440.));
-        // 行内只用统一 gap 连接目标选择、输入和动作；若宽屏“N 个目标”标签
-        // 被重新插到输入与动作之间，两段间距会不再相等。
+        // In this system, only a uniform gap is used to connect the target selection, input, and
+        // action components. If the “N targets” tab is placed between the input and action
+        // components, the spacing between them will no longer be equal.
         let trigger_to_input = (input.left() - trigger.right()).to_f64();
         let input_to_actions = (actions.left() - input.right()).to_f64();
         assert!(
@@ -524,7 +529,7 @@ mod toolbar_interaction_gpui {
         );
     }
 
-    /// 打开目标弹层查看大量异常明细；三种主题和窄窗均保留主行输入与发送位置。
+    /// Open the target popover to view detailed information about all exceptions. The main row input and sending locations are retained for both the three themes and the narrow window mode.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -580,7 +585,7 @@ mod toolbar_interaction_gpui {
         }
     }
 
-    /// 完整成功不产生常驻提示；目标弹层仍可正常打开并查看可选分屏。
+    /// A complete success will not generate a persistent prompt; the target popover can still be opened and the optional split pane can be viewed.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -608,7 +613,7 @@ mod toolbar_interaction_gpui {
         );
     }
 
-    /// 发送中与其它 Tab 的群发收尾期间均禁用按钮，避免用户重复派发命令。
+    /// During the cleanup process of sending messages to other tabs, the button is disabled to prevent users from repeatedly sending commands.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -639,7 +644,7 @@ mod toolbar_interaction_gpui {
         );
     }
 
-    /// 组合文本的 Enter 不提交；切 Tab 清除组合标记并将草稿和后续发送归属新 Tab。
+    /// Entering in combined text will not trigger any actions; pressing Tab will clear the combined markers, and both the draft text and any subsequent messages will be moved to a new tab.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -702,7 +707,7 @@ mod toolbar_interaction_gpui {
         );
     }
 
-    /// 同步开关的鼠标按下不得夺走草稿输入焦点。
+    /// When the sync switch is pressed, the focus of the draft text should not be moved.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -739,7 +744,7 @@ mod toolbar_interaction_gpui {
     }
 }
 
-/// 发送预算以 UTF-8 字节计量，空字符拒绝发送；边界内的多字节草稿仍可操作。
+/// Budget submissions are processed in UTF-8 byte format. Empty characters will result in submission being rejected. Multibyte drafts within the specified boundary can still be submitted.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 只组合共享几何与层级，不接管业务状态、滚动容器或事件。
+//! It only combines shared geometries and hierarchies together, without taking over control of business state, scrolling containers, or handling events.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use gpui_kit::{Div, SharedString, assets::IconName, component::Icon, div, prelud
 
 use crate::theme::ThemeTokens;
 
-/// 面板头保留内容自然高度，长标题或多行工具仍能展开；动作槽由调用方保持不收缩。
+/// The panel header retains the natural height of the content. Long titles or multi-line text can still be displayed fully. The action slots are also kept expanded by the caller.
 pub(crate) fn panel_header(theme: ThemeTokens) -> Div {
     div()
         .flex()
@@ -22,7 +22,7 @@ pub(crate) fn panel_header(theme: ThemeTokens) -> Div {
         .text_color(theme.foreground)
 }
 
-/// 正文只提供一致内边距，最小尺寸允许父级收缩，滚动和草稿仍归原模块维护。
+/// The text content only provides consistent margin settings. The minimum size allows the parent element to shrink slightly. Scroll bars and draft versions are still maintained within their respective modules.
 pub(crate) fn panel_content(theme: ThemeTokens) -> Div {
     div()
         .flex()
@@ -35,8 +35,10 @@ pub(crate) fn panel_content(theme: ThemeTokens) -> Div {
         .text_color(theme.foreground)
 }
 
-/// 跨面板共用的紧凑分段页签外槽，遵循同心圆角（外 `control_radius` + `2px` 光学内距 + 内 `radius_sm`）。
-/// 不附加静态阴影，避免各右栏工具混用 `.primary()` 或各自拼装圆角容器。
+/// The compact segmented tab slots shared by all right rails follow a concentric rounded corner
+/// design (outer `control_radius` + `2px` optical inner distance + inner `radius_sm`). No static
+/// shadows are added to prevent confusion between tools in different right rails. `.primary()` or
+/// individually assembled rounded corners are not used.
 ///
 /// @author kongweiguang
 pub(crate) fn segmented_tab_bar(theme: ThemeTokens) -> Div {
@@ -51,8 +53,10 @@ pub(crate) fn segmented_tab_bar(theme: ThemeTokens) -> Div {
         .bg(theme.secondary)
 }
 
-/// 面板无数据时的统一结构化空态/无匹配/错误态容器；调用方可按需追加单个直接恢复动作。
-/// 仅用于无可用快照的正文区，禁止在已有数据列表上方插队挤动布局。
+/// It represents a unified structured empty state/non-matching/error state container when there is
+/// no data in the panel. The caller can add individual recovery actions as needed. It is only used
+/// for the text area where no snapshot is available. Inserting or crowding the layout above the
+/// existing data list is prohibited.
 ///
 /// @author kongweiguang
 pub(crate) fn panel_empty_state(
@@ -98,7 +102,7 @@ pub(crate) fn panel_empty_state(
         })
 }
 
-/// 表单动作按取消到提交排列；窄窗口及文字放大时允许换行，不以裁切隐藏恢复入口。
+/// Form actions are arranged from cancel to submit. When the window is narrow and text is enlarged, line breaking is allowed. The entry point is not hidden due to cropping.
 pub(crate) fn dialog_actions(theme: ThemeTokens) -> Div {
     div()
         .flex()

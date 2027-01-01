@@ -1,4 +1,4 @@
-//! 当前终端单栏文件目标同步与浏览历史边界回归。
+//! The target synchronization and browsing history for the current terminal single-column file has returned to its original state.
 //!
 //! @author kongweiguang
 
@@ -16,19 +16,19 @@ use gpui_kit::{
 };
 use kerminal_domain::{connections::RemoteProtocol, files::FileEndpoint, identity::HostId};
 
-/// 测试保留事件订阅，验证真实输入动作交给 Root 的精确目标。
+/// Test the retention of event subscriptions, and verify that the actual input actions are accurately delivered to the designated targets under the control of Root.
 struct HostSelectionObserver {
     _subscription: Subscription,
 }
 
-/// 为状态测试构造经过同一领域校验的远端目录 endpoint。
+/// Create a remote directory endpoint that has been verified in the same domain, for use in state testing purposes.
 ///
 /// @author kongweiguang
 fn remote_endpoint(host_id: &HostId, path: &str) -> FileEndpoint {
     FileEndpoint::remote(host_id.clone(), path).expect("valid remote directory")
 }
 
-/// SSH 跟随保持显式 opt-in；本机切换目录或 Tab 始终保留用户浏览路径。
+/// SSH follows the principle of explicit opt-in. Whether the user switches directories or uses the Tab key, the current browsing path is always retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn compact_file_target_updates_preserve_or_follow_only_the_intended_path() {
     );
 }
 
-/// 只有真正切换目录才离开初始路径，重复打开当前目录和重置连接都恢复初始状态。
+/// Only when the directory is actually changed does the system leave the initial path. Repeated opening of the current directory and resetting connections reverts everything to its initial state.
 ///
 /// @author kongweiguang
 #[test]
@@ -118,7 +118,7 @@ fn navigation_history_tracks_departure_from_initial_path() {
     assert!(history.is_initial());
 }
 
-/// 保存主机的本地起始目录只覆盖共享工作台的首个未浏览本机目标。
+/// Saving the local starting directory of the host only overwrites the first unvisited target in the shared workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -148,7 +148,7 @@ fn shared_host_local_start_preserves_manual_or_locked_left_targets() {
     ));
 }
 
-/// 两侧任一未选择时都不能把本机占位当作复制来源或目标。
+/// When neither of the two placeholders is selected, the local device cannot be used as a source or target for copying.
 ///
 /// @author kongweiguang
 #[test]
@@ -161,7 +161,7 @@ fn shared_workbench_copy_requires_explicit_right_target() {
     assert!(!can_transfer_to_other_side(true, [true, false], 1));
 }
 
-/// 同一主机可以多次添加，每个标签切回时恢复自己的目录、历史和选择。
+/// The same host can be added multiple times. Each time a tag is switched back, the host will regain its own directories, history, and selected settings.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -267,7 +267,7 @@ fn duplicate_host_tabs_keep_independent_browser_state(app: &mut TestAppContext) 
     });
 }
 
-/// 同主机标签的提示使用各自当前浏览目录，切换标签后不会回退到初始路径。
+/// For prompts related to the same host tag, each uses the current browsing directory. After switching tags, the system will not revert back to the initial path.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -314,7 +314,7 @@ fn duplicate_host_tab_details_follow_their_browser_directories(app: &mut TestApp
     });
 }
 
-/// 两侧预检代次相互独立；切回本机使旧回执失效，关闭右侧最后标签恢复空态。
+/// The generations on both sides are independent of each other; switching back to the original machine will make the old receipts ineffective. Closing the last label on the right side will restore the system to an empty state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -365,7 +365,7 @@ fn switching_hosts_rejects_stale_receipts_and_preserves_other_side(app: &mut Tes
     });
 }
 
-/// 发起主机选择时只撤销关联侧的准备阶段；原目标和已经开始入队的批次继续保留。
+/// When selecting the host to initiate the process, only the preparation phase on the associated side is canceled. The original targets and those batches that have already been enqueued remain intact.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -427,7 +427,7 @@ fn host_selection_cancels_only_related_unsubmitted_transfer(app: &mut TestAppCon
     });
 }
 
-/// 旧锁定值只校验恢复输入；显式右侧空态不会触发占位本机的目录读取。
+/// The old lock value only checks the restored input; explicitly leaving the right side empty will not trigger the reading of the local directory for the placeholder.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -459,7 +459,7 @@ fn restoring_unselected_right_keeps_it_empty_and_unlocks_left(app: &mut TestAppC
     });
 }
 
-/// 搜索输入保留点击语义；首次点击只读取一次，外点和 Escape 仍可关闭。
+/// The search input retains the semantics of the first click; only one instance of the data is read during the first click. Options like “Outside Point” and “Escape” can still be used to override this behavior.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -511,7 +511,7 @@ fn host_search_input_pointer_and_escape_follow_the_visible_popover(app: &mut Tes
     let _runtime = runtime;
 }
 
-/// 工作区按实际可用宽度布局；缩小后两侧主机条和搜索框始终位于可见区域。
+/// The workspace is arranged according to the actual available width. After zooming in, the host bar on both sides and the search box will always be within the visible area.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -563,7 +563,7 @@ fn transfer_workspace_keeps_both_hosts_visible_when_narrow(app: &mut TestAppCont
     let _runtime = runtime;
 }
 
-/// 长主机标签在两侧新增、缩放和键盘切换后仍完整露出，手动滚动不会被普通重绘抢回。
+/// The long-host tag remains fully visible even after being resized, moved to different positions on both sides, or switched using the keyboard. Manual scrolling will not result in the tag being re-rendered and lost.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -823,7 +823,7 @@ fn host_tabs_reveal_active_and_keyboard_focus_in_narrow_workspace(app: &mut Test
     let _runtime = runtime;
 }
 
-/// 检查真实按钮与搜索框的边界和可见性，不以滚动偏移或外层包装代替控件布局。
+/// Check the boundaries and visibility between the real buttons and the search box. Do not use scroll offsets or outer packaging to replace the control layout.
 ///
 /// @author kongweiguang
 fn assert_host_tab_fully_visible(visual: &mut VisualTestContext, side: usize, tab_id: u64) {
@@ -876,7 +876,7 @@ fn assert_host_tab_fully_visible(visual: &mut VisualTestContext, side: usize, ta
     });
 }
 
-/// 两侧真实搜索框的方向键同步绘制高亮和主机请求，Escape 后焦点留在输入框。
+/// The direction keys on both sides of the search boxes will simultaneously highlight the relevant areas and display information related to the host requests. After pressing Escape, the focus will remain on the input field.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -988,7 +988,7 @@ fn host_search_keyboard_selects_each_side_and_preserves_escape_focus(app: &mut T
     let _runtime = runtime;
 }
 
-/// 已显示的目标在刷新期间不移动，方向键仍对应同一组过滤后的真实行。
+/// The displayed targets do not move during the refresh process. The direction keys still correspond to the same set of filtered real coordinates.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1068,7 +1068,7 @@ fn host_search_refresh_keeps_existing_rows_and_keyboard_selection_stable(app: &m
     let _runtime = runtime;
 }
 
-/// 主机条随三档密度缩放不裁切搜索框；未选右侧主机空态按钮可直接展开并聚焦本侧主机选择器。
+/// The host bar remains unchanged when the density is adjusted to three levels, without any cut-off of the search box. If the right-side host button is not selected, the host selector on this side can be directly expanded and focused on.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1145,7 +1145,7 @@ fn host_strip_scales_with_density_and_empty_target_button_opens_picker(app: &mut
     let _runtime = runtime;
 }
 
-/// 使用同一帧的原生选中语义检查高亮，避免把键盘内部状态误认为已经绘制。
+/// Use the native selection semantics of the same frame to check for any highlights, thereby avoiding misinterpretation of keyboard state as being already rendered.
 ///
 /// @author kongweiguang
 fn assert_host_search_selection(
@@ -1171,7 +1171,7 @@ fn assert_host_search_selection(
     });
 }
 
-/// 派发真实鼠标事件并完成绘制，使弹层生命周期与生产窗口一致。
+/// Distribute real mouse events and complete the rendering process, ensuring that the popover’s lifecycle is consistent with that of the production window.
 ///
 /// @author kongweiguang
 fn click_host_search(visual: &mut VisualTestContext, position: gpui_kit::Point<gpui_kit::Pixels>) {

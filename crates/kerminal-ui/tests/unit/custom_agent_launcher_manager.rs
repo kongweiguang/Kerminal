@@ -9,7 +9,7 @@ use super::{
     requires_readback_status, upsert_custom_agent, validate_custom_agent_fields,
 };
 
-/// 写入失败自动触发读回；读回本身失败则必须经 Preferences 人工核对。
+/// If the write operation fails, read-back will be automatically triggered. If the read-back operation itself fails, it must be manually verified through Preferences settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -35,7 +35,7 @@ fn failed_manager_outcomes_require_readback_before_retry() {
     );
 }
 
-/// 只有真实读回结果允许重提且偏好状态已清洁，才开放表单再次保存。
+/// The form can be saved again only if the results are actually read back, if the preference settings have been cleared, and if any reiteration is allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -56,7 +56,7 @@ fn readback_controls_retry_or_preferences_review() {
     );
 }
 
-/// Root 对删除事务返回 keep-open 回执时，设置基线更新但管理器不能被关闭。
+/// When the Root returns a keep-open response upon deleting a transaction, it sets the baseline for updates, but the manager cannot be closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -71,7 +71,7 @@ fn keep_open_receipt_preserves_manager_and_requires_no_readback() {
     assert!(manager_closes_after_confirmation(false));
 }
 
-/// 结构基线不依赖外部配置文件，确保唯一性和平台字符上限遵循应用层契约。
+/// The structural baseline does not depend on external configuration files, ensuring uniqueness and compliance with the platform’s character limit requirements as stipulated in the application layer contract.
 ///
 /// @author kongweiguang
 fn settings_with(name: &str, command: &str) -> AgentLauncherSettings {
@@ -85,7 +85,7 @@ fn settings_with(name: &str, command: &str) -> AgentLauncherSettings {
     }
 }
 
-/// 名称唯一性采用 application 的 Unicode 小写规则，空白和长度上限在提交前拒绝。
+/// The uniqueness of the name follows the Unicode lowercase letter rules used in applications. Spaces and characters with excessive lengths will be rejected before submission.
 ///
 /// @author kongweiguang
 #[test]
@@ -114,7 +114,7 @@ fn validates_name_command_and_case_insensitive_uniqueness() {
     assert!(validate_custom_agent_fields(&full, None, "Agent 32", "agent").is_err());
 }
 
-/// 空表单不能提交；有效表单只受写入和设置核对状态限制。
+/// Empty forms cannot be submitted; valid forms can only be modified or their status can be checked.
 ///
 /// @author kongweiguang
 #[test]
@@ -135,7 +135,7 @@ fn save_button_requires_valid_editor_and_respects_recovery_gates() {
     assert!(manager_save_disabled(true, false, false, true));
 }
 
-/// 编辑沿用 UUID 且不隐式改写当前选中的启动器；仅新增时设为新选择，删除当前选择项时回退 Codex。
+/// Edit and use the UUID, without implicitly redefining the currently selected launcher. Only set it to the newly selected value when adding new items, and revert to Codex when deleting the current selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -149,11 +149,11 @@ fn upsert_preserves_identity_and_deleting_selection_falls_back_to_codex() {
     )
     .expect("existing custom Agent can be edited");
     assert_eq!(id, "5c9bf7f4-f9b9-44c0-9260-fbc235d3026c");
-    // 编辑已有定义不得隐式切换当前启动器选择。
+    // It is not allowed to implicitly change the selected launcher after existing definitions have been edited.
     assert_eq!(settings.selected_agent_key, "builtin:codex");
     assert_eq!(settings.custom_agents[0].name, "Pi Local");
 
-    // 新增定义才自动选中新建项；删除该选中项后回退 Codex。
+    // The newly defined items will be automatically selected as new items. After deleting the selected items, the Codex will revert to its original state.
     let created_id = upsert_custom_agent(
         &mut settings,
         None,
@@ -169,7 +169,7 @@ fn upsert_preserves_identity_and_deleting_selection_falls_back_to_codex() {
     assert!(!remove_custom_agent(&mut settings, &created_id));
 }
 
-/// 空命令摘要按当前界面语言回退，避免英文模式下漏出硬编码中文。
+/// The empty command summary will be returned in the current interface language, to avoid any hardcoded Chinese text appearing in English mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -189,7 +189,7 @@ fn executable_name_fallback_is_localized_and_extracts_basename() {
     );
 }
 
-/// 删除非当前 launcher 不应改变选择，保证列表维护不会意外切换后续启动器。
+/// Deleting a non-current launcher does not affect the selected launcher. This ensures that the list remains consistent, preventing any unexpected changes in the launchers used for subsequent operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -204,7 +204,7 @@ fn removing_unselected_custom_agent_preserves_launcher_selection() {
     assert!(settings.custom_agents.is_empty());
 }
 
-/// 每次保存或删除只改目标定义，列表里的其他已保存 Agent 必须原样保留。
+/// Each time you save or delete an agent, only the definition of that agent is modified. All other saved agents in the list remain unchanged.
 ///
 /// @author kongweiguang
 #[test]

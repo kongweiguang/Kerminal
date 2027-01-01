@@ -1,26 +1,34 @@
-//! RootView 窗口级初始化与服务/实体/订阅装配模块。
+//! The RootView window-level initialization involves interactions with the service/entity/subcription assembly module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 组装窗口级实体与布局状态；右栏与中央文件浏览状态独立，但共用同一服务、传输队列和执行器。
-    /// 字体使用 GPUI 已安装清单，临时抽屉和分隔尺寸随 Root 生命周期保存；动效由独立 Entity 计时。
-    /// 宿主收尾事实初始为空，避免把可取消准备阶段误当成服务已停止。
-    /// SFTP 导航与创建回投从空身份开始，持久工作区不能恢复已经失效的异步用户意图。
-    /// 隐藏设置中的退出确认须重新打开其模态入口，不能只保留不可见的脏稿门禁。
-    /// 确认显隐事件使父容器同步切换焦点陷阱，不能只重绘面板子树。
-    /// 窗口重新激活时补取实际显示的 Agent 快照，避免普通重绘隐式启动读取。
+    /// Assemble window-level entities and layout states; the right rail and the central file
+    /// browsing state are independent, but they share the same service, transmission queue, and
+    /// executor. The font uses the GPUI installed list, and temporary drawers and dividers are
+    /// saved along with the Root lifecycle. Animation timing is handled by independent entities.
+    /// The host’s cleanup state is initially empty to avoid mistaking the cancelable preparation
+    /// phase for a service that has stopped. SFTP navigation and creation processes start from an
+    /// empty identity, and persistent workpaces cannot restore asynchronous user intentions that
+    /// have become invalid. Exit confirmation in hidden settings must be reopened through its modal
+    /// interface; it cannot be simply kept as an invisible draft gate. The event of showing or
+    /// hiding confirmation causes the parent container to synchronize the focus switch, not just
+    /// repainting the panel subtree. When the window is reactivated, the actual displayed Agent
+    /// snapshot is retrieved to avoid implicit reading caused by regular repainting.
     ///
     /// @author kongweiguang
     pub fn new(services: AppServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::new_for_window(services, WindowRole::Primary, None, None, window, cx)
     }
 
-    /// 副窗口跳过磁盘工作区载入，并为窗口级状态创建独立内存控制器。
-    /// 可选 `initial_settings` 用于在副窗口首帧前直接对齐主窗口已生效的主题、字号、语言与初始布局，
-    /// 避免首帧闪烁及额外终端尺寸重算，且不重置全局 locale。
+    /// The secondary window skips loading the disk workspace and creates a separate memory
+    /// controller for the window-level state. The option `initial_settings` allows for aligning the
+    /// themes, font sizes, language settings, and initial layout of the main window directly before
+    /// the first frame of the secondary window. This prevents flickering at the first frame and
+    /// unnecessary recalculations of terminal dimensions, while also not resetting the global
+    /// locale settings.
     ///
     /// @author kongweiguang
     pub fn new_for_window(
@@ -31,7 +39,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // 外部插件实例和 UI 桥接只归属主窗口；副窗口仍共享会话、设置和其他应用服务。
+        // External plugin instances and UI bridging are only associated with the main window; sub-windows still share sessions, settings, and other application services.
         let mut services = services;
         if matches!(window_role, WindowRole::Secondary { .. }) {
             let mut external_content_ids = HashSet::new();
@@ -147,7 +155,7 @@ impl RootView {
         let configuration_recovery = services.preferences.recovery_state();
         let workbench_motion = cx.new(|_| workbench_motion::WorkbenchMotion::default());
         let workbench_sidebar_resizable_state = cx.new(|_| ResizableState::default());
-        // ResizableState 的 Resized 事件在拖动结束或程序化尺寸变更后发出，避免每帧轮询并让标题栏同步最新分隔线位置。
+        // The Resized event of ResizableState is triggered when the dragging process is completed or when there are any changes to the layout dimensions. This prevents the need for frequent polling at each frame, thereby avoiding the need to synchronize the position of the separator lines in the title bar every time.
         let workbench_sidebar_resize_subscription = cx.subscribe(
             &workbench_sidebar_resizable_state,
             |_, _, _: &ResizablePanelEvent, cx| cx.notify(),
@@ -156,8 +164,11 @@ impl RootView {
         let workbench_left_tool_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_top_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_bottom_resizable_state = cx.new(|_| ResizableState::default());
-        // 仅主窗口在首次配置加载前按系统语言初始化全局 locale；副窗口直接沿用当前全局语言，
-        // 避免弹出窗口把用户已选定的非系统语言暂时冲回系统语言并闪烁主窗口文案。
+        // Only the main window initializes its global locale based on the system language before
+        // the first configuration. The secondary windows continue to use the current global
+        // language. This prevents pop-up windows from temporarily resetting the user’s selected
+        // non-system language, thereby avoiding issues where text in the main window may become
+        // unclear due to these changes.
         if window_role == WindowRole::Primary {
             crate::locale::apply_interface_language(
                 InterfaceLanguage::System,
@@ -166,10 +177,10 @@ impl RootView {
         }
         let files_pane = Self::new_files_panel(&services, cx);
         if let Some(pane) = files_pane.as_ref() {
-            // 只有共享中央工作台允许挑选主机；右栏和独立传输标签继续保留各自的目标绑定。
+            // Only the shared central workspace allows for the selection of hosts; the right rail and individual transfer labels continue to maintain their respective target bindings.
             pane.update(cx, |pane, cx| pane.set_host_picker_enabled(true, cx));
         }
-        // 右栏只持有当前终端的浏览状态；服务与队列共享，中心双端工作区不随切 Tab 改目录。
+        // The right rail only holds the browsing status of the current terminal. Services and queues are shared, and the central workspace remains unchanged even when switching tabs or changing directories.
         let sftp_panel = Self::new_files_panel(&services, cx);
         let preferences_panel = {
             let preferences = services.preferences.clone();
@@ -185,7 +196,7 @@ impl RootView {
             let external_plugins = services.external_plugins.clone();
             let external_plugin_settings = services.external_plugin_settings.clone();
             let external_plugin_views = services.external_plugin_views.clone();
-            // 扩展页随设置弹框创建，服务与兼容 API 仍由组合根冻结后注入。
+            // The extended page is created alongside the setting pop-up. The services and compatible APIs are still frozen at the composite level before being injected into the system.
             let extensions = services.extensions.clone();
             let mcp_stdio_launch = services.mcp_stdio_launch.clone();
             let theme_import_loader = services.theme_import_loader.clone();
@@ -209,8 +220,11 @@ impl RootView {
                         external_plugin_settings,
                         external_plugin_views,
                     )
-                    // 页头兼容 API 必须与 application 实际发布的一致；写死旧版本会把
-                    // 支持 1.1 的局域网目录误判为不支持，导致来源切换后整页不可用。
+                    // The page header compatibility with the API must be consistent with the actual
+                    // version of the application that was released. If the old version is used,
+                    // directories that support version 1.1 will be mistakenly identified as not
+                    // supporting it, resulting in the entire page becoming unavailable after the
+                    // source is changed.
                     .with_extensions(
                         extensions,
                         kerminal_application::plugins::HOST_API_VERSION.into(),
@@ -280,7 +294,7 @@ impl RootView {
                     cx.emit(RootViewEvent::PreferencesCommitted);
                 }
                 PreferencesEvent::WorkbenchLayoutSaveFailed { message, .. } => {
-                    // 旧 A 失败仍阻断末 B；不能按 request_id 不同而忽略 owner 的失败 fence。
+                    // Even if the old A fails, the blocking still continues; it’s not possible to ignore the failure of the owner based on the request_id.
                     root.workbench_layout_save_error = Some(message.clone().into());
                     root.pending_quit_intent = None;
                     root.open_preferences_tab(window, cx);
@@ -373,7 +387,7 @@ impl RootView {
                 )
                 .with_profiles(profiles, cx)
                 .with_host_form_factories(services.host_form_factories.clone());
-                // 仅在并行向导提供 setter 后注入桌面服务；缺失能力时保留原有连接面板。
+                // The desktop service is injected only after the setter methods provided by the parallel wizard are called. If certain capabilities are missing, the original connection panel will remain intact.
                 if let Some(service) = services.ssh_config_import.as_ref() {
                     panel.set_ssh_config_import_service(service.clone());
                 }
@@ -405,7 +419,7 @@ impl RootView {
                     Some(service) => panel.with_rdp_launch_status_service(service),
                     None => panel,
                 };
-                // 即使尚未挂载空白连接页，也要实时订阅配置变更，确保左栏右键删除时的 revision 与组内主机数最新。
+                // Even if the blank connection page has not been mounted yet, configuration changes should be subscribed to in real time. This ensures that the revision value when deleting items in the right column of the left sidebar is up-to-date compared to the number of hosts within the group.
                 panel.start_configuration_watch(cx);
                 panel
             })
@@ -655,7 +669,7 @@ impl RootView {
                 root.handle_workspace_tabs_create_event(event, window, cx);
             },
         );
-        // 先由 Controller 确认激活意图；拒绝时不允许回调单独切换 Root 的可见 pane。
+        // First, the Controller needs to confirm the intention to activate it. If the request is rejected, no callback is allowed to change the visible pane of the Root component.
         let workspace_tabs_subscription = cx.subscribe_in(
             &workspace_tabs_view,
             window,
@@ -676,8 +690,10 @@ impl RootView {
                 window,
                 |root, _panel, event, window, cx| {
                     if !connections::handle_connections_event(root, event, window, cx) {
-                        // 外部 target 携带 RAII lease；当前 Root 尚未提供 workspace consumer，
-                        // 明确拒绝并释放本次 scope，避免将“未处理”伪装成已接入。
+                        // The external target supports RAII leasing mechanism. Currently, the Root
+                        // node has not provided a workspace consumer. Therefore, this scope is
+                        // explicitly rejected and released, preventing any “unprocessed” tasks from
+                        // being falsely reported as successfully connected.
                         root.status = Some(
                             crate::locale::text(
                                 "外部终端目标目前无法打开，临时连接已取消。",
@@ -775,8 +791,10 @@ impl RootView {
         let terminal_activation_subscription =
             cx.observe_window_activation(window, |root, window, cx| {
                 root.content_window_active = window.is_window_active();
-                // 原生验收用计数：第二个顶层窗口让主窗口真实失活/激活时，driver 据此证明
-                // observer 事件确实发生，而不是把 workspace 切 Tab 当作跨窗口 activity。
+                // Counting for native acceptance checks: In the second top-level window, when the
+                // main window is truly deactivated/activated, the driver can then verify that the
+                // events observed indeed occurred. This prevents the workspace being treated as an
+                // inter-window activity.
                 if cfg!(any(test, feature = "right-rail-acceptance")) {
                     if window.is_window_active() {
                         root.acceptance_activation_events =
@@ -788,14 +806,18 @@ impl RootView {
                 }
                 root.sync_plugin_content_visibility(cx);
                 if !window.is_window_active() {
-                    // 松键可能到达别的窗口，失活后不能用旧记录消费新的快捷键或重复键。
+                    // The loose key may end up reaching other windows. After becoming inoperative, it will no longer be able to use the original shortcut keys, or press the key repeatedly.
                     root.clear_keybinding_chord();
-                    // 应用失活时提前停止组件拥有的拖动与边缘滚动，GPUI 不会替应用清理 active_drag。
+                    // When an application is deactivated, any ongoing drag operations and edge scrolling will be stopped immediately. The GPUI will not attempt to clean up the `active_drag` state of the application.
                     root.cancel_workbench_drag(window, cx);
                 }
-                // 双向激活变化都在事件阶段提交完整工具投影：失活时首帧直接使用 (false) 状态，
-                // 激活时首帧直接使用 (true) 状态，避免任一方向先画 unavailable 占位再 defer 恢复。
-                // 与 Tab/Pane 切换同门禁；同 Tab 的 reconcile 会早退，不重建面板或终端实体。
+                // Both bidirectional activation changes are submitted during the event phase. The
+                // complete tool projection includes: using the first frame directly when
+                // deactivated (false), and using the first frame directly when activated (true).
+                // This prevents either direction from drawing the placeholder as "unavailable"
+                // before deferring the restoration. This is similar to the gate mechanism for
+                // Tab/Pane switching; the reconciliation of the same Tab will be delayed, without
+                // re-creating the panel or terminal entity.
                 root.sync_tool_projection_before_first_draw(window, cx);
                 if window.is_window_active() && root.agent_tool_panel_is_visible() {
                     root.request_agent_snapshot(cx);
@@ -813,7 +835,7 @@ impl RootView {
                 root.cancel_workbench_drag(window, cx);
                 root.handle_window_close_request(window, cx);
             });
-            // 有托盘时隐藏窗口；否则沿统一退出门禁处理，绝不绕过脏状态保护。
+            // Hide the window when there is a tray; otherwise, exit through the unified gate. Never bypass the protection mechanism for dirty states.
             false
         });
         let initial_color_scheme = TerminalColorScheme::Kerminal;

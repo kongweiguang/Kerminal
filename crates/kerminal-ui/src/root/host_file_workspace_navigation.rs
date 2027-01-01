@@ -1,4 +1,4 @@
-//! 主机工作区的显式导航事务，不由编辑器投影反向创建顶层标签。
+//! The explicit navigation transactions in the host workspace are not created by the editor projecting backwards to create top-level tags.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::*;
 use crate::features::workspace_tabs::WorkspaceTabEvent;
 
 impl RootView {
-    /// 先冻结原文件描述，再将其挂入唯一宿主；失败不改变原浏览上下文。
+    /// First, freeze the original file description, then attach it to a unique host. If the attempt fails, the original browsing context remains unchanged.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn open_file_in_host_workspace(
@@ -21,8 +21,11 @@ impl RootView {
         )
     }
 
-    /// 在激活宿主标签前写入右栏纯浏览交接快照，确保首帧创建 SFTP 面板时即可消费树形/列表上下文；
-    /// 若目标宿主标签已存在运行中的右栏面板，同步沿用来源视图模式而不是退回默认列表视图。
+    /// Before activating the host tag, write the snapshot in the right rail for pure browsing
+    /// purposes. Ensure that the tree/list context can be consumed as soon as the first frame is
+    /// created in the SFTP panel. If the target host tag already has an active right rail panel
+    /// running, it will continue to use the source view mode instead of returning to the default
+    /// list view.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn open_file_in_host_workspace_with_browser_context(
@@ -68,7 +71,7 @@ impl RootView {
         }
     }
 
-    /// 已有文档只收紧访问策略；先检查编辑服务以保持错误优先级，普通打开绝不放宽只读保护。
+    /// For existing documents, only access policies need to be adjusted. It’s necessary to check the editing capabilities first, so that errors can be handled appropriately. Read-only restrictions should never be relaxed under normal circumstances.
     /// @author kongweiguang
     pub(in crate::root) fn open_host_document_descriptor(
         &mut self,
@@ -97,7 +100,7 @@ impl RootView {
             return Err(AppError::invalid("文件宿主只接受明确文档描述"));
         };
         if access == WorkspaceFileAccess::Readonly {
-            // 即使缓冲来自独立编辑页，也先拒绝脏稿/在途保存，不能先提交一个收紧失败的宿主。
+            // Even if the buffer comes from an independent editing page, dirty drafts/in-transit saves will still be rejected first. A host that fails to tighten its content cannot be submitted first.
             editor.update(cx, |workspace, cx| {
                 workspace.workspace_file_readonly_before_restriction(&endpoint, cx)
             })?;
@@ -195,14 +198,14 @@ impl RootView {
             .synchronize_snapshot(snapshot)?;
         self.workspace_files
             .install_host_descriptor(tab, Some(anchor), lease, transient);
-        // 新文档的缓冲在激活入口装配，状态索引先提交以保证连点复用。
+        // The buffer for the new document is activated when the entry assembly is used. The status index is submitted first to ensure efficient reuse of resources.
         if let Some(runtime) = self.workspace_files.tabs.get_mut(&owner_id) {
             runtime.status = WorkspaceFileRestoreState::Pending;
         }
         Ok(owner_id)
     }
 
-    /// 已打开文件的快捷入口先定位内部项，不能只激活宿主后又恢复另一份活动文档。
+    /// The quick access to the opened file should first locate the internal items. It is not possible to only activate the host and then restore another active document.
     pub(in crate::root) fn activate_registered_host_document(
         &mut self,
         endpoint: &FileEndpoint,
@@ -230,7 +233,7 @@ impl RootView {
         true
     }
 
-    /// 内部切换只变更宿主活动项，不生成顶层导航事件或重置其它目录实体。
+    /// The internal switch only changes the host's activity items, without generating top-level navigation events or resetting other directory entities.
     pub(in crate::root) fn activate_host_file_item(
         &mut self,
         owner: &TabId,
@@ -257,7 +260,7 @@ impl RootView {
         self.persist_workspace_snapshot(cx);
     }
 
-    /// 目录路径和内部顺序经同一 controller 门禁提交，失败时运行态仍与原快照一致。
+    /// The directory path and internal order are submitted through the same gate, and if there is a failure, the running state remains the same as the original snapshot.
     pub(super) fn update_host_file_state(
         &mut self,
         owner: &TabId,

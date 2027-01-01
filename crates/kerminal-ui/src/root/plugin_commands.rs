@@ -1,4 +1,4 @@
-//! 外部命令、快捷键和标签事件的窗口侧协调；插件 RPC 仍由应用服务执行。
+//! The window orientation is coordinated with external commands, shortcut keys, and tag events. Plugin-related RPC calls are still executed by the application services.
 //!
 //! @author kongweiguang
 
@@ -24,35 +24,35 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PENDING_EVENTS: usize = 128;
 
-// 此纯状态模块不依赖窗口或 I/O，便于在不启动桌面的情况下验证身份和生命周期。
+// This pure-state module does not rely on windows or I/O operations, making it convenient to verify identities and manage lifecycle processes without launching the desktop interface.
 mod command_logic {
     use std::{
         collections::{BTreeMap, VecDeque},
         time::Instant,
     };
 
-    /// 完整身份由宿主冻结；同名命令属于不同插件时不能互相覆盖。
+    /// The complete identity is frozen by the host; commands with the same name from different plugins cannot overlap each other.
     #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
     pub(crate) struct PluginCommandId {
         pub(crate) plugin: String,
         pub(crate) command: String,
     }
 
-    /// 命令入口只携带稳定身份，不把原始主机配置或凭据送进插件。
+    /// The command entry only contains the stable identity, without any information about the original host configuration or credentials being sent to the plugin.
     #[derive(Clone, Debug, Default, Eq, PartialEq)]
     pub(crate) struct PluginCommandContext {
         pub(crate) tab: Option<String>,
         pub(crate) host: Option<String>,
     }
 
-    /// 面板打开时连同目标一起固定，确认时不按当前焦点重新寻找替代目标。
+    /// When the panel is opened, the target is fixed together with the panel itself. During confirmation, no need to reset the focus to find an alternative target.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub(crate) struct PluginCommandInvocation {
         pub(crate) id: PluginCommandId,
         pub(crate) context: PluginCommandContext,
     }
 
-    /// 列表展示与快捷键使用同一份冻结声明，标题变化不参与身份判断。
+    /// The list displays the same freeze statement as the shortcut keys. Changes in the title do not affect the identity determination.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub(crate) struct PluginCommand {
         pub(crate) id: PluginCommandId,
@@ -60,7 +60,7 @@ mod command_logic {
         pub(crate) keybinding: Option<String>,
     }
 
-    /// 只展开完整翻译标记，并对空翻译回退英文；缺失时不能把占位标记当成命令标题。
+    /// Only the complete translation markers are expanded, and the empty translations are set to fallback. When these markers are missing, the placeholder markers cannot be used as command titles.
     pub(super) fn localized_title(
         translations: &BTreeMap<String, BTreeMap<String, String>>,
         locale: &str,
@@ -87,7 +87,7 @@ mod command_logic {
             .map(str::to_owned)
     }
 
-    /// 全局插件快捷键与已有完整绑定或组合键前缀重叠时必须让出，避免悄悄覆盖用户设置。
+    /// When global plugin shortcut keys overlap with existing combination key prefixes, they must be reserved to prevent accidental overwriting of user settings.
     pub(super) fn sequences_overlap(left: &str, right: &str) -> bool {
         left == right
             || left
@@ -98,14 +98,14 @@ mod command_logic {
                 .is_some_and(|rest| rest.starts_with(' '))
     }
 
-    /// 同一命令一次只保留一个请求；代次使取消后的迟到回执不能结束新请求。
+    /// The same command can only retain one request at a time; each generation prevents the canceled late receipts from continuing new requests.
     pub(super) struct InFlight<T> {
         next: u64,
         entries: BTreeMap<PluginCommandId, (u64, T)>,
     }
 
     impl<T> Default for InFlight<T> {
-        /// 初始序号不复用已完成的请求，避免在窗口生命周期内混淆两个请求。
+        /// The initial sequence numbers are not reused for completed requests, thereby avoiding confusion between two requests during the window’s lifetime.
         fn default() -> Self {
             Self {
                 next: 0,
@@ -115,7 +115,7 @@ mod command_logic {
     }
 
     impl<T> InFlight<T> {
-        /// 拒绝重复和序号耗尽；调用方持有的取消资源随拒绝自动释放。
+        /// Rejection of duplicates and exhaustion of serial numbers; the resources held by the caller will be automatically released upon rejection.
         pub(super) fn begin(&mut self, id: PluginCommandId, resource: T) -> Option<u64> {
             if self.entries.contains_key(&id) {
                 return None;
@@ -126,7 +126,7 @@ mod command_logic {
             Some(next)
         }
 
-        /// 只移除原始身份和序号同时匹配的请求，不让旧结果覆盖新状态。
+        /// Only those requests whose original identities and serial numbers match will be removed. Old results will not overwrite new ones.
         pub(super) fn finish(&mut self, id: &PluginCommandId, sequence: u64) -> bool {
             if self
                 .entries
@@ -140,13 +140,13 @@ mod command_logic {
             }
         }
 
-        /// 取消所有所有者资源，但不重置序号，以隔离仍在收尾的旧请求。
+        /// Cancel all owner resources, but do not reset the serial numbers, to isolate old requests that are still in the cleanup phase.
         pub(super) fn clear(&mut self) {
             self.entries.clear();
         }
     }
 
-    /// 入队结果区分重复切换和容量耗尽，后者必须反馈给窗口。
+    /// The results of joining the team are distinguished based on whether it’s a case of duplicate switching or capacity exhaustion. The latter case must be reported back to the window.
     #[derive(Debug, Eq, PartialEq)]
     pub(super) enum EnqueueResult {
         Queued,
@@ -154,7 +154,7 @@ mod command_logic {
         Full,
     }
 
-    /// 窗口内按顺序发送标签变化；取消后保留序号以隔离迟到事件。
+    /// The tag changes are sent in order within the window; after canceling, the sequence numbers are retained to isolate late events.
     pub(super) struct TabEventQueue<T> {
         queued: VecDeque<(Option<String>, Instant)>,
         active: Option<(u64, T)>,
@@ -163,7 +163,7 @@ mod command_logic {
     }
 
     impl<T> Default for TabEventQueue<T> {
-        /// 每个窗口从独立队列开始，不让其它窗口的选中状态影响去重。
+        /// Each window starts from a separate queue, ensuring that the selection status of other windows does not affect the deduplication process.
         fn default() -> Self {
             Self {
                 queued: VecDeque::new(),
@@ -175,7 +175,7 @@ mod command_logic {
     }
 
     impl<T> TabEventQueue<T> {
-        /// 容量检查发生在修改最后目标之前，队满后仍可重试同一个标签。
+        /// The capacity check occurs before making any changes to the final target. If the queue is still full, you can try again with the same tag.
         pub(super) fn enqueue(
             &mut self,
             tab: Option<String>,
@@ -193,7 +193,7 @@ mod command_logic {
             EnqueueResult::Queued
         }
 
-        /// 只有上一通知已结束才能取下一项；序号耗尽时保留队首并显式报告失败。
+        /// Only when the previous notification has been completed can we proceed to the next one. When all serial numbers are used up, the system will retain the first item in the queue and explicitly report any failures that occur.
         pub(super) fn begin(
             &mut self,
             resource: T,
@@ -210,7 +210,7 @@ mod command_logic {
             Ok(Some((next, tab, deadline)))
         }
 
-        /// 旧通知结束不能撤销取消后新建立的活动通知。
+        /// The newly created activity notifications after canceling the old notifications cannot be revoked.
         pub(super) fn finish(&mut self, sequence: u64) -> bool {
             if self
                 .active
@@ -224,7 +224,7 @@ mod command_logic {
             }
         }
 
-        /// 释放当前通知的取消资源并丢弃未发送项；下一次入队重新判断标签。
+        /// Release the cancel resources for the current notification and discard unsent items; re-evaluate the tags during the next queue insertion.
         pub(super) fn clear(&mut self) {
             self.queued.clear();
             self.active = None;
@@ -238,14 +238,14 @@ pub(crate) use command_logic::{
     PluginCommand, PluginCommandContext, PluginCommandId, PluginCommandInvocation,
 };
 
-/// GPUI Action 只携带稳定命令身份；上下文必须在实际触发时由窗口捕获。
+/// GPUI Actions only carry stable command identities; the context must be captured by the window at the time of actual execution.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.plugin.command", no_json, no_register)]
 pub(crate) struct PluginCommandAction {
     pub(crate) id: PluginCommandId,
 }
 
-/// 安装失败要能报告具体命令，避免无效或冲突绑定被误认为已经生效。
+/// If the installation fails, it’s important to provide detailed instructions for troubleshooting purposes. This helps ensure that any ineffective or conflicting configurations aren’t mistakenly considered to be working properly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginShortcutIssue {
     pub(crate) id: PluginCommandId,
@@ -253,7 +253,7 @@ pub(crate) struct PluginShortcutIssue {
     pub(crate) reason: &'static str,
 }
 
-/// 窗口持有取消资源及有界事件队列；释放窗口会协作取消尚未完成的调用。
+/// The window holds cancel resources and a bounded event queue; releasing the window will coordinate the cancellation of unfinished calls.
 #[derive(Default)]
 pub(super) struct PluginCommandState {
     commands: command_logic::InFlight<DropGuard>,
@@ -261,14 +261,14 @@ pub(super) struct PluginCommandState {
 }
 
 impl PluginCommandState {
-    /// 丢弃请求令牌会传播取消；不重置代次以防迟到回执命中新调用。
+    /// Discarding the request token will propagate the cancel; generations are not reset to prevent late acknowledgment from hitting new calls.
     pub(super) fn cancel(&mut self) {
         self.commands.clear();
         self.events.clear();
     }
 }
 
-/// 目录只消费启动时准备好的资源，按完整身份排序并对当前语言解析标题。
+/// The directory only consumes resources that are prepared during startup. Entries are sorted based on their full names, and titles are parsed according to the current language setting.
 pub(crate) fn plugin_commands(plugins: &[Arc<PreparedPlugin>], locale: &str) -> Vec<PluginCommand> {
     let mut commands = Vec::new();
     for prepared in plugins {
@@ -299,8 +299,11 @@ pub(crate) fn plugin_commands(plugins: &[Arc<PreparedPlugin>], locale: &str) -> 
     commands
 }
 
-/// 使用真实 GPUI parser 编译插件 Action，冲突绑定保留诊断并让位给已有用户键位。
-/// 返回的绑定须并入现有 Root keymap，不能安装到先于终端输入的全局 GPUI keymap。
+/// The plugin “Action” has been compiled using the actual GPUI parser. Any conflicting binding
+/// settings will be retained for diagnostic purposes, and will not be overwritten by existing
+/// user-defined key mappings. The returned binding settings must be incorporated into the existing
+/// Root keymap. It cannot be installed in a global GPUI keymap that takes precedence over normal
+/// input operations.
 pub(crate) fn plugin_shortcut_bindings(
     commands: &[PluginCommand],
     reserved: &[KeyBinding],
@@ -367,7 +370,7 @@ pub(crate) fn plugin_shortcut_bindings(
     (bindings, issues)
 }
 
-/// 使用 GPUI 实际解析结果比较组合键，而不是把别名或大小写不同的键位当成不同绑定。
+/// When using GPUI, the actual parsing result takes into account the combination of keys. Instead of treating keys with different aliases or case differences as separate bindings.
 fn canonical_binding(binding: &KeyBinding) -> String {
     let os = crate::keybindings::KeybindingPlatform::current().operating_system();
     binding
@@ -378,7 +381,7 @@ fn canonical_binding(binding: &KeyBinding) -> String {
         .join(" ")
 }
 
-/// 从当前语言中选择插件资源使用的 locale，英文仍允许回退到清单要求的 en。
+/// Select the locale used by the plugin resources from the current language. The English version can still fallback to the en locale required in the manifest.
 pub(crate) fn plugin_command_locale() -> &'static str {
     match crate::locale::current_language() {
         crate::locale::UiLanguage::ZhCn => "zh-CN",
@@ -386,7 +389,7 @@ pub(crate) fn plugin_command_locale() -> &'static str {
     }
 }
 
-/// 仅从明确的目标类型取主机 ID，不把本地配置、路径和凭据复制到事件或 RPC。
+/// Only the host ID corresponding to the specified target type is retrieved. Local configurations, paths, and credentials are not copied into the events or RPC messages.
 fn target_host_id(target: &WorkspaceTargetRef) -> Option<String> {
     match target {
         WorkspaceTargetRef::Ssh { host_id }
@@ -399,7 +402,7 @@ fn target_host_id(target: &WorkspaceTargetRef) -> Option<String> {
 }
 
 impl RootView {
-    /// 设置快照替换后重建插件绑定；冲突只禁用对应快捷键，命令仍可从面板执行。
+    /// After setting the snapshot replacement, the plugin binding will be recreated. Any conflicts will only disable the corresponding shortcut keys, but commands can still be executed from the panel.
     pub(super) fn install_plugin_command_bindings(&mut self) {
         let commands = plugin_commands(&self.services.external_plugins, plugin_command_locale());
         let issues = self.keybinding_runtime.install_plugin_commands(&commands);
@@ -414,7 +417,7 @@ impl RootView {
         }
     }
 
-    /// 快捷键在触发时固定目标，命令面板则使用打开时已经捕获的 invocation。
+    /// When shortcut keys are activated, they specify a fixed target. The command panel, on the other hand, uses the invocation that was captured when it was opened.
     pub(super) fn run_external_plugin_command(
         &mut self,
         id: PluginCommandId,
@@ -424,7 +427,7 @@ impl RootView {
         self.run_plugin_command(PluginCommandInvocation { id, context }, cx);
     }
 
-    /// 文件宿主取冻结 target，终端取明确焦点 pane；不借侧栏或其它 pane 补全插件上下文。
+    /// The file host is set to the frozen target, and the terminal is set to the specific focus pane. No sidebar or other panes are used to complement the plugin context.
     /// @author kongweiguang
     pub(crate) fn capture_plugin_command_context(&self) -> PluginCommandContext {
         let tab_id = self.visible_workspace_tab_id();
@@ -468,7 +471,7 @@ impl RootView {
         }
     }
 
-    /// 只执行仍属于冻结目录的命令；异步请求携带触发时已固定的插件、命令和上下文。
+    /// Only commands that still belong to the frozen directory are executed. Asynchronous requests carry plugins, commands, and context that were determined at the time of triggering.
     pub(crate) fn run_plugin_command(
         &mut self,
         invocation: PluginCommandInvocation,
@@ -569,7 +572,7 @@ impl RootView {
         .detach();
     }
 
-    /// 实际标签切换提交后入队；去重和有界队列防止重复通知及无界积压。
+    /// After the actual tag switching is completed, the item is added to the queue. Duplication prevention mechanisms are used, along with bounded queues, to avoid duplicate notifications. Unbounded queuing capabilities also ensure that messages can be processed without any overflow issues.
     pub(super) fn publish_plugin_tab_changed(&mut self, cx: &mut Context<Self>) {
         if self.host_shutdown_requested || self.services.plugin_events.is_none() {
             return;
@@ -596,7 +599,7 @@ impl RootView {
         self.start_next_plugin_tab_event(cx);
     }
 
-    /// 同一窗口按提交顺序发送事件；每次调用都有独立截止时间和窗口拥有的取消令牌。
+    /// Events are sent in the same window in the order of submission; each call has its own deadline and a cancellation token that the window possesses.
     fn start_next_plugin_tab_event(&mut self, cx: &mut Context<Self>) {
         if self.host_shutdown_requested {
             return;

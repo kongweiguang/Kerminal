@@ -1,4 +1,4 @@
-//! MCP 监听与连接信息的原生设置页面。
+//! Native settings page for MCP listener and connection information.
 //!
 //! @author kongweiguang
 
@@ -30,8 +30,8 @@ use super::{
 use crate::theme::ThemeTokens;
 
 impl PreferencesPanel {
-    /// 顶部统一区分「本地 stdio」与「HTTP 服务」：前者免开桌面直接给出 Claude/Codex/Pi
-    /// 配置，后者保留监听草稿、启停与局域网令牌保护，避免两种接入模式在同屏互相干扰。
+    /// The top uniformly distinguishes "local stdio" from "HTTP service": the former gives Claude/Codex/Pi
+    /// configuration directly without opening the desktop, while the latter keeps the listener draft, start/stop, and LAN token protection, avoiding the two integration modes interfering on the same screen.
     ///
     /// @author kongweiguang
     pub(super) fn render_mcp_settings(
@@ -77,8 +77,8 @@ impl PreferencesPanel {
             _ => true,
         };
         let current_lan = snapshot.bind_mode == McpBindMode::Lan;
-        // 自动启动偏好只来自权威回读；只有手动启动失败或同步待重试时才提供放弃入口，
-        // 常态下不新增常驻控件，也不把偏好 true 当成 listener 正在运行。
+        // The auto-start preference only comes from authoritative read-back; the abandon entry is only offered when manual start failed or a sync is pending retry,
+        // no persistent control is added in normal state, and a true preference is not treated as a running listener.
         let auto_start_abandonable = self.mcp_settings.confirmed_auto_start
             && !busy
             && match state {
@@ -336,8 +336,8 @@ impl PreferencesPanel {
                             .items_center()
                             .gap_2()
                             .when(auto_start_abandonable, |row| {
-                                // 启动失败后偏好仍为 true 时，用同一手动停止入口关闭它；
-                                // 该动作不依赖端口草稿或 endpoint，便于端口冲突时恢复。
+                                // When the preference is still true after a start failure, use the same manual-stop entry to turn it off;
+                                // that action does not depend on the port draft or endpoint, making recovery easy on port conflicts.
                                 row.child(
                                     Button::new("mcp-auto-start-disable")
                                         .compact()
@@ -724,7 +724,7 @@ impl PreferencesPanel {
                         div()
                             .id("mcp-json-preview")
                             .w_full()
-                            // 预留足够高度完整展示带 headers 的 HTTP 配置（11 行含滚动条余量），更长内容仍纵向滚动。
+                            // Reserve enough height to fully show the HTTP config with headers (11 lines plus scrollbar allowance); longer content still scrolls vertically.
                             .max_h(rems(18.))
                             .overflow_y_scroll()
                             .overflow_x_scroll()
@@ -787,8 +787,8 @@ impl PreferencesPanel {
             })
     }
 
-    /// 渲染本地 stdio MCP 极简视图：命令路径 + Claude / Codex / Pi 三模板 + 一键复制。
-    /// 不展示独立安装、版本更新或 Node.js 检查，保持随主程序同步分发的轻量心智。
+    /// Render the minimal local stdio MCP view: command path + Claude / Codex / Pi templates + one-click copy.
+    /// No standalone install, version update, or Node.js checks are shown, keeping the lightweight mental model of distribution alongside the main application.
     ///
     /// @author kongweiguang
     fn render_mcp_stdio_section(
@@ -997,7 +997,7 @@ impl PreferencesPanel {
                                         .id("mcp-stdio-config-preview")
                                         .aria_label(config_display.clone())
                                         .w_full()
-                                        // 完整容纳含 env.KERMINAL_CONFIG_ROOT 的 10 行 JSON 预览，避免末尾闭合大括号被截断。
+                                        // Fully fit the 10-line JSON preview containing env.KERMINAL_CONFIG_ROOT, avoiding the trailing closing brace being truncated.
                                         .max_h(rems(18.))
                                         .overflow_y_scroll()
                                         .overflow_x_scroll()
@@ -1017,7 +1017,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 将 MCP 运行态快照映射为简短状态文案与语义色，供服务状态栏胶囊消费。
+/// Map the MCP runtime snapshot into short status copy and semantic colors for the service status bar capsule.
 ///
 /// @author kongweiguang
 fn mcp_runtime_status_badge(state: McpRuntimeState, theme: ThemeTokens) -> (SharedString, Hsla) {
@@ -1034,14 +1034,14 @@ fn mcp_runtime_status_badge(state: McpRuntimeState, theme: ThemeTokens) -> (Shar
     }
 }
 
-/// 与关于/同步页保持一致的状态胶囊样式，克制表达服务实时健康态。
+/// Status capsule styling consistent with the About/Sync pages, expressing live service health with restraint.
 ///
 /// @author kongweiguang
 fn mcp_status_pill(label: SharedString, tone: Hsla, theme: ThemeTokens) -> impl IntoElement {
     settings_badge(label, Some(tone), false, theme)
 }
 
-/// 长地址保留独立行，避免压缩端口和操作按钮；文本同时作为可观察的无障碍标签。
+/// Long addresses keep their own line, avoiding compressing the port and action buttons; the text also serves as an observable accessibility label.
 ///
 /// @author kongweiguang
 fn info_row(
@@ -1070,7 +1070,7 @@ fn info_row(
         )
 }
 
-/// 从 runtime endpoint 读取实际端口，供草稿与运行 listener 的差异比较。
+/// Read the actual port from the runtime endpoint for comparing the draft against the running listener.
 fn endpoint_port(endpoint: &str) -> Option<u16> {
     endpoint
         .strip_prefix("http://")?
@@ -1082,7 +1082,7 @@ fn endpoint_port(endpoint: &str) -> Option<u16> {
         .ok()
 }
 
-/// 局域网预览只公开地址和掩码；真实 Bearer 令牌仍只在复制时由 runtime 读取。
+/// The LAN preview only exposes the address and mask; the real Bearer token is still only read by the runtime at copy time.
 fn masked_lan_json(url: &str) -> String {
     let value = serde_json::json!({
         "mcpServers": {
@@ -1101,8 +1101,8 @@ fn masked_lan_json(url: &str) -> String {
     serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
 }
 
-/// 已运行 listener 的展示地址跟随实际绑定范围，端口仍取真实 endpoint；
-/// 本机目标展示回环客户端配置，局域网目标展示所选网卡的掩码配置。
+/// A running listener's display address follows the actual binding scope, while the port always comes from the real endpoint;
+/// local targets show the loopback client configuration, LAN targets show the selected interface's masked configuration.
 fn listening_address(endpoint: &str, lan: bool) -> String {
     let Some(rest) = endpoint.strip_prefix("http://") else {
         return endpoint.to_owned();

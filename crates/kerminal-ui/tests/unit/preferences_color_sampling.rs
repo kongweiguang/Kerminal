@@ -1,4 +1,4 @@
-//! 屏幕取色结果、取消与规则编辑会话的异步生命周期回归。
+//! The asynchronous lifecycle of session results, cancellations, and rule editing has been restored.
 //!
 //! @author kongweiguang
 
@@ -38,14 +38,14 @@ struct PendingSample {
 }
 
 impl DeferredSampler {
-    /// 每次请求都能由测试单独回执，从而稳定安排取消与迟到结果的先后顺序。
+    /// Each request can be independently acknowledged by the test, thereby ensuring a stable arrangement of the order in which cancellations and late results are processed.
     fn new() -> Self {
         Self {
             requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
-    /// 取出已进入 fake 服务的请求，避免测试对异步任务的启动时序作猜测。
+    /// Remove requests that have already been processed by the fake service. This helps prevent any assumptions about the timing of asynchronous tasks during testing.
     fn take_request(&self) -> Option<PendingSample> {
         self.requests
             .lock()
@@ -56,7 +56,7 @@ impl DeferredSampler {
 
 #[async_trait]
 impl ScreenColorSampler for DeferredSampler {
-    /// 等待测试显式回执且故意不因取消 token 提前返回，以模拟取消后才到达的平台结果。
+    /// Wait for the explicit confirmation message from the test, and deliberately do not return it early due to the cancel token, to simulate the platform result that only arrives after cancellation.
     async fn sample(
         &self,
         timeout: Duration,
@@ -78,13 +78,13 @@ impl ScreenColorSampler for DeferredSampler {
 }
 
 impl PendingSample {
-    /// 将平台回执放入请求 future；请求已结束时忽略测试清理产生的发送失败。
+    /// Place the platform receipt in the request’s “future” parameter. If the request has already completed, any failure to send messages due to test cleanup will be ignored.
     fn resolve(self, result: AppResult<ColorSampleOutcome>) {
         let _ = self.response.send(result);
     }
 }
 
-/// 注入 fake 服务并打开新规则的浅色文字 picker，保留一个可比较的现有颜色草稿。
+/// Inject the fake service into the system, and activate the new color picker for rules. Keep a draft of a comparable existing color as a reference.
 fn prepare_sample(
     panel: &Entity<PreferencesPanel>,
     visual: &mut VisualTestContext,
@@ -116,7 +116,7 @@ fn prepare_sample(
     picker
 }
 
-/// 通过真实 panel 异步入口开始采样，并让 GPUI 与应用 runtime 启动服务 future。
+/// Start sampling through the real panel's asynchronous entry point, and initiate the execution of services in GPUI and the application runtime.
 fn start_sample(
     panel: &Entity<PreferencesPanel>,
     picker: &Entity<ColorPickerState>,
@@ -130,7 +130,7 @@ fn start_sample(
     draw(visual);
 }
 
-/// 有界地推进现有 UI 测试 runtime，直到 fake 服务收到采样请求。
+/// Progressively improve the existing UI testing environment, until the fake services can successfully handle sampling requests.
 fn wait_for_request(
     runtime: &tokio::runtime::Runtime,
     visual: &mut VisualTestContext,
@@ -145,7 +145,7 @@ fn wait_for_request(
     panic!("screen color sampler did not receive the request");
 }
 
-/// 读取当前编辑会话里的自定义浅色文字值，用于证明采样结果按规则归属且失败不会清空草稿。
+/// Read the custom light-colored text values in the current editing session. This is used to ensure that the sampled results are assigned to the correct categories, and any failed attempts will not be cleared from the draft.
 fn draft_light_foreground(
     panel: &Entity<PreferencesPanel>,
     visual: &mut VisualTestContext,
@@ -161,7 +161,7 @@ fn draft_light_foreground(
     })
 }
 
-/// 读取 picker 的展示色，作为会话切换后验证迟到结果没有触碰共享控件的稳定基线。
+/// Read the color displayed by the picker, to ensure that the verification of late arrivals after session switching does not deviate from the stable baseline of shared controls.
 fn displayed_color(
     picker: &Entity<ColorPickerState>,
     visual: &mut VisualTestContext,
@@ -169,7 +169,7 @@ fn displayed_color(
     visual.update(|_, cx| picker.read(cx).displayed_color())
 }
 
-/// 真实颜色样本写入当前草稿，并关闭发起请求时打开的 picker。
+/// The actual color samples are now written to the current draft, and the picker used during the request submission process is now closed.
 #[gpui_kit::test]
 fn selected_sample_updates_current_keyword_color_draft(app: &mut gpui_kit::TestAppContext) {
     let (runtime, panel, _, visual) = fixture(app);
@@ -196,7 +196,7 @@ fn selected_sample_updates_current_keyword_color_draft(app: &mut gpui_kit::TestA
     );
 }
 
-/// 平台主动取消属于正常结束，不清除既有草稿颜色，也不显示错误状态。
+/// If the platform cancels it voluntarily, it means the process has ended normally. Neither the existing draft colors will be cleared, nor will any error status be displayed.
 #[gpui_kit::test]
 fn cancelled_sample_preserves_existing_color_without_error(app: &mut gpui_kit::TestAppContext) {
     let (runtime, panel, _, visual) = fixture(app);
@@ -216,7 +216,7 @@ fn cancelled_sample_preserves_existing_color_without_error(app: &mut gpui_kit::T
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.error.is_none()));
 }
 
-/// 平台失败向编辑器提供错误反馈，但保留用户在取色前输入的规则颜色。
+/// If the platform fails, it will provide error messages to the editor. However, the color values entered by the user before the color selection process will remain intact.
 #[gpui_kit::test]
 fn sample_error_preserves_existing_color_and_sets_editor_error(app: &mut gpui_kit::TestAppContext) {
     let (runtime, panel, _, visual) = fixture(app);
@@ -234,7 +234,7 @@ fn sample_error_preserves_existing_color_and_sets_editor_error(app: &mut gpui_ki
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.error.is_some()));
 }
 
-/// 取消规则草稿后仍到达的颜色结果必须因 generation 失效，不能重建或改写草稿。
+/// The color results that still arrive after canceling the rule draft must be invalidated due to generation issues; they cannot be recreated or rewritten.
 #[gpui_kit::test]
 fn late_sample_after_rule_cancel_does_not_restore_or_change_draft(
     app: &mut gpui_kit::TestAppContext,
@@ -260,7 +260,7 @@ fn late_sample_after_rule_cancel_does_not_restore_or_change_draft(
     assert_eq!(displayed_color(&picker, visual), color_after_cancel);
 }
 
-/// 切页取消采样但保留规则草稿；同时检查身份与颜色，避免空草稿比较掩盖迟到回执覆盖。
+/// Cancel page sampling but keep the rule draft; also check identity and color to avoid empty drafts covering up late receipts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -330,7 +330,7 @@ fn late_sample_after_page_switch_does_not_change_picker(app: &mut gpui_kit::Test
     );
 }
 
-/// 显式取消并新建会推进采样代次，旧颜色不能落到新的编辑身份上。
+/// Canceling and creating a new generation will advance the sampling generation. The old colors cannot be transferred to the new editing status.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

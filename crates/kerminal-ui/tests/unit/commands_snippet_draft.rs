@@ -1,4 +1,4 @@
-//! 片段新建入口的统一空白草稿基线、无 category 片段脏稿与删除重置回归。
+//! Create a unified blank draft baseline for new segments, reset the regression of uncategory segments, and delete the dirty drafts.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use super::{SnippetDraftSnapshot, snippet_definition_draft_matches_saved};
 use crate::features::commands::{CommandsSection, CommandsView, SnippetDraftValues};
 use crate::root_commands_service;
 
-/// 用与宽工作台和紧凑右栏统一后的 install_new_snippet 一致的字段创建表单快照。
+/// Create a form snapshot using fields that are consistent with those used in the wide workbench and compact right rail, as well as the install_new_snippet.
 ///
 /// @author kongweiguang
 fn blank_snapshot(is_new: bool) -> SnippetDraftSnapshot {
@@ -62,8 +62,9 @@ fn blank_snapshot(is_new: bool) -> SnippetDraftSnapshot {
     }
 }
 
-/// 首次打开/删除重置后的空表单与点击新建后的默认表单均匹配统一干净基线，
-/// 在右栏与中央工作区之间迁移宿主不会破坏新建空白基线。
+/// When the reset-empty form is opened or deleted for the first time, it matches the default form
+/// created by clicking "New". The migration between the right rail and the central workspace does
+/// not disrupt the newly created blank baseline.
 ///
 /// @author kongweiguang
 #[test]
@@ -74,7 +75,7 @@ fn empty_catalog_and_new_snippet_defaults_match_clean_baseline() {
     assert!(!blank_snapshot(true).matches_empty_baseline(false));
 }
 
-/// 内容、元数据或无效排序输入都偏离空白基线，后续仍由原 dirty 校验保护草稿。
+/// Whether it’s content, metadata, or invalidly sorted inputs, all of them deviate from the default baseline. As a result, they will still be protected by the original “dirty” validation mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -100,8 +101,9 @@ fn edited_or_invalid_new_snippet_fields_leave_clean_baseline() {
     assert!(!invalid_sort_order.matches_empty_baseline(false));
 }
 
-/// 无 `category` 的已保存用户片段展开后分类输入应为空串（规范化为 `None`），
-/// 不得因强填 `"custom"` 导致展开即误判脏稿。
+/// For user segments that have been saved without a `category`, the categorized output should be an
+/// empty string (normalized as `None`). It is important to avoid misclassifying clean manuscripts
+/// due to forced assignment of `"custom"`.
 ///
 /// @author kongweiguang
 #[test]
@@ -146,7 +148,7 @@ fn saved_snippet_without_category_stays_clean_when_category_field_is_empty() {
     ));
 }
 
-/// 只满足 CommandsView 组合所需的空会话端口；不伪造任何终端能力。
+/// Only the empty session ports required by the CommandsView combination are satisfied; no terminal capabilities are forged.
 ///
 /// @author kongweiguang
 struct EmptySnippetSessionService;
@@ -306,10 +308,11 @@ impl SessionService for EmptySnippetSessionService {
     }
 }
 
-/// 真实 CommandsView 回归：
-/// 1) 无 `category` 用户片段加载后不得误判脏稿；
-/// 2) 新建空白片段在紧凑右栏与宽工作台间迁移宿主不破坏干净基线；
-/// 3) 删除收敛调用 `reset_snippet_editor_draft` 后关闭编辑弹层并清空全部输入草稿。
+/// Real CommandsView Regression: 1) No `category` user segments should be loaded without proper
+/// validation to avoid errors in dirty drafts; 2) New blank segments should be moved between the
+/// compact right rail and the wide workspace without damaging the clean baseline; 3) After deleting
+/// convergent calls involving `reset_snippet_editor_draft`, close the popover and clear all input
+/// drafts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -358,7 +361,7 @@ fn commands_view_no_category_host_migration_and_delete_reset_stay_clean(app: &mu
 
     visual.update(|window, app| {
         view.update(app, |view, cx| {
-            // P0-3a: 无 category 用户片段展开不得填入 "custom" 或误判脏稿。
+            // P0-3a: No user segments of category P0-3a should be marked as "custom" or incorrectly identified as "dirty".
             view.set_compact_layout(true, window, cx);
             view.install_snippet(saved_without_category, window, cx);
             assert!(
@@ -370,7 +373,7 @@ fn commands_view_no_category_host_migration_and_delete_reset_stay_clean(app: &mu
                 "opening a saved snippet without category must not mark draft dirty"
             );
 
-            // P0-2: 模拟编辑并进入删除确认，随后删除收敛重置必须关闭弹层并清空所有草稿输入。
+            // P0-2: Simulate the editing process, then proceed to confirmation of deletion. After deletion, it is necessary to turn off the popover and clear all draft inputs.
             view.compact_detail = Some(CommandsSection::Snippets);
             view.set_snippet_editor_open(true, cx);
             view.snippet_title
@@ -393,7 +396,7 @@ fn commands_view_no_category_host_migration_and_delete_reset_stay_clean(app: &mu
                 "reset_snippet_editor_draft must return form to clean empty baseline"
             );
 
-            // P0-3b: 紧凑态新建空白片段后迁移到宽态，不得破坏空白新建基线。
+            // P0-3b: After creating a new empty segment in the compact state, it should be migrated to the wide state. It is not allowed to destroy the empty segment during this process.
             view.install_new_snippet(None, window, cx);
             assert!(!view.snippet_draft_is_dirty(cx));
             view.set_compact_layout(false, window, cx);

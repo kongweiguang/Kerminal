@@ -1,6 +1,6 @@
-//! Workspace 持久化 pane 与真实 terminal session 的短期运行态映射。
+//! The Workspace persistence panel maintains a mapping between the short-term runtime state of the panel and the actual terminal session.
 //!
-//! SessionId、快照和连接目标只保留在进程内；持久化 snapshot 仍只保存冻结的 pane ID/target。
+//! SessionId, snapshot, and connection targets are only retained within the process. The persistent snapshot still only stores the frozen pane ID/target.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest};
 
 use super::session_queue::{SnapshotRequestGate, SnapshotRequestToken};
 
-/// Pane 的实际资源阶段；恢复失败不会被替换成本机默认 shell。
+/// The actual resource state of Pane; failure to restore will not result in the replacement of the default shell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RuntimePanePhase {
     RestorePending,
@@ -34,7 +34,7 @@ pub(super) enum RuntimePanePhase {
     CloseFailed,
 }
 
-/// Root 用此错误决定提示和重试，不携带连接错误正文或持久化路径。
+/// Root uses this error to determine whether to display a prompt and attempt a retry. It does not include the details of the connection error, nor any persistent paths related to that error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum WorkspaceRuntimeError {
     InvalidSnapshot,
@@ -49,7 +49,7 @@ pub(super) enum WorkspaceRuntimeError {
     OrphanCleanupGenerationExhausted,
 }
 
-/// 单个持久化 pane 的真实资源状态；SessionId 从不写回 WorkspaceSessionPane。
+/// The actual resource status of a single persistent pane. The SessionId is never written back to WorkspaceSessionPane.
 pub(super) struct RuntimeTerminalPane {
     pub tab_id: TabId,
     pub persisted: WorkspaceSessionPane,
@@ -58,38 +58,38 @@ pub(super) struct RuntimeTerminalPane {
     /// Only a naturally retired view can regain read-only history access after close cleanup fails.
     pub retired_history_binding: Option<UiSessionBinding>,
     pub target: Option<SessionTarget>,
-    /// 最近一次引擎快照的网格；已结束历史 resize 只更新此值，不伪装为 PTY ACK。
+    /// The grid of the last engine snapshot; the resized operation has been completed. Only this value is updated, and it is not disguised as a PTY ACK.
     pub view_size: TerminalSize,
     pub size: TerminalSize,
-    /// 仅代表已成功 ACK 的 resize；失败或待处理尺寸不能覆盖该值。
+    /// It only represents the resized values that have been successfully acknowledged by the server. Failed or pending resized values cannot overwrite this value.
     pub pending_resize: Option<TerminalSize>,
-    /// 独立记录只读历史重排，避免把历史画布尺寸混入运行态 PTY 确认尺寸。
+    /// Independently record read-only historical data, avoiding the need to incorporate the dimensions of the historical canvas into the running state’s PTY confirmation process.
     pub pending_history_view_resize: Option<TerminalSize>,
     pub snapshot: Option<RenderSnapshot>,
-    /// 只缓存当前 session 已通过快照门禁的目录；resize 清画面不清元数据，不写回持久工作区。
+    /// Only the directories that have been passed through the snapshot gate during the current session are cached. Metadata related to resized screens is cleared and not written back to the persistent workspace.
     pub current_working_directory: Option<Arc<str>>,
-    /// Pane 级安全状态供分屏占位直接显示，避免只在窗口全局 status 丢失失败归属。
+    /// The Pane-level security status is displayed directly in the split pane, preventing the loss of ownership due to only the global window status being lost.
     pub status: Option<SharedString>,
     pub last_snapshot_error: bool,
-    /// 外部目标由 pane owner 持有；失败重试或关闭失败时不能提前释放临时连接 scope。
+    /// External targets are owned by the pane owner. Temporary connections cannot be released in advance in case of failures or retries.
     pub external_lease: Option<ExternalTargetLease>,
-    /// 临时连接只存在于本进程，保存边界按 pane/tab identity 过滤。
+    /// Temporary connections exist only within this process. The saved boundaries are filtered based on the identity of each pane/tab.
     pub transient: bool,
-    /// 外部启动的 SFTP follow-up 只在 terminal session 首次就绪后消费一次。
+    /// The SFTP follow-up process initiated from the outside only consumes resources once, and that is only when the terminal session is fully ready.
     pub open_sftp_after_connect: bool,
     snapshot_gate: SnapshotRequestGate,
     snapshot_in_flight: Option<InFlightSnapshot>,
     snapshot_dirty: bool,
 }
 
-/// 单 pane 同时只允许一个快照 RPC；session 与 token 一起防止旧回执清除新请求。
+/// A single pane allows only one snapshot RPC at a time; sessions and tokens together prevent the deletion of old receipts to accommodate new requests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct InFlightSnapshot {
     session_id: SessionId,
     token: SnapshotRequestToken,
 }
 
-/// 将失去 pane 绑定的完整 session owner 按值传入，保留 lease 同一性且不新增分配。
+/// Pass in the value of the session owner who is no longer bound to the pane. Maintain the lease relationship without assigning any new resources.
 ///
 /// @author kongweiguang
 pub(super) struct OrphanCleanupInput {
@@ -104,7 +104,7 @@ pub(super) struct OrphanCleanupInput {
     pub(super) transient: bool,
 }
 
-/// 资源已经创建但无法安全绑定回原 pane 时的可见清理 owner；lease 随真实 close ACK 才释放。
+/// The resource has been created, but it cannot be safely bound back to the original pane. The visibility of the “cleanup owner” is also not available in this case. The lease will only be released along with the actual close acknowledgment.
 pub(super) struct OrphanCleanupSession {
     pub tab_id: TabId,
     pub pane_id: PaneId,
@@ -115,20 +115,20 @@ pub(super) struct OrphanCleanupSession {
     pub status: SharedString,
     pub external_lease: Option<ExternalTargetLease>,
     pub transient: bool,
-    /// 每次开始清理递增，拒绝前一轮迟到的 close 回执。
+    /// Every time we start the cleanup process, we reject any late “close” receipts from the previous round.
     pub cleanup_generation: u64,
-    /// 同一个真实 SessionId 同时只允许一个 close future 执行。
+    /// Only one close future operation can be performed using the same real SessionId at a time.
     pub cleanup_in_flight: bool,
 }
 
-/// 完整运行态按值持有租约、快照门禁和 pane 阶段；转移期间不会产生关闭回执。
+/// In the fully operational state, values are held in terms of leases, snapshots, and gate stages. No closure receipts are generated during the transition period.
 pub(super) struct DetachedRuntimeTab {
     pub(super) tab_id: TabId,
     pub(super) layout: TerminalLayoutNode,
     pub(super) panes: Vec<(PaneId, RuntimeTerminalPane)>,
 }
 
-/// terminal pane 映射表；外部 Tab 生命周期成功后再插入或移除资源。
+/// Terminal pane mapping table; resources can be inserted or removed after the external tab’s lifecycle is completed.
 pub(super) struct WorkspaceRuntime {
     panes: HashMap<PaneId, RuntimeTerminalPane>,
     pane_by_session: HashMap<SessionId, PaneId>,
@@ -137,7 +137,7 @@ pub(super) struct WorkspaceRuntime {
 }
 
 impl WorkspaceRuntime {
-    /// 只摘取完整且未处于关闭中的标签；逐 pane 校验结束后才变更映射，不调用会话关闭。
+    /// Only tags that are complete and not currently closed are selected. The mapping is changed only after each pane is verified, and the session closure is not invoked.
     ///
     /// @author kongweiguang
     pub fn detach_terminal_tab(
@@ -202,7 +202,7 @@ impl WorkspaceRuntime {
         })
     }
 
-    /// 在改变控制器前预检所有运行态身份，确保目标拒绝时源载荷仍然完整。
+    /// Before changing the controller, perform a pre-check on all currently running instances. This ensures that even if the target fails, the source payload remains intact.
     ///
     /// @author kongweiguang
     pub fn can_insert_detached_terminal_tab(&self, detached: &DetachedRuntimeTab) -> bool {
@@ -231,8 +231,11 @@ impl WorkspaceRuntime {
             }))
     }
 
-    /// 先验证目标中的全部身份，再按值接管 pane；推进原门禁代次以拒绝旧窗口迟到快照。
-    /// 失败时将完整载荷装箱返回，既保留回滚所有权，也避免在成功路径放大错误值。
+    /// First, verify all identities in the target, then take control of the pane based on the
+    /// values. Proceed to roll back the previous generation of gatekeepers to reject any late
+    /// snapshots from the old windows. In case of failure, return the complete payload intact,
+    /// ensuring that the rollback ownership is preserved, and avoiding the propagation of incorrect
+    /// values along the successful path.
     ///
     /// @author kongweiguang
     pub fn insert_detached_terminal_tab(
@@ -256,7 +259,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 从已校验的 v3 快照恢复 terminal pane 意图，SFTP/文件 tab 留给各自 feature owner。
+    /// Restore the terminal pane intent from the verified v3 snapshot. The SFTP/File tab will be assigned to their respective feature owners.
     pub fn from_snapshot(
         snapshot: &WorkspaceSessionSnapshot,
     ) -> Result<Self, WorkspaceRuntimeError> {
@@ -287,7 +290,7 @@ impl WorkspaceRuntime {
         Ok(runtime)
     }
 
-    /// 先把 reducer 的候选 pane 放入运行态占位；它不会改持久快照，直到资源创建成功。
+    /// First, put the candidate pane of the reducer into the running state placeholder. It will not modify the persistent snapshot until the resource creation is successful.
     pub fn register_pending_pane(
         &mut self,
         tab_id: TabId,
@@ -324,7 +327,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 在资源创建前保留窗口测得的网格，避免恢复 resolver 用默认尺寸启动 PTY。
+    /// Retain the grid data measured during window creation before resource creation. This helps prevent the resolver from starting PTY with default dimensions after restoration.
     pub fn set_pending_size(
         &mut self,
         pane_id: &PaneId,
@@ -347,17 +350,17 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 保留工作区完整递归树，避免新 tab 或拆分 pane 被降级成默认单 pane 布局。
+    /// Retain the complete recursive tree of the workspace to prevent new tabs or split panes from being downgraded to the default single pane layout.
     pub fn register_tab_layout(&mut self, tab_id: TabId, layout: TerminalLayoutNode) {
         self.layouts_by_tab.insert(tab_id, layout);
     }
 
-    /// 查询该 tab 当前实际布局；缺失时调用方必须显示失败，不能合成单 pane 回退。
+    /// Query the current actual layout of this tab; if it is missing, the caller must display an error message, and the fallback cannot be combined into a single pane.
     pub fn tab_layout(&self, tab_id: &TabId) -> Option<&TerminalLayoutNode> {
         self.layouts_by_tab.get(tab_id)
     }
 
-    /// 只在 session 仍绑定同一 Ready pane 时允许 watcher 刷新，拒绝旧会话事件借 PaneId 跟随替代资源。
+    /// The watcher is allowed to refresh only when the session is still bound to the same Ready pane. Old session events are rejected, and PaneId is used to track alternative resources.
     ///
     /// @author kongweiguang
     pub fn snapshot_session_is_current(&self, pane_id: &PaneId, session_id: &SessionId) -> bool {
@@ -366,8 +369,10 @@ impl WorkspaceRuntime {
         })
     }
 
-    /// 重连可能保留 SessionId，因此必须同时撤销旧快照票据与目录基线；旧帧仍供视觉过渡。
-    /// 仅接受明确的当前 pane/session，避免迟到生命周期事件清空替代会话的目录。
+    /// Reconnecting may retain the SessionId, so it is necessary to revoke both the old snapshot
+    /// tickets and the directory baseline simultaneously. The old frames can still be used for
+    /// visual transition purposes. Only the current pane/session is accepted, to avoid clearing the
+    /// directory that replaces the session due to late lifecycle events.
     ///
     /// @author kongweiguang
     pub fn invalidate_session_snapshot(
@@ -389,8 +394,10 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 左键继承只使用本代已确认的元数据；首帧明确无目录时仍允许调用方使用启动参数。
-    /// 不以 dirty 或 resize 作为门禁，避免持续输出和普通窗口调整打断一键分屏。
+    /// The left-click inheritance only uses the metadata that has been confirmed for this
+    /// generation. When there is no directory in the first frame, the caller is still allowed to
+    /// use the startup parameters. Avoid using “dirty” or “resize” as gate operations, as this may
+    /// interrupt the split pane function during normal window adjustments.
     ///
     /// @author kongweiguang
     pub fn pane_directory_is_current(&self, pane_id: &PaneId) -> bool {
@@ -399,7 +406,7 @@ impl WorkspaceRuntime {
         })
     }
 
-    /// 视口滚动与绝对跳转开始前撤销在途绘制代次，避免旧视口快照短暂覆盖新引擎视口。
+    /// Cancel the in-progress rendering generation before viewport scrolling and absolute navigation begin, to prevent old snapshot images from temporarily covering the new engine viewport.
     ///
     /// @author kongweiguang
     pub fn invalidate_snapshot_for_viewport_change(
@@ -421,7 +428,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 只在 Ready pane 或精确保留历史票据的 CloseFailed pane 中请求脏快照，避免重复 RPC 和错误复活。
+    /// Only request dirty snapshots in the Ready pane or the CloseFailed pane where historical tickets are carefully retained, to avoid duplicate RPC calls and errors.
     ///
     /// @author kongweiguang
     pub fn snapshot_needs_refresh(&self, pane_id: &PaneId) -> bool {
@@ -432,12 +439,12 @@ impl WorkspaceRuntime {
         })
     }
 
-    /// tab 关闭并提交后移除对应布局，保留其它 pane 的运行态和 layout。
+    /// After closing and submitting a tab, the corresponding layout is removed, while the other panes remain active and in their original layout.
     pub fn remove_tab_layout(&mut self, tab_id: &TabId) {
         self.layouts_by_tab.remove(tab_id);
     }
 
-    /// 绑定 pane 级资源 owner，直到真实关闭成功或 pending pane 明确移除才释放 lease。
+    /// The lease is retained until the actual shutdown is completed, or the corresponding pane is explicitly removed. This ensures that the resource is properly managed throughout the process.
     pub fn set_resource_owner(
         &mut self,
         pane_id: &PaneId,
@@ -453,7 +460,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 将 pane 的可见状态与一次性 follow-up 关联到稳定身份，防止异步错误显示到别的 pane。
+    /// Associate the visibility of certain panes with specific actions, ensuring that asynchronous errors are only displayed in the relevant panes. This helps prevent errors from being shown in other panes.
     pub fn set_status(
         &mut self,
         pane_id: &PaneId,
@@ -467,7 +474,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 登记 SSH 成功后的单次 SFTP 意图；只有 session 进入 Ready 后才可消费。
+    /// The single SFTP request after successful SSH registration; it can only be used once the session has reached the “Ready” state.
     pub fn set_open_sftp_after_connect(
         &mut self,
         pane_id: &PaneId,
@@ -481,7 +488,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 取走一次性 follow-up；重复或迟到 session 通知不能重复打开 SFTP。
+    /// The one-time follow-up notification has been removed. For repeated or delayed sessions, please note that SFTP cannot be opened again.
     pub fn take_open_sftp_after_connect(
         &mut self,
         pane_id: &PaneId,
@@ -493,7 +500,7 @@ impl WorkspaceRuntime {
         Ok(std::mem::take(&mut pane.open_sftp_after_connect))
     }
 
-    /// 即使创建代次已失效，也将未能关闭的 session 绑定到原 pane 供用户重试清理。
+    /// Even if the creation of generations is no longer valid, the sessions that have not been closed will still be bound to the original pane, allowing users to try to clean them up again.
     pub fn retain_cleanup_session(
         &mut self,
         pane_id: &PaneId,
@@ -527,8 +534,9 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 失败空白候选只有在没有 session 与 orphan owner 时才能直接丢弃。
-    /// 关闭、取消与新建终端都会做同一判断，集中到这里避免各自漏掉一种资源所有者。
+    /// Failed blank candidates can only be discarded directly when there are no sessions or orphan
+    /// owners. Closing, canceling, and creating new terminals will all trigger the same judgment,
+    /// ensuring that no resource owner is overlooked.
     ///
     /// @author kongweiguang
     pub fn has_no_session_or_orphan(&self, pane_id: &PaneId) -> bool {
@@ -536,9 +544,11 @@ impl WorkspaceRuntime {
             && self.orphan_cleanup_for_pane(pane_id).next().is_none()
     }
 
-    /// 关闭失败但 pane 已不在任何已提交布局时，把它残留的 session/target/snapshot 原子移交给
-    /// orphan cleanup owner。先摘除 pane 映射再登记，避免不可见的失败 pending 永久占用资源门禁；
-    /// 只接受 CloseFailed 且 session 仍精确映射到该 pane 的运行态。
+    /// The close operation failed, but the pane is no longer part of any submitted layout. The
+    /// remaining session/target/snapshot data is handed over to the orphan cleanup owner. First,
+    /// remove the pane mapping before registering it, to avoid permanently occupying resources due
+    /// to invisible failed pending states. Only those with the status “CloseFailed” and whose
+    /// sessions are still accurately mapped to the pane are accepted for closing.
     ///
     /// @author kongweiguang
     pub fn move_close_failed_pane_to_orphan_cleanup(
@@ -585,7 +595,7 @@ impl WorkspaceRuntime {
         Ok(session_id)
     }
 
-    /// 在 pane 已被替换或移除时仍保留真实 owner；按值接收 DTO 保留 lease 与状态字段原有所有权。
+    /// The actual owner remains intact even when the pane is replaced or removed. The DTO is received based on the value provided, and both the lease and status fields retain their original ownership.
     ///
     /// @author kongweiguang
     pub fn retain_orphan_cleanup(
@@ -625,8 +635,10 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 新建 tab 的持久化硬失败时原子移交 Ready owner，避免无 Tab 会话失去可重试清理入口。
-    /// 仅允许精确 session 映射、有效目标和单 pane 布局，防止误移走已有或分屏资源。
+    /// When the persistence of the new tab fails, the atomic transfer is initiated to the Ready
+    /// owner, preventing sessions without a tab from losing the opportunity for retry cleanup. Only
+    /// precise session mapping, valid targets, and single-pane layouts are allowed to avoid
+    /// accidentally removing existing or split-pane resources.
     ///
     /// @author kongweiguang
     pub fn move_ready_pane_to_orphan_cleanup(
@@ -668,7 +680,7 @@ impl WorkspaceRuntime {
             return Err(WorkspaceRuntimeError::InvalidSnapshot);
         }
 
-        // 所有可能失败的校验都在取走资源前完成；以下同步变更将唯一 owner 从 pane 转给 orphan。
+        // All verification steps that could lead to failure are completed before resources are taken away. The following synchronization change will transfer the unique owner from one object to another.
         let owner = self
             .panes
             .remove(pane_id)
@@ -694,7 +706,7 @@ impl WorkspaceRuntime {
         Ok(session_id)
     }
 
-    /// 为精确 session ID 预约一次清理；代次和 in-flight 门禁阻止双击与迟到回执串 owner。
+    /// To reserve a cleanup for the precise session ID; generation and in-flight gate prevent double clicks and late receipt strings from affecting the owner.
     pub fn begin_orphan_cleanup(
         &mut self,
         session_id: &SessionId,
@@ -717,7 +729,7 @@ impl WorkspaceRuntime {
         Ok(generation)
     }
 
-    /// close 收到明确成功 ACK 后才释放该代次 owner 和其 external lease。
+    /// Only after receiving a clear success ACK will the generation be released, along with its owner and external lease.
     pub fn finish_orphan_cleanup(
         &mut self,
         session_id: &SessionId,
@@ -730,7 +742,7 @@ impl WorkspaceRuntime {
         self.orphan_cleanup.remove(session_id)
     }
 
-    /// 失败或执行器取消时恢复可重试状态，保留原 session ID、目标和 lease owner。
+    /// When a failure occurs or the executor cancels the operation, it can be restored to a retryable state. The original session ID, target, and lease owner are retained.
     pub fn fail_orphan_cleanup(
         &mut self,
         session_id: &SessionId,
@@ -748,19 +760,19 @@ impl WorkspaceRuntime {
         true
     }
 
-    /// 返回所有脱离原 pane 但仍需清理的 session，供 Root 提供明确状态和重试入口。
+    /// Return all sessions that have been detached from their original panes but still need to be cleaned up. This allows the Root to obtain clear information about these sessions and provide opportunities for retrying them.
     pub fn orphan_cleanup_sessions(
         &self,
     ) -> impl Iterator<Item = (&SessionId, &OrphanCleanupSession)> {
         self.orphan_cleanup.iter()
     }
 
-    /// 按稳定 session ID 查询 orphan owner；不存在时不从活动 pane 猜测替代资源。
+    /// Query the orphan owner based on the stable session ID. If no such owner exists, no alternative resources will be attempted to be allocated from the active pool.
     pub fn orphan_cleanup(&self, session_id: &SessionId) -> Option<&OrphanCleanupSession> {
         self.orphan_cleanup.get(session_id)
     }
 
-    /// 按原 tab 查询清理 owner，关闭流程不得把迟到 session 绑定到同 ID 的新 tab。
+    /// Query the cleanup owner using the original tab. If the process is terminated, do not attempt to bind any delayed sessions to a new tab with the same ID.
     pub fn orphan_cleanup_for_tab(
         &self,
         tab_id: &TabId,
@@ -770,7 +782,7 @@ impl WorkspaceRuntime {
             .filter(move |(_, owner)| &owner.tab_id == tab_id)
     }
 
-    /// 按原 pane 查询清理 owner，允许 pane 占位显示失败并重试 close。
+    /// Query the cleanup owner based on the original pane. Allow the pane to display the failure result and retry the operation. Close the pane if necessary.
     pub fn orphan_cleanup_for_pane(
         &self,
         pane_id: &PaneId,
@@ -780,7 +792,7 @@ impl WorkspaceRuntime {
             .filter(move |(_, owner)| &owner.pane_id == pane_id)
     }
 
-    /// 返回临时 tab/pane 身份供工作区保存投影过滤，不把临时目标放进持久模型。
+    /// Return to the temporary tab/pane identity for saving projection filters in the workspace, without storing the temporary targets in the persistent model.
     pub fn transient_ids(
         &self,
     ) -> (
@@ -805,8 +817,10 @@ impl WorkspaceRuntime {
         (tabs, panes)
     }
 
-    /// 绑定真实 session 时清掉上个实例的目录缓存，防止复用 PaneId 把旧目录投给新连接。
-    /// 重试保留原 PaneId，但禁止重复 session 占用；新会话不沿用旧快照增量基线。
+    /// When binding a real session, clear the directory cache of the previous instance to prevent
+    /// reusing the same PaneId and assigning the old directory to new connections. Retry keeping
+    /// the original PaneId, but prohibit duplicate sessions from occupying it; new sessions will
+    /// not use the old snapshot incremental baseline.
     ///
     /// @author kongweiguang
     pub fn install_session(
@@ -848,7 +862,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 在连接创建前保存经过明确解析的目标，使连接失败时仍可按原目标重试。
+    /// Save the explicitly parsed target before establishing the connection. This ensures that if the connection fails, the system can still retry using the original target.
     pub fn set_restore_target(
         &mut self,
         pane_id: &PaneId,
@@ -869,7 +883,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 首帧与后续快照共用身份和 revision 门禁；只有接受后才缓存该实例的目录元数据。
+    /// The first frame and subsequent snapshots share the same identity and revision gate. Only after acceptance will the directory metadata of the instance be cached.
     ///
     /// @author kongweiguang
     pub fn accept_initial_snapshot(
@@ -901,7 +915,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 创建目标失败时仍保留 pane 和原 target，让 renderer 展示失败并允许用户显式重试。
+    /// If creating the target fails, the pane and original target will still be retained. This allows the renderer to display the failure status, and users can explicitly attempt to retry the operation.
     pub fn mark_restore_failed(&mut self, pane_id: &PaneId) -> Result<(), WorkspaceRuntimeError> {
         let pane = self
             .panes
@@ -916,10 +930,12 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 仅把精确匹配的失败空 pane 重新置为待测量；连接目标和资源所有权仍由原操作持有。
+    /// Only those empty panes that fail to match exactly are reset to be measured again. The connection targets and resource ownership remain as they were before the operation.
     ///
-    /// Root 还须在调用前核对操作 Entry、取消/延迟关闭及 orphan owner；此处不创建 session、发起 IO
-    /// 或清理窗口级错误，避免把用户主动重试伪装成先前资源操作已成功。
+    /// Root must also verify the operation entry, cancellation/delayed closure, and orphan owner
+    /// before calling the function. No sessions should be created, no IO operations should be
+    /// initiated, and window-level errors should not be cleared. This prevents users from retrying
+    /// unnecessarily, as if the previous resource operations were successful.
     /// @author kongweiguang
     pub fn rearm_failed_split_for_measurement(
         &mut self,
@@ -943,7 +959,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 只有实际尺寸不同且未存在相同请求时才排队，避免 Canvas 重绘重复 resize。
+    /// Queuing is only performed when the actual dimensions differ, and there are no identical requests available. This prevents unnecessary redrawing and resizing of the canvas.
     pub fn resize_needs_enqueue(
         &self,
         pane_id: &PaneId,
@@ -959,7 +975,7 @@ impl WorkspaceRuntime {
         Ok(pane.size != size && pane.pending_resize != Some(size))
     }
 
-    /// 历史画布只按 engine view 尺寸去重；已有不同目标在途时允许排队恢复到较早尺寸。
+    /// The historical canvas is only reindexed based on the engine view’s dimensions. If there are multiple targets in transit at the same time, they can be queued to revert to a earlier version of their dimensions.
     ///
     /// @author kongweiguang
     pub fn history_view_resize_needs_enqueue(
@@ -978,7 +994,7 @@ impl WorkspaceRuntime {
             && (pane.view_size != size || pane.pending_history_view_resize.is_some()))
     }
 
-    /// 记录已入队的只读网格调整；它与 live PTY 的 pending ACK 独立，关闭时可分别撤销。
+    /// Read-only grid adjustments that have been recorded and assigned to the team are now available. These adjustments are independent of the pending ACKs in live PTY. They can be canceled individually when the feature is turned off.
     ///
     /// @author kongweiguang
     pub fn mark_history_view_resize_pending(
@@ -997,7 +1013,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 只在只读 view resize 成功后更新快照网格，保留真实 PTY 尺寸和持久工作区状态。
+    /// The snapshot is updated only after the read-only view resizing is successful, ensuring that the actual PTY size and the persistent workspace state are retained.
     ///
     /// @author kongweiguang
     pub fn complete_history_view_resize(
@@ -1028,7 +1044,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 记录已接受进入 session FIFO 的尺寸，不把尚未获得 PTY ACK 的值当成已确认状态。
+    /// Records the sizes that have been accepted to enter the session FIFO. Values that have not yet received a PTY ACK are not considered to be confirmed.
     pub fn mark_resize_pending(
         &mut self,
         pane_id: &PaneId,
@@ -1045,7 +1061,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 会话退休为可读历史时撤销未回执的 PTY resize 标记，不能把旧 writer 当作仍待确认。
+    /// The session retirement removes the PTY resize markers that are not acknowledged, and cannot treat the old writer as still pending confirmation.
     ///
     /// @author kongweiguang
     pub fn clear_pending_transport_resize_after_exit(
@@ -1064,7 +1080,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 队列退休时把历史尺寸标记复位到仍在途的真实目标，避免已撤销的末项永久阻塞重排。
+    /// When the queue members retire, their historical sizes are reset to the actual sizes of the items that are still in transit. This prevents any previously removed items from causing permanent blockages or rearrangements in the queue.
     ///
     /// @author kongweiguang
     pub fn reset_pending_history_view_resize_after_queue_cancel(
@@ -1086,9 +1102,9 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 按真实 RPC 回执提交 pane 尺寸；resize 后保留最后一帧供重绘过渡，直到新网格快照到达。
+    /// Submit the pane size based on the actual RPC confirmation. After resizing, retain the last frame for rendering the transition until the new grid snapshot is available.
     ///
-    /// 旧帧仅作视觉连续性的临时内容，快照代次仍失效且尺寸门禁拒绝旧回执，避免闪成恢复占位或误认旧网格。
+    /// The old frames serve only as temporary content for visual continuity. The snapshot generation remains invalid, and the size restrictions of the gate prevent the use of the old receipts. This helps avoid situations where the system reverts to the previous placeholder or misidentifies the old grid.
     ///
     /// @author kongweiguang
     pub fn complete_resize(
@@ -1120,7 +1136,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 每 pane 单独追踪快照请求；在途时合并后续变化，禁止同一 pane 并发快照 RPC。
+    /// Each pane tracks snapshot requests separately; changes during transit are merged together. Concurrent snapshot RPC operations for the same pane are prohibited.
     ///
     /// @author kongweiguang
     pub fn begin_snapshot(
@@ -1156,8 +1172,11 @@ impl WorkspaceRuntime {
         Ok(Some((session_id, token, request)))
     }
 
-    /// 输出可能先于异步 view binding 到达；保留 dirty 并等绑定补读，避免唯一一次输出永久丢帧。
-    /// Closing 和无历史票据的 CloseFailed 不进入补读流程，绑定也必须属于当前 tab/pane/session。
+    /// The output can arrive before the asynchronous view binding does. It’s important to keep
+    /// track of any “dirty” state and wait for the binding to be resolved properly, so as to avoid
+    /// losing any frames due to one-time outputs. Closures without any historical records, or those
+    /// marked as “CloseFailed”, do not need to be rescheduled. Additionally, the bindings must
+    /// belong to the current tab/pane/session.
     ///
     /// @author kongweiguang
     pub fn prepare_bound_snapshot(
@@ -1181,7 +1200,7 @@ impl WorkspaceRuntime {
                 || pane.retired_history_binding.as_ref() == Some(binding))
     }
 
-    /// 隐藏或尚未安装绑定的 pane 只记录 dirty，恢复可见且绑定完成后读取引擎当前视口。
+    /// The hidden or uninstalled panels only record data related to “dirty” states. Once they are restored to visible state and properly bound, the engine will read the current viewport information.
     ///
     /// @author kongweiguang
     pub fn defer_snapshot(&mut self, pane_id: &PaneId) -> Result<(), WorkspaceRuntimeError> {
@@ -1196,7 +1215,7 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
-    /// 完成对应的在途请求并返回是否需补读；失败保留 dirty，等待显式重试或重新可见。
+    /// Determine whether to retry the ongoing request or not. If it fails, keep the state as “dirty” until a explicit retry or new opportunity becomes available.
     ///
     /// @author kongweiguang
     pub fn finish_snapshot_request(
@@ -1236,8 +1255,10 @@ impl WorkspaceRuntime {
         }
     }
 
-    /// 只接受 session、尺寸、代次及 revision 均有效的快照，旧回执也不能改目录。
-    /// 目录随当前 engine 快照缓存，跨 resize 保留，但不触发持久化或 Agent 重新绑定。
+    /// Only snapshots that are valid in terms of session, size, generation, and revision are
+    /// accepted. Old receipts cannot be used to change the directory. The directory is cached with
+    /// the current engine snapshot and remains intact even during resizing. However, this does not
+    /// trigger any persistence or re-binding of the Agent.
     ///
     /// @author kongweiguang
     pub fn accept_snapshot(
@@ -1266,7 +1287,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 失败也必须匹配当前在途 token，避免旧代次错误污染新请求；同绑定失败等待事件，换代才补读。
+    /// Failure must also match the currently in-transit token to avoid old-generation errors contaminating new requests. Similar to binding failure waiting events, only after a new generation is completed can the issue be resolved.
     ///
     /// @author kongweiguang
     pub fn mark_snapshot_failed(
@@ -1293,7 +1314,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 标记关闭中但保留映射，关闭失败时可以恢复同一 session 而不另起终端。
+    /// The marker indicates that the operation is currently being performed, but the mapping remains intact. If the operation fails, the same session can be resumed without having to start the process anew.
     pub fn begin_close(&mut self, pane_id: &PaneId) -> Result<SessionId, WorkspaceRuntimeError> {
         let pane = self
             .panes
@@ -1318,7 +1339,7 @@ impl WorkspaceRuntime {
         Ok(session_id)
     }
 
-    /// close 错误保留 SessionId 和快照，界面可显示失败并再次请求真实关闭。
+    /// When a close error occurs, keep the SessionId and snapshot. The interface will display the failure message, and you can request a real close again.
     pub fn mark_close_failed(
         &mut self,
         pane_id: &PaneId,
@@ -1335,8 +1356,10 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 用户明确选择保留关闭失败的终端后，同一 session 必须恢复可交互状态；
-    /// 只接受仍有 session 的 CloseFailed，避免把已失去资源的 pane 伪装成 Ready。
+    /// After the user explicitly chooses to keep the terminated terminal running, that session must
+    /// be restored to a interactive state. Only those sessions that still have active connections
+    /// can be closed successfully. It is important to avoid treating panes that have lost their
+    /// resources as being in a “Ready” state.
     ///
     /// @author kongweiguang
     pub fn keep_close_failed_pane(&mut self, pane_id: &PaneId) -> bool {
@@ -1347,7 +1370,7 @@ impl WorkspaceRuntime {
             return false;
         }
         pane.phase = RuntimePanePhase::Ready;
-        // 关闭失败文案会持续提示“重试关闭”；用户已明确保留，清理它以免误导再次误触关闭。
+        // If the attempt to close fails, a message stating “Please try again” will continue to appear. Users have explicitly requested that this feature be disabled, to avoid any potential confusion or accidental clicks.
         pane.status = None;
         true
     }
@@ -1395,7 +1418,7 @@ impl WorkspaceRuntime {
         })
     }
 
-    /// 只有实际 close 成功后才移除运行态资源；持久布局是否删 pane 由 controller 另行提交。
+    /// Only when the actual close operation is successful will the resources in the running state be removed. Whether to delete the persistent layout or not is determined by the controller separately.
     pub fn remove_closed_session(
         &mut self,
         pane_id: &PaneId,
@@ -1413,7 +1436,7 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// pane 布局 close 已提交后删除其空运行态占位；失败的真实 close 必须先被解决。
+    /// After the pane layout is closed, its placeholder will be deleted during runtime. If it fails, the real close must be resolved first.
     pub fn remove_empty_pane(&mut self, pane_id: &PaneId) -> Result<bool, WorkspaceRuntimeError> {
         let pane = self
             .panes
@@ -1426,22 +1449,22 @@ impl WorkspaceRuntime {
         Ok(true)
     }
 
-    /// 返回 pane 当前不可变投影供 Root 构造 WorkspaceRender，不把 entity 或 snapshot 缓存在 controller。
+    /// Returns the currently immutable projection of the pane, which is used by Root to create WorkspaceRender. No caching of entities or snapshots is performed in the controller.
     pub fn panes(&self) -> impl Iterator<Item = (&PaneId, &RuntimeTerminalPane)> {
         self.panes.iter()
     }
 
-    /// 按 pane identity 只读运行态，根视图用它生成 renderer 投影而不复制 session 映射。
+    /// Operating in read-only mode based on the pane identity. The root view is used to generate the renderer projection, without copying any session mappings.
     pub fn pane(&self, pane_id: &PaneId) -> Option<&RuntimeTerminalPane> {
         self.panes.get(pane_id)
     }
 
-    /// 找到拥有该运行态 session 的 pane，避免根据活动 Tab 猜测输入或关闭目标。
+    /// Find the panel that contains the running session. Avoid guessing the target by relying on the active tab.
     pub fn pane_for_session(&self, session_id: &SessionId) -> Option<&PaneId> {
         self.pane_by_session.get(session_id)
     }
 
-    /// 通过 pane 明确取 SessionId；pending/failed pane 返回 None 而不回退到其它终端。
+    /// The SessionId is obtained through the "Pane" section; the "Pending/Failed" section returns None without falling back to other terminals.
     pub fn session_for_pane(&self, pane_id: &PaneId) -> Option<&SessionId> {
         self.panes.get(pane_id)?.session_id.as_ref()
     }
@@ -1488,7 +1511,7 @@ fn runtime_pane_has_view_access(pane_id: &PaneId, pane: &RuntimeTerminalPane) ->
 }
 
 impl Default for WorkspaceRuntime {
-    /// 没有有效 session 文档时以空映射开始，Root 再显式载入 Missing/Loaded 用例结果。
+    /// When there is no valid session document, an empty mapping is used as a starting point. The results of Missing/Loaded use cases are then explicitly loaded by Root.
     fn default() -> Self {
         Self {
             panes: HashMap::new(),

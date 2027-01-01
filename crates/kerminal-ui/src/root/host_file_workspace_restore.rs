@@ -1,4 +1,4 @@
-//! 宿主恢复与目录实体装配；窗口只负责视图，I/O 仍走共享执行器。
+//! The host resumes assembly with the directory entity; the window is only responsible for the view, while I/O operations are still handled by the shared executor.
 //!
 //! @author kongweiguang
 
@@ -14,10 +14,12 @@ use super::*;
 use kerminal_application::{connections::management::ManagedHost, workspace::WorkspaceTargetRef};
 use kerminal_domain::connections::RemoteProtocol;
 
-/// 未确认协议的界面文案。
+/// Interface text for the unconfirmed agreement.
 ///
-/// `AppError` 的公开上下文只接受静态字符串，因此错误对象保留固定中文作为日志与兜底；
-/// 真正展示给用户的失败/状态文案在这里按当前语言选择中英文。
+/// The public context of `AppError` only accepts static strings. Therefore, error objects retain
+/// fixed Chinese text for logging and fallback purposes. The failure/status messages that are
+/// actually displayed to users are presented in both English and Chinese, depending on the selected
+/// language.
 fn unconfirmed_protocol_message() -> SharedString {
     crate::locale::text(
         "主机目录尚未同步，无法确认协议；已保留材料，请刷新后重试",
@@ -25,12 +27,14 @@ fn unconfirmed_protocol_message() -> SharedString {
     )
 }
 
-/// 容器能力被禁用时的双语展示文案。
+/// Bilingual description when container capabilities are disabled.
 ///
-/// 门禁拒绝复用既有 `ContainersDisabled` 到 `AppError` 的映射，而 `AppError` 的公开
-/// 上下文只接受静态字符串，因此错误对象仍保留固定中文服务日志与兜底；展示层必须在
-/// 渲染时按当前语言重新选择，否则英文界面会出现中文状态。这里只覆盖容器能力一项，
-/// 协议禁用等既有错误文案保持不变。
+/// The gate refuses to reuse the mappings from `ContainersDisabled` to `AppError`. The public
+/// context of `AppError` only accepts static strings. Therefore, the error objects still retain
+/// fixed Chinese service logs and fallback options. The display layer must re-select according to
+/// the current language during rendering; otherwise, the English interface will show Chinese
+/// status. Only the container capabilities are covered in this update. Other error messages, such
+/// as those related to protocol disables, remain unchanged.
 ///
 /// @author kongweiguang
 pub(super) fn container_capability_disabled_message(
@@ -44,11 +48,14 @@ pub(super) fn container_capability_disabled_message(
     }
 }
 
-/// 把门禁拒绝转换成当前语言的展示文案。
+/// Please convert the text “gate” into the current language for display.
 ///
-/// 容器能力禁用和协议未确认都需要替换静态中文：`AppError` 只接受静态字符串，若展示
-/// 层直接复用会在英文界面出现中文状态。这两项各自复用本文件已有的双语文案函数，
-/// 与恢复路径的提示保持一致；协议禁用等已稳定提示仍沿用 `AppError` 的公开上下文。
+/// Both “Container capability disabled” and “Protocol not confirmed” require the use of static
+/// strings for representation. Only static strings are accepted. If these values are reused
+/// directly in the display, Chinese text will appear on the English interface. These two scenarios
+/// utilize the existing dual-language functions in this file, ensuring consistency with the prompts
+/// related to recovery paths. For stable prompts related to protocol disables, the `AppError`
+/// context is still used.
 ///
 /// @author kongweiguang
 pub(super) fn file_workspace_gate_display_message(
@@ -59,20 +66,23 @@ pub(super) fn file_workspace_gate_display_message(
         FileWorkspaceTargetGate::ContainersDisabled => {
             container_capability_disabled_message(crate::locale::current_language()).into()
         }
-        // 与 `finish_unconfirmed_host_workspace` 共用同一文案，避免同一失败原因在
-        // 不同收尾路径上出现中英文漂移。
+        // Share the same text with `finish_unconfirmed_host_workspace` to avoid discrepancies in
+        // Chinese and English due to the same failure reasons occurring on different cleanup paths.
         FileWorkspaceTargetGate::ProtocolUnconfirmed => unconfirmed_protocol_message(),
         _ => error.public_message().into(),
     }
 }
 
 impl RootView {
-    /// 内部缓冲先登记真实身份，后台恢复不能把其活动文档投影成新的顶层导航。
+    /// Internal buffering requires registration of the actual identity first. Backend restoration cannot be used to project active documents into the new top-level navigation structure.
     ///
-    /// 文件工作区经 SFTP 读取远程目录；SSH 端点还复用 SSH 连接单元。导航快照能确认
-    /// 协议时同步完成冻结判定；快照缺失且 SSH 被禁用时，不能把未知协议直接当成失败，
-    /// 也不能当成纯 SFTP 放行，而是转交主机配置读取做权威确认。确认期间保留 Pending
-    /// 与原材料，不创建任何远端实体。
+    /// The file workspace is accessed from the remote directory via SFTP; the SSH endpoint also
+    /// utilizes the SSH connection unit. Navigating the snapshot allows for the confirmation of
+    /// synchronization completion during protocol validation; when snapshots are missing and SSH is
+    /// disabled, unknown protocols cannot be simply dismissed as failures, nor can they be allowed
+    /// to proceed through SFTP alone. Instead, they must be transferred to the host configuration
+    /// for authoritative verification. During this confirmation period, Pending and raw materials
+    /// are retained, and no new remote entities are created.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn ensure_host_file_workspace(
@@ -114,11 +124,14 @@ impl RootView {
         self.restore_host_file_workspace(id, None, window, cx);
     }
 
-    /// 恢复判定通过后装配文档并收尾；权威确认回执也续接到同一入口。
+    /// After the cleanup is completed, the assembly documents are updated and the cleanup process is finalized. The authoritative confirmation receipts are also sent through the same entry point.
     ///
-    /// `confirmed` 只代表本次流程刚取得的权威协议结论，不写入任何长期状态；它随
-    /// 激活与目录装配传递，避免同一流程在导航快照仍缺失时立即重复读取主机配置。
-    /// 任何失败仍保留原 descriptor，避免把未完成的远端读取伪装成成功。
+    /// `confirmed` only represents the authoritative protocol conclusions obtained during this
+    /// process. It is not written into any long-term state. It is transferred along with the
+    /// activation and directory assembly, to avoid re-reading the host configuration immediately
+    /// when the navigation snapshot is still missing within the same process. Any failures will
+    /// still retain the original descriptor, preventing incomplete remote reads from being
+    /// misrepresented as successful operations.
     ///
     /// @author kongweiguang
     fn restore_host_file_workspace(
@@ -244,12 +257,16 @@ impl RootView {
         }
     }
 
-    /// 快照无法确认协议时，用主机配置读取做一次权威判定；UI 线程不等待磁盘读取。
+    /// When the snapshot cannot confirm the protocol, the host configuration is used for authoritative determination; the UI thread does not wait for disk reading.
     ///
-    /// 只做在途去重而不缓存结论：同一 Root/Tab/目标/用途的并发激活复用当前请求，任何
-    /// 回执、关闭或目标变化后都移除条目；后续再次需要目录时重新确认，避免把旧协议
-    /// 结论带过配置变更。读取失败不能降级成“非持久主机”，否则配置异常会被伪装成
-    /// 可放行目标并触发远端 I/O。
+    /// Only handling of duplicate entries during transmission, without caching any results.
+    /// Conclusion: Concurrent activations of the same Root/Tab/destination/usage can reuse existing
+    /// requests. Entries will be removed upon any changes in feedback mechanisms, closures, or
+    /// destination settings. If the directory is needed again later, it must be re-confirmed to
+    /// avoid carrying over outdated configurations from one configuration change to another. Failed
+    /// reads should not be downgraded to a “non-persistent host” status, otherwise configuration
+    /// errors might be misdiagnosed as allowing targets to operate, thereby triggering remote I/O
+    /// operations.
     ///
     /// @author kongweiguang
     fn start_host_protocol_confirmation(
@@ -261,16 +278,16 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let WorkspaceTargetRef::Ssh { host_id } = &target else {
-            // 纯判定只有 SSH 目标会进入未确认分支；其它形状按既有失败语义收尾。
+            // In pure determination, only the SSH target will enter the unconfirmed branch; other cases will be handled according to the existing failure semantics.
             self.finish_unconfirmed_host_workspace(id, &purpose, cx);
             return;
         };
         let Some(hosts) = self.services.hosts.clone() else {
-            // 未装配主机管理时不能伪造协议结论；保留材料并沿用既有未确认文案。
+            // When the host management functions are not enabled, it is not possible to forge any protocol conclusions. It is recommended to keep the existing materials and continue using the unverified documents as they are.
             self.finish_unconfirmed_host_workspace(id, &purpose, cx);
             return;
         };
-        // 在途表以 Root 实体 ID 区分窗口；同一持久 TabId 在另一个窗口恢复时不能互相阻塞。
+        // Windows are distinguished by the Root entity ID. The same persistent TabId cannot cause interference when restored in another window.
         let owner = cx.entity_id().as_u64();
         let Some(token) = begin_protocol_confirmation(owner, id, &target, &purpose) else {
             return;
@@ -291,15 +308,16 @@ impl RootView {
                 root.apply_host_protocol_confirmation(&id, &target, &receipt, result, window, cx);
             });
             if applied.is_err() {
-                // 窗口或 Root 实体已释放时 UI 回调不会执行；在途项必须由发起方清除，
-                // 否则注册表会留下永远不会被消费的条目。
+                // When a window or root entity is released, the UI callback will not be executed.
+                // Items that are still in transit must be removed by the originator; otherwise,
+                // registry entries that remain will never be consumed.
                 take_protocol_confirmation(receipt.owner, &id, receipt.token, &target);
             }
         })
         .detach();
     }
 
-    /// 无法发起权威读取时的收尾：恢复失败保留材料；目录装配只提示并保持 Ready。
+    /// Unable to perform the cleanup when authoritative reading is not possible: The recovery fails, and the materials are retained. The directory remains marked as "Ready".
     ///
     /// @author kongweiguang
     fn finish_unconfirmed_host_workspace(
@@ -321,18 +339,21 @@ impl RootView {
                 );
             }
             ProtocolConfirmationPurpose::Directory { .. } => {
-                // Ready 是已落地的恢复结果；这里只缺目录实体，不能把它改成失败页。
+                // “Ready” indicates that the recovery process is successful and has completed. All that’s left is to handle the directory entities properly; the page cannot be marked as failed yet.
                 self.status = Some(unconfirmed_protocol_message());
                 cx.notify();
             }
         }
     }
 
-    /// 回执先在途消费，再复核在途 token、目标与 Tab 状态，最后按用途应用。
+    /// The receipt is first verified during the transmission process. Then, the ongoing token and the status of the target and tab are rechecked. Finally, it is applied according to its intended use.
     ///
-    /// 关闭、替换、目标变化或退出只清理自己的在途条目，不创建 pane；读取失败保留
-    /// 可恢复材料并给出失败，显式重试会重新发起确认而不是复用失败结论。目录用途
-    /// 的回执只在用户仍停留在发起确认的目录时生效，避免旧回执切走中心页。
+    /// Closing, replacing, changing the target, or exiting will only clean up items that are still
+    /// in transit. No new panes will be created. If the read operation fails, the recoverable
+    /// materials will be retained, and an error message will be displayed. An explicit retry will
+    /// re-initiate the process, rather than using the same failed conclusions. The receipt for
+    /// directories is only effective when the user is still in the directory where the confirmation
+    /// was initiated. This prevents old receipts from being cleared from the central page.
     ///
     /// @author kongweiguang
     fn apply_host_protocol_confirmation(
@@ -344,11 +365,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 回执必须回到发起确认的同一个 Root；否则不能消费其它窗口的在途项。
+        // The receipt must be sent back to the same root from which the confirmation was initiated. Otherwise, it will be impossible to consume items that are still in transit in other windows.
         if receipt.owner != cx.entity_id().as_u64() {
             return;
         }
-        // 无论结果如何先消费自己的在途项；token/目标不匹配说明已有更新请求，直接丢弃。
+        // Regardless of the outcome, it’s necessary to consume any tokens that are still in transit first. If the token matches the target but there are no updates available, then those tokens can be discarded directly.
         if !take_protocol_confirmation(receipt.owner, id, receipt.token, target) {
             return;
         }
@@ -357,7 +378,7 @@ impl RootView {
             Ok(None) => HostProtocolLookup::Unpersisted,
             Err(_) => HostProtocolLookup::Failed,
         };
-        // 宿主已进入退出流程时不再启动新的恢复动作，避免借用正在释放的实体。
+        // When the host enters the exit process, no new recovery actions will be initiated to avoid borrowing entities that are currently being released.
         if self.host_shutdown_requested {
             return;
         }
@@ -393,8 +414,10 @@ impl RootView {
                     return;
                 };
                 if let Some((failure, error)) = gate.rejection() {
-                    // 协议禁用是当前配置结论；不缓存为可复用放行，重新启用后显式重试
-                    // 会重新确认。
+                    // The protocol is disabled as per the current configuration. If caching is not
+                    // enabled, it can be reused and allowed to function normally. Upon re-enabling
+                    // the protocol, a explicit retry will be performed, and the status will be
+                    // reconfirmed accordingly.
                     self.finish_workspace_file_restore(
                         id,
                         Err(failure),
@@ -406,9 +429,12 @@ impl RootView {
                 self.restore_host_file_workspace(id, Some(lookup), window, cx);
             }
             ProtocolConfirmationPurpose::Directory { item } => {
-                // 目录回执只对仍处于前台的文件工作区生效。用户已切到终端或其它标签时，
-                // 强行激活会清掉共享编辑器的当前文档、为非活动 Tab 建 pane 并抢占中心页；
-                // 这里直接丢弃，用户再次点击目录会重新确认。
+                // The directory receipt only applies to the file workspace that is still in the
+                // foreground. When the user switches to the terminal or another tab, forced
+                // activation will clear the current document in the shared editor, create a new
+                // pane for the inactive tab, and occupy the central page. This information will be
+                // discarded, and the user will need to confirm it again when they click on the
+                // directory.
                 let tab_is_active = self
                     .workspace_controller
                     .as_ref()
@@ -443,7 +469,7 @@ impl RootView {
                     return;
                 };
                 if let Some((_, error)) = gate.rejection() {
-                    // Ready 已成立，只是当前配置不允许该目录；保留恢复结果供启用后重试。
+                    // Ready has been established, but the current configuration does not allow access to this directory. The recovery results will be retained for retrying after the function is enabled.
                     self.status = Some(file_workspace_gate_display_message(gate, &error));
                     cx.notify();
                     return;
@@ -453,10 +479,11 @@ impl RootView {
         }
     }
 
-    /// 目录实体按内部稳定 ID 缓存，切文件或重复激活不会再次扫描目录。
+    /// Directory entities are cached based on their internal stable IDs. Therefore, when files are deleted or activated again, the directory will not be scanned once more.
     ///
-    /// `confirmed` 是本次流程刚取得的权威协议结论；同一流程的恢复回执把它带下来，
-    /// 使同步建 pane 路径不必在导航快照仍缺失时重新读取配置。
+    /// `confirmed` is the authoritative agreement conclusion obtained during this process. Bringing
+    /// down the recovery receipt of the same process allows the synchronization creation pane path
+    /// to avoid re-reading the configuration when the snapshot is still missing.
     ///
     /// @author kongweiguang
     fn ensure_host_directory(
@@ -471,7 +498,7 @@ impl RootView {
         if self.workspace_files.directories.contains_key(&key) {
             return Ok(());
         }
-        // 只在闭包内借用 runtime，协议门禁与 Entity 构造需要按当前目标重新读取 Root 状态。
+        // The runtime is only borrowed within the closure. For protocol gatekeeping and entity construction, it is necessary to read the root state again according to the current target.
         let (target, path, lease, origins) = {
             let runtime = self
                 .workspace_files
@@ -496,9 +523,13 @@ impl RootView {
                 workspace_origins(owner, state),
             )
         };
-        // 门禁必须早于 FilesPane 创建：面板一构造就会订阅并读取远端目录，失败后再撤销
-        // 也无法收回 I/O。同步路径不等待导航补同步，而是按现有快照、主机配置确认与冻结
-        // 启用视图拒绝，保证恢复路径得出的权威结论能贯穿后续目录装配。
+        // The gate must be created before the FilesPane is created: The panel will subscribe to and
+        // read the remote directory as soon as it is constructed. If it fails, the operation cannot
+        // be undone, and no I/O can be recovered. The synchronization path does not wait for the
+        // navigation to synchronize; instead, it confirms and freezes based on the existing
+        // snapshot and host configuration. Enabling view rejection ensures that the authoritative
+        // conclusions derived from the recovery path are applicable to subsequent directory
+        // assemblies.
         if let Some((_, error)) = self
             .file_workspace_gate_with_protocol(&target, confirmed, cx)
             .rejection()
@@ -540,10 +571,12 @@ impl RootView {
         Ok(())
     }
 
-    /// 宿主的目录和文档共用一个中心 surface，但只激活当前内容而不重建另一类状态。
+    /// The host's directory and documents share the same central surface, but only the current content is activated, without reconstructing other states.
     ///
-    /// 外部调用只有导航快照这一条协议来源，因此先不携带权威结论；目录装配若仍遇到
-    /// 快照缺失，会在下面重新发起确认，而不是复用上次恢复留下的结论。
+    /// The only protocol source for external calls is the navigation snapshot. Therefore, no
+    /// authoritative conclusions will be provided at this time. If the directory assembly still
+    /// encounters issues with missing snapshots, a new confirmation process will be initiated
+    /// below, rather than reusing the conclusions from the previous recovery attempt.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn activate_host_file_workspace(
@@ -555,7 +588,7 @@ impl RootView {
         self.activate_host_file_workspace_with_protocol(id, None, window, cx);
     }
 
-    /// 带本次流程权威结论的激活；结论只活到本次目录装配结束，不进入长期状态。
+    /// Activated with the authoritative conclusions of this process. These conclusions will only remain valid until the completion of this directory assembly process, and will not remain active in the long-term.
     ///
     /// @author kongweiguang
     fn activate_host_file_workspace_with_protocol(
@@ -565,9 +598,12 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 导航投影、恢复回执和故障页重试都会在恢复结果之后继续调用激活；失败或待定时
-        // 必须在这里闭环，否则会创建目录 pane、发起远端读取并把中心页切成编辑器，
-        // 覆盖已经呈现的故障文案。Ready 判定之外不改变任何中心状态。
+        // Navigation projection, recovery of receipts, and retries for error pages will continue to
+        // be activated after the recovery results are obtained. If there is a failure or pending
+        // status, it must be closed out here; otherwise, a directory pane will be created, remote
+        // reading will be initiated, and the central page will be converted into an editor,
+        // overwriting any existing error messages. No changes to the central state will occur
+        // outside of the “Ready” determination.
         if !matches!(
             self.workspace_files.restore_state(id),
             Some(WorkspaceFileRestoreState::Ready)
@@ -600,8 +636,10 @@ impl RootView {
             editor.update(cx, |editor, cx| editor.set_embedded_navigation(true, cx));
         }
         if let FileWorkspaceItem::Directory { id: item_id, .. } = item {
-            // 已缓存的目录 pane 不会再发起远端读取，无需为了同一个目标重复确认；只有
-            // 首次装配目录且快照缺失时才需要一次权威结论。
+            // The cached directory pane will no longer trigger remote reads, eliminating the need
+            // for repeated confirmation for the same target. Only when the directory is assembled
+            // for the first time and the snapshot is missing is a authoritative conclusion
+            // required.
             let directory_cached = self
                 .workspace_files
                 .directories
@@ -625,9 +663,12 @@ impl RootView {
             if let Some(editor) = self.file_editor_workspace.clone() {
                 editor.update(cx, |editor, cx| editor.deactivate_document(cx));
             }
-            // `ensure_host_directory` 内部的门禁保留作防御；这里在装配前用本次流程的
-            // 权威结论提前收尾，保证容器能力被禁用时仍先清空共享编辑器当前文档、按
-            // 当前语言给出状态，并且不创建任何目录 pane 或发起远端读取。
+            // `ensure_host_directory`'s internal gate is retained for defense purposes. Before
+            // assembly, the authority of this process is used to complete the cleanup process in
+            // advance. This ensures that when the container capabilities are disabled, the shared
+            // editor’s current document will still be cleared, and the status will be displayed
+            // according to the current language. Additionally, no directories or remote reads will
+            // be initiated.
             if !directory_cached {
                 let gate = self.file_workspace_gate_with_protocol(&target, confirmed, cx);
                 if let Some((_, error)) = gate.rejection() {
@@ -652,12 +693,14 @@ impl RootView {
     }
 }
 
-/// 文件工作区目标在创建目录实体前的冻结判定。
+/// The freeze determination of the file workspace target before creating the directory entity.
 ///
-/// 目录装配是同步路径，不能等待主机导航补同步；快照缺失时若 SSH 单元也被禁用，
-/// 纯判定先返回 `ProtocolUnconfirmed`，由恢复路径用主机配置读取做权威确认，确认
-/// 结果再回填给后续目录装配。容器目录经 SSH 执行并归属 containers 单元，两者缺一
-/// 都不得创建远端 pane。
+/// The directory assembly is a synchronous process, and it cannot wait for the host navigation to
+/// synchronize. If the snapshot is missing and the SSH unit is also disabled, the system will first
+/// return `ProtocolUnconfirmed`. The recovery path will then use the host configuration to make an
+/// authoritative confirmation. After confirmation, the result will be returned to subsequent
+/// directory assemblies. The container directory is executed via SSH and belongs to the containers
+/// unit. Neither can be missing in order to create a remote pane.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -668,10 +711,12 @@ pub(super) enum FileWorkspaceTargetGate {
     ProtocolUnconfirmed,
 }
 
-/// 快照缺失时 `load_host` 给出的权威协议结论。
+/// When the snapshot is missing, follow the authoritative protocol conclusions provided by `load_host`.
 ///
-/// `Unpersisted` 只表示该身份不是持久主机，涵盖 external/临时 lease 目标；它不能与
-/// `Failed` 合并，否则配置读取异常会被伪装成可放行的纯 SFTP 目标并发起远端 I/O。
+/// `Unpersisted` indicates that the identity represents a non-persistent host, including targets
+/// that use external or temporary leases. It cannot be combined with `Failed`; otherwise,
+/// configuration-related errors will be misrepresented as valid SFTP targets, allowing remote I/O
+/// operations to proceed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -681,11 +726,12 @@ pub(super) enum HostProtocolLookup {
     Failed,
 }
 
-/// 文件工作区目标的纯门禁判定；参数只来自导航快照与冻结启用视图，便于离线覆盖。
+/// The pure gate judgment for the file workspace target; parameters only come from navigation snapshots and frozen enabled views, making it convenient for offline overwriting.
 ///
-/// 快照明确为 SSH 主机时再要求 SSH 单元；快照给出其它协议（如纯 SFTP 主机）时只按
-/// SFTP 判定，避免把允许恢复的主机误判成 SSH 目标。容器目标始终带 host_id，因此
-/// 必须同时具备 SSH 能力与 containers 单元。
+/// When the snapshot explicitly refers to an SSH host, then an SSH unit is required. However, when
+/// the snapshot uses other protocols (such as a pure SFTP host), it is only determined based on
+/// SFTP. This prevents misidentifying hosts that are allowed for recovery as SSH targets. Container
+/// targets always include host_id, so both SSH capabilities and container units are necessary.
 ///
 /// @author kongweiguang
 pub(super) fn file_workspace_target_gate(
@@ -719,17 +765,21 @@ pub(super) fn file_workspace_target_gate(
                 FileWorkspaceTargetGate::Allowed
             }
         }
-        // Telnet/Serial/RDP/Unavailable 不是文件工作区目录目标；沿用原有放行，
-        // 不在这条同步路径推断额外的目标类别。
+        // Telnet/Serial/RDP/Unavailable are not targets within the file workspace directory. They
+        // continue to be allowed as per the original policy, and no additional target categories
+        // are inferred for them in this synchronization process.
         _ => FileWorkspaceTargetGate::Allowed,
     }
 }
 
-/// 用权威主机读取结论重判 SSH 文件工作区目标；读取失败返回 `None`，永不放行。
+/// Use the authoritative host to read the conclusions and re-evaluate the SSH file workspace target; if the reading fails, return `None`, and no further processing will be performed.
 ///
-/// 持久 SSH 主机仍要求 SSH 单元，禁用时沿用既有 `ProtocolDisabled(Ssh)`；纯 SFTP
-/// 主机和不在配置中的 external/临时目标只要求 SFTP，不伪造 SSH 依赖。容器与其它
-/// 目标不由这条确认路径改变语义，仍委托原纯判定处理。
+/// Persistent SSH hosts still require an SSH unit. If disabled, the existing
+/// `ProtocolDisabled(Ssh)` will continue to be used. Pure SFTP hosts, as well as those that are not
+/// part of the configuration (i.e., external/temporary targets), only require SFTP support, with no
+/// need to simulate SSH dependencies. The semantics of this confirmation path do not change for
+/// containers or other targets; they continue to be handled according to the original pure SFTP
+/// criteria.
 ///
 /// @author kongweiguang
 pub(super) fn file_workspace_confirmed_target_gate(
@@ -766,46 +816,51 @@ pub(super) fn file_workspace_confirmed_target_gate(
     }
 }
 
-/// 导航快照缺失时的权威确认只在途去重，不保留长期协议结论。
+/// The authoritative confirmation when the navigation snapshot is missing only applies to in-transit deduplication; it does not retain the conclusions of long-term protocols.
 ///
-/// 恢复、目录装配与后续激活每次需要目录时都可能重新确认；结论只随当前回执使用，
-/// 避免 Tab 关闭后永久占用进程级状态。Root 字段与 workspace_files 不在本次写入
-/// 范围，因此放在模块级注册表；键带上 Root 的实体 ID，避免多窗口恢复同一持久
-/// TabId 时互相阻塞或误消费，所有结果路径都会移除自己的条目。
+/// Each time it is necessary to restore the directory, an confirmation process is required. The
+/// results are only used for the current request, thereby avoiding the possibility of permanently
+/// occupying the process-level state after the window is closed. The Root field and workspace_files
+/// are not included in this write operation, so they are stored in the module-level registry. The
+/// key includes the actual ID of Root, to prevent conflicts or miscommunications when multiple
+/// windows attempt to use the same persistent TabId. All result paths will remove their own entries
+/// from the registry.
 type RootProtocolConfirmationKey = (u64, TabId);
 static PROTOCOL_CONFIRMATIONS: OnceLock<
     Mutex<BTreeMap<RootProtocolConfirmationKey, InFlightProtocolConfirmation>>,
 > = OnceLock::new();
 static NEXT_PROTOCOL_CONFIRMATION: AtomicU64 = AtomicU64::new(1);
 
-/// 一次在途确认的用途；失败时恢复与目录装配的收尾语义不同。
+/// The purpose of one-time confirmation during transit; when it fails, the semantics of cleanup and directory assembly are different.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ProtocolConfirmationPurpose {
-    /// 首次恢复：成功后写入 Ready 并继续文档装配。
+    /// First recovery: After successful completion, the system marks the state as “Ready” and continues with the document assembly process.
     Restore,
-    /// Ready 后的目录装配：成功后只创建目录实体，不改变恢复状态。
+    /// After the “Ready” step, only the directory entities are created. The recovery state remains unchanged.
     Directory { item: TabId },
 }
 
-/// 在途确认只保留 token、目标与用途；token 防止旧回执覆盖新请求。
+/// During the process, only the token, target, and purpose are retained. The token is used to prevent old notifications from overwriting new requests.
 struct InFlightProtocolConfirmation {
     token: u64,
     target: WorkspaceTargetRef,
     purpose: ProtocolConfirmationPurpose,
 }
 
-/// 回执应用所需的在途标识。
+/// The status of the message during transmission, which is required by the receipt application.
 ///
-/// 把 Root 实体 ID、token 与用途合并成一个请求回执，避免应用入口参数过多挤在一起
-/// 影响可读性；它只随一次异步任务流转，不进入任何长期状态。owner 用于校验回执仍
-/// 回到发起确认的同一个 Root，而不是共享同一持久 TabId 的其它窗口。
+/// Combining the Root entity ID, token, and purpose into a single request response prevents
+/// excessive use of application parameters, thereby improving readability. This structure is only
+/// involved during one asynchronous task and does not remain in any persistent state. The “owner”
+/// field ensures that the response is associated with the same Root from which the request
+/// originated, rather than other windows sharing the same persistent TabId.
 struct ProtocolConfirmationReceipt {
     owner: u64,
     token: u64,
     purpose: ProtocolConfirmationPurpose,
 }
 
-/// 注册表只在 UI 线程的短锁区间读写；锁中毒时恢复内部状态而不是让恢复流程 panic。
+/// The Registry is only read and written during the short lock periods of the UI thread. When lock poisoning occurs, the internal state is restored instead of causing the recovery process to panic.
 fn protocol_confirmations() -> std::sync::MutexGuard<
     'static,
     BTreeMap<RootProtocolConfirmationKey, InFlightProtocolConfirmation>,
@@ -816,7 +871,7 @@ fn protocol_confirmations() -> std::sync::MutexGuard<
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// 登记在途确认；同一 Root、Tab、目标与用途的重复激活复用现有请求而不重复读取。
+/// Registration is completed during the process; the same Root, Tab, target, and purpose can be reused for subsequent activations, avoiding unnecessary repeated requests.
 fn begin_protocol_confirmation(
     owner: u64,
     id: &TabId,
@@ -847,7 +902,7 @@ fn begin_protocol_confirmation(
     Some(token)
 }
 
-/// 消费自己的在途条目；token/目标不匹配说明已有更新请求，不能移除他人的条目。
+/// Consuming one’s own items in transit; tokens/targets do not match, indicating that there are already updated requests pending, and other people’s items cannot be removed.
 fn take_protocol_confirmation(
     owner: u64,
     id: &TabId,
@@ -871,10 +926,12 @@ fn take_protocol_confirmation(
 }
 
 impl FileWorkspaceTargetGate {
-    /// 把纯判定映射到既有恢复失败类别；`None` 表示放行。
+    /// Map the pure decision to the existing categories for failed recoveries; `None` indicates allowing the request to proceed.
     ///
-    /// 协议禁用复用统一文案；容器与快照缺失使用静态说明，避免把启停或导航未同步
-    /// 误报成配置删除，并明确保留原标签和材料供刷新后重试。
+    /// The unified text for disabling protocol reuse is missing for containers and snapshots. It is
+    /// necessary to provide static instructions to avoid misreporting start/stop or navigation
+    /// actions as configuration deletions. Additionally, it is important to retain the original
+    /// tags and materials for retrying after refresh.
     ///
     /// @author kongweiguang
     pub(super) fn rejection(self) -> Option<(WorkspaceRestoreFailure, AppError)> {
@@ -884,8 +941,9 @@ impl FileWorkspaceTargetGate {
                 Some(crate::root::workspace_sessions::workspace_protocol_disabled(protocol))
             }
             Self::ContainersDisabled => {
-                // 直接复用展示层文案，避免中文字面量出现两份后与英文分支漂移；
-                // `AppError` 的兜底文案仍固定为中文。
+                // Directly reuse the content of the display layer to avoid discrepancies between
+                // the Chinese and English texts after the amount of Chinese text doubles; the
+                // fallback content for `AppError` remains in Chinese.
                 Some(crate::root::workspace_sessions::workspace_unit_disabled(
                     container_capability_disabled_message(crate::locale::UiLanguage::ZhCn),
                 ))
@@ -901,10 +959,12 @@ impl FileWorkspaceTargetGate {
 }
 
 impl RootView {
-    /// 读取当前导航快照后按文件工作区目标做冻结门禁；目录创建与恢复共用同一判定。
+    /// After reading the current navigation snapshot, freeze the gate according to the target in the file workspace. The processes of creating and restoring directories use the same criteria.
     ///
-    /// 这条纯快照路径不查询在途或历史确认结论；快照缺失时仍以 `ProtocolUnconfirmed`
-    /// 表达“尚未确认”，由调用方按用途发起一次权威读取，避免把旧结论当成当前配置。
+    /// This snapshot-based path does not query any in-transit or historically confirmed results.
+    /// When the snapshot is missing, it still indicates “not confirmed” using
+    /// `ProtocolUnconfirmed`. The caller should initiate an authoritative read operation according
+    /// to its purpose, to avoid treating old results as current configurations.
     ///
     /// @author kongweiguang
     fn file_workspace_gate(
@@ -931,9 +991,9 @@ impl RootView {
         file_workspace_target_gate(target, host_protocol, protocol_enabled, containers_enabled)
     }
 
-    /// 把本次流程刚取得的权威结论用于同一次激活/目录装配；没有结论时退回快照判定。
+    /// Use the authoritative conclusions obtained during this process for the same activation/directory assembly operation. If there are no conclusions, revert to the snapshot-based decision-making.
     ///
-    /// 读取失败没有权威结论，必须保持“未确认”，不能回退到导航快照而放行远端 I/O。
+    /// There is no authoritative conclusion regarding the failure to read data. It is necessary to remain in a “unconfirmed” state, and it is not allowed to fall back to the navigation snapshot while allowing remote I/O to proceed.
     ///
     /// @author kongweiguang
     pub(super) fn file_workspace_gate_with_protocol(
@@ -951,7 +1011,7 @@ impl RootView {
         }
     }
 
-    /// 用注入的冻结启用视图重判权威协议结论；`None` 表示读取失败，绝不能被当成放行。
+    /// Re-evaluate the authoritative protocol conclusions using the frozen state at the time of injection. `None` indicates a failure in reading the data; such cases must never be treated as valid results.
     ///
     /// @author kongweiguang
     fn file_workspace_confirmed_gate(

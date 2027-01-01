@@ -1,4 +1,4 @@
-//! 文件树的惰性加载、端点隔离与可见选择回归。
+//! The lazy loading of the file tree, endpoint isolation, and visible selection have been reintroduced.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{
     identity::HostId,
 };
 
-/// 为模型测试创建规范远端端点，避免测试依赖本机路径分隔符。
+/// Create standardized remote endpoints for model testing purposes, to avoid relying on the local path separator during testing.
 ///
 /// @author kongweiguang
 fn remote_endpoint(host: &HostId, path: &str) -> FileEndpoint {
@@ -18,7 +18,7 @@ fn remote_endpoint(host: &HostId, path: &str) -> FileEndpoint {
     }
 }
 
-/// 用真实父 endpoint 构造目录项，固定树请求的父子路径校验边界。
+/// Construct directory entries using real parent endpoints, thereby ensuring consistent validation of parent-child path relationships in tree requests.
 ///
 /// @author kongweiguang
 fn remote_entry(parent: &FileEndpoint, name: &str, kind: FileEntryKind) -> FileEntry {
@@ -40,7 +40,7 @@ fn remote_entry(parent: &FileEndpoint, name: &str, kind: FileEntryKind) -> FileE
     }
 }
 
-/// 安装一个已完成的根列表，使后续测试只关注树模型的增量行为。
+/// Install a completed root list, so that subsequent tests focus only on the incremental behavior of the tree model.
 ///
 /// @author kongweiguang
 fn install_root(
@@ -53,7 +53,7 @@ fn install_root(
     tree.set_root_listing(root, generation, entries, true);
 }
 
-/// 完成一次目录读取，使用端点校验过的 listing 驱动懒加载缓存。
+/// After completing a directory read, use the endpoint-verified listing driver to lazily load the cached data.
 ///
 /// @author kongweiguang
 fn complete_directory(
@@ -77,7 +77,7 @@ fn complete_directory(
     ));
 }
 
-/// 折叠父目录会取消正在读取的后代、清除不可见选择并拒绝迟到结果。
+/// Folding the parent directory will cancel the currently reading descendants, clear any invisible selections, and reject late results.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn collapsing_directory_cancels_descendants_and_drops_hidden_selection() {
     tree.cancel_pending_requests();
 }
 
-/// 切换完整根 endpoint 会取消旧请求、清空旧端点选择并隔离其迟到响应。
+/// Switching to the full root endpoint will cancel the old requests, clear the old endpoint selection, and isolate any delayed responses.
 ///
 /// @author kongweiguang
 #[test]
@@ -176,7 +176,7 @@ fn changing_endpoint_rejects_old_response_and_selection() {
     );
 }
 
-/// 目录错误保留绑定原 endpoint 的重试行，重试创建新请求而不复用旧回执。
+/// The directory error persists, requiring the original endpoint to be reused for retrying the creation of a new request. No old responses are used in this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -233,7 +233,7 @@ fn failed_directory_has_explicit_retry_node() {
     assert!(!cancellation.cancelled.load(Ordering::Acquire));
 }
 
-/// 同名文件保留各自的完整远端 endpoint，批量选择不会退化成 basename 匹配。
+/// Files with the same name retain their individual remote endpoints. Batch selection will not result in any degradation of the matching process based on the basename.
 ///
 /// @author kongweiguang
 #[test]
@@ -279,7 +279,7 @@ fn same_name_entries_remain_distinct_by_full_endpoint() {
     );
 }
 
-/// 已选目录只吸收同一完整 endpoint 下的后代，不误合并相似路径或另一目标的同名项。
+/// The selected directory only includes descendants under the same full endpoint. It will not mistakenly merge similar paths or items with the same name from other targets.
 ///
 /// @author kongweiguang
 #[test]
@@ -339,7 +339,7 @@ fn selected_directory_coverage_respects_full_endpoint_identity() {
     ));
 }
 
-/// 树传输计划只保留所选目录根项，明确统计由目录任务覆盖的显式子项且不改原选择。
+/// The Tree Transfer Plan only retains the root items of the selected directories. It accurately counts the number of explicit items that are covered by the directory tasks, without changing the original selections.
 ///
 /// @author kongweiguang
 #[test]
@@ -399,7 +399,7 @@ fn tree_transfer_plan_queues_selected_directory_roots_once() {
     assert_eq!(tree.selected_entries(true).len(), 5);
 }
 
-/// 删除顺序对可见 DFS preorder 做栈式后序投影，父项晚于已选后代且兄弟顺序稳定。
+/// The deletion order involves applying a stack-based post-order projection to the visible DFS preorder. In this process, the order of parent nodes follows that of their selected descendants, and the order among siblings remains stable.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 外部用户名续接失败后的生产输入与重试回归。
+//! After the external username connection fails, the production input and retry processes will continue.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_application::platform::external_launch::{
     ExternalLaunchRequest, ExternalLaunchSource, ExternalTargetDraft,
 };
 
-/// 从实际模态的可访问性快照读取普通账号，避免测试通过直接写 owner 状态掩盖输入丢失。
+/// Read common accounts from the snapshot of actual modal accessibility, to avoid directly modifying the owner status after a successful test, which could lead to loss of input data.
 /// @author kongweiguang
 fn username_snapshot(
     visual: &mut VisualTestContext,
@@ -24,8 +24,9 @@ fn username_snapshot(
     })
 }
 
-/// 密码提示同样在 root prompt-only 卡片内显示进度和失败；取消后专用消息必须清理，
-/// 避免下一请求继承上一条错误。
+/// The password prompt also displays progress and failures on the root prompt-only card. After
+/// cancellation, any special messages must be cleared to prevent the next request from inheriting
+/// the previous errors.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn external_password_prompt_shows_progress_and_failure_inside_card(app: &mut TestAppContext) {
@@ -96,8 +97,10 @@ fn external_password_prompt_shows_progress_and_failure_inside_card(app: &mut Tes
     });
 }
 
-/// 临时目标注册明确失败时保留账号以便直接重试；取消仍清除该请求并释放模态。
-/// 提交中的输入通过真实键入验证冻结，避免依赖不向文本子节点继承的 disabled 快照属性。
+/// If the temporary target registration fails, the account will be retained for direct retrying;
+/// otherwise, the request will be canceled and the modal will be released. Inputs during submission
+/// are frozen through real-time verification, to avoid relying on disabled snapshot properties that
+/// do not inherit from text nodes.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn external_username_failure_preserves_input_for_retry(app: &mut TestAppContext) {
@@ -138,7 +141,7 @@ fn external_username_failure_preserves_input_for_retry(app: &mut TestAppContext)
     visual.simulate_input("operator");
     assert_eq!(username_snapshot(visual).value(), Some("operator"));
     for _ in 0..2 {
-        // 直接调用生产提交入口并在同一帧读取专用进度字段，避免测试泵把瞬时“提交中”状态错过。
+        // Directly call the production submission interface, and read the dedicated progress fields during the same frame. This helps prevent the test pump from missing the “submitting” state at that moment.
         visual.update(|window, app| {
             root.update(app, |root, cx| {
                 let panel = root.connections_panel.as_ref().unwrap().clone();

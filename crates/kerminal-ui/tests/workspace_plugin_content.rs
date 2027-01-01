@@ -1,4 +1,4 @@
-//! 扩展标签复用工作区保存和资源关闭门禁。
+//! Extend tag reuse in the workspace, and save resources while disabling the gate.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_ui::features::{
 };
 use serde_json::{Map, json};
 
-/// 保存结果未知时必须回读相同的扩展状态；关闭失败保留同一个资源操作供重试。
+/// When the saved result is unknown, it is necessary to read-back the same extended state. If the attempt to close fails, the same resource operation will be retained for retrying.
 /// @author kongweiguang
 #[test]
 fn extension_tab_saves_restores_and_closes_with_existing_gates() {

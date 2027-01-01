@@ -1,4 +1,4 @@
-//! 外部插件视图的窗口线程适配与不依赖 GPUI 的状态管理。
+//! GPUI factory boundary for built-in plugins; data contributions are still defined in application.
 //!
 //! @author kongweiguang
 

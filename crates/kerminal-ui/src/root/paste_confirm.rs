@@ -1,4 +1,4 @@
-//! 多行粘贴确认位于所有 pane 输入事件的共同入口，避免平台粘贴绕过用户设置。
+//! The multi-line paste function serves as a common entry point for all input events across various panels. This ensures that the platform’s paste functionality does not override user settings.
 //!
 //! @author kongweiguang
 
@@ -24,8 +24,9 @@ use crate::theme::ThemeTokens;
 const PREVIEW_LINES: usize = 4;
 const PREVIEW_LINE_CHARS: usize = 120;
 
-/// 弹框共享同一份文本，重绘只复制引用，避免大剪贴板随按钮数量反复分配。
-/// 确认不能改投重连或新选择的目标。
+/// The pop-up window shares the same text. Redrawing only copies the references, preventing the
+/// large clipboard from being allocated repeatedly with the number of buttons. It is confirmed that
+/// the target cannot be changed after reconnection or a new selection.
 struct PendingPaste {
     event: PaneTerminalInputEvent,
     input_id: EntityId,
@@ -34,7 +35,7 @@ struct PendingPaste {
     pending_broadcast_generation: Option<u64>,
 }
 
-/// 在所有系统剪贴板入口汇合处拦截，普通输入与单行粘贴继续走原有 FIFO。
+/// Intercept at the point where all system clipboard entries converge. Normal input and single-line paste will continue to follow the original FIFO mechanism.
 ///
 /// @author kongweiguang
 pub(super) fn intercept(
@@ -161,7 +162,7 @@ pub(super) fn intercept(
     true
 }
 
-/// 确认时再次核对完整 binding、输入实体及广播代次，不把迟到决定作用到新会话。
+/// Upon confirmation, recheck the complete binding, input entities, and broadcast generation. Do not apply the late decision to new sessions.
 ///
 /// @author kongweiguang
 fn finish(
@@ -194,7 +195,7 @@ fn finish(
     });
 }
 
-/// 同时要求原会话、owner、generation、实体及逻辑焦点一致，不能只比较设备或标签名称。
+/// It also requires that the original session, owner, generation, entity, and logical focus be consistent. It is not sufficient to compare only the names of devices or tags.
 ///
 /// @author kongweiguang
 fn target_is_current(
@@ -212,7 +213,7 @@ fn target_is_current(
     )
 }
 
-/// 粘贴决定只对发起时完整身份有效；相同 SessionId 的重连仍会更换 generation。
+/// The paste operation is only valid for the complete identity at the time of initiation. Reconnects with the same SessionId will still result in a change of generation number.
 ///
 /// @author kongweiguang
 fn input_target_matches(
@@ -224,7 +225,7 @@ fn input_target_matches(
     logical == Some(expected) && registered == Some(expected) && same_input_entity
 }
 
-/// CRLF 只计一次换行；尾随换行代表一个空行，预览按字符截断且不复制完整剪贴板。
+/// CRLF is only counted once for line breaking purposes. A line break followed by CRLF indicates an empty line. Previews are truncated at character boundaries, and no complete clipboard copies are created.
 ///
 /// @author kongweiguang
 fn preview(text: &str) -> (usize, String) {
@@ -257,7 +258,7 @@ fn preview(text: &str) -> (usize, String) {
     (count, shown)
 }
 
-/// 把各平台行结束符统一成空格，保留其余文本与末尾空行的语义。
+/// Uniformize the end characters of all platforms, keeping the semantics of any remaining text and empty lines at the end intact.
 ///
 /// @author kongweiguang
 fn single_line(text: &str) -> String {

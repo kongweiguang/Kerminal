@@ -1,4 +1,4 @@
-//! 片段页替换、continuation 串行化与迟到回执的真实请求票据边界。
+//! The boundary between fragment page replacement, continuation serialize, and the actual request tickets for late receipts.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use crate::features::commands::snippet_browser::{
 };
 use kerminal_application::commands::VersionedCommandDefinition;
 
-/// 使用真实目录投影覆盖同名不同来源的收藏回执，避免测试依赖展示排序。
+/// Use the real directory projection to overwrite the receipt for collections with the same name but different sources. This helps prevent issues related to sorting results due to test dependencies.
 ///
 /// @author kongweiguang
 fn favorite_test_item(key: &SnippetPreferenceKey) -> SnippetCatalogItem {
@@ -72,7 +72,7 @@ fn favorite_test_item(key: &SnippetPreferenceKey) -> SnippetCatalogItem {
     }
 }
 
-/// 回执使用真实偏好类型，以检查来源和目标收藏值都与写入请求一致。
+/// The reply message uses the actual preference values to ensure that both the source and target collection values match those specified in the request.
 ///
 /// @author kongweiguang
 fn favorite_test_receipt(key: &SnippetPreferenceKey, favorite: bool) -> SnippetPreference {
@@ -85,7 +85,7 @@ fn favorite_test_receipt(key: &SnippetPreferenceKey, favorite: bool) -> SnippetP
     }
 }
 
-/// 并发收藏的结果不属于目录查询代次；筛选更换后仍必须接收两个精确回执。
+/// The results of concurrent favorites do not belong to the generation of directory queries; after filtering, two exact receipts must still be received.
 ///
 /// @author kongweiguang
 #[test]
@@ -163,7 +163,7 @@ fn favorite_receipts_survive_filter_replacement_and_parallel_completion() {
     );
 }
 
-/// 错误来源或错误目标值的回执不能改变任何行，也不能留下永久忙碌状态。
+/// The receipts for error sources or incorrect target values cannot be changed in any way. Additionally, they should not cause the system to remain in a state of permanent activity.
 ///
 /// @author kongweiguang
 #[test]
@@ -192,7 +192,7 @@ fn favorite_receipt_requires_exact_identity_and_target_value() {
     }
 }
 
-/// 多个片段的失败要同时保留；重试一项或其他功能更新状态时不能吞掉其余反馈。
+/// Failures of multiple segments should be retained simultaneously. When retrying any function or updating its state, the remaining feedback should not be ignored.
 ///
 /// @author kongweiguang
 #[test]
@@ -228,7 +228,7 @@ fn favorite_errors_are_independent_and_preserve_unrelated_status() {
     assert!(errors.is_empty());
 }
 
-/// 同一已选片段只切换原位投影，运行变量草稿不触发跨片段保存门禁。
+/// The same selected segment only switches to the original projection mode. Running variables in a draft state does not trigger cross-segment save operations related to the gate.
 ///
 /// @author kongweiguang
 #[test]
@@ -250,7 +250,7 @@ fn selected_snippet_reopens_inline_preview_without_changing_its_key() {
     );
 }
 
-/// 区分片段搜索入口与需要由控件自身处理的普通或带额外修饰键输入。
+/// It is necessary to distinguish between the search interface for specific segments, and ordinary input methods or input methods with additional modifiers, which need to be processed by the control itself.
 ///
 /// @author kongweiguang
 #[test]
@@ -264,7 +264,7 @@ fn snippet_search_shortcut_accepts_local_search_keys_only() {
     assert!(!is_snippet_search_shortcut("f", true, false, false, true));
 }
 
-/// 复制模板前要求异步读回仍是界面展示的用户版本与定义。
+/// Before copying the template, it is necessary to ensure that the read-back operation occurs asynchronously. This ensures that the displayed version of the template matches the one defined in the system.
 ///
 /// @author kongweiguang
 #[test]
@@ -311,7 +311,7 @@ fn template_copy_rejects_changed_user_revision() {
     ));
 }
 
-/// 预览复制门禁允许普通命令，并拒绝任何带敏感值的展开结果。
+/// The preview copies the gate settings, allowing normal commands while rejecting any expanded results that contain sensitive values.
 ///
 /// @author kongweiguang
 #[test]
@@ -320,7 +320,7 @@ fn rendered_snippet_copy_rejects_sensitive_values() {
     assert!(!snippet_preview_copy_is_allowed(true));
 }
 
-/// 收起或改变来源后，迟到的 exact lookup 不能重新展开或借用同 ID 条目。
+/// After hiding or changing the source, the delayed exact lookup cannot be re-expanded or borrowed with entries with the same ID.
 ///
 /// @author kongweiguang
 #[test]
@@ -345,7 +345,7 @@ fn collapsed_or_other_origin_preview_rejects_late_lookup_receipt() {
     assert_eq!(loading, SnippetInlinePreview::Collapsed);
 }
 
-/// 新搜索和区段切换共用替换语义；旧回执不能清 loading 或覆盖最新页。
+/// Both new searches and section switching utilize the same replacement semantics. Old receipts cannot be cleared or overwritten by the latest pages.
 ///
 /// @author kongweiguang
 #[test]
@@ -420,7 +420,7 @@ fn query_and_section_replacements_cancel_old_pages_and_reject_late_receipts() {
     assert!(!loading);
 }
 
-/// 加载更多只允许单个 continuation；重复请求不能取消当前 continuation。
+/// Canceling the loading of more items only allows one continuation at a time. Repeated requests cannot cancel the current continuation.
 ///
 /// @author kongweiguang
 #[test]
@@ -469,7 +469,7 @@ fn continuation_is_deduplicated_without_cancelling_the_active_page() {
     assert!(loading);
 }
 
-/// 目录读取失败保留最近成功结果，同时将其标为旧筛选投影而非真实空目录。
+/// Failed to read the directory contents. The most recent successful results will be retained, but they will be marked as outdated filters instead of actually being empty directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -519,7 +519,7 @@ fn failed_catalog_query_keeps_last_success_and_exposes_retryable_error() {
     ));
 }
 
-/// continuation 失败时保留成功前页，并把重试定位在同一个 cursor 上。
+/// If the continuation fails, the pages that were successfully processed will be retained. The retry operation will continue from the same cursor.
 ///
 /// @author kongweiguang
 #[test]
@@ -562,7 +562,7 @@ fn failed_continuation_preserves_page_and_exact_retry_cursor() {
     ));
 }
 
-/// 只有匹配当前筛选的成功空页才能显示空态，避免输入搜索词后瞬间出现伪空结果。
+/// Only those pages that match the current filters will be displayed. This prevents the appearance of false results immediately after entering search terms.
 ///
 /// @author kongweiguang
 #[test]
@@ -573,7 +573,7 @@ fn empty_state_requires_a_successful_page_for_current_filter() {
     assert!(should_show_snippet_empty_state(0, false, false, true));
 }
 
-/// 成功的新筛选结果原子替换旧页并清除错误，旧筛选不会残留在身份元数据中。
+/// The successfully filtered results replace the old pages, and any errors are corrected. The old filters will no longer remain in the identity metadata.
 ///
 /// @author kongweiguang
 #[test]
@@ -615,7 +615,7 @@ fn successful_replacement_updates_loaded_filter_and_clears_error() {
     assert!(retry_cursor.is_none());
 }
 
-/// 另存内置定义必须得到独立身份，保留模板元数据，并再次清除敏感默认值。
+/// To save the built-in definitions, it’s necessary to obtain an independent identity, retain the template metadata, and reset all sensitive default values.
 ///
 /// @author kongweiguang
 #[test]
@@ -754,7 +754,7 @@ fn saving_builtin_as_user_preserves_source_and_sanitizes_sensitive_defaults() {
     ));
 }
 
-/// 只有可能已写入远端副本的失败才需要回读目录；取消和确定性拒绝不会产生条目。
+/// Only failures that have potentially been written to the remote copy require a read-back of the directory; cancels and deterministic rejections do not generate entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -782,7 +782,7 @@ fn builtin_copy_failure_refreshes_only_when_copy_may_exist() {
     }
 }
 
-/// 编辑器关闭门禁在保存、删除确认或切换待决时阻塞关闭；删除确认条不得因紧凑布局而被屏蔽导致死锁。
+/// When the editor closes the gate while saving, confirming deletion, or switching between pending tasks, it may cause a deadlock. The deletion confirmation bar should not be obscured due to a compact layout, otherwise it could lead to a deadlock.
 ///
 /// @author kongweiguang
 #[test]
@@ -794,7 +794,7 @@ fn snippet_delete_confirmation_and_close_gate_stay_consistent_across_layouts() {
     assert!(snippet_editor_close_blocked(false, true, false));
     assert!(snippet_editor_close_blocked(false, false, true));
 
-    // 删除确认展示仅取决于 confirm_snippet_delete，与 compact_layout 解耦。
+    // The confirmation display for deletion is determined solely based on confirm_snippet_delete. This separation from compact_layout makes the process more independent and flexible.
     assert!(crate::features::commands::render::should_render_snippet_delete_confirmation(true));
     assert!(!crate::features::commands::render::should_render_snippet_delete_confirmation(false));
 }

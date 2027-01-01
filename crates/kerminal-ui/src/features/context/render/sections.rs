@@ -1,4 +1,4 @@
-//! Context inspector 的分区布局与只读导航。
+//! The partition layout of the Context inspector and the read-only navigation.
 //!
 // @author kongweiguang
 
@@ -30,8 +30,10 @@ use super::{
     section_header,
 };
 
-/// 让状态名称与计数留在同一 chip 内，外层仅在窄栏换行，并保留稳定元素 ID。
-/// `id` 会把 GPUI `Div` 包装成 `Stateful<Div>`，所以对外返回消费端可直接嵌入的元素接口。
+/// The status name and count are kept within the same chip. The outer elements are only displayed
+/// when the narrow column is exceeded in length. The IDs of stable elements are also retained. `id`
+/// will wrap GPUI `Div` around `Stateful<Div>`, thereby providing a direct embeddable interface for
+/// consumers.
 ///
 /// @author kongweiguang
 fn render_runtime_counts(
@@ -88,7 +90,7 @@ fn render_runtime_counts(
 }
 
 impl ContextPanel {
-    /// 标签导航只请求 Root 切换视图；本机名称可读且 tooltip 保留原 ID，分支统一擦除元素类型。
+    /// The tag navigation only requires the Root view to be switched between. The name of the local device can be read, and the tooltip retains the original ID. All branch-related elements are uniformly removed.
     ///
     /// @author kongweiguang
     pub(super) fn render_workspace_section(
@@ -201,7 +203,7 @@ impl ContextPanel {
         section
     }
 
-    /// 位置一律显示其来源和置信度，持久目录不会冒充 shell 的实时 cwd。
+    /// The location will always include information about its source and confidence level. The persistent directory will not replace the current shell path.
     pub(super) fn render_location_section(
         &mut self,
         theme: ThemeTokens,
@@ -243,7 +245,7 @@ impl ContextPanel {
         section
     }
 
-    /// RDP 资源仅展示活动图形会话元数据；终端计数和 Shell 信息继续属于终端标签。
+    /// The RDP resources only display metadata related to the active session; the number of terminals and Shell information remain under the control of the terminal label.
     ///
     /// @author kongweiguang
     pub(super) fn render_resources_section(
@@ -381,7 +383,7 @@ impl ContextPanel {
         section
     }
 
-    /// 先展示右栏明确选中的 Agent，再展示当前 pane 的精确关联项，不猜测替代目标。
+    /// First, display the Agent that is clearly selected in the right rail. Then, show the exact associated items of the current pane. Do not guess the alternative target.
     pub(super) fn render_agent_section(
         &mut self,
         theme: ThemeTokens,
@@ -481,7 +483,7 @@ impl ContextPanel {
         section
     }
 
-    /// 显示 Root 显式选择的 Agent 状态；选择已失效时保留身份并告知用户，不回退到列表首项。
+    /// Display the status of the explicitly selected Agent for the Root; if the selected agent becomes invalid, retain its identity and inform the user, without reverting to the first item in the list.
     ///
     /// @author kongweiguang
     fn render_selected_agent(
@@ -578,7 +580,7 @@ impl ContextPanel {
             .child(details)
     }
 
-    /// 显示真实安全发现项；未连接索引与成功空结果使用不同文案。
+    /// Displays actual security findings. Different texts are used for unconnected indexes and successful empty results.
     pub(super) fn render_discoveries_section(
         &mut self,
         theme: ThemeTokens,
@@ -610,7 +612,7 @@ impl ContextPanel {
     }
 }
 
-/// 终端链接投影只显示验证后的短标签；过期快照中的候选一律禁用。
+/// The terminal link projection only displays the verified short tags; all candidates in expired snapshots are disabled.
 ///
 /// @author kongweiguang
 fn render_terminal_links(
@@ -716,7 +718,7 @@ fn render_terminal_links(
     content
 }
 
-/// 命令块状态与终端 URL 索引分开呈现，避免一侧刷新覆盖另一侧的来源结果。
+/// The status of command blocks is displayed separately from the terminal URL indices, ensuring that updates on one side do not overwrite results from the other side.
 ///
 /// @author kongweiguang
 fn render_command_summaries(
@@ -805,7 +807,7 @@ fn render_command_summaries(
     content
 }
 
-/// 链接来源只显示 OSC8 或普通文本索引类别，不将原始终端文本带入标签。
+/// The link source only displays either the OSC8 format or plain text indices. The original text of the source text is not included in the tags.
 ///
 /// @author kongweiguang
 fn link_source_label(source: crate::terminal_canvas::TerminalLinkSource) -> &'static str {
@@ -815,7 +817,7 @@ fn link_source_label(source: crate::terminal_canvas::TerminalLinkSource) -> &'st
     }
 }
 
-/// 英文来源标签与安全候选类型一一对应。
+/// The English-derived tags correspond one-to-one with the supported candidate types for security purposes.
 fn link_source_label_en(source: crate::terminal_canvas::TerminalLinkSource) -> &'static str {
     match source {
         crate::terminal_canvas::TerminalLinkSource::Osc8 => "OSC8 link",

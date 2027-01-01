@@ -1,4 +1,4 @@
-//! 命令工作区主布局与主题导航。
+//! Command workspace main layout and theme navigation.
 //!
 //! @author kongweiguang
 
@@ -34,8 +34,12 @@ pub(in crate::features::commands) use snippets::should_render_snippet_delete_con
 mod workflows;
 
 impl Render for CommandsView {
-    /// 右栏在片段与工作流间通过页头分段开关双向切换，既保留完整工作流入口又避免额外导航条占高；
-    /// 根层与状态条沿用统一材质与语义令牌，右栏使用局部中性色阶避免影响同实体的中央工作区呈现。
+    /// The right rail can be switched between the segment and workflow through the header
+    /// segmentation switch. This allows for maintaining the complete workflow interface while
+    /// avoiding the need for an additional navigation bar that would take up too much space. The
+    /// root layer and status bar use a unified material and semantic tokens. The right rail uses a
+    /// local neutral color scale to ensure that it does not affect the appearance of the central
+    /// workspace of the same entity.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -112,8 +116,10 @@ impl Render for CommandsView {
 }
 
 impl CommandsView {
-    /// 分区加载提示只反映该分区真实读取：历史看会话整页，工作流仅在目录被重读时显示，
-    /// 片段使用自己的刷新图标；避免切换终端时 Workflows 出现无内容变化的“同步中”。
+    /// The session loading prompt only reflects the actual data read from that session. Historical
+    /// data is displayed as a whole page in the session, while workflows are displayed only when
+    /// the directory is reread. Fragments use their own refresh icons to avoid showing “syncing”
+    /// status with no changes in the workflows when switching terminals.
     ///
     /// @author kongweiguang
     fn panel_reload_indicator_visible(&self) -> bool {
@@ -124,8 +130,10 @@ impl CommandsView {
         }
     }
 
-    /// 紧凑右栏把「片段 | 工作流」分段开关集成在统一 panel_header 内，避免单向陷落且节省纵向空间；
-    /// 片段刷新固定在标题栏用同尺寸旋转图标反馈，宿主切换按钮只发意图由 Root 复核实际挂载。
+    /// The compact right rail integrates the "Segment | Workflow" segmentation switch within a
+    /// unified panel_header, avoiding one-way collapse and saving vertical space. Segment updates
+    /// are indicated with rotating icons of the same size in the title bar. The host switch button
+    /// only sends intentions for review by Root regarding actual mounting.
     ///
     /// @author kongweiguang
     fn render_header(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -302,7 +310,7 @@ impl CommandsView {
             )
     }
 
-    /// 紧凑右栏分段项遵循同心圆角与中性选中表面，不滥用 `.primary()`。
+    /// The compact right rail segments follow a concentric rounded corner design and a neutral selected surface; avoid overuse of `.primary()`.
     ///
     /// @author kongweiguang
     fn compact_segmented_tab(
@@ -332,7 +340,7 @@ impl CommandsView {
             }))
     }
 
-    /// 导航使用 chrome 材质区分工作区标题层与内部卡片，并在紧凑槽位换行保留操作空间。
+    /// The navigation uses Chrome-style materials to distinguish between the workspace title layer and the internal cards. It also allows for new lines of text in the compact slots, thereby providing sufficient space for operations.
     ///
     /// @author kongweiguang
     fn render_navigation(
@@ -383,7 +391,7 @@ impl CommandsView {
         )
     }
 
-    /// 任务切换使用中性选中表面，把强调色留给保存、运行等明确提交操作。
+    /// Task switching utilizes a neutral selection surface, leaving the emphasis color for operations such as saving and running.
     ///
     /// @author kongweiguang
     fn section_button(

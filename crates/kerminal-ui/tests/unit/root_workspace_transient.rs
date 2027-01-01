@@ -15,7 +15,7 @@ use kerminal_domain::{
 
 use crate::root::workspace_transient::without_transient_resources;
 
-/// 使用明确的 machine/host 身份构造最小 SSH pane，不带启动参数或凭据内容。
+/// Create the minimal SSH pane using a specific machine/host identification, without any startup parameters or credentials.
 fn ssh_pane(id: PaneId, host_id: HostId, machine_id: &str) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id,
@@ -43,7 +43,7 @@ fn ssh_pane(id: PaneId, host_id: HostId, machine_id: &str) -> WorkspaceSessionPa
     }
 }
 
-/// 创建合法布局基线；不同 tab 使用不同 pane，split 的 size key 必须是稳定 pane ID。
+/// Create a valid layout baseline; different tabs should use different panes, and the split size key must be a stable pane ID.
 fn mixed_snapshot() -> (WorkspaceSessionSnapshot, TabId, TabId, PaneId, PaneId) {
     let saved_host_id = HostId::new();
     let external_host_id = HostId::parse("external:temporary-target").expect("valid host ID");
@@ -111,7 +111,7 @@ fn mixed_snapshot() -> (WorkspaceSessionSnapshot, TabId, TabId, PaneId, PaneId) 
     )
 }
 
-/// 剔除 external ID 后保留普通标签，并将活动标签与焦点切回仍存在的 pane。
+/// After removing the external ID, keep the regular tags intact. Also, switch the activity tag back to the pane where it originally belonged.
 #[test]
 fn transient_tab_and_external_host_ids_are_removed_from_persistence() {
     let (snapshot, saved_tab, external_tab, saved_pane, _) = mixed_snapshot();
@@ -141,7 +141,7 @@ fn transient_tab_and_external_host_ids_are_removed_from_persistence() {
     assert!(projected.validate().is_ok());
 }
 
-/// 单个 transient pane 从 split 中移除后按领域规则折叠布局，不保留过期 size key。
+/// After a single transient pane is removed from the split, the layout is folded according to domain rules. The expired size key is not retained.
 #[test]
 fn transient_pane_is_removed_and_split_collapses_to_survivor() {
     let (snapshot, saved_tab, _, saved_pane, external_pane) = mixed_snapshot();
@@ -163,7 +163,7 @@ fn transient_pane_is_removed_and_split_collapses_to_survivor() {
     assert!(projected.validate().is_ok());
 }
 
-/// 运行态 owner 标记即使对应正常保存的 HostId，也必须独立阻止临时 pane 落盘。
+/// Even if the owner marker in the running state corresponds to a normally saved HostId, it must still prevent the temporary pane from persisting to disk.
 #[test]
 fn explicit_transient_pane_marker_is_authoritative_for_saved_host_targets() {
     let (mut snapshot, saved_tab, _, saved_pane, transient_pane) = mixed_snapshot();
@@ -203,7 +203,7 @@ fn explicit_transient_pane_marker_is_authoritative_for_saved_host_targets() {
     assert!(projected.validate().is_ok());
 }
 
-/// 删除快照内最后一个 transient 标签后清空所有选择，确保无悬空 active/pane ID。
+/// After deleting the last transient tag within the snapshot, clear all selected items to ensure that there are no floating active/pane IDs.
 #[test]
 fn removing_last_transient_tab_clears_all_active_ids() {
     let external_host = HostId::parse("external:last-target").expect("valid host ID");
@@ -241,7 +241,7 @@ fn removing_last_transient_tab_clears_all_active_ids() {
     assert!(snapshot.validate().is_ok());
 }
 
-/// externalLaunchId 是 opaque 临时启动关联，即使是普通 UUID 也不能写回长期工作区。
+/// ExternalLaunchId is an opaque temporary launch identifier. Even a regular UUID cannot be written back to the long-term workspace.
 #[test]
 fn sftp_tab_with_uuid_external_launch_id_is_transient() {
     let id = TabId::new();
@@ -275,7 +275,7 @@ fn sftp_tab_with_uuid_external_launch_id_is_transient() {
     assert!(projected.validate().is_ok());
 }
 
-/// 文件宿主按明确 external target 或运行态 transient 标记剥离，普通宿主保留自身 machine。
+/// The file host is separated based on whether it is a clear external target or a transient host in operation. Ordinary hosts remain on their own machines.
 /// @author kongweiguang
 #[test]
 fn file_workspace_persistence_honors_explicit_target_and_runtime_marker() {
@@ -330,7 +330,7 @@ fn file_workspace_persistence_honors_explicit_target_and_runtime_marker() {
     }
 }
 
-/// 未知未来版 tab 的原始载荷若带临时主机身份，也不应被无损保留到旧 schema 文件。
+/// In the case of the unknown future version of the tab, if it contains temporary host information, such information should not be retained in the old schema files.
 #[test]
 fn unsupported_tab_with_external_host_reference_is_removed() {
     let external_host = HostId::parse("external:unknown-target").expect("valid host ID");
@@ -365,7 +365,7 @@ fn unsupported_tab_with_external_host_reference_is_removed() {
     assert!(projected.validate().is_ok());
 }
 
-/// 未知 tab 的普通文本字段即使长得像 external ID 也不是目标引用，必须原样保留。
+/// The regular text fields in the unknown tab are not considered to be target references, even if their names resemble “external ID”. They should be kept as they are.
 #[test]
 fn unsupported_tab_with_unrelated_external_looking_text_is_retained() {
     let id = TabId::new();

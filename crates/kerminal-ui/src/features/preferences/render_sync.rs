@@ -1,7 +1,9 @@
-//! 全新端到端加密配置同步与密钥恢复页面（零服务端：WebDAV / S3 / 同步文件夹）。
+//! Newly designed page for synchronizing end-to-end encryption settings and restoring keys (Server type: WebDAV / S3 / synchronized folders).
 //!
-//! 遵循 `design.md` 视觉与状态闭环基线：全部颜色、圆角与字号取自 `ThemeTokens`，
-//! 初载零闪屏、成功态安静融入总览行、冲突与异常就地可见且平时零占位。
+//! Follow the end-to-end visual and status end-to-end baseline: all colors, rounded corners, and
+//! font sizes are taken from `ThemeTokens`. Initial zero flash screens, successful states are
+//! seamlessly integrated into the overview row. Conflicts and exceptions can be seen immediately,
+//! while placeholders remain unchanged in normal situations.
 //!
 //! @author kongweiguang
 
@@ -37,10 +39,10 @@ use super::{
     render_settings::settings_input,
 };
 
-/// 自动同步检查间隔选项（分钟）。
+/// Automatic synchronization check interval (in minutes).
 const SYNC_INTERVAL_OPTIONS: [u32; 4] = [5, 15, 30, 60];
 
-/// 同步存储后端的唯一图标定义，引导页按钮组与总览卡片共用，避免两端漂移。
+/// It defines a unique icon for synchronization purposes. The button group on the landing page shares this icon with the overview cards, ensuring consistency across both ends. This helps prevent any discrepancies in the appearance of these elements.
 ///
 /// @author kongweiguang
 pub(super) const fn sync_backend_icon(kind: SyncBackendKind) -> IconName {
@@ -52,7 +54,7 @@ pub(super) const fn sync_backend_icon(kind: SyncBackendKind) -> IconName {
 }
 
 impl PreferencesPanel {
-    /// 按“静默初载 / 引导配置态 / 已启用工作态”清晰层次渲染数据同步设置页。
+    /// Render the data synchronization settings page in a clear hierarchy, according to the options: silent initial launch, boot configuration state, and enabled working state.
     ///
     /// @author kongweiguang
     pub(super) fn render_configuration_sync(
@@ -72,7 +74,7 @@ impl PreferencesPanel {
         let readable_width = settings_readable_width(&self.content_scroll, window);
         let rem = window.rem_size().as_f32().max(12.0);
         let medium_layout = readable_width >= rem * 34.0;
-        // 仅在非安静成功态（或处于引导态）时展示独立底部反馈卡，避免常态工作页挂常驻成功条。
+        // The separate bottom feedback card is only displayed when the system is not in a quiet, successful state (or during boot-up periods). This prevents permanent display of success indicators on regular work pages.
         let standalone_result = sync_result.as_ref().filter(|report| {
             show_setup
                 || !matches!(
@@ -188,7 +190,7 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 契约 5 迁移后仅在检测到历史 `.git/` 目录时展示的一次性温和过渡提示。
+    /// After the contract 5 migration, a one-time gentle transition prompt is displayed only when the historical `.git/` directory is detected.
     ///
     /// @author kongweiguang
     fn render_legacy_git_migration_notice(
@@ -243,7 +245,7 @@ impl PreferencesPanel {
         )
     }
 
-    /// 常态工作态主卡片：提供方摘要、真实状态、实体统计与一键同步/取消/编辑/停用。
+    /// Normal working state main card: Provides summary information of the provider, real status, entity statistics, and supports one-click synchronization/cancelation/editing/disabled operation.
     ///
     /// @author kongweiguang
     fn render_sync_overview_card(
@@ -403,7 +405,7 @@ impl PreferencesPanel {
                                     panel.sync_panel.editing_config = true;
                                     panel.sync_panel.probe_result = None;
                                     panel.sync_panel.probe_error = None;
-                                    // 进入编辑表单时清掉总览页上一次同步的瞬态摘要，避免误导为当前表单结果。
+                                    // When entering the editing form, clear the transient summary information from the overview page that was last synchronized. This helps prevent misleading the results of the current form.
                                     panel.connectivity.sync_run_result = None;
                                     cx.notify();
                                 })),
@@ -471,7 +473,7 @@ impl PreferencesPanel {
         )
     }
 
-    /// 并发实体冲突分组（仅存在待裁决冲突时渲染，平时零占位）；使用扁平细线行避免卡片套卡片。
+    /// Concurrent entity conflict grouping (rendered only when conflicts need to be resolved, otherwise it occupies no space); use flat lines to avoid overlapping cards.
     ///
     /// @author kongweiguang
     fn render_sync_conflicts_card(
@@ -527,7 +529,7 @@ impl PreferencesPanel {
         card
     }
 
-    /// 单条并发冲突裁决行，以 1px 顶细线融入冲突分组容器，保留三向裁决按钮与稳定 ID。
+    /// Each concurrent conflict ruling row is represented by a 1px thick line integrated into the conflict grouping container. The three-way ruling button and stable ID are also retained.
     ///
     /// @author kongweiguang
     fn render_single_conflict_row(
@@ -672,7 +674,7 @@ impl PreferencesPanel {
             )
     }
 
-    /// 同步策略分组：自动同步、同步周期与跨平台内容范围，统一采用细线行且即时生效无总保存按钮。
+    /// Synchronization strategy groups: Automatic synchronization, synchronization interval, and cross-platform content scope. All settings are presented in a tabular format, and the changes take effect immediately. There is no option to save the current settings as a default value.
     ///
     /// @author kongweiguang
     fn render_sync_preferences_card(
@@ -814,7 +816,7 @@ impl PreferencesPanel {
             )
     }
 
-    /// 端到端加密安全摘要与原子口令修改内联区（带二次确认与恢复码生成）。
+    /// End-to-end encryption provides secure summaries, while atomic password changes can be performed directly within the system, with additional confirmation and recovery codes available.
     ///
     /// @author kongweiguang
     fn render_sync_security_card(
@@ -1059,7 +1061,7 @@ impl PreferencesPanel {
             })
     }
 
-    /// 次级折叠区：配置目录入口与本机 `vault-key.toml` 应急恢复编辑器（平时安静折叠）。
+    /// Secondary folding area: This area serves as the entry point for the configuration directory, and also houses the `vault-key.toml` emergency recovery editor. It remains folded in normal circumstances.
     ///
     /// @author kongweiguang
     fn render_workspace_and_key_disclosure(
@@ -1327,7 +1329,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 初次进入同步页读取本机 `sync/config.toml` 时的安静占位，杜绝已配置用户看到引导表单闪屏。
+/// The placeholder is used when entering the synchronization page for the first time to read `sync/config.toml` on the local machine. This prevents the already configured users from seeing a flashing screen during the boot process.
 ///
 /// @author kongweiguang
 fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
@@ -1350,7 +1352,7 @@ fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
     )
 }
 
-/// 同步页统一分组容器：复用 `settings_group` 语义表面与圆角，并附带标准内边距。
+/// Synchronized pages are grouped together in containers. The `settings_group` semantic styling and rounded corners are reused, along with standard padding values.
 ///
 /// @author kongweiguang
 pub(super) fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
@@ -1359,14 +1361,14 @@ pub(super) fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
         .gap(theme.metrics.gap * 1.5)
 }
 
-/// 同步表单字段标签，与全局 `settings_field` 保持一致的次级字号与字重。
+/// Synchronize the label of form fields with the global `settings_field`, using a secondary font size and weight that matches those settings.
 ///
 /// @author kongweiguang
 pub(super) fn field_label(text: impl Into<SharedString>, theme: ThemeTokens) -> impl IntoElement {
     settings_field_label(text, theme)
 }
 
-/// 带标签的同步表单输入框包装，保证与多列网格内其他字段严格对齐。
+/// The input fields for synchronized forms are labeled and arranged in a way that ensures they align precisely with other fields within the multi-column grid.
 ///
 /// @author kongweiguang
 pub(super) fn labeled_input(
@@ -1377,7 +1379,7 @@ pub(super) fn labeled_input(
     settings_field(label, input, None, theme)
 }
 
-/// 内嵌于表单体中的轻量开关行（供向导页 S3 Path-Style 等单条开关复用，避免重复内边距）。
+/// Lightweight checkbox rows embedded within the form body. These rows can be reused for individual checkboxes on wizard pages with S3 Path-Style format, preventing unnecessary repetition of padding elements.
 ///
 /// @author kongweiguang
 pub(super) fn toggle_row(
@@ -1427,7 +1429,7 @@ pub(super) fn toggle_row(
         )
 }
 
-/// 同步服务未装配的共享提示文案，引导页与工作态共用单一来源避免措辞漂移。
+/// The synchronization service does not include any prompts for shared resources. The guidance page shares the same source as the working state to avoid any discrepancies in wording.
 ///
 /// @author kongweiguang
 pub(super) fn sync_service_unavailable_text() -> SharedString {
@@ -1437,7 +1439,7 @@ pub(super) fn sync_service_unavailable_text() -> SharedString {
     )
 }
 
-/// 上次同步结果未知时的共享引导文案，引导页与工作态共用单一来源。
+/// The shared boot message from the last synchronization attempt is unclear. The boot page and the working state share the same source of information.
 ///
 /// @author kongweiguang
 pub(super) fn sync_outcome_unknown_text() -> SharedString {
@@ -1447,7 +1449,7 @@ pub(super) fn sync_outcome_unknown_text() -> SharedString {
     )
 }
 
-/// 将单次同步执行结果映射为统一页内状态提示条。
+/// The results of single synchronization operations are mapped into unified status indicators within a page.
 ///
 /// @author kongweiguang
 pub(super) fn sync_run_result(
@@ -1463,7 +1465,7 @@ pub(super) fn sync_run_result(
     settings_inline_notice(icon, summary.to_owned(), color, theme)
 }
 
-/// 按语义色自动匹配图标的同步页内提示条，与全站设置页保持统一提示样式。
+/// The icon hints within the synchronization page are automatically matched based on semantic colors, ensuring they follow the same style as those set in the overall settings page.
 ///
 /// @author kongweiguang
 pub(super) fn sync_note(
@@ -1503,7 +1505,7 @@ fn short_timestamp(rfc3339: &str) -> String {
         .unwrap_or_else(|| rfc3339.to_owned())
 }
 
-/// 在 textarea 右下角绘制原生 resize 抓手，并在 paint 阶段注册跨 hitbox 拖动事件。
+/// Draw a native resize handle at the bottom right corner of the textarea, and register cross-hitbox dragging events during the painting phase.
 fn key_resize_input_events(
     panel: WeakEntity<PreferencesPanel>,
     grip_color: Hsla,

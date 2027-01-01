@@ -1,4 +1,4 @@
-//! 只在隔离验收会话中调度不含普通用户文本的终端回显探针。
+//! Probe that only schedules terminal echoes without ordinary user text during isolated acceptance sessions.
 //!
 //! @author kongweiguang
 
@@ -53,7 +53,7 @@ const INPUT_ACK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 type ProbeLoopKey = (SessionId, u64);
 
-/// 防止同一运行代次重复启动计时循环；进程级状态不进入业务或持久化模型。
+/// Prevent the repeated initiation of the same generation's timer cycle; process-level states do not enter the business or persistence model.
 ///
 /// @author kongweiguang
 fn active_probe_loops() -> &'static Mutex<HashSet<ProbeLoopKey>> {
@@ -69,8 +69,10 @@ struct ProbeConfig {
     expected_total: Option<usize>,
 }
 
-/// 只有显式开启普通窗口指标、终端 echo、fresh 隔离根，并位于本 worktree diagnostics 下才允许注入。
-/// 可选 expectedTotal 门禁只接受 1/10/50；缺省时不增加会话列表读取。
+/// Injection is only allowed when the common window metrics, terminal echo, and fresh isolation
+/// root are explicitly enabled, and they are located within this worktree diagnostics. The
+/// expectedTotal gate accepts values of 1/10/50; by default, no additional session list reading is
+/// performed.
 ///
 /// @author kongweiguang
 fn probe_config_from_environment() -> Option<ProbeConfig> {
@@ -107,7 +109,7 @@ fn probe_config_from_environment() -> Option<ProbeConfig> {
         Err(env::VarError::NotPresent) => None,
         Err(env::VarError::NotUnicode(_)) => return None,
     };
-    // 桌面采集器通过 registry 标记基线时刻；只允许测量窗口内的采样周期。
+    // The desktop collector uses registry entries to determine the timing of baseline measurements. Only samples taken during the specified period within the window are considered valid for measurement.
     let available_intervals = duration_ms.saturating_sub(1) / interval_ms;
     let count = configured_count.min(usize::try_from(available_intervals).ok()?);
     (count > 0).then_some(ProbeConfig {
@@ -118,7 +120,7 @@ fn probe_config_from_environment() -> Option<ProbeConfig> {
     })
 }
 
-/// 读取有界数值环境项；错误值关闭 probe，避免悄悄采用意外的采样节奏。
+/// Read the bounded numerical environment items. If an error occurs, disable the probe to prevent it from adopting an unexpected sampling rate inadvertently.
 ///
 /// @author kongweiguang
 fn bounded_env_value(name: &str, default: u64, minimum: u64, maximum: u64) -> Option<u64> {
@@ -132,7 +134,7 @@ fn bounded_env_value(name: &str, default: u64, minimum: u64, maximum: u64) -> Op
     }
 }
 
-/// 将配置根与仓库 diagnostics 目录都解析为真实路径，拒绝相对路径、符号链接逃逸和目录本身。
+/// Both the configuration root directory and the repository’s diagnostics directories are resolved to their actual paths. Relative paths, symbolic link references, and the directories themselves are not allowed.
 ///
 /// @author kongweiguang
 fn config_root_is_fresh_diagnostics_child() -> bool {
@@ -153,9 +155,9 @@ fn config_root_is_fresh_diagnostics_child() -> bool {
 }
 
 impl RootView {
-    /// 仅由 fresh local terminal/split 的首次 ready handler 接入点调用；workspace restore 不得调用此入口。
+    /// This method is only called by the first ready handler generated during the initialization process using the “fresh local terminal” or “split” mode. It should not be used for workspace restoration purposes.
     ///
-    /// 每轮提交前都会重验 session binding 和目标。采样时限不超过当前窗口测量区间，普通用户文本不会进入 registry。
+    /// Before each submission, the session binding and targets will be rechecked. The sampling period does not exceed the current window measurement range. Ordinary user texts will not be stored in the registry.
     ///
     /// @author kongweiguang
     pub(super) fn maybe_start_terminal_echo_probes(
@@ -213,8 +215,10 @@ impl RootView {
                     return;
                 }
             };
-            // 只有上一轮已完成精确 writer ACK、画布命中和 tracked Backspace ACK 的 version，
-            // 才能证明服务端 dirty 位仍对应已由 UI 清空的那一行；任何输入代次变化都会使凭证失效。
+            // Only the versions that have completed the precise writer ACK, canvas success, and
+            // tracked Backspace ACK in the previous round can prove that the server’s dirty flag
+            // still corresponds to the line that has been cleared by the UI. Any changes in the
+            // input generation will render these credentials ineffective.
             let mut cleaned_prompt_version: Option<TerminalCommandContextVersion> = None;
             for _ in 0..config.count {
                 cx.background_executor().timer(config.interval).await;
@@ -297,7 +301,7 @@ impl RootView {
                 if measurement_started.elapsed() >= config.duration {
                     break;
                 }
-                // 暂取凭证交给本次准入；只有明确未入队时恢复，入队后的未知结果均结束循环。
+                // Transfer the temporary credentials to the admission process; it can only be restored when no team has been formed. All unknown results after team formation will be terminated.
                 let candidate_clean_prompt_version = cleaned_prompt_version.take();
                 let probe = this
                     .update(cx, |root, cx| {
@@ -473,7 +477,7 @@ impl RootView {
                     }
                 }
 
-                // Paint 超时仍要把已发送字符清理掉，但未形成有效 Canvas 样本的轮次不能授权下一轮。
+                // Even if the paint process times out and the sent characters need to be cleared, sessions that have not resulted in a valid Canvas sample cannot be authorized for the next round.
                 let has_valid_canvas_sample = registry.sample_is_ready(&probe);
                 if let Some(reason) = stop_reason {
                     registry.record_cleanup_stop(&probe, reason);
@@ -573,7 +577,7 @@ impl RootView {
                     registry.record_cleanup_stop(&probe, reason);
                     break;
                 }
-                // report 可能刚好已取走测量状态；无论是否仍可记账，都继续等现有 FIFO 的真实 ACK，不重发。
+                // It is possible that the measurement data has already been retrieved. Whether it can still be recorded or not, we will continue to wait for the actual acknowledgment from the existing FIFO. No re-sending will occur in this case.
                 let cleanup_tracked = registry.record_cleanup_enqueued(&probe);
 
                 let cleanup_deadline =
@@ -672,14 +676,14 @@ impl RootView {
                     }
                 }
                 if !cleanup_complete {
-                    // 已在状态分支记下具体失效原因的 probe 已从 registry 移除；否则这是 writer ACK 超时。
+                    // The probe that recorded the specific reason for the failure in the status branch has been removed from the registry. Otherwise, it is a writer ACK timeout.
                     registry.record_cleanup_stop(
                         &probe,
                         TerminalEchoCleanupStopReason::CleanupAckUnavailable,
                     );
                     break;
                 }
-                // 此凭证只在上述精确 ACK 与空投影检查都通过后发布；它不重置 service 的 OSC dirty 状态。
+                // This credential will only be released after both the precise ACK check and the empty projection check are passed. It does not reset the OSC dirty status of the service.
                 cleaned_prompt_version = cleanup_ack_version;
             }
             active_probe_loops()
@@ -690,7 +694,7 @@ impl RootView {
         .detach();
     }
 
-    /// 每个 probe 重新验证精确 handler、Ready pane 与本地 shell，切换或重连后立即停止旧循环。
+    /// Each probe reverifies the precise handler, Ready pane, and local shell. The old cycle stops immediately after switching or reconnecting.
     ///
     /// @author kongweiguang
     fn terminal_echo_binding_is_current(&self, binding: &UiSessionBinding) -> bool {
@@ -715,8 +719,11 @@ impl RootView {
         })
     }
 
-    /// 先确认空行投影、空闲 FIFO 与光标 cell，再经普通 UI 输入队列发送单个 `x`；不提交 Enter。
-    /// 目标 revision 与 context CAS 防止迟到 paint 或并发输入被计入；后续状态机只在精确 ACK 后清理。
+    /// First, ensure that there are enough empty lines for projection, as well as sufficient idle
+    /// FIFO space and available cursor cells. Then, send a single `x` through the regular UI input
+    /// queue. Do not press the Enter button. The target revision and context CAS mechanisms prevent
+    /// late paint operations or concurrent inputs from being processed. The subsequent state
+    /// machine will only clean up after precise acknowledgments are received.
     ///
     /// @author kongweiguang
     fn enqueue_terminal_echo_probe(
@@ -815,7 +822,7 @@ impl RootView {
     }
 }
 
-/// 组装探针的单字符或 Backspace 输入；两者都沿用 Tracked、精确 context CAS 和普通 UI FIFO。
+/// Enter a single character to assemble the probe, or use Backspace. Both methods utilize the same mechanisms as Tracked, precise context CAS, and ordinary UI FIFO.
 ///
 /// @author kongweiguang
 fn terminal_echo_input_request(
@@ -831,9 +838,11 @@ fn terminal_echo_input_request(
     }
 }
 
-/// 将通过服务端 prompt/binding 门禁的最新 context 同步到短暂输入投影后再判定空行。
-/// Handler 安装可能早于 PromptNotReady 到 Available 的同 epoch 转换；复用 projection 自身
-/// 的代次/失效规则，避免把未观察的 shell 行猜成空字符串。
+/// The latest context of the gate will be synchronized through the server-side prompt/binding to
+/// the temporary input projection before further verification. The installation of the handler may
+/// occur earlier than the same epoch transition from PromptNotReady to Available; reusing the
+/// projection's own generation/expiration rules helps avoid misinterpreting unobserved shell lines
+/// as empty strings.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -846,7 +855,7 @@ fn observe_and_confirm_empty_terminal_echo_projection(
     projection.confirms_exact_line(binding, "", 0, context.version())
 }
 
-/// 只接受底部可见光标对应的真实单列 ASCII 空格 span；空 span 缺失或坐标不一致不能当作空白。
+/// Only true single-line ASCII space spans corresponding to the visible light markers at the bottom are accepted. Empty spans or coordinates that do not match the expected values cannot be considered valid entries.
 ///
 /// @author kongweiguang
 fn terminal_echo_snapshot_target(snapshot: &RenderSnapshot) -> Option<TerminalEchoTarget> {
@@ -899,7 +908,7 @@ enum TerminalEchoUiState {
     ProjectionChanged,
 }
 
-/// 给 ACK 与 Backspace 共用同一 UI 侧判定：必须是当前 handler、空闲 FIFO 和精确投影。
+/// ACK and Backspace share the same UI-based decision-making mechanism: It must be based on the current handler, an available FIFO buffer, and precise projection capabilities.
 ///
 /// @author kongweiguang
 fn terminal_echo_ui_state(
@@ -926,7 +935,7 @@ fn terminal_echo_ui_state(
     TerminalEchoUiState::Ready
 }
 
-/// 版本轮询不放松 owner/session/generation fencing；仅将完全相同的绑定归入一个 ACK 生命周期。
+/// Version polling does not relax the use of owner/session/generation fencing. Only identical bindings are grouped together within a single ACK lifecycle.
 ///
 /// @author kongweiguang
 fn terminal_echo_context_identity_matches(
@@ -938,7 +947,7 @@ fn terminal_echo_context_identity_matches(
         && context.session_generation == binding.session_generation
 }
 
-/// 只有配置要求的真实会话总数已齐备时才允许读取 context 并排队字符探针。
+/// Only when the total number of real sessions that meet the configuration requirements is complete, is it allowed to read the context and queue the character probe.
 ///
 /// @author kongweiguang
 fn terminal_echo_session_count_rejection(
@@ -950,7 +959,7 @@ fn terminal_echo_session_count_rejection(
         .map(|_| TerminalEchoAdmissionRejection::SessionCountMismatch)
 }
 
-/// 只有服务端确认的空提示符，或与精确清理 ACK 完全同代的空投影凭证，才允许 probe；其它门禁不放宽。
+/// Only those empty prompts confirmed by the server, or those empty projection credentials that are completely identical to the precise cleanup ACK, are allowed to be probed; other gateways are not allowed to expand.
 ///
 /// @author kongweiguang
 fn terminal_echo_context_rejection(
@@ -1017,8 +1026,10 @@ fn terminal_echo_context_rejection(
         .then_some(TerminalEchoAdmissionRejection::ContextUnavailable)
 }
 
-/// 仅有效 Canvas 样本和 registry 精确清理 ACK 同时成立时才发放下一轮可复用的行空凭证。
-/// 普通清理回退仍完成安全恢复，但不能把未测量或未知结果升级成下一轮准入证据。
+/// Only when the precise cleaning of the ACK is completed for both the valid Canvas samples and the
+/// registry, will the next round of reusable vacuum credentials be issued. In the case of general
+/// cleaning falls, security recovery is still achieved, but results that are not measured or
+/// unknown cannot be used as evidence for the next round of admission.
 ///
 /// @author kongweiguang
 fn terminal_echo_clean_prompt_version(
@@ -1029,7 +1040,7 @@ fn terminal_echo_clean_prompt_version(
     (cleanup_ack_recorded && canvas_sample_matched).then_some(acknowledged_version)
 }
 
-/// 仅允许纯交互参数的已知 shell，避免对用户选择的任意本地进程写入测试命令。
+/// Only those shells that support pure interactive parameters are allowed. This prevents the execution of test commands on any locally selected processes by the user.
 ///
 /// @author kongweiguang
 fn supported_interactive_shell(program: &OsStr, args: &[OsString]) -> bool {
@@ -1048,7 +1059,7 @@ fn supported_interactive_shell(program: &OsStr, args: &[OsString]) -> bool {
     }
 }
 
-/// 允许 PowerShell 的交互安全选项，拒绝命令、脚本和编码命令参数，避免把探针送入程序 stdin。
+/// Allows secure interaction options in PowerShell, rejects commands, scripts, and encoded command parameters, preventing the probe from being sent to the program's stdin.
 ///
 /// @author kongweiguang
 fn powershell_arguments_are_interactive(args: &[OsString]) -> bool {
@@ -1062,7 +1073,7 @@ fn powershell_arguments_are_interactive(args: &[OsString]) -> bool {
     })
 }
 
-/// 仅允许 POSIX shell 的交互/login flags；命令、profile 覆盖和位置参数均 fail closed。
+/// Only POSIX shell interactive/login flags are allowed. Commands, profile overrides, and positional parameters all require closed mode.
 ///
 /// @author kongweiguang
 fn posix_shell_arguments_are_interactive(shell: &str, args: &[OsString]) -> bool {
@@ -1080,7 +1091,7 @@ fn posix_shell_arguments_are_interactive(shell: &str, args: &[OsString]) -> bool
     })
 }
 
-/// CMD 只接收不会指定脚本或一次性命令的 console flags。
+/// CMD only accepts console flags that do not specify any scripts or one-time commands.
 ///
 /// @author kongweiguang
 fn cmd_arguments_are_interactive(args: &[OsString]) -> bool {

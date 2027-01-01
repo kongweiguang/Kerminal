@@ -1,4 +1,4 @@
-//! SOCKS 应用面板空态投影的纯状态回归测试。
+//! Regression testing for the pure state projection of the SOCKS application panel in an empty state.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::super::{ProxyCurrentApplication, ProxyCurrentAvailability};
 use super::{ProxyFutureProjection, current_recovery_actions, should_suppress_compact_empty_hint};
 use kerminal_domain::identity::HostId;
 
-/// 干净空态只保留面板占位，运行态与恢复状态由详细视图负责承载。
+/// In the clean state, only the panel placeholder is retained. The running state and recovery state are handled by the detailed view.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +38,7 @@ fn clean_unapplied_empty_panel_suppresses_redundant_idle_hint() {
     ));
 }
 
-/// 当前/未来应用、异步任务、操作回执、历史结果及可审阅脚本都必须保留完整恢复视图。
+/// Both current/future applications, asynchronous tasks, operation receipts, historical results, and scripts that can be reviewed must all be preserved in a fully restored state.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +106,7 @@ fn empty_forward_list_keeps_recovery_and_in_flight_states_visible() {
     ));
 }
 
-/// 原 forward 停止后，已核对的应用仍可恢复；未知结果只显示核对入口，不直接执行恢复。
+/// After the original “forward” operation is stopped, the verified applications can still be restored. For unknown results, only the verification interface is displayed; no actual restoration occurs directly.
 ///
 /// @author kongweiguang
 #[test]
@@ -137,7 +137,7 @@ fn stopped_forward_keeps_restore_or_reconciliation_entry_reachable() {
     }
 }
 
-/// 缺少唯一原记录、提示符未就绪或存在请求时，恢复动作必须关闭。
+/// If there is a lack of a unique original record, the prompt is not ready, or there are any errors in the request, the recovery action must be canceled.
 ///
 /// @author kongweiguang
 #[test]
@@ -171,7 +171,7 @@ fn recovery_actions_fail_closed_without_unique_record_or_ready_prompt() {
     );
 }
 
-/// 构造隔离用 HostId，测试不读取真实配置或运行时目标。
+/// Used to create isolation mechanisms using HostId. The test does not actually read the real configuration or the target during runtime.
 ///
 /// @author kongweiguang
 fn host(value: &str) -> HostId {

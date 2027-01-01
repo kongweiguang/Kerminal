@@ -1,4 +1,4 @@
-//! 运维按钮调用 application 用例并按目标世代应用回执。
+//! Call the application use case through the operation button and apply the receipt according to the target generation.
 //!
 //! @author kongweiguang
 
@@ -42,7 +42,7 @@ struct ServerMonitorTierRequest {
     executor: kerminal_application::ApplicationTaskExecutor,
 }
 
-/// 写操作冻结表单的主机与编辑基线，目标切换后仍只能向同一表单报告结果。
+/// The write operation freezes the host where the form is stored, as well as the editing baseline. After the target is switched, results can only be reported to the same form.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ForwardFormIdentity {
     host_id: HostId,
@@ -50,7 +50,7 @@ struct ForwardFormIdentity {
     transient_id: Option<String>,
 }
 
-/// 原表单仍在时优先反馈给它；表单已关闭则仅允许当前目标的结果进入工作区。
+/// If the original form is still available, it will be given priority for feedback. If the form has been closed, only the results of the current target can be entered into the workspace.
 ///
 /// @author kongweiguang
 fn forward_save_error_is_relevant(
@@ -61,7 +61,7 @@ fn forward_save_error_is_relevant(
     original_form_matches || (!another_form_open && original_target_active)
 }
 
-/// 保存未知时先核对原 ID；只有核对仍失败才提示，避免成功回读后保留过期错误。
+/// When saving an unknown item, first verify the original ID. Only if the verification still fails will a prompt be displayed. This prevents retaining expired errors after successful read-back.
 ///
 /// @author kongweiguang
 fn report_forward_save_error_immediately(code: PublicErrorCode) -> bool {
@@ -69,7 +69,7 @@ fn report_forward_save_error_immediately(code: PublicErrorCode) -> bool {
 }
 
 impl OperationsView {
-    /// 只向仍显示原目标的工作区发送错误，迟到回执不冒充新主机的操作结果。
+    /// Errors are only sent to the workspace that still displays the original target. Late acknowledgments do not represent the operation results of the new host.
     ///
     /// @author kongweiguang
     fn notify_forward_error(&self, message: String, generation: u64, cx: &mut Context<Self>) {
@@ -78,7 +78,7 @@ impl OperationsView {
         }
     }
 
-    /// 忙碌期间表单不可重新打开，原主机和编辑基线共同标识本次可见草稿。
+    /// During periods of high activity, the form cannot be reopened. The original host and the edited baseline together determine which versions of the form are visible during this time.
     ///
     /// @author kongweiguang
     fn forward_form_identity(&self) -> Option<ForwardFormIdentity> {
@@ -92,7 +92,7 @@ impl OperationsView {
         })
     }
 
-    /// 操作目标切换不应隐藏仍打开的原表单错误，也不能把旧回执投到新表单。
+    /// There is an error in the operation: the target form cannot be switched without hiding the currently open form. Additionally, old feedback forms cannot be transferred to the new form.
     ///
     /// @author kongweiguang
     fn notify_forward_save_error(
@@ -110,7 +110,7 @@ impl OperationsView {
             cx.emit(OperationsEvent::ForwardError { message });
         }
     }
-    /// 新写操作先清旧反馈，再创建视图持有的取消令牌；错误不能被前次成功提示掩盖。
+    /// The new write operation first clears the old feedback, and then creates a cancel token held by the view. Errors cannot be masked by previous successful notifications.
     ///
     /// @author kongweiguang
     fn begin_operation_mutation(&mut self) -> CancellationToken {
@@ -121,7 +121,7 @@ impl OperationsView {
         cancellation
     }
 
-    /// 只有用例返回或确认取消后才释放 busy 状态，避免用户误以为远端命令已经停止。
+    /// The busy state is only released after the use case returns a result or confirms the cancelation, to prevent users from mistakenly thinking that the remote command has stopped.
     ///
     /// @author kongweiguang
     fn finish_operation_mutation(&mut self) {
@@ -129,7 +129,7 @@ impl OperationsView {
         self.busy = false;
     }
 
-    /// 统一写入错误/待核验提示并清除成功样式标志，防止前次成功状态污染本次失败提示。
+    /// Successfully resolved the unified writing error issue. The notification has been cleared, and the corresponding status flag has been updated. This prevents the failure notification from being affected by previous successful states.
     ///
     /// @author kongweiguang
     fn set_error_status(&mut self, message: impl Into<String>) {
@@ -137,7 +137,7 @@ impl OperationsView {
         self.status_is_success = false;
     }
 
-    /// 统一编排容器/Compose 变更任务生命周期：共用取消令牌、脏目标登记、回执收敛与写后刷新。
+    /// Unify the lifecycle of Compose change tasks: shared cancellation tokens, dirty target registration, acknowledgment convergence, and post-write refreshing.
     ///
     /// @author kongweiguang
     fn spawn_container_mutation<T, F, Fut, M>(
@@ -196,7 +196,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 统一编排 tmux 写操作生命周期：冻结完整目标与视图代次，回执按目标归属投递或有界暂存。
+    /// Unified orchestration of tmux write operation lifecycle: Freeze the complete target and view generations. Requests are delivered according to the target's ownership or stored in bounded storage.
     ///
     /// @author kongweiguang
     fn spawn_tmux_mutation<T, F, Fut, A>(
@@ -268,7 +268,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 统一编排容器详情/日志/资源只读请求：共用宿主代次、面板上下文、请求票据与取消收尾。
+    /// Unified orchestration of container details/logs/resources read-only requests: sharing the same host generation, panel context, request tickets, and cleanup processes.
     ///
     /// @author kongweiguang
     fn spawn_container_detail_read<T, F, Fut, A>(
@@ -330,7 +330,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 统一编排 tmux 窗口/分屏只读请求：共用 `tmux_details.generation` 门禁、取消令牌与错误收尾。
+    /// Unify the scheduling of tmux windows/split pane read-only requests: Use the same `tmux_details.generation` gate, cancel tokens, and handle errors during cleanup.
     ///
     /// @author kongweiguang
     fn spawn_tmux_detail_read<T, F, Fut, A>(
@@ -378,7 +378,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 统一编排端口转发启停/重试/删除操作：共享取消令牌、错误样式重置与写后列表刷新。
+    /// Unify the scheduling of port forwarding operations such as start, stop, retry, and deletion: share cancel tokens, reset error types, and refresh after writing lists.
     ///
     /// @author kongweiguang
     fn spawn_forward_action<T, F, Fut, M>(&mut self, run: F, map_outcome: M, cx: &mut Context<Self>)
@@ -422,7 +422,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 常规成功由列表行状态直接体现，不再在底部或正文插入常驻成功卡片挤动布局。
+    /// Normal successes are directly reflected in the list row status, and no permanent success cards are inserted at the bottom or in the main text to disrupt the layout.
     ///
     /// @author kongweiguang
     fn set_forward_success_notice(&mut self, _message: String) {
@@ -430,7 +430,7 @@ impl OperationsView {
         self.status_is_success = false;
     }
 
-    /// 取消仅发出协作请求；命令结果无回执时仍需读取原目标确认实际状态。
+    /// Cancel only sends collaboration requests; when the command result has no acknowledgment, it is still necessary to read the original target to confirm the actual status.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_operation_mutation(&mut self, cx: &mut Context<Self>) {
@@ -449,8 +449,11 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 保持单一串行后台 driver；把真实 `Option<Instant>` 交给判定器，避免布尔取反让已采样状态永久立即触发。
-    /// 连续失败按 3s→6s→12s→30s 指数退避；用户手动刷新完成后重置采样计时，避免立刻撞上周期 tick。
+    /// Keep using a single serial backend driver; pass the actual `Option<Instant>` value to the
+    /// detector. Avoid causing permanent changes in the sampled state due to boolean inversion. For
+    /// continuous failures, implement an exponential backoff mechanism: 3 seconds, 6 seconds, 12
+    /// seconds, 30 seconds. After manual refreshing by the user, reset the sampling timer to
+    /// prevent sudden encounters with periodic ticks.
     ///
     /// @author kongweiguang
     pub(super) fn start_server_monitor(&mut self, cx: &mut Context<Self>) {
@@ -589,7 +592,7 @@ impl OperationsView {
         .detach();
     }
 
-    /// 目标切换和自动采样按独立 server 世代处理；首次无快照时合并为单次 Full 采集，避免 3 次串行建连。
+    /// Target switching and automatic sampling are processed independently for each server generation. When there is no snapshot for the first time, it is combined into a single full collection, avoiding three consecutive connections.
     ///
     /// @author kongweiguang
     fn server_monitor_tiers(&self, generation: u64, revision: u64) -> Option<Vec<ServerInfoTier>> {
@@ -603,7 +606,7 @@ impl OperationsView {
         Some(plan_server_monitor_tiers(self.server.data(), unix_now_ms()))
     }
 
-    /// 每个层级开始前复核目标和在途状态；已有快照时使用后台静默刷新，不把状态点闪成 Loading。
+    /// Review the targets and in-transit status before starting each level. When there are existing snapshots, use the background silent refresh function to avoid flashing the status indicator as “Loading”.
     ///
     /// @author kongweiguang
     fn begin_server_monitor_tier(
@@ -628,7 +631,7 @@ impl OperationsView {
         })
     }
 
-    /// 合并真实采样层级并只接受当前 server 目标票据的结果；成功时清零退避计数，失败时递增。
+    /// Merge the real-time sampling levels together, and only accept results from the current server target tickets. If successful, reset the retry counter; if failed, increment it.
     ///
     /// @author kongweiguang
     fn apply_server_tier_result(
@@ -667,7 +670,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 用户主动刷新失效所有层级缓存并显式进入加载态；完成后同步重置定时 driver 节奏。
+    /// The user actively refreshes all levels of caches and explicitly enters the loading state. After this, the timing of the driver’s operations is reset accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn load_server(&mut self, cx: &mut Context<Self>) {
@@ -736,9 +739,9 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// Docker/Podman 列表独立刷新且按完整 target 判定旧详情是否失效，失败仍保留原列表。
+    /// The Docker/Podman list is updated independently, and whether the old details are still valid is determined based on the entire target. If there are any failures, the original list remains intact.
     /// @author kongweiguang
-    /// 宿主模式才读取全量列表；ContainerInfo 和不可用 context 不会触发宿主查询。
+    /// The host mode is the only mode that reads the full list; ContainerInfo and unavailable contexts do not trigger host queries.
     ///
     /// @author kongweiguang
     pub(super) fn load_containers(&mut self, cx: &mut Context<Self>) {
@@ -875,7 +878,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 回执属于原宿主；当前仍可读取时立即核对，否则保留待刷新状态直到用户返回。
+    /// The receipt belongs to the original host. If it can still be read currently, check it immediately. Otherwise, keep it in a pending state until the user returns.
     ///
     /// @author kongweiguang
     fn refresh_container_after_mutation(
@@ -908,8 +911,10 @@ impl OperationsView {
         }
     }
 
-    /// 成功回读才解除写入门禁；失败和未知结果保留原始语义及单独刷新入口。
-    /// 核对完成后清理对应暂存反馈，不再写入常驻绿色成功条。
+    /// Only after a successful read-back will the write operation to the gate be lifted; failures
+    /// and unknown results will retain their original semantics and be refreshed separately. After
+    /// verification is completed, the corresponding temporary feedback should be cleared, and no
+    /// more permanent green success messages will be displayed.
     ///
     /// @author kongweiguang
     fn finish_container_mutation_refresh(
@@ -935,16 +940,19 @@ impl OperationsView {
         }
     }
 
-    /// 只有实际执行 `list_sessions` 的可用快照才是权威列表；探测不可用时仅返回版本
-    /// 能力，空集合不是读取结果，不能消费写后 dirty，否则会丢掉能力恢复后的核对机会。
-    /// 成功空列表仍是有效读取，应清除该目标 dirty。
+    /// Only the snapshots that actually execute `list_sessions` are considered authoritative. When
+    /// detection is not available, only the version capability is returned. An empty collection
+    /// cannot be read as it does not contain any data, and cannot be used after writing to it.
+    /// Otherwise, the opportunity for verification after restoring the capability will be lost. A
+    /// successful empty list can still be effectively read; therefore, this target should be
+    /// cleared of any dirty data.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_snapshot_confirms_refresh(snapshot: &super::TmuxSnapshot) -> bool {
         snapshot.capability.available
     }
 
-    /// Root 在终端排队 attach/detach 后请求一次温和刷新；忙碌或加载中直接跳过，不打断其它变更。
+    /// After the attach/detach process is completed in the terminal, a gentle refresh operation is performed. If the system is busy or loading, this operation will be skipped to avoid interrupting any other changes that are currently happening.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_tmux_if_idle(&mut self, cx: &mut Context<Self>) {
@@ -957,9 +965,12 @@ impl OperationsView {
         self.load_tmux(cx);
     }
 
-    /// tmux 的探测和 session 查询只影响 tmux 区域；未安装时显示能力原因而非伪装空成功。
-    /// 只有真实会话列表读取成功才消费写后 dirty，不可用探测保留恢复后的核对机会。
-    /// 接纳新快照后复核待确认会话身份，已退出或重建的会话必须重新选择。
+    /// The detection and session query functions of tmux only affect the tmux area. When tmux is
+    /// not installed, it shows the reasons for the failure instead of indicating a successful
+    /// operation. Only when the real session list is successfully read will the data become “dirty”
+    /// after writing. Unusable detections do not retain the opportunity for verification after
+    /// recovery. After accepting a new snapshot, the identity of the sessions to be confirmed needs
+    /// to be rechecked. Sessions that have been exited or recreated must be reselected.
     ///
     /// @author kongweiguang
     pub(super) fn load_tmux(&mut self, cx: &mut Context<Self>) {
@@ -970,7 +981,7 @@ impl OperationsView {
         let cancel_request = ticket.cancellation.clone();
         let generation = self.target_generation;
         let target = self.tmux_target();
-        // 完成回执必须按本次读取的完整目标清 dirty，不能只按 host 误清其它 profile/socket。
+        // The completed receipt must completely clear the “dirty” status of all targets involved in this operation. It’s not allowed to simply clear certain profiles/sockets without affecting the rest of the targets.
         let refreshed_target = target.clone();
         let operations = self.operations.clone();
         let executor = self.executor.clone();
@@ -998,12 +1009,16 @@ impl OperationsView {
                     }
                     match result {
                         Ok(Some(snapshot)) => {
-                            // dirty 只有在真实会话列表读取成功后才能消费；不可用探测只
-                            // 说明能力缺失，仍保留写后核对机会供恢复时重新确认。
+                            // The “dirty” state can only be consumed after the real session list is
+                            // successfully read. Unavailable detections only indicate a lack of
+                            // capabilities. However, opportunities for verification after writing
+                            // still remain, allowing for reconfirmation during recovery.
                             let list_confirmed = Self::tmux_snapshot_confirms_refresh(&snapshot);
-                            // 探测不可用时快照里的空 sessions 只是占位，并不代表执行过
-                            // `list_sessions`；把它当成权威空列表会在一次能力探测失败后
-                            // 清掉仍可能有效的详情，丢失恢复后的核对材料。
+                            // The empty sessions in the snapshot when the detection is not available
+                            // are just placeholders, and do not indicate that `list_sessions` has been
+                            // executed. If these empty sessions are considered as authoritative
+                            // information, they will be cleared after a failed capability detection,
+                            // resulting in the loss of verification materials after recovery.
                             let selected_session_missing = list_confirmed
                                 && view.tmux_details.session_id.as_ref().is_some_and(
                                     |session_id| {
@@ -1036,8 +1051,10 @@ impl OperationsView {
                                         });
                                     }
                                     view.dirty_targets.tmux_refreshed(&refreshed_target);
-                                    // 只有真实会话列表成功才消费目标入场；probe-only 不可用
-                                    // 或失败仍等待能力恢复后的首个有效结果。
+                                    // The target entry is only consumed when the real session list is
+                                    // successfully available. If the probe-only method is unavailable or
+                                    // fails, the system will wait for the first valid result after the issue
+                                    // is resolved.
                                     view.complete_fixed_data_entrance(OperationsSection::Tmux, cx);
                                 }
                                 view.reconcile_tmux_dialog_session(cx);
@@ -1061,7 +1078,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 清单按目标代次和票据隔离；运行故障只在进入 Failed 时提示，重复刷新不刷屏。
+    /// The list is organized by generation and separated by invoices. Faults are only reported when they reach the “Failed” status. Repeated refreshes do not cause the screen to become cluttered.
     ///
     /// @author kongweiguang
     pub(super) fn load_forwards(&mut self, cx: &mut Context<Self>) {
@@ -1127,7 +1144,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 订阅转发 revision；订阅故障只报告仍有效的 watcher，避免隐藏面板留下迟到提示。
+    /// Subscribe to forwarding revisions; for fault notifications, only those still valid Watchers will be reported, thereby avoiding the possibility of hidden errors due to delayed notifications.
     ///
     /// @author kongweiguang
     pub(super) fn start_forward_watch(&mut self, cx: &mut Context<Self>) {
@@ -1214,7 +1231,7 @@ impl OperationsView {
         .detach();
     }
 
-    /// 隐藏或离开转发区时撤销 watcher；新一轮激活使用新 token 与订阅。
+    /// When the forwarding zone is hidden or abandoned, the watcher function is canceled. A new round of activation will use a new token and resume subscription operations.
     pub(super) fn stop_forward_watch(&mut self) {
         self.forward_watch_cancellation.cancel();
         self.forward_watch_cancellation = CancellationToken::new();
@@ -1222,8 +1239,9 @@ impl OperationsView {
         self.forward_watch_generation = self.forward_watch_generation.wrapping_add(1).max(1);
     }
 
-    /// Runtime 只影响容器 section；tmux、服务器信息和转发保留各自的快照与请求。
-    /// 复用统一运行时重置逻辑，与 `submit_container_refresh_for_context` 保持完全一致。
+    /// The Runtime only affects the container section; tmux, server information, and forwarding
+    /// retain their respective snapshots and requests. The reuse of a unified runtime reset logic
+    /// is completely consistent with `submit_container_refresh_for_context`.
     ///
     /// @author kongweiguang
     pub(super) fn select_runtime(&mut self, runtime: ContainerRuntime, cx: &mut Context<Self>) {
@@ -1241,7 +1259,7 @@ impl OperationsView {
         self.load_containers(cx);
     }
 
-    /// 固定容器工具的行内写操作先冻结 context，由 Root live-context gate 后再进入应用用例。
+    /// The in-line write operation of the fixed container tool first freezes the context, and then enters the application use case through the Root live-context gate.
     ///
     /// @author kongweiguang
     pub(super) fn request_container_mutation(
@@ -1262,7 +1280,7 @@ impl OperationsView {
         }
     }
 
-    /// 项目菜单冻结完整身份；Down 先打开根确认，其余动作交由 Root 复核当前上下文。
+    /// The project menu freezes the entire identity. For now, Down will first check the root level to ensure everything is correct. All other actions will be reviewed by Root in the current context.
     ///
     /// @author kongweiguang
     pub(super) fn request_compose_mutation(
@@ -1297,7 +1315,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 固定右栏沿用 Root 校验的 host/profile；完整运维页只使用用户显式选择的 host。
+    /// The right rail continues to use the host/profile verified by Root; the complete operation page only uses the hosts explicitly selected by the user.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_target(&self) -> TmuxTarget {
@@ -1334,8 +1352,10 @@ impl OperationsView {
         }
     }
 
-    /// 容器写入结果始终归属原 host/runtime；确定成功由刷新列表体现，待核验和失败才保留提示。
-    /// force 与目标同批冻结，取消后等待命令 worker 回执再释放 busy。
+    /// The results of container writes always belong to the original host/runtime. Success is
+    /// indicated by the refreshed list; only failed cases are retained with corresponding
+    /// notifications. The force operation is frozen together with the target. After cancellation,
+    /// wait for the command worker to send a confirmation before releasing the busy state.
     ///
     /// @author kongweiguang
     pub(super) fn mutate_container(
@@ -1380,7 +1400,7 @@ impl OperationsView {
         );
     }
 
-    /// inspect 按容器身份保存最后成功投影；刷新、失败或隐藏取消时保留可辨识的数据。
+    /// Cancel the last successful projection based on the container’s identity. Retain identifiable data during refreshes, failures, or cancellations.
     ///
     /// @author kongweiguang
     pub(super) fn inspect_container(&mut self, target: ContainerTarget, cx: &mut Context<Self>) {
@@ -1418,8 +1438,10 @@ impl OperationsView {
         );
     }
 
-    /// 日志和 stats 按精确容器与查询类型保留最近快照，防止切换类型时展示错对象。
-    /// 资源回执保留结构与原始 JSON，格式化只能发生在呈现层，避免监控页丢失指标。
+    /// Log and stats data are stored as snapshots based on the exact container and query type, to
+    /// prevent incorrect objects from being displayed when switching types. The structure of
+    /// resource receipts is preserved in the original JSON format. Formatting can only occur at the
+    /// presentation layer to avoid losing metrics on the monitoring page.
     ///
     /// @author kongweiguang
     pub(super) fn inspect_container_output(
@@ -1501,7 +1523,7 @@ impl OperationsView {
         );
     }
 
-    /// 按钮/分页读取在容器面板中先发事件，由 Root 刷新 pane/session 身份后再提交读取。
+    /// The button/pagination-based data retrieval mechanism involves sending events via the container panel. After the Root updates the pane/session identity, the actual data retrieval is carried out.
     ///
     /// @author kongweiguang
     pub(super) fn request_container_read(
@@ -1526,7 +1548,7 @@ impl OperationsView {
             self.submit_container_read(target, kind, cx);
         }
     }
-    /// Compose 回执绑定原 host/runtime；仅根确认可到达 Down，取消后仍等 worker 收尾并刷新原目标。
+    /// Cleanup should be performed on the original host/runtime. Only the root node can determine whether it is possible to reach the target. After canceling, wait for the worker to complete the cleanup and refresh the original target.
     /// @author kongweiguang
     pub(super) fn execute_compose(
         &mut self,
@@ -1564,7 +1586,7 @@ impl OperationsView {
         );
     }
 
-    /// 在中央只读文件标签页中打开 Compose 配置文件；Root 保持 `WorkspaceFileAccess::Readonly` 策略。
+    /// Open the Compose configuration file in the Central Read-Only Files tab; keep the `WorkspaceFileAccess::Readonly` policy for Root.
     ///
     /// @author kongweiguang
     pub(super) fn request_compose_config(
@@ -1607,7 +1629,7 @@ impl OperationsView {
         });
     }
 
-    /// 请求在共享文件面板中打开指定容器文件系统目录；仅对当前有效且可读的容器目标放行。
+    /// Request to open the specified container’s file system directory in the shared files panel. This permission is only granted for the currently active and readable containers.
     ///
     /// @author kongweiguang
     pub(super) fn request_open_container_files(
@@ -1632,8 +1654,11 @@ impl OperationsView {
         });
     }
 
-    /// 速查发送携带 Root 确认的 pane owner/generation；终端本身承载正常回显，正文只保留真实错误。
-    /// 事件排队不等于命令执行成功，因此不生成发送成功或待核对的常驻提示。
+    /// Quickly check the pane owner/generation information, which requires confirmation from the
+    /// root. The terminal itself will display normal output; only the actual error messages will be
+    /// retained. The fact that an event is queued does not mean that the command has been
+    /// successfully executed. Therefore, no permanent notifications indicating successful or
+    /// pending corrections are generated.
     ///
     /// @author kongweiguang
     pub(super) fn send_tmux_quickref(
@@ -1673,7 +1698,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 日志请求冻结列表中的容器名称与目标，Root 建立日志 Tab 时不再从变化后的选择推断标题。
+    /// The container names in the log request freeze list are matched with the target. When the Root opens the Log tab, the title is no longer inferred from the updated selection.
     /// @author kongweiguang
     pub(super) fn request_container_logs(
         &mut self,
@@ -1705,7 +1730,7 @@ impl OperationsView {
         }
     }
 
-    /// 容器 exec 默认以结构化 `sh` 进入容器终端，由 Root 分配共享 SessionService 的 UI owner。
+    /// By default, the container exec process enters the container terminal using a structured `sh` format. The Root account is assigned the role of managing the UI for SessionService.
     ///
     /// @author kongweiguang
     pub(super) fn request_container_exec(
@@ -1748,7 +1773,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 新 session 只继承弹框打开时捕获的 cwd；即使捕获结果为空，提交也不再读取后来 pane 的目录。
+    /// The new session only inherits the current directory value captured when the pop-up window opens. Even if the capture result is empty, the system will not read the directory from the subsequent panes during submission.
     ///
     /// @author kongweiguang
     pub(super) fn create_tmux_session(&mut self, cx: &mut Context<Self>) {
@@ -1801,7 +1826,7 @@ impl OperationsView {
             &working_directory,
             frozen_working_directory.as_deref(),
         );
-        // 写入回执归属打开表单时冻结的完整 tmux 查询目标，而不是完成时的 host 投影。
+        // The write-back record is stored in the frozen TMUX session when the form is opened, rather than being stored in the host session at the time of completion.
         let frozen_target = self.tmux_target();
         self.spawn_tmux_mutation(
             frozen_target,
@@ -1830,7 +1855,7 @@ impl OperationsView {
         );
     }
 
-    /// 同一 session 重试保留已有窗口、pane 和 capture 快照；切换 session 才清空旧目标数据。
+    /// In the same session, retrying will retain the existing windows, panes, and capture snapshots. Only when switching sessions will the old target data be cleared.
     ///
     /// @author kongweiguang
     pub(super) fn select_tmux_session(
@@ -1907,7 +1932,7 @@ impl OperationsView {
         );
     }
 
-    /// 同一窗口重试保留上次 pane/capture；窗口改变时清空旧快照并绑定新的窗口 ID。
+    /// Retry saving the snapshot in the same window as last time; when the window changes, clear the old snapshot and bind a new window ID.
     ///
     /// @author kongweiguang
     pub(super) fn load_tmux_panes(&mut self, target_id: String, cx: &mut Context<Self>) {
@@ -1972,7 +1997,7 @@ impl OperationsView {
         );
     }
 
-    /// Capture 不自动补发；同一 pane 刷新时保留上次结果，切换 pane 才移除旧输出。
+    /// Captures are not automatically resent. When the same panel is refreshed, the previous results are retained. Only when the panel is switched to a new one do the old outputs get removed.
     ///
     /// @author kongweiguang
     pub(super) fn capture_tmux_pane(&mut self, pane_id: String, cx: &mut Context<Self>) {
@@ -2038,7 +2063,7 @@ impl OperationsView {
         .detach();
         cx.notify();
     }
-    /// 重命名复核弹窗目标；成功才关闭，失败保留输入，pane 代次变化时不写回旧提示或草稿。
+    /// Target of the rename review window; closes only if successful. If failed, the input remains unchanged. Do not write back to the old prompt or draft when the pane generation changes.
     ///
     /// @author kongweiguang
     pub(super) fn rename_tmux_session(&mut self, cx: &mut Context<Self>) {
@@ -2090,9 +2115,11 @@ impl OperationsView {
         );
     }
 
-    /// kill 复核冻结的完整目标与会话身份；失败保留确认，回读期间禁重复提交。
-    /// 同目标换 pane 时回执不改写新视图，但已确认删除且身份仍可核对的旧详情会清理，
-    /// 避免列表刷新失败后继续展示已结束会话的窗口与 capture。
+    /// Read-back the fully frozen target and session identities; if failed, retain the
+    /// confirmation. During the read-back process, duplicate submissions are prohibited. When
+    /// switching panes with the same target, the receipt is not updated to a new view. However, the
+    /// previously confirmed and still valid details will be cleared, preventing the list from
+    /// refreshing and continuing to display windows and captures for completed sessions.
     ///
     /// @author kongweiguang
     pub(super) fn kill_tmux_session(&mut self, session_id: String, cx: &mut Context<Self>) {
@@ -2104,8 +2131,10 @@ impl OperationsView {
         }
         let frozen_target = self.tmux_target();
         let killed_session_id = session_id.clone();
-        // 换 pane 时回执不能写新视图，但已确认删除的旧详情仍需清理；冻结最小身份门禁，
-        // 只清提交时展示的原会话，不碰新 pane 的 status、确认或后续选择。
+        // When switching panes, the receipt cannot be written to the new view. However, the old
+        // details that have been deleted still need to be cleared. The minimum identity gate is
+        // frozen, and only the original session displayed during submission is cleared. The status,
+        // confirmation, or subsequent choices of the new pane are not affected.
         let killed_detail_guard = TmuxKilledDetailGuard::freeze(
             &frozen_target,
             self.target_generation,
@@ -2125,8 +2154,10 @@ impl OperationsView {
             },
             move |view, result, cancellation_requested, update_current_view, cx| {
                 let killed = matches!(result, Ok(true));
-                // 已确认删除时，即使换 pane 抑制了状态回执，也可在身份仍可核对时
-                // 清掉原会话的旧详情；列表刷新失败后不能再向用户展示其窗口/capture。
+                // Even if the suppression of the status notification is enabled during a session
+                // deletion, the old details of the original session can still be cleared when the
+                // identity can still be verified. After the list refresh fails, it is no longer
+                // possible to display the user's window/capture.
                 let confirmed_killed_details = killed_detail_guard.as_ref().is_some_and(|guard| {
                     guard.can_clear(
                         killed,
@@ -2144,8 +2175,10 @@ impl OperationsView {
                     cx.emit(OperationsEvent::RootConfirmationChanged);
                 }
                 if confirmed_killed_details {
-                    // 只重置经身份门禁确认的旧会话详情；新 pane 的状态、确认、当前
-                    // 选择与会话列表保持原样，快速重选或同 ID 新会话走保守保留。
+                    // Only the details of old sessions confirmed by the gate are reset; the status,
+                    // confirmation, and currently selected session list of the new pane remain
+                    // unchanged. Quickly reselecting or creating new sessions with the same ID will
+                    // be retained.
                     view.tmux_details.cancel_pending_reads();
                     let generation = view.tmux_details.generation.wrapping_add(1).max(1);
                     view.tmux_details = TmuxDetailState {
@@ -2166,7 +2199,7 @@ impl OperationsView {
         );
     }
 
-    /// detach 只分离选定 session 的客户端；同查询目标迟到回执刷新列表，不改写新 pane 状态。
+    /// The “detach” command only separates the clients associated with the selected session. It does not affect the state of any new panes, nor does it refresh the list of delayed acknowledgments for the queried targets.
     ///
     /// @author kongweiguang
     pub(super) fn detach_tmux_session(&mut self, session_id: String, cx: &mut Context<Self>) {
@@ -2200,9 +2233,12 @@ impl OperationsView {
         );
     }
 
-    /// 历史行只供浏览；入口再次核对当前就绪快照，避免刷新期间旧点击仍排入连接命令。
-    /// 登记独立的瞬时 attach 票据，不再顺带触发 `list_windows` 详情查询；
-    /// Root 仍按原 pane owner 和当前选择复核，异步期间改选不会被迟到回执覆盖。
+    /// Historical rows are only for browsing purposes. The entrance checks the current available
+    /// snapshot again to avoid keeping old clicks in the connection queue during refresh
+    /// operations. Independent instantaneous attach tickets are registered, and thus do not trigger
+    /// the query of `list_windows` details. The Root is still reviewed according to the original
+    /// pane owner and current selection. Changes made during asynchronous processing will not be
+    /// overwritten by late receipts.
     ///
     /// @author kongweiguang
     pub(super) fn request_tmux_attach(
@@ -2232,8 +2268,11 @@ impl OperationsView {
         });
     }
 
-    /// 保存定义后可选启动；目标取表单冻结的 HostId，未知保存保留快照并只核对原事务。
-    /// 若保存落盘但启动失败（如端口冲突），保留弹窗并将已保存定义写回编辑基线，避免重提产生重复定义。
+    /// After saving the definition, you can choose to start it. The target takes the frozen HostId
+    /// as the reference. If the snapshot is not saved, only the original transaction needs to be
+    /// verified. If the persistence to disk fails due to port conflicts, a pop-up will appear, and
+    /// the saved definition will be written back to the edit baseline to avoid duplicate
+    /// definitions.
     ///
     /// @author kongweiguang
     pub(super) fn save_forward(&mut self, start_after_save: bool, cx: &mut Context<Self>) {
@@ -2292,7 +2331,7 @@ impl OperationsView {
             }
         };
         if let Some(expected) = self.forward_edit_expected.as_ref() {
-            // 此表单不编辑代理应用策略，不能在修改名称或端口时抹掉原意图。
+            // This form does not allow editing of proxy application policies. Therefore, it is not possible to change the name or port without affecting the original intentions behind the configuration.
             config.proxy_apply_scope = expected.config.proxy_apply_scope;
         }
         let transient_edit = self.forward_edit_transient_id.is_some();
@@ -2321,7 +2360,7 @@ impl OperationsView {
                     }
                     let definition = match expected {
                         Some(expected) => {
-                            // main 编辑会停止旧隧道后启动新配置；CAS 仍阻止覆盖同时被修改的定义。
+                            // The main editing process will stop the existing tunnels and start using the new configuration. CAS will still prevent any definitions from being overwritten during the modification process.
                             operations.port_forwards.stop_definition_instance(&expected).await?;
                             if transient_edit {
                                 operations.port_forwards.create_definition_with_id(new_id, config).await?
@@ -2393,8 +2432,10 @@ impl OperationsView {
                             ).to_string());
                         }
                         Ok((definition, Some(Err(error)))) => {
-                            // 定义已落盘但启动失败：保留弹窗并把刚保存的 definition 写回编辑基线，
-                            // 让用户修改冲突端口后直接更新原定义而不会重复创建。
+                            // Definition has been persisted to disk but the startup failed: A pop-up
+                            // window is displayed, and the just saved definition is written back to
+                            // the edit baseline. This allows users to modify the conflicting ports and
+                            // update the original definition without having to create it again.
                             view.forward_edit_expected = Some(definition);
                             view.forward_edit_was_active = false;
                             view.forward_edit_transient_id = None;
@@ -2455,9 +2496,9 @@ impl OperationsView {
                     {
                         cx.emit(OperationsEvent::RootConfirmationChanged);
                     }
-                    // 定义清单和运行快照共享同一全局 revision，迟到写回后以仓储读取为准。
+                    // The definition list and the running snapshot share the same global revision. After late writes are committed, the data is read from the repository.
                     view.load_forwards(cx);
-                    // 未知提交只自动回读原 ID；继续使用原有保存/取消入口处理，不增加专用核对控件。
+                    // For unknown submissions, only the original ID will be automatically read-back. Continue using the existing save/cancel interface for processing, without adding any additional verification controls.
                     if view.forward_save_pending.is_some() {
                         view.reconcile_forward_save(cx);
                     }
@@ -2469,7 +2510,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 保存未知时只回读原 ID；失败提示限于原目标，任何结果均不自动重放写入。
+    /// When saving an unknown value, only the original ID will be read-back. Failure notifications are limited to the original target; no results will be automatically replayed after writing.
     /// @author kongweiguang
     pub(super) fn reconcile_forward_save(&mut self, cx: &mut Context<Self>) {
         if self.busy {
@@ -2575,8 +2616,10 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 人工结束核对只归档此次草稿，不把未知保存标为成功，也不覆盖当前磁盘定义。
-    /// 归档同时重置草稿，避免残留草稿永久锁死窗口迁移。
+    /// The manual verification process only archives the current draft. Unknown items are not
+    /// marked as successfully processed, and no current disk definitions are overwritten.
+    /// Additionally, the draft is reset after archiving, preventing any remaining drafts from
+    /// causing permanent issues during window migration.
     ///
     /// @author kongweiguang
     pub(super) fn archive_forward_save_review(&mut self, cx: &mut Context<Self>) {
@@ -2609,8 +2652,10 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 对处于 `Failed` 或 `Stopped` 状态的转发提供明确重试入口；
-    /// 若运行表中仍残留失败记录，先停止清理后再按原定义或配置重新启动，避免冲突报错。
+    /// Provide a clear mechanism for retrying forwarding operations when the system is in either
+    /// `Failed` or `Stopped` state. If there are still failed records remaining in the running
+    /// table, stop the cleanup process before restarting according to the original definition or
+    /// configuration. This helps prevent conflicts and errors during operation.
     ///
     /// @author kongweiguang
     pub(super) fn retry_forward(&mut self, id: String, cx: &mut Context<Self>) {
@@ -2661,7 +2706,7 @@ impl OperationsView {
         );
     }
 
-    /// 使用原 ID 启动并按目标代次报告错误，停止定义仍可显式重试。
+    /// Use the original ID to start the process, and report errors at the target generation. The definition can still be explicitly retried after stopping the process.
     ///
     /// @author kongweiguang
     pub(super) fn start_saved_forward(&mut self, id: String, cx: &mut Context<Self>) {
@@ -2684,7 +2729,7 @@ impl OperationsView {
         );
     }
 
-    /// 删除入口先冻结当前可见的持久定义和目标代次，由根模态收集明确确认。
+    /// When deleting an entry, the currently visible persistent definitions and target generations must be frozen first. This action needs to be confirmed by the root mode.
     ///
     /// @author kongweiguang
     pub(super) fn request_delete_forward_definition(&mut self, id: String, cx: &mut Context<Self>) {
@@ -2717,7 +2762,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 确认后再次核对冻结定义、目标代次和当前权威列表，存储层继续使用 CAS 删除。
+    /// After confirmation, re-check the freezing definition, target generation, and current authoritative list. The storage layer continues to use CAS for deletion.
     /// @author kongweiguang
     pub(super) fn delete_forward_definition(
         &mut self,
@@ -2769,7 +2814,7 @@ impl OperationsView {
         );
     }
 
-    /// 只停止指定转发，并在原目标仍可见时报告失败；成功由行状态体现。
+    /// Only the specified forwarding operations are stopped; an error is reported if the original destination still appears visible. Success is indicated by the status of the row.
     ///
     /// @author kongweiguang
     pub(super) fn stop_forward(&mut self, id: String, cx: &mut Context<Self>) {
@@ -2789,7 +2834,7 @@ impl OperationsView {
     }
 }
 
-/// 比较同一目标的权威快照，只提示新进入失败的隧道；旧 Failed 反复读取不会重复提示。
+/// Compare the authoritative snapshots of the same target. Only tunnels that fail to enter are prompted for new ones; old failed tunnels are not prompted again after being read repeatedly.
 ///
 /// @author kongweiguang
 fn new_forward_failure_message(
@@ -2842,7 +2887,7 @@ fn new_forward_failure_message(
     }
 }
 
-/// 创建按钮和动作共用同一 fail-closed 决策；未探测或探测为不可用时只能先显式重读。
+/// The create button and the corresponding action share the same fail-open decision. If neither of them is detected, or if they are considered unavailable, the user will be prompted to re-enter the information manually.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_session_creation_enabled(
@@ -2853,7 +2898,7 @@ pub(super) fn tmux_session_creation_enabled(
     !busy && target_available && capability.is_some_and(|capability| capability.available)
 }
 
-/// 空白输入沿用弹框打开时捕获的 cwd；该解析不接受 live binding，避免提交时跨到新目录。
+/// For empty inputs, the current working directory captured when the dialog box opens will be used. This method does not support live binding, so it’s important to avoid moving files to a new directory during submission.
 ///
 /// @author kongweiguang
 pub(super) fn resolve_tmux_create_working_directory(
@@ -2868,7 +2913,7 @@ pub(super) fn resolve_tmux_create_working_directory(
     }
 }
 
-/// 通过共享应用任务执行器读取单个层级，保持该面板自己的取消票据。
+/// Read a single level through the shared application task executor, maintaining its own cancelation ticket.
 async fn run_server_tier_request(
     request: ServerMonitorTierRequest,
 ) -> kerminal_application::AppResult<Option<ServerInfoSnapshot>> {
@@ -2888,9 +2933,13 @@ async fn run_server_tier_request(
     .await
 }
 
-/// 以显式边沿版本保留重显刷新请求；直接接收采样时间，令“未采样”只能由 `None` 表达，避免调用方反转布尔语义。
-/// 连续失败熔断暂停期间，单纯折叠/重显面板或来回切分区不再绕过熔断自动重连；
-/// 切到新目标、手动刷新或重选自动周期会先清零失败计数，随后照常触发立即采样。
+/// Retain the reconnection request for explicit edge cases; directly receive sampling times,
+/// ensuring that “unsampled” can only be represented by `None` to avoid reversing the boolean
+/// semantics at the call side. During consecutive failure-induced circuit breaker pauses, simply
+/// folding/redisplaying panels or switching between partitions will no longer bypass the automatic
+/// reconnection mechanism. When switching to a new target, manually refreshing, or reselecting an
+/// automatic cycle, the failure count will first be cleared, and then immediate sampling will be
+/// triggered as usual.
 ///
 /// @author kongweiguang
 fn server_sample_is_immediate(
@@ -2911,8 +2960,9 @@ fn server_sample_is_immediate(
             || last_sampled.is_none())
 }
 
-/// 规划本轮服务器监控需要请求的层级；首次无快照直接请求单次 `Full`，
-/// 已有快照时默认采 `Fast` 并按 TTL 补采过期的 `Slow` 与 `Static`。
+/// Plan the levels required for this round of server monitoring. For the first time, no snapshot is
+/// needed; a single `Full` request is sufficient. If there are existing snapshots, `Fast` will be
+/// used by default. Additionally, `Slow` and `Static` will be retrieved based on the TTL.
 ///
 /// @author kongweiguang
 pub(super) fn plan_server_monitor_tiers(
@@ -2940,19 +2990,22 @@ pub(super) fn plan_server_monitor_tiers(
     tiers
 }
 
-/// 连续采样失败达到该阈值后暂停后台自动轮询，防止反复向故障或被限流主机新建 SSH 连接。
+/// After the number of consecutive sampling failures reaches this threshold, the background automatic polling will be paused to prevent the creation of new SSH connections to faulty or throttled hosts.
 pub(super) const SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES: u32 = 5;
 
-/// 判断监控是否因连续失败已自动暂停；用户手动刷新、切目标或重新选择自动周期即可恢复。
+/// Determine whether monitoring has been automatically paused due to continuous failures. Users can restore normal operation by manually refreshing the status, selecting a different target, or choosing a different automatic cycle interval.
 ///
 /// @author kongweiguang
 pub(super) const fn server_monitor_paused_after_failures(consecutive_failures: u32) -> bool {
     consecutive_failures >= SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES
 }
 
-/// 根据错误类别推进监控连续失败计数：认证失败、非 Linux/不支持或目标无效等确定性错误
-/// 立即触发熔断（直接置为上限），避免在 51 秒内连续重试 5 次触发 fail2ban/pam_faillock 封禁
-/// 或对 Windows/macOS SSH 主机做无意义建连；瞬态网络/超时错误保持 5 次指数退避。
+/// Proceed with monitoring after consecutive failures based on error categories: deterministic
+/// errors such as authentication failures, non-Linux/system incompatibilities, or invalid targets.
+/// Trigger a circuit breaker immediately (set it to an upper limit), to avoid repeating retries
+/// within 51 seconds, which could lead to fail2ban/pam_faillock bans, or meaningless connection
+/// attempts to Windows/macOS SSH hosts. For transient network/timeout errors, maintain an
+/// exponential backoff of 5 attempts.
 ///
 /// @author kongweiguang
 pub(super) const fn next_server_monitor_failure_count(
@@ -2976,8 +3029,10 @@ pub(super) const fn next_server_monitor_failure_count(
     }
 }
 
-/// 连续采样失败按指数退避（3s → 6s → 12s → 30s），达到连续失败阈值后返回 `None` 暂停自动轮询；
-/// 任意一次采样成功即归零退避计数并恢复基准间隔。
+/// If continuous sampling fails, the system will experience exponential backoff: 3s, 6s, 12s, 30s
+/// respectively. Once the number of consecutive failures reaches a certain threshold, `None` will
+/// be returned, and automatic polling will be paused. Once sampling is successful, the backoff
+/// counter will be reset, and the default interval will be restored.
 ///
 /// @author kongweiguang
 pub(super) fn server_monitor_backoff_delay(
@@ -2999,7 +3054,7 @@ pub(super) fn server_monitor_backoff_delay(
     Some(base_interval.max(Duration::from_secs(backoff_secs)))
 }
 
-/// 缺失或未来时间戳按过期处理，防止时钟差异让某一层长期停止刷新。
+/// Missing or future timestamps will be treated as expired, thereby preventing any layer from becoming unable to refresh for a long time due to clock differences.
 fn sampled_tier_expired(sampled_at_unix_ms: Option<u64>, now_unix_ms: u64, ttl: Duration) -> bool {
     let Some(sampled_at_unix_ms) = sampled_at_unix_ms else {
         return true;
@@ -3010,7 +3065,7 @@ fn sampled_tier_expired(sampled_at_unix_ms: Option<u64>, now_unix_ms: u64, ttl: 
     now_unix_ms.saturating_sub(sampled_at_unix_ms) >= ttl.as_millis().min(u64::MAX as u128) as u64
 }
 
-/// 获取本机当前 Unix 毫秒，仅用于和快照中的真实采样时间比较。
+/// Obtain the current Unix milliseconds on this machine, used solely for comparison with the actual sampling time in the snapshot.
 fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3019,7 +3074,7 @@ fn unix_now_ms() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 
-/// 合并部分层级时只覆盖本轮确实采样的字段；Fast 的未知 uptime 清除旧值以免显示陈旧时长。
+/// When merging certain levels, only those fields that were actually sampled during this round are covered. For Fast mode, any unknown uptime values are cleared to prevent the display of outdated information.
 ///
 /// @author kongweiguang
 fn merge_server_info_snapshot(
@@ -3072,7 +3127,7 @@ fn merge_server_info_snapshot(
     merged
 }
 
-/// 保留应用层区分的未知结果；取消确认不代表远端未执行，因此提示回读原目标。
+/// Retain the unknown results distinguished at the application layer; canceling the confirmation does not mean that the remote side did not execute the operation. Therefore, it is necessary to read-back the original target.
 ///
 /// @author kongweiguang
 fn mutation_error_message(error: AppError, cancellation_requested: bool) -> String {
@@ -3087,7 +3142,7 @@ fn mutation_error_message(error: AppError, cancellation_requested: bool) -> Stri
     }
 }
 
-/// 确认时只接受同一代次、仍在最新清单中的持久定义，避免异步刷新覆盖用户意图。
+/// Only persistent definitions from the same generation that are still in the latest list will be accepted during confirmation. This prevents asynchronous refreshes from overriding user intentions.
 ///
 /// @author kongweiguang
 fn forward_delete_confirmation_current(
@@ -3110,7 +3165,7 @@ fn forward_delete_confirmation_current(
         })
 }
 
-/// 取消和未知回执仍可能已改变远端，只允许在回读后由用户决定下一步。
+/// Canceling and the unknown read-back may still have changed the remote state. Only after the read-back can the user decide what to do next.
 ///
 /// @author kongweiguang
 fn container_operation_error(
@@ -3127,7 +3182,7 @@ fn container_operation_error(
     }
 }
 
-/// 区分命令回执与刷新结果，避免刷新失败时把远端成功伪装成失败或允许盲重试。
+/// It’s important to distinguish between command responses and actual refresh results. This helps prevent situations where a successful operation is misrepresented as a failure, or where blind retries are allowed despite the actual status of the operation.
 ///
 /// @author kongweiguang
 fn container_operation_refresh_feedback(
@@ -3182,7 +3237,7 @@ fn container_operation_refresh_feedback(
     }
 }
 
-/// application 错误统一通过脱敏 public_message 呈现，成功时保留刷新是否待重试的信息。
+/// For application-related errors, a unified response is provided through the `masked_public_message` endpoint. When the operation is successful, information regarding whether further retries are needed is retained.
 fn mutation_message<T>(result: Result<&T, &AppError>) -> String
 where
     T: HasRefreshRequired,
@@ -3198,7 +3253,7 @@ where
     }
 }
 
-/// tmux 右栏以会话列表展示确定成功，仅保留刷新失败、执行错误和未知结果的恢复提示。
+/// When the tmux right rail displays a session list indicating success, only those recovery prompts for failed refreshes, execution errors, and unknown results are retained.
 fn tmux_mutation_feedback(
     result: &Result<TmuxMutationReceipt, AppError>,
     cancellation_requested: bool,
@@ -3214,20 +3269,20 @@ fn tmux_mutation_feedback(
     }
 }
 
-/// 只为带 refresh_required 回执的 tmux 创建/重命名提供轻量格式化约束。
+/// Only used to create/renamed tmux sessions that require the use of refresh_required. This provides lightweight formatting constraints.
 trait HasRefreshRequired {
-    /// 返回 mutation 回执是否要求独立重试状态刷新。
+    /// Returns whether the mutation receipt requires independent refresh of the retry status.
     fn refresh_required(&self) -> bool;
 }
 
 impl HasRefreshRequired for TmuxMutationReceipt {
-    /// 读取 tmux mutation receipt 标志，避免将成功 mutation 的刷新失败混为写入失败。
+    /// Read the tmux mutation receipt flag to avoid confusing successful mutation updates with failed writes.
     fn refresh_required(&self) -> bool {
         self.refresh_required
     }
 }
 
-/// kill 返回 false 表示目标已不存在，不能把“未执行删除”包装成成功回执。
+/// If the "kill" command returns false, it means that the target no longer exists. In such cases, it’s not possible to report a “deletion successful” status.
 fn kill_session_result_message(result: Result<bool, AppError>) -> String {
     match result {
         Ok(true) => crate::locale::text("tmux session 已结束。", "tmux session ended.").to_string(),
@@ -3240,7 +3295,7 @@ fn kill_session_result_message(result: Result<bool, AppError>) -> String {
     }
 }
 
-/// 只从显式 Compose host 元数据构造 Local/Remote 文件目标，拒绝含糊相对路径和无文件名路径。
+/// Only explicit Compose host metadata can be used to create Local/Remote file targets. Ambiguous relative paths and paths without a unique filename are not allowed.
 pub(super) fn compose_config_endpoint(
     host_id: Option<kerminal_domain::identity::HostId>,
     source_path: &str,
@@ -3289,7 +3344,7 @@ pub(super) fn compose_config_endpoint(
     }
 }
 
-/// 输出区标注真实 runtime、host ID、本地/远端目标及容器名和完整 ID。
+/// The output area displays the actual runtime environment, host ID, local/distant targets, container names, and complete IDs.
 fn container_output_target_label(target: &ContainerTarget, container_name: Option<&str>) -> String {
     let host = target.host_id.as_ref().map_or_else(
         || crate::locale::text("本机 CLI", "local CLI").to_string(),

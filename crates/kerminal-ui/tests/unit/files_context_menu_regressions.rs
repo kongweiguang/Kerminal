@@ -1,4 +1,4 @@
-//! 文件列表右键菜单对单项、多选和过期目录快照的回归。
+//! The right-click menu of the file list allows for regression of individual items, multiple selections, and expired directory snapshots.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{files::FileEntryKind, identity::HostId};
 use super::*;
 use crate::features::files::{action_test_support as support, selection::SelectionGesture};
 
-/// 右键已选单项保留当前多选，右键未选项则只选中捕获的行。
+/// If the mouse button is pressed on a selected item, the current multiple selection will be retained. If the mouse button is pressed on an unselected item, only the row being selected will be selected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -80,7 +80,7 @@ fn context_entry_preserves_selected_rows_and_replaces_with_unselected_target(
     });
 }
 
-/// 批量菜单只接受创建时完整匹配的 endpoint 集合，并拒绝迟到目录动作。
+/// The batch menu only accepts sets of endpoints that match exactly during creation. Actions performed after the deadline will be rejected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

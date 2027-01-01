@@ -1,11 +1,11 @@
-//! 设置事务异常必须在当前窗口可见，并能通过真实生产控件继续完成。
+//! The settings for transaction exceptions must be visible in the current window, and the process can continue to proceed using the actual production controls.
 //!
 //! @author kongweiguang
 
 use super::super::{DraftStatus, panel::PreferencesSection};
 use super::*;
 
-/// 同一事务跨页保留归属；小窗口与正文滚动不能带走恢复动作，完成后正文保留焦点。
+/// The same transaction is retained across pages. Small windows and scrolling actions cannot interfere with the recovery process. After the process is completed, the focus will remain on the main text.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn settings_failed_save_recovery_stays_visible_across_pages(app: &mut TestAppContext) {
@@ -61,7 +61,7 @@ fn settings_failed_save_recovery_stays_visible_across_pages(app: &mut TestAppCon
     assert!(visual.update(|window, cx| panel.read(cx).settings_content_focus.is_focused(window)));
 }
 
-/// 未确认提交只读回原事务；重复点击不能加读或重发保存，撤掉恢复按钮后仍有有效焦点。
+/// The submission has not been confirmed, and the data remains in read-only state, returning to the original transaction. Repeated clicks will not result in any additional reads or re-submissions of the data. Even after removing the “Restore” button, the focus on the interface still remains valid.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn settings_unknown_recovery_reads_once_without_repeating_save(app: &mut TestAppContext) {

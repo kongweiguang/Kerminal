@@ -1,4 +1,4 @@
-//! 选择器与命令输入共用按键边界，避免文本按键连带触发父弹层动作。
+//! The selector and command input share the same key boundary, ensuring that text-based actions do not trigger the popover layer simultaneously.
 //!
 //! @author kongweiguang
 
@@ -9,13 +9,16 @@ use gpui_kit::{
 
 pub(crate) const PICKER_INPUT_CONTEXT: &str = "KerminalPickerInput";
 
-/// Kit 的 Popover 同时把 Enter 与 Space 绑定为 Confirm；选择器正文增加更深的
-/// context，仅屏蔽父级确认，保留更深 Input 的 Enter action 与普通空格文本输入。
+/// Kit's Popover combines both Enter and Space keys into a single “Confirm” action. The text
+/// displayed in the selector provides more detailed context, with only the parent-level
+/// confirmation actions being disabled. This allows for the retention of the Enter key’s
+/// functionality for deeper input operations, along with the usual spacebar-based text input
+/// options.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(picker_input_bindings());
 }
 
-/// 返回应用持有的作用域绑定，测试直接经过实际 Keymap 排序，避免只验证自写分支。
+/// Return to the scope bindings held by the application. The test will directly proceed through the actual Keymap sorting process, thereby avoiding the need to verify only the custom-written branches.
 fn picker_input_bindings() -> [KeyBinding; 2] {
     [
         KeyBinding::new("enter", NoAction, Some(PICKER_INPUT_CONTEXT)),
@@ -23,8 +26,10 @@ fn picker_input_bindings() -> [KeyBinding; 2] {
     ]
 }
 
-/// 必须在 Input 的 Escape action 前调用：Kit 会先清除组合再向父级传播，
-/// 因而父级事后检查已无法区分“取消组合”和“关闭弹层”。只有确有组合时消费按键。
+/// It must be called before the Input’s Escape action: Kit will first clear the combination and
+/// then propagate it to the parent level. As a result, when the parent level checks later, it
+/// becomes impossible to distinguish between “canceling the combination” and “closing the popover”.
+/// The button is only consumed when there is actually a combination.
 pub(crate) fn cancel_input_composition(
     input: &Entity<InputState>,
     window: &mut Window,

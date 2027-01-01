@@ -1,4 +1,4 @@
-//! 原生验收窗口复用生产连接表单，仅提供隔离验收所需的面板装配与只读状态。
+//! The native acceptance window reuses the production connection form, providing only the necessary panels and read-only capabilities required for isolation and acceptance processes.
 //!
 //! @author kongweiguang
 
@@ -26,12 +26,12 @@ use super::{
     panel::{ConnectionsEditorKind, ConnectionsPanel},
 };
 
-/// 持有生产面板实体，测试可切换真实协议视图而不复制表单绘制逻辑。
+/// Possessing a production panel entity allows for testing the ability to switch between different protocol views without having to duplicate the form rendering logic.
 pub struct HostEditorAcceptanceState {
     panel: Entity<ConnectionsPanel>,
 }
 
-/// 展开场景只暴露状态和几何证据，不导出输入值、秘密或生产服务句柄。
+/// The expanded scenario only exposes state and geometric information, without exporting input values, secrets, or production service handles.
 pub struct DenseFixtureState {
     pub proxy_enabled: bool,
     pub jump_count: usize,
@@ -44,7 +44,7 @@ pub struct DenseFixtureState {
 }
 
 impl HostEditorAcceptanceState {
-    /// 依赖通过组合根提供，probe 和串口端口由桌面验收替换为可控 fixture。
+    /// Dependencies are provided through a combination of root elements. Probes and serial ports are replaced with controllable fixtures, as approved during the desktop acceptance phase.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -71,7 +71,7 @@ impl HostEditorAcceptanceState {
         Self { panel }
     }
 
-    /// 与生产协议按钮共用激活入口，Local 切回时必须恢复远端草稿而非修改空表单。
+    /// It shares the same activation interface as the “Production Agreement” button. When switching back to the local mode, it’s necessary to restore the remote draft instead of modifying an empty form.
     ///
     /// @author kongweiguang
     pub fn select_protocol(
@@ -85,7 +85,7 @@ impl HostEditorAcceptanceState {
         });
     }
 
-    /// 保留跨协议草稿与默认目标意图，使验收覆盖与用户按钮一致的 Local 往返路径。
+    /// Keep the cross-protocol drafts and default target intentions intact, ensuring that the local round-trip paths match those used for user interactions.
     ///
     /// @author kongweiguang
     pub fn select_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,7 +93,7 @@ impl HostEditorAcceptanceState {
             .update(cx, |panel, cx| panel.activate_local_host_editor(window, cx));
     }
 
-    /// 分类名称由生产枚举派生，防止截图矩阵遗漏新入口或请求当前协议不支持的页。
+    /// The names of these categories are derived from the production enumeration. This ensures that there are no missing entries in the screenshot matrix, and all pages supported by the current protocol are included.
     /// @author kongweiguang
     pub fn sections(&self, cx: &gpui_kit::App) -> Vec<&'static str> {
         let panel = self.panel.read(cx);
@@ -108,7 +108,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 紧凑窗口的分类入口折叠为菜单时仍复用生产选择用例，报告会标注方法驱动。
+    /// When the categories of compact windows are folded into menus, the production selection use case is still reused. The report will indicate that the method is driven by user actions.
     /// @author kongweiguang
     pub fn select_section(
         &mut self,
@@ -141,7 +141,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 只读实际分类，真实点击后据此确认事件已进入生产状态，避免把截图存在当成点击成功。
+    /// The classification is read-only. After a real click occurs, it will be confirmed that the event has entered the active state. This helps prevent the situation where screenshots are considered to be successful clicks.
     /// @author kongweiguang
     pub fn current_section(&self, cx: &gpui_kit::App) -> Option<&'static str> {
         let panel = self.panel.read(cx);
@@ -161,7 +161,7 @@ impl HostEditorAcceptanceState {
             .map(|editor| section_name(editor.section, editor.protocol))
     }
 
-    /// 读取活动生产编辑器身份，真实协议点击必须改变它，隐藏缓存草稿不算当前视图。
+    /// Read the identity of the active production editor. The actual protocol must be changed accordingly. Hidden cached drafts are not considered part of the current view.
     /// @author kongweiguang
     pub fn current_protocol(&self, cx: &gpui_kit::App) -> Option<Option<RemoteProtocol>> {
         let panel = self.panel.read(cx);
@@ -172,7 +172,7 @@ impl HostEditorAcceptanceState {
         }
     }
 
-    /// 公开合成值覆盖分隔符和多行列表；本地环境经真实 Vault 保存，不使用用户秘密材料。
+    /// The public synthesis values cover both delimiters and multi-line lists. The local environment is stored in a real Vault, without using any user-specific secrets.
     /// @author kongweiguang
     pub fn prepare_save_fixture(
         &mut self,
@@ -249,7 +249,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 仅改名称再保存，确保未触碰的列表不会在读回表单后被重新拆分或丢失。
+    /// Just change the name and save the file. This ensures that the unmodified lists will not be redivided or lost when the form is read back again.
     /// @author kongweiguang
     pub fn rename_saved_fixture(
         &mut self,
@@ -279,7 +279,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 保存完成还须等待目录从配置仓储重新读取；表单关闭或内存回执不能单独证明持久化。
+    /// After the saving process is completed, it is still necessary to wait for the directory to be reloaded from the configuration storage. The closure of forms or the existence of memory records cannot solely serve as evidence of persistent storage.
     /// @author kongweiguang
     pub fn saved_fixture_id(
         &self,
@@ -313,7 +313,7 @@ impl HostEditorAcceptanceState {
         }
     }
 
-    /// 重开使用生产编辑流程：远端取刷新后的配置行，Local 还会按 Profile ID 再执行异步读回。
+    /// Reopen the production editing process: The remote side retrieves the updated configuration data, while the Local side performs asynchronous read-back operations based on the Profile ID.
     /// @author kongweiguang
     pub fn reopen_saved_fixture(
         &mut self,
@@ -349,7 +349,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 同时核对仓储读回和再次提交的列表投影；报告只输出匹配与否，不暴露配置内容。
+    /// At the same time, it checks whether the stored list matches the re-submitted list. The report only indicates whether there are any matches or not, without revealing any configuration details.
     /// @author kongweiguang
     pub fn saved_fixture_matches(
         &self,
@@ -405,7 +405,7 @@ impl HostEditorAcceptanceState {
         }
     }
 
-    /// 只读探测状态不暴露凭据、主机草稿或仓储句柄。
+    /// The read-only detection status does not expose credentials, host drafts, or storage handles.
     ///
     /// @author kongweiguang
     pub fn probe_state(
@@ -419,14 +419,14 @@ impl HostEditorAcceptanceState {
         (panel.probe_running, panel.probe_outcome.clone())
     }
 
-    /// 取消只能产生中性状态；只回报错误是否存在，避免将诊断正文或输入写入报告。
+    /// Cancel can only result in a neutral state; it only reports whether an error exists, avoiding the need to include diagnostic details or input into the report.
     /// @author kongweiguang
     pub fn probe_feedback(&self, cx: &gpui_kit::App) -> (bool, bool) {
         let panel = self.panel.read(cx);
         (panel.probe_cancelled, panel.probe_error.is_some())
     }
 
-    /// 只核对公开合成长错误是否完整保留，不把生产错误正文暴露到验收报告。
+    /// Only the correctness of the publicly available summary is verified; any errors in the actual content are not included in the acceptance report.
     /// @author kongweiguang
     pub fn probe_error_content(&self, expected: &str, cx: &gpui_kit::App) -> (bool, usize) {
         let panel = self.panel.read(cx);
@@ -435,7 +435,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 给隔离验收填入无敏感性的有效 SSH 草稿，使真实测试按钮路径进入受控探测端口。
+    /// Fill in the effective SSH draft that is non-sensitive for isolation acceptance testing. This ensures that the actual test button path operates through the controlled detection port.
     ///
     /// @author kongweiguang
     pub fn set_probe_target(
@@ -472,7 +472,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 必须发送真实 Change 事件；set_value 仅作初始化，不会触发生产订阅中的在途请求失效。
+    /// It is necessary to send actual Change events. The set_value operation is only used for initialization purposes; it does not cause any invalidation of the ongoing requests within the subscription mechanism.
     ///
     /// @author kongweiguang
     pub fn change_probe_host(
@@ -494,7 +494,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 只装配可控错误端口，错误状态仍须由真实测试按钮、应用用例和生产回调产生。
+    /// Only controllable error ports are used; error states still need to be generated by real test buttons, use cases, and production callbacks.
     /// @author kongweiguang
     pub fn replace_probe_service(
         &mut self,
@@ -508,7 +508,7 @@ impl HostEditorAcceptanceState {
         });
     }
 
-    /// 由生产入口切换来源，验收后续用实际输入边界定位截图。
+    /// Switch the source of the data from the production entry point. Use the actual input boundary to determine the location for taking screenshots during the acceptance process.
     /// @author kongweiguang
     pub fn prepare_private_key_source(
         &mut self,
@@ -534,7 +534,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 隐藏窗口不会派发原生焦点进入事件，显式滚动到已挂载的来源控件后再验证可见性。
+    /// Hiding a window does not trigger the native focus change event. Instead, the focus is explicitly moved to the mounted source control before checking its visibility.
     /// @author kongweiguang
     pub fn reveal_private_key_source(
         &self,
@@ -566,7 +566,7 @@ impl HostEditorAcceptanceState {
         false
     }
 
-    /// 只填公开合成字段；代理开关、跳板新增和认证、RDP 模式均由验收的真实鼠标事件改变。
+    /// Only the public synthesis fields need to be filled in. The proxy switch settings, new RDP modes, and authentication processes are all determined by actual mouse events during acceptance testing.
     /// @author kongweiguang
     pub fn prepare_dense_fields(
         &mut self,
@@ -626,7 +626,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 根据生产跳板实体身份生成已绘制按钮 ID，不假定实体号或复制认证切换逻辑。
+    /// Generate the button IDs based on the identity of the production jumpstart entity. No assumptions need to be made regarding the entity number, or the logic for copying authentication switches.
     /// @author kongweiguang
     pub fn second_jump_private_key_selector(&self, cx: &gpui_kit::App) -> Option<String> {
         let editor = self.panel.read(cx).editor.as_ref()?;
@@ -637,7 +637,7 @@ impl HostEditorAcceptanceState {
         ))
     }
 
-    /// 隐藏窗口不依赖原生 focus-in；显式使用生产焦点与滚动句柄定位，报告不得声称验证自动滚动。
+    /// Hiding windows does not rely on native focus-in mechanisms; explicit use of the production focus and scroll handle for positioning. Reports should not claim that automatic scrolling is verified.
     /// @author kongweiguang
     pub fn position_dense_jumps(
         &mut self,
@@ -670,7 +670,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 读取生产状态与真实输入 bounds；底部截图必须能证明第二跳可见且拥有焦点。
+    /// Reading the production status and determining the actual value of ‘bounds’ is necessary. The screenshot at the bottom must demonstrate that the second element is visible and has focus.
     /// @author kongweiguang
     pub fn dense_fixture_state(
         &self,
@@ -731,7 +731,7 @@ impl HostEditorAcceptanceState {
         })
     }
 
-    /// 通过生产面板入口启动测试，覆盖相同的校验、取消令牌与结果状态机。
+    /// Start the test through the production panel interface, covering the same verification, cancel tokens, and result state machine.
     ///
     /// @author kongweiguang
     pub fn start_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -739,7 +739,7 @@ impl HostEditorAcceptanceState {
             .update(cx, |panel, cx| panel.test_connection(window, cx));
     }
 
-    /// 验收只调用面板的取消入口，保证旧请求失效规则与用户点击一致。
+    /// The acceptance process only calls the cancel entry of the panel, ensuring that the old request invalidation rules are consistent with the user’s actions.
     ///
     /// @author kongweiguang
     pub fn cancel_probe(&mut self, cx: &mut Context<Self>) {
@@ -748,7 +748,7 @@ impl HostEditorAcceptanceState {
     }
 }
 
-/// 报告使用稳定英文键；串口沿用 Terminal 枚举，但必须与 SSH 终端分类区分。
+/// The report uses a standardized English format for labeling items. The serial port is identified using the “Terminal” enumeration method, but it must be distinguished from SSH terminals.
 /// @author kongweiguang
 fn section_name(section: HostEditorSection, protocol: RemoteProtocol) -> &'static str {
     match section {
@@ -763,7 +763,7 @@ fn section_name(section: HostEditorSection, protocol: RemoteProtocol) -> &'stati
     }
 }
 
-/// 这里只保存平台上已知的 Shell 路径，不执行程序，也不依赖用户默认 Profile。
+/// Only those Shell paths known on the platform are stored here. No programs are executed, and the system does not rely on the user’s default profile.
 /// @author kongweiguang
 fn fixture_shell() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -773,7 +773,7 @@ fn fixture_shell() -> &'static str {
     }
 }
 
-/// 使用空参数、多行脚本及 Windows 字面路径检验无损往返；验收不执行该合成命令。
+/// Using empty parameters, multi-line scripts, and Windows literal paths to verify the lossless round-trip functionality; the acceptance test does not involve executing this synthesis command.
 /// @author kongweiguang
 fn fixture_arguments() -> Vec<String> {
     [
@@ -787,7 +787,7 @@ fn fixture_arguments() -> Vec<String> {
     .to_vec()
 }
 
-/// 标签数组同时覆盖分隔符、字面引号及合法空项，避免仅测普通标签漏掉投影错误。
+/// The tag array also includes a separator, literal quotes, and valid empty entries. This helps prevent errors from being overlooked, especially when only regular tags are tested.
 /// @author kongweiguang
 fn fixture_tags() -> Vec<String> {
     ["ops,prod", "\"quoted\"", "中文", ""]
@@ -795,14 +795,14 @@ fn fixture_tags() -> Vec<String> {
         .to_vec()
 }
 
-/// 环境样本的值中含换行与等号；若逐行拆分将多出变量，真实 Vault 读回可发现变化。
+/// The values in the environmental samples contain newline characters and equal signs. If we split them line by line, we will end up with more variables. In reality, when reading back the data from the Vault, these changes will be evident.
 /// @author kongweiguang
 fn fixture_environment() -> &'static str {
     "\"ACCEPTANCE_MULTILINE=first\nEXTRA=second\"\nACCEPTANCE_PATH=C:\\temp\\new"
 }
 
 impl Render for HostEditorAcceptanceState {
-    /// 沿用生产弹框尺寸和面板实体，避免测试窗口把对话框撑满后掩盖真实留白。
+    /// Adopt the same dimensions for the dialog box and panel elements as before. This ensures that the test window doesn’t fill up the dialog box too much, thereby avoiding covering up any real whitespace around the elements.
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor_size = super::form_layout::host_editor_size(window);

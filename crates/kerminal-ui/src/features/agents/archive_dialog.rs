@@ -1,4 +1,4 @@
-//! Agent 会话记录删除（归档）确认弹框；与面板共享 owner、busy 与错误状态。
+//! Confirmation dialog box for deleting (archiving) agent session records; sharing owner, busy, and error status with the panel.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::theme::ThemeTokens;
 use super::{AgentArchiveConfirmationOwner, AgentsPanel, render::has_running_agent_terminal};
 
 impl AgentsPanel {
-    /// 冻结历史行上下文并复用 Kit 的焦点与关闭语义；短淡入不改变已确认的操作目标。
+    /// Freeze the context of historical rows and reuse the focus and close semantics of the Kit component. Short fade-in/fade-out effects do not affect the already confirmed operation targets.
     ///
     /// @author kongweiguang
     pub(super) fn open_archive_confirmation(
@@ -105,7 +105,7 @@ impl AgentsPanel {
     }
 }
 
-/// 确认弹框观察 panel 的 owner、busy 与错误状态，避免异步失败被 modal 遮挡。
+/// Confirm the status of the panel, including its owner status, whether it is busy, and any errors that may occur. This helps prevent asynchronous failures from being obscured by the modal window.
 ///
 /// @author kongweiguang
 struct AgentArchiveConfirmationContent {
@@ -117,7 +117,7 @@ struct AgentArchiveConfirmationContent {
 }
 
 impl AgentArchiveConfirmationContent {
-    /// 订阅唯一 panel 状态源，使失败可重试、提交中按钮禁用并显示加载态。
+    /// Subscribe to the unique panel status source. If there are failures, retrying is possible. The submit button will be disabled, and a loading icon will be displayed.
     ///
     /// @author kongweiguang
     fn new(
@@ -139,8 +139,10 @@ impl AgentArchiveConfirmationContent {
 }
 
 impl Render for AgentArchiveConfirmationContent {
-    /// 保留固定头尾与有界正文滚动；状态说明只出现一次，已打开弹框随活动主题同步刷新。
-    /// 图标盒消费实色 `theme.panel` 而非已被 `for_tool_panel()` 透明化的表面，防止透底。
+    /// The fixed header and footer remain intact, along with the bounded body text. The status
+    /// information appears only once; the pop-up window is refreshed simultaneously with the active
+    /// theme. The icon box uses actual colors `theme.panel`, rather than surfaces that have been
+    /// made transparent by `for_tool_panel()`. This prevents any transparency issues.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -288,7 +290,7 @@ impl Render for AgentArchiveConfirmationContent {
     }
 }
 
-/// 确认按钮订阅与正文相同的 panel owner，避免弹框忙碌状态下重复归档或取消。
+/// Confirm that the button is subscribed to the same panel owner as the text, to avoid repeated archiving or cancellation when the pop-up window is busy.
 ///
 /// @author kongweiguang
 struct AgentArchiveConfirmationFooter {
@@ -298,7 +300,7 @@ struct AgentArchiveConfirmationFooter {
 }
 
 impl AgentArchiveConfirmationFooter {
-    /// footer 独立投影禁用和忙碌文案，与正文共享 panel；外框和焦点仍由 Kit Dialog 持有。
+    /// The footer section has its own projection area, but the “busy” message is not displayed here. It shares the same panel as the main text. The outer border and focus of this section are still managed by the Kit Dialog component.
     ///
     /// @author kongweiguang
     fn new(
@@ -316,7 +318,7 @@ impl AgentArchiveConfirmationFooter {
 }
 
 impl Render for AgentArchiveConfirmationFooter {
-    /// 失败保持原 owner 以供重试；危险提交与取消共用主题字号，并明确区分不可撤销结果。
+    /// If it fails, it will remain in the original owner’s control for retrying. Dangerous actions should share the same font size as cancel operations, and irreversible results should be clearly distinguished from those that can be undone.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

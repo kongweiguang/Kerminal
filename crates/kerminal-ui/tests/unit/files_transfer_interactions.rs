@@ -1,4 +1,4 @@
-//! 传输按钮的等待反馈、来源切换与空队列布局回归。
+//! The waiting feedback for the transfer button, source switching, and empty queue layout have returned to normal.
 //!
 //! @author kongweiguang
 
@@ -32,7 +32,7 @@ use tokio::runtime::Runtime;
 
 use super::action_test_support as support;
 
-/// 推进独立 runtime 与 UI 帧直到权威回执可见，超时直接失败而不以固定延迟冒充完成。
+/// Proceed with the independent runtime and UI frames until the authoritative confirmation is visible. If the timeout occurs, the process will fail directly, without pretending to complete due to a fixed delay.
 ///
 /// @author kongweiguang
 fn wait_until(
@@ -50,7 +50,7 @@ fn wait_until(
     panic!("transfer UI receipt did not settle");
 }
 
-/// 使用真实按钮命中区域派发点击，确保测试覆盖绘制与事件绑定。
+/// Use the actual button placement to trigger clicks, ensuring that tests cover both drawing-related actions and event-based interactions.
 ///
 /// @author kongweiguang
 fn click_button(visual: &mut VisualTestContext, id: &str) {
@@ -66,7 +66,7 @@ fn click_button(visual: &mut VisualTestContext, id: &str) {
     support::draw(visual);
 }
 
-/// 同目录定位缺失目标时清掉旧多选，发布后可选中目标；目录读取失败仍显示真实错误。
+/// When the target in the same directory is missing, remove the old selections. After publishing, you can then select the target. If the directory reading fails, the actual error message will still be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -163,7 +163,7 @@ fn locate_destination_selects_only_existing_target_and_keeps_read_errors(app: &m
     });
 }
 
-/// 工作区恢复仍要求选中已保存项目，目标缺失时保留原有恢复提示。
+/// The workspace restoration still requires selecting the saved items. If the target is missing, the original restoration prompt will be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -200,7 +200,7 @@ fn missing_restored_selection_still_reports_unavailable(app: &mut TestAppContext
     });
 }
 
-/// 可控清理 owner 允许测试失败后重试，不访问真实连接或文件。
+/// The "Controllable Cleanup" owner allows for retries after test failures, without accessing actual connections or files.
 struct RetryCleanupOwner {
     allowed: AtomicBool,
     attempts: AtomicUsize,
@@ -209,7 +209,7 @@ struct RetryCleanupOwner {
 
 #[async_trait::async_trait]
 impl TransferResourceCleanup for RetryCleanupOwner {
-    /// 首次失败后保留同一个 owner，显式允许时才确认资源已经释放。
+    /// After the first failure, if the same owner is still used, the resource will only be confirmed to have been released when explicit permission is granted.
     ///
     /// @author kongweiguang
     async fn cleanup_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
@@ -222,7 +222,7 @@ impl TransferResourceCleanup for RetryCleanupOwner {
     }
 }
 
-/// 首次传输携带待清理 owner，后继执行必须观察到 owner 已释放。
+/// The first transmission should carry the owner information that needs to be cleared. Subsequent operations must ensure that the owner has been released by then.
 struct RetryCleanupBackend {
     owner: Arc<RetryCleanupOwner>,
     attempts: AtomicUsize,
@@ -231,14 +231,14 @@ struct RetryCleanupBackend {
 
 #[async_trait::async_trait]
 impl TransferBackend for RetryCleanupBackend {
-    /// 独立测试队列只使用本机占位端点，不访问系统文件。
+    /// The independent testing queue only uses local placeholder endpoints and does not access system files.
     ///
     /// @author kongweiguang
     fn supports(&self, _: &TransferRequest) -> bool {
         true
     }
 
-    /// 每次尝试均可失败并重试，用于验证清理前置门禁与重试后动作转交给最新后继。
+    /// Each attempt may fail and need to be retried. This is used to verify that the actions after clearing the previous gate are transferred to the latest successor.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -268,7 +268,7 @@ impl TransferBackend for RetryCleanupBackend {
     }
 }
 
-/// 清理失败不得创建后继；成功后旧按钮消失，后继再次失败仍能从自己的卡片重试。
+/// If the cleanup fails, no subsequent buttons can be created. Once the cleanup is successful, the old buttons will disappear. If the cleanup fails again in the future, users can try again from their own cards.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -387,7 +387,7 @@ fn failed_transfer_retry_waits_for_cleanup_and_can_retry_after_cleanup_failure(
     assert_eq!(backend.attempts.load(Ordering::Acquire), 3);
 }
 
-/// 清理失败保留原 owner；成功只移除本来源且不再渲染恢复副本，完整证据仍在归档。
+/// The cleanup failed and the original owner was retained. If it succeeded, only the source data was removed, and no more renders were performed to restore the copy. The complete evidence remains archived.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -441,7 +441,7 @@ fn history_clear_retries_terminal_cleanup_and_preserves_other_origins(app: &mut 
         })
         .await
         .expect("fixture settles");
-        // 另一来源沿用无 IO 的占位后端；本次清理不能因相同端点而误选它。
+        // Another source continues to use the placeholder backend without IO. This cleanup should avoid selecting it due to the same endpoint.
         let other = transfers
             .enqueue(request)
             .await
@@ -500,7 +500,7 @@ fn history_clear_retries_terminal_cleanup_and_preserves_other_origins(app: &mut 
     assert_eq!(archived.records[0].id, id);
     assert!(!archived.records[0].cleanup_pending);
 
-    // 兼容此前仅移除 live 的清理路径：无待办证据的恢复副本仍能从同一顶部入口收起。
+    // It is compatible with the previous approach, which only removed the cleanup paths related to Live versions. In other words, backups of evidence that were not yet processed can still be retrieved from the same top-level entry point.
     let orphan = runtime.block_on(async {
         let task = transfers
             .enqueue_for_origin(archived.records[0].request.clone(), origin.clone(), None)
@@ -534,7 +534,7 @@ fn history_clear_retries_terminal_cleanup_and_preserves_other_origins(app: &mut 
     visual.update(|_, cx| assert!(pane.read(cx).transfer_recovery_rows.is_empty()));
 }
 
-/// 孤儿恢复记录必须能从自己那一行人工删除；带待清理暂存事实的旧记录同样可手动归档。
+/// The records related to orphans must be deleted from their respective directories. Similarly, old records that contain pending cleanup tasks can also be manually archived.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -558,7 +558,7 @@ fn orphan_recovery_row_deletes_through_its_own_action(app: &mut TestAppContext) 
         conflict_policy: ConflictPolicy::Rename,
         idle_timeout_seconds: None,
     };
-    // 待清理暂存和未确认结果不再让恢复行永久占位；人工删除仍先归档完整证据。
+    // The placeholder will no longer keep the results that have not been confirmed or cleared from occupying permanent positions; all evidence will still be archived manually.
     let record = TransferRecoveryRecord {
         id: id.clone(),
         origin: Some(origin.clone()),
@@ -642,7 +642,7 @@ fn orphan_recovery_row_deletes_through_its_own_action(app: &mut TestAppContext) 
     assert_eq!(archived.records[0].staging_ownership.len(), 1);
 }
 
-/// 失败卡片只暴露可用重试，未知提交不能显示重试或恢复材料操作。
+/// Failed cards only indicate the number of retries that are available. For cases where the submission is unknown, no retry options or recovery measures can be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -722,7 +722,7 @@ fn failed_card_hides_maintenance_actions_and_unknown_commit_retry(app: &mut Test
     let _runtime = runtime;
 }
 
-/// 空队列刷新与清理只改变按钮状态，不应临时增加正文提示或让后续错误自动展开旧详情。
+/// Refreshing and clearing empty queues only changes the button's state. There should be no additional text messages, and any subsequent errors should not automatically reveal old details.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -788,7 +788,7 @@ fn empty_transfer_refresh_and_cleanup_keep_header_height(app: &mut TestAppContex
     });
 }
 
-/// 在服务回执前真实点击两次，随后切换来源；旧失败不能污染新页，原按钮门禁必须释放。
+/// Click the gate twice before the service receipt, then switch the source. Old failures should not affect the new page; the original button must be released.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -810,7 +810,7 @@ fn retry_button_is_busy_until_receipt_even_after_origin_changes(app: &mut TestAp
     )
     .unwrap()
     .summary();
-    // 仅投影按钮；应用队列不存在这个 ID，真实用例将返回可观察的失败而不执行文件 IO。
+    // Only the projection button is involved; the application queue does not have this ID. In actual use cases, observable failures will occur instead of executing file IO operations.
     summary.status = TransferStatus::Cancelled;
     summary.resumable = true;
     let directory = support::remote_endpoint(&HostId::new(), "/srv/retry-button");

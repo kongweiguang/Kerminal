@@ -1,4 +1,4 @@
-//! 关键词触发器异步时序、备用屏隔离、后台标签与重连迟到结果回归。
+//! Key triggers involve asynchronous timing, isolation of backup screens, and regression of backend tags along with delayed reconnection results.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use kerminal_terminal::{
     snapshot::{RenderSnapshot, RenderSnapshotRequest},
 };
 
-/// 构造同一 owner 的 binding，测试只改变重连代次。
+/// Construct a binding for the same owner. The test only involves changing the generation of reconnections.
 fn binding(generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse("keyword-root-session").expect("fixture session"),
@@ -35,7 +35,7 @@ fn binding(generation: u64) -> UiSessionBinding {
     }
 }
 
-/// 构造带通知动作的最小关键词规则。
+/// The minimum set of keywords required to trigger the construction zone notification action.
 fn settings() -> TerminalKeywordHighlightSettings {
     let mut rule = TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::Notify;
@@ -45,7 +45,7 @@ fn settings() -> TerminalKeywordHighlightSettings {
     }
 }
 
-/// 创建可生成真实普通屏/备用屏快照的终端引擎。
+/// Create a terminal engine that can generate snapshots of the actual main screen/alternate screen.
 fn engine() -> TerminalEngine {
     TerminalEngine::new(
         SessionId::parse("keyword-root-session").expect("fixture session"),
@@ -55,12 +55,12 @@ fn engine() -> TerminalEngine {
     .expect("bounded terminal engine")
 }
 
-/// 读取当前真实引擎快照，按异步时序测试冻结后延迟到达的结果。
+/// Read the current real engine snapshot, and test the delay in arrival after freezing according to an asynchronous timing scheme.
 fn snapshot(engine: &mut TerminalEngine) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 组装一次异步回调冻结时的权威上下文；测试通过不同输入覆盖各项守卫。
+/// Assembled the authoritative context used during asynchronous callback freezing. Tests were conducted to ensure that various guards are properly covered by different inputs.
 fn context(
     observed_newer_output: bool,
     installed: Option<&UiSessionBinding>,
@@ -75,7 +75,7 @@ fn context(
     }
 }
 
-/// 用真实快照模式构造运行时上下文；通知最终复核读取的 screen_epoch 与引擎输出同源。
+/// Construct the runtime context using the real snapshot mode; notify the final reviewer to ensure that the screen_epoch read is consistent with the engine output.
 fn command_context(
     binding: &UiSessionBinding,
     snapshot: &RenderSnapshot,
@@ -95,7 +95,7 @@ fn command_context(
     }
 }
 
-/// 快照的可见行文本是否仍包含指定标记，用于确认历史命中确已滚出视口。
+/// It checks whether the visible text of the snapshot still contains the specified markers, to ensure that historical hits have indeed been removed from the viewport.
 fn snapshot_contains(snapshot: &RenderSnapshot, marker: &str) -> bool {
     snapshot
         .rows
@@ -103,7 +103,7 @@ fn snapshot_contains(snapshot: &RenderSnapshot, marker: &str) -> bool {
         .any(|row| row.runs.iter().any(|run| run.text.contains(marker)))
 }
 
-/// 新代基线已接受时，旧代迟到快照必须被判为过期；从旧代进入新代仍可建立基线。
+/// When the new generation baseline is accepted, the old generation’s delayed snapshots must be considered expired. However, it is still possible to create a baseline from the old generation to the new generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -116,10 +116,12 @@ fn stale_binding_is_rejected_but_new_generation_is_accepted() {
     assert!(!snapshot_binding_is_stale(None, &older));
 }
 
-/// 异步时序：普通屏延迟快照到达前已切备用屏并标记 dirty，旧结果必须重取且不得通知。
+/// Asynchronous timing: Before the snapshot from the regular screen arrives, the backup screen is switched to and marked as “dirty”. The old results must be re-obtained without any notification.
 ///
-/// 覆盖普通屏基线 → 新命中请求在途 → 备用屏输出标记 dirty → 旧普通屏快照到达 →
-/// 重取备用屏快照 → 退出重建基线 → 后续普通屏新命中恢复通知。
+/// The regular screen baseline is overwritten → New hit requests are in transit → The backup screen
+/// output is marked as dirty → The old regular screen snapshot has arrived → The backup screen
+/// snapshot is re-obtained → The baseline is rebuilt again → Notifications for new hits on the
+/// regular screens will be sent later.
 ///
 /// @author kongweiguang
 #[test]
@@ -138,19 +140,19 @@ fn late_ordinary_snapshot_after_alternate_screen_dirty_is_retried_without_notifi
     assert_eq!(disposition, KeywordSnapshotDisposition::Accept);
     assert!(events.is_empty());
 
-    // T1 普通屏输出启动异步读取；T2 快照生成完毕但尚未回到 UI。
+    // T1: The normal screen output starts with asynchronous reading; T2: The snapshot has been generated, but the UI has not yet returned.
     assert!(session.begin_request(1));
     engine.process_output(b"\r\nnew error");
     let delayed_ordinary = snapshot(&mut engine);
     assert!(!delayed_ordinary.modes.alternate_screen);
 
-    // T3 终端切进备用屏，输出 watcher 在请求在途时标记 dirty。
+    // The T3 terminal switches to the standby screen. The watcher is marked as “dirty” while the request is in process.
     engine.process_output(b"\x1b[?1049h\r\nalt error");
     let alternate_snapshot = snapshot(&mut engine);
     assert!(alternate_snapshot.modes.alternate_screen);
     session.observe_new_output();
 
-    // T4 旧普通屏快照到达：即使 binding/session_generation 未变也必须重取且不通知。
+    // Snapshot of the old normal screen on T4 has been reached: Even if the binding/session_generation remains unchanged, it must be re-recorded without notification.
     let observed_newer_output = session
         .complete_request(1)
         .expect("request ticket is still current");
@@ -162,7 +164,7 @@ fn late_ordinary_snapshot_after_alternate_screen_dirty_is_retried_without_notifi
     assert_eq!(disposition, KeywordSnapshotDisposition::Retry);
     assert!(events.is_empty());
 
-    // 新票据读取到备用屏快照：接受但只使基线失效，不产生事件。
+    // Snapshot of the new ticket displayed on the backup screen: Accepted, but only the baseline is invalidated; no event is generated.
     assert!(session.begin_request(2));
     let observed_newer_output = session.complete_request(2).expect("fresh ticket");
     assert!(!observed_newer_output);
@@ -173,7 +175,7 @@ fn late_ordinary_snapshot_after_alternate_screen_dirty_is_retried_without_notifi
     assert_eq!(disposition, KeywordSnapshotDisposition::Accept);
     assert!(events.is_empty());
 
-    // 退出备用屏后的首个普通屏快照只重建基线，不补发历史新命中。
+    // The first snapshot of the regular screen after exiting the standby screen only reconstructs the baseline, without re-emitting any historical hits.
     engine.process_output(b"\x1b[?1049l");
     let exited = snapshot(&mut engine);
     assert!(!exited.modes.alternate_screen);
@@ -186,7 +188,7 @@ fn late_ordinary_snapshot_after_alternate_screen_dirty_is_retried_without_notifi
     assert_eq!(disposition, KeywordSnapshotDisposition::Accept);
     assert!(events.is_empty());
 
-    // 后续普通屏新增命中恢复正常通知。
+    // For subsequent sessions, notifications when regular screens encounter such issues will be displayed again.
     engine.process_output(b"\r\nprimary error");
     let fresh = snapshot(&mut engine);
     assert!(session.begin_request(4));
@@ -200,7 +202,7 @@ fn late_ordinary_snapshot_after_alternate_screen_dirty_is_retried_without_notifi
     assert_eq!(events[0].action, TerminalKeywordTriggerAction::Notify);
 }
 
-/// 即使输出 dirty 标记未及时到达，已观察到的权威备用屏水位也必须拒绝旧普通屏快照。
+/// Even if the dirty flag does not reach in time, the authoritative backup screen status observed must still reject any old regular screen snapshots.
 ///
 /// @author kongweiguang
 #[test]
@@ -238,7 +240,7 @@ fn authoritative_alternate_watermark_rejects_older_ordinary_snapshot() {
     assert!(events.is_empty());
 }
 
-/// 后台标签没有已安装视图绑定时，请求期间 dirty 仍阻止旧普通屏快照发出后台通知。
+/// When the backend tag does not have any installed views associated with it, the dirty state during the request still prevents the backend from sending notifications for old normal screen snapshots.
 ///
 /// @author kongweiguang
 #[test]
@@ -265,7 +267,7 @@ fn background_tab_dirty_flag_rejects_stale_snapshot_without_installed_binding() 
     session.observe_new_output();
     assert_eq!(session.complete_request(1), Some(true));
 
-    // 后台标签没有可见视图快照或已安装 binding，只能依赖请求期间观察到的输出水位。
+    // The backend tag does not have a visible snapshot or has installed bindings. It can only rely on the output status observed during the request process.
     let stale_context = context(true, None, None);
     let (disposition, events) = session
         .evaluate_snapshot(&settings, &stale_context, &binding, &delayed_ordinary)
@@ -283,7 +285,7 @@ fn background_tab_dirty_flag_rejects_stale_snapshot_without_installed_binding() 
     assert!(events.is_empty());
 }
 
-/// 关闭、重连或旧票据到达时必须丢弃结果；新代视图已安装时则立即重取新快照。
+/// Disconnect, reconnect, or discard the results when old tickets arrive; if the new generation view is installed, immediately retrieve a new snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -302,7 +304,7 @@ fn closed_reconnected_and_old_ticket_results_cannot_notify() {
     assert_eq!(disposition, KeywordSnapshotDisposition::Accept);
     assert!(events.is_empty());
 
-    // 已关闭/重连中的会话必须丢弃迟到结果。
+    // Session that has been closed/reconnected must discard late results.
     engine.process_output(b"\r\nnew error");
     let new_error = snapshot(&mut engine);
     let mut closed_context = context(false, Some(&current), Some(&new_error));
@@ -313,14 +315,14 @@ fn closed_reconnected_and_old_ticket_results_cannot_notify() {
     assert_eq!(disposition, KeywordSnapshotDisposition::Drop);
     assert!(events.is_empty());
 
-    // 旧票据在状态失效并重建后不能命中新会话票据。
+    // Old tickets cannot hit new session tickets after their status becomes invalid and they are recreated.
     assert!(session.begin_request(5));
     let mut recreated = KeywordSession::default();
     assert!(recreated.begin_request(6));
     assert_eq!(recreated.complete_request(5), None);
     assert_eq!(recreated.complete_request(6), Some(false));
 
-    // 后台旧 binding 迟到结果在无安装绑定时直接丢弃，不覆盖新基线。
+    // For old backend bindings that are delayed in execution, the results will be discarded instead of overwriting the new baseline. This applies to cases where no bindings were installed at all.
     let older = binding(1);
     let no_install_context = context(false, None, Some(&new_error));
     let (disposition, events) = session
@@ -329,7 +331,7 @@ fn closed_reconnected_and_old_ticket_results_cannot_notify() {
     assert_eq!(disposition, KeywordSnapshotDisposition::Drop);
     assert!(events.is_empty());
 
-    // 已安装视图绑定代次更新后，旧代结果要求立即重取而非丢到下一次输出。
+    // After the generation-related updates for view binding are installed, the old results need to be re-obtained immediately instead of being discarded until the next output.
     let installed_newer = binding(3);
     let installed_context = context(false, Some(&installed_newer), None);
     let (disposition, events) = session
@@ -339,10 +341,12 @@ fn closed_reconnected_and_old_ticket_results_cannot_notify() {
     assert!(events.is_empty());
 }
 
-/// 持续输出压力下，同一普通屏的 dirty 与 revision 前进必须继续消费快照并只触发一次命中。
+/// Under continuous output pressure, the dirty state and revision advancement of the same ordinary screen must continue to consume snapshots, with only one hit being triggered.
 ///
-/// 覆盖 ERROR 被早期在途快照捕获后继续输出滚出视口、通知与角标各触发一次、
-/// 在途请求始终单飞，以及停止输出后下一票据收敛不再重试。
+/// The error is captured by the early in-transit snapshot, and then the output continues to roll
+/// out of the viewport. Notifications and markers are triggered once each. In-transit requests
+/// always proceed independently. After the output stops, the next ticket converges and no further
+/// retries occur.
 ///
 /// @author kongweiguang
 #[test]
@@ -380,7 +384,7 @@ fn sustained_output_same_screen_snapshot_consumes_dirty_and_converges() {
             assert!(session.begin_request(ticket));
             requests_started += 1;
             inflight = Some((ticket, snapshot(&mut engine)));
-            // 在途期间新请求不并发开票，只合并 dirty 等待本次消费完成。
+            // During the transit period, no new requests will be processed for invoicing. All pending requests will be merged together, and processing will continue until all tasks are completed.
             assert!(!session.begin_request(ticket + 1_000));
             assert_eq!(session.request, Some(ticket));
         }
@@ -427,7 +431,7 @@ fn sustained_output_same_screen_snapshot_consumes_dirty_and_converges() {
     assert_eq!(requests_started, 10);
     assert_eq!(scheduled_followups, 10);
 
-    // 停止输出后的合并刷新不再观察 dirty，消费当前基线后收敛且不继续调度。
+    // After the output stops, the merging process no longer considers any “dirty” states. After consuming the current baseline, the system converges and no further scheduling occurs.
     ticket += 1;
     assert!(session.begin_request(ticket));
     assert_eq!(session.complete_request(ticket), Some(false));
@@ -441,7 +445,7 @@ fn sustained_output_same_screen_snapshot_consumes_dirty_and_converges() {
     assert_eq!(session.request, None);
 }
 
-/// 持续输出期间切入备用屏时，旧普通屏在途命中必须被拒绝且不得触发通知或角标。
+/// When switching to the backup screen during continuous operation, the old normal screen must be rejected, and no notifications or highlights should be displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -467,7 +471,7 @@ fn sustained_output_alternate_screen_switch_rejects_old_ordinary_hit() {
     let delayed_ordinary = snapshot(&mut engine);
     assert!(snapshot_contains(&delayed_ordinary, "ERROR"));
 
-    // 请求在途期间连续进入备用屏并输出，最新可见水位已切到备用屏代次。
+    // During the process of requesting access, the system continuously displays information on the standby screen. The latest visible water level has been displayed on the standby screen generation.
     engine.process_output(b"\x1b[?1049h\r\nalt log");
     for index in 0..12 {
         engine.process_output(format!("\r\nalt line {index}").as_bytes());
@@ -484,7 +488,7 @@ fn sustained_output_alternate_screen_switch_rejects_old_ordinary_hit() {
     assert_eq!(disposition, KeywordSnapshotDisposition::Retry);
     assert!(events.is_empty());
 
-    // 重新读取备用屏只更新水位并失效基线，不补发普通屏历史命中。
+    // Re-reading the backup screen only updates the water level and invalidates the baseline. It does not restore any historical data from the regular screen.
     assert!(session.begin_request(2));
     assert_eq!(session.complete_request(2), Some(false));
     let alt_context = context(false, Some(&binding), Some(&alternate));
@@ -495,7 +499,7 @@ fn sustained_output_alternate_screen_switch_rejects_old_ordinary_hit() {
     assert!(events.is_empty());
 }
 
-/// 异步通知最终复核必须拒绝快速往返的 ABA 屏幕代次，同时保留同屏输出与 47/1047 锁定行为。
+/// Asynchronous notifications must reject the fast-back-and-forth ABA screen generation during final review. At the same time, maintaining the same-screen output and the 47/1047 locking behavior is essential.
 ///
 /// @author kongweiguang
 #[test]
@@ -508,7 +512,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
 
     let target = KeywordScreenIdentity::from_binding_snapshot(&binding, &primary);
 
-    // 同普通屏继续输出仅推进 revision，通知仍可投递。
+    // Continuing to output data on the regular screen will only advance the revision process. It is still possible to submit the notification.
     engine.process_output(b"\r\nordinary log after event");
     let same_screen = snapshot(&mut engine);
     assert_eq!(same_screen.modes.screen_epoch, primary.modes.screen_epoch);
@@ -519,7 +523,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
         &same_context
     ));
 
-    // 锁定引擎中 47/1047 被忽略：不换屏、不推进屏幕代次，通知目标仍有效。
+    // 47/1047 in the locking engine were ignored: no screen replacement, no advancement of the screen generation, but the notification for the target remains valid.
     engine.process_output(b"\x1b[?47h\x1b[?1047h\x1b[?47l\x1b[?1047l");
     let after_ignored = snapshot(&mut engine);
     assert!(!after_ignored.modes.alternate_screen);
@@ -529,7 +533,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
         &command_context(&binding, &after_ignored)
     ));
 
-    // 普通屏 -> 备用屏 -> 普通屏：真实引擎屏幕代次推进两次，任何中间状态都不能投递旧通知。
+    // Normal screen -> Backup screen -> Normal screen: The real engine screen advances two generations. No intermediate state can be used to deliver old notifications.
     engine.process_output(b"\x1b[?1049h\r\nalt error");
     let alternate = snapshot(&mut engine);
     assert!(alternate.modes.alternate_screen);
@@ -560,7 +564,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
         ))
     );
 
-    // 精确对照 epoch=10 -> 11 -> 12：ABA 返回普通屏后旧通知仍必须被 screen_epoch 拦截。
+    // The value of epoch should be precisely adjusted to 10, then 11, and finally 12. In ABA, any old notifications displayed on the regular screen still need to be intercepted by screen_epoch.
     let mut primary_epoch_10 = primary.clone();
     primary_epoch_10.modes.screen_epoch = 10;
     let target_epoch_10 = KeywordScreenIdentity::from_binding_snapshot(&binding, &primary_epoch_10);
@@ -581,7 +585,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
         &command_context(&binding, &restored_epoch_12)
     ));
 
-    // RIS 推进屏幕代次，重连换代与 owner 变化同样拦截旧通知。
+    // The RIS promotes the generation of reconnects, and changes in the owner also cause old notifications to be intercepted.
     engine.process_output(b"\x1bc");
     let after_ris = snapshot(&mut engine);
     assert_ne!(after_ris.modes.screen_epoch, restored.modes.screen_epoch);
@@ -605,7 +609,7 @@ fn async_notification_rejects_aba_screen_epoch_and_preserves_locked_modes() {
     ));
 }
 
-/// grid_epoch 变化即使 screen_epoch 相同也属于屏幕身份变化，旧快照必须重取。
+/// Even if the grid_epoch changes while the screen_epoch remains the same, it still constitutes a change in screen identity. The old snapshot must be re-obtained.
 ///
 /// @author kongweiguang
 #[test]

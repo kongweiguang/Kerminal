@@ -1,4 +1,4 @@
-//! 文件树和根目录共用严格握手的单次续接规则。
+//! The file tree and the root directory share the same rules regarding single-connection operations.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ pub(super) enum DirectoryReadAttempt {
 }
 
 impl DirectoryReadAttempt {
-    /// 在本地化之前保留握手身份。重试仍遇到挑战时直接展示失败，留给用户重新发起。
+    /// Retain the handshake credentials before localization process. If challenges persist during retries, a failure message should be displayed, allowing users to initiate the process again.
     pub(super) fn failure(
         self,
         endpoint: &FileEndpoint,
@@ -47,7 +47,7 @@ impl DirectoryReadAttempt {
 }
 
 impl FilesPane {
-    /// 只有完成原读取的侧才能登记挑战，以便 Root 在弹框与写回后再次核对。
+    /// Only after completing the original read operation can you register the challenge. This ensures that the Root can recheck the data after writing it back.
     pub(super) fn emit_host_key_challenge(
         &mut self,
         side: usize,
@@ -67,7 +67,7 @@ impl FilesPane {
         }
     }
 
-    /// 面板切换目录、收起节点或重新加载后旧确认失效，即使两次连接位于同一主机。
+    /// After switching the panel’s menu, collapsing nodes, or reloading the data, previous confirmations become invalid. This applies even if two connections are made to the same host.
     pub(crate) fn host_key_challenge_is_current(
         &self,
         side: FilePaneSide,
@@ -78,7 +78,7 @@ impl FilesPane {
         panel.generation == generation && panel.host_key_endpoint.as_ref() == Some(endpoint)
     }
 
-    /// 消费本侧待决端点，分别重开原根目录或树节点。再次失败仅显示目录错误。
+    /// Consume the pending endpoints on the local side, and re-open the root directories or tree nodes. If the attempt fails again, only directory-related errors will be displayed.
     pub(crate) fn retry_after_host_trust(
         &mut self,
         side: FilePaneSide,

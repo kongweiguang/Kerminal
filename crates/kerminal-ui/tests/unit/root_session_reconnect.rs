@@ -1,4 +1,4 @@
-//! 显式 SSH 重连 controller 的身份、代次与取消收尾契约。
+//! Explicitly reconnects the controller’s identity, generation, and cancels the cleanup process.
 //!
 //! @author kongweiguang
 
@@ -15,12 +15,12 @@ use super::{
 };
 use crate::root::workspace_runtime::RuntimePanePhase;
 
-/// 构造固定 pane/owner 绑定，确保单测使用与生产相同的 domain identity 类型。
+/// Configure the binding between the "Fixed Pane/Owner" components, ensuring that the domain identity used in unit tests matches the one used in production.
 fn identity() -> (TabId, PaneId, SessionId) {
     (TabId::new(), PaneId::new(), SessionId::new())
 }
 
-/// 创建结构化 SSH 目标，测试重连不退化成新 session 或本地 shell。
+/// Create a structured SSH target to test that reconnection does not result in a new session or local shell.
 fn ssh_target() -> SessionTarget {
     SessionTarget::Ssh(SshSessionTarget {
         host_id: HostId::new(),
@@ -29,7 +29,7 @@ fn ssh_target() -> SessionTarget {
     })
 }
 
-/// 构造带真实生命周期和 generation 的列表观察，不从 UI 文本推导 session state。
+/// It maintains a list of objects with actual lifecycle and generation information. Session state is not derived from UI text.
 fn observation(
     tab_id: &TabId,
     pane_id: &PaneId,
@@ -55,7 +55,7 @@ fn observation(
     }
 }
 
-/// 把 service observation 注入 controller，模拟 lifecycle watcher 完成一次真实查询。
+/// Inject the service observation into the controller, simulating the lifecycle watcher process and performing a real query.
 fn observe(
     controller: &mut SessionReconnectController,
     tab_id: &TabId,
@@ -79,7 +79,7 @@ fn observe(
     );
 }
 
-/// 标题栏动作只来自精确 UI owner、target 和受支持生命周期。
+/// Actions in the title bar are only applicable to precise UI owners, targets, and supported lifecycle scenarios.
 #[test]
 fn action_projection_requires_matching_identity_and_supported_lifecycle() {
     let (tab_id, pane_id, session_id) = identity();
@@ -158,7 +158,7 @@ fn action_projection_requires_matching_identity_and_supported_lifecycle() {
     ));
 }
 
-/// 自动连接仅暴露忙碌投影，其他受支持生命周期才允许发起重连。
+/// Automatic reconnection is only allowed for busy projectors. Other supported projectors can be reconnectioned under specific conditions.
 ///
 /// @author kongweiguang
 #[test]
@@ -262,7 +262,7 @@ fn session_action_projection_requires_a_supported_lifecycle() {
     }
 }
 
-/// 两种重新连接路径共享 pane 操作锁；busy 投影持续使用发起时的 binding，防止双击和交叉请求。
+/// Both of these reconnection paths share the same operation lock mechanism. The “Busy” status indicates that the binding used at the time of initiation remains in use, thereby preventing double clicks and conflicting requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -346,7 +346,7 @@ fn reconnect_paths_share_a_busy_pane_lock() {
     ));
 }
 
-/// 重新连接 ACK 即使状态仍为 Running，也必须验证 generation 严格前进才解除操作失败标记。
+/// Even if the status of the reconnection attempt remains “Running”, it is still necessary to ensure that the process progresses smoothly. Only when this condition is met can the flag indicating the operation’s failure be removed.
 ///
 /// @author kongweiguang
 #[test]
@@ -399,7 +399,7 @@ fn reconnect_rejects_running_ack_without_a_new_generation() {
     ));
 }
 
-/// 取消与 pane 替换只发 token；attempt owner 在 finish ACK 前留在 in-flight 表中。
+/// Canceling the replacement with pane only sends tokens; the attempt owner remains in the in-flight table until the ACK is completed.
 ///
 /// @author kongweiguang
 #[test]
@@ -512,7 +512,7 @@ fn cancellation_keeps_owner_until_ack_and_stale_finish_cannot_touch_replacement(
     ));
 }
 
-/// session 查询或 generation 已过期时，迟到的 refresh 不得覆盖新 revision。
+/// When the session query or generation has expired, any outdated refresh operations cannot overwrite the new revisions.
 #[test]
 fn stale_refresh_does_not_replace_newer_observation() {
     let (tab_id, pane_id, session_id) = identity();
@@ -565,7 +565,7 @@ fn stale_refresh_does_not_replace_newer_observation() {
     ));
 }
 
-/// 重连成功后必须换 generation、保留原 target；失败也保留同一入口供重试。
+/// After the reconnect is successful, it is necessary to change the generation and keep the original target. If the reconnection fails, the same entry should still be retained for retrying.
 #[test]
 fn completed_attempt_requires_same_session_and_new_running_generation() {
     let (tab_id, pane_id, session_id) = identity();
@@ -679,7 +679,7 @@ fn completed_attempt_requires_same_session_and_new_running_generation() {
     ));
 }
 
-/// pane 状态默认创建后不携带任何未经 service 确认的重连目标或 lifecycle。
+/// After the pane is created, it does not carry any reconnection targets or lifecycle information that has not been confirmed by the service.
 #[test]
 fn empty_controller_does_not_invent_a_reconnect_observation() {
     let (tab_id, pane_id, session_id) = identity();
@@ -697,7 +697,7 @@ fn empty_controller_does_not_invent_a_reconnect_observation() {
     );
 }
 
-/// 面板 accessor 只读出精确 owner、target 和 generation 的最新 observation。
+/// The panel accessor only retrieves the latest observations related to the exact owner, target, and generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -736,7 +736,7 @@ fn panel_observation_requires_exact_identity_and_no_in_flight_reconnect() {
     );
 }
 
-/// 重连正在处理时，面板不得把尚未收敛的旧 lifecycle/generation 当成当前状态。
+/// While reconnecting is in progress, the panel must not consider the old lifecycle/generation that has not yet been resolved as the current state.
 ///
 /// @author kongweiguang
 #[test]
@@ -774,7 +774,7 @@ fn panel_observation_is_unavailable_while_reconnect_owns_the_pane() {
     );
 }
 
-/// 关闭回执必须先匹配 runtime 当前 session；其他 session 的迟到事件不撤换既有观察。
+/// To disable receipt of acknowledgments, it is necessary to match the current runtime session. Events from other sessions will not be canceled, as existing observations remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -812,7 +812,7 @@ fn closed_receipt_for_another_session_leaves_panel_observation_unchanged() {
     assert_eq!(after, before);
 }
 
-/// 精确关闭会使旧 refresh incarnation 失效，取消重连 owner，并保留原 binding 标为终态。
+/// A precise cancellation will render the old refresh incarnation ineffective, cancel the reconnection of the owner, and keep the original binding as a permanent state.
 ///
 /// @author kongweiguang
 #[test]
@@ -910,7 +910,7 @@ fn exact_closed_receipt_cancels_stale_work_and_preserves_readonly_identity() {
     );
 }
 
-/// 后台自动重连处于 Failed 退避等待期间时，标题栏投影保持忙碌并暴露进度与取消入口，不闪烁回未连接。
+/// When the automatic reconnection in the background is in the failed pause period, the title bar remains busy, showing the progress and cancel button. It does not blink back to the disconnected state.
 ///
 /// @author kongweiguang
 #[test]
@@ -958,7 +958,7 @@ fn auto_reconnect_backoff_keeps_busy_projection_and_allows_cancel() {
     assert_eq!(projection.max_attempts, 8);
     assert_eq!(projection.last_error.as_deref(), Some("远端连接中断"));
 
-    // 自动重连活跃时不能叠加发起手动 attempt。
+    // Automatic reconnection cannot be combined with manual attempts when it is active.
     assert!(
         controller
             .begin_attempt(
@@ -970,7 +970,7 @@ fn auto_reconnect_backoff_keeps_busy_projection_and_allows_cancel() {
             .is_none()
     );
 
-    // 显式取消自动重连后立即投影 cancelling=true，防止重复点击。
+    // Cancel the automatic reconnection immediately after it is initiated, with cancelling=true, to prevent double-clicking.
     let (incarnation, cancelled_session) = controller
         .begin_auto_cancel(&pane_id, &projection.binding)
         .expect("活跃自动重连必须可取消");

@@ -1,4 +1,4 @@
-//! 有界解析 iTerm2 XML plist 与 Kerminal 终端色盘文件。
+//! Bounded parsing of iTerm2 XML plists and Kerminal terminal palette files.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ const INVALID_XML: &str = "主题 XML 格式无效或包含不支持的内容";
 const INVALID_TOML: &str = "主题 TOML 格式无效或包含不支持的字段";
 const INVALID_COLORS: &str = "主题必须包含前景、背景、光标和完整的 16 个有效颜色";
 
-/// 保留纯解析结果；唯一 ID 由设置草稿所有者分配，解析过程不读取系统状态。
+/// Keep the pure parse result; unique IDs are assigned by the settings draft owner, and parsing never reads system state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ParsedTheme {
     name: String,
@@ -31,7 +31,7 @@ pub(super) struct ParsedTheme {
 }
 
 impl ParsedTheme {
-    /// 在草稿边界附加身份，避免同一文件重复导入时共享删除目标。
+    /// Attach identity at the draft boundary, avoiding a shared deletion target when the same file is imported repeatedly.
     /// @author kongweiguang
     pub(super) fn into_scheme(self, id: String) -> CustomTerminalColorScheme {
         CustomTerminalColorScheme {
@@ -45,7 +45,7 @@ impl ParsedTheme {
     }
 }
 
-/// 在读取前确定解析格式和备用名称，仅检查路径以便拒绝不支持的文件。
+/// Decide the parse format and fallback name before reading; only inspect the path to reject unsupported files.
 /// @author kongweiguang
 pub(super) fn validate_theme_path(path: &Path) -> AppResult<(&'static str, String)> {
     let suffix = path
@@ -63,7 +63,7 @@ pub(super) fn validate_theme_path(path: &Path) -> AppResult<(&'static str, Strin
     Ok((extension, name.to_owned()))
 }
 
-/// 输入长度、编码和格式在同一纯边界检查，不能依赖文件后缀掩盖损坏内容。
+/// Input length, encoding, and format are validated in one pure boundary; file extensions must not mask corrupt content.
 /// @author kongweiguang
 pub(super) fn parse_theme(
     extension: &str,
@@ -85,7 +85,7 @@ pub(super) fn parse_theme(
     }
 }
 
-/// 名称只用于展示，排除空值、控制字符与超长文本以保护列表和配置持久化。
+/// The name is display-only; empty values, control characters, and overlong text are excluded to protect the list view and config persistence.
 /// @author kongweiguang
 fn theme_name(name: &str) -> AppResult<String> {
     let name = name.trim();
@@ -95,7 +95,7 @@ fn theme_name(name: &str) -> AppResult<String> {
     Ok(name.to_owned())
 }
 
-/// RGB 统一保存为完整的大写十六进制，不接受隐式透明度或缩写。
+/// RGB is always stored as a full uppercase hex string; implicit alpha or shorthand forms are not accepted.
 /// @author kongweiguang
 fn color(value: &str) -> AppResult<String> {
     if value.len() != 7

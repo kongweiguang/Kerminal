@@ -1,11 +1,11 @@
-//! 仅验收构建可用的插件观测入口；动作仍通过生产宿主和工作区状态机。
+//! Only the plugin observation interface that is available during construction needs to be verified; the actions still proceed through the production host and workspace state machine.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 观察当前真实 Commands 实体和通过工具宿主确认的视图，便于绘制后核对唯一挂载。
+    /// Observe the current actual Commands entities and the views confirmed by the tool host, to facilitate verification of the unique mount after drawing.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_commands_snapshot(
@@ -49,7 +49,7 @@ impl RootView {
         })
     }
 
-    /// 普通打开走生产页面入口，验收可核对已有宿主被定位而不是被替换。
+    /// When the production page is opened normally, it can be checked that the existing hosts are located instead of being replaced.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_open_commands(
@@ -60,7 +60,7 @@ impl RootView {
         self.open_plugin_page("commands", window, cx)
     }
 
-    /// 验收调用标题栏相同的宿主动作，不能用独立路径制造预期布局。
+    /// When accepting actions with the same host as the title bar, it is not possible to create the desired layout using separate paths.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_move_commands_to_rail(
@@ -75,7 +75,7 @@ impl RootView {
         )
     }
 
-    /// 验收复用标题栏的移动动作，实际宿主和焦点仍由生产路径决定。
+    /// The movement of the acceptance reuse title bar is handled, but the actual host and focus are still determined by the production path.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_move_commands_to_center(
@@ -90,7 +90,7 @@ impl RootView {
         )
     }
 
-    /// 只读实际实例、保存状态和活动身份，测试不能用伪造快照代替真实打开。
+    /// Read-only actual instances, saved states, and active identities. Tests cannot use fake snapshots to replace real ones.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_snapshot(&self, cx: &Context<Self>) -> serde_json::Value {
@@ -124,7 +124,7 @@ impl RootView {
         })
     }
 
-    /// 激活与关闭都经过同一生产动作；验收不能跳过取消、草稿或资源回收门禁。
+    /// Both activation and cancellation go through the same production process; acceptance cannot bypass the cancel, draft, or resource reclaim gate.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_tab_action(
@@ -144,14 +144,14 @@ impl RootView {
         }
     }
 
-    /// 通过已有生产入口提取并保存当前实例状态，用于重启往返验收。
+    /// Extract and save the current instance status using the existing production interface. This information will be used for restarting the system after acceptance testing.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_save(&mut self, cx: &mut Context<Self>) {
         self.persist_workspace_snapshot(cx);
     }
 
-    /// 主机 fixture 也必须进入真实提供方异步流程，不能直接创建期望的测试 Tab。
+    /// The host fixture also needs to be integrated into the real-world provider’s asynchronous process. It is not possible to create the desired test scenarios directly.
     ///
     /// @author kongweiguang
     pub fn plugin_acceptance_open_host(
@@ -163,7 +163,7 @@ impl RootView {
         self.open_plugin_host(host_id, window, cx);
     }
 
-    /// 原生验收选择插件主机类型后打开同一连接编辑器模态；表单实例仍由生产面板创建。
+    /// After selecting the plugin host type for native acceptance, open the connection editor modal. The form instance will still be created via the production panel.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn plugin_host_form_acceptance_activate(
         &mut self,
@@ -184,7 +184,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 只读回活动插件表单的身份、阶段、控件与面板文案，供验收断言真实 UI 状态。
+    /// Read-only access to the identity, stage, controls, and panel descriptions of the active plugin form, to ensure that the actual UI state matches the assertion.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn plugin_host_form_acceptance_snapshot(&self, cx: &gpui_kit::App) -> serde_json::Value {
         let panel = self
@@ -198,7 +198,7 @@ impl RootView {
         })
     }
 
-    /// 验收写入活动表单的真实输入控件；不支持验收的表单由 trait 默认实现拒绝。
+    /// Accept the actual input fields from the submission form; forms that do not meet the acceptance criteria will be rejected by default, as implemented through the trait.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn plugin_host_form_acceptance_set_field(
         &mut self,
@@ -216,7 +216,7 @@ impl RootView {
         })
     }
 
-    /// 测试走生产按钮同一入口，不绕过取消、控冻结与回执状态。
+    /// Test the production button from the same entry point, without bypassing the cancel, freeze, and confirmation states.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn plugin_host_form_acceptance_test(
         &mut self,
@@ -233,7 +233,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 保存走生产保存按钮同一入口，Vault 准备与 CAS 仍由正式服务完成。
+    /// The “Save from Production” button and the corresponding interface remain unchanged. The preparations related to Vault and CAS are still being handled by the official service team.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn plugin_host_form_acceptance_save(
         &mut self,

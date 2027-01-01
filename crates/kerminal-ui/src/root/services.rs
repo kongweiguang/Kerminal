@@ -1,4 +1,4 @@
-//! 根视图与桌面组合根共享的应用服务句柄。
+//! The handle of the application service shared between the root view and the desktop.
 //!
 //! @author kongweiguang
 
@@ -39,128 +39,128 @@ use kerminal_domain::files::FileEndpoint;
 use crate::features::commands::CommandsConfigurationActions;
 use kerminal_application::preferences::ThemeImportFileLoader;
 
-/// 组合根投影的本地 stdio MCP 启动信息，UI 不自行探测可执行文件路径或进程环境变量。
+/// It provides local startup information for the STDIO MCP framework, based on combined root projections. The UI does not attempt to detect the executable file path or process environment variables by itself.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct McpStdioLaunchInfo {
     pub command: String,
     pub config_root_override: Option<String>,
-    /// 组合根启动时检查同目录可执行文件是否就绪；缺失时仅做克制提示，不阻断查看路径。
+    /// When the combined root is initialized, it checks whether any executable files in the same directory are available. If any of them are missing, only a warning message will be displayed, and the system will continue to attempt to access those paths.
     pub executable_exists: bool,
 }
 
-/// 可克隆的界面依赖；桌面组合根持有运行时并统一注入。
+/// The cloned interface dependencies are stored at the desktop combination level and injected uniformly during runtime.
 #[derive(Clone)]
 pub struct AppServices {
-    /// 冻结的贡献目录由组合根提供；视图只查询元数据，不在运行中替换配置规则。
+    /// The frozen contribution directory is provided by the group root. The view only queries metadata, and does not attempt to replace any configuration rules during operation.
     pub plugins: Arc<kerminal_application::plugins::PluginRegistry>,
-    /// 插件窗口能力通过有界桥接交给所属 Root，后台进程不直接持有 GPUI 对象。
+    /// The capabilities of the plugin window are passed to the corresponding Root through bounded bridging. The background process does not directly hold any GPUI objects.
     pub plugin_ui: Option<Arc<super::PluginUiBridge>>,
-    /// 原生工厂与命令复用同一实例路由和设置用例。
+    /// The native factory and command reuse the same instance routing and settings for use cases.
     pub external_plugin_runtime:
         Option<Arc<kerminal_application::plugin_runtime::PluginRuntimeService>>,
-    /// 设置页与工具、标签共用同一视图运行适配器和窗口桥接。
+    /// The settings page shares the same view with tools and labels. This allows for seamless operation of the adapter and window bridging mechanisms.
     pub external_plugin_views: Option<crate::plugins::external::factories::ExternalViewServices>,
     pub external_plugin_settings:
         Option<kerminal_application::plugin_settings::PluginSettingsService>,
     pub external_plugins: Vec<Arc<kerminal_application::external_contributions::PreparedPlugin>>,
     pub plugin_events: Option<Arc<kerminal_application::plugin_host_api::PluginEventSubscriptions>>,
-    /// 市场安装只经应用用例；窗口只保留页面实体，写入由共享仓储协调。
+    /// Market installation only involves application use cases; windows only retain page entities, which are written to by the shared storage system.
     pub extensions: Option<Arc<kerminal_application::extensions::ExtensionsService>>,
-    /// 工厂只捕获各自需要的应用端口；实例在所属窗口按需创建，不能在装配时挂载视图。
+    /// The factory only captures the application ports that are needed by each system. Instances are created in the corresponding windows as required, and cannot be mounted during assembly.
     pub content_factories: Vec<Arc<dyn crate::plugins::content::ContentFactory>>,
-    /// 工具工厂与运行端口一同注入，视图实例仍只在所属窗口按需创建。
+    /// The tool factory is injected along with the running ports. View instances are still created only when needed, within the respective windows.
     pub tool_factories: Vec<Arc<dyn crate::plugins::tools::ToolFactory>>,
-    /// 表单工厂已与冻结配置目录核对；编辑实体由所属窗口按需创建。
+    /// The form factory has been checked against the frozen configuration directory. The editing entities will be created in the corresponding windows as needed.
     pub host_form_factories: Arc<crate::plugins::host_forms::HostFormFactories>,
-    /// 布局领域规则，不持有视图或会话资源。
+    /// The layout domain rules do not hold any view or session resources.
     pub workspace: WorkspaceService,
-    /// 与 MCP、Agent 共用的唯一会话注册表。
+    /// A unique session registry shared with MCP and Agent.
     pub sessions: Arc<dyn SessionService>,
-    /// 把应用用例投递到唯一 Tokio runtime，避免 GPUI 线程轮询 Tokio I/O。
+    /// Submit the application use cases to the unique Tokio runtime, avoiding GPUI threads from polling Tokio I/O.
     pub executor: ApplicationTaskExecutor,
-    /// 文件化配置与只读恢复态共用同一仓储门禁。
+    /// The file-based configuration shares the same storage system with the read-only recovery state.
     pub preferences: PreferencesService,
-    /// 默认 profile 和平台 shell 解析由应用用例完成，UI 不猜测启动程序。
+    /// The parsing of the default profile and platform shell is performed by the application use cases. The UI does not attempt to guess the startup program.
     pub profiles: ProfileService,
-    /// Vault key 管理能力只经应用用例暴露，面板不直接访问加密仓储。
+    /// The Vault key management capabilities are only exposed through application use cases; the panel does not have direct access to encrypted storage.
     pub vault_keys: Option<VaultKeyManagementService>,
-    /// 屏幕采样仅在用户点击色盘吸管后启动，由平台适配器拥有临时系统资源。
+    /// Screen sampling only starts after the user clicks on the color palette straw. The platform adapter manages the temporary system resources required for this process.
     pub screen_color_sampler:
         Option<Arc<dyn kerminal_application::preferences::color_sampler::ScreenColorSampler>>,
-    /// 主题文件由应用端口限量读取，面板只接收导入结果。
+    /// Theme files can only be read in limited quantities through the application port. The panel only accepts results that have been imported.
     pub theme_import_loader: Option<Arc<dyn ThemeImportFileLoader>>,
-    /// 文件与传输服务按组合根结果注入；缺失时不显示不可操作的文件入口。
+    /// Files and transfer services are injected based on the combined root results; files that are missing will not be displayed as they cannot be used for operations.
     pub files: Option<FileService>,
     pub transfers: Option<TransferService>,
-    /// 远端文件系统剪贴板复用同一文件服务、传输队列和桌面系统剪贴板适配器。
+    /// The remote file system clipboard utilizes the same file service, transmission queue, and desktop system clipboard adapters.
     pub file_clipboard_download: Option<FileClipboardDownloadService>,
-    /// 工作区 v3 使用 CAS 仓储保存，损坏/旧版读取结果不自动覆盖。
+    /// The workspace v3 uses a CAS storage system to store data. Results from damaged or outdated versions cannot be automatically overwritten.
     pub workspace_sessions: Option<WorkspaceSessionService>,
-    /// 终端工具栏与 MCP 共用桌面创建的日志用例，UI 不另建日志仓储。
+    /// The log use cases created by sharing the desktop between the terminal toolbar and MCP do not require a separate log storage for the UI.
     pub session_logs: Option<SessionLogService>,
-    /// 系统通知策略由组合根创建，前台抑制与发送门禁在同一应用 service 内共享。
+    /// The system notification policy is created by the composite root. The front-end suppression and gate control are shared within the same application service.
     pub notifications: Option<Arc<DesktopNotificationService>>,
-    /// 外部启动入口复用组合根维护的 allowlist 与临时目标生命周期。
+    /// The allowlist and temporary target lifecycle are managed through the combination of external startup entry reuse mechanisms.
     pub external_launch: Option<ExternalLaunchService>,
-    /// kerminal:// 状态由应用端口读取；当前设置页不在构造或读取时改系统注册。
+    /// kerminal:// The status is retrieved from the application port. The current settings are not registered with the system during construction or retrieval processes.
     pub external_protocol: Option<ExternalProtocolService>,
-    /// 文件编辑用例复用统一 FileService，脏关闭由根窗口统一拦截。
+    /// The reuse of use cases for file editing is managed by a unified FileService. Clumsy closures are intercepted by the root window.
     pub file_editor: Option<FileEditorService>,
-    /// 文件面板首个浏览目标由组合根显式提供，UI 不推断主机或工作目录。
+    /// The first target for browsing in the file panel is explicitly specified by the combination of roots. The UI does not infer the host or working directory.
     pub initial_file_endpoint: Option<FileEndpoint>,
-    /// 命令历史、片段和工作流页面按组合根创建的 use case 注入。
+    /// The Command History, Snapshots, and Workflow pages now support injection of use cases created based on combination roots.
     pub commands: Option<Arc<CommandsService>>,
-    /// Commands 面板展示组合根投影的实际 snippets 目录与 validator 命令。
+    /// The Commands panel displays the actual snippets used for combining root projections, along with the relevant validator commands.
     pub(crate) commands_configuration_actions: CommandsConfigurationActions,
-    /// 片段目录入口和 JSON 文件传输都经应用端口处理，视图不持有任意路径 I/O。
+    /// Both the fragment directory entry and the JSON file transmission are processed through the application port. The view does not handle any path-related I/O operations.
     pub configuration_directory: Option<ConfigurationDirectoryService>,
     pub snippet_transfer_files: Option<SnippetTransferFileService>,
-    /// Commands 与 MCP 共用同一只读配置 validator，不在 UI 复制 TOML 规则。
+    /// Both Commands and MCP use the same read-only configuration validation tool. TOML rules are not copied to the UI.
     pub configuration_validation: Option<ConfigurationValidationService>,
-    /// 主机管理和 SSH 连接准备共用组合根的同一 service instance。
+    /// Both host management and SSH connection setup utilize the same service instance with the combined root.
     pub hosts: Option<HostManagementService>,
-    /// 插件主机共享同一仓储与 codec，UI 只接收受控打开意图。
+    /// The plugin host shares the same storage and codec resources. The UI only receives controlled opening intentions.
     pub plugin_hosts: Option<kerminal_application::connections::host_types::PluginHostService>,
     pub remote_connections: Option<Arc<dyn RemoteConnectionService>>,
-    /// 未保存连接探测只执行短生命周期用例，不暴露配置或凭据仓储给界面。
+    /// If the connection detection is not saved, only short-lived use cases will be executed, and no configurations or secrets storage will be exposed to the interface.
     pub connection_probe: Option<Arc<ConnectionProbeService>>,
-    /// SSH 配置预检和导入均由组合根提供同一应用端口，向导按需接入。
+    /// Both SSH configuration verification and import processes utilize the same application port provided by the composite root. The wizard will connect to the necessary resources as needed.
     pub ssh_config_import: Option<Arc<dyn SshConfigImportService>>,
-    /// 串口枚举通过应用端口注入；缺失时连接表单仍允许手工填写设备路径。
+    /// Serial port enumeration is performed through the application port. In case of missing information, the device path can still be manually entered in the connection form.
     pub serial_ports: Option<Arc<SerialPortService>>,
-    /// 串口调试按 session 与代次查找实际设备，不由 UI 解析设备名。
+    /// For serial port debugging, the actual devices are found based on sessions and generations, rather than being parsed by the UI based on device names.
     pub serial_debug: Option<Arc<dyn SerialDebugRegistry>>,
-    /// 指纹确认仅使用组合根注入的 known_hosts 原子端口。
+    /// Fingerprint verification only uses the atomic port of known_hosts, which is associated with combined root injections.
     pub known_hosts: Option<Arc<dyn KnownHostsRepository>>,
     pub rdp_launcher: Option<Arc<RdpLaunchService>>,
-    /// 内置会话由组合根提供，缺失时界面不得回退到外部客户端。
+    /// The built-in session is provided by the composite root. If it is missing, the interface must not fall back to the external client.
     pub rdp_sessions: Option<Arc<RdpSessionService>>,
-    /// 系统剪贴板通过异步端口共享，缺失时 RDP 仍可使用 GPUI 文本剪贴板。
+    /// The system clipboard is shared through an asynchronous interface. In the event of a failure, the RDP still supports using the GPUI clipboard.
     pub rdp_clipboard: Option<Arc<dyn RdpSystemClipboardPort>>,
-    /// RDP 请求状态复用同一 launcher 发布源，避免面板自行创建第二个状态 hub。
+    /// The RDP request status reuse utilizes the same launch source, preventing the panel from creating a second status hub by itself.
     pub rdp_launch_status: Option<Arc<dyn RdpLaunchStatusService>>,
-    /// 运维 use case 在面板内按已选 HostId 显式作用于目标。
+    /// The Ops use case is explicitly applied to the target based on the selected HostId.
     pub operations: Option<Arc<OperationsService>>,
-    /// Agent 会话用例只管理 Agent 生命周期；CLI terminal 仍经共享 SessionService 操作。
+    /// The agent session use case only manages the agent lifecycle; the CLI terminal still operates through the shared SessionService.
     pub agents: Option<Arc<dyn AgentService>>,
-    /// MCP listener 控制器复用桌面 composition 的唯一 owner，不在 UI 创建第二个 runtime。
+    /// The MCP listener controller is the only entity responsible for managing desktop compositions. No second runtime is created within the UI.
     pub mcp_runtime: Option<Arc<dyn McpRuntimeControl>>,
-    /// 同目录 `kerminal-mcp` 启动路径与显式根覆盖，供设置页生成本机 stdio 配置。
+    /// In the same directory `kerminal-mcp`, there is a startup path and an explicit root override, which allow the configuration page to generate native stdio configurations.
     pub mcp_stdio_launch: Option<McpStdioLaunchInfo>,
-    /// Git 配置同步缺失时偏好页可明确显示不可用，不伪造同步成功状态。
+    /// When Git configuration synchronization is unavailable, the preference page will clearly indicate this situation, without any attempt to falsely display a synchronized state.
     pub configuration_sync: Option<ConfigurationSyncService>,
-    /// 有正式 feed 与签名适配器的构建才启用更新；缺失时保持 None。
+    /// Updates are only enabled when there is a properly built feed and signature adapter. In the absence of such components, the value remains None.
     pub update_service: Option<UpdateService>,
-    /// 多个配置页复用桌面唯一 watcher；各面板只订阅自己负责的相对路径。
+    /// Multiple configuration pages share the same watcher interface. Each panel only subscribes to the relative paths that belong to its own responsibility.
     pub configuration_changes: Option<ConfigurationChangeService>,
-    /// 桌面平台统一解析的系统 BCP-47 locale；UI 不直接探测进程环境变量。
+    /// It uses a unified parsing system for desktop platforms, specifically the BCP-47 locale. The UI does not directly probe process environment variables.
     pub system_locale: Option<String>,
 }
 
 impl AppServices {
-    /// 注入按 session 代次绑定的串口调试端口，避免 UI 依赖基础设施实现。
+    /// Inject the serial port debugging port bound to the generation, to avoid relying on infrastructure for the UI.
     ///
     /// @author kongweiguang
     pub fn with_serial_debug(mut self, service: Arc<dyn SerialDebugRegistry>) -> Self {
@@ -168,7 +168,7 @@ impl AppServices {
         self
     }
 
-    /// 只在宿主提供文件读取能力时启用主题导入，复用偏好页的验证流程。
+    /// Topic import is only enabled when the host provides file reading capabilities, thereby reusing the verification process from the preference page.
     ///
     /// @author kongweiguang
     pub fn with_theme_import_loader(mut self, loader: Arc<dyn ThemeImportFileLoader>) -> Self {
@@ -176,7 +176,7 @@ impl AppServices {
         self
     }
 
-    /// 首次信任只写共享 known_hosts，并沿用连接侧的原子冲突检查。
+    /// For the first time, trust is only established by writing information about the shared hosts to the `known_hosts` file. Additionally, atomic collision checks on the connection side are still applied.
     ///
     /// @author kongweiguang
     pub fn with_known_hosts(mut self, service: Arc<dyn KnownHostsRepository>) -> Self {
@@ -184,7 +184,7 @@ impl AppServices {
         self
     }
 
-    /// 导入能力由桌面组合根注入，界面不自行读取用户 SSH 配置文件。
+    /// The import capability is provided by the desktop combination root. The interface does not automatically read the user’s SSH configuration files.
     ///
     /// @author kongweiguang
     pub fn with_ssh_config_import(mut self, service: Arc<dyn SshConfigImportService>) -> Self {
@@ -192,7 +192,7 @@ impl AppServices {
         self
     }
 
-    /// 配置类型先冻结，表单只接收自身需要的服务，避免创建视图时再改变配置解释规则。
+    /// The configuration types are frozen in advance. The form only receives the services it actually needs, thereby avoiding the need to change the configuration rules during the creation of views.
     ///
     /// @author kongweiguang
     pub fn with_host_form_factories(
@@ -203,7 +203,7 @@ impl AppServices {
         self
     }
 
-    /// 同一冻结声明对应唯一工具实现；重复与缺失声明由组合根及 UI 宿主校验。
+    /// The same freezing declaration corresponds to a unique tool implementation; duplicate and missing declarations are verified by the composite root and the UI host.
     ///
     /// @author kongweiguang
     pub fn with_tool_factories(
@@ -214,7 +214,7 @@ impl AppServices {
         self
     }
 
-    /// 注入一次性取色能力，不在 UI 引入平台 API 或持续屏幕采集任务。
+    /// Incorporates a one-time color extraction capability into the system. No additional platform APIs need to be introduced into the UI, nor is there any need for continuous screen capture processes.
     /// @author kongweiguang
     pub fn with_screen_color_sampler(
         mut self,
@@ -224,7 +224,7 @@ impl AppServices {
         self
     }
 
-    /// 要求组合根显式提供核心服务，并将可选能力初始化为空，避免界面另建执行器或探测资源。
+    /// It is required that the combination root explicitly provides core services, and any optional capabilities should be initialized to empty values. This prevents the need to create additional executors or detect resources through the interface.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -292,8 +292,10 @@ impl AppServices {
         }
     }
 
-    /// 配置扫描和 UI 使用同一目录，避免合法类型在两个入口获得不同的可用性结论。
-    /// 默认空目录便于最小宿主测试，生产组合根必须显式安装已冻结的内置贡献。
+    /// Configure the scanning process to use the same directory as the UI, so that legitimate types
+    /// do not receive different availability conclusions from two different entries. By default, an
+    /// empty directory is used for minimum host testing. In production environments, frozen
+    /// built-in contributions must be explicitly installed.
     ///
     /// @author kongweiguang
     pub fn with_plugins(
@@ -304,8 +306,10 @@ impl AppServices {
         self
     }
 
-    /// 在窗口创建前提供内容工厂；重复及缺失引用由组合根和内容宿主共同拒绝。
-    /// 工厂捕获窄端口，避免插件通过服务容器间接获得整个应用。
+    /// Provide a content factory before the window is created; duplicate and missing references are
+    /// rejected by both the composite root and the content host. The factory captures narrow ports
+    /// to prevent plugins from indirectly accessing the entire application through the service
+    /// container.
     ///
     /// @author kongweiguang
     pub fn with_content_factories(
@@ -316,7 +320,7 @@ impl AppServices {
         self
     }
 
-    /// 将组合根的主机插件用例交给目录视图；不让 UI 自建配置目录或运行资源。
+    /// Assign the use cases related to the combination root host plugins to the directory view; prevent the UI from creating configuration directories or running resources on its own.
     ///
     /// @author kongweiguang
     pub fn with_plugin_hosts(
@@ -327,7 +331,7 @@ impl AppServices {
         self
     }
 
-    /// 一次装配文件浏览、传输和编辑用例，避免三个入口各自创建不同的文件服务实例。
+    /// A use case for browsing, transmitting, and editing assembly files, to avoid creating different file service instances at three different entry points.
     pub fn with_files(
         mut self,
         files: FileService,
@@ -341,7 +345,7 @@ impl AppServices {
         self
     }
 
-    /// 安装共享文件下载与系统剪贴板用例；Root 仅负责冻结请求和异步回执。
+    /// Install use cases for shared file downloads and system clipboard functionality; the Root role is only responsible for freezing requests and handling asynchronous notifications.
     ///
     /// @author kongweiguang
     pub fn with_file_clipboard_download(mut self, service: FileClipboardDownloadService) -> Self {
@@ -349,7 +353,7 @@ impl AppServices {
         self
     }
 
-    /// 注入真实 snippets 目录和经过宿主 shell 转义的只读 validator 命令。
+    /// Inject real snippet directories and read-only validation commands that have been escaped through the host shell.
     ///
     /// @author kongweiguang
     pub fn with_commands_configuration_actions(
@@ -362,38 +366,38 @@ impl AppServices {
         self
     }
 
-    /// Root 创建或更新 CommandsView 时读取同一配置动作投影，不在 UI 推导路径或命令。
+    /// When Root creates or updates CommandsView, it reads the same configuration actions, which are not included in the UI layout or command list.
     ///
     /// @author kongweiguang
     pub(crate) fn commands_configuration_actions(&self) -> CommandsConfigurationActions {
         self.commands_configuration_actions.clone()
     }
 
-    /// 接入唯一工作区 session 仓储；应用重启恢复和后续布局保存共享同一 revision 门禁。
+    /// Access to the unique workspace session storage; application restart and subsequent layout saving share the same revision of the gate.
     pub fn with_workspace_sessions(mut self, service: WorkspaceSessionService) -> Self {
         self.workspace_sessions = Some(service);
         self
     }
 
-    /// 让可见终端日志与 MCP 复用同一运行态日志服务实例。
+    /// Allow visible terminal logs to share the same logging service instance with MCP.
     pub fn with_session_logs(mut self, service: SessionLogService) -> Self {
         self.session_logs = Some(service);
         self
     }
 
-    /// 注入组合根创建的通知 service，确保 UI 事件复用同一节流与展示状态。
+    /// Inject a notification service at the root level to ensure that UI events reuse the same throttle and display state.
     pub fn with_notifications(mut self, service: Arc<DesktopNotificationService>) -> Self {
         self.notifications = Some(service);
         self
     }
 
-    /// 让 UI 事件使用组合根的外部启动白名单和临时目标仓储。
+    /// Allow the UI events to use the external startup allowlist and temporary target storage with combined roots.
     pub fn with_external_launch(mut self, service: ExternalLaunchService) -> Self {
         self.external_launch = Some(service);
         self
     }
 
-    /// 注入协议关联的只读状态用例；注册变更仍需独立的显式产品入口。
+    /// Use cases involving the injection of read-only states associated with protocols; registration and modification still require separate, explicit product entries.
     ///
     /// @author kongweiguang
     pub fn with_external_protocol(mut self, service: ExternalProtocolService) -> Self {
@@ -401,19 +405,19 @@ impl AppServices {
         self
     }
 
-    /// 只注入具备真实更新端口的服务；None 显示构建缺少更新源的真实状态。
+    /// Only services with valid update ports will be injected into the system. “None” indicates that the system is in a state where no update sources are available.
     pub fn with_update_service(mut self, service: Option<UpdateService>) -> Self {
         self.update_service = service;
         self
     }
 
-    /// 复用桌面组合根创建的命令 use case，避免 UI 另建历史仓储或工作流执行器。
+    /// A use case for commands created using the desktop combination root, to avoid the need for separate UI components or workflow executors.
     pub fn with_commands(mut self, commands: Arc<CommandsService>) -> Self {
         self.commands = Some(commands);
         self
     }
 
-    /// 将用户显式请求打开配置目录的能力交给 Commands，避免界面启动任意命令。
+    /// The ability for users to explicitly request to open configuration directories is handled by Commands, thereby preventing any arbitrary commands from being executed during system startup.
     ///
     /// @author kongweiguang
     pub fn with_configuration_directory(mut self, service: ConfigurationDirectoryService) -> Self {
@@ -421,7 +425,7 @@ impl AppServices {
         self
     }
 
-    /// 注入受限的片段 JSON 文件端口，系统对话框只负责选择路径。
+    /// For JSON files with limited injection capabilities, the system dialog box only needs to be used to select the path where the file is located.
     ///
     /// @author kongweiguang
     pub fn with_snippet_transfer_files(mut self, service: SnippetTransferFileService) -> Self {
@@ -429,7 +433,7 @@ impl AppServices {
         self
     }
 
-    /// 让 Commands 使用组合根共享的只读 validator，而不是复刻配置校验逻辑。
+    /// Let Commands use the read-only validators shared by the combined root, rather than replicating the configuration validation logic.
     ///
     /// @author kongweiguang
     pub fn with_configuration_validation(
@@ -440,13 +444,13 @@ impl AppServices {
         self
     }
 
-    /// 由桌面组合根注入共享 vault key 用例，避免偏好面板另开存储实例。
+    /// Use the use case of injecting the shared vault key from the desktop combination root to avoid opening a separate storage instance in the preference panel.
     pub fn with_vault_keys(mut self, vault_keys: VaultKeyManagementService) -> Self {
         self.vault_keys = Some(vault_keys);
         self
     }
 
-    /// 让连接面板复用已建立的 host/configuration、SSH 连接与可用 RDP 用例。
+    /// Enable the connection panel to reuse already established host/configuration, SSH connections, and available RDP use cases.
     pub fn with_connections(
         mut self,
         hosts: HostManagementService,
@@ -459,7 +463,7 @@ impl AppServices {
         self
     }
 
-    /// 注入组合根创建的只读连接探测用例；界面不保存草稿或直接写 known_hosts。
+    /// A use case for creating a read-only connection through the injected composite root; the interface does not save drafts or directly writes to known_hosts.
     ///
     /// @author kongweiguang
     pub fn with_connection_probe_service(mut self, service: Arc<ConnectionProbeService>) -> Self {
@@ -467,7 +471,7 @@ impl AppServices {
         self
     }
 
-    /// 注入组合根创建的串口枚举用例，避免 UI 直接访问平台 repository。
+    /// Create a serial port enumeration use case using the injected composite root, to prevent direct UI access to the platform repository.
     ///
     /// @author kongweiguang
     pub fn with_serial_ports(mut self, service: Arc<SerialPortService>) -> Self {
@@ -475,7 +479,7 @@ impl AppServices {
         self
     }
 
-    /// 内置会话与外部启动器独立注入，确保调用方可明确区分能力缺失与连接失败。
+    /// The built-in session is injected independently from the external launcher, ensuring that callers can clearly distinguish between capability deficiencies and connection failures.
     ///
     /// @author kongweiguang
     pub fn with_rdp_sessions(mut self, service: Arc<RdpSessionService>) -> Self {
@@ -483,31 +487,31 @@ impl AppServices {
         self
     }
 
-    /// 组合根提供平台适配器，界面不自行创建剪贴板线程或运行时。
+    /// The Composite Root provides platform adapters. It does not create clipboard threads or handle runtime operations on its own.
     pub fn with_rdp_clipboard(mut self, service: Arc<dyn RdpSystemClipboardPort>) -> Self {
         self.rdp_clipboard = Some(service);
         self
     }
 
-    /// 复用桌面唯一 RDP 状态发布源，让 launch receipt 与状态订阅属于同一运行时。
+    /// Use a unique RDP status publishing source for multiple desktops, ensuring that the launch receipts and status subscriptions occur during the same runtime.
     pub fn with_rdp_launch_status(mut self, service: Arc<dyn RdpLaunchStatusService>) -> Self {
         self.rdp_launch_status = Some(service);
         self
     }
 
-    /// 把组合根创建的运维服务交给工作台，避免 RootView 按当前标签推断远端主机。
+    /// Hand over the operational services created by the composite root to the workbench. This prevents RootView from attempting to infer information about remote hosts based on current tags.
     pub fn with_operations(mut self, operations: Arc<OperationsService>) -> Self {
         self.operations = Some(operations);
         self
     }
 
-    /// 让右栏 Agent 与 MCP、可见终端共用相同的运行态 session registry。
+    /// Let the right rail Agent share the same running session registry with MCP and visible terminals.
     pub fn with_agents(mut self, agents: Arc<dyn AgentService>) -> Self {
         self.agents = Some(agents);
         self
     }
 
-    /// 注入桌面唯一 MCP runtime control，使状态面板和 Agent 创建共享同一 listener owner。
+    /// Inject the unique MCP runtime control into the desktop environment. This ensures that both the status panel and the agent share the same listener owner.
     ///
     /// @author kongweiguang
     pub fn with_mcp_runtime(mut self, runtime: Arc<dyn McpRuntimeControl>) -> Self {
@@ -515,7 +519,7 @@ impl AppServices {
         self
     }
 
-    /// 注入组合根推导的本地 stdio MCP 启动信息，避免 UI 直接读取可执行路径或环境变量。
+    /// Inject the local stdio MCP startup information derived from the combined root elements. This prevents the UI from directly accessing the executable path or environment variables.
     ///
     /// @author kongweiguang
     pub fn with_mcp_stdio_launch(mut self, launch: Option<McpStdioLaunchInfo>) -> Self {
@@ -523,19 +527,19 @@ impl AppServices {
         self
     }
 
-    /// 注入配置同步用例；面板只允许触发显式 fetch/pull/commit/push 操作。
+    /// The injection configuration synchronization use case; the panel only allows explicit fetch/pull/commit/push operations.
     pub fn with_configuration_sync(mut self, sync: ConfigurationSyncService) -> Self {
         self.configuration_sync = Some(sync);
         self
     }
 
-    /// 将同一配置变更流交给各面板，由面板按路径过滤并在销毁时取消订阅。
+    /// Send the same configuration change stream to each panel. The panels will filter it based on the path and cancel the subscription when it is terminated.
     pub fn with_configuration_changes(mut self, changes: ConfigurationChangeService) -> Self {
         self.configuration_changes = Some(changes);
         self
     }
 
-    /// 注入宿主系统 locale，System 语言模式据此选择产品支持的双语之一。
+    /// Inject the host's locale into the system. The System language mode will determine which of the supported bilingual languages to select for the product.
     pub fn with_system_locale(mut self, locale: String) -> Self {
         self.system_locale = Some(locale);
         self

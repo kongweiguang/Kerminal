@@ -1,4 +1,4 @@
-//! 嵌套 Kit 菜单的真实鼠标派发回归；覆盖左栏对象菜单与背景菜单共享命中区域的结构。
+//! The real mouse distribution in the nested Kit menu results in a regression; it covers the structure where the left-side object menu and the background menu share the hit area.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use gpui_kit::{
     px,
 };
 
-/// 菜单构建记录证明只有命中对象获得打开权；动作记录另行证明键盘和鼠标能实际执行。
+/// The menu construction records indicate that only those objects that match the criteria are allowed to be opened. The action records further confirm that keyboard and mouse inputs can indeed be executed.
 struct NestedMenus {
     opened: Rc<RefCell<Vec<&'static str>>>,
     invoked: Rc<RefCell<Vec<&'static str>>>,
@@ -20,7 +20,7 @@ struct NestedMenus {
 }
 
 impl Render for NestedMenus {
-    /// 使用生产 Kit 的嵌套组合，避免手动调用菜单闭包绕过真正出错的鼠标冒泡顺序。
+    /// Use nested combinations of production kits to avoid manually invoking menu closures, thereby preventing issues related to the incorrect order in which mouse events are processed.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let opened = self.opened.clone();
         let invoked = self.invoked.clone();
@@ -56,7 +56,7 @@ impl Render for NestedMenus {
     }
 }
 
-/// 同一次右键只能打开最内层菜单；关闭后换对象或背景仍能打开并执行，焦点回到原导航。
+/// Only the innermost menu can be opened using the right-click button in one session. After closing it, you can still open and execute other menus or change the background image. The focus will then return to the original navigation interface.
 #[gpui_kit::test]
 fn nested_context_menu_opens_only_the_clicked_target(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -128,7 +128,7 @@ fn nested_context_menu_opens_only_the_clicked_target(app: &mut TestAppContext) {
         );
     }
 
-    // 不先按 Escape，连续在不同区域右键也只能保留一个菜单。
+    // If you don’t press the Escape key first, right-clicking in different areas will only allow you to save one menu at a time.
     for y in [20., 140., 180., 60.] {
         let position = point(px(300.), px(y));
         visual.simulate_mouse_down(position, MouseButton::Right, Default::default());
@@ -148,8 +148,11 @@ fn nested_context_menu_opens_only_the_clicked_target(app: &mut TestAppContext) {
     }
 }
 
-/// 受控原生 `Popup` 弹层：按下触发器不自动展开（兼容拖拽与输入框光标定位），点击触发器内保持打开，
-/// 点击外部或按 Escape 收起并归还前置焦点，卸载时自动释放全局 deferred context。
+/// Controlled native `Popup` popover: The popover does not automatically expand when the trigger is
+/// pressed (compatible with dragging and cursor positioning in input fields). The popover remains
+/// open when the trigger is clicked. If the popover is clicked outside the trigger or the Escape
+/// key is pressed, it will collapse and return the focus to its original position. The global
+/// deferred context is automatically released during unmount.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

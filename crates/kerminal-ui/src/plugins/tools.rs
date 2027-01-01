@@ -1,4 +1,4 @@
-//! 工具贡献的界面描述、工厂与窗口内实例所有权。
+//! Descriptions of tools used for contribution, as well as ownership of instances within factories and windows.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use kerminal_domain::identity::{HostId, TabId};
 #[path = "builtin_tools.rs"]
 mod builtin_tools;
 
-/// 内置工具顺序只用于缺省目录；用户设置仍拥有显示顺序及分区。
+/// The built-in sorting mechanism is only used for the default directory. Users can still customize the display order and partition arrangement.
 pub(crate) const BUILTIN_TOOLS: [ToolRailToolId; 8] = [
     ToolRailToolId::AgentLauncher,
     ToolRailToolId::Sftp,
@@ -35,10 +35,12 @@ pub(crate) const BUILTIN_TOOLS: [ToolRailToolId; 8] = [
     ToolRailToolId::Containers,
 ];
 
-/// 工具图标既可以是内置 Lucide，也可以是插件包内已验证的 SVG 字节。
+/// The tool icon can be either a built-in Lucide component, or an validated SVG file included in the plugin package.
 ///
-/// 工具栏和自定义器共用同一个渲染入口，避免自定义 SVG 在按钮里丢失前景色、
-/// 在普通图标槽里尺寸不一致。字节使用共享 `Arc`，每帧绘制只复制引用。
+/// The toolbar and the customizer share the same render entry point, which helps prevent issues
+/// where custom SVG elements lose their foreground color when displayed in buttons, or have
+/// inconsistent sizes when placed in regular icon slots. The `Arc` is shared among all components,
+/// and only references are copied during each frame rendering.
 #[derive(Clone)]
 pub enum ToolIcon {
     Builtin(IconName),
@@ -46,17 +48,18 @@ pub enum ToolIcon {
 }
 
 impl ToolIcon {
-    /// 内置图标保持既有构造习惯，调用方无需显式包一层枚举。
+    /// The built-in icons maintain the existing convention; thus, callers do not need to explicitly wrap them in a enumeration.
     ///
     /// @author kongweiguang
     pub fn builtin(icon: IconName) -> Self {
         Self::Builtin(icon)
     }
 
-    /// 生成不锁定前景色的组件图标，交给 `Button` 等控件按正常/悬停/选中/禁用态着色。
+    /// Generate component icons that do not lock the foreground color. These icons should be colored according to normal, hover, selected, or disabled states, and should be handled by controls like `Button` for proper rendering.
     ///
-    /// `Icon` 未显式设置 `text_color` 时会继承容器文本色；右栏按钮必须使用这个
-    /// 入口，避免显式前景色盖住按钮的 hover 与 disabled 反馈。
+    /// `Icon` will not be set explicitly. When `text_color` is not set, the container text color
+    /// will be inherited. The buttons on the right rail must use this color to avoid the foreground
+    /// color covering the hover and disabled states of the buttons.
     ///
     /// @author kongweiguang
     pub fn to_icon(&self) -> Icon {
@@ -66,10 +69,12 @@ impl ToolIcon {
         }
     }
 
-    /// 按当前上下文的前景色生成组件图标，用于非按钮的静态图标槽位。
+    /// Generates component icons based on the foreground color of the current context. These icons are used for static icon slots that aren’t part of buttons.
     ///
-    /// `Icon::data` 只接受借用字节并在内部复制到共享存储，因此这里仍需传
-    /// `&[u8]`；独立图标槽没有按钮变体接管文字色，必须显式设置语义前景色。
+    /// `Icon::data` only accepts borrowed bytes and copies them to the shared storage internally.
+    /// Therefore, `&[u8]` still needs to be passed here. Independent icon slots do not have button
+    /// variants that can take over the text color; therefore, it is necessary to explicitly set the
+    /// semantic foreground color.
     ///
     /// @author kongweiguang
     pub fn component(&self, color: Hsla) -> Icon {
@@ -78,13 +83,13 @@ impl ToolIcon {
 }
 
 impl From<IconName> for ToolIcon {
-    /// 让内置工具继续用 `IconName` 直接构造展示描述。
+    /// Let the built-in tools continue to use `IconName` to directly construct and display descriptions.
     fn from(icon: IconName) -> Self {
         Self::Builtin(icon)
     }
 }
 
-/// 工具显示名称和图标与稳定身份分离，语言变化不影响配置引用。
+/// The name and icon of the tool remain separate from its stable identity. Changes in language do not affect the configuration references.
 #[derive(Clone)]
 pub struct ToolPresentation {
     label: SharedString,
@@ -93,7 +98,7 @@ pub struct ToolPresentation {
 }
 
 impl ToolPresentation {
-    /// 由贡献者提供可访问名称与简短说明；图标可以是内置 Kit 图标或已验证 SVG。
+    /// The contributor provides an accessible name and a brief description for the icon. The icon can be either a built-in kit icon or a verified SVG file.
     pub fn new(
         label: impl Into<SharedString>,
         description: impl Into<SharedString>,
@@ -106,30 +111,30 @@ impl ToolPresentation {
         }
     }
 
-    /// 每个调用者取得同一名称，避免右栏和自定义器使用不同身份。
+    /// Each caller should receive the same name, to avoid confusion between the right rail and the customizer when using different identities.
     pub fn label(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 说明只用于用户选择工具，不参与身份比较。
+    /// Note: This information is only used when users select certain tools; it does not participate in any identity comparisons.
     pub fn description(&self) -> SharedString {
         self.description.clone()
     }
 
-    /// 返回可复用的图标描述；渲染时由调用方按所在控件的前景色生成组件。
+    /// Return a reusable icon description; during rendering, the caller generates the component based on the foreground color of the control.
     pub fn icon(&self) -> ToolIcon {
         self.icon.clone()
     }
 }
 
-/// 每个贡献声明自己的实例归属，防止不同标签意外共享草稿。
+/// Each contributor must declare the instance to which their contribution belongs, afin to prevent unintended sharing of drafts among different tags.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolScope {
     Window,
     Tab,
 }
 
-/// 适用性只消费宿主已经确认的活动身份，不允许工厂猜测其它标签。
+/// The applicability only applies to the active identities that the host has confirmed. It does not allow the factory to guess other tags.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ToolContext {
     active_tab: Option<TabId>,
@@ -138,7 +143,7 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// 显式传入当前身份；无活动标签时按窗口作用域处理或隐藏标签工具。
+    /// The current identity is passed in explicitly. If there are no active tags, the tags will be handled according to the window’s scope, or the tags can be hidden using the corresponding tools.
     pub fn new(active_tab: Option<TabId>, selected_host: Option<HostId>) -> Self {
         Self {
             active_tab,
@@ -147,17 +152,17 @@ impl ToolContext {
         }
     }
 
-    /// 工厂只能读取活动标签身份，不能借此修改工作区。
+    /// The factory can only read the active tag identity, and cannot modify the workspace through it.
     pub fn active_tab(&self) -> Option<&TabId> {
         self.active_tab.as_ref()
     }
 
-    /// 已选择主机只是适用条件，不代表已建立会话。
+    /// The selected host is only a condition of applicability, and does not indicate that a session has been established.
     pub fn selected_host(&self) -> Option<&HostId> {
         self.selected_host.as_ref()
     }
 
-    /// 终端绑定由宿主验证后显式提供，与目录选中主机相互独立。
+    /// The terminal binding is explicitly provided after verification by the host, and is independent of the host selected in the directory.
     ///
     /// @author kongweiguang
     pub fn with_active_terminal(mut self, binding: Option<UiSessionBinding>) -> Self {
@@ -165,7 +170,7 @@ impl ToolContext {
         self
     }
 
-    /// 获取已验证的当前终端身份；没有活动 pane 时不得推断其他目标。
+    /// Obtain the verified current terminal identity; no other targets should be inferred when there are no active panes.
     ///
     /// @author kongweiguang
     pub fn active_terminal(&self) -> Option<&UiSessionBinding> {
@@ -173,26 +178,26 @@ impl ToolContext {
     }
 }
 
-/// 回收任务由共享执行器驱动，UI 线程只保留实例和截止时间。
+/// The reclaim task is driven by the shared executor. The UI thread only keeps track of the instance and the deadline.
 pub type ToolCloseFuture = Pin<Box<dyn Future<Output = AppResult<()>> + Send + 'static>>;
 
-/// 工厂只捕获必要应用端口；其 UI 实例始终在所属窗口线程创建。
+/// The factory only captures the ports used by necessary applications. Its UI instances are always created on the thread associated with their respective windows.
 pub trait ToolFactory: Send + Sync + 'static {
-    /// 身份必须对应已冻结的 application 贡献声明。
+    /// The identity must correspond to the application contribution statement that has been frozen.
     fn tool_id(&self) -> &str;
 
-    /// 每次读取都允许根据当前语言生成名称。
+    /// Each time a read operation is performed, it is possible to generate names based on the current language setting.
     fn presentation(&self) -> ToolPresentation;
 
-    /// 作用域在注册后稳定，实例不能在窗口与标签之间迁移。
+    /// The scope remains stable after registration. Instances cannot be moved between windows and tabs.
     fn scope(&self) -> ToolScope;
 
-    /// 工具可按活动工作区决定是否可用；不适用时保留用户配置。
+    /// Tools can be made available or unavailable depending on the active workspace. If not applicable, user configurations will be retained.
     fn is_applicable(&self, _context: &ToolContext) -> bool {
         true
     }
 
-    /// 创建失败由调用方展示错误，不能生成没有实际内容的成功实例。
+    /// Creation failed. The caller reported an error. It’s not possible to create a successful instance without any actual content.
     fn create(
         &self,
         context: &ToolContext,
@@ -201,20 +206,21 @@ pub trait ToolFactory: Send + Sync + 'static {
     ) -> AppResult<Box<dyn ToolInstance>>;
 }
 
-/// 实例持有保留态视图；视图移动宿主时不能重新创建或丢弃草稿。
+/// The instance retains the reserved view; when the view moves to another host, the draft cannot be recreated or discarded.
 pub trait ToolInstance {
-    /// 每帧只借用同一视图句柄，不能在此启动后台任务。
+    /// Each frame only borrows the same view handle, and no background tasks can be initiated here.
     fn view(&self) -> AnyView;
 
-    /// 上下文通常在宿主身份变化时通知；上次通知失败时，同值也会重新确认，
-    /// 已提交的任务仍须绑定原有目标。
+    /// The context is usually notified when the host identity changes. If the previous notification
+    /// fails, the same value will be re-verified. The submitted tasks still need to be bound to the
+    /// original targets.
     ///
     /// @author kongweiguang
     fn context_changed(&mut self, _context: &ToolContext, _cx: &mut App) -> AppResult<()> {
         Ok(())
     }
 
-    /// 可见和窗口激活由宿主计算；状态改变时通知，上次失败未确认时即使值回到旧值也会重发。
+    /// It can be seen that the activation of the window is calculated by the host. When the state changes, notifications are sent. Even if the value returns to its previous state after a previous failure has not been confirmed, the process will still be rerun.
     fn visibility_changed(
         &mut self,
         _visible: bool,
@@ -224,12 +230,12 @@ pub trait ToolInstance {
         Ok(())
     }
 
-    /// 只有显式导航才请求焦点，普通重绘不得抢占用户输入。
+    /// Only explicit navigation actions will trigger the focus change. Regular repaints should not interfere with user input.
     fn focus(&mut self, _window: &mut Window, _cx: &mut App) -> AppResult<()> {
         Ok(())
     }
 
-    /// 插件负责在同一绝对截止时间内回收资源，宿主收到回执后才移除实例。
+    /// The plugin is responsible for reclaiming resources within the same absolute deadline. The host only removes the instance after receiving the confirmation message.
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ToolCloseFuture>;
 }
 
@@ -246,7 +252,7 @@ struct InstanceKey {
     scope: InstanceScope,
 }
 
-/// 关闭回执绑定实例和代次，过期回执不能移除重试中的工具。
+/// Disable the binding of receipts to instances and generations. Receipts that have expired cannot be removed from tools that are still in the retry process.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToolCloseToken {
     key: InstanceKey,
@@ -265,9 +271,9 @@ pub enum ToolPhase {
 struct HostedTool {
     instance: Box<dyn ToolInstance>,
     context: ToolContext,
-    /// 只记录最近一次成功确认的可见性；失败不写回，避免把未知宿主状态伪装成已隐藏。
+    /// Only the visibility of the last successful confirmation is recorded; failures are not written back to avoid disguising unknown host states as hidden.
     visibility: Option<(bool, bool)>,
-    /// 上下文或可见性回调已发起但尚未成功确认；挂载门禁必须拒绝这类实例。
+    /// The context or visibility callback has been initiated but not yet confirmed successfully; the mounted gate must reject such instances.
     context_unconfirmed: bool,
     visibility_unconfirmed: bool,
     phase: ToolPhase,
@@ -281,14 +287,16 @@ pub(crate) struct ToolProjection {
     pub(crate) window_active: bool,
 }
 
-/// 投影值相同不代表已经执行过插件生命周期；ticket 用 generation 区分“已暂存”和“已尝试应用”，
-/// 让迟到 effect 在 A→B→A 后按代次失效，而不是靠值相等重新命中旧目标。
+/// Having the same projection values does not mean that the plugin lifecycle has been completed.
+/// Tickets are distinguished between “stored” and “attempted to be applied” using generation. This
+/// ensures that the delay effect becomes ineffective at generation A→B→A, rather than being
+/// re-encountered at the old target due to equal values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectionTicket {
     generation: u64,
 }
 
-/// 工厂可跨线程共享；实例与生命周期状态只保留在该窗口的 UI 线程。
+/// Factories can be shared across threads. Instances and their lifecycle states are only preserved in the UI thread of that window.
 #[derive(Default)]
 pub struct PluginTools {
     factories: BTreeMap<ToolRailToolId, Arc<dyn ToolFactory>>,
@@ -296,32 +304,40 @@ pub struct PluginTools {
     next_generation: u64,
     projection: Option<ToolProjection>,
     projection_generation: u64,
-    /// 最近一次真正发起插件生命周期的投影代次；同一代重复事件只刷新内置活动状态。
+    /// The last generation in which the plugin lifecycle was truly initiated; repeated events of the same generation only refresh the built-in activity status.
     attempted_projection_generation: Option<u64>,
-    /// 记录真实发起过生命周期的代次序列供回归测试核对。
+    /// Record the sequence of generations that actually initiated the lifecycle for verification during regression testing.
     ///
-    /// 生产路径从不读取，但保留为空 Vec 而不是条件编译字段：`src` 中不允许出现
-    /// `#[cfg(test)]` 项，常驻一个空集合的代价远小于为测试另建可变观察通道。
+    /// The production path is never read, but it is reserved as an empty Vec instead of being a
+    /// conditional-compiled field: The `#[cfg(test)]` item is not allowed in `src`. The cost of
+    /// having an empty collection is much lower than creating a variable observation channel for
+    /// testing.
     #[cfg_attr(not(test), allow(dead_code))]
     attempted_projection_generations: Vec<u64>,
-    /// 可见工具在 render 时落到恢复占位的次数，仅测试或原生验收构建记录并读取。
-    /// 普通生产构建不 clone 可见集合、不逐工具 contains，也不写入该计数。
+    /// It shows the number of times the placeholder falls back into its original position during
+    /// rendering. This measurement is only used for testing or native acceptance builds, and the
+    /// data is read from those instances. In normal production builds, the visible collection is
+    /// not cloned, nor are individual tools checked against this count, and no data is written to
+    /// this counter at all.
     #[cfg_attr(not(any(test, feature = "right-rail-acceptance")), allow(dead_code))]
     unavailable_fallback_renders: usize,
     builtin_views: BTreeMap<ToolRailToolId, Option<EntityId>>,
 }
 
 impl PluginTools {
-    /// 显式重新打开后允许相同布局重新应用一次，取消旧 effect 与采样票据。
-    /// 普通绘制不清除此门禁，避免失败工厂随每一帧自动重试。
-    /// attempted 保留旧代次，新代次会自然重新获得一次显式应用机会。
+    /// After explicitly reopening, the same layout can be applied again. The old effect and
+    /// sampling tickets are canceled. Regular rendering does not clear this gate, preventing failed
+    /// factories from automatically retrying with each frame. The old generation is retained, and
+    /// the new generation will naturally get another chance to be explicitly applied.
     pub(crate) fn invalidate_projection(&mut self) {
         self.projection = None;
         self.projection_generation = self.projection_generation.wrapping_add(1).max(1);
     }
 
-    /// 绘制阶段仅记录变化后的只读投影，实际创建和通知留给 effect 周期。
-    /// 值为投影身份；相同值重复 stage 不递增，但也不代表插件生命周期已经尝试。
+    /// During the drawing phase, only the modified read-only projections are recorded. The actual
+    /// creation and notification of these projections are left to the effect cycle. The value
+    /// represents the projection ID. Duplicate values within the same stage will not be
+    /// incremented, but it doesn’t mean that the plugin has already tried to handle those cases.
     ///
     /// @author kongweiguang
     pub(crate) fn stage_projection(&mut self, projection: ToolProjection) -> ProjectionTicket {
@@ -334,38 +350,46 @@ impl PluginTools {
         }
     }
 
-    /// 迟到的 effect 不得把工具重定向到已经切换的窗口或标签。
-    /// generation 同时覆盖“值回到旧投影”的情况，A→B→A 的旧 A 票据不会重新命中。
+    /// The “late-effect” should not cause the tool to be redirected to a window or tab that has
+    /// already been switched to. This mechanism also covers cases where “values are restored to
+    /// their previous state”. In other words, old A-tickets that were updated from A→B→A will not
+    /// be rechecked again.
     ///
     /// @author kongweiguang
     pub(crate) fn projection_is_current(&self, ticket: ProjectionTicket) -> bool {
         self.projection.is_some() && self.projection_generation == ticket.generation
     }
 
-    /// 插件生命周期只对尚未尝试的投影代次执行；内置活动更新不受此门禁影响。
+    /// The plugin’s lifecycle only applies to generations that have not yet been attempted; built-in activity updates are not affected by this gate.
     pub(crate) fn projection_lifecycle_needs_attempt(&self, ticket: ProjectionTicket) -> bool {
         self.projection_is_current(ticket)
             && self.attempted_projection_generation != Some(ticket.generation)
     }
 
-    /// 在回调发起前标记，回调同步重入时同一代不会再调度一次 ensure/visibility。
-    /// 只有 ticket 仍是当前投影时才写，避免迟到的旧 effect 污染新代状态。
+    /// Mark before the callback is initiated. During synchronous reentrancy, the same generation
+    /// will not be scheduled again for ensure/visibility. Only write this when the ticket is still
+    /// in the current projection, to avoid delaying old effects that could contaminate the state of
+    /// the new generation.
     pub(crate) fn mark_projection_lifecycle_attempted(&mut self, ticket: ProjectionTicket) {
         if !self.projection_is_current(ticket) {
             return;
         }
         self.attempted_projection_generation = Some(ticket.generation);
-        // 测试需要核对真实发起过生命周期的代次序列；生产不读取该记录。用 `cfg!`
-        // 运行期分支代替条件编译属性，避免在 `src` 中留下 test-only 语句。
+        // The testing requires verification of the actual generations that have initiated the
+        // lifecycle; production does not read this record. Use `cfg!` to replace conditional
+        // compilation attributes in the runtime branch, to avoid leaving test-only statements in
+        // `src`.
         if cfg!(test) {
             self.attempted_projection_generations
                 .push(ticket.generation);
         }
     }
 
-    /// 可见工具在本帧落到恢复占位时计数；只用于证明窗口激活过渡没有产生恢复面。
-    /// 用 `cfg!` 运行期分支代替条件编译语句，普通生产构建不保留计数写入；
-    /// `right-rail-acceptance` 构建保留，供原生首帧取证。
+    /// It can be seen that the tool counts when it falls back to its original position in this
+    /// frame; this is only used to prove that there is no recovery surface during window activation
+    /// transitions. The conditional compilation statement is replaced with a branch marked as
+    /// `cfg!` during runtime. Normal production builds do not retain this count; however,
+    /// `right-rail-acceptance` build versions retain it for native first-frame forensics purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn note_unavailable_fallback_render(&mut self) {
@@ -374,7 +398,7 @@ impl PluginTools {
         }
     }
 
-    /// 首帧回归取证：重置可见工具落到恢复占位的计数。
+    /// First frame regression evidence collection: Resets the count of visible tools that fall back into their original positions.
     ///
     /// @author kongweiguang
     #[cfg_attr(not(any(test, feature = "right-rail-acceptance")), allow(dead_code))]
@@ -382,7 +406,7 @@ impl PluginTools {
         self.unavailable_fallback_renders = 0;
     }
 
-    /// 首帧回归取证：读取可见工具落到恢复占位的次数。
+    /// First frame regression forensic analysis: Count the number of times the visible tool falls back into its original position.
     ///
     /// @author kongweiguang
     #[cfg_attr(not(any(test, feature = "right-rail-acceptance")), allow(dead_code))]
@@ -390,7 +414,7 @@ impl PluginTools {
         self.unavailable_fallback_renders
     }
 
-    /// 附属工具的后台采集需要已挂载且窗口激活，终端画布则单独按可见性更新。
+    /// The background collection of the attached tools requires that the target device be mounted and the window activated. The terminal canvas, on the other hand, is updated independently based on visibility settings.
     ///
     /// @author kongweiguang
     pub(crate) fn projected_tool_active(&self, tool: ToolRailToolId) -> bool {
@@ -399,7 +423,7 @@ impl PluginTools {
         })
     }
 
-    /// 焦点只交给最近一帧实际挂载的工具；窗口激活由调用方独立校验。
+    /// The focus is only on the tool that is actually mounted in the most recent frame; window activation is independently verified by the caller.
     ///
     /// @author kongweiguang
     pub(crate) fn projected_tool_visible(&self, tool: ToolRailToolId) -> bool {
@@ -408,7 +432,7 @@ impl PluginTools {
             .is_some_and(|projection| projection.visible.contains(&tool))
     }
 
-    /// 终端画布失焦时仍可更新；保留投影代次，拒绝隐藏、换挂或投影变化前的迟到回执。
+    /// The terminal canvas can still be updated when it is blurred. The projection generation is retained, and requests for hiding, swapping, or changes before the projection cannot be rejected.
     ///
     /// @author kongweiguang
     pub(crate) fn visible_projection_generation(&self, tool: ToolRailToolId) -> Option<u64> {
@@ -416,7 +440,7 @@ impl PluginTools {
             .then_some(self.projection_generation)
     }
 
-    /// 工厂必须引用已声明的工具；内置和扩展身份都不得覆盖已有工厂。
+    /// The factory must use the tools that have been declared. Neither built-in nor extended identities should override the existing factory settings.
     ///
     /// @author kongweiguang
     pub fn register(
@@ -436,7 +460,7 @@ impl PluginTools {
         Ok(())
     }
 
-    /// 内置工厂只接收原所有者提供的视图句柄；替换标签不会重建业务实体。
+    /// The built-in factory only accepts the view handle provided by the original owner; replacing the tag does not reconstruct the business entity.
     ///
     /// @author kongweiguang
     pub(crate) fn set_builtin_view(
@@ -496,7 +520,7 @@ impl PluginTools {
         Ok(true)
     }
 
-    /// 只返回真正有实现的贡献，尚未安装的合法身份继续留在设置中。
+    /// Only those contributions that have actually been implemented will be returned. Any legal identities that haven’t been installed yet will remain set as such.
     pub fn registered_tools(&self) -> Vec<ToolRailToolId> {
         BUILTIN_TOOLS
             .iter()
@@ -510,7 +534,7 @@ impl PluginTools {
             .collect()
     }
 
-    /// 内置和扩展工具通过同一入口读取图标及名称，退役身份不出现在目录。
+    /// Both built-in and additional tools use the same interface to retrieve icons and names. Retired identities will not be displayed in the directory.
     pub fn presentation(&self, tool: ToolRailToolId) -> Option<ToolPresentation> {
         builtin_presentation(tool).or_else(|| {
             self.factories
@@ -519,7 +543,7 @@ impl PluginTools {
         })
     }
 
-    /// 标签作用域需要真实活动标签；窗口作用域也必须满足提供者的业务条件。
+    /// The tag scope requires active tags to function properly; the window scope must also meet the business requirements specified by the provider.
     pub fn is_applicable(&self, tool: ToolRailToolId, context: &ToolContext) -> bool {
         if builtin_presentation(tool).is_some() {
             return true;
@@ -530,7 +554,7 @@ impl PluginTools {
         })
     }
 
-    /// 首次显式打开时创建实例；重复打开只复用原实体。
+    /// Instances are created when opened for the first time. Repeated openings simply reuse the existing instances.
     pub fn ensure(
         &mut self,
         tool: ToolRailToolId,
@@ -567,7 +591,7 @@ impl PluginTools {
         Ok(())
     }
 
-    /// 只读取已确认上下文的实例；上下文回调失败时不得显示旧目标的视图。
+    /// Only instances with confirmed contexts will be read. If the context callback fails, the view of the old target should not be displayed.
     ///
     /// @author kongweiguang
     pub fn view(&self, tool: ToolRailToolId, context: &ToolContext) -> Option<AnyView> {
@@ -576,7 +600,7 @@ impl PluginTools {
         (entry.phase == ToolPhase::Open && entry.context == *context).then(|| entry.instance.view())
     }
 
-    /// 挂载前还需确认显隐通知成功，失败时保留实例供显式重试而不暴露旧状态。
+    /// Before mounting, it is necessary to confirm that the notification has been successfully displayed or hidden. If it fails, the instance should be retained for an explicit retry, so as not to expose the old state.
     ///
     /// @author kongweiguang
     pub fn view_for_mount(
@@ -600,7 +624,7 @@ impl PluginTools {
         .then_some(view)
     }
 
-    /// 只在可见状态变化后调用实例，失败时保留旧状态以便下次重试。
+    /// The instance is only called after any changes in the visible state have occurred. If the attempt fails, the old state is retained so that the attempt can be reattempted later.
     pub fn visibility_changed(
         &mut self,
         tool: ToolRailToolId,
@@ -629,7 +653,7 @@ impl PluginTools {
         Ok(())
     }
 
-    /// 已发起但未成功确认的 Open 工具身份；用于面板隐藏、没有本地按钮时仍给出可定位的恢复提示。
+    /// These are Open tools that have been initiated but not successfully confirmed. They are used for hiding panels, and provide a way to locate and recover from situations where there are no local buttons available.
     pub(crate) fn unconfirmed_tools(&self) -> Vec<ToolRailToolId> {
         self.instances
             .iter()
@@ -643,9 +667,12 @@ impl PluginTools {
             .collect()
     }
 
-    /// 当前宿主变化时同步实例上下文和可见性；后台标签保留自己的上下文。
-    /// 失败只记录未确认并保留最后成功状态，不回写伪造的隐藏值，挂载门禁据此拒绝旧视图。
-    /// 新代次或显式重试会重新确认；真实关闭不依赖可见性是否已确认。
+    /// When the host changes, the instance context and visibility are synchronized. The backend
+    /// tags retain their own context. If there is a failure, only the unconfirmed cases are
+    /// recorded, and the last successful state is retained. False hidden values are not written
+    /// back. The mount gate rejects the old view based on this. New generations or explicit retries
+    /// will re-verify the situation. True shutdown does not depend on whether the visibility has
+    /// been confirmed.
     ///
     /// @author kongweiguang
     pub fn sync_visibility(
@@ -672,7 +699,7 @@ impl PluginTools {
             let prior_context_unconfirmed = entry.context_unconfirmed;
             let prior_visibility_unconfirmed = entry.visibility_unconfirmed;
             let mut context_ready = true;
-            // 上下文不一致或上次未确认时必须重试；成功才提交新上下文。
+            // If the contexts are inconsistent or haven’t been confirmed previously, a retry is required. Only after success will the new context be submitted.
             if matches_context && (entry.context != *context || prior_context_unconfirmed) {
                 entry.context_unconfirmed = true;
                 match entry.instance.context_changed(context, cx) {
@@ -689,8 +716,9 @@ impl PluginTools {
                 }
             }
             let next = (active_keys.contains(key) && context_ready, window_active);
-            // 上次可见性通知失败时必须重发；上下文失败已在当次把目标可见性收敛为隐藏，
-            // 后续换代不重复发送同一个已确认的隐藏值。
+            // Last time, the visibility notification failed and a re-send was necessary. In this
+            // case, the target’s visibility was set to “Hidden”. Subsequent notifications will not
+            // include the same confirmed “Hidden” value again.
             if entry.visibility != Some(next) || prior_visibility_unconfirmed {
                 entry.visibility_unconfirmed = true;
                 match entry.instance.visibility_changed(next.0, next.1, cx) {
@@ -709,7 +737,7 @@ impl PluginTools {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// 标签关闭流程可以逐一等待其工具回收，不把其他标签或窗口级实例算进来。
+    /// The tag closing process can wait for each tool to be reclaimed one by one, without including other tags or window-level instances.
     pub fn tools_for_tab(&self, tab_id: &TabId) -> Vec<ToolRailToolId> {
         self.instances
             .keys()
@@ -719,7 +747,7 @@ impl PluginTools {
             .collect()
     }
 
-    /// 关闭和重试必须区分等待回执、失败与已关闭，不能把不可用视图当成资源已回收。
+    /// It is necessary to distinguish between waiting for a receipt, failure, and closed status when closing and retrying. Unavailable views should not be considered as resources that have been reclaimed.
     ///
     /// @author kongweiguang
     pub fn phase(&self, tool: ToolRailToolId, context: &ToolContext) -> Option<ToolPhase> {
@@ -727,7 +755,7 @@ impl PluginTools {
         self.instances.get(&key).map(|entry| entry.phase)
     }
 
-    /// 退出时枚举所有实例的原作用域，包括隐藏、失败和已关闭但尚未确认的实例。
+    /// When exiting, all instances are enumerated, including those that are hidden, failed, or already closed but not yet confirmed.
     ///
     /// @author kongweiguang
     pub fn all_instance_contexts(&self) -> Vec<(ToolRailToolId, ToolContext)> {
@@ -737,7 +765,7 @@ impl PluginTools {
             .collect()
     }
 
-    /// 只向精确作用域交接焦点，找不到时不得回退到其它标签。
+    /// Only the focus is transferred to the precise scope. If it cannot be transferred to other tags, then a fallback solution must be used.
     pub fn focus(
         &mut self,
         tool: ToolRailToolId,
@@ -756,7 +784,7 @@ impl PluginTools {
         entry.instance.focus(window, cx)
     }
 
-    /// 关闭失败时继续持有实例，重试也使用新的代次。
+    /// If the closure fails, continue holding the instance. Retries will also use a new generation.
     pub fn begin_close(
         &mut self,
         tool: ToolRailToolId,
@@ -801,7 +829,7 @@ impl PluginTools {
         ))
     }
 
-    /// 只接受对应代次且在截止时间内完成的回执，失败不释放资源 owner。
+    /// Only acknowledgments from the corresponding generation that are completed within the deadline will be accepted. If there are failures, the resources will not be released, regardless of the owner.
     pub fn complete_close(
         &mut self,
         token: ToolCloseToken,
@@ -833,7 +861,7 @@ impl PluginTools {
         }
     }
 
-    /// 与关闭确认分开提交，外部工作区未提交前不会丢失实例所有权。
+    /// Submit it separately from the confirmation of closure. The ownership of the instance will not be lost until the external workspace is submitted.
     pub fn finalize_close(&mut self, tool: ToolRailToolId, context: &ToolContext) -> AppResult<()> {
         let key = self.instance_key_unchecked(tool, context)?;
         match self.instances.get(&key).map(|entry| entry.phase) {
@@ -846,7 +874,7 @@ impl PluginTools {
         }
     }
 
-    /// 创建与读取遵守相同适用门禁，避免后台标签接管当前工具。
+    /// Create and read data using the same applicable gate, to avoid background tags taking over the current tool.
     fn instance_key(&self, tool: ToolRailToolId, context: &ToolContext) -> AppResult<InstanceKey> {
         if !self.is_applicable(tool, context) {
             return Err(AppError::invalid("工具不适用于当前工作区"));
@@ -854,7 +882,7 @@ impl PluginTools {
         self.instance_key_unchecked(tool, context)
     }
 
-    /// 关闭仍需访问已不再适用的实例，因此不重复检查当前业务条件。
+    /// Closing these instances eliminates the need to access those instances that are no longer needed. Therefore, there is no need to re-check the current business conditions.
     fn instance_key_unchecked(
         &self,
         tool: ToolRailToolId,
@@ -876,13 +904,14 @@ impl PluginTools {
     }
 }
 
-/// 测试专用读取入口放在 `tests/unit`：子模块可以访问父模块私有字段，
-/// `src` 只保留条件编译的子模块引用，避免为测试暴露生产 API。
+/// The read entry for testing purposes is located at `tests/unit`: Submodules can access private
+/// fields of their parent modules. `src` only retains references to submodules that are
+/// conditionally compiled, thereby avoiding exposure of production APIs during testing.
 #[cfg(test)]
 #[path = "../../tests/unit/plugins_tools_test_support.rs"]
 mod test_support;
 
-/// 内置工具的唯一显示目录；呈现层、工具按钮与自定义器共用这些语义。
+/// It represents the unique directory where built-in tools are located. This directory is shared among layers, tool buttons, and customizers.
 pub(crate) fn builtin_presentation(tool: ToolRailToolId) -> Option<ToolPresentation> {
     let (label, description, icon) = match tool {
         ToolRailToolId::AgentLauncher => (

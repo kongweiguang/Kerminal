@@ -1,4 +1,4 @@
-//! 片段库管理模态只组合已有的只读校验与目录请求，不在 UI 解析或写入配置。
+//! The Fragment Library management modal only combines existing read-only checks and directory requests. It does not involve any UI parsing or configuration updates.
 //!
 //! @author kongweiguang
 
@@ -19,8 +19,10 @@ use gpui_kit::{
 use super::super::CommandsView;
 
 impl CommandsView {
-    /// 在共享 Root modal 中复用同一 CommandsView 表单，避免复制状态或改写管理用例。
-    /// 右栏弹层继续使用局部中性色阶，提升到 Root 后也不能回退成工作台的蓝灰标签。
+    /// Reuse the same CommandsView form in the shared Root modal, to avoid copying states or
+    /// modifying management use cases. The right rail popover continues to use a neutral color
+    /// scheme; even after transitioning to the Root state, it cannot revert back to the blue-gray
+    /// labels of the workspace.
     ///
     /// @author kongweiguang
     pub(crate) fn render_snippet_overlay_modal(
@@ -46,8 +48,11 @@ impl CommandsView {
         }
     }
 
-    /// 操作和对应路径/历史说明保持同一行，避免工具区与详情区分离后让用户来回对应。
-    /// 根层固定高度由 Root 管理，内容只滚动四个操作行；底栏保留 main 的完成入口。
+    /// The operation columns and corresponding path/historical information should be displayed on
+    /// the same line, so as to avoid users having to navigate between the tool panel and the
+    /// details panel. The fixed-height columns at the bottom are managed by the Root component;
+    /// only four operation columns are displayed at the bottom. The completion button from the main
+    /// panel is still retained in the bottom bar.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_library_manager(
@@ -444,8 +449,10 @@ impl CommandsView {
     }
 }
 
-/// 让动作持续贴近其对象说明，并为路径等长内容提供可收缩的单行文本区。
-/// 管理器中的加载和失败状态仍归 CommandsView 持有，行组件只负责一致的几何层级。
+/// Ensure that the actions are described in a way that closely resembles their actual behavior.
+/// Also, provide compact single-line text areas for information related to paths. The status of
+/// loading and failures is still maintained by CommandsView; the row components are simply
+/// responsible for maintaining a consistent geometric hierarchy.
 ///
 /// @author kongweiguang
 fn snippet_manager_action_row(

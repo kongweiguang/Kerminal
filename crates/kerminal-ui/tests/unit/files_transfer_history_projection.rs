@@ -1,4 +1,4 @@
-//! 最近传输折叠及未知提交、待清理项的投影回归。
+//! Recently transmitted folds and projections of unknown submissions that need to be cleaned up.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     transfer_percent, transfer_queue_count_label,
 };
 
-/// 通过真实领域摘要保留 UI 投影依赖的字段形状，避免手工构造不一致 DTO。
+/// By using real-world domain summaries, the shape of fields that are dependent on UI projections can be preserved. This prevents the need for manual manipulation of inconsistent DTOs.
 ///
 /// @author kongweiguang
 fn summary(
@@ -47,7 +47,7 @@ fn summary(
     summary
 }
 
-/// 传输标题右侧按活动、失败和已结束汇总；零值不占位，空队列明确显示暂无任务。
+/// Summarize active, failed, and completed tasks on the right side of the transfer title. Zero values do not occupy any space, while an empty queue clearly indicates that there are no tasks available.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn transfer_queue_counts_partition_each_terminal_state() {
     );
 }
 
-/// 折叠隐藏所有任务行，但不改变可清理任务和进行中任务的统计。
+/// Folding hides all task rows, but does not affect the statistics for tasks that can be cleaned up or are still in progress.
 ///
 /// @author kongweiguang
 #[test]
@@ -112,7 +112,7 @@ fn collapsed_history_hides_rows_without_changing_counts() {
     }
 }
 
-/// 可恢复取消显示待处理并继续原任务；普通取消、失败和提交阶段保留各自语义。
+/// It can be restored. The cancel operation will display the task as pending and continue with the original task. The semantics of normal cancel, failure, and submission stages remain unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -142,7 +142,7 @@ fn pause_and_resume_require_the_relevant_transfer_state() {
     assert!(!can_pause_transfer(&task));
 }
 
-/// 隐藏的未知提交与恢复材料按任务去重提示，仍不得计入可清理历史。
+/// Hidden unknown submission and recovery materials, according to the task’s guidelines for deduplication, still cannot be included in the eligible to-be-removed history.
 ///
 /// @author kongweiguang
 #[test]
@@ -183,7 +183,7 @@ fn collapsed_history_reports_hidden_attention_without_clearing_it() {
     );
 }
 
-/// 暂存写入成功并不表示系统目标已释放副本；折叠仍提示它，垃圾桶只能清理普通历史。
+/// The successful temporary storage of data does not mean that the system’s target copies have been released. The “fold” option still indicates this, and the “trash bin” can only be used to delete ordinary historical data.
 ///
 /// @author kongweiguang
 #[test]
@@ -203,7 +203,7 @@ fn pending_system_delivery_remains_attention_until_the_target_releases_it() {
     assert_eq!(released.active_or_attention_count, 0);
 }
 
-/// 提交之前不能将完整字节数误报为完成；未知长度、空文件和超大文件都保持一致。
+/// Do not report incorrect complete byte counts before submitting the file. Files of unknown length, empty files, and overly large files should all be reported as such.
 ///
 /// @author kongweiguang
 #[test]
@@ -228,7 +228,7 @@ fn transfer_percentage_requires_a_successful_commit() {
     assert_eq!(transfer_percent(&task), Some(100));
 }
 
-/// 展开后按同一时间顺序显示全部记录，状态不会改变排序或隐藏。
+/// When expanded, all records are displayed in the same chronological order. The sorting or hiding of elements does not change.
 ///
 /// @author kongweiguang
 #[test]
@@ -257,8 +257,9 @@ fn expanded_history_preserves_all_queue_rows_in_order() {
     assert_eq!(projection.active_or_attention_count, 2);
 }
 
-/// 同一任务在实时摘要与恢复记录中各出现一次时只渲染一张卡片；
-/// 只有没有实时摘要的孤儿记录才单独成行。
+/// When the same task appears in both the real-time summary and the recovery records, only one card
+/// will be rendered. Only orphan records without a real-time summary will be displayed separately
+/// as individual rows.
 ///
 /// @author kongweiguang
 #[test]
@@ -301,7 +302,7 @@ fn recovery_records_only_render_when_their_summary_is_absent() {
     assert_eq!(standalone[0].id, orphan.id);
 }
 
-/// 同义状态与阶段文案合并显示，只保留有区分度的阶段（如断点核对、源文件校验、准备传输）。
+/// Synonymous states and stages are displayed together, with only those stages that require attention are highlighted (e.g., checkpoint verification, source file validation, preparation for transmission).
 ///
 /// @author kongweiguang
 #[test]

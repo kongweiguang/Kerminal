@@ -1,4 +1,4 @@
-//! 真实 session FIFO 回执只更新仍有效的 owner，关闭与换代不污染全局错误。
+//! The real-time session FIFO response only updates those owners whose status is still valid. Closing sessions or replacing them does not cause any global errors.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use kerminal_terminal::input::{
     TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent, WheelInput,
 };
 
-/// 回到底部只绑定真实 shell 写入事件，焦点与应用鼠标报告继续保持当前阅读位置。
+/// When returning to the bottom, only those events related to actual shell writes are bound. The focus and application-related mouse movements remain unchanged, maintaining the current reading position.
 ///
 /// @author kongweiguang
 #[test]
@@ -78,7 +78,7 @@ fn only_shell_input_returns_the_viewport_to_bottom() {
     ));
 }
 
-/// 失败后的重复绘制不产生新 RPC；更改布局、撤销绑定或换 session 后才能显式重新尝试。
+/// Re-drawing after a failure does not generate new RPC requests. You can explicitly attempt again only by changing the layout, undoing the binding, or switching sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -121,7 +121,7 @@ fn failed_resize_is_not_retried_by_repaint_and_does_not_block_other_sessions() {
     ));
 }
 
-/// 仅精确同代的结束观察抑制尺寸失败提示；观测缺失、错代及仍运行都保留真实错误。
+/// Only observations from precisely contemporaneous periods can be used to determine the size of errors. Observations with missing data, incorrect gender assignments, or those that are still running are not considered reliable and thus cannot be used in the calculation of error sizes.
 ///
 /// @author kongweiguang
 #[test]
@@ -162,7 +162,7 @@ fn resize_failure_is_suppressed_only_for_exact_observed_ended_binding() {
     ));
 }
 
-/// 迟到 Focus 失败只在同一会话已权威结束时静默；真实输入、运行中及错代错误仍可见。
+/// The failure of the “Late Focus” only occurs when the session ends authoritatively; real inputs, ongoing operations, and incorrect substitutions can still be seen.
 ///
 /// @author kongweiguang
 #[test]
@@ -299,7 +299,7 @@ fn focus_failure_is_suppressed_only_for_exact_observed_ended_binding() {
     ));
 }
 
-/// 固定真实 Runtime pane/session 身份；controller 的 active Tab 与物理焦点不参与回执权限。
+/// The identity of the actual Runtime pane/session is fixed. The active tab in the controller does not participate in the approval process.
 struct PumpFixture {
     snapshot: WorkspaceSessionSnapshot,
     runtime: WorkspaceRuntime,
@@ -309,7 +309,7 @@ struct PumpFixture {
     queues: SessionCommandQueues,
 }
 
-/// 构造一份已就绪的持久 pane，再用生产 Runtime 安装 session，不以 bool 模拟关闭状态。
+/// Create a ready-made persistent pane, then use the production Runtime to establish the session. Do not simulate the closed state using a boolean value.
 ///
 /// @author kongweiguang
 fn fixture() -> PumpFixture {
@@ -375,7 +375,7 @@ fn fixture() -> PumpFixture {
     }
 }
 
-/// 目标仅供 Runtime 身份校验，不创建真实 PTY 或访问用户配置。
+/// This target is only used for verifying the user’s identity during runtime. No actual PTY is created, nor do any user configurations are accessed.
 ///
 /// @author kongweiguang
 fn target() -> SessionTarget {
@@ -387,7 +387,7 @@ fn target() -> SessionTarget {
     })
 }
 
-/// 与生产 pump 相同地从 FIFO 取项后捕获 owner/binding，保留 in-flight 槽直到回执处理。
+/// Similar to the process for producing pumps, items are retrieved from the FIFO, then the owner/binding information is captured. The items are kept in the in-flight state until the acknowledgment process is completed.
 ///
 /// @author kongweiguang
 fn dispatch(fixture: &mut PumpFixture, work: SessionWork) -> SessionCommandReceipt {
@@ -404,7 +404,7 @@ fn dispatch(fixture: &mut PumpFixture, work: SessionWork) -> SessionCommandRecei
     SessionCommandReceipt::capture(&ready, owner, Some(&fixture.binding))
 }
 
-/// 退出后的绝对滚动只需精确只读 view binding；任何 PTY 输入仍必须持有 live handler。
+/// After exiting, absolute scrolling requires precise read-only view binding. Any PTY inputs still need to be handled by the live handler.
 ///
 /// @author kongweiguang
 #[test]
@@ -533,7 +533,7 @@ fn close_failed_ticket_admits_history_work_but_not_input_or_live_resize() {
     );
 }
 
-/// 历史网格重排使用只读 binding；运行态 PTY resize 必须同时保持 handler 与 view 同代。
+/// Historical grid rearrangements use read-only bindings; when performing PTY resizing during operation, it is necessary to ensure that both the handler and the view are of the same generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -636,7 +636,7 @@ fn history_resize_receipts_use_readonly_binding_and_live_resize_requires_both_bi
     );
 }
 
-/// 关闭期间和移除后的迟到 Focus/Resize 结果不写状态、不提交 ACK，失败的 close 状态仍保留。
+/// During the shutdown period, or after it is removed, any failed attempts to close or resize the resource will not result in any status updates or ACK notifications being sent. Instead, the failed close status will remain retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -712,7 +712,7 @@ fn close_retires_in_flight_focus_and_resize_receipts_before_and_after_removal() 
     }
 }
 
-/// 同一 pane 的新 SessionId 和同一 SessionId 的新 binding 均不能接收旧控制项回执。
+/// Neither the new SessionId of the same pane, nor the new bindings with the same SessionId can receive any remnants from the old controls.
 ///
 /// @author kongweiguang
 #[test]
@@ -772,7 +772,7 @@ fn replaced_session_or_binding_rejects_old_pump_result() {
     fixture.queues.complete(&fixture.session_id);
 }
 
-/// 仍存活的 owner 即使没有活动 Tab/焦点也保留原始错误，包含 NotFound，避免按码静默吞错。
+/// Even those owners who are still alive will retain their original errors, including “NotFound”. This helps prevent incorrect interpretations of code based on incorrect focus/selection criteria.
 ///
 /// @author kongweiguang
 #[test]
@@ -807,7 +807,7 @@ fn live_owner_keeps_real_errors_without_any_focus_requirement() {
     fixture.queues.complete(&fixture.session_id);
 }
 
-/// Agent 切换只使旧视图回执失效；门禁不关闭或取消仍存活的后台 Agent 会话。
+/// The agent switch only cancels the validity of the old view receipts; the backend agent sessions that remain active even after the gate is closed or canceled.
 ///
 /// @author kongweiguang
 #[test]
@@ -864,7 +864,7 @@ fn agent_view_binding_change_rejects_only_its_old_receipt() {
     );
     queues.complete(&session_id);
 }
-/// 自动焦点报告只静默传输占用冲突，保留用户输入和其他错误的反馈。
+/// The automatic focus report only transmits information related to conflicts that occur during transmission, while retaining feedback regarding user inputs and other errors.
 #[test]
 fn zmodem_busy_suppresses_only_automatic_focus_report() {
     use kerminal_application::{AppError, sessions::ZMODEM_INPUT_BUSY};

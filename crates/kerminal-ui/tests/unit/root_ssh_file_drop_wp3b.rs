@@ -1,10 +1,10 @@
-//! 拖放选择必须区分路径插入和有目录的真实上传。
+//! Drag-and-drop operations must be distinguished between path insertion and actual file uploads to directories.
 //!
 //! @author kongweiguang
 
 use super::{SshDropChoice, drop_choice, quote_dropped_paths};
 
-/// 无 OSC 7 或传输服务时不能开始上传，但不应禁用路径插入。
+/// Uploading cannot be initiated without an available OSC 7 or transmission service. However, path insertion should not be disabled under any circumstances.
 ///
 /// @author kongweiguang
 #[test]
@@ -15,7 +15,7 @@ fn drop_route_requires_directory_and_services_only_for_upload() {
     assert_eq!(drop_choice(true, true, true), SshDropChoice::Upload);
 }
 
-/// 插入路径使用远端 shell 方言，拒绝未知方言和控制字符。
+/// The path to be inserted should use the remote shell dialect. Unknown dialects and control characters are not allowed.
 ///
 /// @author kongweiguang
 #[test]

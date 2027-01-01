@@ -1,10 +1,10 @@
-//! Agent 右栏原生验收所需的生产动作薄桥。
+//! The production actions required for native acceptance in the right rail.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 限制验收快照为面板可见状态，避免把启动命令或 workspace 内容带入报告。
+/// Limit the snapshot to be visible on the panel, to prevent any startup commands or workspace content from being included in the report.
 #[derive(Clone, Debug)]
 pub(crate) struct AgentAcceptancePanelSnapshot {
     pub busy: bool,
@@ -13,12 +13,12 @@ pub(crate) struct AgentAcceptancePanelSnapshot {
     pub status: Option<String>,
     pub selected: Option<AgentSessionView>,
     pub sessions: Vec<AgentSessionView>,
-    /// 当前历史过滤；原生 activity 前后必须保持不变。
+    /// Current history filtering is applied; the nature of the activity must remain unchanged before and after execution.
     pub history_mode: AgentHistoryMode,
 }
 
 impl AgentsPanel {
-    /// 只在本轮 typed 配置已刷新到 launcher catalog 后继续验收，加载和失败状态分别保留。
+    /// The acceptance process will only continue after the current configuration has been updated in the launcher catalog. States such as “loading” and “failure” will be retained for later reference.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_launcher_ready(
@@ -49,7 +49,7 @@ impl AgentsPanel {
                 .any(|option| option.key.as_str() == expected_key))
     }
 
-    /// 把配置或 validator 失败归入既有 launcher 错误状态，使等待方得到可读错误并停止后续 CLI。
+    /// Classify failures related to configuration or validators as existing launcher errors. This allows the recipient to understand the errors and stop any subsequent CLI operations.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_record_setup_error(
@@ -63,7 +63,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 配置写入完成后通过生产“新建对话”动作清掉任何从 fixture 历史恢复的旧选择。
+    /// After the configuration is completed, use the “Create New Conversation” action to remove any old preferences that were restored from the fixture history.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_show_new_chat(&mut self, cx: &mut Context<Self>) -> bool {
@@ -74,8 +74,10 @@ impl AgentsPanel {
         self.selected_agent.is_none()
     }
 
-    /// 仅以已配置的本轮 custom key 调用正式新建动作，拒绝重复开始或回退 builtin。
-    /// 顶部“进入”现在只创建新会话，因此直接复用生产入口动作，不再走临时选择桥。
+    /// Only the configured custom key in this round will be used to trigger the new action.
+    /// Repeated initiation or fallback of the built-in method is not allowed. The "Enter" button at
+    /// the top now only creates new sessions, so the production entry action is reused directly,
+    /// without using a temporary bridge.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_create_agent(
@@ -94,7 +96,7 @@ impl AgentsPanel {
         self.busy
     }
 
-    /// 继续仅针对仍 Running 的精确 Agent ID；复用历史行的目标绑定与恢复资格判断。
+    /// Continued processing is only performed for those precise Agent IDs that are still running. The logic for determining eligibility for target binding and recovery is based on previous historical data.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_continue_agent(
@@ -130,7 +132,7 @@ impl AgentsPanel {
         true
     }
 
-    /// 改名复用原历史 CAS 草稿和输入校验，目标与标题 revision 始终固定在选中的会话身份上。
+    /// The renaming and reuse of the original historical CAS drafts and input validation ensure that the target and title revision are always associated with the selected session identity.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_rename_agent(
@@ -176,7 +178,7 @@ impl AgentsPanel {
         self.busy
     }
 
-    /// 首次打开生产 Kit 确认框，后续仅在同一 owner 仍有效时提交生产确认动作。
+    /// The confirmation dialog box will appear when the production kit is opened for the first time. Subsequent submissions of production-related actions can only be made if the same owner remains valid.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_archive_agent(
@@ -218,7 +220,7 @@ impl AgentsPanel {
         false
     }
 
-    /// 仅在指定会话的生产确认 owner 已挂载且归档尚未开始时报告 ready。
+    /// Reports that it is ready only when the owner of the specified session has been mounted and the archiving has not yet begun.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_archive_confirmation_ready(
@@ -232,7 +234,7 @@ impl AgentsPanel {
                 .is_some_and(|owner| &owner.id == agent_session_id)
     }
 
-    /// 由 desktop harness 读取生产 projection 和操作状态，驱动器不访问 AgentPanel 私有字段。
+    /// The desktop harness is used to retrieve information about production projections and operational status. The driver does not access any private fields within the AgentPanel.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snapshot(&self) -> AgentAcceptancePanelSnapshot {

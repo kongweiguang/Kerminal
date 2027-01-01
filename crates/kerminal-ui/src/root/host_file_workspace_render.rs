@@ -1,4 +1,4 @@
-//! 文件宿主统一绘制文件上下文行与唯一内部标签带；目录与编辑器正文保留各自实体。
+//! The host uniformly draws the file context lines and unique internal tags; directories and editor text retain their respective entities.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AnyElement, ClickEvent, IntoElement, div, prelude::*, px};
 
-/// 同名文档复用本帧分组，仍按完整同名集合求最短唯一后缀；远端反斜杠不是分隔符。
+/// For documents with the same name, this frame will reuse the same group. However, the shortest unique suffix will still be determined based on the complete set of names. The backslash at the end of the name does not serve as a separator.
 /// @author kongweiguang
 fn host_document_label(
     item: &FileWorkspaceItem,
@@ -66,7 +66,7 @@ fn host_document_label(
 }
 
 impl RootView {
-    /// 稳定 item ID 绑定操作；选中底色覆盖整项，使关闭按钮归属明确且保持独立交互。
+    /// Stable binding of item IDs; selecting a background color to cover the entire item, ensuring that the close button remains distinct and can be used independently.
     /// @author kongweiguang
     pub(in crate::root) fn render_host_file_workspace(
         &mut self,
@@ -89,7 +89,7 @@ impl RootView {
                 .find(|item| matches!(item, FileWorkspaceItem::Directory { .. }))
                 .map(FileWorkspaceItem::id)
         });
-        // 同名判断只服务本帧显示，完整端点和读取代次仍由原运行态校验。
+        // The generation-based judgment is only applicable to the display of this frame. The verification of complete endpoints and generation levels still relies on the original running state.
         let mut paths_by_title = HashMap::<&str, Vec<&str>>::new();
         for item in &state.items {
             if let FileWorkspaceItem::Document { title, path, .. } = item {
@@ -103,7 +103,7 @@ impl RootView {
             self.workspace_files.host_workspace_anchor(id),
             Some(FileEndpoint::Local { .. })
         );
-        // 中间标签只承载文档；目录浏览属于右侧文件面板，避免在文件标签里再出现 SFTP 目录项。
+        // The intermediate tags are used solely for storing documents. Directory browsing functions are located in the file panel on the right side. This prevents the occurrence of SFTP directory items within the file tags.
         let buttons = state
             .items
             .iter()
@@ -130,7 +130,7 @@ impl RootView {
                         })
                     });
                 let name = host_document_label(item, &paths_by_title, local);
-                // 脏标记必须固定在最前，否则长标题被省略号截断时未保存状态会消失。
+                // The dirty marker must be placed at the beginning. Otherwise, when long titles are truncated by ellipses, those markers will disappear without being saved.
                 let label = if dirty {
                     format!("● {name}")
                 } else {
@@ -208,18 +208,21 @@ impl RootView {
                 .get(&(id.clone(), active.clone()))
                 .map(|(pane, _)| pane.clone())
         });
-        // 宿主是唯一绘制方：先切换嵌入模式，再让上下文行和正文按同一帧状态组装，避免编辑器
-        // 与宿主各画一份工具栏。
+        // The host is the only one who draws: first switch to embedding mode, then assemble the
+        // context lines and text in the same frame state, to avoid having the editor and the host
+        // draw their own toolbars separately.
         if let Some(editor) = self.file_editor_workspace.clone()
             && !editor.read(cx).is_embedded_navigation()
         {
             editor.update(cx, |editor, cx| editor.set_embedded_navigation(true, cx));
         }
-        // 活动文档只从已提交状态计算一次，上下文行和正文共用结论，避免同帧两处判断漂移。
+        // Active documents are counted only once, based on the submitted status. The context lines and main text share the same conclusions, thereby avoiding discrepancies due to multiple judgments in the same frame.
         let active_document = self.workspace_files.host_active_document(id);
-        // 文件上下文行固定位于文档标签带上方：文档活动时复用编辑器的保存工具栏，目录活动
-        // 时用同规格的宿主/目录说明占位。目录没有文档标签时不画这一行，避免空标签带下多出
-        // 一条无对象说明。
+        // The file placeholder always appears above the document tag: when a document is being
+        // edited, the save toolbar of the editor is reused. When a directory is being managed, a
+        // placeholder of the same size is used for the host/directory description. If there is no
+        // document tag for the directory, this line will not be displayed, to avoid creating an
+        // extra placeholder without any content.
         let context_toolbar = match self.file_editor_workspace.clone() {
             Some(editor) if active_document.is_some() => {
                 Some(editor.update(cx, |editor, cx| editor.render_context_toolbar(window, cx)))
@@ -275,7 +278,7 @@ impl RootView {
                 )
                 .into_any_element()
         };
-        // 上下文行在最上，文档标签带紧随其下，最后是正文；目录不进入标签带。
+        // The context lines are located at the top, followed by the document tags. At the bottom is the main text content. The table of contents does not belong within the tag area.
         let tab_strip = if buttons.is_empty() {
             None
         } else {

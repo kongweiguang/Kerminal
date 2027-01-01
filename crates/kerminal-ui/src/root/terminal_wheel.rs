@@ -1,4 +1,4 @@
-//! 将终端滚轮按 pane binding 路由到本地 scrollback 或终端鼠标协议。
+//! Routes terminal wheel input per pane binding either to local scrollback or to the terminal mouse protocol.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ mod accumulator;
 
 use accumulator::{TerminalWheelAccumulator, TerminalWheelSteps};
 
-/// Canvas 在事件发生时捕获的几何与模式；Root 仍会对照当前 pane 快照和 binding。
+/// Geometry and modes captured by the Canvas when the event occurred; Root still cross-checks against the current pane snapshot and binding.
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalWheelRequest {
     pub binding: UiSessionBinding,
@@ -63,14 +63,14 @@ struct PaneWheelState {
     accumulator: TerminalWheelAccumulator,
 }
 
-/// 每个 session 的高精度余量绑定到同一 owner/generation 和滚动策略。
+/// Per-session high-precision remainder bound to the same owner/generation and scrolling policy.
 #[derive(Default)]
 pub(super) struct TerminalWheelState {
     panes: HashMap<SessionId, PaneWheelState>,
 }
 
-/// 对新的 owner、模式、窄能力恢复状态、Control 缩放状态或字体行高清零余量，
-/// 避免半步跨越重连或滚动策略变化。
+/// Zeroes the remainder on a new owner, mode, narrow-capability recovery state, Control zoom state or font line height,
+/// so a half step never carries across a reconnect or a scrolling policy change.
 ///
 /// @author kongweiguang
 pub(super) fn accumulate(
@@ -106,8 +106,8 @@ pub(super) fn accumulate(
         .push(&request.delta, request.phase, request.line_height)
 }
 
-/// 活跃 TUI 复用终端层唯一路由；已退出或失败 pane 没有 TUI 输入目标，
-/// 其竖向滚轮始终读本地历史，不信任退出前残留的 VT 模式。
+/// Active TUIs reuse the single terminal-layer route; exited or failed panes have no TUI input target,
+/// so their vertical wheel always reads local history and never trusts VT modes left over from before the exit.
 ///
 /// @author kongweiguang
 fn dispatch_for_input_target(
@@ -136,11 +136,11 @@ fn dispatch_for_input_target(
     }
 }
 
-/// Control 滚轮只改变运行态字号，不透传给 TUI；滚动条和历史翻页只依赖只读 view binding，退出后的历史仍可浏览；
-/// TUI 鼠标与替代滚动仍要求实时输入 handler，避免向已退出的 shell 投递事件。
-/// 替代滚动按有界 count 逐键进入 FIFO，遇背压即停；不自行编码协议字节。过期滚轮仍被消费以避免误滚动到父容器。
-/// owner-bound work 预先盒装，
-/// 让 SessionCommand 与后续 FIFO 共享同一分配，不在滚轮高频路径重复复制大请求。
+/// The Control wheel only changes runtime font size and is never forwarded to the TUI; the scrollbar and history paging depend only on the read-only view binding, so history remains browsable after exit;
+/// TUI mouse and alternate scroll still require a live input handler, avoiding events delivered to an already-exited shell.
+/// Alternate scroll enters the FIFO key by key with a bounded count and stops on backpressure; it never encodes protocol bytes itself. Stale wheel input is still consumed to avoid mis-scrolling the parent container.
+/// Owner-bound work is boxed up front,
+/// so the SessionCommand and the subsequent FIFO share one allocation instead of repeatedly copying large requests on the high-frequency wheel path.
 ///
 /// @author kongweiguang
 pub(crate) fn handle(
@@ -181,7 +181,7 @@ pub(crate) fn handle(
         && !request.modifiers.alt
         && !request.modifiers.super_key
     {
-        // 缩放属于本地视图，不能同时发送鼠标报告或滚动历史；步数受限以避免异常设备放大过量。
+        // Zoom belongs to the local view and must not simultaneously send mouse reports or scroll history; steps are bounded so a faulty device cannot magnify excessively.
         let delta = steps.vertical.clamp(-8, 8) as i8;
         if delta != 0 {
             root.adjust_terminal_zoom(delta, cx);
@@ -297,7 +297,7 @@ pub(crate) fn handle(
     true
 }
 
-/// 绑定失效时清掉小数余量，避免复用的 SessionId 跨 owner 接续旧手势。
+/// Clears the fractional remainder when a binding becomes invalid, so a reused SessionId never continues an old gesture across owners.
 ///
 /// @author kongweiguang
 pub(super) fn remove(state: &mut TerminalWheelState, session_id: &SessionId) {

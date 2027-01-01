@@ -1,7 +1,8 @@
-//! 独立 `TerminalPaneView` 重绘半径隔离回归测试。
+//! Independent `TerminalPaneView` repaint radius isolation regression testing.
 //!
-//! 验证 500ms 光标闪烁与视觉响铃仅通知目标窗格实体，不触发 `RootView` 整树重绘；
-//! 同时验证重复相位或未挂载会话短路且不产生冗余通知。
+//! Verify that the 500ms cursor blinking and visual alert only notify the target pane entity,
+//! without triggering a full tree redraw of `RootView`. Also, verify that duplicate phases or
+//! unmounted sessions are handled in a way that avoids redundant notifications.
 //!
 //! @author kongweiguang
 
@@ -13,7 +14,7 @@ use kerminal_domain::identity::{PaneId, SessionId};
 use super::external_auth::tests::host_file_workspace_fixture;
 use crate::{features::terminal_tools::TerminalToolsView, terminal_canvas::TerminalPaneView};
 
-/// 闪烁相位切换与视觉响铃只递增目标 `TerminalPaneView` 的观察计数，`RootView` 保持零重绘。
+/// The flickering phase switching and visual notification mechanisms only increment the observation count for the target `TerminalPaneView`; the observation count for `RootView` remains unchanged, with no re-rendering occurring.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -65,7 +66,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     pane_notifications.set(0);
     root_notifications.set(0);
 
-    // 1. 闪烁相位变更：仅目标 pane 收到 1 次通知，Root 零通知。
+    // 1. Flickering phase change: Only the target pane receives notifications once; the Root receives no notifications at all.
     let blink_covered = root.update(visual, |root, cx| {
         root.notify_terminal_pane_views_blink(false, cx)
     });
@@ -74,7 +75,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 1);
     assert_eq!(root_notifications.get(), 0);
 
-    // 2. 重复相同闪烁相位：短路返回 true，零冗余通知。
+    // 2. Repeating the same flashing phase: returns true in case of a short circuit, with zero redundancy notifications.
     let duplicate_blink_covered = root.update(visual, |root, cx| {
         root.notify_terminal_pane_views_blink(false, cx)
     });
@@ -83,7 +84,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 1);
     assert_eq!(root_notifications.get(), 0);
 
-    // 3. 闪烁相位恢复：仅目标 pane 再收 1 次通知，Root 零通知。
+    // 3. Flickering phase restoration: Only the target pane receives notifications once more; no notifications are sent to the Root node.
     let restore_blink_covered = root.update(visual, |root, cx| {
         root.notify_terminal_pane_views_blink(true, cx)
     });
@@ -92,7 +93,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 2);
     assert_eq!(root_notifications.get(), 0);
 
-    // 4. 视觉响铃激活：仅目标 pane 收到 1 次通知，Root 零通知。
+    // 4. Visual notification activation: Only the target pane receives notifications once; the Root does not receive any notifications.
     let bell_on = root.update(visual, |root, cx| {
         root.notify_terminal_pane_view_visual_bell(&session_id, true, cx)
     });
@@ -101,7 +102,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 3);
     assert_eq!(root_notifications.get(), 0);
 
-    // 5. 重复激活同一视觉响铃：短路，零冗余通知。
+    // 5. Repeated activation of the same visual notification: Short-circuit operation, with no redundant notifications required.
     let duplicate_bell = root.update(visual, |root, cx| {
         root.notify_terminal_pane_view_visual_bell(&session_id, true, cx)
     });
@@ -110,7 +111,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 3);
     assert_eq!(root_notifications.get(), 0);
 
-    // 6. 视觉响铃结束：仅目标 pane 再收 1 次通知，Root 零通知。
+    // 6. Visual notification has ended: Only the target panel will receive one more notification; the Root panel will receive no notifications at all.
     let bell_off = root.update(visual, |root, cx| {
         root.notify_terminal_pane_view_visual_bell(&session_id, false, cx)
     });
@@ -119,7 +120,7 @@ fn blink_and_visual_bell_notify_only_terminal_pane_view(app: &mut TestAppContext
     assert_eq!(pane_notifications.get(), 4);
     assert_eq!(root_notifications.get(), 0);
 
-    // 7. 未挂载会话的响铃返回 false，不产生通知。
+    // 7. If the session is not mounted, a false return value will be given, and no notification will be generated.
     let unmounted_bell = root.update(visual, |root, cx| {
         root.notify_terminal_pane_view_visual_bell(&unmounted_session_id, true, cx)
     });

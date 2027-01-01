@@ -1,4 +1,4 @@
-//! 终端视口命令的 UI 准入；绘制快照仅回读引擎位置。
+//! UI admission for terminal viewport commands; paint snapshots only read back the engine position.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_terminal::snapshot::RenderSnapshot;
 
 use super::{CenterPanel, RootView, RuntimePanePhase, SessionCommand};
 
-/// 会话、输出、网格和视口须来自同一帧，单看界面缓存可能错过尚未回投的滚动。
+/// Session, output, grid and viewport must come from the same frame; relying on the UI cache alone can miss scrolling not yet fed back.
 ///
 /// @author kongweiguang
 pub(super) fn copy_frame_matches(captured: &RenderSnapshot, current: &RenderSnapshot) -> bool {
@@ -21,7 +21,7 @@ pub(super) fn copy_frame_matches(captured: &RenderSnapshot, current: &RenderSnap
         && captured.scrollback_offset == current.scrollback_offset
 }
 
-/// 提交剪贴板前复核实时视口。重连推迟绘制时，显式复制仍反馈本次选区已无法确认。
+/// Re-verifies the live viewport before committing to the clipboard. When a reconnect defers repainting, an explicit copy still reports that the selection can no longer be confirmed.
 ///
 /// @author kongweiguang
 pub(super) async fn verify_live_copy_frame(
@@ -45,7 +45,7 @@ pub(super) async fn verify_live_copy_frame(
 }
 
 impl RootView {
-    /// 历史页持有 Root 的只读焦点；明确更新逻辑 pane 后才聚焦，避免分屏间的复制落错目标。
+    /// History pages hold Root's read-only focus; the logical pane is only focused after an explicit update, so copies do not land on the wrong target across splits.
     pub(crate) fn focus_terminal_history_target(
         &mut self,
         binding: &UiSessionBinding,
@@ -70,8 +70,8 @@ impl RootView {
         true
     }
 
-    /// 滚动条和跳转只操作事件捕获的可见 owner；迟到事件不能把新 pane 的视口改回旧位置。
-    /// 实际夹紧由持有网格锁的服务完成，避免 UI 用过期 history_size 推断可滚动范围。
+    /// Scrollbars and jumps only operate on the visible owner captured by the event; late events must not reset the new pane's viewport back to the old position.
+    /// Actual clamping is performed by the service holding the grid lock, so the UI does not infer the scrollable range from a stale history_size.
     ///
     /// @author kongweiguang
     pub(crate) fn handle_terminal_viewport_scroll(
@@ -84,8 +84,8 @@ impl RootView {
             && self.enqueue_session_command(SessionCommand::ScrollTo { binding, offset }, cx)
     }
 
-    /// 边缘拖选逐帧读取最近确认的网格；旧 Canvas 捕获的行号不能跨滚动或重连继续使用。
-    /// 返回值只借用当前投影，不复制整段 scrollback，也不改变引擎视口。
+    /// Edge-drag selection reads the most recently confirmed grid frame by frame; row numbers captured by the old Canvas must not be reused across scrolling or reconnects.
+    /// The return value only borrows the current projection — it neither copies the whole scrollback nor changes the engine viewport.
     ///
     /// @author kongweiguang
     pub(crate) fn terminal_snapshot_for_binding(

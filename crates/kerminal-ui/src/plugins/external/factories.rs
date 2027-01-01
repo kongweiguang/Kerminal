@@ -1,4 +1,4 @@
-//! 外部原生工具和标签的工厂；每个实例拥有独立身份与窗口内实体。
+//! It serves as a factory for external native tools and tags. Each instance has its own unique identity and operates within its own window.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ use kerminal_plugin_protocol::{
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
 
-/// 工厂只持有共享应用端口，视图和草稿由各自的窗口线程实例拥有。
+/// The factory only holds access to the shared application ports. Views and drafts are managed by their respective window thread instances.
 #[derive(Clone)]
 pub struct ExternalViewServices {
     pub runtime: Arc<dyn AsyncViewRuntime>,
@@ -41,7 +41,7 @@ pub struct ExternalViewServices {
 }
 
 impl ExternalViewServices {
-    /// 桥接器可后续注入；未登记的实例不能调用需要窗口归属的宿主 UI。
+    /// The bridge can be injected later; unregistered instances cannot call the host UI that requires a window to belong to.
     pub fn new(
         runtime: Arc<dyn AsyncViewRuntime>,
         executor: ApplicationTaskExecutor,
@@ -55,14 +55,14 @@ impl ExternalViewServices {
         }
     }
 
-    /// 窗口根提供单一桥接器，避免插件视图意外获得其他窗口的目标。
+    /// The window root provides a single bridge, preventing plugin views from accidentally acquiring the target of other windows.
     pub fn with_ui_bridge(mut self, bridge: Arc<PluginUiBridge>) -> Self {
         self.ui_bridge = Some(bridge);
         self
     }
 }
 
-/// 读取启动时冻结的 JSON；不得在 GPUI 窗口线程访问插件目录。
+/// Reading the JSON file that gets frozen during startup is not allowed. Additionally, no access to the plugin directory should be granted through the GPUI window thread.
 pub(crate) fn native_view(prepared: &PreparedPlugin, id: &str) -> AppResult<Arc<NativeView>> {
     let value = prepared
         .native_views
@@ -75,7 +75,7 @@ pub(crate) fn native_view(prepared: &PreparedPlugin, id: &str) -> AppResult<Arc<
     Ok(Arc::new(view))
 }
 
-/// 正式贡献只接受声明与清单一致的原生视图。
+/// Formal contributions only accept native views that match the specified declarations and lists.
 fn validate_view(prepared: &PreparedPlugin, id: &str) -> AppResult<()> {
     match prepared.package.manifest.views.get(id) {
         Some(kerminal_plugin_protocol::ViewDefinition::Native { .. }) => {
@@ -85,7 +85,7 @@ fn validate_view(prepared: &PreparedPlugin, id: &str) -> AppResult<()> {
     }
 }
 
-/// 视图配置与原生 renderer 共用工厂生命周期。
+/// The view configuration shares the same factory lifecycle as the native renderer.
 struct RendererConfig {
     prepared: Arc<PreparedPlugin>,
     identity: PluginViewIdentity,
@@ -100,7 +100,7 @@ struct RendererConfig {
 struct ExternalRenderer(Entity<NativeRenderer>);
 
 impl ExternalRenderer {
-    /// 分派依据当前确认资源快照，开发重载后新实例不会使用过期视图。
+    /// The allocation is based on the currently confirmed resource snapshot. After the development and reloading, the new instance will not use the expired views.
     fn mount(config: RendererConfig, window: &mut Window, cx: &mut App) -> AppResult<Self> {
         validate_view(&config.prepared, &config.identity.view)?;
         let view = native_view(&config.prepared, &config.identity.view)?;
@@ -124,31 +124,31 @@ impl ExternalRenderer {
         .map(Self)
     }
 
-    /// 挂载的实体保持自身类型，原有原生验收都能读到真实实体。
+    /// The mounted entity retains its original type, and the original native acceptance criteria can still be applied to it.
     fn view(&self) -> AnyView {
         self.0.clone().into()
     }
 
-    /// 各 renderer 独立持有显隐状态，宿主不需要了解底层细节。
+    /// Each renderer independently maintains its visibility state, and the host does not need to be aware of the underlying details.
     fn visibility_changed(&self, visible: bool, active: bool, cx: &mut App) {
         self.0.update(cx, |renderer, cx| {
             renderer.visibility_changed(visible, active, cx)
         });
     }
 
-    /// 直接返回插件已确认的状态快照，窗口线程不等待进程。
+    /// Directly return the snapshot of the plugin in a confirmed state, with the window thread not waiting for the process.
     /// @author kongweiguang
     fn cached_state(&self, cx: &App) -> AppResult<Option<PluginViewSavedState>> {
         self.0.read(cx).content_saved_state()
     }
 
-    /// 关闭传递同一绝对截止时间，失败时由内容宿主继续持有实例供恢复。
+    /// Close the transfer with the same absolute deadline. In case of failure, the instance will be continued to be held by the content host for recovery purposes.
     fn close(&self, deadline: Instant, cx: &mut App) -> super::runtime::RuntimeFuture<()> {
         self.0.read(cx).close(deadline)
     }
 }
 
-/// 运行实例采用随机身份；页面范围和进程代次不能复用作实例身份。
+/// The running instances use random identities; the page range and process generation cannot be reused as instance identities.
 fn identity(prepared: &PreparedPlugin, view: &str) -> PluginViewIdentity {
     PluginViewIdentity {
         plugin: prepared.id.clone(),
@@ -158,7 +158,7 @@ fn identity(prepared: &PreparedPlugin, view: &str) -> PluginViewIdentity {
     }
 }
 
-/// 注册句柄由实例持有，释放时自动撤销该身份的窗口请求路由。
+/// The registered handle is held by the instance. When it is released, the window request routing associated with that identity is automatically revoked.
 fn register(
     services: &ExternalViewServices,
     identity: &PluginViewIdentity,
@@ -170,7 +170,7 @@ fn register(
         .transpose()
 }
 
-/// 未匹配当前语言的键回退英文；普通标题不作为表达式执行。
+/// If the key does not match the current language, it will fall back to English; regular titles are not executed as expressions.
 fn title(prepared: &PreparedPlugin, locale: &str, text: &str) -> String {
     let Some(key) = text
         .strip_prefix('%')
@@ -192,7 +192,7 @@ fn title(prepared: &PreparedPlugin, locale: &str, text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
-/// 工具清单与真实原生视图一同冻结，注册前即可拒绝缺失资源。
+/// The list of tools is frozen together with the actual native views. Resources that are missing before registration can be rejected.
 pub struct ExternalToolFactory {
     prepared: Arc<PreparedPlugin>,
     contribution: ToolContribution,
@@ -201,7 +201,7 @@ pub struct ExternalToolFactory {
 }
 
 impl ExternalToolFactory {
-    /// 贡献必须来自同一清单，防止传入其他插件的视图标识。
+    /// The contributions must come from the same list. It is important to prevent the introduction of views from other plugins.
     pub fn new(
         prepared: Arc<PreparedPlugin>,
         contribution: ToolContribution,
@@ -228,17 +228,18 @@ impl ExternalToolFactory {
 }
 
 impl ToolFactory for ExternalToolFactory {
-    /// 全局限定身份与注册目录使用同一规则。
+    /// The rules for defining identities globally and managing registration directories are the same.
     fn tool_id(&self) -> &str {
         &self.id
     }
-    /// 每次读取标题都检查当前语言，不依赖实例创建时的静态文字。
+    /// Every time the title is read, the current language is checked. The language used does not depend on the static text provided during instance creation.
     fn presentation(&self) -> ToolPresentation {
         let locale = gpui_kit::component::locale();
         let label = title(&self.prepared, &locale, &self.contribution.title);
-        // 工具图标优先使用贡献声明，其次回退插件清单；两者都缺失或无法解析时
-        // 用 Puzzle 表达“外部扩展”而不是复用 tmux 的 PanelsTopLeft。这样右栏
-        // 不会把两个完全不同的入口画成同一个图标。
+        // For tool icons, a contribution statement should be used first, followed by the fallback
+        // plugin list. When neither option is available or cannot be resolved, "external
+        // extensions" should be used instead of reusing tmux's PanelsTopLeft. This way, the right
+        // rail will not display two completely different entries as the same icon.
         let icon = self
             .contribution
             .icon
@@ -255,18 +256,18 @@ impl ToolFactory for ExternalToolFactory {
             .unwrap_or(ToolIcon::Builtin(IconName::Puzzle));
         ToolPresentation::new(label.clone(), label, icon)
     }
-    /// 标签工具不与窗口工具共享实例和草稿。
+    /// The tag tool does not share instances and drafts with the window tool.
     fn scope(&self) -> ToolScope {
         match self.contribution.scope {
             ProtocolToolScope::Window => ToolScope::Window,
             ProtocolToolScope::Tab => ToolScope::Tab,
         }
     }
-    /// 标签作用域需要真实活动标签，不能猜测其他会话。
+    /// The tag scope requires real-life tags; other sessions cannot be used as substitutes.
     fn is_applicable(&self, context: &ToolContext) -> bool {
         self.scope() == ToolScope::Window || context.active_tab().is_some()
     }
-    /// 注册窗口路由先于打开请求，插件首个宿主调用可定位到正确实例。
+    /// The registration window routing occurs before the opening request. The first call to the host by the plugin can be directed to the correct instance.
     fn create(
         &self,
         context: &ToolContext,
@@ -305,11 +306,12 @@ impl ToolFactory for ExternalToolFactory {
     }
 }
 
-/// 只消费启动时冻结的包资源或内置图标目录；插件字符串不会触发文件或网络读取。
+/// Only the packet resources or built-in icon files that are frozen during startup are consumed. The plugin string does not trigger any file or network operations.
 ///
-/// 包内路径直接复用 `PreparedPlugin.resources` 的共享字节，避免每次渲染为
-/// 外部图标再复制一份；内置名经统一目录精确匹配，未知名称返回 `None` 交给
-/// 调用方回退 `Puzzle`。
+/// The path within the package directly reuses the shared bytes of `PreparedPlugin.resources`,
+/// avoiding the need to render external icons and then copy them each time. The built-in names are
+/// precisely matched based on a unified directory, while unknown names are returned as `None` for
+/// the caller to fallback to `Puzzle`.
 fn prepared_tool_icon(prepared: &PreparedPlugin, name: &str) -> Option<ToolIcon> {
     match super::layout::icon_source(&prepared.resources, name)? {
         super::layout::PluginIconSource::Builtin(icon) => Some(ToolIcon::Builtin(icon)),
@@ -324,23 +326,23 @@ struct ExternalToolInstance {
     _registration: Option<PluginUiRegistration>,
 }
 impl ToolInstance for ExternalToolInstance {
-    /// 每帧复用实体，侧栏切换不重建输入和分页缓存。
+    /// For each frame, the reusable entities are utilized. The sidebar switching does not require re-creating the input and pagination caches.
     fn view(&self) -> AnyView {
         self.renderer.view()
     }
-    /// 宿主提供的显隐变化只通知该工具实例。
+    /// The visibility changes provided by the host are only notified to that tool instance.
     fn visibility_changed(&mut self, visible: bool, active: bool, cx: &mut App) -> AppResult<()> {
         self.renderer
             .visibility_changed(visible, active && visible, cx);
         Ok(())
     }
-    /// 关闭使用宿主提供的同一个绝对截止时间。
+    /// Disable the use of the same absolute deadline provided by the host.
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ToolCloseFuture> {
         Ok(self.renderer.close(deadline, cx))
     }
 }
 
-/// 标签工厂校验声明的状态版本，再为每个标签恢复独立状态。
+/// The tag factory verifies the status of each tag, and then restores each tag to its individual state.
 pub struct ExternalContentFactory {
     prepared: Arc<PreparedPlugin>,
     contribution: TabContribution,
@@ -348,7 +350,7 @@ pub struct ExternalContentFactory {
     id: String,
 }
 impl ExternalContentFactory {
-    /// 拒绝其他插件贡献或无法解析的静态视图，不注册半成品工厂。
+    /// Rejecting any plugin contributions or static views that cannot be parsed. Do not register any semi-finished products in the factory.
     pub fn new(
         prepared: Arc<PreparedPlugin>,
         contribution: TabContribution,
@@ -373,7 +375,7 @@ impl ExternalContentFactory {
         })
     }
 
-    /// 只接受清单声明的状态版本；不再为原生视图拆封版本零宿主恢复信封。
+    /// Only accepts the state version declared in the manifest; no longer unpacks the zero version of the native view for restoration to the host.
     /// @author kongweiguang
     fn mount(
         &self,
@@ -423,20 +425,20 @@ impl ExternalContentFactory {
     }
 }
 impl ContentFactory for ExternalContentFactory {
-    /// 保存与恢复均使用清单中稳定的全局贡献身份。
+    /// Both saving and restoring operations utilize the stable global contributor identity listed in the list.
     fn content_id(&self) -> &str {
         &self.id
     }
-    /// 此贡献只用于可持久化标签，不接管中央页面。
+    /// This contribution is only applicable to persistent tags; it does not affect the central page at all.
     fn supports(&self, kind: ContentKind) -> bool {
         kind == ContentKind::Tab
     }
-    /// 仅接受清单声明的插件状态版本，拒绝版本零或其它不匹配版本。
+    /// Only plugins whose versions are explicitly listed in the checklist will be accepted. Versions with zero or other incompatible numbers will be rejected.
     /// @author kongweiguang
     fn supports_state_version(&self, version: u32) -> bool {
         version == self.contribution.state_version
     }
-    /// 兼容没有变化通知需求的直接调用方，仍保持独立实例。
+    /// It is compatible with direct callers who do not require notification of changes. These callers can still maintain their independent instances.
     fn create(
         &self,
         scope: &ContentScope,
@@ -446,7 +448,7 @@ impl ContentFactory for ExternalContentFactory {
     ) -> AppResult<Box<dyn ContentInstance>> {
         self.mount(scope, state, None, window, cx)
     }
-    /// 带宿主代次的身份用于状态变化通知，旧实例无法更新新标签。
+    /// The identity of a generation is used for status change notifications. Old instances cannot be updated with new tags.
     fn create_with_identity(
         &self,
         identity: &ContentInstanceIdentity,
@@ -462,11 +464,11 @@ struct ExternalContentInstance {
     _registration: Option<PluginUiRegistration>,
 }
 impl ContentInstance for ExternalContentInstance {
-    /// 返回同一实体使草稿、焦点和事件订阅跨渲染保留。
+    /// Returning the same entity ensures that the draft, focus, and event subscriptions are retained across renders.
     fn view(&self) -> AnyView {
         self.renderer.view()
     }
-    /// 只返回已确认快照；无状态时明确失败，不能用空 JSON 冒充持久状态。
+    /// Only confirmed snapshots are returned; when there is no status, it indicates a failure. Empty JSON cannot be used to represent a persistent state.
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState> {
         let state = self
             .renderer
@@ -477,13 +479,13 @@ impl ContentInstance for ExternalContentInstance {
             value: state.state,
         })
     }
-    /// 可见性来源于宿主导航与窗口状态，不从当前聚焦控件推断。
+    /// Visibility is determined by the host's navigation and window status, not inferred from the currently focused control.
     fn visibility_changed(&mut self, visible: bool, active: bool, cx: &mut App) -> AppResult<()> {
         self.renderer
             .visibility_changed(visible, visible && active, cx);
         Ok(())
     }
-    /// 宿主保留实例直到关闭任务回执，避免超时被当作资源已回收。
+    /// The host retains the instance until the task receipt is closed, to avoid the timeout being considered as the resource has been reclaimed.
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ContentCloseFuture> {
         Ok(self.renderer.close(deadline, cx))
     }

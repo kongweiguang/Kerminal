@@ -1,4 +1,4 @@
-//! 按真实 Pane/Agent 所有者隔离终端工具异步回执。
+//! Isolate the terminal tool's asynchronous notifications based on the actual owner of the Pane/Agent.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use crate::features::terminal_tools::{TerminalToolsEvent, TerminalToolsView};
 
 use super::RootView;
 
-/// 工具请求的所有者包含稳定视图身份和资源代次，避免迟到结果落到复用的 Pane 上。
+/// The owner of the tool request includes the stable view identity and resource generation, to prevent late results from being applied to the reused Pane.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct TerminalToolsOwner {
     pub(super) source_id: EntityId,
@@ -41,7 +41,7 @@ enum TerminalToolsOwnerScope {
     Agent { generation: u64 },
 }
 
-/// 同一视图内可独立取消或串行化的终端工具操作。
+/// Terminal operations that can be canceled or serialized independently within the same view.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum TerminalToolsRequestKind {
     Search,
@@ -53,7 +53,7 @@ pub(super) enum TerminalToolsRequestKind {
     LogRead,
 }
 
-/// 每次请求的 generation 与来源快照，异步回投必须同时匹配二者。
+/// The generation of each request and the source snapshot must match simultaneously for asynchronous replays to be possible.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct TerminalToolsRequest {
     pub(super) owner: TerminalToolsOwner,
@@ -63,9 +63,9 @@ pub(super) struct TerminalToolsRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TerminalToolsRequestPolicy {
-    /// 新的读取/选择取代旧请求；丢弃 GPUI task 会触发 executor 的协作取消。
+    /// The new read/select replaces the old request; discarding a GPUI task will trigger the cancellation of the executor’s tasks.
     ReplaceCancellable,
-    /// 日志启动/停止已有明确结果前拒绝重复状态变更。
+    /// Repeated state changes are prohibited before a definitive result is determined for the log startup/stop process.
     RejectWhileRunning,
 }
 
@@ -88,7 +88,7 @@ struct ActiveRequest {
     _task: Option<Task<()>>,
 }
 
-/// 把选择端点、手势阶段和产生坐标的证据绑定成一个事件包，避免入口漏传或错配。
+/// Bind the evidence related to selecting endpoints, handling gestures, and generating coordinates into a single event packet. This helps prevent missing or incorrect transmission of these elements during the entry process.
 struct TerminalSelectionUpdate {
     selection: Option<TerminalSelection>,
     gesture_id: Option<u64>,
@@ -98,7 +98,7 @@ struct TerminalSelectionUpdate {
     viewport: Option<SelectionViewport>,
 }
 
-/// 以原子结果配合一次性 cancellation wakeup，避免 UI crate 引入第二套 async channel。
+/// Using atomic results along with one-time cancellation mechanisms helps prevent UI crates from requiring a second set of asynchronous channels.
 #[derive(Clone)]
 struct SelectionAcknowledgement {
     result: Arc<AtomicU8>,
@@ -106,7 +106,7 @@ struct SelectionAcknowledgement {
 }
 
 impl SelectionAcknowledgement {
-    /// 新建未完成状态；独立 cancellation wakeup 让等待者无需持锁轮询。
+    /// Still in the process of creation; independent cancellation mechanism ensures that waiters don’t need to continuously poll for updates.
     fn new() -> Self {
         Self {
             result: Arc::new(AtomicU8::new(0)),
@@ -114,10 +114,12 @@ impl SelectionAcknowledgement {
         }
     }
 
-    /// 用单次结果唤醒所有等待者；终态先写先得，避免已接受的选择被随后的替换或关闭改写成拒绝。
+    /// Use the single result to wake up all those waiting for action. In the final state, the order of writing matters; choices that have already been accepted should not be replaced or changed into rejections due to subsequent modifications or closures.
     ///
-    /// 替换/关闭仍能拒绝尚未得到 service 回执的等待者；而 once-accepted 表示选择已真实写入引擎，
-    /// 迟到的取消不能再推翻这一事实，否则 Copy 会在选择仍可用时误报“未确认”。
+    /// Canceling or disabling still allows for the rejection of those waiting who have not received
+    /// a service confirmation. Once-accepted indicates that the selection has been truly recorded
+    /// in the engine. Late cancellations cannot overturn this fact; otherwise, Copy will falsely
+    /// report “unconfirmed” when the option is still available.
     fn finish(&self, accepted: bool) {
         let _ = self.result.compare_exchange(
             0,
@@ -128,7 +130,7 @@ impl SelectionAcknowledgement {
         self.completed.cancel();
     }
 
-    /// 读取已确认或拒绝的终态；零值代表 service 尚未返回。
+    /// Reads the confirmed or rejected final states; a value of zero indicates that the service has not yet returned any results.
     fn result(&self) -> Option<bool> {
         match self.result.load(Ordering::Acquire) {
             1 => Some(true),
@@ -137,7 +139,7 @@ impl SelectionAcknowledgement {
         }
     }
 
-    /// 等待 service 回执或调用方取消，避免 Copy 读取上一轮拖选的文本。
+    /// Wait for the service to send a response or for the caller to cancel it, to avoid reading the text selected in the previous round.
     async fn wait(&self, cancellation: CancellationToken) -> Result<(), AppError> {
         let result = cancellation
             .run_until_cancelled(async {
@@ -155,18 +157,18 @@ impl SelectionAcknowledgement {
     }
 }
 
-/// Root 持有唯一 runtime；每个来源和操作最多保留一个受监督的 UI task。
+/// Root holds a unique runtime instance. Each source and operation can maintain at most one supervised UI task.
 #[derive(Default)]
 pub(super) struct TerminalToolsRuntime {
     next_generation: u64,
     active: HashMap<RequestKey, ActiveRequest>,
-    /// 每次已验收的选择 ACK 推进一次水位；值随条目一起删除，旧水位因此永远对不上新 ACK。
+    /// Each time a selected ACK is approved, it raises the water level by one unit. This value is deleted along with the corresponding entry. As a result, the old water level will never match the new ACK.
     confirmed_selection_present: HashMap<TerminalToolsOwner, u64>,
     next_selection_confirmation: u64,
 }
 
 impl TerminalToolsRuntime {
-    /// 创建本轮请求身份；仅允许可取消的查询被新请求替换，日志状态变更必须先收敛。
+    /// Create the identity for this round of requests. Only queries that can be canceled should be replaced by new requests. The log status must be converged before any changes are made.
     pub(super) fn begin(
         &mut self,
         owner: TerminalToolsOwner,
@@ -177,8 +179,10 @@ impl TerminalToolsRuntime {
         self.begin_with_gesture_id(owner, kind, correlation, policy, None)
     }
 
-    /// 将拖动请求绑定手势代次，并由新 anchor 原子失效旧 endpoint，避免调用方遗漏跨 kind 清理。
-    /// Anchor ACK 不受同手势 Move 替换影响；新 MouseDown 才取消此前 endpoint。
+    /// Bind the drag request to the generation, and have the new anchor atom replace the old
+    /// endpoint, to avoid missing cross-kind cleanup by the caller. Anchor ACK is not affected by
+    /// the replacement caused by the same gesture; the new MouseDown event cancels the previous
+    /// endpoint.
     fn begin_with_gesture_id(
         &mut self,
         owner: TerminalToolsOwner,
@@ -242,7 +246,7 @@ impl TerminalToolsRuntime {
         })
     }
 
-    /// 保存 task 句柄以支持替换或关闭时协作取消；失效 ticket 的 task 立即被丢弃。
+    /// Save the task handle to support collaboration during replacement or closure; tasks associated with invalid tickets will be immediately discarded.
     pub(super) fn install_task(&mut self, request: &TerminalToolsRequest, task: Task<()>) {
         let Some(active) = self.active.get_mut(&request.key()) else {
             return;
@@ -253,14 +257,14 @@ impl TerminalToolsRuntime {
         active._task = Some(task);
     }
 
-    /// 标记工作结束但暂存已完成句柄，避免在其自身回调栈内销毁当前 GPUI task。
+    /// Mark the task as completed, but temporarily save the completed handle, to avoid destroying the current GPUI task within its own callback stack.
     pub(super) fn finish(&mut self, request: &TerminalToolsRequest) {
         if let Some(active) = self.current_mut(request) {
             active.running = false;
         }
     }
 
-    /// 只有 application 已接受同一 view binding 的 selection 后才 ACK；键盘选择也须唤醒等待复制的请求。
+    /// Only after an application has accepted the selected view binding will an ACK be sent. Keyboard selections also need to trigger a request for replication.
     ///
     /// @author kongweiguang
     pub(super) fn finish_selection(&mut self, request: &TerminalToolsRequest, accepted: bool) {
@@ -272,7 +276,7 @@ impl TerminalToolsRuntime {
         }
     }
 
-    /// 返回最新 selection 的 ACK 状态；没有历史写入时 Copy 可直接读取当前已确认选择。
+    /// Returns the ACK status of the most recently selected item. If there are no historical write operations, the system can directly read the currently confirmed selections.
     fn selection_ack(&self, owner: &TerminalToolsOwner) -> Option<SelectionAcknowledgement> {
         [
             TerminalToolsRequestKind::Selection,
@@ -291,7 +295,7 @@ impl TerminalToolsRuntime {
         .cloned()
     }
 
-    /// Move/End 只能等待同一手势的 MouseDown 回执，不得误用下一次拖动的 anchor。
+    /// The Move/End function can only be used after waiting for the MouseDown event associated with the same gesture. Do not misuse this function as an anchor point for subsequent drags.
     fn selection_anchor_ack(
         &self,
         owner: &TerminalToolsOwner,
@@ -307,7 +311,7 @@ impl TerminalToolsRuntime {
             .cloned()
     }
 
-    /// MouseUp 后 snapshot 可能尚未刷新；未 ACK 的最终选择仍应让紧随的 Ctrl+C 进入复制路径。
+    /// The snapshot may not have been refreshed after MouseUp occurs. Any final selections that haven’t been acknowledged should still be passed on to the next user who attempts to copy the file using Ctrl+C.
     pub(super) fn has_pending_selection(&self, owner: &TerminalToolsOwner) -> bool {
         [
             TerminalToolsRequestKind::Selection,
@@ -331,13 +335,15 @@ impl TerminalToolsRuntime {
         })
     }
 
-    /// 最终选择 ACK 到新快照之间沿用已确认文本状态，避免 Ctrl+C 把刚完成的拖选误判为中断。
+    /// Ultimately, it is chosen to continue using the confirmed text state between the ACK and the new snapshot. This prevents the accidental interpretation of the just-done drag selection as an interruption due to pressing Ctrl+C.
     pub(super) fn selection_may_be_present(&self, owner: &TerminalToolsOwner) -> bool {
         self.confirmed_selection_present.contains_key(owner) || self.has_pending_selection(owner)
     }
 
-    /// 仅在 service 已确认新手势或最终文本后更新 marker；失败请求不得抹掉旧的有效选择。
-    /// 每次确认都推进水位，让在途快照只能撤销它启动时看到的旧确认。
+    /// The marker is updated only after the service confirms the new gesture or final text. Failed
+    /// requests should not erase the old valid choices. Each confirmation advances the water level,
+    /// allowing the in-transit snapshot to only revert to the old confirmation it saw when it was
+    /// initiated.
     pub(super) fn set_confirmed_selection_present(
         &mut self,
         owner: &TerminalToolsOwner,
@@ -353,18 +359,21 @@ impl TerminalToolsRuntime {
         }
     }
 
-    /// 快照请求启动时冻结该 owner 的确认水位；没有标记则不参与后续撤销。
+    /// When the snapshot request is initiated, the confirmation level of the owner is frozen. If no marker is set, it will not be involved in subsequent revocations.
     ///
     /// @author kongweiguang
     pub(super) fn confirmed_selection_watermark(&self, owner: &TerminalToolsOwner) -> Option<u64> {
         self.confirmed_selection_present.get(owner).copied()
     }
 
-    /// 只有水位自请求启动后未推进时，才允许新帧的无选区状态撤销旧确认。
+    /// Only when the water level has not risen since the request was initiated, is it possible to cancel the old confirmations for new frames without selecting any areas.
     ///
-    /// 用单调水位而不是快照 revision 判断：selection 更新不推进输出 revision，且任意更新
-    /// revision 无法区分“这之后到达的新 ACK”。水位变化即代表请求启动后已有更新的选择被接纳，
-    /// 此帧即使没有选区也不能推翻它；新 ACK 自己触发的后续快照会再收敛。
+    /// Use the monotonic water level instead of the snapshot revision to determine: the selection
+    /// update does not advance the output revision, and any updated revision cannot distinguish
+    /// between the new ACKs that arrive after this point. Changes in the water level indicate that
+    /// the updated selection has been accepted after the request starts. This frame cannot be
+    /// overturned even without a selected option; subsequent snapshots triggered by the new ACK
+    /// will converge again.
     ///
     /// @author kongweiguang
     pub(super) fn clear_confirmed_selection_if_unchanged(
@@ -382,12 +391,12 @@ impl TerminalToolsRuntime {
         true
     }
 
-    /// 判断请求是否仍是该来源/操作的最后一轮，防止旧回执覆盖新状态。
+    /// Determine whether the request is still from the same source/operation. This prevents old feedback messages from overwriting new status information.
     pub(super) fn is_current(&self, request: &TerminalToolsRequest) -> bool {
         self.current(request).is_some()
     }
 
-    /// 让替换/关闭请求取消后端的大历史扫描，而不只丢弃旧结果的 UI 回执。
+    /// Allow canceling the backend’s extensive historical scanning process, rather than simply discarding the UI receipts of old results.
     pub(super) fn cancellation_token(
         &self,
         request: &TerminalToolsRequest,
@@ -395,7 +404,7 @@ impl TerminalToolsRuntime {
         self.current(request)?.cancellation.clone()
     }
 
-    /// 返回与当前搜索 ticket 同生命周期的提交门，使关闭和替换同步在线性化点前撤销定位。
+    /// Returns the submission gate with the same lifecycle as the current search ticket. This allows for the cancellation of the positioning process before any closures or replacements occur.
     ///
     /// @author kongweiguang
     fn search_commit_gate(
@@ -405,7 +414,7 @@ impl TerminalToolsRuntime {
         self.current(request)?.search_commit_gate.clone()
     }
 
-    /// 区分日志读取和日志状态变更，避免旧读取回执覆盖刚完成的 start/stop。
+    /// Differentiate between log reading and log status changes, to prevent old read receipts from overwriting newly completed start/stop operations.
     pub(super) fn is_running(
         &self,
         owner: &TerminalToolsOwner,
@@ -420,7 +429,7 @@ impl TerminalToolsRuntime {
             .is_some_and(|active| active.owner == *owner && active.running)
     }
 
-    /// 将搜索命中导航绑定到产生它的搜索 request，而不是仅按 SessionId 接受迟到坐标。
+    /// Bind the search results to the search request that generated them, rather than only accepting late-coordinates based on SessionId.
     pub(super) fn is_search_current(&self, owner: &TerminalToolsOwner, request_id: u64) -> bool {
         let key = RequestKey {
             source_id: owner.source_id,
@@ -431,7 +440,7 @@ impl TerminalToolsRuntime {
             .is_some_and(|active| active.owner == *owner && active.correlation == Some(request_id))
     }
 
-    /// 取消某个视图操作；非取消型日志写入继续等待明确回执。
+    /// Cancel a view operation; non-cancelable log writes will continue to wait for a clear acknowledgment.
     pub(super) fn cancel(&mut self, owner: &TerminalToolsOwner, kind: TerminalToolsRequestKind) {
         let key = RequestKey {
             source_id: owner.source_id,
@@ -446,7 +455,7 @@ impl TerminalToolsRuntime {
         }
     }
 
-    /// 手势失效只取消匹配 gesture id 的 anchor 与 endpoint，保留已被 engine 确认的当前范围。
+    /// The gesture is canceled, only the anchors and endpoints associated with the specified gesture ID are removed. The currently confirmed range remains intact.
     fn cancel_selection_gesture(&mut self, owner: &TerminalToolsOwner, gesture_id: u64) {
         for kind in [
             TerminalToolsRequestKind::Selection,
@@ -467,7 +476,7 @@ impl TerminalToolsRuntime {
         }
     }
 
-    /// 资源关闭时取消该 SessionId 的读取任务，但保留日志 start/stop 的结果所有者。
+    /// When the resource is closed, the reading tasks related to this SessionId will be canceled. However, the results of the log start/stop operations will still be retained by the owner of those tasks.
     pub(super) fn cancel_session(&mut self, session_id: &SessionId) {
         self.confirmed_selection_present
             .retain(|owner, _| &owner.session_id != session_id);
@@ -480,7 +489,7 @@ impl TerminalToolsRuntime {
         });
     }
 
-    /// Agent 或 Pane 的工具视图重新绑定时取消其旧读取任务。
+    /// When the tool view of the Agent or Pane is re-bound, its previous read tasks are canceled.
     pub(super) fn cancel_source(&mut self, source_id: EntityId) {
         self.confirmed_selection_present
             .retain(|owner, _| owner.source_id != source_id);
@@ -507,7 +516,7 @@ impl TerminalToolsRuntime {
 }
 
 impl Drop for TerminalToolsRuntime {
-    /// Root 可能绕过逐来源清理直接退出；丢弃任务前显式取消读取并释放等待 selection ACK 的副本。
+    /// Root may bypass the source-based cleanup process and exit directly; before discarding a task, explicitly cancel the reading process and release the copies that are waiting for selection ACK.
     fn drop(&mut self) {
         for active in self.active.values() {
             cancel_active_request(active);
@@ -515,7 +524,7 @@ impl Drop for TerminalToolsRuntime {
     }
 }
 
-/// 取消请求时同时唤醒依赖它的 Copy；避免等待者在来源关闭后悬挂或读旧选择。
+/// When the cancel request is issued, it also wakes up the Copies that depend on it. This prevents waiters from hanging or reading old choices after the source is closed.
 ///
 /// @author kongweiguang
 fn cancel_active_request(active: &ActiveRequest) {
@@ -531,7 +540,7 @@ fn cancel_active_request(active: &ActiveRequest) {
 }
 
 impl TerminalToolsRequest {
-    /// 请求键不包含 generation，确保同一来源的新请求能替换旧 task。
+    /// The request key does not contain the “generation” field. This ensures that new requests from the same source can replace the existing tasks.
     fn key(&self) -> RequestKey {
         RequestKey {
             source_id: self.owner.source_id,
@@ -552,7 +561,7 @@ enum SearchIntent {
 }
 
 impl RootView {
-    /// 只向仍由当前 owner 持有且搜索栏可见的同会话工具视图发视图 revision 刷新意图。
+    /// It only intends to refresh the view revisions of the session tools that are still held by the current owner and are visible in the search bar.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_open_terminal_search_for_view_revision(
@@ -593,7 +602,7 @@ impl RootView {
         }
     }
 
-    /// 按来源工具实体分发事件；每个异步回执保留 session、pane/agent 与请求代次，不承接画布鼠标写入。
+    /// Events are distributed based on the source tool entity; each asynchronous notification retains information about the session, pane/agent, and request generation. It does not accept any input from the canvas mouse.
     ///
     /// @author kongweiguang
     pub(super) fn handle_terminal_tools_event_from(
@@ -711,7 +720,7 @@ impl RootView {
                         && *via_escape
                         && self.pane_input_binding_is_focused(&binding, window, cx)
                     {
-                        // 先更新焦点身份，避免第一次重复事件清除刚恢复的按键归属。
+                        // First, update the focus identity to prevent the first occurrence of events from resetting the ownership of the recently pressed buttons.
                         self.observe_keybinding_focus(window, cx);
                         self.keybinding_runtime.remember_terminal_shortcut_key(
                             &gpui_kit::Keystroke {
@@ -786,12 +795,12 @@ impl RootView {
                     self, source, event, window, cx,
                 );
             }
-            // 命令块订阅在调用本 dispatcher 前已处理该变体；此处拒绝任何迟到的重复路由。
+            // The command block subscription has already processed this variant before calling this dispatcher. Therefore, any delayed duplicate routes will be rejected here.
             TerminalToolsEvent::CommandBlockAction { .. } => {}
         }
     }
 
-    /// 输入预览与显式定位共用带提交门的 ticket；坐标只在匹配 revision 时回投。
+    /// Enter a ticket that allows for both preview and explicit positioning, with the ability to submit it through the designated gate. The coordinates will only be used during the matching process.
     ///
     /// @author kongweiguang
     fn search_from_tools(
@@ -918,7 +927,7 @@ impl RootView {
         true
     }
 
-    /// 选择事件整体携带手势阶段与网格证据；viewport 优先，旧事件才退回 revision CAS。
+    /// Selected events include both the gesture phase and grid-related evidence. The viewport is given priority; only old events will be reverted to the previous revision state.
     ///
     /// @author kongweiguang
     fn update_selection_from_tools(
@@ -953,7 +962,7 @@ impl RootView {
         {
             return;
         }
-        // revision 只保护 MouseDown 的新 anchor；已接受手势的 Move/End 沿用原 anchor。
+        // The “revision” mechanism only protects the new anchor point associated with the MouseDown event. For gestures that have already been recognized, the Move/End anchor points remain unchanged.
         let expected_revision = (started && viewport.is_none())
             .then_some(expected_revision)
             .flatten();
@@ -1189,7 +1198,7 @@ impl RootView {
         self.terminal_tools_runtime.install_task(&ticket, task);
     }
 
-    /// 读取原 UI binding 的选择文本；非 pane 工具目标沿旧 session-ID adapter 保持兼容。
+    /// Read the selected text from the original UI binding. Non-pane tool targets remain compatible through the old session-ID adapter.
     ///
     /// @author kongweiguang
     fn copy_selection_from_tools(
@@ -1289,7 +1298,7 @@ impl RootView {
         self.terminal_tools_runtime.install_task(&ticket, task);
     }
 
-    /// 搜索、选择与键盘复制后只为当前仍可见的 pane 取新快照；隐藏 Agent 不抢用中央工作区。
+    /// Search for, select, and take a new snapshot of the pane that is still visible only after copying it using the keyboard. Hide the Agent so that it does not occupy the central workspace.
     ///
     /// @author kongweiguang
     pub(super) fn request_visible_snapshot_for_session(
@@ -1311,7 +1320,7 @@ impl RootView {
         }
     }
 
-    /// 组合快照、当前拖选与 service ACK，供快捷键和右键菜单在快照回投期间保持选择可用。
+    /// Combining snapshot, the currently dragged selection, and service ACK allows for quick access options and right-click menus to remain available during the snapshot replay process.
     pub(crate) fn terminal_selection_may_be_present(
         &self,
         binding: &super::UiSessionBinding,
@@ -1334,10 +1343,11 @@ impl RootView {
     }
 }
 
-/// 区分重连换代与真实选区冲突：旧 binding 被撤销或已换成同会话新代次时不应提示用户重拖。
+/// It is necessary to distinguish between reconnects and real conflicts within different generations: When the old binding is removed or replaced with a new binding for the same session, users should not be prompted to drag again.
 ///
-/// 调用方仍需先确认 pane/session 仍属于当前工作区；同一 generation 且绑定未变化的
-/// `Conflict` 必须保留，避免把真实并发失败静默吞掉。
+/// The caller still needs to ensure that the pane/session still belongs to the current workspace.
+/// The `Conflict` of the same generation and with unchanged bindings must be retained to avoid
+/// silently ignoring actual concurrent failures.
 ///
 /// @author kongweiguang
 fn selection_conflict_is_generation_race(
@@ -1357,7 +1367,7 @@ fn selection_conflict_is_generation_race(
         })
 }
 
-/// Copy 必须等最后一次选择更新经 service 接受；取消或失效时拒绝读取旧 selection。
+/// The “Copy” operation must wait until the last selected data is accepted by the service. If the cancel or invalidation occurs, reading the old selection will be rejected.
 async fn wait_for_selection_ack(
     acknowledgement: SelectionAcknowledgement,
     cancellation: CancellationToken,
@@ -1365,7 +1375,7 @@ async fn wait_for_selection_ack(
     acknowledgement.wait(cancellation).await
 }
 
-/// GPUI 写入接口不返回平台错误，因此立即回读确认；失败时调用方保留 selection 供重试。
+/// The GPUI write interface does not return any platform errors, so a read-back should be performed immediately to confirm the result. If there is a failure, the caller can retain the selected data for retrying.
 fn write_selection_clipboard(cx: &mut Context<RootView>, text: String) -> bool {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
     cx.read_from_clipboard()
@@ -1373,7 +1383,7 @@ fn write_selection_clipboard(cx: &mut Context<RootView>, text: String) -> bool {
         .is_some_and(|clipboard_text| clipboard_text == text)
 }
 
-/// 仅从仍由 Root 持有的 pane/Agent 工具实体建立操作 owner，不接受全局镜像回执。
+/// Only operations initiated from the pane/Agent tools still owned by Root can be established. Global image notifications are not supported in this case.
 pub(super) fn resolve_owner(
     root: &RootView,
     source: &Entity<TerminalToolsView>,
@@ -1425,7 +1435,7 @@ pub(super) fn resolve_owner(
     None
 }
 
-/// 资源身份或 generation 变化后立即拒绝回投，不把结果转投到当前活动 Tab。
+/// Rejection of re-investment occurs immediately upon any changes in resource ownership or generation status. No re-investment is performed for the current activity tab.
 pub(super) fn owner_is_current(root: &RootView, owner: &TerminalToolsOwner, cx: &App) -> bool {
     match &owner.scope {
         TerminalToolsOwnerScope::Agent { generation } => {
@@ -1462,7 +1472,7 @@ pub(super) fn owner_is_current(root: &RootView, owner: &TerminalToolsOwner, cx: 
     }
 }
 
-/// 只允许 Root 当前注册的 pane/Agent 工具视图执行链接或无 session 的广播动作。
+/// Only the Root account, who is currently registered as a pane/Agent, can perform linking or broadcast actions without maintaining a session.
 pub(super) fn source_is_current(
     root: &RootView,
     source: &Entity<TerminalToolsView>,
@@ -1475,9 +1485,9 @@ pub(super) fn source_is_current(
         .is_some_and(|owner| owner_is_current(root, &owner, cx))
 }
 
-/// 快照读取启动时冻结同一 owner 的确认水位；无工具视图的 pane 不参与选择标记协调。
+/// The snapshot reads the confirmation level of the same owner when it starts; panes without tool views do not participate in marking coordination.
 ///
-/// 水位必须在 spawn 前取得：之后到达的 ACK 会推进水位，使这次读取无法撤销更新的确认。
+/// The water level must be reached before spawning. Any ACK received after that will simply raise the water level, making it impossible to undo the updates made during this process.
 ///
 /// @author kongweiguang
 pub(super) fn selection_reconcile_target(
@@ -1494,11 +1504,13 @@ pub(super) fn selection_reconcile_target(
     Some((owner, watermark))
 }
 
-/// 已接纳的同 owner 新帧显示无选区时撤销旧确认；水位推进或 owner/binding 失效都保留新 ACK。
+/// For newly received frames from the same owner, if no selection is indicated, the old acknowledgments will be revoked. Whether the water level advances or the owner/binding relationship becomes invalid, the new ACKs will still be retained.
 ///
-/// 引擎在 alternate screen、erase 或 reflow 后清除选区时，只有这条路径能把“可复制”标记
-/// 收敛为“无选区”，否则 Ctrl+C/Esc 会被旧标记永久吞掉。不能在这里补发 Ctrl+C：
-/// 键盘路径会在标记撤销后按正常中断处理，异步 Copy 失败也不得偷偷改写成中断。
+/// When the editor clears the selection during operations like “alternative screen”, “erase”, or
+/// “reflow”, only this path can convert the “copyable” status to “no selection”. Otherwise,
+/// Ctrl+C/Esc will permanently affect the current selection. It’s not possible to trigger Ctrl+C
+/// here: The keyboard input will be processed as a normal interrupt after the selection is revoked.
+/// If asynchronous copying fails, there’s no way to secretly reissue the interrupt command.
 ///
 /// @author kongweiguang
 pub(super) fn reconcile_confirmed_selection_after_snapshot(
@@ -1521,7 +1533,7 @@ pub(super) fn reconcile_confirmed_selection_after_snapshot(
     {
         return;
     }
-    // 摘要与键盘判定使用同一份失效证据，避免工具面板继续显示旧字符数与复制按钮。
+    // The summary and keyboard interactions use the same invalid evidence, thereby preventing the tool panel from continuing to display incorrect character counts or the copy button.
     let source = match &owner.scope {
         TerminalToolsOwnerScope::Workspace { .. } => root.workspace_tools.get(&owner.session_id),
         TerminalToolsOwnerScope::Agent { .. } => root.agent_terminal_tools.as_ref(),

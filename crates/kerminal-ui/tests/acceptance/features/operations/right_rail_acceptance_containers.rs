@@ -1,4 +1,4 @@
-//! 固定右栏容器验收桥接；所有读回和动作都限定在当前 Containers SSH 面板。
+//! Fixed the right rail container for acceptance bridging; all readbacks and actions are limited to the current Containers SSH panel.
 //!
 //! @author kongweiguang
 
@@ -12,8 +12,10 @@ use kerminal_domain::{
 use super::{ContainerMutationRequest, OperationsSection, OperationsView};
 
 impl OperationsView {
-    /// 读取真实编辑器及 fixture 末行的绘制边界，避免仅凭外围容器高度误判输入区已填满。
-    /// 只读查询接受 App，使根视图可核验子实体而不伪造其 Context。
+    /// Read the drawing boundaries of the actual editor and fixtures, to avoid misjudging whether
+    /// the input area is fully occupied based solely on the height of the surrounding containers.
+    /// This read-only query allows the root view to verify the sub-entities without manipulating
+    /// their context.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_compose_editor_bounds(
@@ -65,7 +67,7 @@ impl OperationsView {
         )))
     }
 
-    /// 只读当前夹具项目的页面、展开和预览状态，确保真实点击没有跳到其他目标或复用旧文件回执。
+    /// Only the pages related to the current fixture are displayed for editing, with options like expanding and previewing the content. This ensures that any actual clicks will lead to the correct targets, and no old files will be reused.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_compose_presentation(
@@ -112,7 +114,7 @@ impl OperationsView {
         )))
     }
 
-    /// 只返回本轮隔离 Compose 项目在权威宿主列表中的实际对象；拆除后允许返回空集合。
+    /// Only returns the actual objects of the Compose project that are isolated in this round in the authoritative host list; after removal, an empty collection can be returned.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_compose_owned_state(
@@ -181,7 +183,7 @@ impl OperationsView {
         Ok(Some(result))
     }
 
-    /// 同一项目拆除后仍通过已保留的完整目标打开详情，不能按同名项目重新猜路径。
+    /// Even after the demolition of the same project, the details can still be accessed by using the remaining intact target. It is not possible to re-guess the path based on projects with the same name.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_select_owned_compose(
@@ -209,7 +211,7 @@ impl OperationsView {
         Ok(true)
     }
 
-    /// 模态只有在绑定本轮完整 Compose 目标时才视为就绪。
+    /// The modal state is only considered ready when all required Compose targets have been assigned to it.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_compose_down_confirmation_ready(
@@ -225,7 +227,7 @@ impl OperationsView {
             && self.root_confirmation_active())
     }
 
-    /// 取消复用生产根模态并请求原宿主刷新，证明没有发出拆除。
+    /// Cancel the reuse of the production root mode and request the original host to refresh it, indicating that no disassembly has occurred.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_cancel_compose_down(
@@ -243,7 +245,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 确认仍经过原生产模态与 Root 事件，driver 必须随后回读空容器列表。
+    /// Confirm that it still goes through the original production mode and the Root event. The driver must then read-back the empty container list.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_confirm_compose_down(
@@ -262,7 +264,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 只从 Ready 列表返回 fixture 的真实容器 ID 和状态，避免旧快照或相似名称驱动动作。
+    /// Only the real container ID and status of the fixture are returned from the Ready list, to avoid actions triggered by old snapshots or similar names.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_container_state(
@@ -280,7 +282,7 @@ impl OperationsView {
         )))
     }
 
-    /// 仅对本轮 nginx fixture 打开生产 Stop 或 Restart 确认，不经过验收专用弹层。
+    /// Only for the current round of nginx fixtures, enable the production Stop or Restart option. This does not involve any acceptance testing or special popover processes.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_container_lifecycle_confirmation(
@@ -321,7 +323,7 @@ impl OperationsView {
         }
     }
 
-    /// 只把当前固定 fixture 的生产生命周期确认投影为就绪，不把已发起的操作当作确认结果。
+    /// Only the production lifecycle of the current fixed fixture is marked as completed. Operations that have already been initiated are not considered as valid confirmation results.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_container_confirmation_ready(
@@ -339,7 +341,7 @@ impl OperationsView {
         Ok(self.container_delete_confirmation.is_some() && self.root_confirmation_active())
     }
 
-    /// 取消只关闭尚未提交的生产确认，再经现有容器刷新事件验证 fixture 仍保持原状态。
+    /// Cancel only closes the production confirmations that have not yet been submitted. After that, it verifies that the fixture remains in its original state through existing container refresh events.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_cancel_container_confirmation(
@@ -368,7 +370,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// Root mutation event 异步处理；这里只确认生产确认草稿已消费，driver 随后仍须回读同一 ID 的目标状态。
+    /// The root mutation event is processed asynchronously. Here, it is only confirmed that the production confirmation draft has been consumed. However, the driver still needs to read-back the target state of the same ID.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_confirm_container_confirmation(
@@ -396,7 +398,7 @@ impl OperationsView {
         }
     }
 
-    /// 从 Exited 快照提交生产 Start 请求；Root 异步处理后仍由 driver 回读同一 ID 的 Running 状态。
+    /// Read-back from the Exited snapshot to submit a production Start request; After asynchronous processing by Root, the driver still reads-back the Running state with the same ID.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_start_container(
@@ -436,7 +438,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 日志入口复用生产菜单的事件并冻结当前 fixture target，不自行拼接终端命令。
+    /// Reuse the events from the production menu at the log entry level, and freeze the current fixture target. Do not concatenate terminal commands manually.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_request_container_logs(
@@ -465,7 +467,7 @@ impl OperationsView {
         Ok(())
     }
 
-    /// 读取已通过真实 Details 请求回执的启动时间，供 Restart 回读排除旧 Running 快照。
+    /// Read the start time that has been acknowledged by the real Details request, so that the Restart read-back can exclude the old Running snapshots.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_container_started_at(
@@ -494,7 +496,7 @@ impl OperationsView {
             .ok_or_else(|| "运行中的 fixture 容器详情缺少 StartedAt".to_owned())
     }
 
-    /// 当前容器列表、状态和详情必须仍对应同一 fixture host/runtime/ID。
+    /// The current list, status, and details of the containers must still correspond to the same fixture host/runtime/ID.
     ///
     /// @author kongweiguang
     fn acceptance_fixture_container(
@@ -528,7 +530,7 @@ impl OperationsView {
         Ok(Some(container))
     }
 
-    /// 容器 ID 不是名称代理；详情回读只接受同一 host/runtime 下精确匹配的原 ID。
+    /// Container ID is not a name proxy; for detailed read-back, only original IDs that match exactly under the same host/runtime are accepted.
     ///
     /// @author kongweiguang
     fn acceptance_fixture_container_by_id(
@@ -562,7 +564,7 @@ impl OperationsView {
     }
 }
 
-/// 路径和项目名必须同时属于相同 run ID，禁止把验收动作转向其它 Compose 项目。
+/// The path and project name must belong to the same run ID. It is not allowed to redirect acceptance actions to other Compose projects.
 ///
 /// @author kongweiguang
 fn validate_fixture_compose_target<'a>(
@@ -590,7 +592,7 @@ fn validate_fixture_compose_target<'a>(
     Ok(run_id)
 }
 
-/// 固定 fixture 命名空间避免验收参数映射到任意用户容器。
+/// Using a fixed namespace for fixtures helps ensure that acceptance parameters are not mapped to any arbitrary user containers.
 ///
 /// @author kongweiguang
 fn validate_fixture_container_name(name: &str) -> Result<(), String> {

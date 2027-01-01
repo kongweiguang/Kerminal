@@ -6,7 +6,7 @@ use super::DraftStatus;
 use super::panel::{PreferencesPanel, PreferencesSection};
 use gpui_kit::{App, FocusHandle, Focusable as _};
 
-/// 仅供隔离原生验收读取的 Profile 状态，不提供修改入口。
+/// This profile is designed solely for isolating data related to native acceptance testing. There is no way to modify its settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProfileAcceptanceState {
     pub(crate) id: Option<String>,
@@ -19,7 +19,7 @@ pub(crate) struct ProfileAcceptanceState {
     pub(crate) shell_focus: FocusHandle,
 }
 
-/// 只保留录制会话的可观察字段，避免在根视图跨模块暴露可变控制器。
+/// Only the observable fields of the recorded sessions are retained, to avoid exposing mutable controllers across modules in the root view.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +32,10 @@ pub(crate) struct ShortcutCaptureAcceptanceState {
 }
 
 impl PreferencesPanel {
-    /// 原生验收读取草稿、事务和真实输入焦点，避免向仍在重载的禁用输入框发送文字。
-    /// 实际保存仍由生产按钮和仓储执行。
+    /// During native acceptance processes, it’s important to read the draft versions of inputs as
+    /// well as the actual, valid inputs. This helps prevent sending text to input fields that are
+    /// still being processed. Final saving is still handled by the “Save” button and the storage
+    /// system.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_profile_state(&self, cx: &App) -> ProfileAcceptanceState {
@@ -52,7 +54,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 同步按钮仅在已启用且本地可写、同步/密钥操作空闲后可用于端到端点击。
+    /// The synchronization button can be used for end-to-end clicks only when it is enabled, the local storage is available for writing, and there are no pending synchronization/key-related operations.
     pub(crate) fn settings_acceptance_sync_ready(&self) -> bool {
         self.sync_status
             .as_ref()
@@ -60,7 +62,7 @@ impl PreferencesPanel {
             && !self.settings_acceptance_sync_busy()
     }
 
-    /// 同步后的状态刷新和密钥读写也属于忙碌区间，避免验收误点禁用按钮。
+    /// The processes of refreshing the state after synchronization, as well as key reading/writing operations, also fall within the busy period. This helps prevent the button from being disabled due to miscommunication during acceptance procedures.
     pub(crate) fn settings_acceptance_sync_busy(&self) -> bool {
         self.sync_loading
             || self.connectivity.sync_running
@@ -68,24 +70,24 @@ impl PreferencesPanel {
             || self.connectivity.key_saving
     }
 
-    /// 公开生产用例的同步回执用于验收，不把文字回显当作远端已提交证据。
+    /// The synchronization receipt for publicly produced use cases is used for acceptance purposes. The text display is not considered as evidence of remote submission.
     pub(crate) fn settings_acceptance_sync_result(
         &self,
     ) -> Option<kerminal_application::configuration_sync::SyncRunReport> {
         self.connectivity.sync_run_result.clone()
     }
 
-    /// 查询失败与业务阶段失败分开投影，便于端到端等待明确终态。
+    /// The results of failed queries are displayed separately from those resulting from failures during various business stages. This makes it easier to determine the overall waiting time from start to finish.
     pub(crate) fn settings_acceptance_sync_error(&self) -> Option<String> {
         self.sync_error.clone()
     }
 
-    /// 裁切区域来自生产滚动句柄，避免验收把部分相交的字段当作可点击。
+    /// The cut-off area comes from the production of scroll handles, to avoid misinterpreting partially intersecting fields as clickable during acceptance.
     pub(crate) fn settings_acceptance_content_bounds(&self) -> gpui_kit::Bounds<gpui_kit::Pixels> {
         self.content_scroll.bounds()
     }
 
-    /// 等待真实协议查询完成后才截图，避免将异步加载帧当成最终注册状态。
+    /// Wait until the real-time protocol query is completed before taking screenshots, to avoid confusing asynchronously loaded frames as the final registered state.
     pub(crate) fn settings_acceptance_protocol_settled(&self) -> bool {
         !self.external_protocol_loading
             && (self.external_protocol_status.is_some() || self.external_protocol_error.is_some())
@@ -121,7 +123,7 @@ impl PreferencesPanel {
                 .is_some_and(|draft| draft.status() == DraftStatus::Ready)
     }
 
-    /// 超时诊断只返回事务阶段与已公开的设置错误，不输出草稿字段或凭据，避免误把同步状态当保存结果。
+    /// The timeout diagnosis only returns errors related to transaction stages and publicly available settings. It does not output draft fields or credentials, thereby avoiding the risk of mistaking the synchronization status for the saved results.
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_draft_diagnostic(&self) -> String {
         format!(
@@ -148,7 +150,7 @@ impl PreferencesPanel {
             .map(|draft| theme_mode_id(draft.value().theme_mode))
     }
 
-    /// 只读返回草稿色板标识，让原生验收区分预览与实际持久化回读。
+    /// Read-back the draft palette identifier to enable native acceptance to distinguish between preview and actual persistent read-back.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_draft_app_color_scheme(&self) -> Option<&'static str> {
@@ -185,7 +187,7 @@ impl PreferencesPanel {
         self.interface_language_select.read(cx).focus_handle(cx)
     }
 
-    /// 只投影仍存在的展开状态，验收通过真实控件操作并保持与清单顺序一致。
+    /// Only the expanded state where the components still exist will be projected. The acceptance criteria are met, and the operations performed on the actual controls are consistent with those in the inventory list.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_disclosures(&self) -> [bool; 4] {
@@ -218,7 +220,7 @@ impl PreferencesPanel {
         })
     }
 
-    /// 只读投影录制焦点和预览，确保原生验收按真实事件确认而非直接改写设置。
+    /// Focus on read-only projection recording and previewing processes. Ensure that native acceptance checks are based on actual events, rather than relying solely on manually adjusted settings.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_shortcut_capture(

@@ -1,10 +1,10 @@
-//! 终端工具异步回执的来源与代次边界测试。
+//! The source of asynchronous acknowledgment for terminal tools and the boundary testing between generations.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 具备稳定 pane/session 和实体身份的请求 owner fixture。
+/// It is a request owner fixture that supports stable panes/sessions and allows for the identification of entities.
 fn owner(source: u64, pane_generation: u64) -> TerminalToolsOwner {
     TerminalToolsOwner {
         source_id: EntityId::from(source),
@@ -16,7 +16,7 @@ fn owner(source: u64, pane_generation: u64) -> TerminalToolsOwner {
     }
 }
 
-/// 新搜索请求必须淘汰旧 requestId；迟到的命中不能再通过 owner 检查。
+/// New search requests must replace the old ones with new request IDs. Late hits cannot be verified through the “owner” field anymore.
 ///
 /// @author kongweiguang
 #[test]
@@ -60,7 +60,7 @@ fn replacement_search_rejects_stale_request_id() {
     assert!(runtime.is_search_current(&owner, 42));
 }
 
-/// 清除或关闭搜索先关闭提交门再取消扫描，迟到查询不再占用 session 引擎锁或滚动。
+/// Cancel the search by closing the submission window first, then cancel the scanning. Late queries will no longer occupy the session engine lock or scroll.
 ///
 /// @author kongweiguang
 #[test]
@@ -90,7 +90,7 @@ fn cancel_search_signals_backend_cancellation() {
     assert!(!runtime.is_current(&request));
 }
 
-/// 取消与导航只允许一个终态先提交，避免关闭和迟到搜索同时改变 viewport。
+/// Canceling and navigating only allows one final state to be submitted at a time, to avoid closing and late searches simultaneously changing the viewport.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +106,7 @@ fn search_commit_gate_linearizes_cancel_and_reveal() {
     assert!(!committed.is_cancelled());
 }
 
-/// Copy 读取前必须看到最后一次 SetSelection 的 service ACK，替换旧拖选则唤醒并拒绝旧等待者。
+/// Before copying, it is necessary to ensure that the service ACK from the last operation to set the selection range is available. If the old selection range is replaced, any remaining waiters will be awakened and rejected.
 #[test]
 fn selection_copy_gate_waits_for_latest_ack() {
     let mut runtime = TerminalToolsRuntime::default();
@@ -159,7 +159,7 @@ fn selection_copy_gate_waits_for_latest_ack() {
     assert!(!runtime.is_current(&stale));
 }
 
-/// 最终选择服务回执到快照回投之间继续保留可复制标记，避免 Ctrl+C 被误判为中断。
+/// It is ultimately decided to retain the copyable marker between the service receipt and the snapshot replay, to avoid misinterpreting Ctrl+C as an interruption.
 ///
 /// @author kongweiguang
 #[test]
@@ -185,7 +185,7 @@ fn confirmed_selection_survives_ack_until_snapshot_reconciles_it() {
     assert!(!runtime.selection_may_be_present(&owner));
 }
 
-/// 在途快照只能撤销启动时看到的旧确认；请求启动后到达的新 ACK 必须保留，直到更新的帧收敛。
+/// The in-transit snapshot can only undo the old acknowledgments seen during startup. The new ACKs received after the request starts must be retained until the updated frames are converged.
 ///
 /// @author kongweiguang
 #[test]
@@ -197,7 +197,7 @@ fn stale_snapshot_cannot_clear_newer_confirmed_selection() {
         .confirmed_selection_watermark(&owner)
         .expect("confirmed selection exposes its watermark");
 
-    // 模拟请求启动后又完成一次真实选择 ACK：水位推进，旧帧的 None 不能撤销它。
+    // After the simulated request is initiated, a real selection is also performed. ACK: The status is progressing. The previous frames with the value “None” cannot be revoked.
     runtime.set_confirmed_selection_present(&owner, true);
     assert!(!runtime.clear_confirmed_selection_if_unchanged(&owner, Some(stale_watermark)));
     assert!(runtime.selection_may_be_present(&owner));
@@ -210,7 +210,7 @@ fn stale_snapshot_cannot_clear_newer_confirmed_selection() {
     assert!(!runtime.selection_may_be_present(&owner));
 }
 
-/// 无水位的快照（请求启动时没有确认）不能撤销之后才到达的 ACK；撤销只作用于同一 owner。
+/// Snapshot without an acknowledgment upon request cannot be revoked before an ACK arrives; revocation only applies to the same owner.
 ///
 /// @author kongweiguang
 #[test]
@@ -219,12 +219,12 @@ fn snapshot_reconcile_is_scoped_to_unchanged_owner_watermark() {
     let first = owner(19, 1);
     let second = owner(20, 1);
 
-    // 请求启动时 first 尚无标记，之后才 ACK：None 水位必须保持不动。
+    // When the request is initiated, “first” does not have any tags yet. The value of “ACK: None” must remain unchanged thereafter.
     runtime.set_confirmed_selection_present(&first, true);
     assert!(!runtime.clear_confirmed_selection_if_unchanged(&first, None));
     assert!(runtime.selection_may_be_present(&first));
 
-    // 同会话的另一个 owner 有独立水位，快照撤销不能串到它。
+    // Another owner in the same session has an independent watermark, and snapshot undo cannot be applied to it.
     let first_watermark = runtime.confirmed_selection_watermark(&first);
     runtime.set_confirmed_selection_present(&second, true);
     assert!(runtime.clear_confirmed_selection_if_unchanged(&first, first_watermark));
@@ -232,7 +232,7 @@ fn snapshot_reconcile_is_scoped_to_unchanged_owner_watermark() {
     assert!(runtime.selection_may_be_present(&second));
 }
 
-/// 快照撤销已确认标记时，仍在途的选择请求继续阻止 Ctrl+C 变成中断。
+/// When the snapshot cancellation is confirmed, the ongoing selection requests will continue to be blocked. Pressing Ctrl+C will then result in an interruption.
 ///
 /// @author kongweiguang
 #[test]
@@ -259,7 +259,7 @@ fn pending_selection_keeps_interrupt_guard_after_snapshot_clear() {
     assert!(!runtime.selection_may_be_present(&owner));
 }
 
-/// ACK 终态先写先得：已接受的回执不被后续替换改写，未完成的替换仍以拒绝唤醒等待者。
+/// In the ACK state, the order of writing matters: Acknowledgments that have been accepted cannot be replaced later on. Any incomplete replacements will still result in the waiters being rejected and unable to wake up.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn selection_ack_finish_is_first_write_wins() {
     assert!(!runtime.is_current(&pending_request));
 }
 
-/// Anchor ACK 与 Move request 分离后保持可用；新手势取消旧 ID，Cancel 只撤销当前 ID。
+/// After the separation of Anchor ACK and Move requests, they remain available. New gestures can cancel old IDs, while Cancel only cancels the current ID.
 #[test]
 fn selection_anchor_ack_is_stable_across_moves_and_scoped_to_gesture() {
     let mut runtime = TerminalToolsRuntime::default();
@@ -398,7 +398,7 @@ fn selection_anchor_ack_is_stable_across_moves_and_scoped_to_gesture() {
     assert!(runtime.selection_anchor_ack(&owner, 88).is_none());
 }
 
-/// 同一实体被 Pane 新 generation 复用时，旧资源回执必须失效。
+/// When the same entity is reused through the new generation of Panes, the old resource records must be invalidated.
 #[test]
 fn reused_tool_entity_rejects_old_pane_generation() {
     let mut runtime = TerminalToolsRuntime::default();
@@ -425,7 +425,7 @@ fn reused_tool_entity_rejects_old_pane_generation() {
     assert!(runtime.is_current(&new));
 }
 
-/// 日志写入请求不能因重复动作被 drop；收到完成回执前只允许一项状态变更。
+/// Log write requests cannot be discarded due to repeated actions. Only one state change is allowed before a confirmation message is received.
 #[test]
 fn log_mutation_rejects_duplicate_until_completion() {
     let mut runtime = TerminalToolsRuntime::default();
@@ -462,7 +462,7 @@ fn log_mutation_rejects_duplicate_until_completion() {
     );
 }
 
-/// 关闭 session 取消可读操作，但状态型日志写入仍保留结果所有者。
+/// Closing the session cancels readable operations, but the results of state-based logs are still retained by the owner.
 #[test]
 fn session_cleanup_cancels_reads_and_preserves_log_receipt_owner() {
     let mut runtime = TerminalToolsRuntime::default();
@@ -490,7 +490,7 @@ fn session_cleanup_cancels_reads_and_preserves_log_receipt_owner() {
     assert!(runtime.is_current(&log));
 }
 
-/// 生命周期换代只静默旧 generation 的选区 Conflict；同代次真实冲突必须继续提示。
+/// The replacement of generations only occurs silently in the case of conflicts within the same generation. Real conflicts between generations must be continuously reported.
 ///
 /// @author kongweiguang
 #[test]
@@ -539,7 +539,7 @@ fn selection_conflict_is_suppressed_only_for_reconnect_generation_changes() {
     ));
 }
 
-/// 待写入日志状态的请求不能与旧状态读取并行，避免旧读回覆盖新状态。
+/// Requests that are to be logged cannot be processed concurrently with existing reads, to prevent the old data from overwriting the new data.
 #[test]
 fn log_mutation_has_priority_over_state_refresh() {
     let mut runtime = TerminalToolsRuntime::default();

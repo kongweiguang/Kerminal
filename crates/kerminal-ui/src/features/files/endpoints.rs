@@ -1,4 +1,4 @@
-//! 文件端点路径推导、名称校验、书签目标映射与脱敏错误文案辅助。
+//! File endpoint path derivation, name validation, bookmark target mapping, and error handling for masking purposes.
 //!
 //! @author kongweiguang
 
@@ -13,11 +13,11 @@ use kerminal_domain::{
 };
 
 use crate::locale;
-/// 按稳定错误类别选择英文安全文案，中文仍使用 application 统一的脱敏消息。
+/// Select the appropriate English safety message based on the type of stability errors. For Chinese messages, continue to use the standardized masking messages provided by the application.
 ///
 /// @author kongweiguang
 pub(super) fn localized_error(error: &AppError) -> String {
-    // 传输层以稳定英文上下文表达 TCP 建连失败；文件栏给出与连接面板一致的可操作说明。
+    // The Transport Layer indicates that TCP connection establishment failed. The file section provides operational instructions similar to those found in the connection panel.
     if error.public_message() == "SSH TCP connection failed" {
         return locale::text(
             "无法连接 SSH 主机，请检查网络、地址和端口后重试。",
@@ -50,7 +50,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
     locale::text(error.public_message(), english).to_string()
 }
 
-/// 临时文件标签取得独立 owner；没有匹配来源时拒绝打开，普通目标不需要租约。
+/// Temporary files are assigned a separate owner. Files without a valid source will not be opened. Ordinary targets do not require any leases.
 ///
 /// @author kongweiguang
 pub(super) fn retain_file_target_lease(
@@ -69,7 +69,7 @@ pub(super) fn retain_file_target_lease(
     lease.retain().map(Some)
 }
 
-/// 目标文件系统拥有名称规则，统一领域入口防止 UI 复制把远端名称变成本机路径。
+/// The target file system has a consistent naming convention. Using a unified domain entry helps prevent UI duplication, ensuring that remote names are converted into local paths correctly.
 ///
 /// @author kongweiguang
 pub(super) fn child_endpoint(endpoint: &FileEndpoint, name: &str) -> Option<FileEndpoint> {
@@ -84,7 +84,7 @@ pub(super) enum DirectoryPathError {
     Invalid,
 }
 
-/// 按 main 的路径输入语义解析新建目录目标；相对输入锚定当前目录，根路径保持禁止。
+/// Enter the path of the main directory to create a new directory for semantic analysis. The relative path should point to the current directory; the root path remains disabled.
 ///
 /// @author kongweiguang
 pub(super) fn create_directory_destination(
@@ -145,7 +145,7 @@ pub(super) fn create_directory_destination(
     }
 }
 
-/// 使用 POSIX 分隔符处理 SFTP 输入，避免本机 Windows 路径规则改写远端路径。
+/// Use POSIX separators to handle SFTP inputs, thereby avoiding any potential issues related to local Windows path rules interfering with remote paths.
 ///
 /// @author kongweiguang
 pub(super) fn resolve_remote_directory_input(current: &RemotePath, input: &str) -> String {
@@ -159,7 +159,7 @@ pub(super) fn resolve_remote_directory_input(current: &RemotePath, input: &str) 
     }
 }
 
-/// 将路径前置校验映射为短而可纠正的表单消息，不向用户暴露解析器内部错误。
+/// The path validation mechanism is represented as a short, easily understandable form message. This ensures that users are not exposed to any internal errors of the parser.
 ///
 /// @author kongweiguang
 pub(super) fn directory_path_error_message(error: DirectoryPathError) -> String {
@@ -183,7 +183,7 @@ pub(super) fn directory_path_error_message(error: DirectoryPathError) -> String 
     }
 }
 
-/// 从 endpoint 获取末级文件名；POSIX 远端路径按斜杠解析，不经过宿主路径规则。
+/// Get the final file name from the endpoint; POSIX remote paths are parsed using slashes, without going through the host path rules.
 pub(super) fn endpoint_name(endpoint: &FileEndpoint) -> Option<String> {
     match endpoint {
         FileEndpoint::Local { path } => path.file_name()?.to_str().map(str::to_owned),
@@ -197,7 +197,7 @@ pub(super) fn endpoint_name(endpoint: &FileEndpoint) -> Option<String> {
     }
 }
 
-/// 浏览与文件导航共用父目录推导，完整保留主机、运行时和容器身份，避免跨文件系统降级。
+/// Utilizes the same parent directory for browsing and file navigation. Maintains the host, runtime, and container identities accurately, preventing any degradation across different file systems.
 ///
 /// @author kongweiguang
 pub(crate) fn parent_endpoint(endpoint: &FileEndpoint) -> Option<FileEndpoint> {
@@ -223,7 +223,7 @@ pub(crate) fn parent_endpoint(endpoint: &FileEndpoint) -> Option<FileEndpoint> {
     }
 }
 
-/// 加载中以用户最新请求路径为刷新目标；成功响应提交后则使用已确认的浏览目录。
+/// During the loading process, the system will use the path specified in the user’s latest request as the target for refreshing. After a successful response is received, the system will use the confirmed browsing directory instead.
 ///
 /// @author kongweiguang
 pub(super) fn panel_refresh_target<'a>(
@@ -238,7 +238,7 @@ pub(super) fn panel_refresh_target<'a>(
     }
 }
 
-/// 加载开始时同步冻结请求 endpoint 与 generation，保证测试和异步列表回执遵守同一请求语义。
+/// The synchronization of the request endpoint and generation is initiated at the beginning of the loading process. This ensures that both testing and asynchronous list notifications follow the same request semantics.
 ///
 /// @author kongweiguang
 pub(super) fn begin_panel_load_request(
@@ -253,7 +253,7 @@ pub(super) fn begin_panel_load_request(
     *generation
 }
 
-/// 只有当前代次与其请求 endpoint 同时吻合时才允许回执结束 pending，迟到失败/取消不清新请求。
+/// Only when the current generation matches the requested endpoint at the same time, can the receipt be canceled and the request remain pending. Late requests or canceled requests will not be reissued.
 ///
 /// @author kongweiguang
 pub(super) fn finish_panel_load_request(
@@ -271,14 +271,14 @@ pub(super) fn finish_panel_load_request(
     true
 }
 
-/// 复用领域文件系统身份，避免队列定位与文件操作对主机或容器的判断分叉。
+/// Utilize the identity of the file system in the reuse domain, to avoid conflicts between queue positioning and file operations, which could lead to incorrect decisions regarding the host or container.
 ///
 /// @author kongweiguang
 pub(super) fn endpoint_same_filesystem(left: &FileEndpoint, right: &FileEndpoint) -> bool {
     left.same_filesystem(right)
 }
 
-/// 这里只排除跨目录和不可显示的名称；反斜杠在 POSIX 上合法，目标平台限制由 child_endpoint 核对。
+/// Only those names that cross directories or are not valid for display are excluded from the list. Backslashes are allowed in POSIX formats, and platform-specific restrictions are determined by the child endpoint.
 ///
 /// @author kongweiguang
 pub(super) fn valid_item_name(name: &str) -> bool {
@@ -289,7 +289,7 @@ pub(super) fn valid_item_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// 左侧工作区若声明主机锁，只允许 endpoint 保持在该连接身份下。
+/// If the workspace on the left side declares a host lock, only the endpoint is allowed to remain under that connection identity.
 ///
 /// @author kongweiguang
 pub(super) fn endpoint_matches_locked_host(
@@ -299,7 +299,7 @@ pub(super) fn endpoint_matches_locked_host(
     locked_host_id.is_none_or(|locked| endpoint.host_id() == Some(locked))
 }
 
-/// 从持久任务请求识别临时目标身份；重试不能根据当前面板猜测原任务连接。
+/// Identify temporary target identities through persistent task requests. Retries cannot rely on the current panel to guess the original task connection.
 ///
 /// @author kongweiguang
 pub(super) fn temporary_host_for_request(request: &TransferRequest) -> AppResult<Option<HostId>> {
@@ -324,7 +324,7 @@ pub(super) fn temporary_host_for_request(request: &TransferRequest) -> AppResult
     Ok(temporary_host)
 }
 
-/// 仅在 bookmark target 与当前目录的协议身份一致时构造导航 endpoint。
+/// The navigation endpoint is only created when the protocol identity of the bookmark target matches that of the current directory.
 pub(super) fn bookmark_endpoint(
     current: &FileEndpoint,
     bookmark: &FileBookmark,
@@ -356,7 +356,7 @@ pub(super) fn bookmark_endpoint(
     }
 }
 
-/// 将本机、SSH 和容器路径映射到独立书签作用域，路径为当前 directory 本身。
+/// Map the local machine, SSH, and container paths to separate bookmark scopes. The paths refer to the current directory itself.
 pub(super) fn bookmark_target(endpoint: &FileEndpoint) -> Option<(BookmarkTarget, String)> {
     match endpoint {
         FileEndpoint::Local { path } => Some((BookmarkTarget::Local, path.to_str()?.to_owned())),
@@ -382,7 +382,7 @@ pub(super) fn bookmark_target(endpoint: &FileEndpoint) -> Option<(BookmarkTarget
     }
 }
 
-/// 书签响应只有在请求代次仍有效且活动 endpoint 属于同一目标时才允许更新界面。
+/// The bookmark response can only be updated when the request generation is still valid and the active endpoint belongs to the same target.
 ///
 /// @author kongweiguang
 pub(super) fn bookmark_response_is_current(

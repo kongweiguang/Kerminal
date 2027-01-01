@@ -1,4 +1,4 @@
-//! 设置页「工具栏」分类的核心纯逻辑编辑回归：分区切换、5 方向面板位置、显隐、全部显示与恢复默认。
+//! In the "Toolbar" category of the settings page, the core logical operations for regression include: switching between partitions, adjusting the position of the 5-direction panel, enabling or disabling certain functions, displaying all options, and restoring default settings.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use super::{
     editable_toolbar_items,
 };
 
-/// 切换分区遵循每项合法分区约束：`ToggleHostSidebar` 拒绝放入 `LeftBottom` 与 `LeftBottomRight`，其余项可自由移动。
+/// Switching between partitions follows the rules applicable to each type of valid partition: `ToggleHostSidebar` cannot be placed in `LeftBottom` or `LeftBottomRight`. Other partitions can be moved freely.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,7 +58,7 @@ fn toolbar_settings_zone_switch_enforces_toggle_sidebar_constraint() {
     assert_eq!(settings.effective_zone(logs), ToolbarZone::LeftBottom);
 }
 
-/// 同组两项向后拖拽直接互换顺序（含可见区与已隐藏区），跨区拖入插入目标前。
+/// The two items in the same group can be directly swapped by dragging them backward. This includes both visible and hidden items. Drag these items into the target area before inserting them there.
 ///
 /// @author kongweiguang
 #[test]
@@ -73,7 +73,7 @@ fn toolbar_settings_drop_onto_swaps_two_items_forward_and_supports_hidden_bucket
         bucket_items(&settings, &editable, top_right),
         [sftp, palette]
     );
-    // 前项拖到后项上：必须插到目标之后，完成两项互换而不是原地不动。
+    // The previous item must be moved after the subsequent item. It’s necessary to insert itself behind the target item, thereby completing the exchange between both items, rather than staying in place unchanged.
     assert!(apply_drop_item_onto(
         &mut settings,
         &editable,
@@ -86,7 +86,7 @@ fn toolbar_settings_drop_onto_swaps_two_items_forward_and_supports_hidden_bucket
         [palette, sftp]
     );
 
-    // 反向拖回原位。
+    // Drag it back to its original position.
     assert!(apply_drop_item_onto(
         &mut settings,
         &editable,
@@ -99,7 +99,7 @@ fn toolbar_settings_drop_onto_swaps_two_items_forward_and_supports_hidden_bucket
         [sftp, palette]
     );
 
-    // 已隐藏区同组两项向后拖拽同样支持互换。
+    // In the hidden area, two items in the same group can be swapped by dragging them towards each other.
     assert!(apply_set_item_visible(
         &mut settings,
         &editable,
@@ -129,7 +129,7 @@ fn toolbar_settings_drop_onto_swaps_two_items_forward_and_supports_hidden_bucket
     );
 }
 
-/// 工具项支持完整 5 方向面板打开位置（上/下/左/右/悬浮框），切换立即生效且不损坏其它工具配置。
+/// The tool menu supports opening the panel in all five directions: up/down/left/right, or by hovering over the panel. This change takes effect immediately, and does not affect other tool configurations.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,7 +156,7 @@ fn toolbar_settings_supports_all_five_panel_placements() {
     }
 }
 
-/// 隐藏、全部显示与恢复默认闭环：允许隐藏全部可编辑项，全部显示恢复可见，恢复默认重置顺序、分区与方向。
+/// Hide, display all items, and restore the default end-to-end settings: Allows hiding all editable items, displays all items again, and restores the default order, partitions, and directions.
 ///
 /// @author kongweiguang
 #[test]
@@ -197,7 +197,7 @@ fn toolbar_settings_visibility_show_all_and_restore_default() {
     assert!(apply_show_all_editable(&mut settings, &editable));
     assert!(!settings.is_hidden(sftp));
     assert!(!settings.is_hidden(palette));
-    // 全部显示只恢复显隐，不重置用户的分区与方向偏好。
+    // All settings are displayed. Only the visibility of items is restored; user preferences for partitions and directions are not reset.
     assert_eq!(settings.effective_zone(sftp), ToolbarZone::TopLeft);
     assert_eq!(
         settings.effective_panel_placement(ToolRailToolId::Sftp),

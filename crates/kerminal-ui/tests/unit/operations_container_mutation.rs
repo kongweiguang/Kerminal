@@ -1,4 +1,4 @@
-//! 容器操作回执与宿主列表核对的状态回归。
+//! The status of checking the container operation receipt against the host list has returned.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::{
     },
 };
 
-/// 固定独立宿主和容器身份，测试不能依赖真实容器运行时。
+/// Fix the identity of the host and container. Tests cannot rely on the actual container during operation.
 ///
 /// @author kongweiguang
 fn container_operation(host: &HostId) -> ContainerOperation {
@@ -24,7 +24,7 @@ fn container_operation(host: &HostId) -> ContainerOperation {
     }
 }
 
-/// 没有回执的手动刷新不能提前释放正在执行的写操作。
+/// Manual refreshes without a receipt cannot release the ongoing write operations in advance.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn refresh_before_command_receipt_does_not_unlock_operation() {
     assert!(!tracker.begin(operation));
 }
 
-/// 回执前发出的读取即使在回执后返回，也不能作为随后写操作的核对快照。
+/// Reads performed before the receipt is issued cannot be used as a verification snapshot for subsequent write operations, even if they are returned after the receipt has been issued.
 ///
 /// @author kongweiguang
 #[test]
@@ -68,7 +68,7 @@ fn read_started_before_receipt_cannot_verify_later_outcome() {
     assert!(!tracker.blocks_scope(&Some(host), ContainerRuntime::Docker));
 }
 
-/// 未知结果和刷新失败必须保留重试门禁，成功回读后才交由用户判断下一步。
+/// For unknown results and failed refresh operations, the retry gate must be retained. Only after a successful read-back can the user decide what to do next.
 ///
 /// @author kongweiguang
 #[test]
@@ -98,7 +98,7 @@ fn unknown_outcome_stays_blocked_until_matching_refresh_succeeds() {
     assert!(!tracker.blocks_scope(&Some(host), ContainerRuntime::Docker));
 }
 
-/// 同名项目使用完整目录和配置身份展示动画，其他宿主可独立保留待核对操作。
+/// Projects with the same name use complete directories and configuration to display animations. Other hosts can independently retain the operations that need to be verified.
 ///
 /// @author kongweiguang
 #[test]

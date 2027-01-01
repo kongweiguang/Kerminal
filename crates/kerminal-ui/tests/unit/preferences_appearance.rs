@@ -1,4 +1,4 @@
-//! 外观控件的选择映射与响应式网格列宽投影回归。
+//! The selection mapping of appearance controls is related to the responsive grid column width projection regression.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use super::{
     settings_grid_rows,
 };
 
-/// 密度按钮的 ID、标签和写入枚举保持同序，避免显示选择与保存值发生错配。
+/// The ID, label, and enumeration value of the Density button remain in the same order, ensuring that the selected option matches the stored value. This helps prevent any discrepancies when displaying the options.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +38,7 @@ fn density_choices_keep_stable_labels_and_values() {
     );
 }
 
-/// 验证横向三选卡片网格在不同可读宽度下均分列宽、共享外缘且保持一致列间距。
+/// Verified that the horizontal three-choice card grid maintains consistent column width, shares its edges with other elements, and ensures uniform column spacing regardless of the reading width.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -48,7 +48,7 @@ fn appearance_choice_grid_distributes_columns_evenly(app: &mut gpui_kit::TestApp
     struct ChoiceRow(f32);
 
     impl Render for ChoiceRow {
-        /// 复用生产 `settings_grid_rows`，验证不同视口宽度下三列均分且不溢出父容器。
+        /// Reused production code `settings_grid_rows`. Verified that all three columns are evenly distributed across different window sizes, without any overflow occurring within the parent container.
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let items = ["choice-a", "choice-b", "choice-c"]
                 .into_iter()
@@ -94,7 +94,7 @@ fn appearance_choice_grid_distributes_columns_evenly(app: &mut gpui_kit::TestApp
     }
 }
 
-/// 背景铺放选项与既有可见名称和值保持一致，避免存储枚举和卡片顺序错位。
+/// The background styling options are set to match the existing visible names and values, ensuring that the order of storage enumeration and cards remains consistent.
 ///
 /// @author kongweiguang
 #[test]

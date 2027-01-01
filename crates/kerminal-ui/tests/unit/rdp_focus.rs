@@ -1,11 +1,11 @@
-//! RDP 键盘捕获必须只作用于真实焦点路径，并尊重模态与输入框。
+//! RDP keyboard capture must only apply to real focus paths and respect modals and input fields.
 //!
 //! @author kongweiguang
 
 use super::{KeybindingFocusScope, classify_focus_scope};
 use gpui_kit::KeyContext;
 
-/// 捕获路径优先于工作区；未捕获时沿用普通工作区快捷键。
+/// The capture path takes precedence over the workspace; when not captured, normal workspace shortcuts apply.
 #[test]
 fn rdp_captured_focus_scope_follows_canvas_context() {
     let context = |text| KeyContext::parse(text).expect("context");

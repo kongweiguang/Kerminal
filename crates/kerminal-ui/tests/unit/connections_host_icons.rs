@@ -1,4 +1,4 @@
-//! 主机类型图标单一定义源回归：核对各类型图标唯一性、编辑与导航映射一致以及资源包可达性。
+//! The icon for the host type must be defined uniquely. It is necessary to ensure that the icons of different types are unique, and that the mapping between icons and navigation functions is consistent. Additionally, it is important to ensure that the resources within the resource package are accessible.
 //!
 //! @author kongweiguang
 

@@ -1,4 +1,4 @@
-//! 工作区持久化恢复浮层的生产控件交互与隔离内存仓储。
+//! The workspace preserves the interaction and isolation of control elements related to the production of floating layers in memory storage.
 //!
 //! @author kongweiguang
 
@@ -35,7 +35,7 @@ use crate::{
     root::{RootView, workspace_files::WorkspaceFileRuntime},
 };
 
-/// 仅一个不可连接的内存端点可被打开，避免测试接触本机文件或真实 SSH。
+/// Only one non-connectable memory endpoint can be enabled. This prevents the test from accessing local files or actual SSH connections.
 fn endpoint() -> FileEndpoint {
     FileEndpoint::remote(HostId::parse("fixture-host").unwrap(), "/fixture/dirty.txt").unwrap()
 }
@@ -44,12 +44,12 @@ struct MemoryFile;
 
 #[async_trait]
 impl FileAccessProvider for MemoryFile {
-    /// 限定唯一虚拟文件，防止错误目标被当作测试输入。
+    /// It defines a unique virtual file, preventing incorrect targets from being used as test inputs.
     fn supports(&self, candidate: &FileEndpoint) -> bool {
         candidate == &endpoint()
     }
 
-    /// 目录枚举不属于此回归，意外调用应明确失败。
+    /// The directory enumeration does not belong to this regression. Unexpected calls should result in a clear failure.
     async fn list_directory(
         &self,
         _: CancellationToken,
@@ -58,7 +58,7 @@ impl FileAccessProvider for MemoryFile {
         Err(AppError::unsupported("memory fixture has no directories"))
     }
 
-    /// 文件正文只经编辑器读取，避免预览入口引入第二份状态。
+    /// The main content of the file is only read by the editor, thereby avoiding the introduction of a second state during the preview process.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -68,7 +68,7 @@ impl FileAccessProvider for MemoryFile {
         Err(AppError::unsupported("memory fixture has no previews"))
     }
 
-    /// 返回可编辑的内存正文，让脏稿由生产编辑器和用户输入产生。
+    /// Return to the editable memory text area, allowing raw drafts to be created by the production editor and users themselves.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -90,7 +90,7 @@ impl FileAccessProvider for MemoryFile {
         })
     }
 
-    /// 恢复工作区布局不应保存文件正文。
+    /// Reverting the workspace layout does not save the file contents.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -99,12 +99,12 @@ impl FileAccessProvider for MemoryFile {
         Err(AppError::unsupported("memory fixture cannot save files"))
     }
 
-    /// 不允许测试顺带创建真实目录。
+    /// It is not allowed to create actual directories as part of the testing process.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("memory fixture cannot mutate files"))
     }
 
-    /// 不允许测试顺带更改文件身份。
+    /// It is not allowed to change the file’s identity during testing.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -114,12 +114,12 @@ impl FileAccessProvider for MemoryFile {
         Err(AppError::unsupported("memory fixture cannot mutate files"))
     }
 
-    /// 不允许测试顺带修改文件权限。
+    /// It is not allowed to modify file permissions during testing.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("memory fixture cannot mutate files"))
     }
 
-    /// 布局恢复不能删除底层文件。
+    /// The layout cannot be restored without deleting the underlying files.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -134,12 +134,12 @@ struct NoBookmarks;
 
 #[async_trait]
 impl FileBookmarkRepository for NoBookmarks {
-    /// 不读取用户书签，保证 fixture 与实际配置根隔离。
+    /// Do not read user bookmarks, ensuring that the fixtures remain isolated from actual configuration settings.
     async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
 
-    /// 恢复布局不应写入书签。
+    /// The restored layout should not be bookmarked.
     async fn set(
         &self,
         _: CancellationToken,
@@ -177,7 +177,7 @@ struct MemoryWorkspaceRepository(Mutex<MemoryRepositoryState>);
 
 #[async_trait]
 impl WorkspaceSessionRepository for MemoryWorkspaceRepository {
-    /// 受控失败与当前内存值分开，确保失败回读不会伪造未提交结论。
+    /// Controlled failures should be separated from the current memory values to ensure that read-back of failed results does not lead to false conclusions.
     async fn load(&self, _: CancellationToken) -> AppResult<WorkspaceSessionLoad> {
         let mut state = self.0.lock().unwrap();
         state.read_count += 1;
@@ -188,7 +188,7 @@ impl WorkspaceSessionRepository for MemoryWorkspaceRepository {
         }
     }
 
-    /// 内存 CAS 校验当前 revision，并分别记录取消、失败和真正提交。
+    /// The memory CAS verification checks the current revision, and records the cancelation, failure, and actual submission separately.
     async fn save(
         &self,
         _: CancellationToken,
@@ -224,7 +224,7 @@ impl WorkspaceSessionRepository for MemoryWorkspaceRepository {
     }
 }
 
-/// 推进两个隔离执行器，避免把异步请求已投递误认为真实回执已处理。
+/// Advance both isolated executors to prevent misidentifying asynchronous requests as actually processed.
 fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..32 {
         visual.run_until_parked();
@@ -234,7 +234,7 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 从真实 Root 打开内存文件宿主，先建立可编辑正文再注入持久化故障。
+/// Open the memory file on the host from the real Root. First, create an editable text document, and then inject a persistent failure into it.
 fn fixture(app: &mut TestAppContext) -> (Runtime, Entity<RootView>, &mut VisualTestContext) {
     let (runtime, root, visual) =
         crate::root::external_auth::tests::host_file_workspace_fixture(app, |mut services| {
@@ -281,7 +281,7 @@ fn fixture(app: &mut TestAppContext) -> (Runtime, Entity<RootView>, &mut VisualT
     (runtime, root, visual)
 }
 
-/// 读取真实多行编辑器的无障碍值，比较完整正文而不只看 dirty 标志。
+/// Read the accessible values from the multi-line editor. Compare the entire text, rather than only focusing on the “dirty” flag.
 fn draft_text(visual: &mut VisualTestContext) -> String {
     visual.update(|window, app| {
         window.draw(app).clear(app);
@@ -307,7 +307,7 @@ fn draft_text(visual: &mut VisualTestContext) -> String {
     })
 }
 
-/// 对已绘制的生产按钮派发鼠标事件；缺失、歧义或不可点击均不能算作交互覆盖。
+/// Mouse events related to the selected production buttons have been triggered. However, buttons that are missing, ambiguous in function, or not accessible at all cannot be considered as valid interactive elements.
 fn click(visual: &mut VisualTestContext, id: &str, labels: Option<&[&str]>) {
     let id: ElementId = id.to_owned().into();
     let position = visual.update(|window, app| {
@@ -338,7 +338,7 @@ fn click(visual: &mut VisualTestContext, id: &str, labels: Option<&[&str]>) {
     visual.run_until_parked();
 }
 
-/// 只按真实控件树判断动作是否可见，不能把内部状态机映射冒充界面断言。
+/// It only determines whether an action is visible based on the actual control tree. It is not possible to map the internal state machine as an interface assertion.
 fn button_visible(visual: &mut VisualTestContext, id: &str) -> bool {
     let id: ElementId = id.to_owned().into();
     visual.update(|window, app| {
@@ -351,7 +351,7 @@ fn button_visible(visual: &mut VisualTestContext, id: &str) -> bool {
     })
 }
 
-/// 每个取消或失败都同时比较权威工作区、原编辑器实体和实际正文。
+/// For each cancel or failure, both the authoritative workspace, the original editor entity, and the actual text are compared.
 fn assert_retained(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -380,7 +380,7 @@ fn assert_retained(
     assert_eq!(draft_text(visual), draft);
 }
 
-/// 在真实文件宿主存在后安装待恢复回执，避免测试初始化绕过生产控制器。
+/// Install the receipts to be restored after the host of the actual file is available, to prevent test initialization from bypassing the production controller.
 fn install_recovery(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -413,7 +413,7 @@ fn install_recovery(
     (snapshot, editor_id, draft)
 }
 
-/// 读回失败和取消保存后必须保留完整文件草稿，只有再次点击才能提交 CAS。
+/// If the readback fails or the save is canceled, the complete file draft must be retained. Only by clicking again can the CAS be submitted.
 #[gpui_kit::test]
 fn unknown_readback_and_explicit_retry_use_production_buttons(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -529,7 +529,7 @@ fn unknown_readback_and_explicit_retry_use_production_buttons(app: &mut TestAppC
     assert_retained(&root, visual, &snapshot, editor_id, &draft);
 }
 
-/// 冲突覆盖必须经真实二次确认；取消和失败均不得替换布局或编辑正文。
+/// Conflicting overrides must be confirmed in person; neither canceling nor failing to complete the task should result in replacing the layout or editing the text.
 #[gpui_kit::test]
 fn conflict_overwrite_confirmation_preserves_draft_on_cancel_and_failure(app: &mut TestAppContext) {
     let (runtime, root, visual) = fixture(app);
@@ -641,8 +641,10 @@ fn conflict_overwrite_confirmation_preserves_draft_on_cancel_and_failure(app: &m
     assert_retained(&root, visual, &snapshot, editor_id, &draft);
 }
 
-/// 持久化恢复浮层可收起以让出终端视野；退出遇工作区阻断时重新展示真实原因，
-/// 顶栏退出失败提示必须位于标题栏下方且提供显式“放弃保存并退出”出口，防止卡死退出。
+/// The persistent recovery overlay can be hidden to free up the terminal's view; when exiting due
+/// to a workspace interruption, the real reason should be displayed again. The failure prompt for
+/// exiting from the top bar must be located below the title bar and should provide an explicit
+/// option to "abandon saving and exit" to prevent freezing during exit.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -672,7 +674,7 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
     );
     settle(&runtime, visual);
 
-    // 先完成一次核对，进入 ReadbackConfirmedUncommitted（复现用户截图中的状态）。
+    // First, complete a verification step, then proceed to the state of “ReadbackConfirmedUncommitted” (the same state as shown in the user’s screenshot).
     click(visual, "workspace-persistence-readback", None);
     settle(&runtime, visual);
     assert!(button_visible(
@@ -681,7 +683,7 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
     ));
     assert!(button_visible(visual, "workspace-persistence-dismiss"));
 
-    // 点击收起后浮层立即消失，但底层真实持久化状态与编辑器草稿不被篡改。
+    // After clicking the “Hide” button, the floating layer will immediately disappear. However, the underlying persistent state of the data and the editor’s draft remains unchanged.
     click(visual, "workspace-persistence-dismiss", None);
     settle(&runtime, visual);
     assert!(
@@ -699,8 +701,10 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
     });
     assert_retained(&root, visual, &snapshot, editor_id, &draft);
 
-    // 尝试退出：由于编辑器有脏稿先关闭编辑器脏稿检查以直达工作区保存门禁；
-    // 这里直接订阅 RootViewEvent，并通过退出准备失败路径验证顶栏位置与强退出口。
+    // Try to exit: Since the editor has dirty drafts, close the editor’s draft check function to
+    // directly save the changes in the workspace and exit through the gate. Here, simply subscribe
+    // to RootViewEvent, and verify the top bar position and the forced exit path during the failed
+    // exit process.
     let events = Rc::new(RefCell::new(Vec::new()));
     let _subscription = visual.update(|_, app| {
         let events = events.clone();
@@ -716,7 +720,7 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
     });
     settle(&runtime, visual);
 
-    // 退出准备失败应按真实 ReadbackConfirmedUncommitted 文案提示，且重新展开恢复浮层。
+    // If the exit preparation fails, the system should display the message “Real ReadbackConfirmedUncommitted”, and then re-open the floating layer to proceed with the recovery process.
     root.read_with(visual, |root, _| {
         let failure = root
             .quit_preparation_failure
@@ -735,7 +739,7 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
     assert!(button_visible(visual, "quit-preparation-force-exit"));
     assert!(button_visible(visual, "quit-preparation-cancel"));
 
-    // 退出失败提示栏按钮必须位于 36px 标题栏下方，避免与 macOS 交通灯或窗口控制重叠。
+    // The button for exiting the prompt bar must be located below the 36px-wide title bar, to avoid overlapping with the macOS traffic light or window controls.
     let force_exit_bounds = visual.update(|window, app| {
         window.draw(app).clear(app);
         gpui_kit::base::test_support::find(window, &[], &"quit-preparation-force-exit".into())
@@ -748,7 +752,7 @@ fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
         force_exit_bounds.origin.y
     );
 
-    // 点击“放弃保存并退出”应跳过失败的工作区落盘，经正常宿主收尾派发 QuitReady。
+    // Clicking "Abandon saving and exit" should skip the persistence to disk of failed workspace, and after proper cleanup by the host, QuitReady will be dispatched.
     click(visual, "quit-preparation-force-exit", None);
     settle(&runtime, visual);
     assert!(

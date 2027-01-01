@@ -1,4 +1,4 @@
-//! RDP 组合键在队列失败和修饰键已持有时的释放边界。
+//! Release boundaries for RDP combos when queueing fails or modifiers are already held.
 //!
 //! @author kongweiguang
 
@@ -11,12 +11,12 @@ struct FailShortcutRelease {
 }
 
 impl RdpSessionHandle for FailShortcutRelease {
-    /// 固定身份使测试只验证同一个会话的输入恢复。
+    /// A fixed identity keeps the test verifying input recovery for the same session only.
     fn session_id(&self) -> Uuid {
         Uuid::nil()
     }
 
-    /// 第三次发送模拟字母松开发生队列错误，后续释放允许成功。
+    /// The third send simulates a queue error on the letter release; subsequent releases are allowed to succeed.
     fn try_send_input(&self, command: RdpInputCommand) -> AppResult<()> {
         if self.attempts.fetch_add(1, Ordering::SeqCst) == 2 {
             return Err(AppError::infrastructure("test input queue failure"));
@@ -25,18 +25,18 @@ impl RdpSessionHandle for FailShortcutRelease {
         Ok(())
     }
 
-    /// 输入恢复测试不依赖事件流。
+    /// Input-recovery tests do not depend on the event stream.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         Box::new(EmptyStream)
     }
 
-    /// 此测试不创建实际协议资源。
+    /// This test creates no actual protocol resources.
     fn close_until(&self, _: Instant) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
         Box::pin(async { Ok(()) })
     }
 }
 
-/// 字母松开失败时仍释放 Windows 键，并将未释放的字母留给失焦清理。
+/// When the letter release fails, the Windows key is still released and the unreleased letter is left for focus-loss cleanup.
 #[gpui_kit::test]
 fn rdp_shortcut_failed_release_is_retained_for_cleanup(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -87,7 +87,7 @@ fn rdp_shortcut_failed_release_is_retained_for_cleanup(app: &mut TestAppContext)
     );
 }
 
-/// 已经按住的 Windows 修饰键由原输入路径管理，菜单不能提前释放它。
+/// An already-held Windows modifier is managed by the original input path; menus must not release it early.
 #[gpui_kit::test]
 fn rdp_shortcut_preserves_existing_windows_modifier(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);

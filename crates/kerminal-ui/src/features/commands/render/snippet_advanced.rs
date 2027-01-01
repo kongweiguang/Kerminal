@@ -1,4 +1,4 @@
-//! 片段补充元数据与上下文绑定编辑器。
+//! A tool for binding fragment supplementary metadata with the context.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::super::CommandsView;
 use super::snippets::compact_snippet_field;
 
 impl CommandsView {
-    /// 范围与标题同属编辑器首行；擦除按钮的 opaque 类型，避免 Rust 2024 隐式捕获 self/cx 借用。
+    /// The range and the title both belong to the first line of the editor. The erase button is of the opaque type, which prevents Rust 2024 from implicitly capturing the borrow of `self/cx`.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_scope_control(
@@ -81,7 +81,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 把片段元数据放在命令模板前常驻展示；紧凑上下文组沿用 main 的独立 16px 表单组间距。
+    /// The segment metadata is displayed directly before the command template. The compact context group uses the same 16px spacing as the main form group.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_editor_metadata(
@@ -197,7 +197,7 @@ impl CommandsView {
         }
     }
 
-    /// 说明和标签留在编辑表单末尾，贴合主分支的字段次序并保持完整可见。
+    /// Descriptions and tags are kept at the end of the editing form, in line with the order of fields in the main branch, ensuring that they remain fully visible.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_editor_text_details(
@@ -239,7 +239,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 低频元数据区集中展示策略，具体候选由菜单明确列出，避免用户靠连续循环猜选项。
+    /// The low-frequency metadata area is used to display strategies. The specific options are listed clearly in the menu, preventing users from having to guess them randomly.
     ///
     /// @author kongweiguang
     fn render_snippet_policy_controls(
@@ -336,7 +336,7 @@ impl CommandsView {
             )
     }
 
-    /// 绑定目标和类型保留为独立输入，Global 不读取或猜测当前工作区目标。
+    /// The binding of targets and types is retained as independent inputs. The Global does not read or guess the targets from the current workspace.
     ///
     /// @author kongweiguang
     fn render_snippet_context_bindings(
@@ -489,8 +489,9 @@ impl CommandsView {
     }
 }
 
-/// 字段标签为低频选项提供常驻名称，避免用户必须猜测 placeholder。
-/// 字段名称使用独立语义色，右栏根弹层与内嵌表单保持相同对比度。
+/// Provide permanent names for low-frequency options in the right rail, so users don't have to
+/// guess placeholders. Use distinct semantic colors for field names, and maintain the same contrast
+/// between the root popover in the right rail and the embedded form.
 ///
 /// @author kongweiguang
 fn field_label(
@@ -504,7 +505,7 @@ fn field_label(
         .min_w(super::super::ui_helpers::SNIPPET_ADVANCED_FIELD_MIN_WIDTH)
 }
 
-/// Compact 元数据固定两列，最窄字段宽度保护标签，最大宽度也让单独的 Global 控件保持半行。
+/// The Compact format requires two columns of metadata. The narrowest field width is used to accommodate labels, while the maximum width allows for a separate “Global” control to occupy half a line.
 ///
 /// @author kongweiguang
 fn compact_field_label(
@@ -518,7 +519,7 @@ fn compact_field_label(
         .max_w(super::super::ui_helpers::SNIPPET_ADVANCED_WIDE_MAX_WIDTH)
 }
 
-/// 来源标签仅映射领域枚举，未知值不会被伪装成通用范围。
+/// The source tags only correspond to specific categories. Unknown values will not be represented as general ranges.
 ///
 /// @author kongweiguang
 fn binding_kind_label(kind: SnippetContextBindingKind) -> gpui_kit::SharedString {
@@ -530,7 +531,7 @@ fn binding_kind_label(kind: SnippetContextBindingKind) -> gpui_kit::SharedString
     }
 }
 
-/// 范围文字直接对应允许的目标族，不改变底层约束。
+/// The range text directly corresponds to the allowed target species, without changing any underlying constraints.
 ///
 /// @author kongweiguang
 fn scope_label(scope: SnippetScope) -> gpui_kit::SharedString {
@@ -541,7 +542,7 @@ fn scope_label(scope: SnippetScope) -> gpui_kit::SharedString {
     }
 }
 
-/// 风险级别保持与领域值一一对应，包括显式未知状态。
+/// The risk levels correspond one-to-one with the respective domain values, including explicitly unknown states.
 ///
 /// @author kongweiguang
 fn risk_label(risk: SnippetRisk) -> gpui_kit::SharedString {
@@ -553,7 +554,7 @@ fn risk_label(risk: SnippetRisk) -> gpui_kit::SharedString {
     }
 }
 
-/// 默认动作只显示声明值，不触发插入或执行。
+/// By default, only the declaration values are displayed, and no insertion or execution actions are performed.
 ///
 /// @author kongweiguang
 fn default_action_label(action: SnippetDefaultAction) -> gpui_kit::SharedString {
@@ -563,7 +564,7 @@ fn default_action_label(action: SnippetDefaultAction) -> gpui_kit::SharedString 
     }
 }
 
-/// 空绑定说明只在确实无项目时出现，避免遗漏已存在的目标绑定。
+/// The empty binding description appears only when there are no items available for binding. This prevents missing any existing target bindings.
 ///
 /// @author kongweiguang
 fn bindings_is_empty(bindings: &[super::super::SnippetContextBindingInput]) -> bool {

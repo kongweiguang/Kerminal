@@ -1,4 +1,4 @@
-//! RDP 独占全屏意图和不占画布高度的顶部悬浮栏。
+//! RDP exclusive-fullscreen intents and the floating top bar that takes no canvas height.
 //!
 //! @author kongweiguang
 
@@ -30,14 +30,14 @@ use super::{
 };
 use crate::plugins::content::ContentInstanceIdentity;
 
-/// 动作携带内容代次，由宿主核对来源，迟到的旧视图不能切换新标签。
+/// Actions carry the content generation for the host to verify the source; a late old view cannot switch a new tab.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.rdp.toggleFullscreen", no_json, no_register)]
 pub(crate) struct ToggleRdpFullscreen {
     pub(crate) identity: ContentInstanceIdentity,
 }
 
-/// 悬浮栏只保存本次全屏会话的短暂交互状态，不进入持久化设置。
+/// The floating bar only holds transient interaction state for this fullscreen session and never enters persisted settings.
 #[derive(Default)]
 pub(super) struct FullscreenHud {
     pub(super) active: bool,
@@ -50,7 +50,7 @@ pub(super) struct FullscreenHud {
 }
 
 impl FullscreenHud {
-    /// 每次进入都从短暂展开开始，失效计时器不能影响下一次进入。
+    /// Every entry starts expanded transiently; stale timers must not affect the next entry.
     pub(super) fn set_active(&mut self, active: bool) {
         self.generation = self.generation.wrapping_add(1);
         self.active = active;
@@ -61,13 +61,13 @@ impl FullscreenHud {
         self.motion_allowed = false;
     }
 
-    /// 鼠标、固定和菜单各自保留展开资格，只有全部释放后才收起。
+    /// Mouse, pin, and menu each hold their own expansion claim; the bar collapses only after all of them release.
     fn revealed(&self) -> bool {
         self.active && (self.initial_reveal || self.hovered || self.pinned || self.open_menus != 0)
     }
 }
 
-/// 捕获与非捕获共用严格组合，额外修饰键不被误当作全屏意图。
+/// Captured and non-captured modes share the strict combination, so extra modifiers are never misread as a fullscreen intent.
 pub(super) fn is_fullscreen_shortcut(key: &Keystroke) -> bool {
     let modifiers = key.modifiers;
     modifiers.control
@@ -79,7 +79,7 @@ pub(super) fn is_fullscreen_shortcut(key: &Keystroke) -> bool {
 }
 
 impl RdpSessionView {
-    /// 工具栏和画布只提交原内容实例的意图，宿主再核验活动标签及实例代次。
+    /// The toolbar and canvas only submit intents for the original content instance; the host then validates the active tab and instance generation.
     pub(super) fn request_fullscreen(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(identity) = &self.content_identity {
             window.dispatch_action(
@@ -91,14 +91,14 @@ impl RdpSessionView {
         }
     }
 
-    /// 全屏只改变窗口内投影，计时器以代次拒绝退出或重新进入后的旧回调。
+    /// Fullscreen only changes the in-window projection; timers use generations to reject stale callbacks after exit or re-entry.
     pub(crate) fn set_fullscreen(&mut self, fullscreen: bool, cx: &mut Context<Self>) {
         if self.fullscreen.active == fullscreen {
             return;
         }
         self.fullscreen.set_active(fullscreen);
         if fullscreen {
-            // 只在显示目标变化时读取系统偏好，不让远端帧刷新反复调用平台接口。
+            // Read the system preference only when the display target changes, so remote frame refreshes never repeatedly hit the platform API.
             self.fullscreen.motion_allowed = crate::ui_motion::motion_allowed(cx.reduce_motion());
             let generation = self.fullscreen.generation;
             cx.spawn(async move |this, cx| {
@@ -117,7 +117,7 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 重连保留画面和退出入口；断开、失败或正在关闭时必须恢复窗口外壳。
+    /// Reconnecting keeps the picture and the exit entry; on disconnect, failure, or closing the window shell must be restored.
     pub(crate) fn fullscreen_available(&self) -> bool {
         !self.is_closing()
             && matches!(
@@ -126,7 +126,7 @@ impl RdpSessionView {
             )
     }
 
-    /// 菜单打开期间保留触发器，防止鼠标移入菜单时整个 Popover 被卸载。
+    /// Keep the trigger alive while the menu is open, so moving the mouse into the menu never unmounts the whole Popover.
     pub(super) fn fullscreen_menu_changed(&mut self, menu: u8, open: bool, cx: &mut Context<Self>) {
         if !self.fullscreen.active {
             return;
@@ -141,7 +141,7 @@ impl RdpSessionView {
     }
 }
 
-/// 绝对定位的命中区只覆盖顶部中央，远端画布不因工具栏展开而重排。
+/// The absolutely positioned hit area only covers the top center; the remote canvas never reflows because of toolbar expansion.
 pub(super) fn render(
     view: &RdpSessionView,
     window: &mut Window,
@@ -263,7 +263,7 @@ pub(super) fn render(
             .child(fullscreen_button(view, compact, cx));
         hud = hud.max_w_full();
         if view.fullscreen.motion_allowed && !cx.reduce_motion() {
-            // 动画只影响透明度，画布尺寸和鼠标命中始终使用最终几何。
+            // The animation only affects opacity; canvas size and mouse hit-testing always use the final geometry.
             hud = hud.child(bar.with_animation(
                 "rdp-fullscreen-reveal",
                 Animation::new(crate::theme::UI_TRANSITION_DURATION),

@@ -1,4 +1,4 @@
-//! 运维各能力区块的独立读取状态与过期请求防护。
+//! Independent reading status of various operational capabilities, along with protection against expired requests.
 //!
 //! @author kongweiguang
 
@@ -22,8 +22,10 @@ use super::{OperationsSection, TmuxDetailState};
 
 const SERVER_HISTORY_CAPACITY: usize = 60;
 
-/// 只比较会话身份，客户端数、活动时间和工作目录变化不能把正常确认变成过期确认。
-/// 创建时间与 target_ref 一并核对，防止 tmux server 重启后复用原 ID。
+/// Only the session identity is compared. The number of clients, active time, and changes in the
+/// working directory do not cause the normal confirmation to become an expired confirmation. The
+/// creation time should be checked together with target_ref to prevent the tmux server from reusing
+/// the original ID after restarting.
 /// @author kongweiguang
 pub(super) fn tmux_confirmation_session_matches(
     expected: &TmuxSession,
@@ -37,9 +39,11 @@ pub(super) fn tmux_confirmation_session_matches(
     })
 }
 
-/// 同目标换 pane 后 kill 回执被视图代次抑制；仅在提交时详情确属确认会话且身份包含
-/// 创建时间时冻结清理门禁。缺少稳定身份时宁可保留旧详情，避免把重建的同 ID 会话
-/// 误当成已删除对象，也避免改动新 pane 的状态、确认或当前选中会话。
+/// After switching panes with the same target, the kill receipt is suppressed by the viewing
+/// generation. Only when the session is confirmed and the identity includes the creation time, will
+/// the gate be frozen and cleared. If a stable identity is not available, it is better to retain
+/// the old details to avoid mistaking the recreated session with an already deleted object. It also
+/// prevents changing the status of the new pane, confirming or selecting the current session.
 /// @author kongweiguang
 pub(super) struct TmuxKilledDetailGuard {
     target: TmuxTarget,
@@ -49,8 +53,10 @@ pub(super) struct TmuxKilledDetailGuard {
 }
 
 impl TmuxKilledDetailGuard {
-    /// 详情投影与确认会话必须指向同一 ID，且确认会话带创建时间；否则无法证明旧详情
-    /// 就是本次成功删除的对象，后续清理会误伤重选或重建后的同 ID 会话。
+    /// The details of the session must point to the same ID, and the confirmation session should
+    /// include a creation time. Otherwise, it will be impossible to prove that the old details
+    /// correspond to the object that was successfully deleted. Subsequent cleanup operations may
+    /// accidentally affect sessions with the same ID after reselection or reconstruction.
     /// @author kongweiguang
     pub(super) fn freeze(
         target: &TmuxTarget,
@@ -72,14 +78,20 @@ impl TmuxKilledDetailGuard {
         })
     }
 
-    /// 成功回执只有完整目标、目标代次、详情代次和选中会话全部未变，且当前列表仍能用
-    /// 现有确认匹配核对原会话身份时才允许清理；快速重选、目标变化或身份不明均保守保留。
+    /// Only when the complete target, generation, detailed generation, and selected sessions remain
+    /// unchanged, and the current list is still usable, can the confirmation be cleared. Clearing
+    /// is only allowed after verifying the identity of the original session. In cases where quick
+    /// reselection, changes in targets, or unknown identities occur, the records are retained as a
+    /// precaution.
     ///
-    /// tmux 的 `session_created` 只有秒级精度，server 快速重启可能复用 ID、名称、
-    /// target 与创建时间。身份碰撞时列表刷新不会重载详情，详情代次仍停在冻结值，
-    /// 因此这里清掉的只能是提交时那份已删除会话的旧窗口/capture；任何重新选择或
-    /// 窗口/分屏列表重新载入都会递增代次并阻止清理。单独的 capture 读取不递增代次，
-    /// 但仍受目标/视图门禁约束，且清理后不会被旧回执写回新目标。
+    /// The `session_created` of tmux only has second-level precision. A quick restart of the server
+    /// may reuse the ID, name, target, and creation time. When identities collide, the list refresh
+    /// does not reload details; the generation remains frozen at the current value. Therefore, what
+    /// is cleared here is only the old window/capture of the deleted session when it was submitted.
+    /// Any reselection or reloading of the window/spill pane list will increment the generation and
+    /// prevent cleanup. Individual capture operations do not increment the generation, but are
+    /// still subject to the constraints of the target/view gate. Additionally, after cleanup, the
+    /// new target will not be written back with the old record.
     /// @author kongweiguang
     pub(super) fn can_clear(
         &self,
@@ -103,9 +115,12 @@ impl TmuxKilledDetailGuard {
     }
 }
 
-/// tmux 写回执可能在同一目标的 pane 切换、隐藏或 A→B→A 之后才到达；身份必须同时
-/// 绑定完整查询目标和本次操作，否则迟到结果会串到其它 profile/socket，或覆盖另一
-/// 次操作留下的提示。这里只表达身份，不携带执行状态，也不触发任何重放。
+/// The tmux return message may take some time to reach the user’s screen, especially if the user
+/// switches panes, hides windows, or performs operations in a sequence of A→B→A. The identity must
+/// be associated with both the entire query target and the current operation. Otherwise, delayed
+/// messages might be mixed up with other profiles/sockets, or overwrite the notifications from
+/// previous operations. This example only represents the identity, without any execution status
+/// information, and does not trigger any replaying of events.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -116,8 +131,10 @@ pub(super) enum TmuxMutationIdentity {
     Detach { session_id: String },
 }
 
-/// 离开原目标后仍待投递的一次写回执；只保存文案，恢复时消费一次即移除，
-/// 避免返回旧目标时重新执行写操作或重复播放历史提示。
+/// After leaving the original target, a write-back receipt is still pending delivery. Only the
+/// content is saved; when restored, only one consumption operation is performed, and the object is
+/// removed from memory. This prevents the need to perform write operations again or repeat the
+/// notification process when returning to the old target.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -127,22 +144,31 @@ pub(super) struct TmuxMutationFeedback {
     pub(super) message: String,
 }
 
-/// 待投递写回执只保留固定条数：正常使用中同时离开的目标极少，超过上限说明已有更早
-/// 的历史结果，淘汰最早一条即可保持有界；这里不引入按目标累积的集合或持久化。
+/// The number of write-back receipts that can be retained for delivery is limited. In normal usage,
+/// there are very few cases where targets need to be removed from the list immediately. If the
+/// limit is exceeded, it means that there are already older historical results available; in such
+/// cases, simply removing the oldest result will suffice to maintain a finite size of the list. No
+/// cumulative storage or persistence mechanisms are used here.
 ///
 /// @author kongweiguang
 pub(super) const TMUX_DEFERRED_FEEDBACK_CAPACITY: usize = 8;
 
-/// 暂存溢出或同身份覆盖丢弃未展示结果时递增的丢失计数；只记条数，不保存被丢文案，
-/// 因此状态上界仍为常数，不会随历史目标累积。
+/// The number of lost items is incremented when results are discarded due to overflow or
+/// overlapping with other entries. Only the total number of items is counted, and the actual text
+/// content is not saved. Therefore, the upper limit on the status remains constant, and does not
+/// increase over time as historical data accumulates.
 ///
 /// @author kongweiguang
 pub(super) type TmuxFeedbackLosses = usize;
 
-/// 同一完整目标与同一操作的旧回执由新回执覆盖，避免重试或重复提交累积；
-/// 超出容量时淘汰最早一条。被覆盖或淘汰的条目都尚未展示过，静默丢弃会让
-/// 用户把“只有最新结果”误读成“只有这一条结果”，因此每次丢弃都递增丢失计数，
-/// 由视图在下次可见时机以显式提示告知，不在这里伪造投递或自动重放。
+/// The old feedback messages related to the same target and operation will be overwritten by the
+/// new ones. This prevents unnecessary retries or duplicate submissions. When capacity limits are
+/// reached, the oldest entry will be removed. All entries that are overwritten or removed have not
+/// yet been displayed. If these entries are discarded silently, users may misinterpret “only the
+/// latest results” as meaning “there is only one result”. Therefore, each time an entry is
+/// discarded, the number of lost entries increases. The view will notify users explicitly when the
+/// next available result becomes available. No fake deliveries or automatic re-rendering of data is
+/// allowed here.
 ///
 /// @author kongweiguang
 pub(super) fn defer_tmux_feedback(
@@ -167,8 +193,11 @@ pub(super) fn defer_tmux_feedback(
     *losses = losses.saturating_add(dropped);
 }
 
-/// 把丢弃计数格式化成一次性显式提示；只报条数与原因，不携带目标或结果归属，
-/// 避免把其它目标被丢弃的结果伪投成当前目标的结果，也不据此重放任何写操作。
+/// Format the discard count as a one-time explicit message. Only report the number of items
+/// discarded along with the reasons for discarding them. Do not include information about the
+/// target or result’s origin. This prevents falsely reporting the results of discarding items that
+/// belong to other targets, and also avoids reperforming any write operations based on such
+/// information.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_feedback_loss_notice(count: TmuxFeedbackLosses) -> String {
@@ -179,8 +208,12 @@ pub(super) fn tmux_feedback_loss_notice(count: TmuxFeedbackLosses) -> String {
     .to_string()
 }
 
-/// 返回目标时一次取走该目标的全部待投递提示，按到达顺序拼接后移除；取走即消失，
-/// 保证只显示一次、不自动重放写操作，也不会把其它目标的失败或未知结果串过来。
+/// When returning to the target, all of the notifications related to that target are retrieved at
+/// once. These notifications are then concatenated in the order they were received, and
+/// subsequently removed from the system. Once the notifications are retrieved, they disappear from
+/// display. It is ensured that each notification is displayed only once; no automatic replay of
+/// write operations occurs, and any failed or unknown results of other targets are not included in
+/// the display.
 ///
 /// @author kongweiguang
 pub(super) fn take_deferred_tmux_feedback(
@@ -199,7 +232,7 @@ pub(super) fn take_deferred_tmux_feedback(
     (!messages.is_empty()).then(|| messages.join("\n"))
 }
 
-/// 服务器详情只切换展示投影，不重复探测或丢弃同一目标的采样历史。
+/// The server details only display the projected results, without duplicating measurements or discarding any samples from the same target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ServerInfoPanel {
     #[default]
@@ -208,7 +241,7 @@ pub(super) enum ServerInfoPanel {
     Processes,
 }
 
-/// 资源页和概览历史共享接口范围，默认聚焦主链路并保留显式扩展筛选。
+/// The resource page and overview share the same interface scope. By default, the main link is focused, while explicit extended filtering is retained.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,7 +252,7 @@ pub(in crate::features::operations) enum ServerNetworkFilter {
     Virtual,
 }
 
-/// 磁盘列表筛选范围；默认隐藏虚拟与环回挂载点，用户可随时切换查看全部挂载。
+/// Disk list filtering range; by default, virtual and loop-mounted points are hidden. Users can switch to view all mounted items at any time.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,7 +262,7 @@ pub(in crate::features::operations) enum ServerDiskFilter {
     All,
 }
 
-/// 判断文件系统是否为虚拟、内存或环回设备，默认磁盘视图过滤以突出真实存储卷。
+/// Determines whether the file system represents a virtual, memory-based, or loopback device. By default, disk views are filtered to highlight actual storage volumes.
 ///
 /// @author kongweiguang
 pub(super) fn is_virtual_disk_filesystem(filesystem: &str, mount: &str) -> bool {
@@ -244,7 +277,7 @@ pub(super) fn is_virtual_disk_filesystem(filesystem: &str, mount: &str) -> bool 
         || mount_lower.starts_with("/snap/")
 }
 
-/// 按筛选范围返回磁盘切片引用；主筛选全被过滤时保留原始条目，避免页面误判为空。
+/// Return disk slice references based on the specified filtering criteria. If all primary filters are satisfied, the original entries will be retained, preventing the page from being mistakenly marked as empty.
 ///
 /// @author kongweiguang
 pub(super) fn filtered_disks(
@@ -267,7 +300,7 @@ pub(super) fn filtered_disks(
     }
 }
 
-/// Compose YAML 页内预览的进入来源，供返回按钮与 Escape 一次回到来源页或原页签。
+/// In the YAML composition page, preview the entry source. This allows for the use of a back button to navigate back to the original page or tab.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,7 +311,7 @@ pub(in crate::features::operations) enum ComposeYamlOrigin {
     List,
 }
 
-/// 网络接口按名称归类，未知命名保持为物理接口以免隐藏定制网卡。
+/// Network interfaces are categorized by name. Those with unknown names are still considered as physical interfaces, to avoid hiding custom-designed network cards.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,7 +323,7 @@ pub(super) enum ServerNetworkRole {
     Virtual,
 }
 
-/// 将 Linux 常见桥接、回环、隧道和虚拟接口前缀映射到展示角色。
+/// Maps common Linux bridging, loopback, tunneling, and virtual interface prefixes to corresponding roles in the interface configuration.
 ///
 /// @author kongweiguang
 pub(super) fn network_interface_role(name: &str) -> ServerNetworkRole {
@@ -317,7 +350,7 @@ pub(super) fn network_interface_role(name: &str) -> ServerNetworkRole {
     }
 }
 
-/// 先按 main 的速率或计数排名全部接口，再筛选角色；无物理接口时取排名最高的非回环接口。
+/// First, sort all interfaces based on their throughput or number of calls. Then, filter out those interfaces that belong to certain roles. If there are no physical interfaces available, then choose the highest-ranked interface that isn’t a loopback interface.
 ///
 /// @author kongweiguang
 pub(super) fn filtered_network_rates<'a>(
@@ -388,7 +421,7 @@ pub(super) fn filtered_network_rates<'a>(
     }
 }
 
-/// 容器状态筛选使用领域状态，不从本地化 status 文本推断运行态。
+/// Container state filtering uses domain-specific states, and does not rely on localized status texts to determine the running state of containers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ContainerStatusFilter {
     #[default]
@@ -396,7 +429,7 @@ pub(super) enum ContainerStatusFilter {
     Running,
 }
 
-/// 已确认的容器变更请求是 UI 与 Root live-context gate 之间的单一参数快照。
+/// The confirmed container change request is a single parameter snapshot between the UI and the Root live-context gate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContainerMutationRequest {
     pub(super) target: ContainerTarget,
@@ -404,7 +437,7 @@ pub struct ContainerMutationRequest {
     pub(super) force: bool,
 }
 
-/// 历史点只保存 Fast 层真实采样值；缺失字段保持 None，不能被画成零。
+/// Historical data only preserves the true sampling values at the Fast level; missing fields are set to None, and cannot be represented as zero.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ServerInfoHistorySample {
     pub(super) sampled_at_unix_ms: u64,
@@ -414,14 +447,14 @@ pub(super) struct ServerInfoHistorySample {
     pub(super) transmit_bytes_per_second: Option<f64>,
 }
 
-/// 慢速资源序列保存真实层级时间；无效或缺失读数作为断点而非零值。
+/// The slow-speed resource sequence preserves the actual hierarchical time values. Invalid or missing readings are represented as breakpoints, rather than zero values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ServerInfoMetricSample {
     pub(super) sampled_at_unix_ms: u64,
     pub(super) value: Option<f64>,
 }
 
-/// 每个面板实例保存自己的有界采样队列，目标变化会清除旧目标曲线。
+/// Each panel instance maintains its own bounded sampling queue. Any changes to the target will cause the old target curve to be cleared.
 #[derive(Default)]
 pub(super) struct ServerInfoHistory {
     target: Option<ServerInfoTarget>,
@@ -433,7 +466,7 @@ pub(super) struct ServerInfoHistory {
     last_gpu_at_unix_ms: Option<u64>,
 }
 
-/// Compose 项目分组保留容器原始顺序，未带项目标签的容器单独归类。
+/// Containers in the Compose project groups are maintained in their original order. Containers without any project tags are categorized separately.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ContainerProjectGroup {
     pub(super) project: Option<String>,
@@ -443,7 +476,7 @@ pub(super) struct ContainerProjectGroup {
 }
 
 impl ServerInfoHistory {
-    /// 各层级只在自身采样时间前进时新增点；概览网络曲线复用 Primary 接口及主分支回退规则。
+    /// Each level only adds new points when its sampling time progresses; the overview network curve reuses the Primary interface and the main branch fallback rules.
     ///
     /// @author kongweiguang
     pub(super) fn record(&mut self, snapshot: &ServerInfoSnapshot) -> bool {
@@ -500,7 +533,7 @@ impl ServerInfoHistory {
             if let Some(disk) = disk
                 && self.disk_mount.as_deref() != Some(disk.mount.as_str())
             {
-                // 不把不同挂载点的容量拼成一条曲线；当前卡片始终对应同一文件系统。
+                // Do not combine the capacities of different mount points into a single curve; the current card always corresponds to the same file system.
                 self.disk_samples.clear();
                 self.disk_mount = Some(disk.mount.clone());
             }
@@ -543,7 +576,7 @@ impl ServerInfoHistory {
         recorded
     }
 
-    /// 只有仍在加载的当前票据才能同时完成快照并写入曲线，迟到结果不污染历史目标。
+    /// Only the current ticket that is still being loaded can simultaneously complete the snapshot process and write data to the curve. Late results will not contaminate the historical targets.
     ///
     /// @author kongweiguang
     pub(super) fn complete_if_current(
@@ -559,14 +592,14 @@ impl ServerInfoHistory {
         section.complete(ticket, Ok(snapshot))
     }
 
-    /// 返回真实历史点，渲染层只负责呈现且不能改写采样时间。
+    /// Return to the actual historical point. The render layer is only responsible for presenting the results and cannot alter the sampling time.
     ///
     /// @author kongweiguang
     pub(super) fn samples(&self) -> &VecDeque<ServerInfoHistorySample> {
         &self.samples
     }
 
-    /// 目标切换或重置时彻底清空全部历史曲线，避免旧目标或已失效曲线串入新目标。
+    /// When the target is switched or reset, all historical data is completely cleared, preventing any old targets or outdated curves from being incorporated into the new target.
     ///
     /// @author kongweiguang
     pub(super) fn clear(&mut self) {
@@ -579,7 +612,7 @@ impl ServerInfoHistory {
         self.last_gpu_at_unix_ms = None;
     }
 
-    /// 返回磁盘慢采样时间序列供图表悬停提示读取。
+    /// Return the time series data of slow disk readings for use in graphical representations and hover-based notifications.
     ///
     /// @author kongweiguang
     #[cfg_attr(
@@ -590,14 +623,14 @@ impl ServerInfoHistory {
         &self.disk_samples
     }
 
-    /// 返回 GPU 采样时间序列供图表悬停提示读取。
+    /// Return the GPU sampling time series for further analysis through chart hover notifications.
     ///
     /// @author kongweiguang
     pub(super) fn gpu_samples(&self) -> &VecDeque<ServerInfoMetricSample> {
         &self.gpu_samples
     }
 
-    /// 返回当前磁盘历史曲线对应的挂载点名称。
+    /// Returns the name of the mount point corresponding to the current disk's historical curve.
     ///
     /// @author kongweiguang
     #[cfg_attr(
@@ -608,7 +641,7 @@ impl ServerInfoHistory {
         self.disk_mount.as_deref()
     }
 
-    /// 返回最近一次磁盘慢采样时间戳（Unix 毫秒）。
+    /// Returns the timestamp of the last slow disk sampling event (in Unix milliseconds).
     ///
     /// @author kongweiguang
     #[cfg_attr(
@@ -619,7 +652,7 @@ impl ServerInfoHistory {
         self.last_disk_at_unix_ms
     }
 
-    /// 返回最近一次 GPU 采样时间戳（Unix 毫秒）。
+    /// Returns the timestamp of the last GPU sampling event (in Unix milliseconds).
     ///
     /// @author kongweiguang
     #[cfg_attr(
@@ -631,14 +664,14 @@ impl ServerInfoHistory {
     }
 }
 
-/// 只有位于物理百分比范围内的读数进入趋势；越界数据作为断点而不被夹成边界值。
+/// Only those readings that fall within the specified physical percentage range are considered for analysis as potential trends. Data that exceeds these boundaries is treated as breakpoints, and not considered part of the boundary values.
 ///
 /// @author kongweiguang
 fn bounded_percent(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
 }
 
-/// 汇总有限非负读数，跳过单接口缺测；该方向完全未知时保留趋势断点。
+/// Summarize the values of all non-negative variables. Skip those variables for which no data is available from any interface. Retain trend breakpoints when the direction of the trend is completely unknown.
 ///
 /// @author kongweiguang
 fn sum_network_rates(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
@@ -657,7 +690,7 @@ fn sum_network_rates(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     (count > 0).then_some(sum)
 }
 
-/// 只汇总 Primary 接口读数；某个方向缺测时保留空值，避免其它角色流量冒充主链路。
+/// Only the readings from the Primary interface are summarized. If a certain direction is missing, it is left as null to prevent other roles from using this path as the main link.
 ///
 /// @author kongweiguang
 fn primary_network_rate_totals(
@@ -670,7 +703,7 @@ fn primary_network_rate_totals(
     (receive, transmit)
 }
 
-/// 让各层级曲线共享有界窗口，不以循环刷新次数推导真实时间。
+/// Allow curves at all levels to share a bounded window, without relying on the number of loop refreshes to determine the actual time.
 ///
 /// @author kongweiguang
 fn trim_history<T>(samples: &mut VecDeque<T>) {
@@ -679,7 +712,7 @@ fn trim_history<T>(samples: &mut VecDeque<T>) {
     }
 }
 
-/// 将时间戳和量程内数据映射到 0–1 绘图区；缺失或越界样本由调用方作为抬笔断点处理。
+/// Map the timestamp and data within the specified range to the 0–1 coordinate system. Missing or out-of-bounds samples will be handled by the caller as pen-up breakpoints.
 ///
 /// @author kongweiguang
 pub(super) fn time_series_position(
@@ -709,7 +742,7 @@ pub(super) fn time_series_position(
     Some((x.clamp(0.0, 1.0), y))
 }
 
-/// 速率沿用 main 的字节换算与单位标签；首个快照尚无差分时明确显示采样中。
+/// The rate follows the byte conversion and unit labels used in the main configuration. When there is no difference between the first snapshot and previous snapshots, it does not show any sampling during the process.
 ///
 /// @author kongweiguang
 pub(super) fn network_rate_label(value: Option<f64>) -> String {
@@ -732,7 +765,7 @@ pub(super) fn network_rate_label(value: Option<f64>) -> String {
     }
 }
 
-/// 按领域运行状态和实际可搜索字段筛选容器；“已停止”只包含可辨认的终态/未启动态。
+/// Filter containers based on their operational status and available search fields. The “Stopped” category only includes containers that are no longer running.
 ///
 /// @author kongweiguang
 pub(super) fn filter_containers(
@@ -783,7 +816,7 @@ pub(super) fn filter_containers(
         .collect()
 }
 
-/// 从同一行标签构造完整 Compose 目标；缺字段时不合并项目，也不合成执行范围。
+/// Construct a complete Compose target from the same row of tags. If any fields are missing, the items will not be merged, and the execution scope will also remain unchanged.
 ///
 /// @author kongweiguang
 pub(super) fn compose_target(container: &ContainerSummary) -> Option<ComposeProjectTarget> {
@@ -793,12 +826,12 @@ pub(super) fn compose_target(container: &ContainerSummary) -> Option<ComposeProj
         runtime: container.target.runtime,
         project: metadata.project.clone()?,
         working_dir: metadata.working_dir.clone()?,
-        // config_files 的原始顺序可能表达叠加语义，因此既不排序也不归一化。
+        // The original order of elements in config_files may represent overlapping semantics. Therefore, these elements are neither sorted nor normalized.
         config_files: (!metadata.config_files.is_empty()).then(|| metadata.config_files.clone())?,
     })
 }
 
-/// 将容器按完整 ComposeProjectTarget 精确分组；不完整元数据逐项保留，standalone 仍聚合。
+/// The containers are precisely grouped according to the complete ComposeProjectTarget structure. Incomplete metadata is retained individually, while standalone instances remain aggregated.
 ///
 /// @author kongweiguang
 pub(super) fn group_container_projects(
@@ -824,7 +857,7 @@ pub(super) fn group_container_projects(
         } else if !compose_group {
             groups.iter_mut().find(|group| !group.compose_group)
         } else {
-            // 项目名相同但工作目录或配置文件缺失时无法证明执行目标相同，保持独立行组。
+            // When project names are the same, but the working directories or configuration files are missing, it’s not possible to ensure that the execution goals are also the same. In such cases, it’s necessary to keep each group of projects as independent entities.
             None
         };
         if let Some(group) = existing_group {
@@ -841,7 +874,7 @@ pub(super) fn group_container_projects(
     groups
 }
 
-/// 停止或拆除后仍按完整目标补回空项目；同名不同目录、配置顺序或主机绝不合并。
+/// After stopping or removing certain items, empty entries should be restored to their original positions. Items with the same name but in different directories, or those with different configuration orders, will never be merged together.
 pub(super) fn group_container_projects_with_retained(
     containers: Vec<ContainerSummary>,
     projects: &[ComposeProjectTarget],
@@ -863,7 +896,7 @@ pub(super) fn group_container_projects_with_retained(
     groups
 }
 
-/// 单独嵌入 ToolRail 的面板锁定自己的 section；完整工作台仍可自由切换。
+/// Panels embedded directly in ToolRail can lock their own sections; the full workbench remains accessible and can be switched between freely.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SectionSelection {
     active: OperationsSection,
@@ -871,7 +904,7 @@ pub(super) struct SectionSelection {
 }
 
 impl SectionSelection {
-    /// 完整工作台默认显示服务器区，并允许导航改变选择。
+    /// The complete workspace defaults to displaying the server area, and allows for navigation to change the selected option.
     pub(super) const fn dashboard() -> Self {
         Self {
             active: OperationsSection::ServerInfo,
@@ -879,7 +912,7 @@ impl SectionSelection {
         }
     }
 
-    /// 独立面板锁定到指定区块，避免被其它 Rail 槽位中的视图状态影响。
+    /// The independent panel is locked to the specified block, ensuring that it remains unaffected by the view states of other rail slots.
     pub(super) const fn fixed(section: OperationsSection) -> Self {
         Self {
             active: section,
@@ -887,7 +920,7 @@ impl SectionSelection {
         }
     }
 
-    /// 只允许完整工作台切换 section，返回值表示活动内容确实改变。
+    /// Only complete switching between workstations is allowed. The return value indicates that the content has indeed changed.
     pub(super) fn select(&mut self, section: OperationsSection) -> bool {
         if self.fixed || self.active == section {
             return false;
@@ -896,55 +929,57 @@ impl SectionSelection {
         true
     }
 
-    /// 返回当前绘制的能力区块。
+    /// Returns the currently drawn capability block.
     pub(super) const fn active(self) -> OperationsSection {
         self.active
     }
 
-    /// 判断实例是否是固定区块面板。
+    /// Determine whether the instance operates on a fixed block panel.
     pub(super) const fn is_fixed(self) -> bool {
         self.fixed
     }
 
-    /// 固定面板的刷新只命中自身区块；完整工作台使用 `None` 表示刷新全部。
+    /// The refresh of a fixed panel only affects the block itself. For the entire workbench, `None` indicates that all elements should be refreshed.
     pub(super) const fn refresh_scope(self) -> Option<OperationsSection> {
         if self.fixed { Some(self.active) } else { None }
     }
 
-    /// 转发状态订阅只由完整工作台或专属 Ports 面板持有。
+    /// Forwarded subscription status can only be held by the full dashboard or the dedicated Ports panel.
     pub(super) const fn watches_forwards(self) -> bool {
         !self.fixed || matches!(self.active, OperationsSection::PortForwards)
     }
 }
 
-/// 每个 section 独立加载，避免 tmux 或容器失败遮蔽其他可用监控数据。
+/// Each section is loaded independently, ensuring that failures in tmux or containers do not interfere with other available monitoring data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SectionPhase {
-    /// 目标尚未读取。
+    /// The target has not been read yet.
     NotLoaded,
-    /// 请求正在执行；已有快照可继续展示并标注为旧数据。
+    /// The request is in progress; any existing snapshots can continue to be displayed and marked as old data.
     Loading,
-    /// 最近一次读取成功。
+    /// The last read was successful.
     Ready,
-    /// 最近一次读取失败；旧快照仍保留供用户识别和重试。
+    /// The last read failed; the old snapshot is still retained for users to identify and retry.
     Failed,
-    /// 当前查询被取消；旧快照保留，空结果仍不冒充成功。
+    /// The current query has been canceled; the old snapshot remains retained, and no results are returned, which still does not count as a successful operation.
     Cancelled,
 }
 
-/// 当前 section 的请求票据；取消令牌让目标切换和重复刷新可协作终止旧请求。
+/// The request ticket for the current section; the cancel token allows the target to switch and refresh repeatedly, enabling collaborative termination of old requests.
 #[derive(Clone)]
 pub(super) struct LoadTicket {
-    /// 发起请求时选中的目标世代。
+    /// The target generation selected when the request was initiated.
     pub(super) target_generation: u64,
-    /// 同一目标下每次刷新递增的请求序号。
+    /// The request number increases with each refresh under the same target.
     pub(super) request_id: u64,
-    /// 由 section 持有并在新请求/目标切换时取消。
+    /// It is held by the section and canceled when there is a switch between new requests/targets.
     pub(super) cancellation: CancellationToken,
 }
 
-/// section 内的数据与失败状态分离，失败时不把未能读取误报成空结果。
-/// 底层复用 `primitives::RequestGate` 维护单调非零代次与析构取消，不再重复手写令牌管理。
+/// The data within a section is separated from the failure status. In case of failure, false
+/// positives due to unreadable data are not treated as empty results. The underlying mechanism uses
+/// `primitives::RequestGate` to maintain a monotonic non-zero generation and cancellation process
+/// for destructors. There is no need to manually manage tokens anymore.
 ///
 /// @author kongweiguang
 pub(super) struct SectionState<T> {
@@ -956,8 +991,10 @@ pub(super) struct SectionState<T> {
     gate: crate::primitives::RequestGate,
 }
 
-/// 共享详情面板只接受最近一次点击的回执，并在新请求到来时取消旧操作。
-/// 直接复用 `primitives::RequestGate` 维护单调非零代次与析构取消，不再重复手写令牌状态机。
+/// The sharing details panel only accepts the receipt of the most recent click, and cancels old
+/// operations when new requests arrive. The `primitives::RequestGate` is reused directly to
+/// maintain a continuous generation and cancellation process; there is no need to manually write
+/// the token state machine again.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -966,25 +1003,28 @@ pub(super) struct LatestRequestState {
     in_flight: bool,
 }
 
-/// 单次详情请求的票据；取消令牌同时传入 application 用例。
+/// The ticket for a single use case request; the cancel token is also submitted in the application use case.
 #[derive(Clone)]
 pub(super) struct LatestRequestTicket {
     inner: crate::primitives::RequestTicket,
     pub(super) cancellation: CancellationToken,
 }
 
-/// 记录视图离开后可能已变更的明确目标，返回时必须重新读取权威快照。
+/// After the record view leaves, there may be changes to the target. When returning, it is necessary to read the authoritative snapshot again.
 #[derive(Default)]
 pub(super) struct DirtyOperationTargets {
     containers: Vec<(Option<HostId>, ContainerRuntime)>,
-    /// 只记录当前完整 tmux 查询目标的未核对状态。目标重置本身会丢弃旧快照并重新置为
-    /// 未确认，因此离开目标时无需为历史目标保留 dirty；切回同一目标后即使首次读取失败
-    /// 或仅探测到能力不可用，该标记仍会保留，激活时继续重试。这样状态有固定上界，也不
-    /// 会丢失写后未知结果的恢复机会。
+    /// It only records the unverified status of the current complete tmux query targets. When a
+    /// target is reset, it discards the old snapshot and re-attributes it as unverified. Therefore,
+    /// there is no need to retain the “dirty” flag for historical targets when leaving the target.
+    /// Even if the first read fails or only indicates that the capability is unavailable, this flag
+    /// will still be retained and will continue to be retried upon activation. This ensures that
+    /// the state has a fixed upper limit, and also prevents the loss of opportunities for recovery
+    /// in case of unknown results after writing.
     tmux_target: Option<TmuxTarget>,
 }
 
-/// tmux 回执分开决定查询目标级列表刷新与 pane 级状态更新，避免新 pane 丢失旧目标的脏列表。
+/// tmux separates the processes of querying the target list and updating the state of individual panes. This ensures that new panes do not lose information about old targets, thereby avoiding any issues related to dirty lists.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -994,7 +1034,7 @@ pub(super) struct TmuxMutationDisposition {
 }
 
 impl DirtyOperationTargets {
-    /// 将迟到容器回执绑定原 host/runtime；只有当前语义目标相同才允许立即刷新。
+    /// Binding the delay notification for containers to the original host/runtime is required. Only when both semantic targets match is immediate refresh allowed.
     pub(super) fn container_mutation_completed(
         &mut self,
         target_host: Option<HostId>,
@@ -1006,7 +1046,7 @@ impl DirtyOperationTargets {
         target_host.as_ref() == current_host.as_ref() && target_runtime == current_runtime
     }
 
-    /// 记录容器运行时可能被外部终端修改，等待对应目标的权威读取确认状态。
+    /// It is recorded that the container's state may be modified by external terminals during operation. It is necessary to wait for authoritative confirmation from the corresponding target before proceeding.
     pub(super) fn mark_container_dirty(
         &mut self,
         host_id: Option<HostId>,
@@ -1021,7 +1061,7 @@ impl DirtyOperationTargets {
         }
     }
 
-    /// 同一容器目标重新读取成功后才清除脏标记，失败快照不会被当成已核对。
+    /// The dirty flag will only be cleared after the target of the same container is successfully reread. Snapshots that fail will not be considered verified.
     pub(super) fn container_refreshed(
         &mut self,
         host_id: &Option<HostId>,
@@ -1031,7 +1071,7 @@ impl DirtyOperationTargets {
             .retain(|(host, candidate)| host != host_id || *candidate != runtime);
     }
 
-    /// 判断指定宿主与运行时是否存在尚未经权威刷新核对的容器变更。
+    /// Determine whether there are any container changes on the specified host that have not been updated by an authoritative source.
     ///
     /// @author kongweiguang
     pub(super) fn container_is_dirty(
@@ -1044,11 +1084,14 @@ impl DirtyOperationTargets {
             .any(|(host, candidate)| host == host_id && *candidate == runtime)
     }
 
-    /// 将迟到 tmux 回执绑定原查询目标；只有完整 `TmuxTarget` 一致才刷新当前列表，
-    /// pane 状态仍只接受原视图代次，避免 Local profile 或 socket 不同目标互相刷新。
+    /// Bind the delayed tmux receipt to the original query target. Only when the `TmuxTarget` is
+    /// complete, will the current list be refreshed. The pane status still only accepts the same
+    /// generation as before, to avoid conflicts between different targets of Local profile or
+    /// socket.
     ///
-    /// 旧目标回执不进入缓存：切回旧目标时，目标重置会先把它重新标为未确认并强制
-    /// 读取，因此无需保留无限历史，也不会丢掉失败后的激活重试机会。
+    /// Old target receipts are not cached: When switching back to an old target, the target is
+    /// reset and marked as unconfirmed again. As a result, there’s no need to retain an infinite
+    /// amount of historical data, and any attempts at retrying after failures are also not lost.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_mutation_completed(
@@ -1069,21 +1112,21 @@ impl DirtyOperationTargets {
         }
     }
 
-    /// 记录当前完整查询目标的未核对状态；新的真实目标重置会覆盖它，历史目标不累积。
+    /// Records the uncorrected status of the current target. Any subsequent resets of the target will overwrite this information. Historical data will not be retained.
     ///
     /// @author kongweiguang
     pub(super) fn mark_tmux_dirty(&mut self, target: TmuxTarget) {
         self.tmux_target = Some(target);
     }
 
-    /// 只有仍属于当前完整查询目标的未确认状态才算 dirty。
+    /// Only those unconfirmed items that still belong to the current complete query target can be considered “dirty”.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_is_dirty(&self, target: &TmuxTarget) -> bool {
         self.tmux_target.as_ref() == Some(target)
     }
 
-    /// 同一完整查询目标成功刷新后清除当前未确认状态；失败、其它目标或旧票据不得代办。
+    /// Once a complete query target is successfully refreshed, any currently unconfirmed targets will be cleared. Failed queries, other targets, or outdated tickets cannot be processed as replacements.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_refreshed(&mut self, target: &TmuxTarget) {
@@ -1094,7 +1137,7 @@ impl DirtyOperationTargets {
 }
 
 impl LatestRequestState {
-    /// 开始新请求时先取消上一请求，避免迟到的网络结果覆盖用户刚选中的对象。
+    /// When starting a new request, it is necessary to cancel the previous request to prevent late network results from overwriting the objects that the user has just selected.
     ///
     /// @author kongweiguang
     pub(super) fn begin(&mut self) -> LatestRequestTicket {
@@ -1107,14 +1150,14 @@ impl LatestRequestState {
         }
     }
 
-    /// 只接受当前仍在执行的请求票据，防止关闭、重试或目标切换后的旧结果回写。
+    /// Only accepts requests that are still being processed. This prevents the writing of old results after the system has been shut down, retried, or switched to a different target.
     ///
     /// @author kongweiguang
     pub(super) fn is_current(&self, ticket: &LatestRequestTicket) -> bool {
         self.in_flight && self.gate.accepts(&ticket.inner)
     }
 
-    /// 完成当前请求并释放活跃标记；不误取消已正常返回的令牌，避免混淆取消态观测。
+    /// Complete the current request and release the active marker. Do not accidentally cancel the tokens that have already been returned, to avoid confusion in observing the cancel state.
     ///
     /// @author kongweiguang
     pub(super) fn complete(&mut self, ticket: &LatestRequestTicket) -> bool {
@@ -1125,7 +1168,7 @@ impl LatestRequestState {
         true
     }
 
-    /// 目标上下文变化时撤销进行中的请求，且让其票据立即失效。
+    /// When the target context changes, the ongoing requests will be canceled, and their related tickets will become invalid immediately.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending(&mut self) {
@@ -1137,7 +1180,7 @@ impl LatestRequestState {
 }
 
 impl<T> SectionState<T> {
-    /// 创建尚未读取的能力区块；没有数据时 UI 必须展示待加载而非成功空列表。
+    /// Created a capability block that has not yet been read. When there is no data available, the UI should display an indicator indicating that the data is being loaded, rather than showing an empty list.
     ///
     /// @author kongweiguang
     pub(super) fn new() -> Self {
@@ -1151,7 +1194,7 @@ impl<T> SectionState<T> {
         }
     }
 
-    /// 开始新请求并撤销旧刷新，保留同一目标上次成功数据供明确的 stale 状态呈现。
+    /// Start a new request and cancel the previous refresh operation. The data from the last successful attempt will remain intact, allowing for the representation of the stale state.
     ///
     /// @author kongweiguang
     pub(super) fn begin(&mut self, target_generation: u64) -> LoadTicket {
@@ -1167,8 +1210,10 @@ impl<T> SectionState<T> {
         }
     }
 
-    /// 已有快照时的后台静默轮询不将阶段闪成 Loading，避免页头状态点与文案周期抖动；
-    /// 尚无快照的首次采样仍走显式 Loading 阶段。
+    /// For systems that already have snapshots, the background polling will not convert the stage
+    /// into “Loading” state, to avoid inconsistencies in the page header status and text cycles.
+    /// For the first samples without snapshots, the process will still proceed through the explicit
+    /// “Loading” stage.
     ///
     /// @author kongweiguang
     pub(super) fn begin_background(&mut self, target_generation: u64) -> LoadTicket {
@@ -1185,7 +1230,7 @@ impl<T> SectionState<T> {
         }
     }
 
-    /// 只接收当前目标和当前请求的回执，较晚结束的旧请求不能覆盖新结果。
+    /// It only receives acknowledgments for current targets and requests. Older requests that end later cannot override the new results.
     ///
     /// @author kongweiguang
     pub(super) fn complete(&mut self, ticket: &LoadTicket, result: Result<T, String>) -> bool {
@@ -1207,8 +1252,10 @@ impl<T> SectionState<T> {
         true
     }
 
-    /// 结束仍当前的取消请求并保留最近成功数据，避免区块永久停留在 loading。
-    /// 后台静默刷新被取消且已有快照时保持原阶段，避免状态点抖动。
+    /// Cancel the ongoing cancel requests and retain the most recently successful data, to prevent
+    /// the block from remaining in the loading state indefinitely. The background will silently
+    /// refresh canceled requests, and those with existing snapshots will remain in their original
+    /// state, avoiding jitter in the status points.
     ///
     /// @author kongweiguang
     pub(super) fn cancel(&mut self, ticket: &LoadTicket) -> bool {
@@ -1224,7 +1271,7 @@ impl<T> SectionState<T> {
         true
     }
 
-    /// 目标切换时取消未完成读取并清除旧目标数据，避免错误目标被展示成当前状态。
+    /// When switching targets, any unfinished reads are canceled, and old target data is cleared to prevent incorrect targets from being displayed as the current state.
     ///
     /// @author kongweiguang
     pub(super) fn reset(&mut self, target_generation: u64) {
@@ -1236,43 +1283,43 @@ impl<T> SectionState<T> {
         self.error = None;
     }
 
-    /// 返回当前数据快照；失败时数据可能来自上一次成功刷新。
+    /// Return the current data snapshot; if there is a failure, the data may come from the last successful refresh.
     pub(super) fn data(&self) -> Option<&T> {
         self.data.as_ref()
     }
 
-    /// 返回区块加载阶段，调用方据此分别呈现空、加载、成功或错误状态。
+    /// Return to the block loading phase. The caller will then display either an empty state, a loading state, a successful state, or an error state.
     pub(super) const fn phase(&self) -> SectionPhase {
         self.phase
     }
 
-    /// 判断区块当前是否存在在途请求（包含显式加载与后台静默轮询）。
+    /// Determine whether there are any ongoing requests for the current block (including explicit loading and background polling processes).
     ///
     /// @author kongweiguang
     pub(super) const fn is_loading(&self) -> bool {
         matches!(self.phase, SectionPhase::Loading) || self.background_loading
     }
 
-    /// 判断区块是否处于后台静默刷新中，供渲染层决定是否保持安静状态点。
+    /// Determine whether the block is in a background silent refresh mode, so that the rendering layer can decide whether to keep it in this quiet state.
     ///
     /// @author kongweiguang
     pub(super) const fn is_background_loading(&self) -> bool {
         self.background_loading
     }
 
-    /// 验收与单元测试只读请求代次，以真实生产读取判断折叠或换 pane 是否意外发起刷新。
+    /// The acceptance and unit testing read requests are handled at the generation level. The decision to collapse or switch panes is based on actual production readings, to avoid unexpected refreshes.
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
     pub(super) fn acceptance_request_id(&self) -> u64 {
         self.gate.generation()
     }
 
-    /// 返回最后一次读取失败的脱敏展示文本。
+    /// Returns the masking text that failed to be read last time.
     pub(super) fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
-    /// 判断回执是否仍属于最近一次请求，防止切目标后晚到结果污染当前面板。
+    /// Determine whether the receipt still corresponds to the most recent request. This helps prevent late results from affecting the current dashboard display after the target has been changed.
     ///
     /// @author kongweiguang
     pub(super) fn is_current(&self, ticket: &LoadTicket) -> bool {
@@ -1281,8 +1328,9 @@ impl<T> SectionState<T> {
             && (self.phase == SectionPhase::Loading || self.background_loading)
     }
 
-    /// 取消 section 请求并立刻失效旧票据，避免等待迟到回执时一直显示 Loading。
-    /// 后台静默刷新取消且已有快照时保持原阶段不闪烁。
+    /// Cancel the section request and immediately invalidate the old tickets, so as to avoid
+    /// displaying “Loading” indefinitely while waiting for delayed receipts. When canceling a
+    /// ticket that already has a snapshot, keep the original stage unchanged to prevent flickering.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending(&mut self) {
@@ -1298,13 +1346,13 @@ impl<T> SectionState<T> {
 }
 
 impl<T> Default for SectionState<T> {
-    /// 新 section 与显式未读取状态一致，不用默认空集合冒充一次成功查询。
+    /// The new section corresponds to the explicitly marked “not read” states. There’s no need to use an empty collection as a substitute for a successfully completed query.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// 将 section 请求同时绑定到页面任务追踪和目标取消令牌，取消时主动通知底层用例。
+/// Bind the section request to both the page task tracking and the cancel token. Notify the underlying use case actively when canceling.
 pub(super) async fn run_section_request<T, F, Fut>(
     executor: ApplicationTaskExecutor,
     request_cancellation: CancellationToken,
@@ -1322,7 +1370,7 @@ where
         .await
 }
 
-/// 将执行器取消与 UI 目标取消合并，保持应用任务边界而不要求 tokio 宏特性。
+/// Cancel the execution of the executor and the cancellation of the UI target together, maintaining the boundaries of the application tasks without requiring any tokio macro features.
 pub(super) async fn run_cancellable_request<T, F, Fut>(
     application_cancellation: CancellationToken,
     request_cancellation: CancellationToken,

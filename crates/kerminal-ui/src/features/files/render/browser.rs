@@ -1,4 +1,4 @@
-//! 文件双栏面板的路径栏、工具栏和目录列表。该模块只投影现有 FileService 状态。
+//! The path bar, toolbar, and directory list in the dual-column panel of the file interface. This module only displays information related to the current FileService state.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ use super::super::drag_drop::{
 use super::super::{FileListNavigation, FileSort, FileSortColumn};
 use super::{FilesPane, asset_icon_button, icon_button};
 
-/// 单个目录面板的动作视图快照，宽窄布局共用同一份选择、目标和测量后的工具栏状态。
+/// The snapshot of the action view in the single directory panel shows that both wide and narrow layouts share the same toolbar state after selection, targeting, and measurement.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -66,7 +66,7 @@ struct FileActionsView<'a> {
     view_mode: super::super::view_mode::FilesViewMode,
 }
 
-/// 一行文件展示所需的列表位置、选择状态和主题，事件仍回到 FilesPane 用例。
+/// A single file displays the required list positions, selection states, and themes. The event still returns to the FilesPane use case.
 ///
 /// @author kongweiguang
 struct FileEntryRowView {
@@ -86,7 +86,7 @@ struct FileEntryRowView {
     theme: ThemeTokens,
 }
 
-/// 表头与目录行共享断点：极窄时优先名称，320px 起显示时间，400px 起显示大小，540px 起显示权限。
+/// Breakpoints are shared between header rows and directory entries: When the width is very narrow, names take precedence; when the display width reaches 320px, display time is displayed; when the display width reaches 400px, display size is shown; when the display width reaches 540px, display permissions are displayed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,7 +96,7 @@ struct FileTableColumns {
     permissions: bool,
 }
 
-/// 目录面板尺寸决定表格列，避免缩窄时压缩大小和权限等辨识字段。
+/// The size of the table panel determines the number of columns in the table. It’s important to avoid compressing fields such as size and permissions when the panel is reduced in size.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,7 +104,7 @@ struct FileBrowserLayout {
     columns: FileTableColumns,
 }
 
-/// 路径栏控件只接收本次渲染所需快照，避免把导航状态和主题拆成脆弱的位置参数。
+/// The path bar control only receives the snapshots required for this render, avoiding breaking up the navigation state and themes into fragile positional parameters.
 ///
 /// @author kongweiguang
 struct FilePathBarView<'a> {
@@ -123,7 +123,7 @@ struct FilePathBarView<'a> {
     theme: ThemeTokens,
 }
 
-/// 书签菜单的四种互斥状态，加载中必须优先于缓存项或旧错误。
+/// There are four mutually exclusive states for the bookmark menu. During loading, the bookmark must be processed before any cached items or previous errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BookmarkMenuState<'a> {
     Loading,
@@ -132,7 +132,7 @@ enum BookmarkMenuState<'a> {
     Items(&'a [super::super::FileBookmark]),
 }
 
-/// 将请求状态压成唯一菜单分支，避免旧错误或成功缓存遮住当前加载结果。
+/// The request status is stored as a unique menu item, ensuring that old errors or successful results do not obscure the current loading results.
 ///
 /// @author kongweiguang
 fn bookmark_menu_state<'a>(
@@ -151,7 +151,7 @@ fn bookmark_menu_state<'a>(
     }
 }
 
-/// 路径和动作固定分成两排；跟随控制只出现在可绑定当前 SSH pane 的紧凑右栏。
+/// The paths and actions are divided into two separate rows; the follow control is only available in the compact right rail where it can be bound to the current SSH pane.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,7 +160,7 @@ enum FileBrowserToolbarRow {
     Actions,
 }
 
-/// 双排工具栏的唯一布局投影，渲染器与回归测试共用顺序和紧凑 SSH 能力判断。
+/// The unique layout projection of the double-barreled toolbar allows for shared order between the renderer and regression testing, as well as a compact SSH capability judgment.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,7 +170,7 @@ struct FileBrowserToolbarProjection {
 }
 
 impl FileBrowserToolbarProjection {
-    /// 固定路径先于动作，避免窄栏将地址与操作挤入同一行；跟随仅适用于紧凑 SSH 目标。
+    /// Fixed paths are specified before actions, to prevent narrow columns from squeezing the address and action together in the same line. This feature is only applicable to compact SSH targets.
     ///
     /// @author kongweiguang
     fn for_endpoint(compact_layout: bool, endpoint: &FileEndpoint) -> Self {
@@ -181,7 +181,7 @@ impl FileBrowserToolbarProjection {
     }
 }
 
-/// 一个可排序列的轻量绘制快照，列样式与当前排序状态一起传递，不改变排序语义。
+/// A lightweight drawing snapshot that can be sorted. The column style is transmitted together with the current sorting state, without changing the sorting semantics.
 ///
 /// @author kongweiguang
 struct SortableHeadingView {
@@ -194,7 +194,7 @@ struct SortableHeadingView {
     theme: ThemeTokens,
 }
 
-/// 文件浏览表头与目录行共用的列宽与显示断点，集中维护以防止两处错位。
+/// The column width used by both the file header and the directory entries is managed collectively, ensuring that there are no misalignments between them. This approach helps to prevent errors caused by incorrect spacing between these elements.
 const MENU_OFFSET_PX: f32 = 6.;
 const COL_MODIFIED_MIN_PANEL_WIDTH: f32 = 320.;
 const COL_SIZE_MIN_PANEL_WIDTH: f32 = 400.;
@@ -204,7 +204,7 @@ const COL_SIZE_WIDTH: f32 = 68.;
 const COL_MODIFIED_WIDTH: f32 = 92.;
 
 impl FileTableColumns {
-    /// 极窄面板隐藏时间以保留文件名，较宽时沿用 main 的大小和权限列断点。
+    /// When the panel is extremely narrow, the hiding time is extended to retain the file name. When the panel is wider, the size and permissions columns of the main panel are still used as the breakpoint.
     ///
     /// @author kongweiguang
     fn for_width(width: Pixels) -> Self {
@@ -217,7 +217,7 @@ impl FileTableColumns {
 }
 
 impl FileBrowserLayout {
-    /// 只按面板宽度投影元数据列；动作条固定为同一组高频按钮，不随宽度换组。
+    /// The metadata columns are displayed along the width of the panel. The action bars consist of a fixed set of buttons, and do not change groups depending on the width of the panel.
     ///
     /// @author kongweiguang
     fn for_width(width: Pixels) -> Self {
@@ -227,21 +227,21 @@ impl FileBrowserLayout {
     }
 }
 
-/// 文件浏览动作栏图标按钮的共享尺寸，随密度和 `rem` 等比缩放，防止窄栏折行或硬编码像素。
+/// The icon buttons in the file browsing toolbar have a shared size, which scales proportionally with the density and `rem`. This ensures that the buttons never become too narrow or require hard-coded pixel values.
 ///
 /// @author kongweiguang
 fn toolbar_button_size(theme: ThemeTokens) -> Pixels {
     theme.metrics.icon_size + theme.metrics.gap
 }
 
-/// 列表行与树形行共用的复选框槽宽，保证列表表头「名称」与文件名左缘精确对齐。
+/// The checkbox slots used by both list rows and tree-structured rows ensure that the “Name” column in the list header is precisely aligned with the left edge of file names.
 ///
 /// @author kongweiguang
 fn entry_checkbox_width(theme: ThemeTokens) -> Pixels {
     theme.metrics.icon_size * (18. / 16.)
 }
 
-/// 轻量化工具栏图标按钮：采用无重描边方框的 `ghost` 形态，统一尺寸与不折行，仅在禁用时柔和降透明。
+/// Lightweight toolbar icons and buttons: Use `ghost` format with no extra border effects. They have uniform sizes and do not break lines when displayed. Their transparency is reduced only when disabled.
 ///
 /// @author kongweiguang
 fn toolbar_icon_button(button: Button, size: Pixels, disabled: bool) -> Button {
@@ -252,7 +252,7 @@ fn toolbar_icon_button(button: Button, size: Pixels, disabled: bool) -> Button {
         .when(disabled, |button| button.opacity(0.45))
 }
 
-/// 工具栏动作组之间的细竖分隔线，统一线宽、高度、水平留白与语义边框色。
+/// The vertical separators between toolbar actions have consistent line width, height, horizontal spacing, and semantic border colors.
 ///
 /// @author kongweiguang
 fn toolbar_divider(id: String, height: Pixels, theme: ThemeTokens) -> impl IntoElement {
@@ -267,8 +267,10 @@ fn toolbar_divider(id: String, height: Pixels, theme: ThemeTokens) -> impl IntoE
         .bg(theme.border)
 }
 
-/// 视图、类型筛选和窄栏次要动作共享菜单，保证目录栏缩窄时命令仍可访问。
-/// 在途删除只禁用对应菜单动作，保留导航、刷新与其它工具的可用性。
+/// The menu also includes actions for viewing options, type filtering, and narrow-column display.
+/// This ensures that commands remain accessible even when the directory list is reduced in size.
+/// Deletion operations are only disabled for the relevant menu items, while navigation, refreshing,
+/// and other functions remain available.
 ///
 /// @author kongweiguang
 fn render_file_more_menu(
@@ -465,12 +467,18 @@ fn render_file_more_menu(
     .into_any_element()
 }
 
-/// 路径和操作统一为两排；紧凑模式仅显示当前终端目标，工具栏和列按当前面板实际 bounds 分档。
-/// 紧凑右栏复用 rail 自身外壳，独立边框只属于文件列表卡；中央工作区继续用 endpoint 边界显示活动面板。
-/// 浏览器根层只绘制一次内容阅读面，路径、表头和目录行透出该面以避免透明度重复累积。
-/// 键盘焦点留在列表 owner；实际行、虚拟尺寸和翻页共用当前帧的缩放行高。
-/// 同目录刷新保留已提交清单；导航到其它目录时不冒用旧清单，忙态只由原刷新图标表达。
-/// 删除忙态仅投影到对应菜单，避免阻止用户在后台删除时继续浏览。
+/// The paths and operations are organized in two rows; in compact mode, only the current terminal
+/// target is displayed. The toolbar and columns are arranged according to the actual bounds of the
+/// current panel. The compact right rail uses the same framework as the main rail, while the
+/// separate borders belong solely to the file list card. The central workspace continues to display
+/// the active panel using the endpoint boundary. The browser’s root layer only renders the content
+/// reading area once, with paths, table headers, and directory lines being displayed through this
+/// area to avoid repeated transparency accumulation. The keyboard focus remains on the list owner;
+/// actual rows, virtual sizes, and page turning share the same scale height of the current frame.
+/// List refreshes in the same directory retain any submitted lists; when navigating to other
+/// directories, old lists are not reused, and the busy state is indicated only by the original
+/// refresh icon. The delete busy state is only reflected in the corresponding menu, preventing
+/// users from continuing browsing during background deletions.
 ///
 /// @author kongweiguang
 pub(super) fn render_browser(
@@ -558,7 +566,7 @@ pub(super) fn render_browser(
         &listing.directory == panel.requested_endpoint.as_ref().unwrap_or(&endpoint)
     });
     let show_hidden_files = pane.show_hidden_files;
-    // 单遍缓存投影：稳态滚动/悬停帧不再克隆或重排万级目录项。
+    // Single-pass caching: In steady-state scrolling/hover scenarios, directory items at the ten-thousandth level are no longer cloned or rearranged.
     let projection =
         panel.cached_projection(listing, show_hidden_files, is_hidden_entry, compare_entries);
     let all_count = projection.all_count;
@@ -580,7 +588,7 @@ pub(super) fn render_browser(
         })
         .flatten();
     let tree_mode = pane.view_mode == super::super::view_mode::FilesViewMode::Tree;
-    // 仅树形模式需要跨可变借用保留一份清单副本，普通万级列表视图零克隆。
+    // Only the tree-style mode requires maintaining a copy of the list across variable borrows. For ordinary ten-thousand-level list views, no cloning is necessary.
     let tree_listing = tree_mode.then(|| listing.cloned()).flatten();
     let tree_visible = if tree_mode {
         panel.tree.visible_endpoints(show_hidden_files)
@@ -772,7 +780,7 @@ pub(super) fn render_browser(
                 path_input: &path_input,
                 side,
                 compact_layout: pane.compact_layout || pane.file_workspace_layout,
-                // 紧凑右栏与文件工作区均不硬塞冗余协议前缀，保持路径输入最大化；宽传输工作台保留协议标识。
+                // The right rail and the file workspace do not include redundant protocol prefixes, ensuring maximum path visibility; the wide transmission workspace retains protocol identifiers.
                 show_scheme: !pane.file_workspace_layout && !pane.compact_layout,
                 show_terminal_follow: toolbar_projection.show_terminal_follow
                     && pane.current_terminal_binding.is_some(),
@@ -825,8 +833,10 @@ pub(super) fn render_browser(
             panel_view = panel_view.child(element);
         }
     }
-    // 根目录读取失败时树没有可展示节点；沿用列表内联错误卡，保持同一错误文案与唯一重试入口。
-    // 树形模式不渲染无交互的纯文字「名称」表头，节省垂直空间并与列表平铺分隔线风格保持统一。
+    // When the read of the root directory fails, there are no nodes to display in the tree. The
+    // error message remains the same as before, and the retry mechanism is also retained. In the
+    // tree mode, the non-interactive text headers labeled "Name" are not rendered, which helps save
+    // vertical space and maintains consistency with the tabular style of the list.
     if tree_mode && (listing.is_some() || panel.directory_error.is_none()) {
         let background_entity = cx.entity().clone();
         let background_snapshot = FileMenuSnapshot {
@@ -870,8 +880,10 @@ pub(super) fn render_browser(
                     app,
                 )
             });
-        // 树与列表共用同一数据入场：渲染路径不因视图模式分叉透明度，
-        // 否则树模式下动画照跑、屏幕却无变化，只是空转请求帧。
+        // Both trees and lists share the same data entry point. The render path is not affected by
+        // the transparency of view mode bifurcations. Otherwise, animations will still run in tree
+        // mode, but there will be no visual changes on the screen; it will just result in empty
+        // rendering frames.
         let tree = tree.when(data_opacity < 1.0, |tree| tree.opacity(data_opacity));
         return panel_view.child(tree);
     }
@@ -982,10 +994,10 @@ pub(super) fn render_browser(
         }));
 
     if loading && !has_listing {
-        // 首次读取没有可信内容时保持列表框架，避免重复加载文案与工具栏争夺空间。
+        // When reading for the first time and there is no credible content available, the list framework remains intact. This prevents duplicate loading of text and toolbar elements, thereby avoiding unnecessary space consumption.
         list = list.child(div().flex_1());
     } else if !has_listing {
-        // 错误卡是这一侧唯一的失败说明，也承载原位恢复动作；重试始终命中失败目录本身。
+        // The error message is the only indication of failure on this side. It also contains instructions for restoring the system to its original state. Any attempts to retry will ultimately lead to failure due to the same error messages being displayed again.
         let can_retry = panel.directory_error.is_some() && panel.failed_directory.is_some();
         let retry_button = can_retry.then(|| {
             Button::new(format!("files-directory-error-retry-{side}"))
@@ -1052,7 +1064,7 @@ pub(super) fn render_browser(
         let drag_entries = Arc::clone(&selected_drag_entries);
         let source_generation = panel_generation;
         let active_name_for_rows = keyboard_active_name.clone();
-        // 虚拟行回调跨帧保留；只捕获布局值，不能把当前 FilesPane 的可变借用带出 render。
+        // The virtual row callback retains data across frames; only the layout values are captured, and the mutable borrow of the current FilesPane cannot be rendered.
         let compact_layout = pane.compact_layout;
         let list_rows = v_virtual_list(
             pane_entity,
@@ -1102,7 +1114,7 @@ pub(super) fn render_browser(
         show_hidden: show_hidden_files,
         target: FileMenuTarget::Background,
     };
-    // 只让目录数据层参与入场；路径、工具栏、传输和书签保持完整，不随目标切换一起淡化。
+    // Only the directory data layer is involved in the process; paths, toolbars, transmissions, and bookmarks remain intact, and do not change when the target is switched.
     let list = list
         .when(
             !pane.compact_layout && !pane.file_workspace_layout,
@@ -1128,7 +1140,7 @@ pub(super) fn render_browser(
     panel_view.child(table_heading).child(list)
 }
 
-/// 端点身份留在面板标题，当前路径另放路径栏；标题透出根阅读面，侧栏序号提供稳定无障碍名称。
+/// The endpoint identifier is displayed in the panel title, while the current path is indicated in a separate path bar. The title also reflects the root level of the structure, and the sidebar numbers ensure that names are easily identifiable and accessible to all users.
 ///
 /// @author kongweiguang
 fn render_endpoint_heading(
@@ -1178,7 +1190,7 @@ fn render_endpoint_heading(
         )
 }
 
-/// 将 endpoint 身份浓缩到标签中，同时在锁定左端时显式保留约束提示。
+/// The endpoint information is condensed into tags. Additionally, when the left-side section is locked, a constraint message is displayed explicitly.
 ///
 /// @author kongweiguang
 fn endpoint_short_label(
@@ -1198,11 +1210,15 @@ fn endpoint_short_label(
     }
 }
 
-/// 地址、跳转和书签保持同一条导航带；只有输入区域收缩，固定控件不会换行或挤成两排。
-/// 按钮和 Enter 共用导航校验，窄栏仍可通过编辑与完整路径提示访问长路径。
-/// 书签空态保留保存路径的提示，使图标操作在无数据时也可发现。
-/// 路径栏只保留目录跟随开关并暴露其开关状态；Shell 上报由会话集成负责，不在此写入远端启动文件。
-/// 路径带透出浏览器根阅读面；InputGroup 独占地址边框和焦点态，组合输入优先消费 Enter/Escape。
+/// Addresses, redirects, and bookmarks remain within the same navigation bar. Only the input area
+/// is reduced in size, and fixed controls do not wrap or become two lines. Buttons and Enter share
+/// the same navigation validation mechanism. Narrow columns can still be accessed via editing and
+/// full paths. Bookmarks in empty states retain a prompt for the saved path, allowing icons to be
+/// identified even when no data is available. The path bar only retains the directory follow switch
+/// and exposes its status; Shell reporting is handled by session integration, and no remote startup
+/// files are written here. The path bar allows access to the browser’s root interface. InputGroup
+/// exclusively controls the address border and focus state. Combined inputs prioritize processing
+/// of Enter/Escape commands.
 ///
 /// @author kongweiguang
 fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> impl IntoElement {
@@ -1497,8 +1513,10 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
         .into_any_element()
 }
 
-/// 目录工具栏右侧只在筛选时展示比例；未筛选列表和树形直接显示当前项数，
-/// 避免“31 / 31 项”这类冗余在紧凑栏挤占已选数量。
+/// The directory toolbar only displays the proportion when filtering is performed. For unfiltered
+/// lists and trees, the current number of items is displayed directly, preventing redundant
+/// information like “31 / 31 items” from cluttering up the compact display area and obscuring the
+/// selected items.
 ///
 /// @author kongweiguang
 fn file_toolbar_count_label(
@@ -1529,7 +1547,7 @@ fn file_toolbar_count_label(
     }
 }
 
-/// 已选数量独立成段，使用与目录计数不同的强调色，避免与总数混读。
+/// The selected quantities are displayed separately, using a distinct highlighting color from the overall count, to prevent confusion with the total number of items.
 ///
 /// @author kongweiguang
 fn file_toolbar_selection_label(selected_count: usize, compact_layout: bool) -> SharedString {
@@ -1541,7 +1559,7 @@ fn file_toolbar_selection_label(selected_count: usize, compact_layout: bool) -> 
     locale::text(zh_cn, format!("Selected {selected_count}"))
 }
 
-/// 悬停说明补足计数口径；目录总量只在列表模式展示，树形不与单层目录项目作比。
+/// The hover description serves to supplement the counting information. The total number of items in the directory is only displayed in list mode. In a tree structure, it cannot be compared with individual directory items.
 ///
 /// @author kongweiguang
 fn file_toolbar_count_tooltip(
@@ -1586,9 +1604,13 @@ fn file_toolbar_count_tooltip(
     }
 }
 
-/// 宽窄工作台共用上级、刷新、隐藏、上传、新建、传输、计数和更多动作。
-/// 动作组之间以细分隔线分组；右侧固定显示目录计数和已选数量，空间不足先压缩目录计数。
-/// 工具条本身透出浏览器根阅读面；紧凑动作槽从同一密度投影计算，窄栏放大字号时换行以保留操作。
+/// The wide and narrow worktables share the same set of actions such as loading, refreshing,
+/// hiding, uploading, creating new items, transferring data, counting items, and more. These
+/// actions are grouped together using separator lines. The number of items in the directory and the
+/// number of items selected are displayed on the right side. If there isn’t enough space, the
+/// display of these numbers will be compressed. The toolbar itself is integrated with the browser’s
+/// root interface. The compact layout of the action slots ensures that operations can still be
+/// performed even when the text is enlarged.
 ///
 /// @author kongweiguang
 fn render_file_actions(
@@ -1832,7 +1854,7 @@ fn render_file_actions(
             pane.prepare_create_directory(window, cx);
         })),
     );
-    // 删除必须与新建同级可见；窄栏中作为轻量化 ghost 图标按钮呈现。
+    // Deleting an item must be visible at the same level as when it was created. In narrow columns, it appears as a compact ghost icon button.
     let delete_label = if delete_action_busy {
         locale::text("删除中…", "Deleting…")
     } else if delete_confirmation {
@@ -1932,8 +1954,10 @@ fn render_file_actions(
             })),
         );
     }
-    // 右侧统计使用可压缩文本而非胶囊：目录比例与已选数量分区，
-    // 计数增长只挤占自身左侧的空白，视图切换与「更多」菜单保持原位。
+    // On the right side, compressed text is used instead of capsules for statistics display. The
+    // directory structure and selected items are displayed separately. Any increase in counts
+    // simply occupies more space on the left side of the interface. The view switching options and
+    // the “More” menu remain in their original positions.
     let summary_gap = theme.metrics.gap / 2.;
     let count_summary = div()
         .id(format!("files-toolbar-count-{side}"))
@@ -1995,7 +2019,7 @@ fn render_file_actions(
         .into_any_element()
 }
 
-/// 上传菜单行使用共享字体和行高，同时沿用 PopupMenu 的点击、键盘和焦点行为。
+/// The menu items are displayed using shared fonts and consistent line heights. Additionally, the click behavior, keyboard interactions, and focus management features of PopupMenu are also retained.
 ///
 /// @author kongweiguang
 fn upload_menu_item(
@@ -2038,8 +2062,11 @@ fn upload_menu_item(
     .on_click(on_click)
 }
 
-/// 表头与目录行共享固定元数据宽度与左缘导线；标题行透出浏览器根表面，避免遮住宿主材质。
-/// 紧凑右栏与中央传输台统一展示本机时区与跨年年份格式，消除两处 SFTP 浏览的时间口径割裂。
+/// The header and table row share the same fixed metadata width and left border lines. The title
+/// row extends beyond the browser’s root surface, ensuring that the host material is not obscured.
+/// The compact right rail and central display area together present the local time zone and year
+/// format for the new year, eliminating any discrepancies in the time representation when browsing
+/// through SFTP.
 ///
 /// @author kongweiguang
 fn render_table_heading(
@@ -2133,8 +2160,11 @@ fn render_table_heading(
     heading
 }
 
-/// 可排序表头提供鼠标与键盘入口，并用方向符号说明当前顺序；悬停叠层不覆盖阅读底色。
-/// 左对齐表头通过负左外距抵消悬停内距，保证表头文字与下方文件名共享同一左缘导线。
+/// Sortable header columns provide both mouse and keyboard access points, with direction indicators
+/// indicating the current sorting order. Hovering over layers does not cover the text background of
+/// the headers. Left-aligned headers use negative left margin values to compensate for the inner
+/// spacing caused by hovering, ensuring that the text of the headers remains aligned with the file
+/// names below it.
 ///
 /// @author kongweiguang
 fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> impl IntoElement {
@@ -2190,7 +2220,7 @@ fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> i
         .child(displayed)
 }
 
-/// 文件与树行共用一套状态投影：未选行透明、悬停使用轻叠层，已选行不被悬停降级。
+/// Both files and tree rows share the same state representation: unselected rows remain transparent, while selected rows become visible when hovered over them. Unselected rows are not displayed when not hovered over.
 ///
 /// @author kongweiguang
 pub(super) fn file_entry_surface(
@@ -2207,9 +2237,13 @@ pub(super) fn file_entry_surface(
     }
 }
 
-/// 元数据列挤压文件名时保留完整名称提示；紧凑行跟随 main 的本机时间，中央工作区继续显示 UTC。
-/// 行基态透出父层，悬停与选择使用独立叠层且选择优先，避免多选反馈被指针状态覆盖。
-/// 实际行与虚拟列表共用同一密度行高，防止滚动几何错位；右键仅保留直接作用于文件的常用命令。
+/// When metadata columns compress file names, a prompt is displayed to retain the full name. The
+/// compact rows follow the local time of the main row, while the central workspace continues to
+/// display UTC. The base state of the row extends beyond the parent layer; hovering over and
+/// selecting an independent stack prevents multiple selections from being obscured by the pointer
+/// status. The actual rows share the same row height as the virtual list, preventing geometric
+/// discrepancies during scrolling. The right-click menu only retains the common commands that
+/// directly affect the file.
 ///
 /// @author kongweiguang
 fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyElement {
@@ -2342,7 +2376,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
             let toggle_names = Arc::clone(&ordered_names);
             let toggle_directory = source_directory.clone();
             let toggle_generation = source_generation;
-            // 复选框必须只切换本行；整行 Replace 手势会把用户的多选静默清空。
+            // Checkboxes should only toggle within a single row. Using the “Replace” gesture on an entire row will silently clear the user’s selected items.
             div()
                 .id(format!("files-entry-toggle-{name}"))
                 .w(entry_checkbox_width(theme))
@@ -2492,7 +2526,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
     .into_any_element()
 }
 
-/// Local/SFTP 使用 Unix 纳秒，容器 stat 使用整秒；按端点单位解码并拒绝非法日历值。
+/// For Local/SFTP operations, Unix nanoseconds are used; for container statistics, full seconds are employed. Invalid calendar values are rejected upon decoding.
 ///
 /// @author kongweiguang
 fn file_modified_timestamp(entry: &FileEntry) -> Option<DateTime<Utc>> {
@@ -2514,7 +2548,7 @@ fn file_modified_timestamp(entry: &FileEntry) -> Option<DateTime<Utc>> {
         .filter(|timestamp| (1..=9999).contains(&timestamp.year()))
 }
 
-/// 右栏与传输台统一按本机时区展示：当年省略年份，往年显示完整年月日，避免跨年文件丢年份。
+/// The right rail and the transmission interface display data according to the local time zone. The year is omitted for the current year, while for previous years, the complete date and year are displayed to avoid losing the year information for files from different years.
 ///
 /// @author kongweiguang
 fn format_file_modified(entry: &FileEntry) -> String {
@@ -2530,7 +2564,7 @@ fn format_file_modified(entry: &FileEntry) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
-/// 悬浮详情在右栏与传输台统一展示完整本地时间（年-月-日 时:分）。
+/// The details of the suspension are displayed on the right rail, along with the complete local time (year-month-day hour:minute) on the transfer platform.
 ///
 /// @author kongweiguang
 fn format_file_modified_tooltip(entry: &FileEntry) -> String {
@@ -2544,7 +2578,7 @@ fn format_file_modified_tooltip(entry: &FileEntry) -> String {
         .unwrap_or_else(|| locale::text("修改时间不可用", "Modified time unavailable").to_string())
 }
 
-/// 空目录的新建入口保留图标与对象文字，去掉与按钮文案重复的次级小字说明。
+/// The new creation interface for empty directories retains the icon and object text. The secondary text descriptions that are identical to the button labels are removed.
 ///
 /// @author kongweiguang
 pub(super) fn render_empty_directory(
@@ -2602,8 +2636,10 @@ pub(super) fn render_empty_directory(
         })
 }
 
-/// 未读取状态不伪装为空目录，提示用户从路径栏刷新重试。
-/// 说明与恢复动作同属一张居中状态卡，使用共享图标尺寸与面板留白，避免散落固定像素块。
+/// In the unread state, it is not represented as an empty directory. Instead, the user is prompted
+/// to refresh the list from the path bar and try again. Note that both the notification and the
+/// recovery actions are displayed on the same central panel. The shared icon size and panel spacing
+/// are used to ensure a smooth layout without any scattered pixels.
 ///
 /// @author kongweiguang
 pub(super) fn render_directory_state(
@@ -2654,7 +2690,7 @@ pub(super) fn render_directory_state(
         })
 }
 
-/// 目录类型在前、同类按大小写无关名称排序，列表结构不受远端返回顺序影响。
+/// The directory types are listed first, and directories of the same type are sorted based on their names, regardless of case. The order of the list is not affected by the order returned from the remote server.
 ///
 /// @author kongweiguang
 pub(in crate::features::files) fn entry_sort_key(entry: &FileEntry) -> u8 {
@@ -2666,7 +2702,7 @@ pub(in crate::features::files) fn entry_sort_key(entry: &FileEntry) -> u8 {
     }
 }
 
-/// 文件类型仍分组优先，选中列只决定组内顺序；缺失元数据按 Option 稳定排列。
+/// The grouping of file types remains prioritized. The selected columns only determine the order within each group. Missing metadata is arranged in a stable manner according to the Option settings.
 ///
 /// @author kongweiguang
 pub(in crate::features::files) fn compare_entries(
@@ -2703,7 +2739,7 @@ pub(in crate::features::files) fn compare_entries(
         .then_with(|| left.name.cmp(&right.name))
 }
 
-/// 把 endpoint 的路径部分单独展示，连接身份由面板标题负责表达。
+/// The path of the endpoint should be displayed separately, while the connection type should be indicated by the panel title.
 ///
 /// @author kongweiguang
 pub(in crate::features::files) fn endpoint_path(endpoint: &FileEndpoint) -> String {
@@ -2715,7 +2751,7 @@ pub(in crate::features::files) fn endpoint_path(endpoint: &FileEndpoint) -> Stri
     }
 }
 
-/// 根据当前端点解析路径草稿；相对路径相对于当前目录，身份始终沿用原 endpoint。
+/// Based on the current draft of the endpoint resolution path; the relative path refers to the current directory. The identity remains unchanged, always using the original endpoint.
 ///
 /// @author kongweiguang
 pub(in crate::features::files) fn endpoint_for_path(
@@ -2760,7 +2796,7 @@ pub(in crate::features::files) fn endpoint_for_path(
     }
 }
 
-/// 远端相对路径以当前目录为基准归一化，容器路径额外拒绝越过容器根目录。
+/// The remote relative path is normalized with respect to the current directory. Container paths are prevented from extending beyond the container root directory.
 ///
 /// @author kongweiguang
 fn resolve_remote_path(base: &str, draft: &str, container: bool) -> AppResult<RemotePath> {
@@ -2777,7 +2813,7 @@ fn resolve_remote_path(base: &str, draft: &str, container: bool) -> AppResult<Re
     parsed.map_err(|_| AppError::invalid("远端路径格式无效或越过根目录"))
 }
 
-/// 归一化 POSIX SFTP 路径段，使路径跳转与目录项导航保持相同的父子语义。
+/// Normalizes POSIX SFTP path segments, ensuring that path navigation maintains the same parent-child semantics as directory item navigation.
 ///
 /// @author kongweiguang
 fn normalize_remote_path(value: &str) -> Result<RemotePath, kerminal_domain::files::FilePathError> {
@@ -2811,7 +2847,7 @@ fn normalize_remote_path(value: &str) -> Result<RemotePath, kerminal_domain::fil
     RemotePath::parse(&normalized)
 }
 
-/// 隐藏项优先遵循 FileService 属性；旧端点回传缺少该位时仍将 POSIX 点文件识别为隐藏。
+/// Hidden items are prioritized based on the FileService attribute. If the old endpoint returns this field as missing, POSIX dot-separated files will still be identified as hidden.
 ///
 /// @author kongweiguang
 pub(in crate::features::files) fn is_hidden_entry(entry: &FileEntry) -> bool {

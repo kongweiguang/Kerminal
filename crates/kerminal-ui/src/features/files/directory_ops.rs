@@ -1,4 +1,4 @@
-//! 文件目录读取、主机目标名同步、书签读写与父目录/项激活用例。
+//! Use cases for file directory reading, synchronization of host target names, bookmark reading and writing, and activation of parent directories/items.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{
 };
 
 impl FilesPane {
-    /// 目录读取由受监督执行器负责，generation 防止慢响应覆盖用户刚切换的路径。
+    /// Directory reading is handled by the supervised executor. The “generation” mechanism ensures that slow responses do not overwrite the paths that users have just switched to.
     ///
     /// @author kongweiguang
     pub(super) fn load_panel(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -26,7 +26,7 @@ impl FilesPane {
         self.load_panel_at(side, endpoint, cx);
     }
 
-    /// 重试使用失败请求的精确端点，保留旧清单时也不能静默回到原目录。
+    /// Retrying with the exact endpoint used in the previous failed request still fails. Even if the old list is retained, the system cannot silently return to the original directory.
     ///
     /// @author kongweiguang
     pub(super) fn retry_panel_load(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -37,8 +37,11 @@ impl FilesPane {
         self.load_panel_at(side, endpoint, cx);
     }
 
-    /// 新导航取消旧根 provider 并撤销原目录表单；同目录刷新保留滚动、选择和独立操作反馈。
-    /// 只有原读取错误随重试清理；待选项按来源区分必需恢复和传输目标尚未发布。
+    /// Cancel the old root provider and remove the original directory form; refresh the same
+    /// directory while retaining scrolling, selection, and independent operation feedback. Only the
+    /// errors from previous reads will be cleared upon retry; options that are pending should be
+    /// categorized by source, with those that need to be restored and those that have not yet been
+    /// published should be transferred.
     ///
     /// @author kongweiguang
     pub(super) fn load_panel_at(
@@ -50,7 +53,7 @@ impl FilesPane {
         self.read_panel_directory(side, endpoint, DirectoryReadAttempt::Initial, cx);
     }
 
-    /// 保留用户请求的端点直到握手确认完成，自动续接仍通过正常导航代次收尾。
+    /// Retain the endpoint requested by the user until the handshake confirmation is completed. The automatic continuation will still be handled through the normal cleanup process.
     pub(super) fn read_panel_directory(
         &mut self,
         side: usize,
@@ -92,8 +95,10 @@ impl FilesPane {
             (generation, cancellation)
         };
         let requested_endpoint = endpoint.clone();
-        // 目标读取的身份登记只看右栏：左侧中央工作台的读取与右栏武装无关，
-        // 武装等待只在本次读取仍是等待的目标时延续，其它端点的手动导航或刷新立即撤销。
+        // The identity registration for target reading is only shown in the right rail: The reading
+        // from the central console on the left side has nothing to do with the right rail's armed
+        // status. The armed status remains pending until this reading is completed, and other
+        // endpoints' manual navigation or refreshes will be immediately canceled.
         if side == 1 {
             self.track_data_entrance_request(&endpoint);
         }
@@ -263,10 +268,13 @@ impl FilesPane {
                         }
                     }
                     if entrance_succeeded && side == 1 && pane.compact_layout {
-                        // 每个 side-1 成功都必须过一次 ready：非武装成功在这里登记初始
-                        // 基线（ready 的 !armed 分支），否则之后的目标切换永远不武装。
-                        // 动画播放只属于武装等待的那次目标读取自己的首个成功；
-                        // 手动下钻或刷新即使端点相同也不是目标切换的那次结果。
+                        // For each successful execution of side-1, it is necessary to achieve a
+                        // success in the “ready” phase first. In this case, the initial baseline is
+                        // registered using the “ready” branch; otherwise, any subsequent target
+                        // switching will never involve armed status. The animation only plays
+                        // during the time when the target reaches its first success in the “armed”
+                        // phase. Manual downgrades or refreshes do not count as successful target
+                        // switches, even if the endpoints are the same.
                         let consume_entrance = !pane.file_workspace_layout
                             && pane.data_entrance.awaiting_result()
                             && pane.data_entrance_request.as_ref() == Some(&requested_endpoint);
@@ -277,7 +285,7 @@ impl FilesPane {
                         let entrance_started =
                             pane.data_entrance
                                 .ready(entrance_epoch, Instant::now(), animate);
-                        // 播放资格一次性消费；无论是否真的启动动画，等待都已闭合。
+                        // The playback qualification requires a one-time payment. Whether the animation is actually initiated or not, the waiting period will still begin.
                         if consume_entrance {
                             pane.data_entrance_request = None;
                         }
@@ -295,7 +303,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 同步双面板目标集合；同一 HostId 或容器身份只查询一次。
+    /// Synchronize the target list for both panels; the same HostId or container identity can only be queried once.
     ///
     /// @author kongweiguang
     pub(super) fn sync_target_name_requests(&mut self, cx: &mut Context<Self>) {
@@ -334,7 +342,7 @@ impl FilesPane {
         }
     }
 
-    /// 当前活动 endpoint 的书签按目标身份缓存；代次和目标校验共同拒绝迟到的旧响应。
+    /// The bookmarks of the current active endpoint are cached based on the target identity; both generation and target verification prevent the rejection of outdated responses that have been delayed.
     ///
     /// @author kongweiguang
     pub(super) fn load_bookmarks(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -392,8 +400,9 @@ impl FilesPane {
         .detach();
     }
 
-    /// 目录项进入目录，普通文件保留显式编辑入口。
-    /// 先撤销旧表单的展示资格，再提交目录，避免迟到写入刷新覆盖新位置。
+    /// Enter the directory item. For ordinary files, an explicit editing interface should still be
+    /// provided. First, cancel the old form’s ability to be displayed. Then, submit the directory
+    /// entry to prevent any late writes from overwriting the new entries.
     ///
     /// @author kongweiguang
     pub(super) fn activate_entry(&mut self, side: usize, entry: FileEntry, cx: &mut Context<Self>) {
@@ -435,8 +444,10 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 返回一层目录的父路径；POSIX 远端路径不经过 Windows Path 规则解释。
-    /// 父目录导航与地址栏跳转共用写入回执失效约束，不因预写 endpoint 而漏掉导航身份。
+    /// Returns the parent path of the current directory. POSIX remote paths are not subject to
+    /// Windows path validation rules. Parent directory navigation and address bar jumps share the
+    /// same constraints regarding write-back notifications. This ensures that navigation actions
+    /// are not missed due to pre-written endpoints.
     ///
     /// @author kongweiguang
     pub(super) fn navigate_parent(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -470,7 +481,7 @@ impl FilesPane {
         self.emit_transfer_endpoints_changed(cx);
     }
 
-    /// 将指定面板的当前路径加入或移除目标级书签；回执按面板端点校验，切换活动侧不丢结果。
+    /// Adds or removes the current path of the specified panel as a bookmark in the target folder. The validation is performed based on the endpoints of the panel. The active side can be switched without losing any results.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_bookmark(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -504,7 +515,7 @@ impl FilesPane {
         self.write_bookmark(side, bookmark, !bookmarked, cx);
     }
 
-    /// 移除菜单中捕获的书签前再次校验目标身份，迟到菜单不能改动另一主机的收藏。
+    /// Re-validates the target identity before removing a bookmark captured in the menu so a stale menu cannot alter another host's favorites.
     ///
     /// @author kongweiguang
     pub(super) fn remove_bookmark(
@@ -516,7 +527,7 @@ impl FilesPane {
         self.write_bookmark(side, bookmark, false, cx);
     }
 
-    /// 书签写入按 target 和 generation 接受回执，减少重复实现并拒绝旧主机返回值。
+    /// Bookmarks are written with respect to “target” and “generation”. This ensures that duplicate entries are avoided, and any invalid returns from older hosts are rejected.
     ///
     /// @author kongweiguang
     pub(super) fn write_bookmark(
@@ -571,7 +582,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 统一书签读取与写入的回执提交：代次和当前面板目标均匹配时才更新缓存与错误提示。
+    /// Unify the submission of receipts for both reading and writing of bookmarks: Only when the generation and the current panel target match will the cache and error messages be updated.
     ///
     /// @author kongweiguang
     pub(super) fn apply_bookmark_result(

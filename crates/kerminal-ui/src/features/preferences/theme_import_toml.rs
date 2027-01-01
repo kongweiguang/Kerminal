@@ -1,4 +1,4 @@
-//! Kerminal 简洁色盘 TOML 的严格子集解析。
+//! Strict subset parsing of the Kerminal simple palette TOML format.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::{INVALID_COLORS, INVALID_TOML, ParsedTheme, color, theme_name};
 use kerminal_application::{AppError, AppResult};
 use std::collections::BTreeMap;
 
-/// TOML 只接受明确的色盘字段；重复键和多余语法均拒绝，避免误导用户导入错误颜色。
+/// TOML only accepts explicit palette fields; duplicate keys and extra syntax are rejected, avoiding misleading users into importing wrong colors.
 /// @author kongweiguang
 pub(super) fn parse_toml(source: &str, fallback_name: &str) -> AppResult<ParsedTheme> {
     let mut parser = TomlReader { source, pos: 0 };
@@ -82,13 +82,13 @@ struct TomlReader<'a> {
 }
 
 impl TomlReader<'_> {
-    /// 解析器只在 UTF-8 字符边界推进，单字节标点检查不会截断中文名称。
+    /// The parser only advances on UTF-8 character boundaries; single-byte punctuation checks never truncate Chinese names.
     /// @author kongweiguang
     fn peek(&self) -> Option<u8> {
         self.source.as_bytes().get(self.pos).copied()
     }
 
-    /// TOML 键值之间的水平空白不能吞掉下一行的独立条目。
+    /// Horizontal whitespace between a TOML key and value must not swallow the next line's separate entry.
     /// @author kongweiguang
     fn skip_inline_space(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t')) {
@@ -96,7 +96,7 @@ impl TomlReader<'_> {
         }
     }
 
-    /// 注释只在字符串外解析，颜色中的 # 不会被当作注释。
+    /// Comments are only parsed outside strings, so the # in colors is never treated as a comment.
     /// @author kongweiguang
     fn skip_comment(&mut self) {
         while !matches!(self.peek(), None | Some(b'\n' | b'\r')) {
@@ -104,7 +104,7 @@ impl TomlReader<'_> {
         }
     }
 
-    /// 数组允许跨行和注释；主循环也复用此方法跳过空行。
+    /// Arrays may span lines and contain comments; the main loop also reuses this method to skip blank lines.
     /// @author kongweiguang
     fn skip_space_and_comments(&mut self) -> bool {
         loop {
@@ -119,7 +119,7 @@ impl TomlReader<'_> {
         self.peek().is_some()
     }
 
-    /// 固定标点必须完整出现，不通过跳过未知字符恢复损坏文件。
+    /// Fixed punctuation must appear in full; corrupt files are never recovered by skipping unknown characters.
     /// @author kongweiguang
     fn expect(&mut self, expected: u8) -> AppResult<()> {
         if self.peek() != Some(expected) {
@@ -129,7 +129,7 @@ impl TomlReader<'_> {
         Ok(())
     }
 
-    /// 简洁格式接受裸键和标准单行字符串键，不接受表或虚构的嵌套配置。
+    /// The simple format accepts bare keys and standard single-line string keys, but no tables or invented nested configuration.
     /// @author kongweiguang
     fn key(&mut self) -> AppResult<String> {
         if matches!(self.peek(), Some(b'"' | b'\'')) {
@@ -148,7 +148,7 @@ impl TomlReader<'_> {
         Ok(self.source[start..self.pos].to_owned())
     }
 
-    /// 支持 TOML 单行基础字符串和字面字符串，拒绝非法转义与未闭合引号。
+    /// Support TOML single-line basic strings and literal strings, rejecting illegal escapes and unclosed quotes.
     /// @author kongweiguang
     fn string(&mut self) -> AppResult<String> {
         let quote = self.peek().ok_or_else(|| AppError::invalid(INVALID_TOML))?;
@@ -194,7 +194,7 @@ impl TomlReader<'_> {
         }
     }
 
-    /// Unicode 转义必须是有效标量，防止不完整代理对进入持久化名称。
+    /// Unicode escapes must be valid scalar values, preventing incomplete surrogate pairs from entering persisted names.
     /// @author kongweiguang
     fn unicode_escape(&mut self, digits: usize) -> AppResult<char> {
         let end = self
@@ -213,7 +213,7 @@ impl TomlReader<'_> {
         char::from_u32(value).ok_or_else(|| AppError::invalid(INVALID_TOML))
     }
 
-    /// 逐项验证 ANSI 色值并限制数量，避免大数组在内存中扩张。
+    /// Validate ANSI color values one by one and cap the count, avoiding large arrays expanding in memory.
     /// @author kongweiguang
     fn array(&mut self) -> AppResult<Vec<String>> {
         self.expect(b'[')?;

@@ -1,4 +1,4 @@
-//! 固定右栏容器上下文只从活动终端 pane 的真实运行态与同轮服务观察解析。
+//! The context of the right rail is only determined from the actual running state of the active terminal pane and the observations of the same round of services.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
     workspace_runtime::{RuntimePanePhase, RuntimeTerminalPane},
 };
 
-/// 只保留计算目标所需的运行态身份，避免测试和渲染持有 GPUI Entity 或复制 Root 状态。
+/// Only the runtime identities required for computation are retained, to avoid testing and rendering instances that hold GPUI Entities or copy the root state.
 #[derive(Clone, Copy)]
 struct ContainerPanelPane<'a> {
     tab_id: &'a TabId,
@@ -38,7 +38,7 @@ struct ContainerPanelPane<'a> {
     external_lease_host_id: Option<&'a HostId>,
 }
 
-/// 把 UI 导航、递归布局、运行 pane 与服务观察组成一次不可变解析输入。
+/// Combine the UI navigation, recursive layout, runtime pane, and service observation into a immutable parsing input.
 struct ContainerPanelCandidate<'a> {
     center_panel: CenterPanel,
     active_tab_id: Option<&'a TabId>,
@@ -50,14 +50,14 @@ struct ContainerPanelCandidate<'a> {
 }
 
 impl RootView {
-    /// 固定右栏优先解析活动文件 Tab 的冻结 SSH 宿主，否则沿用活动终端 pane；不借用侧栏选择或标题推断目标。
+    /// If the right rail is fixed, prioritize parsing the activity files. Otherwise, freeze the SSH host using the Tab key. Otherwise, continue using the activity terminal pane. Do not borrow the sidebar for selection or title inference of targets.
     ///
     /// @author kongweiguang
     pub(super) fn current_container_panel_context(&self) -> ContainerPanelContext {
         self.current_container_panel_projection().0
     }
 
-    /// 一次校验同时返回容器面板上下文和 Ports 可展示的容器身份，避免不同入口解析出不同 pane。
+    /// During this verification process, both the container’s panel context and the container identities available through the Ports are returned. This ensures that different entries do not result in different panes being displayed.
     ///
     /// @author kongweiguang
     pub(super) fn current_container_panel_projection(
@@ -159,7 +159,7 @@ impl RootView {
     }
 }
 
-/// 文件工作区与内部文档直接保留冻结宿主身份，不伪造终端 binding 或依赖侧栏选择。
+/// The file workspace and internal documents retain their frozen host identities directly, without creating fake terminal bindings or relying on sidebar selections.
 ///
 /// @author kongweiguang
 fn workspace_file_host_context(tab: &WorkspaceSessionTab) -> Option<ContainerPanelContext> {
@@ -186,7 +186,7 @@ fn workspace_file_host_context(tab: &WorkspaceSessionTab) -> Option<ContainerPan
     })
 }
 
-/// 仅从刚经 Root resolver 校验的 Host binding 取同一 pane 的远程容器目标，并复核持久快照。
+/// Only the remote container targets from the Host bindings that have just been verified by the Root resolver are selected for the same pane, and the persistent snapshots are rechecked.
 ///
 /// @author kongweiguang
 fn container_target_for_validated_host_context(
@@ -229,7 +229,7 @@ fn container_target_for_validated_host_context(
     })
 }
 
-/// 将运行态 pane 转成借用快照；调用处先按活动 focused pane 查表，禁止退回布局首项。
+/// Convert the running state pane into a borrowed snapshot; at the calling point, first check the table for the active focused pane, and prevent returning to the initial state of the layout.
 ///
 /// @author kongweiguang
 fn panel_pane<'a>(
@@ -252,13 +252,13 @@ fn panel_pane<'a>(
     }
 }
 
-/// 右栏只管理 main 支持的 SSH 宿主；校验 pane 与输入代次后也不把本机容器能力扩展成可见入口。
+/// The right rail only manages the SSH hosts supported by the main system. After verifying the pane and the input generation, the capabilities of the local containers are not extended to make them visible as an entry point.
 ///
 /// @author kongweiguang
 fn resolve_container_panel_context(
     candidate: ContainerPanelCandidate<'_>,
 ) -> ContainerPanelContext {
-    // 中心呈现状态不能撤销仍有效的 workspace 活动 pane（例如左栏主机选择会展示 Connections）。
+    // The activities panel of the workspace that cannot be revoked from the central display screen remains active (for example, the “Hosts” section in the left sidebar still shows information related to connections).
     let _center_presentation = candidate.center_panel;
     let (Some(active_tab_id), Some(active_tab), Some(focused_pane_id)) = (
         candidate.active_tab_id,
@@ -307,7 +307,7 @@ fn resolve_container_panel_context(
 
     match pane.target {
         SessionTarget::Local(_) | SessionTarget::Ssh(_) => {
-            // 未完成连接可重试；结束态需从终端自己的重连入口恢复，不能管理容器。
+            // If the connection fails, it can be retried. In the terminated state, the system needs to be restored from the terminal’s own reconnect mechanism; managing containers is not possible in this state.
             match observation.lifecycle {
                 SessionLifecycle::Running => {}
                 SessionLifecycle::Starting => {
@@ -362,8 +362,11 @@ fn resolve_container_panel_context(
                     return unavailable(ContainerPanelUnavailableReason::NotReady);
                 }
             };
-            // 容器终端的右栏仍管理 SSH 宿主，与 main 的 focusedPane host 解析保持一致。
-            // 只读详情由列表导航负责，不因打开容器终端改换成第二种右栏页面。
+            // The right rail of the container terminal still manages the SSH host, which is
+            // consistent with the focusedPane host resolution of the main interface. The details
+            // related to read-only operations are handled by the list navigation, and do not change
+            // when the container terminal is opened, resulting in the second type of right rail
+            // page being displayed instead.
             let _terminal_running = running;
             let Some(host_id) = container.host_id.as_ref() else {
                 return unavailable(ContainerPanelUnavailableReason::UnsupportedProtocol);
@@ -385,7 +388,7 @@ fn resolve_container_panel_context(
     }
 }
 
-/// 只接受与真实 SessionTarget 无损一致的 v3 持久目标；本机临时容器必须由 transient 证明。
+/// Only v3 persistent targets that are completely consistent with the actual SessionTarget are accepted. The local temporary containers must be confirmed to be transient by the transient mechanism.
 ///
 /// @author kongweiguang
 fn persisted_target_matches(pane: ContainerPanelPane<'_>) -> bool {
@@ -455,7 +458,7 @@ fn persisted_target_matches(pane: ContainerPanelPane<'_>) -> bool {
     }
 }
 
-/// 对齐两个 pane 的稳定连接身份字段，忽略标题、状态和当前目录等可独立变化的展示元数据。
+/// Align the identity fields of the two panes. Ignore metadata elements that can change independently, such as titles, status, and current directory information.
 ///
 /// @author kongweiguang
 fn persisted_target_identity_matches(
@@ -535,7 +538,7 @@ fn persisted_target_identity_matches(
     }
 }
 
-/// 持久主机可无 lease，external host 则必须仍由对应的 pane lease 持有。
+/// Persistent hosts can have no lease, while external hosts must still be held by the corresponding pane lease.
 ///
 /// @author kongweiguang
 fn external_lease_matches(lease_host_id: Option<&HostId>, host_id: &HostId) -> bool {
@@ -545,7 +548,7 @@ fn external_lease_matches(lease_host_id: Option<&HostId>, host_id: &HostId) -> b
     }
 }
 
-/// 把 v3 运行时标签转换成同一领域 runtime 枚举，避免目标比较时默认 Docker。
+/// Convert the v3 runtime tag into a standard runtime enumeration format, to avoid using Docker as the default choice during comparisons.
 ///
 /// @author kongweiguang
 fn workspace_runtime(runtime: WorkspaceContainerRuntime) -> ContainerRuntime {
@@ -555,7 +558,7 @@ fn workspace_runtime(runtime: WorkspaceContainerRuntime) -> ContainerRuntime {
     }
 }
 
-/// Running 目标必须仍由 Root 的同一 handler 代次持有，不能只按 SessionId 通过。
+/// The running target must still be held by the same handler generation as the Root, and cannot be determined solely based on the SessionId.
 ///
 /// @author kongweiguang
 fn binding_matches_running_handler(
@@ -565,7 +568,7 @@ fn binding_matches_running_handler(
     handler_binding == Some(observation_binding)
 }
 
-/// 统一构造无目标状态，确保所有错误分支都携带具体且稳定的原因。
+/// Unified construction of the no-go state ensures that all erroneous branches have specific and stable reasons for their existence.
 ///
 /// @author kongweiguang
 fn unavailable(reason: ContainerPanelUnavailableReason) -> ContainerPanelContext {

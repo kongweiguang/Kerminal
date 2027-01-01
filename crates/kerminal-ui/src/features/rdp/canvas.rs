@@ -1,4 +1,4 @@
-//! 瓦片绘制、画布命中和远程输入边界。
+//! Tile rendering, canvas hit-testing, and remote input boundaries.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ mod canvas_input;
 #[path = "drag.rs"]
 mod drag;
 
-/// 所有输入经同一个映射边界发送，保证扩展扫描码与鼠标侧键不会丢失。
+/// All input is sent through one mapping boundary, so extended scancodes and mouse side buttons are never lost.
 pub(super) fn command(input: RdpEncodedInput) -> RdpInputCommand {
     match input {
         RdpEncodedInput::MouseMove { x, y } => RdpInputCommand::MouseMove { x, y },
@@ -79,7 +79,7 @@ pub(super) fn command(input: RdpEncodedInput) -> RdpInputCommand {
     }
 }
 
-/// 命中和绘制使用同一画布几何及原生滚动偏移，确保平移后点击仍准确。
+/// Hit-testing and painting share the same canvas geometry and native scroll offsets, keeping clicks accurate after panning.
 fn map_pointer(view: &RdpSessionView, position: Point<Pixels>) -> Option<(u16, u16)> {
     let bounds = view.canvas_bounds?;
     let geometry = RdpViewportGeometry::new(
@@ -100,7 +100,7 @@ fn map_pointer(view: &RdpSessionView, position: Point<Pixels>) -> Option<(u16, u
     )
 }
 
-/// 平台导航键与左右中键各自映射到远端按钮，不把未知侧键误当成左键。
+/// Platform navigation keys and left/right/middle buttons each map to their remote counterpart; unknown side buttons are never mistaken for the left button.
 pub(super) fn button(button: MouseButton) -> EncodedMouseButton {
     match button {
         MouseButton::Left => EncodedMouseButton::Left,
@@ -111,7 +111,7 @@ pub(super) fn button(button: MouseButton) -> EncodedMouseButton {
     }
 }
 
-/// 松开落在画布或黑边之外时仍用最后有效坐标释放对应远端按键。
+/// When the release lands outside the canvas or the black bars, the corresponding remote button is still released at the last valid coordinates.
 fn release_mouse(
     view: &mut RdpSessionView,
     event: &MouseUpEvent,
@@ -135,7 +135,7 @@ fn release_mouse(
     }
 }
 
-/// 画布在 prepaint 测量并在 paint 上传纹理；本地全屏组合键先于远端输入处理。
+/// The canvas measures in prepaint and uploads textures in paint; local fullscreen shortcuts are handled before remote input.
 pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>) -> AnyElement {
     let images = view
         .tiles
@@ -157,7 +157,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
             let window_handle = window.window_handle();
             if let Some(entity) = measure_entity.upgrade() {
                 let view = entity.read(app);
-                // 跨窗口迁移期间，仅当前归属窗口可更新画布尺寸，避免新旧窗口互相触发重绘震荡。
+                // During cross-window migration only the currently owning window may update the canvas size, avoiding repaint oscillation between the old and new windows.
                 if view.owner_window == window_handle
                     && (view.canvas_bounds != Some(bounds) || view.scale_factor != scale_factor)
                 {
@@ -314,7 +314,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
             if super::fullscreen::is_fullscreen_shortcut(&event.keystroke)
                 && (view.is_connected() || (view.fullscreen.active && view.fullscreen_available()))
             {
-                // Ctrl/Alt 可能先于 Enter 已送出，先按原编码器释放，避免远端卡住修饰键。
+                // Ctrl/Alt may have been sent before Enter; release them with the original encoder first so the remote side never gets stuck modifiers.
                 if !event.is_held {
                     for encoded in view.keyboard.release_all_modifiers() {
                         view.send_input(command(encoded), cx);
@@ -329,7 +329,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 return;
             }
             if view.capturing && RdpKeyboardEncoder::is_release_capture_shortcut(&event.keystroke) {
-                // 先释放此前已发往远端的 Ctrl/Alt/Shift，避免解除捕获后远端修饰键卡死。
+                // Release the Ctrl/Alt/Shift previously sent to the remote side first, so remote modifiers do not stick after capture is released.
                 for encoded in view.keyboard.release_all_modifiers() {
                     view.send_input(command(encoded), cx);
                 }
@@ -376,7 +376,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 view.send_input(command(encoded), cx);
                 cx.stop_propagation();
             }
-            // 平台优先字符输入或无扫描码的按键继续传播，才能产生 IME/Unicode 提交。
+            // Platform-priority character input and keys without scancodes keep propagating so IME/Unicode commits can be produced.
         }))
         .on_key_up(cx.listener(|view, event: &KeyUpEvent, window, cx| {
             if view.is_connected()
@@ -407,7 +407,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                     && !modifiers.platform
                     && !modifiers.function
                 {
-                    // 解除捕获前先释放已发往远端的修饰键，避免远端桌面修饰键卡死。
+                    // Release modifiers already sent to the remote side before dropping capture, so the remote desktop never ends up with stuck modifiers.
                     for encoded in view.keyboard.release_all_modifiers() {
                         view.send_input(command(encoded), cx);
                     }
@@ -423,7 +423,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 }
                 if event.capslock.on != view.caps_lock {
                     view.caps_lock = event.capslock.on;
-                    // 使用 RDP 协议幂等 SyncLockKeys 对齐锁键绝对态，避免与 KeyDown("capslock") 叠加导致双重翻转。
+                    // Use the idempotent RDP SyncLockKeys to align absolute lock-key state, avoiding a double toggle when combined with KeyDown("capslock").
                     view.send_input(
                         RdpInputCommand::SyncLockKeys {
                             caps_lock: event.capslock.on,

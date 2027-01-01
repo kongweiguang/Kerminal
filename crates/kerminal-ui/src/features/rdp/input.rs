@@ -1,10 +1,10 @@
-//! 不依赖 RDP 协议实现的画布坐标与键盘输入编码。
+//! Canvas coordinates and keyboard input encoding independent of the RDP protocol implementation.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{Keystroke, Modifiers};
 
-/// UI 与后续会话适配层之间的输入事件，不携带传输协议类型。
+/// Input events between the UI and the later session adaptation layer, carrying no transport protocol types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RdpEncodedInput {
     MouseMove {
@@ -35,7 +35,7 @@ pub(crate) enum RdpEncodedInput {
     ReleaseAllModifiers,
 }
 
-/// 保留前进和后退按键，交由会话适配层选择对应的扩展鼠标事件。
+/// Forward and Back buttons are preserved for the session adaptation layer to select the corresponding extended mouse events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RdpMouseButton {
     Left,
@@ -45,7 +45,7 @@ pub(crate) enum RdpMouseButton {
     Forward,
 }
 
-/// 由画布显式发起的远端系统按键，不依赖本机系统是否允许捕获原组合键。
+/// Remote system keys explicitly initiated by the canvas, independent of whether the local system allows capturing the original combination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RdpSpecialKeyCombo {
     CtrlAltDel,
@@ -54,7 +54,7 @@ pub(crate) enum RdpSpecialKeyCombo {
     PrintScreen,
 }
 
-/// 按顺序按下并逆序释放所有组成键；调用方须先处理正在持有的同名修饰键。
+/// Presses all constituent keys in order and releases them in reverse; the caller must handle same-named modifiers already held first.
 pub(crate) fn encode_special_combo(combo: RdpSpecialKeyCombo) -> Vec<RdpEncodedInput> {
     let keys: &[(u8, bool)] = match combo {
         RdpSpecialKeyCombo::CtrlAltDel => &[(0x1d, false), (0x38, false), (0x53, true)],
@@ -72,7 +72,7 @@ pub(crate) fn encode_special_combo(combo: RdpSpecialKeyCombo) -> Vec<RdpEncodedI
         .collect()
 }
 
-/// 记录画布与图像的同一份几何，避免绘制和指针转换使用不同的缩放参数。
+/// Records one shared geometry for canvas and image, so painting and pointer conversion never use different scale parameters.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RdpViewportGeometry {
     container_width: f32,
@@ -83,7 +83,7 @@ pub(crate) struct RdpViewportGeometry {
 }
 
 impl RdpViewportGeometry {
-    /// 在建立几何快照时固定画布和远端尺寸，尺寸变化时由调用方重新创建。
+    /// Canvas and remote dimensions are fixed when the geometry snapshot is built; the caller recreates it on size changes.
     pub(crate) fn new(
         container_width: f32,
         container_height: f32,
@@ -106,7 +106,7 @@ impl RdpViewportGeometry {
         }
     }
 
-    /// Fit 居中等比缩放；原生尺寸溢出时从左上角开始，方便逐像素平移到任意边缘。
+    /// Fit scales proportionally centered; native size overflow starts at the top-left corner for pixel-exact panning to any edge.
     pub(crate) fn compute_image_bounds(
         container_width: f32,
         container_height: f32,
@@ -124,7 +124,7 @@ impl RdpViewportGeometry {
             return (0.0, 0.0, 0.0, 0.0);
         }
 
-        // 中间运算使用 f64，避免极大或极小画布使 f32 比例上溢或下溢。
+        // Intermediate arithmetic uses f64, avoiding f32 scale overflow or underflow on extremely large or small canvases.
         let container_width = f64::from(container_width);
         let container_height = f64::from(container_height);
         let remote_width = f64::from(remote_width);
@@ -146,7 +146,7 @@ impl RdpViewportGeometry {
         )
     }
 
-    /// 溢出距离以逻辑像素表示；无效几何和非有限滚动值均归零，避免绘制与命中漂移。
+    /// Overflow distances are expressed in logical pixels; invalid geometry and non-finite scroll values are zeroed, avoiding paint/hit-test drift.
     pub(crate) fn clamp_native_scroll(
         container_width: f32,
         container_height: f32,
@@ -174,7 +174,7 @@ impl RdpViewportGeometry {
         )
     }
 
-    /// 相同的滚动几何供画面绘制和鼠标命中复用，避免任务栏与点击坐标错位。
+    /// The same scroll geometry is reused for painting and mouse hit-testing, avoiding taskbar and click coordinate misalignment.
     pub(crate) fn with_native_scroll(mut self, scroll: (f32, f32)) -> Self {
         let scroll = Self::clamp_native_scroll(
             self.container_width,
@@ -188,12 +188,12 @@ impl RdpViewportGeometry {
         self
     }
 
-    /// 只暴露同一快照中的绘制边界，调用方不再独立推导位置。
+    /// Only exposes paint bounds from the same snapshot; callers no longer derive positions independently.
     pub(crate) fn image_bounds(&self) -> (f32, f32, f32, f32) {
         self.image_bounds
     }
 
-    /// 仅转换画布内真实绘制的半开区域；先乘后除避免 1:1 整数坐标因浮点舍入偏移一像素。
+    /// Converts only the half-open region actually painted inside the canvas; multiply before divide so 1:1 integer coordinates never drift a pixel from float rounding.
     pub(crate) fn map_pointer(&self, local_x: f32, local_y: f32) -> Option<(u16, u16)> {
         let (origin_x, origin_y, width, height) = self.image_bounds;
         if !local_x.is_finite()
@@ -215,7 +215,7 @@ impl RdpViewportGeometry {
         if x < 0.0 || y < 0.0 || x >= width || y >= height {
             return None;
         }
-        // f32 布局舍入可能让右下边缘恰好映射到尺寸本身，限定在最后一个真实像素。
+        // f32 layout rounding can map the bottom-right edge exactly onto the size itself; clamp to the last real pixel.
         let remote_x = ((x * f64::from(self.remote_width) / width) as u16)
             .min(self.remote_width.saturating_sub(1));
         let remote_y = ((y * f64::from(self.remote_height) / height) as u16)
@@ -224,22 +224,22 @@ impl RdpViewportGeometry {
     }
 }
 
-/// 跟踪已发送的修饰键状态；GPUI 不提供可靠左右身份，因此统一使用左侧键。
+/// Tracks the state of sent modifiers; GPUI provides no reliable left/right identity, so left-side keys are used uniformly.
 #[derive(Debug, Default)]
 pub(crate) struct RdpKeyboardEncoder {
     modifiers: Modifiers,
 }
 
 impl RdpKeyboardEncoder {
-    /// 菜单组合键只释放自己按下的 Windows 键，避免破坏画布已经持有的修饰键。
+    /// Menu key combinations release only the Windows key they pressed themselves, avoiding damage to modifiers already held by the canvas.
     pub(super) fn platform_pressed(&self) -> bool {
         self.modifiers.platform
     }
 
-    /// 将 GPUI 键名按 US 布局映射为 XT Set 1；键名不能可靠还原非 US 布局的物理位置。
-    /// Windows 的 CapsLock 经修饰键变化事件报告，接线方须按锁状态变化合成一次按下和释放。
+    /// Maps GPUI key names to XT Set 1 by US layout; key names cannot reliably reconstruct physical positions of non-US layouts.
+    /// On Windows CapsLock is reported through modifier-change events; the wiring side must synthesize one press and release per lock-state change.
     ///
-    /// Pause 需要 E1/EXTENDED1，而此阶段的事件契约只能表示 E0；返回 None 防止误发 NumLock。
+    /// Pause needs E1/EXTENDED1 while this stage's event contract can only express E0; returning None prevents misfiring NumLock.
     pub(crate) fn encode_key(
         &self,
         keystroke: &Keystroke,
@@ -330,7 +330,7 @@ impl RdpKeyboardEncoder {
         Some(key_event(scancode, extended, pressed))
     }
 
-    /// 先释放旧键再按下新键，避免状态快照切换时意外形成额外组合键。
+    /// Release the old key before pressing the new one, avoiding accidental extra combinations when switching state snapshots.
     pub(crate) fn encode_modifiers_changed(
         &mut self,
         new_modifiers: Modifiers,
@@ -356,12 +356,12 @@ impl RdpKeyboardEncoder {
         events
     }
 
-    /// 焦点丢失、退出捕获或断开连接时逐个释放已发出的键，重复调用保持幂等。
+    /// On focus loss, capture exit, or disconnect, release every key already sent one by one; repeated calls stay idempotent.
     pub(crate) fn release_all_modifiers(&mut self) -> Vec<RdpEncodedInput> {
         self.encode_modifiers_changed(Modifiers::none())
     }
 
-    /// 只发送已经提交的 Unicode 标量并成对释放；C0 控制键由独立扫描码路径处理。
+    /// Only committed Unicode scalars are sent and released pairwise; C0 control keys are handled by the separate scancode path.
     pub(crate) fn encode_ime_text(text: &str) -> Vec<RdpEncodedInput> {
         text.chars()
             .filter(|&ch| ch >= '\u{20}')
@@ -374,7 +374,7 @@ impl RdpKeyboardEncoder {
             .collect()
     }
 
-    /// 用 Ctrl+Alt+Shift+Escape 退出捕获，避免拦截仅包含这三个修饰键的远端组合。
+    /// Capture is exited with Ctrl+Alt+Shift+Escape, avoiding interception of remote combinations containing only those three modifiers.
     pub(crate) fn is_release_capture_shortcut(keystroke: &Keystroke) -> bool {
         let modifiers = keystroke.modifiers;
         modifiers.control
@@ -386,7 +386,7 @@ impl RdpKeyboardEncoder {
     }
 }
 
-/// 把扩展标志与按下状态保留为独立字段，由后续适配层编码 RDP 标志位。
+/// The extended flag and press state are kept as independent fields for the later adaptation layer to encode RDP flag bits.
 fn key_event(scancode: u8, extended: bool, pressed: bool) -> RdpEncodedInput {
     RdpEncodedInput::KeyScancode {
         scancode,

@@ -1,4 +1,4 @@
-//! 左右主机标签各自持有浏览状态，活动面板仍由文件工作区统一编排。
+//! The left and right host tags each maintain their own browsing states, while the active panel is still organized by the file workspace.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{files::FileEndpoint, identity::HostId};
 use super::transfer_refresh::{TransferRefreshScope, panel_needs_transfer_refresh};
 use super::{BrowserPanel, FilePaneSide, FilesPane};
 
-/// 标签身份独立于 HostId，同一主机的多个标签可以保存不同的目录。
+/// The tag identity is independent of the HostId. Multiple tags associated with the same host can be stored in different directories.
 pub(super) struct HostTab {
     pub(super) id: u64,
     pub(super) target: FileEndpoint,
@@ -16,7 +16,7 @@ pub(super) struct HostTab {
     panel: Option<BrowserPanel>,
 }
 
-/// 当前活动标签的 BrowserPanel 位于 FilesPane，非活动标签独立持有其完整面板。
+/// The BrowserPanel of the currently active tab is located within the FilesPane. In contrast, inactive tabs maintain their own independent BrowserPanels.
 #[derive(Default)]
 pub(super) struct HostTabs {
     pub(super) sides: [Vec<HostTab>; 2],
@@ -27,7 +27,7 @@ pub(super) struct HostTabs {
 }
 
 impl HostTabs {
-    /// 新标签使用进程内稳定身份，不以主机名或数组索引作为控件键。
+    /// The new tags use stable identities within the process, without using host names or array indices as control keys.
     ///
     /// @author kongweiguang
     fn next_id(&mut self) -> u64 {
@@ -37,7 +37,7 @@ impl HostTabs {
 }
 
 impl HostTab {
-    /// 活动标签借用当前面板，其他标签读取各自保存的面板，避免提示停留在创建时的目录。
+    /// The active tag borrows the current panel, while other tags read from their respective saved panels. This prevents prompts from appearing in the directory where the panel was created.
     ///
     /// @author kongweiguang
     pub(super) fn display_endpoint<'a>(
@@ -49,7 +49,7 @@ impl HostTab {
             .map_or(&active_panel.endpoint, |panel| &panel.endpoint)
     }
 
-    /// 本机使用稳定标签键；远端重复标签使用独立序号。
+    /// This device uses the “Stable” tag for identification; remote devices use separate serial numbers for identification purposes.
     ///
     /// @author kongweiguang
     pub(super) fn key(&self) -> String {
@@ -62,7 +62,7 @@ impl HostTab {
 }
 
 impl FilesPane {
-    /// 恢复标签直接采用两个已确认端点；左侧始终保留不可关闭的本机标签。
+    /// The restoration process directly uses two confirmed endpoints. The local tags on the left side remain active and cannot be disabled.
     ///
     /// @author kongweiguang
     pub(super) fn initialize_host_tabs(&mut self) {
@@ -113,7 +113,7 @@ impl FilesPane {
         }
     }
 
-    /// 远端选择按 main 新建独立标签；每侧的本机入口则复用已有标签。
+    /// For remote selection, create a new independent tag using “main”. The local entries on each side will use the existing tags instead.
     ///
     /// @author kongweiguang
     pub(super) fn add_host_tab(
@@ -145,7 +145,7 @@ impl FilesPane {
         self.activate_host_tab(side, id, cx);
     }
 
-    /// 切标签时移动整个浏览面板并取消旧根 provider；尚未完成的目录读取在返回时重发。
+    /// When canceling the tab, the entire browsing panel is moved, and the old root provider is canceled. Uncompleted directory reads will be resent upon returning.
     ///
     /// @author kongweiguang
     pub(super) fn activate_host_tab(
@@ -228,7 +228,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 关闭活动左侧远端回到本机；右侧优先原始主机、再选第一个剩余标签。
+    /// Close the left-side option at the far end, and return to this machine. For the right-side options, prioritize the original host; then select the first remaining option.
     ///
     /// @author kongweiguang
     pub(super) fn close_host_tab(
@@ -297,7 +297,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 刷新主机目录时移除已删除或停用的已保存目标；临时外部连接仍由独立租约管理。
+    /// When the host directory is refreshed, any deleted or disabled target objects will be removed. Temporary external connections, however, are still managed under their respective lease agreements.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_host_tabs(&mut self, cx: &mut Context<Self>) {
@@ -331,7 +331,7 @@ impl FilesPane {
         }
     }
 
-    /// 已确认传输影响的非活动标签标记待回读；切回后仍使用自己的目录和选择。
+    /// The non-active tag markers affected by the read-back have been confirmed; after returning to normal, they will still use their own directory and selections.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_inactive_transfer_directories(
@@ -354,7 +354,7 @@ impl FilesPane {
         }
     }
 
-    /// 只在当前标签的读取成功后清除待回读标记，失败后返回该标签仍可重试。
+    /// The read-back flag will only be cleared after the reading of the current tag is successful. If the reading fails, the tag can still be retried.
     ///
     /// @author kongweiguang
     pub(super) fn complete_active_host_tab_refresh(&mut self, side: usize) {
@@ -376,8 +376,10 @@ impl FilesPane {
         }
     }
 
-    /// 按侧撤销尚未提交的面板动作；入队中的传输和已提交文件操作继续使用原目标。
-    /// 切标签也推进独立导航身份，撤销展示但保留 busy，不能由缓存面板复活旧写入回执。
+    /// Cancel any pending panel actions. Transfers that are still in the queue, as well as those
+    /// already submitted, will continue to use their original targets. Closing tabs also grants
+    /// independent navigation capabilities. However, the “busy” status remains active; no cached
+    /// panels can restore these previously written acknowledgments.
     ///
     /// @author kongweiguang
     fn cancel_pending_side_actions(&mut self, side: usize, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-//! 主机创建和编辑表单的原生绘制。
+//! Native drawing for creating and editing forms on hosts.
 //!
 //! @author kongweiguang
 
@@ -50,7 +50,7 @@ const NETWORK_FIELD_LABEL_WIDTH_PX: f32 = FORM_FIELD_LABEL_WIDTH_REM * 16.0;
 const NETWORK_FIELD_CONTROL_MAX_WIDTH_PX: f32 = 192.0;
 const EDITOR_ACTION_WIDTH_REM: f32 = 9.0;
 
-/// 主要底栏动作共享固定宽高，状态文案变化不会推动相邻按钮。
+/// The actions in the main sidebar share a fixed width and height. Changes to the status text will not affect the neighboring buttons.
 /// @author kongweiguang
 fn editor_action_button(button: Button, theme: ThemeTokens) -> Button {
     button
@@ -60,7 +60,7 @@ fn editor_action_button(button: Button, theme: ThemeTokens) -> Button {
         .flex_shrink_0()
 }
 
-/// 字段行尾操作使用统一的方形描边，并保留 Button 的原生焦点与禁用态。
+/// The operations at the end of each field use a uniform square-shaped border style. The native focus and disabled states of the Button component are also preserved.
 /// @author kongweiguang
 fn editor_icon_button(id: impl Into<gpui_kit::ElementId>, theme: ThemeTokens) -> Button {
     Button::new(id)
@@ -69,7 +69,7 @@ fn editor_icon_button(id: impl Into<gpui_kit::ElementId>, theme: ThemeTokens) ->
         .outline()
 }
 
-/// 侧栏图标占固定槽位，消费共享图标尺寸以随窗口缩放，标签在两种编辑器中从同一基线开始。
+/// The sidebar icons occupy a fixed position in the panel. The size of these icons adjusts automatically as the window scales. The labels, on the other hand, are drawn from the same baseline in both editors.
 /// @author kongweiguang
 fn editor_navigation_content(
     icon: AssetIconName,
@@ -87,7 +87,7 @@ fn editor_navigation_content(
         .child(div().min_w_0().text_ellipsis().child(label))
 }
 
-/// 窄窗分类菜单沿用侧栏的图标与文字轴，只有展开箭头占据右端。
+/// The narrow window category menu continues the layout of the sidebar, with icons and text labels on the left side. Only an arrow indicating expansion is displayed at the right end.
 /// @author kongweiguang
 fn editor_section_picker(
     id: &'static str,
@@ -106,13 +106,13 @@ fn editor_section_picker(
         .disabled(disabled)
 }
 
-/// 端口列至少容纳内联端口标签、字段间距和可读的端口输入；地址列承担剩余伸缩。
+/// The port column should accommodate at least the necessary information for displaying port labels, field spacing, and readable port inputs. The remaining space can be used for additional configuration options.
 /// @author kongweiguang
 pub(super) fn endpoint_port_column_min_width_px() -> f32 {
     ENDPOINT_PORT_LABEL_RESERVE_PX + FORM_FIELD_GAP_PX + ENDPOINT_PORT_INPUT_MIN_WIDTH_PX
 }
 
-/// 网络数值行复用通用标签轴，单位与范围在输入下方显示；短数字控件保留可读上限。
+/// The common tag axis for network value row reuse is indicated below the input field. The unit and range are also displayed there. The short-digit control allows for a maximum readable value to be maintained.
 /// @author kongweiguang
 pub(super) fn network_field_widths_px() -> (f32, f32) {
     (
@@ -121,8 +121,10 @@ pub(super) fn network_field_widths_px() -> (f32, f32) {
     )
 }
 
-/// 按旧版编辑器的信息顺序固定协议栏、左侧分类和底部操作，让当前任务占据整张弹层。
-/// 标题 X 与底部取消复用同一 owner 入口，不能绕过保存中阻断或 dirty/Unknown 确认。
+/// Follow the information order of the old editor to fix the protocol column, left-side categories,
+/// and bottom operations, ensuring that the current task occupies the entire popover. The title X
+/// and the bottom cancel should reuse the same owner entry. It is not possible to bypass the
+/// blocking during saving or the confirmation of dirty/Unknown status.
 /// @author kongweiguang
 pub(super) fn render_editor(
     panel: &mut ConnectionsPanel,
@@ -158,7 +160,7 @@ pub(super) fn render_editor(
     div().into_any_element()
 }
 
-/// 三个编辑器底栏共用的单行消息槽容器，防止状态文案变化撑动操作按钮。
+/// It’s a single-line message container shared among the three editors’ toolbars. This helps prevent changes in status messages from affecting the operation buttons.
 /// @author kongweiguang
 fn editor_status_lane(
     id: &'static str,
@@ -177,7 +179,7 @@ fn editor_status_lane(
         .items_center()
 }
 
-/// 远端与本地编辑器共用的可滚动正文视口外框，统一导航栏与内容区的收缩约束。
+/// A common border for the scrollable text viewport between the remote and local editors, ensuring consistent constraints on both the navigation bar and the content area.
 /// @author kongweiguang
 fn editor_split_body(
     wrapper_id: &'static str,
@@ -221,7 +223,7 @@ fn editor_split_body(
         .into_any_element()
 }
 
-/// 统一创建编辑器详情气泡（探测结果、底栏消息与字段错误复用同一几何和滚动上限）。
+/// Unified formatting of editor details bubbles (detection results, footer messages, and field errors all use the same geometry and scrolling limits).
 /// @author kongweiguang
 fn editor_detail_popover(
     button_id: impl Into<String>,
@@ -258,7 +260,7 @@ fn editor_detail_popover(
         })
 }
 
-/// 两个编辑器共用的只读/禁用协议标签，保持紧凑菜单与读回摘要显示一致。
+/// The read-only/disabled protocol tags are shared by both editors. This ensures that the compact menu layout matches the display of read-back summaries.
 /// @author kongweiguang
 fn protocol_display_name(protocol: Option<RemoteProtocol>) -> &'static str {
     match protocol {
@@ -271,7 +273,7 @@ fn protocol_display_name(protocol: Option<RemoteProtocol>) -> &'static str {
     }
 }
 
-/// 表单内只读或可交互下拉的统一尺寸与无障碍配置。
+/// The dropdown menus within the form have a uniform size and are designed to be accessible to all users.
 /// @author kongweiguang
 fn editor_select_control<D>(
     select: &gpui_kit::Entity<gpui_kit::component::select::SelectState<D>>,
@@ -290,7 +292,7 @@ where
         .accessibility_label(a11y_label)
 }
 
-/// 统一表单下拉字段的高度、宽度与无障碍标签，避免各分组及串口线制重复装配。
+/// Uniform the height and width of dropdown fields, along with their accessibility labels. This helps prevent duplicate configurations for different groups and serial communication lines.
 /// @author kongweiguang
 fn editor_select_field<D>(
     label: gpui_kit::SharedString,
@@ -312,7 +314,7 @@ where
     )
 }
 
-/// 读取失败时共用的重试按钮壳，插件与本地配置加载页保持一致交互。
+/// When reading fails, the shared retry button interface is used. The behavior of this interface is consistent with that of the local configuration loading page.
 /// @author kongweiguang
 fn editor_retry_load_button(
     id: &'static str,
@@ -326,7 +328,7 @@ fn editor_retry_load_button(
         .on_click(on_click)
 }
 
-/// 统一未知保存态的“读回核对”与“采用读回配置”底栏按钮。
+/// Unified the “Readback Verification” and “Use Readback Configuration” buttons, which are used for handling different storage states.
 /// @author kongweiguang
 fn editor_readback_button(
     id: &'static str,
@@ -341,7 +343,7 @@ fn editor_readback_button(
         .on_click(on_click)
 }
 
-/// 统一插件、远端、本地编辑器主保存按钮的禁用与主色规则。
+/// The disablement of the main save buttons for unified plugins, remote, and local editors is governed by the same color rules.
 /// @author kongweiguang
 fn editor_primary_save_button(
     id: &'static str,
@@ -363,7 +365,7 @@ fn editor_primary_save_button(
         .on_click(on_click)
 }
 
-/// 侧栏与紧凑分类菜单共用的导航壳，统一尺寸、选中高亮、图标与标签轴线。
+/// The navigation panel used for both the sidebars and the compact categorized menus shares the same dimensions, with all items being highlighted when selected, and the icons and labels aligned along the same axis.
 /// @author kongweiguang
 fn section_nav_button(
     id: String,
@@ -394,7 +396,7 @@ fn section_nav_button(
         })
 }
 
-/// 窄窗下的分类下拉入口外框，本地与远端编辑器共用同一边框与调试选择器。
+/// The border surrounding the category selection dropdown menu below the narrow window. Both local and remote editors share the same border and adjustment options.
 /// @author kongweiguang
 fn compact_section_nav_container(
     theme: ThemeTokens,
@@ -410,7 +412,7 @@ fn compact_section_nav_container(
         .into_any_element()
 }
 
-/// 常规窗口下的编辑器左侧分类栏外壳，统一宽度、背景与竖向滚动能力。
+/// The sidebar on the left side of the editor in the regular window mode has a unified width, background color, and supports vertical scrolling.
 /// @author kongweiguang
 fn editor_sidebar_nav<E: IntoElement>(
     id: &'static str,
@@ -434,7 +436,7 @@ fn editor_sidebar_nav<E: IntoElement>(
         .into_any_element()
 }
 
-/// 目标主机与跳板共享的认证方式选项表，避免中英文文案在两处漂移。
+/// Table showing the authentication methods shared between the target host and the jump server. This ensures that any discrepancies in text between Chinese and English are avoided.
 /// @author kongweiguang
 fn auth_mode_options(
     agent_label: gpui_kit::SharedString,
@@ -456,7 +458,7 @@ fn auth_mode_options(
     ]
 }
 
-/// 四个编辑器入口共用的固定底栏容器，统一高度、内距与边界令牌。
+/// The fixed sidebar container is shared by all four editor interfaces. It has a uniform height, spacing between elements, and border settings.
 /// @author kongweiguang
 fn editor_footer_bar(theme: ThemeTokens) -> gpui_kit::Div {
     crate::ui_surface::dialog_actions(theme)
@@ -469,7 +471,7 @@ fn editor_footer_bar(theme: ThemeTokens) -> gpui_kit::Div {
         .bg(theme.panel)
 }
 
-/// 四个编辑器入口共用的外框骨架：头部、可选协议栏、主内容区、底栏与放弃确认覆盖层。
+/// The framework shared by all four editor interfaces: the header, optional protocol panel, main content area, footer, and layer for canceling or overwriting changes.
 /// @author kongweiguang
 struct EditorFrame {
     id: &'static str,
@@ -481,7 +483,7 @@ struct EditorFrame {
     footer: gpui_kit::AnyElement,
 }
 
-/// 渲染统一的主机编辑器外框，避免插件/远端/本地/加载中四个入口各自复制相同布局树。
+/// Render the unified host editor frame, to avoid the four entry points of plugins/remote/local/loading each having the same layout tree.
 /// @author kongweiguang
 fn render_editor_frame(
     panel: &mut ConnectionsPanel,
@@ -528,7 +530,7 @@ fn render_editor_frame(
     }
 }
 
-/// 插件只提供稳定视图，读取、测试、保存及未知结果恢复仍由统一编辑器管理。
+/// The plugin only provides a stable version of the data. Reading, testing, saving, and restoring any unknown results are still managed by the unified editor.
 /// @author kongweiguang
 fn render_plugin_host_editor(
     panel: &mut ConnectionsPanel,
@@ -662,7 +664,7 @@ fn render_plugin_host_editor(
     )
 }
 
-/// 将滚动条叠在正文视口外侧，避免滚动句柄把全高的滚动条和正文内边距一起计入滚动范围。
+/// Place the scroll bar outside the main text viewport to prevent the handle from including the entire scroll bar and the padding of the text within the scroll range.
 /// @author kongweiguang
 fn editor_scroll_viewport(
     page: impl IntoElement,
@@ -678,7 +680,7 @@ fn editor_scroll_viewport(
         .vertical_scrollbar(scroll)
 }
 
-/// 状态反馈位于固定操作栏，正文独立滚动，测试或校验结果不改变字段起点。
+/// The status feedback is located in the fixed operation panel. The text content scrolls independently, and the starting point of the fields remains unchanged during testing or verification processes.
 /// @author kongweiguang
 fn render_remote_host_editor(
     panel: &mut ConnectionsPanel,
@@ -847,7 +849,7 @@ fn render_remote_host_editor(
     )
 }
 
-/// 本地主机沿用远端正文滚动层和固定底栏；Profile 读取期间允许编辑和取消，避免提交未投影的参数。
+/// The local host continues to use the remote text scrolling layer and fixed sidebar. During profile reading, editing and canceling are allowed to avoid submitting parameters that have not been projected.
 /// @author kongweiguang
 fn render_local_host_editor(
     panel: &mut ConnectionsPanel,
@@ -1076,7 +1078,7 @@ fn render_local_host_editor(
     )
 }
 
-/// 候选按程序与 argv 标识；菜单由弹性容器定宽，内容变化不挤动相邻操作。
+/// The candidates are arranged according to the program and the argv array. The menu is displayed within a flexible container, and its content can change without disturbing the neighboring elements.
 /// @author kongweiguang
 fn render_local_shell_picker(
     panel: &ConnectionsPanel,
@@ -1232,8 +1234,10 @@ fn render_local_shell_picker(
         })
 }
 
-/// 未知保存只允许读取目标当前版本；只有稳定 ID 匹配的读回可显式接纳或据此重新比较。
-/// 缺失或读取失败时保留原写入所有权，不提供直接重放入口；恢复动作按按钮单独绑定正文焦点行。
+/// Unknown versions can only be read as they currently exist. Only reads with stable IDs can be
+/// explicitly accepted or rechecked based on those IDs. In cases of missing or failed reads, the
+/// original write operations remain intact; there is no option to reinsert the data. Recovery
+/// actions are tied to the specific row whose content is being restored.
 /// @author kongweiguang
 fn render_local_host_unknown_recovery(
     panel: &ConnectionsPanel,
@@ -1365,7 +1369,7 @@ fn render_local_host_unknown_recovery(
     recovery.child(actions).into_any_element()
 }
 
-/// 编辑或复制的数据正在按稳定 ID 读取时保留统一弹层，并提供取消或安全重试而不落空白表单。
+/// The edited or copied data is retained with a consistent popover when reading by stable IDs. A cancel option or a safe retry mechanism is provided to avoid leaving blank forms.
 /// @author kongweiguang
 fn render_local_host_editor_load(
     panel: &mut ConnectionsPanel,
@@ -1463,7 +1467,7 @@ fn render_local_host_editor_load(
     )
 }
 
-/// 本地启动项保留独立分类，窄窗的标题入口与远端共用同一菜单样式。
+/// Local startup items are assigned separate categories. The title bars in narrow windows share the same menu design as those on remote servers.
 /// @author kongweiguang
 fn local_host_editor_navigation(
     selected: LocalHostEditorSection,
@@ -1526,7 +1530,7 @@ fn local_host_editor_navigation(
     )
 }
 
-/// 分类标签集中管理，菜单与侧栏的可访问名称保持一致。
+/// Category tags are managed centrally, and the accessible names in menus and sidebars are consistent across all elements.
 fn local_section_label(section: LocalHostEditorSection) -> gpui_kit::SharedString {
     match section {
         LocalHostEditorSection::Properties => crate::locale::text("常规", "General"),
@@ -1534,7 +1538,7 @@ fn local_section_label(section: LocalHostEditorSection) -> gpui_kit::SharedStrin
     }
 }
 
-/// 同一分类在侧栏和紧凑菜单入口保持相同图标，本地终端分区复用本地主机图标。
+/// The same icons are used for the same category in both the sidebar and the compact menu. The icon for the local terminal partition is reused from the icon used for the local host.
 /// @author kongweiguang
 fn local_section_icon(section: LocalHostEditorSection) -> AssetIconName {
     match section {
@@ -1543,7 +1547,7 @@ fn local_section_icon(section: LocalHostEditorSection) -> AssetIconName {
     }
 }
 
-/// 分组创建复用已有 CAS，方形边框按钮与相邻输入等高且始终可辨认。
+/// Grouping allows for the creation of multiple CASs that reuse existing resources. The rectangular-shaped buttons are equally sized as their adjacent inputs, and remain easily recognizable regardless of their position.
 fn group_field(
     select: impl IntoElement,
     theme: ThemeTokens,
@@ -1575,7 +1579,7 @@ fn group_field(
     )
 }
 
-/// 手动路径始终可编辑；等高按钮提示原生选择器可选使用，不成为必需依赖。
+/// The manual path can always be edited; the “Contour” button suggests that a native selector should be used, but it is not an essential requirement.
 /// @author kongweiguang
 fn path_field(
     label: impl Into<gpui_kit::SharedString>,
@@ -1614,7 +1618,7 @@ fn path_field(
     )
 }
 
-/// 菜单占据字段剩余宽度并为编辑按钮保留固定空间，读取期间仍可改选。
+/// The menu will fill the remaining space available on the screen, with a fixed amount of space reserved for the edit button. Users can still change their choices during the selection process.
 ///
 /// @author kongweiguang
 fn local_profile_picker(
@@ -1689,7 +1693,7 @@ fn local_profile_picker(
         )
 }
 
-/// Local 的大字段以标签顶对齐；每行一个启动参数/环境变量，避免逗号拆分造成不可逆歧义。
+/// In Local, large fields should be aligned with the top of the tag. Each row should contain one startup parameter/environment variable. Avoid using commas to separate them, as this can lead to irreversible ambiguity.
 /// @author kongweiguang
 fn multiline_field(
     label: impl Into<gpui_kit::SharedString>,
@@ -1702,7 +1706,7 @@ fn multiline_field(
         .reveal_in(scope.scroll(), scope.identity(label.as_ref()))
 }
 
-/// 标题栏沿用共享几何并允许自然增高；关闭仍受草稿门禁控制。
+/// The title bar follows the shared geometry and allows for natural height adjustment; it remains under the control of the draft gate even when closed.
 /// @author kongweiguang
 fn editor_header(
     title: impl Into<gpui_kit::SharedString>,
@@ -1746,8 +1750,10 @@ fn editor_header(
     )
 }
 
-/// 两个可见取消入口共享禁用和回调，脏稿、未知保存及 probe 清理由 cancel_editor 唯一裁决。
-/// 这里只禁止正在提交的保存；不能套用字段的 readonly/probe 锁而意外封死原有取消出口。
+/// Both visible cancel entries share the same disabling and callback mechanisms. Actions such as
+/// dirty saving, unknown saving, and probe operations are uniquely determined by cancel_editor.
+/// Only saving actions that are currently being submitted are prohibited here. It is not allowed to
+/// accidentally block existing cancel exits by applying readonly/probe locks to fields.
 /// @author kongweiguang
 fn editor_cancel_button(
     id: &'static str,
@@ -1763,7 +1769,7 @@ fn editor_cancel_button(
         }))
 }
 
-/// 仅在真实 probe 服务存在时绘制测试动作；取消、一次性凭据与普通重试各有明确入口。
+/// The test actions are only drawn when the real probe service exists. There are clear entry points for canceling, one-time credentials, and regular retries.
 /// @author kongweiguang
 fn render_probe_action(
     panel: &ConnectionsPanel,
@@ -1774,7 +1780,7 @@ fn render_probe_action(
 ) -> Option<Button> {
     panel.probe_service.as_ref()?;
     let running = panel.probe_running;
-    // 协议被禁用后只能查看或保存配置，不再发起探测；运行中的取消入口保持可用。
+    // After the protocol is disabled, only the configuration can be viewed or saved; no further probes will be initiated. The cancel function during operation remains available.
     let protocol_disabled = panel
         .editor
         .as_ref()
@@ -1804,7 +1810,7 @@ fn render_probe_action(
     )
 }
 
-/// 没有其他分类时保留正文标题，避免窄窗出现只有一个选项的下拉菜单。
+/// If there are no other categories available, the title of the option should be retained, to avoid having a dropdown menu with only one option when the window is narrow.
 /// @author kongweiguang
 fn render_editor_section(
     panel: &ConnectionsPanel,
@@ -1888,7 +1894,7 @@ fn render_editor_section(
         .into_any_element()
 }
 
-/// 常规和高级项共用分类目录，切到紧凑菜单时保留同一标签、图标与选中项。
+/// Both regular and advanced options share the same category structure. When switching to the compact menu, the same labels, icons, and selected items remain intact.
 /// @author kongweiguang
 fn render_editor_navigation(
     editor: &HostEditor,
@@ -1958,7 +1964,7 @@ fn render_editor_navigation(
     )
 }
 
-/// 串口参数独立命名，分类仍复用原有状态枚举以保持校验定位与焦点路由一致。
+/// The serial port parameters are named separately, but the classification remains consistent with the existing enumeration scheme, thereby maintaining consistency between verification methods and routing decisions.
 fn protocol_section_label(
     protocol: RemoteProtocol,
     section: HostEditorSection,
@@ -1972,8 +1978,11 @@ fn protocol_section_label(
     }
 }
 
-/// 每个表单分区沿用全仓 Lucide 图标语义；跳板机用多节点路径、代理用路由线与网络区分，
-/// 显示与串口线制分别与 RDP/Serial 协议图标对齐，同一协议下所有分区图标互不碰撞。
+/// Each form partition follows the same icon semantics as used in the entire storage system. The
+/// jump server is identified by a multi-node path, while proxies are distinguished by routing
+/// lines. The display and serial connection interfaces are aligned with the icons used in
+/// RDP/Serial protocols. All partitions within the same protocol do not conflict with each other
+/// when displayed together.
 /// @author kongweiguang
 pub(super) fn editor_section_icon(
     protocol: RemoteProtocol,
@@ -1993,7 +2002,7 @@ pub(super) fn editor_section_icon(
     }
 }
 
-/// 常规页统一字段对齐，RDP 模式与认证相邻，SSH 校验位不重复预留。
+/// The fields on regular pages are aligned uniformly. The RDP mode is placed next to the authentication fields. The SSH verification bits are reserved so that they don’t overlap with other fields.
 /// @author kongweiguang
 fn render_properties(
     panel: &ConnectionsPanel,
@@ -2103,7 +2112,7 @@ fn render_properties(
     fields
 }
 
-/// 菜单名称集中映射，供高级分区按钮和纯状态测试共享稳定标签。
+/// The menu items are mapped together, allowing them to be shared between the advanced partitioning options and those used for pure state testing. This ensures consistent labeling across all related elements.
 /// @author kongweiguang
 fn editor_section_label(
     section: HostEditorSection,
@@ -2156,7 +2165,7 @@ fn editor_section_label(
     }
 }
 
-/// 底栏只显示一行真实测试结果；详情只展开测试消息，不再承载指纹确认。
+/// The footer only displays one line of real test results. Details for each test are presented separately, without any fingerprint confirmation information.
 /// @author kongweiguang
 fn render_probe_status(
     panel: &ConnectionsPanel,
@@ -2239,7 +2248,7 @@ fn render_probe_status(
     )
 }
 
-/// 将本机 RDP 启动能力与远端 TCP 结果并列呈现，不把端口可达描述为 RDP 认证成功。
+/// The local RDP startup capability is displayed alongside the remote TCP results. The status of port availability is not considered as indicating successful RDP authentication.
 /// @author kongweiguang
 fn probe_outcome_message(
     outcome: &kerminal_application::connections::probe::ConnectionProbeOutcome,
@@ -2388,7 +2397,7 @@ fn probe_outcome_message(
     }
 }
 
-/// 冲突重读先交回 owner 的放弃确认，再按稳定 ID 读取；按钮不能用普通列表刷新替代恢复。
+/// When rereading a conflicting entry, first obtain the owner’s confirmation of withdrawal, then proceed to read the entry using the stable ID. The button cannot be used to restore the state using the normal list refresh mechanism.
 /// @author kongweiguang
 fn render_conflict_reload_action(
     panel: &ConnectionsPanel,
@@ -2414,8 +2423,10 @@ fn render_conflict_reload_action(
     )
 }
 
-/// 读回卡片只展示 owner 核对后的非秘密快照，避免把下方保留的原草稿误认为已存配置。
-/// 摘要随正文滚动，未知结果期间的恢复动作始终留在固定底栏。
+/// When reading back the card, only the non-secret snapshots that have been verified by the owner
+/// are displayed. This prevents mistaking the original drafts kept below as actually saved
+/// configurations. The summary scrolls along with the text, while the recovery actions taken during
+/// unknown periods remain fixed in the bottom bar.
 /// @author kongweiguang
 fn render_host_save_readback_summary(
     panel: &ConnectionsPanel,
@@ -2480,7 +2491,7 @@ fn render_host_save_readback_summary(
     Some(card)
 }
 
-/// 表单状态条使用语义色区分失败与普通进度，不把反馈解释成提交成功。
+/// The use of semantic colors to distinguish between different form states has failed. Currently, no feedback is provided to indicate whether the submission was successful or not.
 /// @author kongweiguang
 fn status_strip(message: String, theme: ThemeTokens, error: bool) -> impl IntoElement {
     div()
@@ -2493,7 +2504,7 @@ fn status_strip(message: String, theme: ThemeTokens, error: bool) -> impl IntoEl
         .child(message)
 }
 
-/// 普通状态只占固定单行；长文案通过可访问的详情入口查看，避免提示挤动表单布局。
+/// In normal states, only a fixed number of lines are allowed. Long texts can be viewed through an accessible detail entry point, avoiding the need to adjust the form layout due to overcrowding.
 /// @author kongweiguang
 fn render_editor_message_lane(
     message: Option<String>,
@@ -2534,7 +2545,7 @@ fn render_editor_message_lane(
     )
 }
 
-/// 脏表单关闭时要求明确选择继续编辑或放弃，遮罩关闭也复用同一确认状态。
+/// When the dirty form is closed, users must clearly choose to continue editing or abandon the operation. The confirmation status remains the same even when the mask is also disabled.
 /// @author kongweiguang
 fn render_discard_confirmation(
     panel: &ConnectionsPanel,
@@ -2636,11 +2647,12 @@ fn render_discard_confirmation(
         )
 }
 
-/// 协议候选只保留当前启用的内置类型，Local 不依赖插件启停。
+/// The protocol candidates only retain the built-in types that are currently enabled. The Local mode does not depend on the activation or deactivation of plugins.
 ///
-/// 已锁定表单的当前协议即使刚被禁用也继续展示，避免热更新把用户正在编辑的
-/// 宿主表单强制切换到其它协议；新建或可切换表单不保留禁用协议，防止继续产生
-/// 无法连接的新配置。
+/// The current protocols of the locked form continue to be displayed, even after being disabled.
+/// This prevents hot updates from forcing users to switch the host form to another protocol while
+/// they are editing it. Newly created or switchable forms do not retain disabled protocols, thus
+/// avoiding the creation of new configurations that cannot be connected.
 ///
 /// @author kongweiguang
 pub(super) fn protocol_options(
@@ -2663,7 +2675,7 @@ pub(super) fn protocol_options(
     .collect()
 }
 
-/// 常规窗口保留协议标签，极矮窗口收为选择器，为正文保留可滚动空间。
+/// Conventional windows retain their protocol labels, while extremely small windows are used as selectors, providing scrolling space for the text content.
 /// @author kongweiguang
 fn protocol_picker(
     panel: &ConnectionsPanel,
@@ -2673,10 +2685,10 @@ fn protocol_picker(
     short: bool,
     cx: &mut Context<ConnectionsPanel>,
 ) -> gpui_kit::AnyElement {
-    // 只有绑定已保存配置的编辑器才保留被禁用的当前协议；新建草稿仍从启用集合出发。
+    // Only editors that have saved their configurations will retain the currently disabled protocols. New drafts are still generated based on the enabled list of editors.
     let preserved = selected.filter(|_| panel.editor_protocol_locked());
     let options = protocol_options(|protocol| panel.hosts.protocol_enabled(protocol), preserved);
-    // 下拉闭包需要在渲染后仍可独立执行；只捕获 Copy 的禁用协议身份，不持有面板引用。
+    // The dropdown closure should still be able to execute independently after rendering. It only captures the disabled protocol identities of Copy, and does not hold any panel references.
     let preserved_disabled = preserved.filter(|protocol| !panel.hosts.protocol_enabled(*protocol));
     let plugin_options = panel.plugin_forms.options();
     let selected_plugin = panel.plugin_forms.active_type().map(str::to_owned);
@@ -2748,7 +2760,7 @@ fn protocol_picker(
         .p_1()
         .children(options.iter().cloned().map(|(protocol, title)| {
             let is_local = protocol.is_none();
-            // 被禁用但仍保留在表单中的原协议继续以既有禁用态呈现，不额外增加提示行。
+            // The originally disabled protocols that are still present in the form will continue to appear as disabled, with no additional prompts displayed.
             let protocol_enabled =
                 protocol.is_none_or(|protocol| panel.hosts.protocol_enabled(protocol));
             let selected_item = if selected_plugin.is_some() {
@@ -2797,7 +2809,7 @@ fn protocol_picker(
         .into_any_element()
 }
 
-/// 给草稿选项统一设置透明未选态和高对比选中态，确保不同主题下都能辨认当前选择。
+/// The "Draft" option is now set to display both transparent states when not selected, and highly visible states when selected. This ensures that the current selection can be easily identified across different themes.
 /// @author kongweiguang
 fn choice_button(
     id: impl Into<gpui_kit::ElementId>,
@@ -2824,7 +2836,7 @@ fn choice_button(
     }
 }
 
-/// 地址与端口共用一个校验槽和字段右缘；错误仍按真实字段身份打开详情。
+/// The address and port share the same verification field and right-hand margin. In case of errors, the details will still be displayed according to the actual field values.
 /// @author kongweiguang
 fn render_endpoint(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> impl IntoElement {
     let field_scope = host_editor_scope(editor, "endpoint");
@@ -2908,7 +2920,7 @@ fn render_endpoint(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> i
     fields
 }
 
-/// 认证字段共用表单右缘，每行最多留一个校验位，错误详情仍跟随实际出错的输入。
+/// The authentication fields are located at the right edge of the form. At most one validation field can be provided per row. Details regarding errors will still be displayed, along with the actual input that caused the error.
 /// @author kongweiguang
 fn render_ssh_auth(
     editor: &HostEditor,
@@ -3086,7 +3098,7 @@ fn render_ssh_auth(
     section.into_any_element()
 }
 
-/// RDP 密码直接回显在带显隐切换的密码框中，用户可直接查看、修改或清空。
+/// The RDP password is displayed directly in the password field with toggle options for display or concealment. Users can easily view, modify, or clear this password.
 /// @author kongweiguang
 fn render_rdp_auth(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> impl IntoElement {
     let field_scope = host_editor_scope(editor, "rdp-authentication");
@@ -3126,7 +3138,7 @@ fn render_rdp_auth(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> i
     section.child(authentication_note(credential_note, theme))
 }
 
-/// SSH 高级项只在需要时展开；缺省值由共享 provider 解析，恢复目录不被主机默认值覆盖。
+/// The advanced SSH settings are only displayed when necessary. The default values are determined by the shared provider. The recovery directory values are not overridden by the host’s default settings.
 ///
 /// @author kongweiguang
 fn render_ssh_terminal(
@@ -3141,7 +3153,7 @@ fn render_ssh_terminal(
         .child(note_card(crate::locale::text("仅用于新终端；恢复或显式指定的目录优先。", "Applies to new terminals only; restored or explicitly selected directories take precedence."), theme))
 }
 
-/// SSH 与 SFTP 共用握手策略，只有 SSH 终端可配置 Agent 转发。网络预算继续按秒显示。
+/// SSH and SFTP share the same handshake mechanism. Only SSH terminals can be configured for agent forwarding. The network budget is displayed per second.
 ///
 /// @author kongweiguang
 fn render_network_options(
@@ -3236,7 +3248,7 @@ enum HostOptionToggle {
     FollowSourceSymlinks,
 }
 
-/// 二值设置使用受控复选框，焦点留在设置本身且每次真实值变化都会使旧探测结果失效。
+/// The binary setting utilizes controlled checkboxes, with the focus remaining on the setting itself. Any changes in the actual value will render the previous detection results ineffective.
 ///
 /// @author kongweiguang
 fn host_option_toggle(
@@ -3283,7 +3295,7 @@ fn host_option_toggle(
     }
 }
 
-/// SFTP 始终代表文件连接；远端目录错误绑定本字段，SSH 关闭文件能力后保留禁用草稿。
+/// SFTP always refers to the connection between files. If there are errors in the remote directory, this field will be set to disabled. After SSH terminates the file operation, the feature of saving drafts is also disabled.
 ///
 /// @author kongweiguang
 fn render_transfer_options(
@@ -3363,7 +3375,7 @@ fn render_transfer_options(
         ))
 }
 
-/// 设备路径、候选菜单和刷新组成同一输入行；枚举反馈放在入口说明中，区分扫描中与空列表且不预留大块正文。
+/// The device path, candidate menus, and refresh options are all contained within the same input line. The enumeration results are described in the entry descriptions. This helps to distinguish those cases where the list is empty, without having to allocate too much space for the main content.
 /// @author kongweiguang
 fn render_serial_connection(
     panel: &ConnectionsPanel,
@@ -3542,7 +3554,7 @@ fn render_serial_connection(
         ))
 }
 
-/// 线制枚举沿同一字段轴排列，避免窄窗口中双列标签挤压输入。
+/// Line-based enumeration is arranged along the same field axis, preventing double-column labels from overlapping and causing difficulties in inputting data within narrow windows.
 /// @author kongweiguang
 fn render_serial_line_options(
     editor: &HostEditor,
@@ -3589,7 +3601,7 @@ fn render_serial_line_options(
         ))
 }
 
-/// 空快照、失败与未注入服务必须有不同反馈，避免把驱动故障伪装成“没有设备”。
+/// Empty snapshots, failed instances, and services that have not been injected should have different feedback to avoid mistaking driver failures as "no devices available".
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SerialPortListState {
@@ -3602,7 +3614,7 @@ enum SerialPortListState {
     Available,
 }
 
-/// 将服务、异步状态和快照大小转换为明确可测的串口列表展示状态。
+/// Convert the service status, asynchronous status, and snapshot size into a clear and measurable list for display.
 /// @author kongweiguang
 fn serial_port_list_state(
     service_available: bool,
@@ -3633,8 +3645,11 @@ fn serial_port_list_state(
 #[path = "../../../tests/unit/connections_serial.rs"]
 mod connections_serial_tests;
 
-/// 代理开关卸载字段时交接表单焦点；密码直接回显于掩码输入框，清空即可删除已保存凭据。
-/// 端口和可选用户名独立成行，避免百分比宽度在无确定尺寸的横排中收缩，也便于窄窗口阅读。
+/// When unmounting the proxy switch, the form becomes the focus. The password is directly displayed
+/// in the mask input box, and clearing it allows for the deletion of saved credentials. Ports and
+/// optional usernames are displayed on separate lines, preventing the percentage-based widths from
+/// shrinking when displayed in a horizontal layout without a fixed size. This also makes it easier
+/// to read in narrow windows.
 /// @author kongweiguang
 fn render_proxy_route(
     editor: &HostEditor,
@@ -3710,7 +3725,7 @@ fn render_proxy_route(
     section
 }
 
-/// 工具行与有序跳板卡共用右缘，原顺序和凭据槽位保持不变。
+/// The tool row shares the right-side margin with the ordered jumpers. The original order and credential slots remain unchanged.
 /// @author kongweiguang
 fn render_jump_hosts(
     editor: &HostEditor,
@@ -3755,7 +3770,7 @@ fn render_jump_hosts(
     section
 }
 
-/// 让用户切换 SOCKS5/HTTP CONNECT并标明当前选择，同时保留代理的 host 级 vault ref。
+/// Allow users to switch between SOCKS5 and HTTP CONNECT protocols, and indicate their current selection. Additionally, it’s important to retain the host-level vault reference associated with the selected proxy.
 fn proxy_protocol_picker(
     selected: kerminal_domain::connections::ProxyProtocol,
     disabled: bool,
@@ -3790,7 +3805,7 @@ fn proxy_protocol_picker(
     )
 }
 
-/// 跳板身份字段沿同一标签轴排列；认证切换保留可见焦点与独立凭据槽位。
+/// The jump-stone identity fields are arranged along the same label axis. Authentication switching retains the ability to focus on specific items and maintain separate slots for individual credentials.
 /// @author kongweiguang
 fn render_jump(
     editor: &HostEditor,
@@ -3978,7 +3993,7 @@ fn render_jump(
     card
 }
 
-/// 可校验字段与同列的普通字段预留同一状态位，描边不改变布局或焦点滚动边界。
+/// Verifiable fields and regular fields in the same column have the same status bits. Dragging does not change the layout or the focus scrolling boundaries.
 /// @author kongweiguang
 fn with_validation_issue(
     content: impl IntoElement,
@@ -4038,7 +4053,7 @@ fn with_validation_issue(
     row.child(detail_slot).into_any_element()
 }
 
-/// 统一表单行的标签宽度与间距；端口列宽据此预留独立的最小输入区域。
+/// The width and spacing of the labels on form rows have been standardized. The width of the port columns is set accordingly, allowing for a minimum independent input area to be maintained.
 /// @author kongweiguang
 fn field(
     label: impl Into<gpui_kit::SharedString>,
@@ -4051,7 +4066,7 @@ fn field(
         .reveal_in(scope.scroll(), scope.identity(label.as_ref()))
 }
 
-/// 同一编辑器内再按分区隔离字段 key，协议或分类重绘不会借用别行的焦点实体。
+/// Within the same editor, if the partition isolation field key is pressed again, the repainting of protocols or categories will not borrow the focus entity of other rows.
 /// @author kongweiguang
 fn host_editor_scope(editor: &HostEditor, section: &str) -> EditorFieldScope {
     EditorFieldScope::new(
@@ -4064,7 +4079,7 @@ fn host_editor_scope(editor: &HostEditor, section: &str) -> EditorFieldScope {
     )
 }
 
-/// 认证说明保留就近可读性，但不增加另一层卡片背景或内边距。
+/// The authentication description maintains a compact layout for readability, without adding any additional background or padding to the card.
 /// @author kongweiguang
 fn authentication_note(
     message: impl Into<gpui_kit::SharedString>,
@@ -4077,13 +4092,13 @@ fn authentication_note(
         .child(message.into())
 }
 
-/// 秘密输入统一启用眼睛切换和密码语义；已保存密码按掩码回显，可直接显隐、编辑或清空。
+/// Secret input methods are uniformly enabled for eye movement and password semantics. Saved passwords are displayed using masking techniques, allowing for easy toggling, editing, or clearance of passwords.
 /// @author kongweiguang
 fn password_input(input: Input) -> Input {
     input.mask_toggle().content_type(InputContentType::Password)
 }
 
-/// 输入和标签使用相对尺寸，保持界面缩放后的密度及窄窗标签上置行为一致。
+/// The input fields and labels use relative sizes, ensuring that the density remains consistent regardless of the interface’s scaling. The behavior of elements on narrow windows is also maintained accordingly.
 /// @author kongweiguang
 fn input_field(
     label: impl Into<gpui_kit::SharedString>,
@@ -4096,7 +4111,7 @@ fn input_field(
     field(label, input, theme, scope)
 }
 
-/// 数字字段的标签对齐输入框而非下方提示，短控件仍可随窄窗口收缩。
+/// The labels for numerical fields are aligned towards the input box, rather than the bottom of the field. This allows short controls to still fit within narrow windows.
 /// @author kongweiguang
 fn network_option_input_field(
     label: impl Into<gpui_kit::SharedString>,
@@ -4128,7 +4143,7 @@ fn network_option_input_field(
     )
 }
 
-/// 绘制表单分区的次级标题，让平面布局仍有清楚且一致的层级。
+/// Draw secondary titles for form sections to maintain a clear and consistent hierarchy in the layout.
 /// @author kongweiguang
 fn editor_section_heading(
     label: impl Into<gpui_kit::SharedString>,
@@ -4144,7 +4159,7 @@ fn editor_section_heading(
         .child(section_title(label, theme))
 }
 
-/// 各分区与内部凭据组共用标题字重，避免新增视觉层级。
+/// All regions and internal secret groups share the same title font size, to avoid creating additional visual levels.
 /// @author kongweiguang
 fn section_title(
     label: impl Into<gpui_kit::SharedString>,
@@ -4156,7 +4171,7 @@ fn section_title(
         .child(label.into())
 }
 
-/// 目标与跳板共享无认证的次级说明，避免中英文文案在两处重复维护。
+/// The target and jumpboard share a secondary description that requires no authentication. This prevents duplicate maintenance of the text in both Chinese and English.
 /// @author kongweiguang
 fn no_auth_hint(theme: ThemeTokens) -> impl IntoElement {
     note_card(
@@ -4168,7 +4183,7 @@ fn no_auth_hint(theme: ThemeTokens) -> impl IntoElement {
     )
 }
 
-/// 帮助说明保持与字段行对齐的轻量文字，不再用背景和内边距扩成占位卡片。
+/// Help instructions to maintain lightweight text aligned with the field rows. No longer use backgrounds and inner margins to expand placeholder cards.
 /// @author kongweiguang
 fn note_card(message: impl Into<gpui_kit::SharedString>, theme: ThemeTokens) -> impl IntoElement {
     let message = message.into();

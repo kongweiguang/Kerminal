@@ -1,4 +1,4 @@
-//! Root 容器面板目标选择契约；所有目标均由结构化 session/workspace 身份构造。
+//! The Root container panel selects targets from the contract; all targets are constructed using structured session/workspace identities.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use crate::{
     },
 };
 
-/// 生成持久目标与 transient 语义均符合生产投影的 pane 数据。
+/// The generated persistent targets and transient objects conform to the requirements for producing projection-related data.
 struct PanelFixture {
     tab_id: TabId,
     pane_id: PaneId,
@@ -50,7 +50,7 @@ struct PanelFixture {
     observation: SessionPanelObservation,
 }
 
-/// 默认保持完整真实绑定，只在指定测试中替换一个失配维度。
+/// The default setting is to maintain the complete and accurate binding. Only one of the mismatched dimensions will be replaced during the specified tests.
 struct PanelOverrides<'a> {
     center_panel: CenterPanel,
     selected_tab_id: &'a TabId,
@@ -63,7 +63,7 @@ struct PanelOverrides<'a> {
 }
 
 impl<'a> PanelOverrides<'a> {
-    /// 建立使用 fixture 全部权威身份的基线输入，测试只覆盖明确要变动的字段。
+    /// A baseline input is established, utilizing all the authoritative identities provided by the fixture. Testing is limited to only those fields where changes are indeed necessary.
     ///
     /// @author kongweiguang
     fn valid(fixture: &'a PanelFixture) -> Self {
@@ -81,7 +81,7 @@ impl<'a> PanelOverrides<'a> {
 }
 
 impl PanelFixture {
-    /// 构造 service observation 和输入 handler 使用相同的真实 Ui owner/generation。
+    /// The service observation mechanism and the input handler use the same real Ui owner/generation.
     ///
     /// @author kongweiguang
     fn new(target: SessionTarget, lifecycle: SessionLifecycle) -> Self {
@@ -116,14 +116,14 @@ impl PanelFixture {
         }
     }
 
-    /// 通过生产 resolver 验证同一 focused pane，不使用测试专属目标推断逻辑。
+    /// Verify the same focused pane by using a production resolver. Do not use any custom target inference logic for this purpose.
     ///
     /// @author kongweiguang
     fn resolve(&self) -> ContainerPanelContext {
         self.resolve_with(PanelOverrides::valid(self))
     }
 
-    /// 可替换一个身份维度以确认 resolver 在提交容器工具上下文前会拒绝失配。
+    /// An identity dimension can be replaced in order to ensure that the resolver will reject any mismatches before submitting the container tool context.
     ///
     /// @author kongweiguang
     fn resolve_with(&self, overrides: PanelOverrides<'_>) -> ContainerPanelContext {
@@ -160,7 +160,7 @@ impl PanelFixture {
     }
 }
 
-/// 用与 Root workspace projection 相同的目标映射构造测试 pane。
+/// Use the same target mapping as used in the Root workspace projection to create the test panel.
 ///
 /// @author kongweiguang
 fn persisted_pane(pane_id: PaneId, target: &SessionTarget) -> (WorkspaceSessionPane, bool) {
@@ -233,7 +233,7 @@ fn persisted_pane(pane_id: PaneId, target: &SessionTarget) -> (WorkspaceSessionP
     (persisted, transient)
 }
 
-/// 在不同本地配置下构造可区分的 SSH 主机目标。
+/// Create distinct SSH host targets under different local configurations.
 ///
 /// @author kongweiguang
 fn ssh_target(host_id: HostId) -> SessionTarget {
@@ -244,7 +244,7 @@ fn ssh_target(host_id: HostId) -> SessionTarget {
     })
 }
 
-/// 文件 Tab 测试输入保留正式 target 和 tab 身份，不经过终端 pane fixture。
+/// The file test input retains both the formal “target” and “tab” identities, without going through the terminal pane fixture.
 fn workspace_file_tab(
     id: TabId,
     target: WorkspaceTargetRef,
@@ -263,7 +263,7 @@ fn workspace_file_tab(
     }
 }
 
-/// Compose SSH 文件和容器文件均解析到真实 tab/host，结果不包含会话 binding。
+/// Both the SSH configuration file and container files are resolved to the actual tab/host. The results do not include session binding.
 #[test]
 fn workspace_file_host_context_keeps_tab_and_host_identity() {
     let tab_id = TabId::new();
@@ -305,7 +305,7 @@ fn workspace_file_host_context_keeps_tab_and_host_identity() {
     );
 }
 
-/// 本机和非 SSH 文件目标不借用当前侧栏主机来开启容器管理。
+/// Both local and non-SSH file targets do not borrow the current sidebar host to enable container management.
 #[test]
 fn workspace_file_without_ssh_host_has_no_container_host_context() {
     let local = workspace_file_tab(
@@ -325,7 +325,7 @@ fn workspace_file_without_ssh_host_has_no_container_host_context() {
     assert_eq!(workspace_file_host_context(&telnet), None);
 }
 
-/// 文件宿主即使只保留目录也携带精确 SSH 宿主，不需要制造 pane/session 来固定容器。
+/// Even if the file host only retains directories, it still carries an accurate SSH host. There is no need to create panes/sessions to fix the container.
 /// @author kongweiguang
 #[test]
 fn directory_workspace_exposes_only_its_explicit_container_host() {
@@ -374,7 +374,7 @@ fn directory_workspace_exposes_only_its_explicit_container_host() {
     }
 }
 
-/// 以精确 host/runtime/container ID 构造容器终端目标。
+/// Construct the container’s terminal target using the precise host/runtime/container ID.
 ///
 /// @author kongweiguang
 fn container_target(
@@ -390,7 +390,7 @@ fn container_target(
     })
 }
 
-/// workspace 无活动终端时明确返回 unavailable；切换中心呈现页不应重绑或清除真实活动 pane。
+/// When there are no active terminals in the workspace, it should return “unavailable” explicitly. The switching between center pages should not result in re-binding or removal of any currently active terminals.
 #[test]
 fn center_navigation_preserves_workspace_terminal_binding() {
     let fixture = PanelFixture::new(
@@ -445,7 +445,7 @@ fn center_navigation_preserves_workspace_terminal_binding() {
     );
 }
 
-/// pane owner 和 handler generation 同时参与身份判断，session ID 单独匹配不足以授权读取。
+/// Both the pane owner and handler are used in the identity verification process. Relying solely on the session ID for authentication is insufficient to grant read access.
 #[test]
 fn owner_generation_and_split_focus_must_match_exact_pane() {
     let fixture = PanelFixture::new(ssh_target(HostId::new()), SessionLifecycle::Running);
@@ -495,7 +495,7 @@ fn owner_generation_and_split_focus_must_match_exact_pane() {
     ));
 }
 
-/// 右栏仅接受明确 SSH 宿主，本机不会借用左栏主机或暴露 main 没有的容器入口。
+/// The right rail only accepts hosts that are explicitly configured as SSH hosts. This machine will not borrow hosts from the left rail, nor will it expose container ports that are not available in the main interface.
 #[test]
 fn host_context_rejects_local_and_binds_exact_ssh_session() {
     let local = PanelFixture::new(
@@ -528,7 +528,7 @@ fn host_context_rejects_local_and_binds_exact_ssh_session() {
     ));
 }
 
-/// Docker 与 Podman 的容器终端只解析其 SSH 宿主，本机容器不构成右栏的后备目标。
+/// The container terminals of Docker and Podman only resolve to their SSH host. The local container does not serve as a backup target for the right rail.
 #[test]
 fn container_terminal_context_requires_remote_host() {
     for runtime in [ContainerRuntime::Docker, ContainerRuntime::Podman] {
@@ -554,7 +554,7 @@ fn container_terminal_context_requires_remote_host() {
     }
 }
 
-/// 远程容器 resolver 输出 Host context；Ports 从同一 binding 和 pane 还原精确容器目标。
+/// The remote container resolver outputs the host context; ports are determined based on the exact container target, which is derived from the same binding and pane.
 ///
 /// @author kongweiguang
 #[test]
@@ -603,7 +603,7 @@ fn remote_container_host_context_projects_exact_ports_target() {
     );
 }
 
-/// 容器退出后保留已确认的 SSH 宿主；本机与已关闭的会话不能新增右栏管理目标。
+/// After the container exits, the confirmed SSH host is retained. No new management targets can be added to the right rail for this machine and the closed sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -654,7 +654,7 @@ fn container_terminal_exit_keeps_host_context_but_closed_or_host_exit_is_unavail
     }
 }
 
-/// runtime 持久 pane 和 workspace snapshot 必须一致，容器目标/lease 变动不会沿用旧上下文。
+/// The runtime environment must be consistent with the persistence pane and workspace snapshot. Any changes to the container’s target/lease settings will not carry over from the previous context.
 #[test]
 fn persisted_target_snapshot_and_external_lease_must_agree() {
     let remote_host = HostId::new();
@@ -747,7 +747,7 @@ fn persisted_target_snapshot_and_external_lease_must_agree() {
     ));
 }
 
-/// Telnet、串口和未完成生命周期不伪装成容器宿主或容器信息页。
+/// Telnet, serial ports, and those with incomplete lifecycle do not appear as container hosts or container information pages.
 #[test]
 fn unsupported_protocol_and_non_ready_lifecycle_are_explicit() {
     let telnet = PanelFixture::new(

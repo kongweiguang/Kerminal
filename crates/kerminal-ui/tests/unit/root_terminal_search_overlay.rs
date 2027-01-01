@@ -1,4 +1,4 @@
-//! 真实 Root 搜索浮层 host 的布局回归，确认浮层显隐不改变 Canvas 网格。
+//! The layout of the real Root search floating layer host is regressing. It has been confirmed that the display or hiding of the floating layer does not affect the Canvas grid.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ struct SearchOverlayHarness {
 }
 
 impl Render for SearchOverlayHarness {
-    /// 测试复用 Root 同一个绝对定位浮层 builder，只用可测量 Canvas 固定宿主尺寸。
+    /// Test the reuse of the Root absolute positioning layer builder. Only measure the fixed host size using a measurable Canvas.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -47,7 +47,7 @@ impl Render for SearchOverlayHarness {
     }
 }
 
-/// 初始化真实 TerminalToolsView 与 Root 浮层 host，使测试覆盖实际 GPUI 布局而非宽高公式副本。
+/// Initialize the actual TerminalToolsView and Root overlay host, ensuring that the testing covers the actual GPUI layout rather than just copies of the width-and-height formulas.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -85,7 +85,7 @@ fn fixture(
     (harness, session_id, visual)
 }
 
-/// 刷新异步实体变更并绘制两帧，等待真实浮层测量值回写到稳定的搜索实体。
+/// Refresh the asynchronous entity data to reflect changes over two frames. Wait for the actual floating layer measurements to be written back into the stable search entity.
 ///
 /// @author kongweiguang
 fn draw(cx: &mut VisualTestContext) {
@@ -95,7 +95,7 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 打开同一 session 的生产搜索控件，Root host 后续直接读取其稳定 Toolbar Entity。
+/// Open the production search control within the same session. The Root Host will then directly access its stableToolbar entities for processing purposes.
 ///
 /// @author kongweiguang
 fn open_search(
@@ -113,7 +113,7 @@ fn open_search(
     draw(cx);
 }
 
-/// 关闭搜索但保留工具 Entity，覆盖用户关闭后同 pane 再次打开的布局路径。
+/// Close the search but retain the tool entity. This will overwrite the layout path that is opened again in the same pane after the user closes it.
 ///
 /// @author kongweiguang
 fn close_search(harness: &Entity<SearchOverlayHarness>, cx: &mut VisualTestContext) {
@@ -127,7 +127,7 @@ fn close_search(harness: &Entity<SearchOverlayHarness>, cx: &mut VisualTestConte
     draw(cx);
 }
 
-/// 用终端 Canvas 正式尺寸函数从本帧实际 bounds 推导 PTY 网格，作为 resize 请求门禁输入。
+/// Use the terminal Canvas’s official size function to derive the PTY grid from the actual bounds of this frame, and use this as input for the resize request gate.
 ///
 /// @author kongweiguang
 fn canvas_geometry(
@@ -151,7 +151,7 @@ fn canvas_geometry(
     (bounds, size)
 }
 
-/// 对照终端当前快照尺寸应用真实 Canvas resize 条件，统计 overlay 是否提出新尺寸请求。
+/// Compare the current snapshot size of the terminal with the actual Canvas resize conditions, and determine whether the overlay makes a new size request.
 ///
 /// @author kongweiguang
 fn resize_request_count(measured: Option<TerminalSize>, snapshot_size: TerminalSize) -> usize {
@@ -162,10 +162,11 @@ fn resize_request_count(measured: Option<TerminalSize>, snapshot_size: TerminalS
     }
 }
 
-/// 真实共同 host 下，关闭、打开、错误扩展和窄 pane 都不改变 Canvas bounds 或网格尺寸。
+/// On a real shared host, closing, opening, adjusting error expansion, or using narrow panes does not change the canvas’ boundaries or grid size.
 ///
-/// 计数采用 terminal_canvas 的 `snapshot.size != terminal_size_for_canvas(...)` 提交条件；只有宿主
-/// 尺寸本身变化时才把窄 pane 的测量尺寸作为新的快照基准。
+/// The counting uses the `snapshot.size != terminal_size_for_canvas(...)` submission condition of
+/// terminal_canvas; only when the size of the host itself changes, is the measurement size of the
+/// narrow pane used as the new snapshot reference.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -250,8 +251,11 @@ fn floating_search_keeps_canvas_bounds_and_resize_requests_stable(app: &mut Test
     close_search(&harness, visual);
 }
 
-/// 用 GPUI 的显示缩放事件覆盖像素尺寸换算，并使同一浮层实体经历浅色、深色和系统色板切换。
-/// 这里验证布局与度量；真实 Windows 显示器 DPI 和肉眼可读性仍需独立实窗证据。
+/// Use the display scaling events provided by GPUI to override the pixel size conversion, and
+/// ensure that the same floating layer entity experiences switching between light colors, dark
+/// colors, and the system color palette. This verifies the relationship between layout and
+/// measurement; independent window-based evidence is still required for the readability of real
+/// Windows monitors and human eyes.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -280,7 +284,7 @@ fn floating_search_preserves_geometry_across_themes_and_display_scales(app: &mut
     }
 }
 
-/// 安全行按卡片高度推导，与当前锚点无关；异常度量拒绝生成可用于定位的边距。
+/// The safe path is determined based on the height of the card, and this does not depend on the current anchor point. Any exceptions resulting from the measurement process will prevent the generation of edges that can be used for positioning.
 ///
 /// @author kongweiguang
 #[test]

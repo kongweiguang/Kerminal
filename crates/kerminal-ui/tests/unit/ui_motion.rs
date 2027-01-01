@@ -1,4 +1,4 @@
-//! 右栏目标数据区入场动效的回归：首次落位、迟到结果、快速切换与停止条件。
+//! Regression tests for the right-rail target data-area entry animation: first settle, late results, rapid switching, and stop conditions.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::{DATA_ENTRANCE_OPACITY, TRANSITION_DURATION, TargetDataEntrance};
 
-/// 浮点采样按固定精度比较，避免缓出曲线在端点附近产生无意义抖动。
+/// Float samples are compared at fixed precision, avoiding meaningless jitter of the ease-out curve near endpoints.
 fn assert_close(actual: f32, expected: f32) {
     assert!(
         (actual - expected).abs() < 1e-5,
@@ -14,7 +14,7 @@ fn assert_close(actual: f32, expected: f32) {
     );
 }
 
-/// 建立初始挂载基线：首个目标直接完整显示，不产生入场。
+/// Establishes the initial-mount baseline: the first target renders fully at once, producing no entry animation.
 fn baseline(motion: &mut TargetDataEntrance, now: Instant) -> u64 {
     let epoch = motion.target_changed(true, true, now);
     assert!(!motion.ready(epoch, now, true));
@@ -24,13 +24,13 @@ fn baseline(motion: &mut TargetDataEntrance, now: Instant) -> u64 {
 }
 
 #[test]
-/// 初始挂载和同目标刷新都沿用完整画面，避免打开面板或手动刷新时反复闪动。
+/// Initial mount and same-target refresh both reuse the full frame, avoiding repeated flicker when opening the panel or refreshing manually.
 fn initial_mount_and_same_target_refresh_do_not_animate() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
     let epoch = baseline(&mut motion, start);
 
-    // 同目标刷新只重新读取数据，不会产生新的目标代次。
+    // A same-target refresh only reloads data and does not produce a new target generation.
     let refreshed_at = start + Duration::from_millis(40);
     assert!(!motion.ready(epoch, refreshed_at, true));
     assert_close(motion.opacity(refreshed_at), 1.0);
@@ -38,14 +38,14 @@ fn initial_mount_and_same_target_refresh_do_not_animate() {
 }
 
 #[test]
-/// 目标变化后的首个有效结果只播放一次，完成后退回静止画面且不再请求帧。
+/// The first valid result after a target change plays only once; when done it settles into a static frame and stops requesting frames.
 fn first_ready_result_after_target_change_enters_once() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
     let _initial = baseline(&mut motion, start);
     let target_epoch = motion.target_changed(true, true, start);
 
-    // 数据尚未就绪时不能提前播放，旧画面保持完整。
+    // The animation must not start before data is ready; the old frame stays intact.
     assert!(!motion.is_running(start));
     assert_close(motion.opacity(start), 1.0);
 
@@ -61,13 +61,13 @@ fn first_ready_result_after_target_change_enters_once() {
     assert_close(motion.opacity(finished), 1.0);
     assert!(!motion.is_running(finished));
 
-    // 同一目标代次的后续结果不能重置或重放动画。
+    // Later results of the same target generation must not reset or replay the animation.
     assert!(!motion.ready(target_epoch, finished + Duration::from_millis(1), true));
     assert_close(motion.opacity(finished + Duration::from_millis(1)), 1.0);
 }
 
 #[test]
-/// 旧目标的迟到结果不能消费新目标的入场机会，新代次结果仍然可以播放。
+/// A late result from the old target must not consume the new target's entry chance; the new generation's result can still play.
 fn late_result_for_a_previous_target_is_ignored() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -83,7 +83,7 @@ fn late_result_for_a_previous_target_is_ignored() {
 }
 
 #[test]
-/// 快速切换时新结果从当前采样值继续收敛，不从固定起点跳变。
+/// On rapid switching the new result converges from the current sampled value instead of jumping from a fixed start.
 fn fast_target_switch_continues_from_the_current_sample() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -96,7 +96,7 @@ fn fast_target_switch_continues_from_the_current_sample() {
     assert!(sampled_at_switch > DATA_ENTRANCE_OPACITY && sampled_at_switch < 1.0);
 
     let second_epoch = motion.target_changed(true, true, switched_at);
-    // 加载占位不属于数据入场：切换目标时立即停止旧动画，保留完整画面。
+    // Loading placeholders are not data entry: switching targets stops the old animation immediately, keeping the full frame.
     assert_close(motion.opacity(switched_at), 1.0);
     assert!(!motion.is_running(switched_at));
 
@@ -108,7 +108,7 @@ fn fast_target_switch_continues_from_the_current_sample() {
 }
 
 #[test]
-/// 新目标数据在上一段动画结束后才就绪时，重新使用固定的轻微起点。
+/// When the new target's data only becomes ready after the previous animation ended, the fixed subtle starting point is used again.
 fn late_ready_after_completed_entrance_restarts_from_the_fixed_opacity() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -124,7 +124,7 @@ fn late_ready_after_completed_entrance_restarts_from_the_fixed_opacity() {
 }
 
 #[test]
-/// 启动期间目标在首个结果前被重绑，仍视为初始挂载，不让第一次可见数据闪入。
+/// If the target is rebound before the first result during startup, it still counts as initial mount, so the first visible data must not flash in.
 fn target_rebind_before_first_result_stays_on_the_initial_mount() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -136,26 +136,26 @@ fn target_rebind_before_first_result_stays_on_the_initial_mount() {
     assert_close(motion.opacity(start), 1.0);
     assert!(!motion.is_running(start));
 
-    // 首个有效结果建立基线后，再切换目标才进入入场。
+    // Only after the first valid result establishes the baseline does switching targets enter the entry animation.
     let later_epoch = motion.target_changed(true, true, start);
     assert!(motion.ready(later_epoch, start, true));
     assert!(motion.is_running(start));
 }
 
 #[test]
-/// 减少动效和系统偏好关闭都立即落位；进行中的过渡也必须立刻结束。
+/// Reduced motion and the system preference being off both settle immediately; an in-flight transition must end at once too.
 fn reduced_motion_finishes_immediately() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
     let _initial = baseline(&mut motion, start);
 
-    // 目标变化时缓存到系统关闭动效，即使调用方误传 animate=true 也不能播放。
+    // If the system preference is cached as off at target-change time, the animation must not play even if the caller wrongly passes animate=true.
     let reduced_epoch = motion.target_changed(true, false, start);
     assert!(!motion.ready(reduced_epoch, start, true));
     assert_close(motion.opacity(start), 1.0);
     assert!(!motion.is_running(start));
 
-    // 中途关闭 reduce_motion 时，settle 让当前帧直接完整并停止帧请求。
+    // When reduce_motion is turned on mid-flight, settle completes the current frame directly and stops frame requests.
     let animated_epoch = motion.target_changed(true, true, start);
     assert!(motion.ready(animated_epoch, start, true));
     let halfway = start + TRANSITION_DURATION / 2;
@@ -166,7 +166,7 @@ fn reduced_motion_finishes_immediately() {
 }
 
 #[test]
-/// 隐藏会停止进行中的帧请求，但保留尚未消费的目标等待，重显后仍可入场一次。
+/// Hiding stops in-flight frame requests but preserves the unconsumed target wait, so re-showing can still play the entry once.
 fn hiding_stops_frames_and_preserves_a_pending_entrance() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -177,7 +177,7 @@ fn hiding_stops_frames_and_preserves_a_pending_entrance() {
     assert!(!motion.is_running(start));
     assert_close(motion.opacity(start), 1.0);
 
-    // 隐藏期间未调用 ready；重新显示后的首个有效结果仍可播放。
+    // `ready` was not called while hidden; the first valid result after re-showing can still play.
     assert!(motion.ready(pending_epoch, start, true));
     assert!(motion.is_running(start));
 
@@ -188,7 +188,7 @@ fn hiding_stops_frames_and_preserves_a_pending_entrance() {
 }
 
 #[test]
-/// 重显同一目标只复用已消费的入场，不再闪动；只有新目标代次才重新等待。
+/// Re-showing the same target only reuses the consumed entry without flickering again; only a new target generation waits anew.
 fn re_showing_the_same_target_does_not_replay_a_consumed_entrance() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -201,7 +201,7 @@ fn re_showing_the_same_target_does_not_replay_a_consumed_entrance() {
     assert_close(motion.opacity(hidden_at), 1.0);
     assert!(!motion.is_running(hidden_at));
 
-    // 重新显示后的同目标刷新不能重放已消费的入场。
+    // A same-target refresh after re-showing must not replay the consumed entry.
     let shown_at = start + Duration::from_millis(80);
     assert!(!motion.ready(target_epoch, shown_at, true));
     assert_close(motion.opacity(shown_at), 1.0);
@@ -213,14 +213,14 @@ fn re_showing_the_same_target_does_not_replay_a_consumed_entrance() {
 }
 
 #[test]
-/// 首次读取失败不消费入场，重试成功仍是该目标的首个有效结果。
+/// A failed first read does not consume the entry; a successful retry still counts as the first valid result of that target.
 fn failed_first_read_keeps_the_entrance_for_a_retry() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
     let _initial = baseline(&mut motion, start);
     let target_epoch = motion.target_changed(true, true, start);
 
-    // 失败路径不调用 ready，画面保持完整且没有在途帧。
+    // The failure path does not call `ready`; the frame stays complete with no in-flight frames.
     assert!(!motion.is_running(start));
     assert_close(motion.opacity(start), 1.0);
 
@@ -231,13 +231,13 @@ fn failed_first_read_keeps_the_entrance_for_a_retry() {
 }
 
 #[test]
-/// 只有“目标变化后尚未接纳首个有效结果”的窗口需要调用方重读系统偏好；
-/// 隐藏保留等待，但首次结果被接纳或目标失效后不再重读，避免普通刷新触发 SPI。
+/// Only the window in which "the first valid result has not been accepted since the target changed" requires the caller to re-read the system preference;
+/// hiding preserves the wait, but once the first result is accepted or the target invalidated there is no re-read, so ordinary refreshes never trigger SPI.
 fn awaiting_result_tracks_only_unconsumed_target_changes() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
 
-    // 初始挂载不进入等待：首次可见数据不应被当成目标切换。
+    // Initial mount does not enter the wait: first visible data must not be treated as a target switch.
     let initial_epoch = motion.target_changed(true, true, start);
     assert!(!motion.awaiting_result());
 
@@ -245,7 +245,7 @@ fn awaiting_result_tracks_only_unconsumed_target_changes() {
     let target_epoch = motion.target_changed(true, true, start);
     assert!(motion.awaiting_result());
 
-    // 隐藏只停止帧请求，保留等待；重新显示后的首个结果仍需重查偏好。
+    // Hiding only stops frame requests and preserves the wait; the first result after re-showing still re-checks the preference.
     motion.settle();
     assert!(motion.awaiting_result());
 
@@ -257,7 +257,7 @@ fn awaiting_result_tracks_only_unconsumed_target_changes() {
 }
 
 #[test]
-/// 就绪时的当前系统检查否决后，本次入场已消费，稍后偏好恢复也不能补播。
+/// Once the current system check at readiness vetoes the animation, this entry is consumed; even if the preference relaxes later it must not replay.
 fn a_current_preference_denial_at_ready_does_not_replay_later() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();
@@ -266,13 +266,13 @@ fn a_current_preference_denial_at_ready_does_not_replay_later() {
     let target_epoch = motion.target_changed(true, true, start);
     assert!(motion.awaiting_result());
 
-    // 调用方在就绪处发现当前 SPI/GPUI 偏好不允许：只落位，不启动。
+    // At readiness the caller finds the current SPI/GPUI preference disallows animation: settle only, never start.
     assert!(!motion.ready(target_epoch, start, false));
     assert_close(motion.opacity(start), 1.0);
     assert!(!motion.is_running(start));
     assert!(!motion.awaiting_result());
 
-    // 数据已经显示后再放宽偏好，不能对同一目标补播迟到的入场。
+    // Relaxing the preference after data is already visible must not replay a late entry for the same target.
     let later = start + Duration::from_millis(10);
     assert!(!motion.ready(target_epoch, later, true));
     assert_close(motion.opacity(later), 1.0);
@@ -280,7 +280,7 @@ fn a_current_preference_denial_at_ready_does_not_replay_later() {
 }
 
 #[test]
-/// 目标不可用时立即落位并作废旧代次，任何旧结果都不能再触发数据区动画。
+/// When the target becomes unavailable, settle immediately and invalidate the old generation; no stale result may trigger the data-area animation again.
 fn unavailable_target_settles_and_rejects_stale_epochs() {
     let start = Instant::now();
     let mut motion = TargetDataEntrance::default();

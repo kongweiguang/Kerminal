@@ -1,4 +1,4 @@
-//! 万级文件列表投影与行高缓存的零分配命中与失效回归测试。
+//! Regression testing for zero allocation hits and failures in the projection of the ten-thousand-level file list and the row height cache.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
 use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
-/// 构造隔离本地目录清单样本，覆盖万级条目下的排序、过滤与隐藏文件计数。
+/// Created a sample of isolated local directory lists, covering sorting, filtering, and hiding of files within tens of thousands of entries.
 ///
 /// @author kongweiguang
 fn make_listing(count: usize, first_name: &str) -> DirectoryListing {
@@ -47,7 +47,7 @@ fn make_listing(count: usize, first_name: &str) -> DirectoryListing {
     DirectoryListing { directory, entries }
 }
 
-/// 验证万级目录稳态帧复用同一 `Rc`/`Arc` 投影，并在排序、筛选、隐藏开关与原地替换时失效。
+/// Verified that the stable frame reuse mechanism for directories with a capacity of ten thousand allows the use of the same `Rc`/`Arc` projection. This mechanism becomes ineffective when there are sorting, filtering, hiding, or replacement operations performed on the directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -120,7 +120,7 @@ fn browser_projection_cache_reuses_and_invalidates_correctly() {
     );
 }
 
-/// 验证虚拟列表行高数组稳态零分配复用，并在行数或行高变化时立即重建。
+/// Verifies the reuse of virtual list row height arrays during steady-state conditions, and re-creates the list immediately when the number of rows or row height changes.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn browser_row_sizes_cache_reuses_and_invalidates() {
     assert_eq!(sizes_smaller.len(), 128);
 }
 
-/// 验证空选区返回 `None` 零分配，非空选区 snapshot 与集合内容一致。
+/// Verification of empty electoral areas revealed `None`—zero allocations. For non-empty electoral areas, the snapshot matches the actual situation in the collection.
 ///
 /// @author kongweiguang
 #[test]

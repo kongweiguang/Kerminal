@@ -1,4 +1,4 @@
-//! 文件导航覆盖完整目标身份和临时连接生命周期，不依赖真实网络与文件正文。
+//! File navigation covers both the entire target identity and the temporary connection lifecycle. It doesn’t rely on the actual network or the file content itself.
 //!
 //! @author kongweiguang
 
@@ -19,26 +19,26 @@ use kerminal_domain::{files::RemotePath, identity::HostId};
 use super::*;
 use crate::root::workspace_files::WorkspaceFileRuntime;
 
-/// 测试直接以引用计数观察 scope 释放，避免把普通 Clone 误当成独立文件消费者。
+/// The testing involves directly observing the release of the scope through reference counting, thereby avoiding the mistake of treating normal clones as independent file consumers.
 #[derive(Default)]
 struct LeaseOwner {
     scopes: AtomicUsize,
 }
 
 impl ExternalTargetLeaseOwner for LeaseOwner {
-    /// retain 必须对应新消费者，模拟实际临时目标仓储的独立所有权。
+    /// The “retain” parameter must correspond to the new consumer, thereby establishing independent ownership over the simulated temporary storage facility.
     fn retain_scope(&self, _: &HostId) -> AppResult<()> {
         self.scopes.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
-    /// Drop 立即释放对应 scope，使文件运行态销毁是否泄漏可被确定验证。
+    /// Drop will immediately release the corresponding scope, allowing for verification that the file’s execution state is properly terminated and there is no risk of data leakage.
     fn release_scope(&self, _: &HostId) {
         self.scopes.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// 空快照只建立已安装的 runtime，与 Root 完成初次 workspace 读取后的状态一致。
+/// An empty snapshot only creates the installed runtime, and it matches the state after the initial workspace reading by the Root.
 fn empty_snapshot() -> WorkspaceSessionSnapshot {
     WorkspaceSessionSnapshot {
         pinned_containers: Vec::new(),
@@ -51,7 +51,7 @@ fn empty_snapshot() -> WorkspaceSessionSnapshot {
     }
 }
 
-/// 同名文件的导航去重依据完整端点，不依据可变标题或当前选中的主机。
+/// The navigation and deduplication of files with the same name is based on the full path of the file, rather than the variable title or the currently selected host.
 #[test]
 fn same_filename_on_distinct_hosts_has_distinct_navigation_target() {
     let first = FileEndpoint::Remote {
@@ -90,7 +90,7 @@ fn same_filename_on_distinct_hosts_has_distinct_navigation_target() {
     assert!(lease.is_none());
 }
 
-/// 本机文件激活后继续浏览其目录，不能将文件路径本身当作目录发起读取。
+/// After the local files are activated, you can continue browsing their directories. However, you cannot use the file path itself as a directory for reading purposes.
 #[test]
 fn local_file_keeps_its_parent_available_for_continuous_browsing() {
     let parent = std::env::temp_dir().join("kerminal-file-navigation");
@@ -107,7 +107,7 @@ fn local_file_keeps_its_parent_available_for_continuous_browsing() {
     assert!(runtime.file_browser_target(&TabId::new()).is_none());
 }
 
-/// 远端和容器遵循 POSIX 名称规则，工作区标签与编辑器标签都必须保留完整 basename。
+/// Remote and container instances follow POSIX naming conventions. Both the workspace label and editor label must retain the full basename.
 ///
 /// @author kongweiguang
 #[test]
@@ -135,7 +135,7 @@ fn posix_file_navigation_preserves_backslash_in_title() {
     }
 }
 
-/// 临时目标缺失或错配 lease 必须拒绝，不能把匹配路径误当成访问授权。
+/// Temporary targets are missing or mismatched. Such leases must be rejected. Do not mistake the matching paths for valid access autorizations.
 #[test]
 fn external_file_requires_its_exact_target_lease() {
     let endpoint = FileEndpoint::Remote {
@@ -151,7 +151,7 @@ fn external_file_requires_its_exact_target_lease() {
     assert!(file_navigation_descriptor(&endpoint, Some(&wrong)).is_err());
 }
 
-/// 来源终端释放后独立文件 scope 继续存在，浏览投影可安全交给下一消费者而不保活原终端。
+/// After the source terminal releases its files, the individual files still exist. These files can be safely passed on to the next consumer, without risking the persistence of the original terminal.
 #[test]
 fn transient_file_owns_a_scope_after_source_terminal_closes() {
     let owner = Arc::new(LeaseOwner {
@@ -188,7 +188,7 @@ fn transient_file_owns_a_scope_after_source_terminal_closes() {
     assert_eq!(owner.scopes.load(Ordering::SeqCst), 0);
 }
 
-/// 本机容器没有冻结格式可恢复的宿主 ID，必须从最终持久化投影排除。
+/// The local container does not have a host ID that can be restored from the frozen format. Therefore, it must be excluded from the final persistent projection.
 #[test]
 fn local_container_file_is_transient_and_cannot_be_restored_as_local_disk() {
     let endpoint = FileEndpoint::Container {

@@ -1,4 +1,4 @@
-//! 扩展页由设置弹框持有，服务仍由组合根注入，导航切换不重建异步状态。
+//! The extended page is stored in the settings dialog box. The service is still injected from the root component. Navigation transitions do not re-create any asynchronous states.
 //! @author kongweiguang
 
 use std::sync::Arc;
@@ -14,10 +14,12 @@ use kerminal_application::{
 use super::{PreferencesEvent, PreferencesPanel, PreferencesSection};
 use crate::features::extensions::{ExtensionsEvent, ExtensionsPage};
 
-/// 设置弹框内只保留页面实体、进入激活与退出提示。
+/// Only the page elements are displayed in the pop-up window. Activation and exit prompts are also included.
 ///
-/// 页面创建需要窗口输入状态，只有实际进入扩展分类的导航路径才创建；
-/// 设置启动或仅浏览其它分类不会触发插件目录读取。
+/// Creating a page requires input from the user via a window. Only those navigation paths that
+/// actually lead to the extended categories will be considered for creation. It should be noted
+/// that setting the plugin to only activate when needed, or simply browsing other categories, will
+/// not trigger the reading of the plugin directory.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -26,21 +28,22 @@ pub(in crate::features::preferences) struct ExtensionsPreferencesState {
     executor: Option<ApplicationTaskExecutor>,
     host_api: String,
     page: Option<Entity<ExtensionsPage>>,
-    // 订阅只用于保持事件监听存活，不参与状态读取。
+    // Subscriptions are only used to keep event listening functions active; they do not involve any state reading operations.
     _subscription: Option<Subscription>,
-    /// 退出被写操作拒绝时保留可见原因；写入结束后由正文清除。
+    /// When a write operation is rejected, the reason for not being cleared is retained as visible. This information will be removed after the writing process is completed.
     notice: Option<String>,
-    /// 已提交但尚未被权威回读确认的目录地址；空串表示恢复官方来源。
+    /// Directory addresses that have been submitted but not yet confirmed by authoritative read-back operations; an empty string indicates restoration from the official source.
     ///
-    /// 单独保存在面板而不是页面：保存经过设置草稿的单飞队列，回执可能落在
-    /// 下一次保存之后，页面不能自行猜测哪次快照才是最终结果。
+    /// Save the snapshot separately on the panel, rather than on the page. Save the customized
+    /// draft single-flight queue; the acknowledgment may be delayed until the next save. The page
+    /// cannot guess which snapshot represents the final result.
     catalog_source_pending: Option<String>,
-    /// 来源回读代次；每次新提交或失败都推进，迟到的旧回读不能改写新请求。
+    /// Source read-back generation; each new submission or failure advances the process, but outdated read-back results cannot be used to rewrite new requests.
     catalog_source_readback_generation: u64,
 }
 
 impl ExtensionsPreferencesState {
-    /// 组合根在启动时冻结服务与兼容 API；页面仍只在用户进入扩展分类时创建。
+    /// The combination root freezes services and blocks compatible APIs during startup. The page is only created when users navigate to the extended category.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn new(
@@ -60,9 +63,9 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 页面宿主仍由设置弹框持有，重启请求经面板转交 Root，页面不自行结束进程。
+    /// The page host is still held by the setting pop-up window. The restart request is transferred to Root through the panel, and the page does not terminate its process on its own.
     ///
-    /// 只由显式导航调用；正文渲染不创建实体，避免绘制期启动后台任务。
+    /// It is only called during explicit navigation; text rendering does not create entities, thereby avoiding the need to initiate background tasks during the rendering process.
     /// @author kongweiguang
     fn ensure_page(
         &mut self,
@@ -76,20 +79,21 @@ impl ExtensionsPreferencesState {
             };
             let host_api = self.host_api.clone();
             let page = cx.new(|cx| ExtensionsPage::new(service, executor, host_api, window, cx));
-            // 订阅挂在设置面板上而不是页面内，关闭分类后事件仍由 Root 统一处理。
+            // Subscriptions are displayed on the settings panel, rather than within the page itself. Even after categories are disabled, events will still be handled by Root.
             self._subscription = Some(cx.subscribe(
                 &page,
                 |panel, _page, event: &ExtensionsEvent, cx| match event {
                     ExtensionsEvent::RestartRequested => {
                         cx.emit(PreferencesEvent::ExtensionsRestartRequested)
                     }
-                    // 写入结束时清除退出拒绝原因并通知父面板重新计算正文包装，避免在 render() 中产生副作用。
+                    // When the writing process is completed, the reasons for rejection are cleared, and the parent panel is notified to recalculate the text layout. This prevents any side effects during the render() phase.
                     ExtensionsEvent::WriteFinished => {
                         panel.extensions.clear_notice();
                         cx.notify();
                     }
-                    // 来源保存必须复用设置草稿的 CAS 与权威回读；页面只发意图，
-                    // 面板负责替换 URL 字段并启动单飞保存。
+                    // The CAS used to save the source must reuse the settings for draft and
+                    // authoritative read-back. The page only sends intentions, while the panel is
+                    // responsible for replacing the URL fields and initiating the save process.
                     ExtensionsEvent::CatalogSourceSaveRequested { url } => {
                         panel.request_catalog_source_save(url.clone(), cx);
                     }
@@ -100,7 +104,7 @@ impl ExtensionsPreferencesState {
         self.page.clone()
     }
 
-    /// 每次进入分类都重新读取权威状态；页面自己的 busy 门禁会拒绝并发重复请求。
+    /// Each time you enter a category, the authoritative status is read again. The page’s own busy state will prevent concurrent and duplicate requests.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn activate(
@@ -113,7 +117,7 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 离开扩展分类立即失效；迟到的文件预检被取消，已打开的确认由页面延迟关闭。
+    /// The extended classification will become invalid immediately upon leaving it; delayed pre-checks for files will be canceled, and opened files will be closed later through the page.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn deactivate(
@@ -125,7 +129,7 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 语言切换时把占位符更新转发给已创建页面；尚未进入扩展分类时无页面，直接忽略。
+    /// When switching languages, update the placeholder and send it to the created page. If no page has been created yet in the extended category, ignore it directly.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn refresh_locale(
@@ -138,15 +142,16 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 只读访问已创建页面；未进入扩展分类时保持 None。
+    /// Read-only access is granted for pages that have been created; when the extended categories are not selected, the value remains “None”.
     fn page(&self) -> Option<Entity<ExtensionsPage>> {
         self.page.clone()
     }
 
-    /// 记录本次来源保存提交的规范化地址，并推进回读代次。
+    /// Record the normalized address submitted for this source, and advance the read-back generation.
     ///
-    /// 空串表示官方来源；推进代次让上一次尚未返回的回读失效，避免旧磁盘快照
-    /// 覆盖用户刚提交的新地址。
+    /// An empty string indicates the official source; advancing a generation invalidates the
+    /// read-back that has not been returned yet, preventing old disk snapshots from overwriting the
+    /// new addresses just submitted by the user.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn begin_catalog_source_save(&mut self, url: String) {
@@ -155,17 +160,18 @@ impl ExtensionsPreferencesState {
             self.catalog_source_readback_generation.wrapping_add(1);
     }
 
-    /// 读取待确认的来源地址；没有进行中的来源保存时返回 None。
+    /// Read the source address that needs to be confirmed. Returns None if there are no ongoing source records.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn catalog_source_pending(&self) -> Option<&str> {
         self.catalog_source_pending.as_deref()
     }
 
-    /// 保存成功且没有后续保存时，返回本次需要真实回读核对的地址与代次。
+    /// When the save operation is successful and there are no further saves to be made, the address and generation that require real-time read-back will be returned.
     ///
-    /// 保存回执只是提交值的确认，不代表磁盘内容；只有 `load_settings` 回读到的
-    /// 地址与提交一致，才允许切换运行态来源。
+    /// Saving the receipt only confirms the submission of values, but does not represent the
+    /// content of the disk. Only when the address read-back by `load_settings` matches the
+    /// submitted value can the running state be switched.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn catalog_source_readback_token(
@@ -176,10 +182,12 @@ impl ExtensionsPreferencesState {
             .map(|url| (url, self.catalog_source_readback_generation))
     }
 
-    /// 回读完成：地址一致才切换运行源；不一致或读取失败保留旧源并显式报错。
+    /// Read-back completed: Only switches to the running source when the addresses match. If they do not match or the read fails, the old source is retained and an explicit error message is displayed.
     ///
-    /// 保存已经成功时不能把回读失败说成保存失败，否则用户会重复写入；这里用
-    /// 独立文案说明“已保存、未切换”，重试仍会重新走保存或回读。
+    /// When the save operation is successful, it cannot be described as a save failure if the
+    /// read-back fails. Otherwise, users will have to write again. Here, it is explained separately
+    /// that "saved but not switched over", and retrying will still result in another save or
+    /// read-back operation.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn finish_catalog_source_readback(
@@ -196,7 +204,7 @@ impl ExtensionsPreferencesState {
         }
         match result {
             Ok(loaded) if loaded.settings.plugin_catalog_url == url => {
-                // 回读已确认，先结束待确认状态；否则后续无关保存成功会再次触发回读。
+                // The read-back has been confirmed. The pending state will be terminated first. Otherwise, subsequent successful saves will trigger the read-back again.
                 self.catalog_source_pending = None;
                 self.catalog_source_readback_generation =
                     self.catalog_source_readback_generation.wrapping_add(1);
@@ -228,10 +236,12 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 保存失败或无法确认时清除待确认状态，并把原因留在来源弹层。
+    /// When saving fails or the confirmation cannot be completed, the pending status will be cleared, and the reason will remain in the source popover.
     ///
-    /// 页面保留输入与当前生效来源，用户修正后可直接重试，不需要重新打开弹层。
-    /// 推进回读代次，防止失败前已发出的回读在之后又把来源切走。
+    /// The page retains the input and the currently effective source. After the user makes
+    /// corrections, they can retry directly without having to reopen the popover. This prevents the
+    /// popover from being closed again after the read-back generation has been completed, thus
+    /// avoiding failures.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn fail_catalog_source_save(
@@ -247,7 +257,7 @@ impl ExtensionsPreferencesState {
         }
     }
 
-    /// 只有写操作会改变插件目录和待重启集合，退出只需要等待这一阶段。
+    /// Only write operations will modify the plugin directory and the list of items to be restarted. For exit operations, simply wait for this stage to complete.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn is_writing(&self, cx: &App) -> bool {
@@ -256,26 +266,26 @@ impl ExtensionsPreferencesState {
             .is_some_and(|page| page.read(cx).is_writing())
     }
 
-    /// 关闭弹框不销毁页面，因此普通关闭不在这里拦截；该状态只服务于退出提示。
+    /// The pop-up window is closed, but the page remains intact. Therefore, normal closures won’t be blocked here. This status is only used for providing exit prompts.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn set_notice(&mut self, notice: Option<String>) {
         self.notice = notice;
     }
 
-    /// 正文按写入状态决定是否显示提示，保留原因文本由渲染层决定显隐。
+    /// The text will be displayed or hidden depending on the writing status. The reason for retaining the text is determined by the render layer.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
 
-    /// 写操作结束后清除上一次退出拒绝的原因，避免下一次写入误显示旧提示。
+    /// After the writing operation is completed, the reason for the previous refusal to exit will be cleared. This prevents any old prompts from being displayed during subsequent writes.
     pub(in crate::features::preferences) fn clear_notice(&mut self) {
         self.notice = None;
     }
 
-    /// 验收直接注入隔离包路径，后续预检、确认与安装仍复用生产页面流程。
+    /// The acceptance process involves directly injecting the content into the isolated package. Subsequent steps such as pre-verification, confirmation, and installation will still follow the same processes used in the production environment.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -291,7 +301,7 @@ impl ExtensionsPreferencesState {
         page.update(cx, |page, cx| page.acceptance_inspect_file(path, cx))
     }
 
-    /// 未创建页面时返回 None，避免把尚未进入的页面表述成空目录。
+    /// When the page has not been created yet, return None. This prevents indicating pages that haven’t been loaded as empty directories.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -306,7 +316,7 @@ impl ExtensionsPreferencesState {
 }
 
 impl PreferencesPanel {
-    /// 注入共享扩展服务；必需字段保持为空，测试构造不必补齐新依赖。
+    /// injected with shared extension services; required fields remain empty. No need to populate new dependencies during testing.
     ///
     /// @author kongweiguang
     pub(crate) fn with_extensions(
@@ -318,7 +328,7 @@ impl PreferencesPanel {
         self
     }
 
-    /// 命令面板和验收复用同一入口：打开设置、隐藏外部插件页并定位扩展分类。
+    /// The command panel and the acceptance section share the same entry point. Simply open Settings, hide the External Plugins section, and then locate the relevant extension categories.
     ///
     /// @author kongweiguang
     pub(crate) fn open_extensions_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -333,7 +343,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 正文只读取已创建页面；服务缺失或尚未进入时由空态兜底。
+    /// The text only reads the pages that have been created; when the service is missing or not yet available, it falls back to an empty state.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn extensions_page(
@@ -342,27 +352,27 @@ impl PreferencesPanel {
         self.extensions.page()
     }
 
-    /// 验收打开入口用它确认页面确实创建，服务缺失时不能空等目录快照。
+    /// When the acceptance process is initiated, use it to confirm that the page has indeed been created. When services are unavailable, do not wait for empty directory snapshots.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn extensions_page_exists(&self) -> bool {
         self.extensions.page().is_some()
     }
 
-    /// 退出只等待写入完成；目录/Hub 的只读加载允许由窗口关闭流程终止。
+    /// Exiting the process only waits for the writing process to complete. The read-only mode of the directory/Hub allows the process to be terminated when the window closes.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn extensions_is_writing(&self, cx: &App) -> bool {
         self.extensions.is_writing(cx)
     }
 
-    /// 退出被写入拒绝时在设置正文显示原因，写入结束后由渲染层隐藏并清除。
+    /// When the exit is rejected, the reason for the refusal is displayed. After the writing process is completed, it will be hidden and cleared by the render layer.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn set_extensions_notice(&mut self, notice: String) {
         self.extensions.set_notice(Some(notice));
     }
 
-    /// 验收打开设置弹框后定位同一生产页面，不另建中央内容宿主。
+    /// After opening the settings pop-up window for acceptance, locate the same production page. Do not create a separate central content host.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -374,7 +384,7 @@ impl PreferencesPanel {
         self.extensions.acceptance_inspect_file(path, cx)
     }
 
-    /// 验收快照只读取已创建页面，未进入扩展分类时保持 None 语义。
+    /// The acceptance snapshot only reads the created pages. When it does not enter the extended category, it retains the semantic value of "None".
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]

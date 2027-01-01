@@ -1,4 +1,4 @@
-//! 编辑器标签在同名文件间显示足够路径信息的边界测试。
+//! The editor’s tags are capable of displaying sufficient path information between files with the same name. This is confirmed through boundary testing.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::features::files::FileTargetNameState;
 
-/// 通过生产路径解析器创建 SSH 文件端点，不在测试里复制远端路径拆分规则。
+/// Create an SSH file endpoint using the production path resolver. Do not copy the remote path splitting rules during testing.
 ///
 /// @author kongweiguang
 fn remote(host: &str, path: &str) -> FileEndpoint {
@@ -19,7 +19,7 @@ fn remote(host: &str, path: &str) -> FileEndpoint {
         .expect("remote path is valid")
 }
 
-/// 把 endpoint/title 输入生产标签投影，验证真实渲染使用的纯辅助逻辑。
+/// Input the endpoint/title into the production tag projection to verify that the actual render uses purely auxiliary logic.
 ///
 /// @author kongweiguang
 fn titles(endpoints: &[FileEndpoint]) -> Vec<String> {
@@ -31,7 +31,7 @@ fn titles(endpoints: &[FileEndpoint]) -> Vec<String> {
 }
 
 #[test]
-/// 没有 basename 冲突时继续展示简短原始标题。
+/// If there are no conflicts regarding the basename, the original short title will continue to be displayed.
 ///
 /// @author kongweiguang
 fn unique_basename_stays_concise() {
@@ -63,7 +63,7 @@ fn unique_basename_stays_concise() {
 }
 
 #[test]
-/// 相同文件名优先附加最短的不同父目录，远端路径始终使用 POSIX 分隔符。
+/// For files with the same name, those in a shorter parent directory will be selected for attachment. Remote paths are always represented using POSIX separators.
 ///
 /// @author kongweiguang
 fn same_basename_uses_distinct_parent_paths() {
@@ -76,7 +76,7 @@ fn same_basename_uses_distinct_parent_paths() {
 }
 
 #[test]
-/// 父目录同名时继续向上扩展，直到展示片段能区分两个文档。
+/// If the parent directory has the same name, the search will continue upward until a unique segment is found that can distinguish between the two documents.
 ///
 /// @author kongweiguang
 fn duplicate_parent_names_climb_until_paths_differ() {
@@ -89,7 +89,7 @@ fn duplicate_parent_names_climb_until_paths_differ() {
 }
 
 #[test]
-/// 相同远端路径位于不同主机时补充稳定主机标识，不把文件路径误当作唯一目标。
+/// When the same remote path exists on different hosts, it will use the stable host identifier as a supplement to ensure that the correct target is reached. File paths will not be used as the sole criterion for determining the target.
 ///
 /// @author kongweiguang
 fn identical_remote_paths_include_host_identity() {
@@ -107,7 +107,7 @@ fn identical_remote_paths_include_host_identity() {
 }
 
 #[test]
-/// 无障碍目标名称同时保留精确主机身份和完整远端路径。
+/// Barrier-free target names retain both precise host identities and complete remote paths.
 ///
 /// @author kongweiguang
 fn target_accessibility_label_contains_host_and_full_path() {
@@ -119,7 +119,7 @@ fn target_accessibility_label_contains_host_and_full_path() {
 }
 
 #[test]
-/// 编辑器标题只显示连接名与文件名，并仅移除应用添加的 SSH 前缀，不改写保存名称。
+/// The editor’s interface only displays the connection name and file name. The SSH prefix added by the user is removed, but the file name remains unchanged.
 ///
 /// @author kongweiguang
 fn remote_editor_context_keeps_saved_name_and_shows_basename() {
@@ -139,7 +139,7 @@ fn remote_editor_context_keeps_saved_name_and_shows_basename() {
 
 #[cfg(windows)]
 #[test]
-/// Windows 本地路径在必须完整区分时保留原始盘符，不猜测或重写根目录。
+/// For Windows local paths, if it is necessary to maintain the original drive letter for full uniqueness, then the original drive letter should be retained. No guessing or changes to the root directory are allowed.
 ///
 /// @author kongweiguang
 fn windows_paths_keep_their_drive_when_required() {

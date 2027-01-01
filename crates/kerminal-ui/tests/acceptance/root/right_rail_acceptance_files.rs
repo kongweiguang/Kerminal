@@ -17,12 +17,12 @@ use crate::features::files::FilesPane;
 
 use super::{RootConfirmationOwner, RootView};
 
-/// 验收读回固定宿主身份、精确文档数量、稳定内部ID及活动/脏状态。
+/// Accept and read back the fixed host identity, accurately determine the number of documents, stabilize the internal ID, and manage active/staged states.
 ///
 /// @author kongweiguang
 pub type RightRailFileTabState = (TabId, usize, TabId, bool, bool);
 
-/// 仅供原生验收比较身份与布局回执；不向生产运行时增加刷新计数或第二份状态。
+/// This is only used for native acceptance checks to compare identities and layout receipts. It does not increase the refresh count or generate a second status during production runtime.
 #[derive(Clone, Debug)]
 pub struct RightRailSidebarState {
     pub collapsed: bool,
@@ -37,7 +37,7 @@ pub struct RightRailSidebarState {
 }
 
 impl RootView {
-    /// 回读真实终端网格和保留的 SFTP Entity；等待主题回执后再比较布局，避免混入切主题的异步帧。
+    /// Read-back the actual terminal grid and the retained SFTP Entity; compare the layout after waiting for the topic reply, to avoid mixing asynchronous frames with those related to the topic.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sidebar_state(
@@ -79,7 +79,7 @@ impl RootView {
         }))
     }
 
-    /// 将 System 的自然采样与布局引发的生命周期变化区分，读取过程中仍必须保留原目标与数据。
+    /// It is necessary to distinguish between the natural sampling of the System and the lifecycle changes caused by the layout. During the reading process, the original target and data must still be retained.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_system_lifecycle(
@@ -93,7 +93,7 @@ impl RootView {
             .right_rail_acceptance_server_lifecycle(host_id)
     }
 
-    /// 在挂载文件面板前核对真实终端目录，使验收首个 SFTP 读取也限定在 fixture 内。
+    /// Before mounting the file panel, verify the actual terminal directory to ensure that the first SFTP read operation is also limited within the fixture.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_follow_terminal_snapshot(
@@ -115,7 +115,7 @@ impl RootView {
         )))
     }
 
-    /// 同时回读活动 SSH 身份、实际 OSC7 目录和面板开关，防止启动目录回退冒充终端上报。
+    /// At the same time, the read-back activity checks the SSH identity, the actual OSC7 directory, and the panel switches to prevent the startup directory from falling back and impersonating the terminal for reporting.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_follow_snapshot(
@@ -147,7 +147,7 @@ impl RootView {
         )))
     }
 
-    /// 只投影当前 fixture 右栏的刷新状态，不改变目录或替代生产按钮事件。
+    /// It only reflects the refresh status of the right rail of the current fixture, without changing the directory or replacing the production button events.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_refresh_snapshot(
@@ -164,7 +164,7 @@ impl RootView {
             .right_rail_acceptance_refresh_snapshot(host_id, directory)
     }
 
-    /// 只读验证当前 fixture 面板的选择已落到目标行。
+    /// Read-only verification indicates that the selected option on the fixture panel has been successfully applied to the target row.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_file_selected(
@@ -185,7 +185,7 @@ impl RootView {
             .right_rail_acceptance_file_selected(host_id, directory, name)
     }
 
-    /// 只从当前 fixture 终端或其文件 Tab 的真实 FilesPane 打开，连续浏览也必须保持同一主机。
+    /// It can only be opened from the current fixture’s terminal or its file tab’s FilesPane. Continuous browsing also requires using the same host device.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_sftp_file(
@@ -206,7 +206,7 @@ impl RootView {
         })
     }
 
-    /// 描述和编辑缓冲都按精确 endpoint 核对，返回稳定宿主与内部文档身份，不把位置索引当 ID。
+    /// Both the description and editing processes are verified against precise endpoints. Stable host and internal document identities are returned, without using location indexes as IDs.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_tab_state(
@@ -283,7 +283,7 @@ impl RootView {
         )))
     }
 
-    /// 最后文档关闭只能回到同一宿主的真实目录，不能用终端或共享传输台冒充成功。
+    /// Finally, when the document is closed, one can only return to the same host's real directory. It is not possible to pretend to be successful using a terminal or sharing platform.
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_directory_selected(&self, owner: &TabId) -> bool {
         self.workspace_controller.as_ref().is_some_and(|controller| {
@@ -298,7 +298,7 @@ impl RootView {
         })
     }
 
-    /// 核对同一宿主的内部文档顺序，不把逐文件顶层拖动当作文件工作区目标。
+    /// Check the order of internal documents within the same host, and do not consider dragging the top-level of each file as the target for the file workspace.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_tabs_adjacent(
@@ -341,7 +341,7 @@ impl RootView {
         Ok(false)
     }
 
-    /// 仅当快照仍选中原终端且中心确实显示终端时，才能认定关闭后的终端后继已生效。
+    /// The terminal will only be considered as having been shut down and effective after the snapshot is still selected for the original terminal, and the center indeed displays the terminal.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_terminal_tab_selected(&self, tab_id: &TabId) -> bool {
@@ -357,7 +357,7 @@ impl RootView {
             })
     }
 
-    /// 只在当前 fixture SSH 终端有效时发起真实 SFTP 预检，完成由生产连接事件异步回报。
+    /// Real SFTP pre-checking is only initiated when the current SSH terminal is available. The results are reported asynchronously via production connection events.
     ///
     /// @author kongweiguang
     pub fn request_right_rail_acceptance_sftp_workspace_tab(
@@ -381,7 +381,7 @@ impl RootView {
         Ok(true)
     }
 
-    /// 记录此 fixture 主机已有的传输标签身份，供异步预检完成后识别新创建的唯一标签。
+    /// This fixture records the existing transmission tag identities of the host, enabling identification of newly created unique tags after asynchronous pre-checking is completed.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_workspace_tab_ids(&self, host_id: &HostId) -> Vec<TabId> {
@@ -405,7 +405,7 @@ impl RootView {
             .unwrap_or_default()
     }
 
-    /// 传输后继必须同时命中快照、独立 FilesPane 和中心页，不能只看活动 TabId。
+    /// In the transmission process, it is necessary for the snapshot, independent FilesPane, and central page to be hit simultaneously. It is not sufficient to only rely on the active TabId.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_workspace_tab_selected(
@@ -433,7 +433,7 @@ impl RootView {
             )
     }
 
-    /// 关闭回读同时检查导航描述和编辑器缓冲，不能只因其中一个投影消失就判定完成。
+    /// While reading-back, also check the navigation description and editor buffer. It cannot be determined as completed just because one of the projections disappears.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_closed(
@@ -466,7 +466,7 @@ impl RootView {
         Ok(!nav_present && !editor_present)
     }
 
-    /// 失败证据只记录门禁类别，不展开持久化文档；区分真实关闭故障与磁盘提交未知，且不绕过恢复流程。
+    /// The failure evidence only records the gate category, without expanding the persistent documentation. It distinguishes between actual shutdowns and unknown issues reported via disk, and does not bypass the recovery process.
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_navigation_diagnostic(&self) -> serde_json::Value {
         use crate::features::workspace_controller::WorkspacePersistenceState;
@@ -491,7 +491,7 @@ impl RootView {
         })
     }
 
-    /// 精确读取 fixture 文件的编辑器状态，失败或只读不能冒充可编辑就绪。
+    /// The editor is capable of accurately reading the status of fixture files. Any failures or files marked as “read-only” cannot be treated as editable.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_ready(
@@ -517,7 +517,7 @@ impl RootView {
             }))
     }
 
-    /// revision 必须属于唯一活动文件且与实际远端读回一致，避免接受其他标签的回执。
+    /// The revision must be a unique, active file, and it must match the actual data retrieved from the remote server. Avoid accepting any receipts with other tags.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_revision_matches(
@@ -545,7 +545,7 @@ impl RootView {
             }))
     }
 
-    /// 仅接受目标活动文件持有的冲突和重载确认，取消后仍要求正文与脏状态完整。
+    /// Only conflicts and overwrites held by the target activity file are accepted. After cancellation, the text and dirty state must remain intact.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_conflict(
@@ -582,7 +582,7 @@ impl RootView {
             }))
     }
 
-    /// 修改仅作用于当前 fixture 文档的编辑缓冲，不向远端保存或改写其他标签。
+    /// The modifications only affect the editing buffer of the current fixture document. No other tags will be saved or modified remotely.
     ///
     /// @author kongweiguang
     pub fn replace_right_rail_acceptance_file_text(
@@ -611,7 +611,7 @@ impl RootView {
         }))
     }
 
-    /// 精确关闭内部文档而不是宿主，保留目录并继续经过真实脏稿关闭事务。
+    /// Precisely close the internal documents instead of the host. Keep the directory and continue to close the transactions through the actual dirty draft.
     ///
     /// @author kongweiguang
     pub fn request_right_rail_acceptance_file_tab_close(
@@ -634,7 +634,7 @@ impl RootView {
         Ok(true)
     }
 
-    /// 只取消当前 fixture 文件拥有的编辑器确认，保留脏正文和导航标签。
+    /// Only cancel the editor confirmation associated with the current fixture file, while keeping the dirty text and navigation tabs intact.
     ///
     /// @author kongweiguang
     pub fn cancel_right_rail_acceptance_file_close(
@@ -663,7 +663,7 @@ impl RootView {
         Ok(true)
     }
 
-    /// 只在目标仍是活动脏文档且 Root 确认层由编辑器持有时报告关闭确认已出现。
+    /// It will only report that the closure confirmation has been triggered when the target still remains an active dirty document, and the Root confirmation layer is still held by the editor.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_file_close_confirmation_ready(
@@ -688,7 +688,7 @@ impl RootView {
                 .is_some_and(|editor| editor.read(cx).root_confirmation_active()))
     }
 
-    /// 活动 SFTP rail 必须归属当前 fixture SSH pane 或实际显示的文件，不能靠后台终端通过门禁。
+    /// The active SFTP rail must belong to the current SSH pane or the actual displayed file. It cannot be accessed through the gate using the backend terminal.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_fixture_sftp_panel(
@@ -721,7 +721,7 @@ impl RootView {
             .ok_or_else(|| "SFTP 文件面板不可用".to_owned())
     }
 
-    /// 文件弹层动作只能操作 Root 当前实际拥有遮罩的同一个 SFTP FilesPane。
+    /// The popover action can only be performed on the same SFTP FilesPane that currently has a mask set for it.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_sftp_confirmation_is_owned(&self, files: &Entity<FilesPane>) -> bool {
@@ -732,7 +732,7 @@ impl RootView {
                 .is_some_and(|owner| owner.entity_id() == files.entity_id())
     }
 
-    /// 通过生产新建表单打开 fixture 目录操作，Root 已占用全局弹框时保持等待。
+    /// Open the fixture directory through the newly created form. Wait until the Root slot is available again.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_sftp_create_directory(
@@ -756,7 +756,7 @@ impl RootView {
         })
     }
 
-    /// 通过 production selection 与 rename 表单打开单一 fixture 目录重命名操作。
+    /// You can use the “production selection” and “rename” functions to rename a specific fixture within the directory.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_sftp_rename(
@@ -786,7 +786,7 @@ impl RootView {
         })
     }
 
-    /// 二次校验当前 fixture 表单后才调用 FilesPane 的原确认入口执行 create 或 rename。
+    /// Only after verifying the current fixture form twice will the original confirmation mechanism of FilesPane be called, allowing for the execution of create or rename operations.
     ///
     /// @author kongweiguang
     pub fn confirm_right_rail_acceptance_sftp_name_action(
@@ -806,7 +806,7 @@ impl RootView {
         })
     }
 
-    /// 通过生产单项选择与删除状态机打开确认，打开本身不发送远端删除请求。
+    /// By enabling the confirmation option for individual selections and deletion states, no remote deletion requests will be sent.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_sftp_delete_confirmation(
@@ -827,7 +827,7 @@ impl RootView {
         })
     }
 
-    /// 取消精确 fixture 删除确认并回到 FilesPane 原有的无副作用取消路径。
+    /// Cancel the precise fixture deletion process, confirm the cancellation, and return to the original state of the FilesPane without any side effects.
     ///
     /// @author kongweiguang
     pub fn cancel_right_rail_acceptance_sftp_delete_confirmation(
@@ -848,7 +848,7 @@ impl RootView {
         })
     }
 
-    /// 确认前再次核对精确 fixture 目录，再由 FilesPane 提交原真实删除用例。
+    /// After confirmation, re-check the precise fixture directory. Then, use FilesPane to submit the original deletion use case.
     ///
     /// @author kongweiguang
     pub fn confirm_right_rail_acceptance_sftp_delete(
@@ -869,7 +869,7 @@ impl RootView {
         })
     }
 
-    /// 仅当 Root modal 已释放且当前已提交 SFTP listing 与预期存在状态一致时报告 ready。
+    /// It will only report as “ready” when the Root modal is released, and the submitted SFTP listing matches the expected status.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_file_entry_ready(
@@ -895,7 +895,7 @@ impl RootView {
     }
 }
 
-/// 将验收文件限制在 fixture 目录的单个 rr-ui 项，不能以字符串拼接越出目标。
+/// The acceptance files must be limited to a single RR-UI item within the fixture directory. It’s not allowed to concatenate strings in any way to exceed the specified limit.
 ///
 /// @author kongweiguang
 fn acceptance_file_endpoint(

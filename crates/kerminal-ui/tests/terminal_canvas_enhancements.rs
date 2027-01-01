@@ -1,4 +1,4 @@
-//! 终端字体、配色、对比度与增强覆盖层的独立契约测试。
+//! Independent testing of the terminal font, color scheme, contrast, and enhanced coverage layer under the contract.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ mod features {
     }
 }
 
-/// 色盘模块只需要外观明暗；测试不初始化窗口，也不依赖系统主题。
+/// The color panel module only requires visual brightness considerations. The testing process does not involve initializing any windows, and it also does not rely on the system’s theme settings.
 ///
 /// @author kongweiguang
 fn is_dark_appearance(appearance: gpui_kit::WindowAppearance) -> bool {
@@ -58,7 +58,7 @@ use kerminal_terminal::snapshot::{
 };
 use terminal_metrics::TerminalMetrics;
 
-/// 使用固定字体清单，确保过滤大小写、重复和不可用族不受机器字体影响。
+/// Use the fixed font list to ensure that filtering based on case sensitivity, duplicates, and unavailable fonts is not affected by machine-generated fonts.
 ///
 /// @author kongweiguang
 #[test]
@@ -114,7 +114,7 @@ fn fallback_ligatures_and_zoom_share_the_text_style() {
     );
 }
 
-/// 连字吞掉两个 ASCII 字节时，下一字形仍须落在第三列，组合字形保持自身偏移。
+/// When a character eats two ASCII bytes, the next character must still be placed in the third column. The combined character remains at its original offset.
 ///
 /// @author kongweiguang
 #[test]
@@ -165,7 +165,7 @@ fn ligature_clusters_do_not_shift_later_terminal_columns() {
     ));
 }
 
-/// 同时检查默认值、不可达阈值以及量化后仍达标的浅深背景。
+/// At the same time, check the default values, unreachable thresholds, and whether the deep/light backgrounds still meet the requirements after quantization.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +184,7 @@ fn minimum_contrast_handles_dark_light_and_unreachable_targets() {
     assert_eq!(maximum, TerminalRgb::new(0, 0, 0));
 }
 
-/// 色盘完整替换并保留索引顺序；缺失引用或任意非法值必须整体回退。
+/// The color palette should be completely replaced, while maintaining the index order. Any missing references or invalid values must be completely removed as a fallback solution.
 ///
 /// @author kongweiguang
 #[test]
@@ -237,7 +237,7 @@ fn custom_palette_is_atomic_and_respects_appearance_fallback() {
     );
 }
 
-/// 覆盖层背景与反色背景分别参与实际文字对比度，而不是始终使用默认背景。
+/// The overlay background and the inverted background are both used to enhance the contrast of actual text, rather than using the default background throughout.
 ///
 /// @author kongweiguang
 #[test]
@@ -284,7 +284,7 @@ fn text_contrast_uses_the_effective_overlay_background() {
     assert!(terminal::contrast_ratio(fg, TerminalRgb::new(128, 128, 128)) >= 4.5);
 }
 
-/// 徽标使用主题强调色时，浅色与深色强调底都需要可读的前景。
+/// When the logo uses the theme’s accent color, both the light and dark backgrounds require a readable foreground.
 ///
 /// @author kongweiguang
 #[test]
@@ -304,7 +304,7 @@ fn hint_foreground_contrasts_with_light_and_dark_accents() {
     }
 }
 
-/// 快照行可不连续或滚动到负值；提示和复制光标均不得映射到不存在的行或列。
+/// Snapshot rows may not be continuous or scroll to negative values; neither the prompt nor the copy cursor should be mapped to non-existent rows or columns.
 ///
 /// @author kongweiguang
 #[test]
@@ -397,7 +397,7 @@ fn hints_and_copy_cursor_use_visible_absolute_rows() {
     );
 }
 
-/// 轨道两端代表最旧历史与活动屏幕末行，窗口滚动不改变提示符的绝对轨道位置。
+/// The two ends of the track represent the oldest historical data and the last line of the active screen. Window scrolling does not affect the absolute position of the prompt message box within this track.
 ///
 /// @author kongweiguang
 #[test]

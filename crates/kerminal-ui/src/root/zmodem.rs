@@ -1,4 +1,4 @@
-//! SSH 分屏中的 ZMODEM 用户交互；实际协议与文件操作由会话服务持有。
+//! ZMODEM user interaction inside SSH splits; the actual protocol and file operations are owned by the session service.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_domain::{
 use super::RootView;
 use crate::{locale, theme::ThemeTokens};
 
-/// 选择器和状态均绑定会话代次，旧选择不能作用于重新连接后的新传输。
+/// Both the picker and state are bound to the session generation, so old choices cannot act on new transfers after a reconnect.
 #[derive(Default)]
 pub(super) struct ZmodemUiState {
     statuses: HashMap<SessionId, (UiSessionBinding, ZmodemStatus)>,
@@ -30,13 +30,13 @@ pub(super) struct ZmodemUiState {
 }
 
 impl ZmodemUiState {
-    /// 关闭分屏时释放对应投影；仍打开的后台标签保留自己的传输状态。
+    /// Closing a split releases its projection; background tabs that remain open keep their own transfer state.
     pub(super) fn retain_panes(&mut self, panes: &HashSet<PaneId>) {
         self.statuses.retain(|_, (binding, _)| matches!(&binding.owner, SessionOwner::Ui { pane_id, .. } if panes.contains(pane_id)));
         self.cancel_stale_pickers();
     }
 
-    /// 状态来源于同一快照请求，消失时移除旧投影以免显示已结束传输。
+    /// State originates from the same snapshot request; when it disappears the old projection is removed so finished transfers are not displayed.
     pub(super) fn update(
         &mut self,
         binding: UiSessionBinding,
@@ -65,7 +65,7 @@ impl ZmodemUiState {
         finished
     }
 
-    /// Windows 原生选择器支持丢弃 receiver 关闭；其他平台保留任务直到用户关闭，避免重开。
+    /// The Windows native picker supports cancellation by dropping the receiver; other platforms keep the task until the user closes it, avoiding re-opening.
     fn cancel_stale_pickers(&mut self) {
         if cfg!(target_os = "windows") {
             self.pickers.retain(|(session_id, generation, id), _| {
@@ -80,28 +80,28 @@ impl ZmodemUiState {
         }
     }
 
-    /// 只暴露精确匹配的代次，重连之后立即隐藏旧传输。
+    /// Only exactly matching generations are exposed, so old transfers are hidden immediately after a reconnect.
     fn status(&self, binding: &UiSessionBinding) -> Option<&ZmodemStatus> {
         self.statuses
             .get(&binding.session_id)
             .and_then(|(current, status)| (current == binding).then_some(status))
     }
 
-    /// 仅等待选择的当前传输可接受原生选择器回执。
+    /// Only the current transfer awaiting selection may accept native picker receipts.
     fn accepts_selection(&self, binding: &UiSessionBinding, id: u64) -> bool {
         self.status(binding).is_some_and(|status| {
             status.id == id && status.phase == ZmodemPhase::WaitingForSelection
         })
     }
 
-    /// 仅等待选择时把 Enter 解释为本地操作，避免改变普通终端输入。
+    /// Enter is interpreted as a local action only while awaiting selection, so normal terminal input is unaffected.
     pub(super) fn selection(&self, binding: &UiSessionBinding) -> Option<(u64, ZmodemDirection)> {
         self.status(binding)
             .filter(|status| status.phase == ZmodemPhase::WaitingForSelection)
             .map(|status| (status.id, status.direction))
     }
 
-    /// 在物理 Enter 释放后再打开系统窗口，防止原按键被对话框接收。
+    /// The system window only opens after the physical Enter key is released, preventing the original keystroke from reaching the dialog.
     pub(super) fn claim_enter(&mut self, binding: &UiSessionBinding) -> bool {
         let Some((id, direction)) = self.selection(binding) else {
             return false;
@@ -110,17 +110,17 @@ impl ZmodemUiState {
         true
     }
 
-    /// 焦点切换不撤销按键归属；迟到的释放仍须吞掉，不能变成另一个终端的孤立 keyup。
+    /// A focus switch does not revoke key ownership; a late release must still be swallowed and must not become an orphan keyup in another terminal.
     pub(super) fn take_enter(&mut self) -> Option<(UiSessionBinding, u64, ZmodemDirection)> {
         self.pending_enter.take()
     }
 
-    /// 用于吞掉已认领物理按键的重复事件，即使焦点已离开原分屏。
+    /// Swallows repeat events of an already-claimed physical key, even if focus has left the original split.
     pub(super) fn enter_is_pending(&self) -> bool {
         self.pending_enter.is_some()
     }
 
-    /// Esc 和无选区 Ctrl+C 共用同一阶段门，避免拦截普通 shell 输入。
+    /// Esc and selection-less Ctrl+C share the same phase gate, so normal shell input is not intercepted.
     pub(super) fn cancellable_id(&self, binding: &UiSessionBinding) -> Option<u64> {
         self.status(binding)
             .filter(|status| {
@@ -134,7 +134,7 @@ impl ZmodemUiState {
 }
 
 impl RootView {
-    /// 已完成提示短暂保留打开目录的入口；计时结束时再次校验身份，不能关闭新传输。
+    /// The finished hint briefly keeps the open-directory entry; when the timer ends the identity is re-verified, so a new transfer cannot be closed.
     pub(super) fn schedule_zmodem_finished_dismiss(
         &mut self,
         binding: UiSessionBinding,
@@ -157,7 +157,7 @@ impl RootView {
         .detach();
     }
 
-    /// 按所属画布定位以保持终端网格稳定；表面不透明，避免终端文字干扰提示和按钮。
+    /// Positioned against its owning canvas to keep the terminal grid stable; the surface is opaque so terminal text cannot interfere with the hint and buttons.
     pub(super) fn render_zmodem_overlay(
         &mut self,
         binding: &UiSessionBinding,
@@ -369,7 +369,7 @@ impl RootView {
         )
     }
 
-    /// 按钮和键盘共享选择器，重复触发与迟到结果不能抢占另一代会话。
+    /// Buttons and keyboard share the picker; repeated triggers and late results cannot preempt another generation of the session.
     pub(super) fn select_zmodem_paths(
         &mut self,
         binding: UiSessionBinding,
@@ -427,7 +427,7 @@ impl RootView {
         self.zmodem_ui.pickers.insert(task_key, task);
     }
 
-    /// 同一按钮和键盘路径都向后端提交带代次的意图，结果不能写回其他分屏。
+    /// Both the button and keyboard paths submit generation-tagged intents to the backend, so results cannot be written back to other splits.
     pub(super) fn respond_zmodem(
         &mut self,
         binding: UiSessionBinding,
@@ -470,7 +470,7 @@ impl RootView {
         .detach();
     }
 
-    /// 中断手势只作用于活动传输；普通终端和已完成传输继续使用原有键盘语义。
+    /// Interrupt gestures only act on active transfers; normal terminals and finished transfers keep their original keyboard semantics.
     pub(super) fn cancel_zmodem_for_binding(
         &mut self,
         binding: &UiSessionBinding,
@@ -483,7 +483,7 @@ impl RootView {
         true
     }
 
-    /// 只有原标签仍可见且会话绑定未改变时回焦，避免跨标签劫持用户操作。
+    /// Focus is only returned when the original tab is still visible and the session binding is unchanged, avoiding cross-tab hijacking of user operations.
     fn restore_zmodem_focus(
         &mut self,
         binding: &UiSessionBinding,
@@ -507,7 +507,7 @@ impl RootView {
         }
     }
 
-    /// 私有桌面验收只观察真实 fixture 分屏的传输投影和终端输出，禁止跨会话取样。
+    /// Private desktop acceptance only observes transfer projections and terminal output of the real fixture split; cross-session sampling is forbidden.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_observe(
         &self,
@@ -537,7 +537,7 @@ impl RootView {
         )))
     }
 
-    /// 验收焦点经过真实 pane 绑定入口，键盘事件仍通过生产处理链分发。
+    /// Acceptance focus goes through the real pane binding entry, and keyboard events are still dispatched through the production handling chain.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_focus(
         &mut self,
@@ -570,7 +570,7 @@ impl RootView {
             }))
     }
 
-    /// 验收通过同一生产确认入口传递隔离目录，避免系统对话框依赖当前可见桌面。
+    /// Acceptance passes the isolated directory through the same production confirmation entry, so system dialogs do not depend on the currently visible desktop.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_download(
         &mut self,

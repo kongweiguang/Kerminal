@@ -1,8 +1,8 @@
-//! 已创建内容的激活、显隐和焦点失败必须保留原实例及可操作的恢复入口。
+//! Failed to activate, hide, or focus the created content. It is necessary to retain the original instance along with any available recovery mechanisms.
 //!
 //! @author kongweiguang
 
-// 事件回归复用真实内容工厂和 Root 装配，避免用手工发布替代用户导航。
+// Regression utilizes the real content factory and Root assembly to avoid manual publishing, thereby preventing users from being redirected to alternative pages.
 #[path = "root_plugin_tab_events.rs"]
 mod tab_events;
 
@@ -34,7 +34,7 @@ struct RecoveryView {
 }
 
 impl Render for RecoveryView {
-    /// 真正绘制输入控件，避免只检查存在实体而漏掉失败视图仍被挂载的问题。
+    /// Properly handle the input controls to avoid only checking the existence of entities while overlooking the issue where failed views are still mounted.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::prelude::*;
         div().size_full().child(
@@ -48,17 +48,17 @@ impl Render for RecoveryView {
 struct RecoveryFactory(Arc<FailureSwitches>);
 
 impl ContentFactory for RecoveryFactory {
-    /// 固定稳定身份，让三种生命周期失败走同一生产分派路径。
+    /// By maintaining a stable identity, all three lifecycle stages can fail along the same path of production and allocation.
     fn content_id(&self) -> &str {
         "fixture.recovery-content"
     }
 
-    /// 页面和标签共用真实输入实体，但宿主必须分别确认各自的恢复状态。
+    /// The page and the tag share the same real input entities, but the host must separately confirm their respective recovery states.
     fn supports(&self, _: ContentKind) -> bool {
         true
     }
 
-    /// 创建必定成功，专门复现此前只覆盖创建失败而遗漏的后续生命周期错误。
+    /// The creation will definitely succeed. This tool is designed to reproduce all those lifecycle errors that were previously overlooked due to creation failures.
     fn create(
         &self,
         scope: &ContentScope,
@@ -92,12 +92,12 @@ struct RecoveryContent {
 }
 
 impl ContentInstance for RecoveryContent {
-    /// 重试必须继续使用这个真实输入实体，而不是丢弃草稿后重新创建。
+    /// Retries should continue to use this actual input entity, rather than discarding the draft and creating something new.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 从实际输入读取草稿，确认失败恢复没有仅保留预设恢复值。
+    /// Reading the draft from the actual input. If the confirmation fails, no preset recovery values will be retained.
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState> {
         Ok(ContentSavedState {
             version: 1,
@@ -105,7 +105,7 @@ impl ContentInstance for RecoveryContent {
         })
     }
 
-    /// 激活只失败一次，使实际重试按钮能恢复同一个实例。
+    /// The activation only fails once; thus, the actual retry button can be restored to use the same instance again.
     fn activate(&mut self, _: &mut Window, _: &mut App) -> AppResult<()> {
         if self.switches.activation.swap(false, Ordering::SeqCst) {
             return Err(AppError::infrastructure("fixture activation failed"));
@@ -113,7 +113,7 @@ impl ContentInstance for RecoveryContent {
         Ok(())
     }
 
-    /// 模拟无法开始采样的内容，不允许宿主把未确认的显示当成恢复成功。
+    /// The simulation cannot start sampling. It is not allowed for the host to consider the unconfirmed display as a successful recovery.
     fn visibility_changed(&mut self, visible: bool, _: bool, _: &mut App) -> AppResult<()> {
         if visible && self.switches.visibility.swap(false, Ordering::SeqCst) {
             return Err(AppError::infrastructure("fixture visibility failed"));
@@ -121,7 +121,7 @@ impl ContentInstance for RecoveryContent {
         Ok(())
     }
 
-    /// 焦点失败与创建失败不同；重试成功后仍须能实际输入。
+    /// Focus failure is different from creation failure; even after retrying successfully, it’s still necessary to ensure that the input can be properly processed.
     fn focus(&mut self, window: &mut Window, cx: &mut App) -> AppResult<()> {
         if self.switches.focus.swap(false, Ordering::SeqCst) {
             return Err(AppError::infrastructure("fixture focus failed"));
@@ -130,13 +130,13 @@ impl ContentInstance for RecoveryContent {
         Ok(())
     }
 
-    /// 内存视图没有外部资源，但仍通过正式异步关闭契约释放 owner。
+    /// The memory view has no external resources, but the owner is still released through the formal asynchronous closure of the contract.
     fn begin_close(&mut self, _: std::time::Instant, _: &mut App) -> AppResult<ContentCloseFuture> {
         Ok(Box::pin(async { Ok(()) }))
     }
 }
 
-/// 从真实按钮重试后，标签、实体、草稿和工厂创建次数都应保持原身份。
+/// After retrying with the actual button, the number of times the tag, entity, draft, and factory versions have been created should remain unchanged.
 fn exercise_failure(app: &mut TestAppContext, switches: Arc<FailureSwitches>) {
     let provider = PluginId::new("fixture.recovery-provider").unwrap();
     let mut registry = PluginRegistryBuilder::new();
@@ -235,7 +235,7 @@ fn exercise_failure(app: &mut TestAppContext, switches: Arc<FailureSwitches>) {
     });
 }
 
-/// 已创建实例激活失败时，原视图不能遮住恢复入口。
+/// When attempting to activate the created instance, the original view still remains visible, preventing the recovery entrance from being hidden.
 #[gpui_kit::test]
 fn activation_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     let switches = Arc::new(FailureSwitches::default());
@@ -243,7 +243,7 @@ fn activation_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_failure(app, switches);
 }
 
-/// 显示回调拒绝后不得登记 Ready 或自动重绘重试成成功。
+/// After a callback is rejected, the system cannot be forced to mark the state as “Ready” or automatically repaint the failed attempts as successful.
 #[gpui_kit::test]
 fn visibility_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     let switches = Arc::new(FailureSwitches::default());
@@ -251,7 +251,7 @@ fn visibility_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_failure(app, switches);
 }
 
-/// 焦点交接失败同样保留实例，并允许用户从相同标签明确重试。
+/// If the focus transfer fails, the instance will still be retained, and users can retry the process using the same tag.
 #[gpui_kit::test]
 fn focus_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     let switches = Arc::new(FailureSwitches::default());
@@ -259,7 +259,7 @@ fn focus_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_failure(app, switches);
 }
 
-/// 页面没有标签恢复回执；首次焦点失败及再次激活失败也必须露出同实例重试入口。
+/// The page lacks any labels, making it impossible to restore the receipt. Both initial focus failures and subsequent activation attempts also fail, requiring a retry mechanism for the same instance.
 fn exercise_page_failure(app: &mut TestAppContext, fail_initial_focus: bool) {
     let switches = Arc::new(FailureSwitches::default());
     switches.focus.store(fail_initial_focus, Ordering::SeqCst);
@@ -361,19 +361,19 @@ fn exercise_page_failure(app: &mut TestAppContext, fail_initial_focus: bool) {
     });
 }
 
-/// 首次页面焦点失败须保留正文实体，但不能用它遮住可操作的恢复界面。
+/// If the focus on the first page fails, it is necessary to retain the text content of the page. However, the text should not cover up the recoverable interface that can be accessed directly.
 #[gpui_kit::test]
 fn page_focus_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_page_failure(app, true);
 }
 
-/// 已打开页面再次激活失败不能沿用旧的显示确认，重试仍保留用户输入草稿。
+/// Attempt to activate the opened page failed. The old display settings cannot be used anymore. Please try again. The user’s input remains as a draft.
 #[gpui_kit::test]
 fn page_activation_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_page_failure(app, false);
 }
 
-/// 禁用内容后只拒绝新建或恢复实例，不删除工作区标签材料；核心终端内容保持以 `kerminal` 可用。
+/// After the content is disabled, only new instances or restored instances will be rejected, and the materials in the workspace labels will not be deleted. The core terminal content remains available with `kerminal`.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

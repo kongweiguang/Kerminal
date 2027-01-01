@@ -1,10 +1,10 @@
-//! 标题栏导航共用的细分隔线，避免相同层级使用不同高度。
+//! The title bar uses shared dividing lines to avoid having different heights for the same level of elements.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Hsla, IntoElement, Styled, div, px, rems};
 
-/// 分隔线只占固定细槽；高度随界面字号缩放，宽度保留物理细线，状态切换不改变相邻命中区。
+/// The separator line only occupies a fixed narrow space; its height adjusts accordingly to the font size of the interface. The width remains unchanged, and the state does not affect the adjacent hit areas.
 pub(crate) fn navigation_separator(color: Hsla) -> AnyElement {
     div()
         .w(px(1.))

@@ -1,4 +1,4 @@
-//! 容器详情页（详情 / 监控）与可折叠原始 JSON 的结构化监控面板。
+//! The container details page (details / monitoring) features a structured monitoring panel that displays the original JSON data in a collapsible format.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use super::{
     header_icon_button, segmented_tab_button,
 };
 
-/// 容器详情页的 tab 和快照均绑定到目标；顶栏与分段页签共用统一高度与单一底线。
+/// The tabs on the container details page and the snapshot are both bound to the target. The top bar and the segment tabs share a unified height and a single bottom line.
 ///
 /// @author kongweiguang
 pub(super) fn render_host_container(
@@ -449,7 +449,7 @@ pub(super) fn render_host_container(
     .into_any_element()
 }
 
-/// 首次无快照加载容器详情或监控时展示轻量提示，刷新已有数据时不插入占位。
+/// When displaying container details or monitoring for the first time without a snapshot, a lightweight prompt will be shown. When refreshing existing data, no placeholder will be inserted.
 ///
 /// @author kongweiguang
 pub(super) fn container_detail_loading_hint(theme: ThemeTokens) -> AnyElement {
@@ -468,7 +468,7 @@ pub(super) fn container_detail_loading_hint(theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// 监控面板供宿主详情页与容器终端只读页复用；底部原始 JSON 默认折叠以免喧宾夺主。
+/// The monitoring panel can be reused between the host details page and the container terminal read-only page. The original JSON data at the bottom is collapsed by default to avoid overshadowing the main content.
 ///
 /// @author kongweiguang
 pub(super) fn container_stats_panel(
@@ -602,7 +602,7 @@ pub(super) fn container_stats_panel(
         .into_any_element()
 }
 
-/// 仅对有效 JSON 做可读格式化；异常原文保持完整，避免诊断信息被解析失败吞掉。
+/// Only the valid JSON strings are formatted in a readable manner. Any error messages remain intact, to prevent the diagnostic information from being misinterpreted or lost during parsing.
 ///
 /// @author kongweiguang
 pub(super) fn format_container_stats_raw(raw: &str) -> String {
@@ -611,7 +611,7 @@ pub(super) fn format_container_stats_raw(raw: &str) -> String {
         .unwrap_or_else(|_| raw.to_owned())
 }
 
-/// stats 的缺失值统一显示为横线，保持指标排序且不反向解析原始 JSON。
+/// Missing values in the “stats” column are represented by a horizontal line. This ensures that the order of indicators remains intact, while the original JSON data is not reversed during processing.
 ///
 /// @author kongweiguang
 pub(super) fn container_stats_display(stats: Option<&ContainerStats>) -> ContainerStatsDisplay {
@@ -638,7 +638,7 @@ pub(super) struct ContainerStatsDisplay {
     pub(super) raw: String,
 }
 
-/// 监控卡片使用主题中性表面、圆角和主题等宽值，窄栏中长值截断而不撑高卡片。
+/// The monitoring card uses neutral colors, rounded corners, and equal-width values for various elements. In narrow columns, long values are truncated to prevent the card from becoming too tall.
 ///
 /// @author kongweiguang
 fn container_stats_metric(

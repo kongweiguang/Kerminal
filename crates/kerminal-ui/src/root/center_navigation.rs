@@ -1,11 +1,11 @@
-//! 中央工作区面板切换、设置标签生命周期与共享 SFTP 工作台导航模块。
+//! Switch between the central workspace panel, set the lifecycle of tags, and navigate the shared SFTP workbench module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 显式端点由统一导航登记，已有文件复用顶栏和编辑缓冲；临时连接必须走携带 lease 的入口。
+    /// Explicit endpoints are registered through a unified navigation system. Existing files can reuse the top-level tab and editing capabilities. Temporary connections must use the entry that carries a lease token.
     ///
     /// @author kongweiguang
     pub fn open_file_endpoint(
@@ -17,10 +17,10 @@ impl RootView {
         self.open_file_endpoint_with_lease(endpoint, None, window, cx);
     }
 
-    /// 显式折叠只持久化折叠意图；临时抽屉不走此入口，尺寸仍来自先前用户拖动而非窄窗测量。
+    /// Explicit folding only persists the folding intention; temporary “drawer” elements do not use this method for sizing. The dimensions of these elements still come from the previous user’s dragging actions, rather than measurements taken using narrow windows.
     ///
     /// @author kongweiguang
-    /// 标题栏和主机栏共用显式折叠入口；重复收起不反向展开，也不丢失用户先前拖动宽度。
+    /// The title bar and host column share the same explicit folding mechanism. If they are folded back, they will not unfold in the reverse direction, and the width of the elements dragged by the user will also not be lost.
     ///
     /// @author kongweiguang
     pub(super) fn set_host_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
@@ -63,7 +63,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 离开当前文件视图时只撤销其未提交批次，后台已受理传输与其他标签互不影响。
+    /// When leaving the current file view, only those unsubmitted batches will be canceled. Other transmissions processed in the background will not be affected by this change.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_visible_transfer_preparation(&mut self, cx: &mut Context<Self>) {
@@ -81,8 +81,10 @@ impl RootView {
         }
     }
 
-    /// 切换正文只清理旧焦点；Files 仅在共享来源已选中时投影临时工作台，独立传输保留自己的 TabId。
-    /// 模态草稿打开时保留底层页面，不重定向左栏主机或终端工具目标。
+    /// Switching to the main content only clears the previous focus. Files are displayed in a
+    /// temporary workspace only when the source file is selected. Independent transfers retain
+    /// their own TabId. When the modal draft mode is active, the underlying page remains intact,
+    /// and neither the left-side toolbar nor the terminal tools are redirected.
     ///
     /// @author kongweiguang
     pub(super) fn set_center_panel(
@@ -92,7 +94,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         self.group_rename_return_surface = None;
-        // 设置页作为单例临时工作区标签承载，统一走 open_preferences_tab 维护标签投影与焦点交接。
+        // The settings page serves as a singleton temporary workspace tab. It is maintained through the open_preferences_tab function, which handles the projection of tabs and the transition between focus states.
         if panel == CenterPanel::Preferences {
             self.open_preferences_tab(window, cx);
             return;
@@ -158,7 +160,7 @@ impl RootView {
             } else {
                 self.clear_pending_pane_focus();
                 self.set_reported_focus_session(None, cx);
-                // 空工作区没有 pane 子焦点；将快捷键焦点留在 Workspace scope，而不抢占编辑器或现存终端。
+                // An empty workspace has no pane sub-focus; the shortcut focus remains within the workspace scope, without preempting the editor or existing terminals.
                 window.focus(&self.focus_handle, cx);
             }
         } else if panel == CenterPanel::Agents {
@@ -188,21 +190,21 @@ impl RootView {
         cx.notify();
     }
 
-    /// 单例设置标签只有实际显示设置页时才占用顶栏与工具栏选中态。
+    /// The singleton configuration options are only displayed in the main panel and toolbar when the configuration page is actually visible.
     ///
     /// @author kongweiguang
     pub(super) fn preferences_tab_is_selected(&self) -> bool {
         self.preferences_tab_open && self.center_panel == CenterPanel::Preferences
     }
 
-    /// 主机编辑模态被挂起以查看设置页（如 Profile 管理）期间不阻塞设置交互与快捷键。
+    /// The host editing modal is suspended during the process of accessing settings pages (such as Profile management). This ensures that setting adjustments and keyboard shortcuts do not get blocked.
     ///
     /// @author kongweiguang
     pub(super) fn connections_modal_is_active(&self) -> bool {
         self.connections_modal_open && !self.connections_modal_suspended_for_preferences
     }
 
-    /// 将当前窗口已注册的外部插件工具元数据同步给设置面板，供工具栏配置页渲染名称、说明与图标。
+    /// Synchronize the metadata of external plugin tools registered in the current window with the settings panel, so that the rendering name, description, and icon can be configured on the toolbar page.
     ///
     /// @author kongweiguang
     pub(super) fn sync_registered_plugin_tools_to_preferences(&self, cx: &mut Context<Self>) {
@@ -212,7 +214,7 @@ impl RootView {
         });
     }
 
-    /// 临时工作台只有实际显示共享 Files pane 时才占用顶栏选中态。
+    /// The temporary workbench only becomes visible in the top bar when the Shared Files panel is displayed.
     ///
     /// @author kongweiguang
     pub(super) fn shared_sftp_workbench_is_selected(&self) -> bool {
@@ -221,8 +223,10 @@ impl RootView {
             && self.files_workspace_selection == workspace_files::FilesWorkspaceSelection::Workbench
     }
 
-    /// 成功导航后的抽屉卸载共用焦点交接；上层模态或已移动的焦点不受影响。
-    /// Agent 抽屉同步撤销搜索定位，但各工具的打开顺序和宽窗停靠继续保留。
+    /// After successful navigation, the focus is transferred to the unmounted drawer. The focus in
+    /// the upper modal state or that has been moved remains unaffected. The agent drawer’s search
+    /// positioning is canceled, but the order in which each tool is opened and its position within
+    /// the window remain unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn close_compact_drawer_for_center_navigation(
@@ -251,8 +255,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 共享文件工作台的所有入口共用展示与窄窗抽屉交接；失败或宽窗布局保留原状态。
-    /// 独立 SFTP 传输标签仍由其持久 TabId 单独激活，已移动的焦点和上层模态不被抢占。
+    /// All entries in the shared file workspace share the same display layout and narrow window
+    /// drawer arrangement. Failed or wide window layouts remain in their original state.
+    /// Independent SFTP transfer tabs are still activated independently by their persistent TabId.
+    /// The focus that has been moved and the upper-level modal states are not preempted.
     ///
     /// @author kongweiguang
     pub(super) fn open_shared_sftp_workbench(
@@ -271,7 +277,7 @@ impl RootView {
         if self.connections_modal_is_active() {
             return false;
         }
-        // 显式重新进入工作台会撤销旧批次的延迟关闭，避免后续无关 ACK 收起刚打开的视图。
+        // Explicit re-entry into the workbench will revoke any previous delays in closing processes, thereby preventing unnecessary overhead from being incurred during subsequent operations.
         self.sftp_workbench_close_after_batch = None;
         if self.files_workspace_selection != workspace_files::FilesWorkspaceSelection::Workbench {
             self.cancel_visible_transfer_preparation(cx);
@@ -295,7 +301,7 @@ impl RootView {
         true
     }
 
-    /// 顶栏快捷键和关闭确认共用可见 Tab 身份，避免临时工作台/设置标签借用 controller 的后台 active。
+    /// The shortcut keys for the top bar and the confirmation button share the same visible tab identity, preventing the temporary workbench/settings tab from interfering with the backend activity of the controller.
     ///
     /// @author kongweiguang
     pub(super) fn visible_workspace_tab_id(&self) -> Option<TabId> {
@@ -312,7 +318,7 @@ impl RootView {
             .clone()
     }
 
-    /// 让设置面板常驻于 RootView，保存与关闭确认状态不会因切换终端而丢失。
+    /// By making the settings panel a permanent part of RootView, the saved configurations and confirmed actions will not be lost when switching between terminals.
     ///
     /// @author kongweiguang
     pub(super) fn open_preferences(
@@ -324,8 +330,10 @@ impl RootView {
         self.open_preferences_tab(window, cx);
     }
 
-    /// 返回当前生效的 `settings.open` 与 `application.quit` 单键 GPUI 快捷键，
-    /// 供 macOS 原生菜单栏按用户配置动态刷新 `⌘,` / `⌘Q` 提示，并在用户清空或改键后不劫持旧按键。
+    /// Returns the currently active `settings.open` and `application.quit` single-key GPUI
+    /// shortcuts. These shortcuts are used to dynamically refresh the `⌘,` / `⌘Q` prompts in the
+    /// macOS native menu bar, according to user preferences. Additionally, these shortcuts will not
+    /// override the original key combinations if the user changes their key assignments.
     ///
     /// @author kongweiguang
     pub fn macos_menu_keybindings(&self) -> (Option<String>, Option<String>) {
@@ -337,17 +345,19 @@ impl RootView {
         )
     }
 
-    /// 打开并激活当前窗口的单例设置临时标签；若已打开仅切回激活态，不丢失用户当前分类或滚动位置。
+    /// Open and activate the temporary tab associated with the singleton settings of the current window. If the window is already open, it will simply return to its active state, without losing the user’s current classification or scrolling position.
     ///
-    /// 供工作区快捷键、工具栏与 macOS 原生应用菜单共享；主机编辑模态处于激活态（未挂起）时
-    /// 不越过模态抢占设置；收起窄窗抽屉并下一帧聚焦设置页首控件。
+    /// The workspace provides shortcut keys, toolbars, and menus similar to those in macOS native
+    /// applications. When the host editing modal is active (not suspended), the modal preemption
+    /// setting is not triggered. The narrow window drawer is collapsed, and the focus moves to the
+    /// top control of the settings page in the next frame.
     ///
     /// @author kongweiguang
     pub fn open_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.connections_modal_is_active() {
             return;
         }
-        // 显式打开或激活设置标签会撤销旧批量关闭对设置标签的延迟收起。
+        // Explicitly enabling or activating the settings tab will revert the previous effort to temporarily hide the settings tab.
         self.preferences_close_after_batch = None;
         if self.center_panel != CenterPanel::Preferences {
             self.preferences_return_to_sftp_workbench = self.shared_sftp_workbench_is_selected();
@@ -406,7 +416,7 @@ impl RootView {
         });
     }
 
-    /// 经脏稿守卫请求关闭设置标签；若产生未保存确认卡且当前不在设置标签，则自动切回设置展示确认卡。
+    /// The tag setting is disabled upon request from the document guard. If a confirmation card is generated without any saved changes, and the user is not currently in the tag setting mode, the setting will automatically be restored, and the confirmation card will be displayed again.
     ///
     /// @author kongweiguang
     pub(super) fn request_close_preferences_tab(
@@ -427,8 +437,10 @@ impl RootView {
         }
     }
 
-    /// 关闭当前激活的设置标签后恢复离开前的中心面板：优先回到之前展示的共享 SFTP 工作台，
-    /// 否则按活动持久 Tab 类型还原 `Terminal`/`Editor`/`Files`/`Contributed`，缺省回退空白终端。
+    /// After closing the currently active setting tab, the central panel will revert to its
+    /// previous state. The preferred option is to return to the previously displayed shared SFTP
+    /// workspace. Otherwise, the `Terminal`/`Editor`/`Files`/`Contributed` type will be restored by
+    /// pressing the Tab key. By default, the terminal will revert to a blank state.
     ///
     /// @author kongweiguang
     pub(super) fn restore_center_panel_after_preferences_close(
@@ -462,7 +474,7 @@ impl RootView {
         }
     }
 
-    /// 通过原 dirty-close gate 后 flush 布局队列并收起设置标签；若因主机编辑跳转而挂起则恢复主机弹框。
+    /// After passing through the original dirty-close gate, flush the layout queue and close the settings tab. If the host editing process is interrupted, restore the host pop-up window.
     ///
     /// @author kongweiguang
     pub(super) fn close_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {

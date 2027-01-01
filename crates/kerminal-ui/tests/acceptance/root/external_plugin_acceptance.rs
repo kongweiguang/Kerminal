@@ -1,4 +1,4 @@
-//! 外部插件验收只借用生产导航和只读实体状态，不创建验收工厂或改写插件数据。
+//! The external plugin acceptance only borrows the production navigation and read-only entity status, without creating an acceptance factory or modifying the plugin data.
 //! @author kongweiguang
 
 use super::*;
@@ -11,7 +11,7 @@ const NOTES_CONTENT: &str = "acme.notes/notes-editor";
 const NOTES_TOOL: &str = "acme.notes/notes-panel";
 
 impl RootView {
-    /// 快照来自实际外部工厂创建的实体；缺失或 downcast 失败保留 null，使验收失败。
+    /// The snapshot comes from entities created by actual external factories; any missing or downcast failures will result in a null value, leading to acceptance failure.
     pub fn external_plugin_acceptance_snapshot(
         &self,
         window: &Window,
@@ -58,7 +58,7 @@ impl RootView {
         snapshot
     }
 
-    /// 通过工作区事务创建正式内容标签，状态恢复和关闭仍由原宿主负责。
+    /// Formal content tags are created through workspace transactions. The status restoration and closure are still the responsibility of the original host.
     pub fn external_plugin_acceptance_open_notes(
         &mut self,
         window: &mut Window,
@@ -76,7 +76,7 @@ impl RootView {
         )
     }
 
-    /// 导航复用工具栏实际切换路径，不提前挂载假实体或改写布局快照。
+    /// The navigation reuse toolbar actually switches the path, without mounting dummy entities in advance or modifying the layout snapshot.
     pub fn external_plugin_acceptance_toggle_notes_tool(
         &mut self,
         window: &mut Window,
@@ -88,7 +88,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 设置页通过单例设置标签打开；失败附只读诊断，防止通用导航错误掩盖页面构造原因。
+    /// The settings page can be accessed by using the singleton method to set the tags. If there are any failures, a read-only diagnostic report will be generated, thereby preventing common navigation issues from masking the actual causes of the problems in the page structure.
     pub fn external_plugin_acceptance_open_settings(
         &mut self,
         window: &mut Window,

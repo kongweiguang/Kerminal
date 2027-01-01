@@ -1,4 +1,4 @@
-//! 文件导航复用现有编辑缓冲，Root 只协调标签身份、关闭回执和临时连接所有权。
+//! File navigation reuses the existing edit buffers; Root only coordinates tab identity, close receipts and transient connection ownership.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use crate::features::{
 use super::{CenterPanel, RootView};
 
 impl RootView {
-    /// 文件事件冻结来源端点和独立连接 scope；只返回已接受的导航，读取失败仍由目标页展示。
+    /// File events freeze the source endpoint and the independent connection scope; only accepted navigations are returned, and read failures are still displayed by the target page.
     ///
     /// @author kongweiguang
     pub(super) fn open_file_endpoint_with_lease(
@@ -38,7 +38,7 @@ impl RootView {
         self.open_file_in_host_workspace(endpoint, external_target_lease, window, cx)
     }
 
-    /// 内部标签先完成自己的脏稿关闭门禁，Root 再关闭对应导航；后台加载和退出不抢用户导航。
+    /// Internal tabs complete their own dirty-draft close gate first, then Root closes the corresponding navigation; background loads and exits never preempt user navigation.
     ///
     /// @author kongweiguang
     pub(super) fn sync_editor_navigation(
@@ -118,8 +118,8 @@ impl RootView {
         self.refresh_workspace_views(cx);
     }
 
-    /// 关闭后以 reducer 后继同步页面，焦点另等一帧并核对代次和原 owner；模态及新焦点始终优先。
-    /// 后台标签关闭不调用此入口，避免刷新或清理抢走当前页面。
+    /// After closing, the page is synchronized with the reducer successor; focus waits one more frame and verifies the generation and original owner — modals and new focus always win.
+    /// Background tab closure does not go through this entry, so refreshes or cleanup cannot steal the current page.
     ///
     /// @author kongweiguang
     pub(super) fn activate_current_workspace_surface_after_close(
@@ -165,7 +165,7 @@ impl RootView {
         }
     }
 
-    /// 资源门禁解除后只重读最新编辑器投影，合并等待期间的关闭意图，不重放旧文件或旧目标。
+    /// Once the resource gate is released, only the latest editor projection is re-read, merging close intents accumulated while waiting — old files or targets are never replayed.
     ///
     /// @author kongweiguang
     pub(super) fn resume_editor_navigation_sync(&mut self, cx: &mut Context<Self>) {
@@ -202,7 +202,7 @@ impl RootView {
         .detach();
     }
 
-    /// 未保存标记仅属于 UI 投影，原文件标题和持久化 descriptor 保持原文。
+    /// The unsaved marker belongs only to the UI projection; the original file title and persisted descriptor keep their original text.
     ///
     /// @author kongweiguang
     pub(super) fn project_file_dirty_titles(
@@ -241,7 +241,7 @@ impl RootView {
                     && let Some(suffix) = projection.title.as_ref().strip_prefix(identity)
                     && matches!(suffix, " · 文件" | " · Files")
                 {
-                    // 只替换迁移生成的 ID 占位名，自定义宿主标题和持久原文均保持不动。
+                    // Only replaces migration-generated ID placeholder names; custom host titles and persisted original text remain untouched.
                     projection.title = format!("{name}{suffix}").into();
                 }
             }
@@ -266,8 +266,8 @@ impl RootView {
     }
 }
 
-/// descriptor 只表达可恢复目标；本机容器使用临时标签，原始端点始终由 runtime 保留。
-/// 标题按端点平台提取名称，保留 POSIX 文件名中的反斜杠，避免导航后名称被截断。
+/// The descriptor only expresses a recoverable target; local containers use temporary tabs, and the original endpoint is always retained by the runtime.
+/// Titles extract names per the endpoint platform, preserving backslashes inside POSIX file names so the name is not truncated after navigation.
 ///
 /// @author kongweiguang
 pub(super) fn file_navigation_descriptor(

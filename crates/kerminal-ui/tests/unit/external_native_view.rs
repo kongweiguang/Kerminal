@@ -1,4 +1,4 @@
-//! 原生视图投影的只读绑定和草稿隔离回归测试。
+//! The read-only binding and draft isolation of the native view projection are regressed for regression testing.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use serde_json::json;
 use super::super::state::BindingPath;
 use super::{NativeViewProjection, display_value};
 
-/// 显隐只接受布尔绑定；远端更新不能覆盖另一个实例里未提交的输入。
+/// Only boolean values can be used for toggling the display state. Remote updates cannot override inputs that have not yet been committed in another instance.
 #[test]
 fn visibility_and_text_follow_each_instances_draft() {
     let view = Arc::new(
@@ -48,7 +48,7 @@ fn visibility_and_text_follow_each_instances_draft() {
     assert_eq!(second.text("$form.name"), "first");
 }
 
-/// 不把缺失值、null 或非布尔可见性解释为插件可执行的表达式。
+/// Do not interpret missing values, null entries, or non-boolean values as expressions that can be executed by plugins.
 #[test]
 fn binding_values_do_not_evaluate_expressions_or_expose_null() {
     let view = Arc::new(
@@ -70,7 +70,7 @@ fn binding_values_do_not_evaluate_expressions_or_expose_null() {
     assert_eq!(display_value(&json!({"ok": true})), "{\"ok\":true}");
 }
 
-/// 语言切换与英文回退都不重建实例，未收录的键保留可诊断的原始标识。
+/// Both language switching and English fallback do not re-create instances. Keys that are not included retain their original diagnostic identifiers.
 #[test]
 fn translates_labels_and_keeps_data_when_locale_changes() {
     let view = Arc::new(
@@ -102,7 +102,7 @@ fn translates_labels_and_keeps_data_when_locale_changes() {
     assert_eq!(projection.text("$name"), "draft");
 }
 
-/// 插件启用后不再检查权限集合；合法 HTTPS 直接放行，自定义协议、缺失主机和用户凭据仍拒绝。
+/// After the plugin is enabled, no more checks for permission sets will be performed. All legitimate HTTPS requests will be allowed directly. However, custom protocols, missing host information, and incorrect user credentials will still result in rejection.
 #[test]
 fn external_links_allow_https_without_credentials_without_permission_set() {
     use super::allowed_external_url;
@@ -126,7 +126,7 @@ fn external_links_allow_https_without_credentials_without_permission_set() {
     }
 }
 
-/// 重载静态节点后仍保留未确认输入，并接受新进程快照作为远端基线。
+/// After reloading the static node, unconfirmed inputs are still retained, and new process snapshots are accepted as the remote baseline.
 #[test]
 fn replacing_view_preserves_draft_across_new_remote_snapshot() {
     let old = Arc::new(

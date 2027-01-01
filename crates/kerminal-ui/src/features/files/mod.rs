@@ -1,4 +1,4 @@
-//! 本机与远端文件工作区；页面只编排文件、书签与传输用例。
+//! The local workspace and remote file workspace; the page only manages use cases related to files, bookmarks, and transfers.
 //!
 //! @author kongweiguang
 
@@ -60,20 +60,20 @@ use host_key::DirectoryReadAttempt;
 #[cfg(test)]
 use transfer_refresh::TransferRefreshScope;
 
-/// 文件面板冻结编辑目标及其独立临时连接 owner，避免切换终端后文档失去原目标。
+/// The file panel prevents the target object from being edited, as well as any independent temporary connections to that object. This ensures that documents remain connected to their original targets, even after switching between terminals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenFileRequested {
     pub endpoint: FileEndpoint,
     pub external_target_lease: Option<ExternalTargetLease>,
 }
 
-/// 工作区中的文件行请求 Root 激活仍然存在的 editor endpoint。
+/// The files in the workspace request the Root to activate the still-existing editor endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActivateEditorFileRequested {
     pub(crate) endpoint: FileEndpoint,
 }
 
-/// 文件面板只向 Root 投递端点变化与主机选择，不在 UI 安装远端 Shell 配置。
+/// The file panel only reports changes to endpoints and host selections to the Root node. It does not involve any configuration related to remote shells in the UI.
 #[derive(Clone, Debug)]
 pub(crate) enum FilesPaneEvent {
     HostKeyChallenge {
@@ -106,7 +106,7 @@ pub(crate) use endpoints::parent_endpoint;
 use endpoints::*;
 use transfers_ops::*;
 
-/// 本机与远端文件工作区的共享状态实体；只编排文件、书签与传输用例。
+/// The entity representing the sharing status between the local and remote file workspaces; only manages use cases related to files, bookmarks, and transfers.
 ///
 /// @author kongweiguang
 pub struct FilesPane {
@@ -125,11 +125,11 @@ pub struct FilesPane {
     current_terminal_endpoint: Option<FileEndpoint>,
     current_terminal_binding: Option<UiSessionBinding>,
     compact_context: CompactFilesContext,
-    /// 只标记通过纯浏览快照交接的清单；下一次精确文件目标绑定后即消费。
+    /// Only the lists transferred through pure browsing snapshots are marked; they will be consumed after the next precise file target is bound.
     restored_file_browser_endpoint: Option<FileEndpoint>,
-    /// 中央目录页只复用右侧 BrowserPanel，不携带传输台的双端编排外壳。
+    /// The central directory page only uses the BrowserPanel on the right side; it does not include the dual-side orchestration framework required for transmission purposes.
     file_workspace_layout: bool,
-    /// 只标记自动跟随发起的根读取；关闭开关不能取消用户手动导航。
+    /// Only the root read that initiates automatic following is marked; the off switch cannot cancel manual navigation by users.
     terminal_directory_follow_generation: Option<u64>,
     bookmarks: Vec<FileBookmark>,
     bookmarks_target: Option<BookmarkTarget>,
@@ -139,12 +139,12 @@ pub struct FilesPane {
     bookmark_error_target: Option<BookmarkTarget>,
     transfer_origin: Option<TransferOrigin>,
     transfer_query_scope: TransferQueryScope,
-    /// 来源/筛选往返也撤销旧动作反馈；普通队列回读不能推进此代次。
+    /// The read-back and generation actions cannot be canceled; the read-back of the ordinary queue cannot advance to this generation.
     transfer_query_generation: u64,
     current_source_scope: TransferQueryScope,
     all_transfer_rows: Vec<TransferSummary>,
     transfer_rows: Vec<TransferSummary>,
-    /// 仅在同工作台由「全部」切往「当前来源」且回读尚未返回时置位，避免旧全局终态行误闪清理按钮。
+    /// It is set only when switching from “All” to “Current Source” on the same workbench, and before the read-back has been completed. This prevents the incorrect clearing of the button due to old global final-state rows.
     transfer_rows_stale_for_scope: bool,
     transfer_recovery_rows: Vec<TransferRecoveryRecord>,
     queue: transfer_queue::TransferQueueUi,
@@ -157,16 +157,17 @@ pub struct FilesPane {
     pending_transfer_conflict: Option<PendingTransferConflict>,
     permissions: permissions::PermissionEditor,
     compact_layout: bool,
-    /// 右栏 SFTP 是否真实可见；隐藏时立即落位并停止帧请求，但不取消已发起的目录读取。
+    /// In the right rail, it indicates whether SFTP is truly visible. When hidden, the frame request is immediately stopped, but the initiated directory reading operations are not canceled.
     active: bool,
-    /// 只有紧凑右栏在新文件系统/宿主的首个成功目录结果上播放一次数据入场。
+    /// Only the compact right rail plays the data once, on the first successful directory result of the new file system/host.
     data_entrance: TargetDataEntrance,
-    /// 入场武装等待的目标读取端点；只有该端点自身的成功回执可以消费入场，
-    /// 手动下钻、普通刷新等其它读取不得借用或代为消费播放资格。
+    /// The target endpoint for borrowing armed waiting is read. Only the successful acknowledgment
+    /// from that endpoint can be used to borrow the permission. Other operations such as manual
+    /// drilling down or regular refreshing cannot borrow or proxy the permission for playback.
     data_entrance_request: Option<FileEndpoint>,
-    /// 记录 `ready` 真正启动入场的次数，供运行态遥测与回归核验直接读取。
+    /// Record the number of times `ready` actually starts and enters the system, so that it can be directly read by telemetry in the running state and for regression verification purposes.
     started_entrances: usize,
-    /// 可选的系统侧动效覆盖；应用内 reduce_motion 仍由生产门禁优先判定，默认 `None`。
+    /// Optional system-side motion effect coverage; the reduce_motion function within the application is still determined by the production gate, with a default value of `None`.
     motion_override: Option<bool>,
     view_mode: view_mode::FilesViewMode,
     show_hidden_files: bool,
@@ -187,14 +188,14 @@ pub struct FilesPane {
     global_dialog_close_focus: Option<gpui_kit::FocusHandle>,
 }
 
-/// 共用短名称输入仅表达当前待执行的单项文件动作，不缓存或拼接不可信路径。
+/// The shared short name only indicates the current single file action to be executed. It does not cache or concatenate unreliable paths.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NameAction {
     CreateDirectory,
     Rename,
 }
 
-/// 上传选择器按菜单命令限制系统选择范围。
+/// The upload selector allows you to limit the system’s selection range based on menu commands.
 #[derive(Clone, Copy)]
 enum UploadSelectionKind {
     Files,
@@ -202,7 +203,7 @@ enum UploadSelectionKind {
 }
 
 impl FilesPane {
-    /// 目录只读缓存可重建，但文件写入、待确认冲突和未提交名称必须留在原窗口。
+    /// The directory read-only cache can be recreated, but file writes, conflicting operations that need to be confirmed, and unsubmitted names must remain in their original states.
     ///
     /// @author kongweiguang
     pub(crate) fn window_transfer_blocked(&self) -> bool {
@@ -225,8 +226,11 @@ impl FilesPane {
                 .any(|pending| *pending)
     }
 
-    /// 组合根传入的 Local endpoint 是浏览起点，左右本机栏都从该目录开始而不依赖进程启动目录。
-    /// 写操作的导航身份独立于读取代次，普通刷新不能使在途结果失去反馈。
+    /// The Local endpoint passed in by the generation is the starting point of browsing. Both the
+    /// left and right local columns start from this directory, without relying on the process
+    /// startup directory. The navigation identity for write operations is independent of the
+    /// reading generation. Regular refreshes do not cause the ongoing results to lose their
+    /// feedback.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -312,7 +316,7 @@ impl FilesPane {
         }
     }
 
-    /// 按宿主实际槽位切换紧凑展示，避免用整窗宽度误判右侧 dock 的可用空间。
+    /// Switch the display according to the actual slots of the host, to avoid misjudging the available space of the right dock using the full window width.
     ///
     /// @author kongweiguang
     pub fn set_compact_layout(&mut self, compact: bool, cx: &mut Context<Self>) {
@@ -324,7 +328,7 @@ impl FilesPane {
             self.set_transfer_origin(None, cx);
         } else {
             self.permission_dialog_target = None;
-            // 中央工作区不使用局部入场；换挂时撤销等待和残留动画，避免回到右栏后补播。
+            // The central workspace does not use local entry; when switching between frames, the waiting time and residual animations are removed to avoid having to re-broadcast after returning to the right rail.
             self.disarm_target_data_entrance(cx);
         }
         if !compact && self.initialized && self.panels[0].listing.is_none() {
@@ -333,8 +337,10 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 右栏真实可见性只驱动动效生命周期，不启动、取消或改写任何目录读取。
-    /// 隐藏时立即落位，但保留尚未消费的目标等待，使首个成功结果能按原身份静默消费。
+    /// The right rail's visibility only affects the animation lifecycle; it does not initiate,
+    /// cancel, or modify any directory reads. When hidden, it remains in its original position, but
+    /// any unconsumed targets are retained, allowing the first successful result to be consumed
+    /// silently with its original status.
     ///
     /// @author kongweiguang
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -348,7 +354,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 切换来源立即撤销旧投影和未受理操作，已入队批次继续使用提交时冻结的身份。
+    /// By switching the source, all previous projections and unprocessed operations will be immediately canceled. Batches that have already been enqueued will continue to use the identity frozen during submission.
     ///
     /// @author kongweiguang
     pub(crate) fn set_transfer_origin(
@@ -366,14 +372,14 @@ impl FilesPane {
         self.set_transfer_query_scope(self.current_source_scope.clone(), cx);
     }
 
-    /// 关闭门禁只读取当前面板来源，避免把另一 pane/tab 的入队状态当成目标来源状态。
+    /// Closing the gate only reads the current panel source, preventing the entry status of another pane/tab from being considered as the target source status.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_origin_matches(&self, origin: &TransferOrigin) -> bool {
         self.transfer_origin.as_ref() == Some(origin)
     }
 
-    /// 复用全局界面密度偏好驱动文件行高，确保分页键步幅与真实可见行数一致。
+    /// The density of the global interface is adjusted based on user preferences, ensuring that the step size of the pagination buttons corresponds to the actual number of visible rows.
     ///
     /// @author kongweiguang
     pub(crate) fn set_interface_density(
@@ -389,7 +395,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 表头切换排序列只重绘列表，不重新读取目录或触碰传输任务。
+    /// The table header switching function only repaints the list, without rereading the directory content or affecting any transmission tasks.
     ///
     /// @author kongweiguang
     fn toggle_sort(&mut self, side: usize, column: FileSortColumn, cx: &mut Context<Self>) {
@@ -397,7 +403,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 文件类型筛选切换时同步裁剪不可见选择与键盘焦点，防止筛选隐藏项仍进入删除或传输批次。
+    /// When switching file type filtering, make sure the clip option is synchronized with the keyboard focus to prevent hidden items from being included in deletion or transfer batches.
     ///
     /// @author kongweiguang
     fn set_file_entry_filter(
@@ -430,9 +436,12 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 终端会话与可信目录原子同步；文件工作区使用独立入口，不再从缺少 binding 推断文件跟随。
-    /// 同主机换终端仍保留清单，SSH 目录跟随继续受原偏好约束。
-    /// 目标失效仍撤销旧数据；跟随以在途目录为准，避免 A→B→A 的慢响应覆盖最新位置。
+    /// Terminal sessions are synchronized with trusted directories atomically. File workpaces use
+    /// separate entry points, and files are no longer inferred to follow from the absence of a
+    /// binding. Switching between terminals on the same host still retains the list of items, and
+    /// SSH directories continue to be subject to the original preferences. If the target becomes
+    /// invalid, old data will still be revoked. Followings are based on in-transit directories to
+    /// avoid slow responses from A→B→A covering the latest locations.
     ///
     /// @author kongweiguang
     ///
@@ -534,10 +543,10 @@ impl FilesPane {
         self.current_terminal_endpoint = Some(endpoint.clone());
         self.external_target_lease = retained_lease;
 
-        // 文件系统切换清除旧目标；终端来源遵守本机保留和 SSH opt-in。
+        // The file system is switched to a new target, clearing the old one. The source of the terminal follows the local retention rules and SSH opt-in policies.
         let should_notify = match action {
             CompactTargetUpdateAction::BindTarget => {
-                // 只有真实文件系统/宿主切换才武装一次入场；普通刷新、同主机目录跟随和树读取不触发。
+                // Only when there is a real file system/host switch does the weapon need to be reloaded once; normal refreshes, following the same host directory, and tree reading do not trigger this process.
                 self.begin_target_data_entrance(endpoint.clone(), cx);
                 self.invalidate_compact_target(cx);
                 self.panels[1].endpoint = endpoint.clone();
@@ -546,10 +555,15 @@ impl FilesPane {
                 true
             }
             CompactTargetUpdateAction::FollowDirectory => {
-                // 同一 SSH 宿主内切换分屏也可能真正换目录；只有 binding 与终端目录同时变化才登记入场，
-                // 同 pane 的 cwd 跟随则先撤销可能残留的等待，避免本次普通读取借用旧代次播放。
-                // 右栏已显示同一目录（或同路径读取在途）时跳过重读：数据没有变化，
-                // 重新读取并把可见数据压暗再淡入只是无意义的重复请求。
+                // Switching between split panes within the same SSH host may actually change the
+                // directory being accessed. Only when both the binding and the terminal directory
+                // change simultaneously will the change be registered as an entry. In the case of
+                // the same pane, the cwd follows the previous state to avoid any potential delays
+                // in accessing the current directory. When the right rail shows that the same
+                // directory (or the same path being read in progress) has been accessed again,
+                // rereading the data is unnecessary. The data remains unchanged, and rereading it
+                // while making the visible data darker before fading in is simply a meaningless
+                // repetition of the request.
                 let arm_entrance = binding_changed && target_changed;
                 let committed_same_directory = self.panels[1]
                     .listing
@@ -565,9 +579,12 @@ impl FilesPane {
                 if !committed_same_directory {
                     self.follow_terminal_directory_to(endpoint, arm_entrance, cx);
                 }
-                // 跳过重读时不登记跟随取消资格：取消资格只属于 follow_terminal_directory_to
-                // 发起的读取。此处在途请求可能是用户手动刷新（load_panel_at 已清空登记），
-                // 凭空写回会让关闭跟随误取消用户请求，违反“关闭只取消自动跟随”。
+                // Canceling the qualification when skipping over repeated reads: The cancellation
+                // applies only to reads initiated by follow_terminal_directory_to. In this case, an
+                // in-progress request may be manually refreshed (load_panel_at has cleared the
+                // record), and writing back from scratch could mistakenly cancel user requests that
+                // were supposed to be stopped. This violates the principle that “stopping only
+                // cancels automatic following.”
                 true
             }
             CompactTargetUpdateAction::PreservePath => lease_changed || binding_changed,
@@ -579,8 +596,11 @@ impl FilesPane {
         }
     }
 
-    /// 验收只接受已绑定主机下精确目录的已提交 listing；导航仍由普通面板加载链执行。
-    /// 只把该目录读取错误作为失败，传输取消等独立操作提示不能污染下一次目录就绪判断。
+    /// The acceptance process only accepts submitted listings for precise directories under already
+    /// bound hosts. The navigation is still executed by the regular panel loading chain. Only
+    /// errors in reading those directories are considered failures. Independently triggered actions
+    /// such as transmission cancellation should not affect the next determination of directory
+    /// readiness.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -642,7 +662,7 @@ impl FilesPane {
         Ok(panel.endpoint == expected_directory && listing.directory == expected_directory)
     }
 
-    /// 验收显式目录仅复用普通右侧导航与异步读取流程，并拒绝跨主机或相对路径。
+    /// The acceptance process for the explicit directory only uses the standard right-side navigation structure and asynchronous retrieval mechanism. Cross-host or relative path-based access is not allowed.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -696,8 +716,10 @@ impl FilesPane {
         Ok(())
     }
 
-    /// 清除旧文件系统的清单和表单、取消根 provider，并推进代次拒收迟到回执。
-    /// 已提交名称、权限和删除操作继续持有 busy 到真实回执；撤销展示不能假装后台操作已结束。
+    /// Cancel the list and form of the old file system, terminate the root provider, and proceed
+    /// with the generation's rejection of late receipts. Names, permissions, and deletion
+    /// operations that have been submitted will remain busy until a real receipt is generated;
+    /// revoking displays cannot pretend that background operations are completed.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_compact_target(&mut self, cx: &mut Context<Self>) {
@@ -734,7 +756,7 @@ impl FilesPane {
         self.cancel_transfer_preparation_for_side(1, cx);
     }
 
-    /// 避免 Root 每次 render 都重复清理已失效的文件目标和推进请求代次。
+    /// Avoid having the root process repeatedly clean up outdated file targets and advance request generations during each rendering.
     ///
     /// @author kongweiguang
     pub(super) fn compact_target_is_cleared(&self) -> bool {
@@ -758,7 +780,7 @@ impl FilesPane {
             && self.status.is_none()
     }
 
-    /// 重复收到同一失效租约时保留首次错误，但不反复失效请求或通知重绘。
+    /// When the same expired lease agreement is received again, only the first occurrence will be retained. Subsequent requests or notifications for renewal will not be processed again.
     ///
     /// @author kongweiguang
     pub(super) fn compact_target_error_is_current(&self, message: &str) -> bool {
@@ -769,10 +791,13 @@ impl FilesPane {
             && self.status.as_deref() == Some(message)
     }
 
-    /// 目标身份切换时统一推进动效代次，避免宿主切换与分屏换目录各自维护一套门禁。
-    /// 只有紧凑右栏保留等待；中央文件工作区和其他挂载直接落位。
-    /// 等待同时登记将读取的目标端点：此时面板 endpoint 尚未切换到新目标，
-    /// 不能从面板状态推断，必须由调用方显式传入，否则等待会被自己的读取撤销。
+    /// When switching to a target identity, the animation effects for each generation should be
+    /// advanced together, to avoid the host needing to manage separate gate systems for switching
+    /// identities and changing directories in split panes. Only the compact right rail remains
+    /// waiting; the central file workspace and other mounts are directly placed in their respective
+    /// positions. The target endpoint that is being read during the waiting period cannot be
+    /// inferred from the panel state. It must be explicitly provided by the caller; otherwise, the
+    /// waiting state will be revoked due to the reading operation itself.
     ///
     /// @author kongweiguang
     pub(super) fn begin_target_data_entrance(
@@ -790,9 +815,11 @@ impl FilesPane {
             (arm_entrance && self.data_entrance.awaiting_result()).then_some(armed_target);
     }
 
-    /// 目标失效、租约拒绝或普通跟随读取前撤销等待中的入场，避免旧 epoch 的迟到成功
-    /// 或随后的普通刷新借用分屏切换的入场补播。只调整视觉生命周期，不触碰 SFTP
-    /// 租约、目录请求或已入队传输。
+    /// Avoid entering the waiting state before the target becomes invalid, lease is rejected, or
+    /// normal follow-up reading occurs. This prevents delays in successful entry from the old
+    /// epoch, as well as subsequent normal refresh operations related to split pane switching. Only
+    /// adjust the visual lifecycle; do not touch SFTP leases, directory requests, or already queued
+    /// transmissions.
     ///
     /// @author kongweiguang
     pub(super) fn disarm_target_data_entrance(&mut self, cx: &mut Context<Self>) {
@@ -804,17 +831,20 @@ impl FilesPane {
         self.data_entrance_request = None;
     }
 
-    /// 目标未变化时延续同一份等待并迁移到新读取的代次；其它端点的新读取立即撤销。
-    /// 判断只依据武装端点本身：失败重试读取 failed_directory，而面板 endpoint
-    /// 仍停留在旧已提交目录，不能拿面板端点做等价判断。
+    /// If the target remains unchanged, continue to wait in the same generation and migrate to the
+    /// newly read generation; any new reads from other endpoints should be immediately canceled.
+    /// The decision is based solely on the armed endpoint itself: if the read fails, try reading
+    /// failed_directory again. However, if the panel endpoint still remains in the old, already
+    /// committed directory, it cannot be used for equivalent comparisons.
     ///
     /// @author kongweiguang
     pub(super) fn track_data_entrance_request(&mut self, endpoint: &FileEndpoint) {
         let continues_armed_request = self.data_entrance.awaiting_result()
             && self.data_entrance_request.as_ref() == Some(endpoint);
         if !continues_armed_request {
-            // 撤销等待并同步清掉播放资格：手动导航或异端刷新不得借用，
-            // 残留的死武装也不会被之后无关的成功结果意外消费。
+            // Cancel the wait and synchronize to clear the playback rights: Manual navigation or
+            // heretical refresh cannot be borrowed. Any remaining dead weapons will not be
+            // accidentally consumed by unrelated successful results later on.
             self.data_entrance.target_changed(
                 false,
                 self.data_entrance.allows_motion(),
@@ -824,14 +854,14 @@ impl FilesPane {
         }
     }
 
-    /// 读取当前面板实际启动的数据入场次数，供遥测与回归验证使用。
+    /// Read the actual number of data entries initiated by the current panel, for use in telemetry and regression verification.
     ///
     /// @author kongweiguang
     pub fn started_entrances(&self) -> usize {
         self.started_entrances
     }
 
-    /// 决定是否允许播放入场动效；应用内 reduce_motion 始终优先于可选系统覆盖。
+    /// Decide whether to allow the playback of intro animations. The reduce_motion function within the application should always take precedence over any optional system-level overrides.
     ///
     /// @author kongweiguang
     pub(super) fn data_motion_allowed(&self, reduce_motion: bool) -> bool {
@@ -844,7 +874,7 @@ impl FilesPane {
         motion_allowed(false)
     }
 
-    /// 无法把临时 SSH lease 绑定到当前 endpoint 时撤销旧目标并保留就地诊断。
+    /// When it is not possible to associate the temporary SSH lease with the current endpoint, the old target can be revoked, while local diagnostics can still be performed.
     ///
     /// @author kongweiguang
     pub(super) fn reject_compact_target_lease(&mut self, cx: &mut Context<Self>) {
@@ -866,7 +896,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 紧凑文件栏仅在浏览器仍属于 Root 当前精确终端文件系统时可操作。
+    /// The Compact File Bar is only available when the browser still belongs to the Root terminal file system.
     ///
     /// @author kongweiguang
     pub(super) fn compact_target_is_available(&self) -> bool {
@@ -877,7 +907,7 @@ impl FilesPane {
                 .is_some_and(|current| endpoint_same_filesystem(current, &self.panels[1].endpoint))
     }
 
-    /// 已弹出的行菜单只对创建它时的面板代次生效，防止切主机后迟到点击写入新目标。
+    /// The pop-up row menu is only effective for the generation in which it was created, to prevent late clicks when switching hosts and writing to a new target.
     ///
     /// @author kongweiguang
     pub(super) fn browser_action_snapshot_is_current(
@@ -894,7 +924,7 @@ impl FilesPane {
             && (!self.compact_layout || self.compact_target_is_available())
     }
 
-    /// 写入回执绑定导航身份，同目录刷新不使其失效；离开再返回同一路径仍拒绝旧回执。
+    /// The write-back notification is bound to the navigation identity. Refreshing in the same directory will not render it invalid. If you leave the current path, attempting to return to it again will still result in the rejection of the old notification.
     ///
     /// @author kongweiguang
     pub(super) fn file_action_directory_is_current(
@@ -913,15 +943,17 @@ impl FilesPane {
         })
     }
 
-    /// 读取错误保留在目录 owner，渲染按当前侧派生；业务反馈无需依靠翻译后的文本猜测来源。
+    /// Read errors are retained in the directory of the owner. Rendering is derived from the current side. There is no need to guess the source based on the translated text for business feedback.
     ///
     /// @author kongweiguang
     pub(super) fn visible_operation_status(&self) -> Option<&str> {
         if let Some(status) = self.status.as_deref() {
             return Some(status);
         }
-        // 列表已用内联错误卡展示同一失败时底栏不再复述，重试只出现一次；无法渲染列表
-        // （未绑定终端目标）或保留旧清单时，底栏仍补位并提供原位重试。
+        // The list has been displayed using inline error cards. When the same failure occurs, the
+        // bottom bar no longer repeats the message. Retries are only shown once. If the list cannot
+        // be rendered (due to unbound terminal targets) or if the old list is retained, the bottom
+        // bar will still provide a retry option.
         if self.directory_error_is_inline() {
             return None;
         }
@@ -933,7 +965,7 @@ impl FilesPane {
         self.panels[side].directory_error.as_deref()
     }
 
-    /// 目录错误是否已由列表内联卡片展示；与 `render_browser` 的错误卡判定保持同一条件。
+    /// Whether the directory error is displayed on the inline cards within the list; this setting remains consistent with the error card determination for `render_browser`.
     ///
     /// @author kongweiguang
     pub(super) fn directory_error_is_inline(&self) -> bool {
@@ -953,7 +985,7 @@ impl FilesPane {
         }
     }
 
-    /// 新导航只撤销该侧的旧表单与回执展示资格；在途任务继续独占 busy，直到真实回执收尾。
+    /// The new navigation only cancels the display of old forms and receipts on that side. Ongoing tasks will continue to be occupied until the actual receipts are finalized.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_file_action_presentation(&mut self, side: usize) {
@@ -977,7 +1009,7 @@ impl FilesPane {
         self.delete_confirmation = None;
     }
 
-    /// 切换语言时只更新已有输入的提示，不重建实体或覆盖用户正在编辑的路径和名称草稿。
+    /// When switching languages, only the currently entered text is updated. The actual entities remain unchanged, and any paths or names that the user is working on are not recreated or overwritten.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {

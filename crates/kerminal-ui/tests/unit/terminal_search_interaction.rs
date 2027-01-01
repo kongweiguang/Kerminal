@@ -1,4 +1,4 @@
-//! 终端搜索浮层的防抖、IME、关闭和挂起生命周期回归。
+//! The debounce mechanism for searching the floating layer, as well as the lifecycle of IME, closing, and suspending operations, have been restored.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ struct SearchInteractionHarness {
 }
 
 impl Render for SearchInteractionHarness {
-    /// 测试保留生产 toolbar entity 和输入焦点，只把异步服务替换成可观察的事件订阅。
+    /// The test retains the production toolbar entities and the input focus. Only the asynchronous services are replaced with observable event subscriptions.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -29,7 +29,7 @@ impl Render for SearchInteractionHarness {
     }
 }
 
-/// 初始化真实 GPUI 输入控件，并记录它发给 Root 的搜索生命周期事件。
+/// Initialize the real GPUI input controls, and record the search lifecycle events that they send to Root.
 ///
 /// @author kongweiguang
 fn fixture(cx: &mut TestAppContext) -> (Entity<SearchInteractionHarness>, &mut VisualTestContext) {
@@ -60,7 +60,7 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<SearchInteractionHarness>, &mut V
     (harness, visual)
 }
 
-/// 驱动窗口两帧以完成焦点节点和输入处理器注册，避免测试绕过真实 GPUI 输入路径。
+/// Drive two frames of the window to complete the registration of the focus node and the input processor. This helps ensure that tests do not bypass the actual GPUI input path.
 ///
 /// @author kongweiguang
 fn draw(cx: &mut VisualTestContext) {
@@ -69,7 +69,7 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 从测试宿主取回稳定的 toolbar entity，后续替换文本仍使用生产 InputState。
+/// Retrieve a stable toolbar entity from the test host. The subsequent replacement text will still use the production InputState.
 ///
 /// @author kongweiguang
 fn toolbar_entity(
@@ -79,7 +79,7 @@ fn toolbar_entity(
     cx.update(|_, app| harness.read_with(app, |harness, _| harness.toolbar.clone()))
 }
 
-/// 聚焦工具条并写入新查询；replace_all 会触发 InputEvent::Change 和生产防抖路径。
+/// Focus the toolbar and enter the new query; replace_all will trigger InputEvent::Change and the production debounce path.
 ///
 /// @author kongweiguang
 fn replace_query(toolbar: &Entity<TerminalSearchToolbar>, query: &str, cx: &mut VisualTestContext) {
@@ -93,7 +93,7 @@ fn replace_query(toolbar: &Entity<TerminalSearchToolbar>, query: &str, cx: &mut 
     cx.run_until_parked();
 }
 
-/// 读取 Root 边界收到的搜索请求，测试只断言请求意图和代次而不伪造服务结果。
+/// Read the search requests received from the Root boundary. The test only asserts the request intention and generation, without falsifying service results.
 ///
 /// @author kongweiguang
 fn search_events(
@@ -120,7 +120,7 @@ fn search_events(
     })
 }
 
-/// 仅推进 GPUI 虚拟时钟并排空当前可运行任务，准确验证 debounce 边界而不等待真实时间。
+/// Only the GPUI virtual clock is promoted, and all currently running tasks are terminated. The debounce boundary is accurately verified without waiting for the actual time.
 ///
 /// @author kongweiguang
 fn advance(cx: &mut VisualTestContext, duration: Duration) {
@@ -128,7 +128,7 @@ fn advance(cx: &mut VisualTestContext, duration: Duration) {
     cx.run_until_parked();
 }
 
-/// 提供最小非空结果，用来证明 suspended 状态会拒绝已经在途的旧 request 回投。
+/// It provides a minimal set of results to demonstrate that the suspended state will indeed reject any old requests that are still in progress.
 ///
 /// @author kongweiguang
 fn one_match_result() -> TerminalSearchResult {
@@ -142,7 +142,7 @@ fn one_match_result() -> TerminalSearchResult {
     }
 }
 
-/// 快速编辑只提交最后的预览；防抖等待和预览扫描期间 Enter 均立即产生定位请求。
+/// Quick editing only submits the final preview; debounce waits, and both Enter key presses during the preview scanning period generate location requests immediately.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -193,7 +193,7 @@ fn rapid_edits_preview_latest_query_and_enter_flushes_pending_or_preview(cx: &mu
     );
 }
 
-/// 真实 InputState marked range 验证 Esc 交给输入法、Enter 只确认组合，提交后才启动预览。
+/// For the real InputState, the marked range is validated. The Esc key is used to cancel the current operation, while the Enter key is used to confirm the combination. The preview only starts after the submission is completed.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -213,7 +213,7 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
     advance(cx, Duration::from_millis(500));
     assert!(search_events(&harness, cx).is_empty());
 
-    // Esc 应在组合仍有效时先交给输入法；InputState 会取消标记，但不能关闭搜索浮层。
+    // Esc should be pressed by the input method before the combination becomes invalid. InputState will mark it as canceled, but the search overlay cannot be closed.
     cx.simulate_keystrokes("escape");
     assert!(search_events(&harness, cx).is_empty());
     cx.update(|_, app| {
@@ -229,7 +229,7 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
         toolbar.read_with(app, |toolbar, _| assert!(toolbar.is_open));
     });
 
-    // 重新开始一次真实 marked transaction，Enter 确认候选不得触发搜索导航。
+    // Start over for a valid marked transaction. Enter to confirm the candidate; avoid triggering any search or navigation processes.
     cx.update(|window, app| {
         toolbar.update(app, |toolbar, cx| {
             toolbar.query.update(cx, |input, cx| {
@@ -258,7 +258,7 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
         });
     });
     cx.run_until_parked();
-    // unmark_text 移除标记后立即通知观察者，从结束组合的当拍开始计算完整 200ms 防抖间隔。
+    // Unmark_text notifies observers immediately after the marker is removed. A full 200ms debounce interval is calculated from the end of the combination.
     advance(cx, Duration::from_millis(199));
     assert!(search_events(&harness, cx).is_empty());
     advance(cx, Duration::from_millis(1));
@@ -287,7 +287,7 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
     );
 }
 
-/// × 关闭不受 IME 标记限制，并撤销组合期间已启动的预览任务。
+/// × Disabling these features is not subject to any restrictions imposed by the IME. Additionally, any preview tasks that were initiated during the combination process will be canceled as well.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -330,7 +330,7 @@ fn explicit_close_dismisses_ime_composition_and_cancels_pending_preview(cx: &mut
     assert!(search_events(&harness, cx).is_empty());
 }
 
-/// 关闭保留 pane 查询与选项并取消 timer；挂起可重复调用，迟到结果不能恢复高亮。
+/// Close the retention pane, cancel the query and options, and stop the timer. The suspended operations can be called again, but any delayed results cannot be highlighted again.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -397,7 +397,7 @@ fn close_reopen_and_suspend_keep_state_and_reject_late_results(cx: &mut TestAppC
     assert!(!searches[1].2);
 }
 
-/// 非法正则服务错误保留查询供修改重试，导航索引在两端环绕且不依赖方向重排结果。
+/// An error occurred during the illegal regular expression service processing. The query results can be reserved for further modification and retrying. The navigation index is arranged around both ends, and its arrangement does not depend on the direction in which the results are displayed.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -423,8 +423,10 @@ fn failed_query_feedback_preserves_query_and_navigation_wraps(cx: &mut TestAppCo
     assert!(search_events(&harness, cx).is_empty());
 }
 
-/// 忙态、无结果和命中计数交替时复用同一状态槽，导航按钮不得在指针下方横向跳动。
-/// 同时覆盖单行和窄面板换行布局，确保查询状态不改变控件几何。
+/// The busy state, no result, and hit count are alternated to reuse the same state slot. Navigation
+/// buttons should not scroll horizontally below the pointer. Both single-line and narrow panel
+/// scrolling layouts are supported, ensuring that the query state does not change the geometry of
+/// the control.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -476,7 +478,7 @@ fn search_status_changes_do_not_move_navigation_buttons(cx: &mut TestAppContext)
     }
 }
 
-/// 置底只是当前命中的避让回退，下次显式导航重新使用顶部边距并能无焦点变化地恢复锚点。
+/// The fallback only serves as a way to avoid any issues caused by the current hit. The next explicit navigation will use the top margin again, allowing the anchor point to be restored without any focus changes.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -530,7 +532,7 @@ fn bottom_overlay_retries_top_margin_for_next_navigation(cx: &mut TestAppContext
     });
 }
 
-/// 在真实窗口按键分发栈内按 Enter 不应因重入 window_handle.update 失败而被静默吞掉。
+/// Pressing Enter in the real window key press stack should not be silently ignored due to a failure in reentrancy of window_handle.update.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -555,7 +557,7 @@ fn press_enter_submits_and_navigates_without_window_handle_reentrancy_failure(
     );
 }
 
-/// 焦点位于搜索栏选项按钮时，capture_key_down 不应吞掉 Enter 导致按钮无法键盘激活。
+/// When the focus is on the search bar options button, capture_key_down should not cancel the Enter key input, thereby preventing the button from being activated via keyboard input.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -566,7 +568,7 @@ fn enter_on_focused_toolbar_button_toggles_option_instead_of_being_swallowed(
     let toolbar = toolbar_entity(&harness, cx);
     cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
     draw(cx);
-    // 从输入框推进焦点到第一个按钮（区分大小写 Aa）。
+    // Move the focus from the input field to the first button (letters are case-sensitive: Aa).
     cx.update(|window, app| window.focus_next(app));
     draw(cx);
     let query_still_focused = cx.update(|window, app| {
@@ -595,7 +597,7 @@ fn enter_on_focused_toolbar_button_toggles_option_instead_of_being_swallowed(
     );
 }
 
-/// 点击 Input 内边距区域必须把焦点转交底层文本状态，避免亮绿框却没有光标、无法输入。
+/// When clicking on the padding area of the "Input" element, it is necessary to move the focus to the underlying text area. This prevents situations where there is a bright green box, but no cursor available, thereby making it impossible to input anything.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -607,11 +609,11 @@ fn clicking_search_input_padding_focuses_text_state(cx: &mut TestAppContext) {
     let input_bounds = cx
         .debug_bounds("terminal-search-query-input")
         .expect("search input bounds");
-    // 先把焦点清离搜索框。
+    // First, move the focus away from the search box.
     cx.update(|window, app| window.blur(app));
     draw(cx);
 
-    // 点击输入框最左侧 2px 内边距（处于 BaseInput 边框内、TextElement 文本区外）。
+    // Click within the 2px padding located at the very left side of the input box (this area is inside the BaseInput’s border, but outside the TextElement’s text area).
     let padding_click = gpui::point(
         input_bounds.origin.x + gpui::px(2.),
         input_bounds.origin.y + input_bounds.size.height / 2.0,
@@ -639,7 +641,7 @@ fn clicking_search_input_padding_focuses_text_state(cx: &mut TestAppContext) {
     );
 }
 
-/// 鼠标点击 Aa/.* 按钮或计数空白区不得把焦点抢离查询输入框，且 F3/Shift+F3/Alt+C/Alt+R 快捷键保持流畅可用。
+/// When clicking on the Aa/.* button or using the counting function, make sure the focus remains on the search input field. Also, keep the F3/Shift+F3/Alt+C/Alt+R shortcuts functional and easily accessible.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -653,7 +655,7 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
     cx.simulate_input("match");
     draw(cx);
 
-    // 1. 鼠标点击 Aa 按钮：切换区分大小写，同时焦点仍留在查询输入框内。
+    // 1. Click the Aa button with the mouse: This will toggle the case sensitivity setting. The focus will remain on the search input field during this process.
     let case_bounds = cx
         .debug_bounds("terminal-search-case")
         .expect("case toggle button bounds");
@@ -686,7 +688,7 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
         "clicking Aa with mouse must keep focus in the search query input"
     );
 
-    // 2. 点击计数槽空白区不会把焦点留在不可输入的 card 容器上，而是回到查询输入框。
+    // 2. Clicking on the empty area of the counter slot will not keep the focus on the non-editable card container; instead, the focus will revert to the search input field.
     cx.update(|window, app| window.blur(app));
     draw(cx);
     let count_bounds = cx
@@ -717,7 +719,7 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
         "clicking count slot on search card must focus query input instead of dead card focus"
     );
 
-    // 3. 平台选项快捷键（Windows/Linux: Alt+C / Alt+R；macOS: Cmd+Alt+C / Cmd+Alt+R）与 F3/Shift+F3。
+    // 3. Platform options shortcut keys: (Windows/Linux: Alt+C / Alt+R; macOS: Cmd+Alt+C / Cmd+Alt+R) or F3/Shift+F3.
     let (case_keystroke, regex_keystroke) = if cfg!(target_os = "macos") {
         ("cmd-alt-c", "cmd-alt-r")
     } else {
@@ -757,7 +759,7 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
         "Shift+F3 must emit backwards navigating Search event, got {submissions:?}"
     );
 
-    // 4. 清空查询后置底状态回到 TopRight 默认锚点。
+    // 4. Clear the query status and return to the default anchor point of TopRight.
     cx.update(|_, app| {
         toolbar.update(app, |toolbar, cx| {
             toolbar.overlay_placement = super::SearchOverlayPlacement::BottomRight;
@@ -774,8 +776,11 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
     );
 }
 
-/// 焦点不在搜索栏时点击 Aa 应收回查询输入框焦点，避免用户接着敲 Enter 或字母误输入到终端；
-/// 点击内联清空按钮应清空查询、重置置底并保活输入框焦点；unmark_text 移除预编辑标记时须立刻通知观察者。
+/// When the focus is not on the search bar, clicking the “Aa” button will restore the focus to the
+/// query input field. This prevents users from pressing “Enter” or entering incorrect characters by
+/// mistake. Clicking the inline clear button will clear the query, reset the focus to the bottom of
+/// the screen, and keep the input field active. When using “unmark_text” to remove pre-edited
+/// marks, it’s necessary to notify the observer immediately.
 ///
 /// @author kongweiguang
 #[gpui::test]
@@ -787,7 +792,7 @@ fn unfocused_option_click_inline_clear_and_unmark_notify_close_the_loop(cx: &mut
     cx.simulate_input("match");
     draw(cx);
 
-    // 1. 先失焦搜索栏（模拟用户点回终端），再鼠标点击 Aa：应切换选项且把焦点收回到查询输入框。
+    // 1. First, clear the focus in the search bar (simulate the user clicking back to the terminal), then click on “Aa”: the option should be switched, and the focus should be brought back to the query input box.
     cx.update(|window, app| window.blur(app));
     draw(cx);
     let case_bounds = cx
@@ -825,7 +830,7 @@ fn unfocused_option_click_inline_clear_and_unmark_notify_close_the_loop(cx: &mut
         "clicking Aa while unfocused must reclaim focus into query input"
     );
 
-    // 2. 点击输入框右侧内联清空按钮：清空查询、重置 BottomRight 并保持输入框焦点。
+    // 2. Click the inline clear button on the right side of the input field: this will clear the query results, reset the BottomRight coordinates, and focus the input field again.
     cx.update(|_, app| {
         toolbar.update(app, |toolbar, cx| {
             toolbar.overlay_placement = super::SearchOverlayPlacement::BottomRight;
@@ -875,7 +880,7 @@ fn unfocused_option_click_inline_clear_and_unmark_notify_close_the_loop(cx: &mut
         "inline clear must keep focus in query input"
     );
 
-    // 3. unmark_text 清除预编辑标记后须立刻通知观察者，不残留陈旧 observed_composition。
+    // 3. unmark_text: After removing the pre-edited markers, it is necessary to immediately notify the observers. No outdated data should remain. observed_composition: Should be cleared accordingly.
     cx.update(|window, app| {
         toolbar.update(app, |toolbar, cx| {
             toolbar.query.update(cx, |input, cx| {

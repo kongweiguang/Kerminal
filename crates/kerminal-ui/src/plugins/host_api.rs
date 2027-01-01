@@ -1,4 +1,4 @@
-//! 插件宿主请求的有界异步交接；窗口线程与调用方都不等待操作系统线程。
+//! Bounded async handoff for plugin host requests; neither the window thread nor callers wait on OS threads.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-/// 有界交接失败明确区分过载、关闭和内部同步错误，调用方可据此映射协议错误。
+/// Bounded handoff failures explicitly distinguish overload, shutdown and internal synchronization errors, so callers can map them to protocol errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PluginUiQueueError {
     Full,
@@ -41,13 +41,13 @@ struct SenderLifetime<M, R> {
     queue: Weak<Queue<M, R>>,
 }
 
-/// 后台持有发送端；最后一个发送端释放后，窗口仍可消费已受理请求。
+/// The background holds senders; after the last sender is released, the window can still consume accepted requests.
 pub(crate) struct PluginUiSender<M, R> {
     queue: Arc<Queue<M, R>>,
     lifetime: Arc<SenderLifetime<M, R>>,
 }
 
-/// 一个窗口驱动独占接收端，避免同一请求被多个窗口竞争消费。
+/// A single window driver exclusively owns the receiver, avoiding competing consumption of the same request by multiple windows.
 pub(crate) struct PluginUiReceiver<M, R> {
     queue: Arc<Queue<M, R>>,
 }
@@ -66,21 +66,21 @@ struct Completion<R> {
     retired: AtomicBool,
 }
 
-/// 每个请求只允许一次回复；执行副作用前还须由窗口核验实例及目标绑定。
+/// Each request allows exactly one reply; before executing side effects the window must additionally verify instance and target binding.
 pub(crate) struct PluginUiRequest<M, R> {
     message: Option<M>,
     completion: Option<Arc<Completion<R>>>,
 }
 
-/// 调用方等待单次回复；放弃等待会通知窗口，窗口必须停止未提交的操作。
+/// The caller waits for the single reply; abandoning the wait notifies the window, which must stop uncommitted operations.
 pub(crate) struct PluginUiResponse<R> {
     completion: Arc<Completion<R>>,
 }
 
-/// 同一队列的发送端与唯一接收端必须成对创建，避免跨队列误配。
+/// A queue's senders and its sole receiver must be created as a pair, avoiding cross-queue mismatching.
 type PluginUiChannel<M, R> = (PluginUiSender<M, R>, PluginUiReceiver<M, R>);
 
-/// 容量同时限制排队和已交给窗口但尚未完成的请求，避免慢弹层绕过上限。
+/// Capacity limits both queued requests and those handed to the window but not yet completed, preventing slow popups from bypassing the cap.
 pub(crate) fn plugin_ui_queue<M, R>(
     capacity: usize,
 ) -> Result<PluginUiChannel<M, R>, PluginUiQueueError> {
@@ -107,7 +107,7 @@ pub(crate) fn plugin_ui_queue<M, R>(
 }
 
 impl<M, R> Clone for PluginUiSender<M, R> {
-    /// 克隆只共享一个发送端生命周期，最后一个克隆释放时才结束接收循环。
+    /// Cloning only shares one sender lifetime; the receive loop ends only when the last clone is released.
     fn clone(&self) -> Self {
         Self {
             queue: Arc::clone(&self.queue),
@@ -117,7 +117,7 @@ impl<M, R> Clone for PluginUiSender<M, R> {
 }
 
 impl<M, R> PluginUiSender<M, R> {
-    /// 入队不等待窗口；满载立即返回，避免后台任务积压无限内存。
+    /// Enqueueing never waits for the window; returns immediately when full, avoiding unbounded memory buildup in background tasks.
     pub(crate) fn try_send(&self, message: M) -> Result<PluginUiResponse<R>, PluginUiQueueError> {
         let (response, receiver_waker) = self.enqueue(message, None)?;
         if let Some(waker) = receiver_waker {
@@ -126,7 +126,7 @@ impl<M, R> PluginUiSender<M, R> {
         Ok(response)
     }
 
-    /// 入队前绑定实例门禁，并在释放锁后唤醒窗口，避免关闭与重登记之间出现旧请求。
+    /// Binds the instance gate before enqueueing and wakes the window after releasing the lock, avoiding stale requests between close and re-registration.
     fn enqueue(
         &self,
         message: M,
@@ -175,12 +175,12 @@ struct InstanceRoute<M, R> {
     completions: Vec<Weak<Completion<R>>>,
 }
 
-/// 每个完整实例身份只绑定一个窗口队列，关闭实例不会影响同窗口的其他实例。
+/// Each full instance identity binds exactly one window queue; closing an instance never affects other instances in the same window.
 pub(crate) struct PluginUiRoutes<K: Ord, M, R> {
     entries: Arc<Mutex<BTreeMap<K, InstanceRoute<M, R>>>>,
 }
 
-/// 窗口持有登记句柄；关闭原实例时取消其排队和在途调用。
+/// The window holds the registration handle; closing the original instance cancels its queued and in-flight calls.
 pub(crate) struct PluginUiRouteGuard<K: Ord, M, R> {
     key: K,
     registration: Arc<Mutex<bool>>,
@@ -189,7 +189,7 @@ pub(crate) struct PluginUiRouteGuard<K: Ord, M, R> {
 }
 
 impl<K: Ord, M, R> Clone for PluginUiRoutes<K, M, R> {
-    /// 调用方共享同一身份表，实例关闭对所有后台持有者立即生效。
+    /// Callers share the same identity table, so instance closure takes effect immediately for all background holders.
     fn clone(&self) -> Self {
         Self {
             entries: Arc::clone(&self.entries),
@@ -198,14 +198,14 @@ impl<K: Ord, M, R> Clone for PluginUiRoutes<K, M, R> {
 }
 
 impl<K: Ord + Clone, M, R> PluginUiRoutes<K, M, R> {
-    /// 启动时创建空表；视图必须先登记原窗口才能接收宿主请求。
+    /// Creates an empty table at startup; views must register with the original window before they can receive host requests.
     pub(crate) fn new() -> Self {
         Self {
             entries: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
-    /// 拒绝同一身份重复登记，防止新窗口静默夺走旧实例的请求。
+    /// Duplicate registration of the same identity is refused, preventing a new window from silently hijacking an old instance's requests.
     pub(crate) fn register(
         &self,
         key: K,
@@ -235,7 +235,7 @@ impl<K: Ord + Clone, M, R> PluginUiRoutes<K, M, R> {
         })
     }
 
-    /// 身份查找、入队与取消登记原子衔接；查不到原实例时不得改发当前窗口。
+    /// Identity lookup, enqueue and unregistration chain atomically; when the original instance is missing, requests must not be redirected to the current window.
     pub(crate) fn try_send(
         &self,
         key: &K,
@@ -266,7 +266,7 @@ impl<K: Ord + Clone, M, R> PluginUiRoutes<K, M, R> {
 }
 
 impl<K: Ord, M, R> PluginUiRouteGuard<K, M, R> {
-    /// 先关闭提交门禁再撤销本次登记；唤醒留到锁外，避免旧请求命中新实例或回调重入。
+    /// Close the submission gate before undoing this registration; wake-up happens outside the lock, avoiding old requests hitting new instances or callback reentry.
     pub(crate) fn close(&mut self) {
         if !self.active {
             return;
@@ -303,13 +303,13 @@ impl<K: Ord, M, R> PluginUiRouteGuard<K, M, R> {
 }
 
 impl<K: Ord, M, R> Drop for PluginUiRouteGuard<K, M, R> {
-    /// 实例实体意外释放时也执行相同清理，避免旧请求继续作用于新实例。
+    /// Runs the same cleanup when the instance entity is unexpectedly dropped, preventing old requests from continuing to act on new instances.
     fn drop(&mut self) {
         self.close();
     }
 }
 impl<M, R> Drop for SenderLifetime<M, R> {
-    /// 清理阶段即使锁已中毒也只唤醒接收端，不把异常伪装为成功操作。
+    /// During cleanup, even with a poisoned lock only the receiver is woken; never disguise exceptions as successful operations.
     fn drop(&mut self) {
         let Some(queue) = self.queue.upgrade() else {
             return;
@@ -328,7 +328,7 @@ impl<M, R> Drop for SenderLifetime<M, R> {
 }
 
 impl<M, R> PluginUiReceiver<M, R> {
-    /// 使用注册的 Waker 唤醒窗口任务，不轮询、不阻塞 UI 线程或新建运行时。
+    /// Uses the registered Waker to wake the window task: no polling, no blocking the UI thread, no new runtime.
     pub(crate) async fn next(
         &mut self,
     ) -> Result<Option<PluginUiRequest<M, R>>, PluginUiQueueError> {
@@ -351,7 +351,7 @@ impl<M, R> PluginUiReceiver<M, R> {
 }
 
 impl<M, R> Drop for PluginUiReceiver<M, R> {
-    /// 窗口驱动释放时同时唤醒排队和在途请求，避免调用方永远等待已销毁窗口。
+    /// When the window driver is released, both queued and in-flight requests are woken, preventing callers from waiting forever on a destroyed window.
     fn drop(&mut self) {
         let mut state = self
             .queue
@@ -377,13 +377,13 @@ impl<M, R> Drop for PluginUiReceiver<M, R> {
 }
 
 impl<M, R> PluginUiRequest<M, R> {
-    /// 消息只交出一次，回复句柄继续留在请求中以便弹层结束后回传结果。
+    /// The message is handed out only once; the reply handle stays in the request so results can be returned after the popup ends.
     pub(crate) fn take_message(&mut self) -> Option<M> {
         self.message.take()
     }
 
-    /// 在回复锁内提交短小的同步副作用，使调用方取消与提交结果有明确先后顺序。
-    /// 闭包不得阻塞、等待异步工作或重入此队列；弹层等待必须在提交前结束。
+    /// Commits the short synchronous side effect inside the reply lock, giving caller cancellation and commit results a definite ordering.
+    /// The closure must not block, await async work or reenter this queue; popup waits must finish before committing.
     pub(crate) fn complete_with(mut self, action: impl FnOnce() -> R) -> bool {
         let Some(completion) = self.completion.take() else {
             return false;
@@ -395,7 +395,7 @@ impl<M, R> PluginUiRequest<M, R> {
 }
 
 impl<M, R> Drop for PluginUiRequest<M, R> {
-    /// 未回复的请求离开窗口时显式终止，不能让插件把中断误判为成功。
+    /// Unreplied requests leaving the window terminate explicitly; plugins must never misread interruption as success.
     fn drop(&mut self) {
         if let Some(completion) = self.completion.take() {
             completion.close();
@@ -405,7 +405,7 @@ impl<M, R> Drop for PluginUiRequest<M, R> {
 }
 
 impl<R> Completion<R> {
-    /// 先持有实例门禁再取得回复锁；关闭或取消先取得对应门禁时不执行操作。
+    /// Hold the instance gate before acquiring the reply lock; if close or cancellation acquired the gate first, the operation does not execute.
     fn complete_with(&self, action: impl FnOnce() -> R) -> bool {
         let route = match self
             .registration
@@ -436,7 +436,7 @@ impl<R> Completion<R> {
         }
         true
     }
-    /// 接收端关闭或请求丢弃时只清理未完成请求，保留此前已提交的回复。
+    /// When the receiver closes or requests are dropped, only uncompleted requests are cleaned up; previously committed replies are preserved.
     fn close(&self) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.finished {
@@ -456,7 +456,7 @@ impl<R> Completion<R> {
 }
 
 impl<R> PluginUiResponse<R> {
-    /// 取消与同步提交共用门禁；已完成结果优先返回，不能把已生效的操作报成取消。
+    /// Cancellation and synchronous commit share the gate; completed results take precedence and must never be reported as cancelled.
     pub(crate) fn cancel_if_pending(&mut self) -> Result<Option<R>, PluginUiQueueError> {
         let mut state = self
             .completion
@@ -481,7 +481,7 @@ impl<R> PluginUiResponse<R> {
 impl<R> Future for PluginUiResponse<R> {
     type Output = Result<R, PluginUiQueueError>;
 
-    /// 回复值在锁内只取一次，窗口关闭与内部同步错误均显式传给调用方。
+    /// The reply value is taken exactly once inside the lock; window close and internal synchronization errors are explicitly passed to the caller.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = match self.completion.state.lock() {
             Ok(state) => state,
@@ -499,7 +499,7 @@ impl<R> Future for PluginUiResponse<R> {
 }
 
 impl<R> Drop for PluginUiResponse<R> {
-    /// 丢弃等待不释放在途请求配额；直到窗口回收请求才能接受额外工作。
+    /// Abandoning the wait does not release the in-flight request quota; extra work is accepted only once the window reclaims the request.
     fn drop(&mut self) {
         let mut state = self
             .completion
@@ -515,7 +515,7 @@ impl<R> Drop for PluginUiResponse<R> {
     }
 }
 
-/// 仅在任务身份变化时替换 Waker，避免持锁期间唤醒和无意义的引用计数操作。
+/// Replace the Waker only when the task identity changes, avoiding wakeups while holding the lock and pointless reference counting.
 fn replace_waker(slot: &mut Option<Waker>, waker: &Waker) {
     if slot
         .as_ref()

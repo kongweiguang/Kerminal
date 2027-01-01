@@ -1,11 +1,11 @@
-//! 插件设置 schema 投影与对象路径写入的边界测试。
+//! The plugin also tests the boundaries regarding how schema projections are applied, as well as how object paths are written to the database.
 //!
 //! @author kongweiguang
 
 use super::{ExternalSettingsCloseState, FieldKind, collect_fields, set_field};
 use serde_json::json;
 
-/// 带斜杠和波浪号的字段必须使用 JSON Pointer 转义，不能和其他字段串位。
+/// Fields that contain slashes or commas must be escaped using JSON Pointer notation, and cannot be combined with other field strings.
 #[test]
 fn nested_fields_keep_escaped_json_pointers_and_secret_types() {
     let schema = json!({"type":"object", "properties": {
@@ -39,7 +39,7 @@ fn nested_fields_keep_escaped_json_pointers_and_secret_types() {
     assert_eq!(document.pointer(&secret.pointer), Some(&json!(null)));
 }
 
-/// 复杂组合不能显示成缺字段的表单，非对象父节点也不能被覆盖。
+/// Complex combinations cannot be displayed as forms with missing fields. Additionally, non-object parent nodes cannot be overwritten.
 #[test]
 fn rejects_unrepresentable_schema_and_preserves_existing_values() {
     for schema in [
@@ -55,7 +55,7 @@ fn rejects_unrepresentable_schema_and_preserves_existing_values() {
     assert_eq!(document, json!({"nested":"preserve"}));
 }
 
-/// 无效输入也属于未保存草稿；仅用户确认丢弃可越过普通草稿门禁。
+/// Invalid inputs also count as unsaved drafts; only when the user confirms to discard can they pass through the regular draft gate.
 #[test]
 fn close_requires_an_explicit_discard_for_edited_or_invalid_fields() {
     use ExternalSettingsCloseState as State;
@@ -71,7 +71,7 @@ fn close_requires_an_explicit_discard_for_edited_or_invalid_fields() {
     }
 }
 
-/// 在途保存和未知回执不能被丢弃选择绕开，回读完成后才重新判断草稿。
+/// In-transit saves and unknown receipts cannot be discarded; it is recommended to bypass them. The draft will be re-evaluated only after the read-back is completed.
 #[test]
 fn close_waits_for_operations_and_mandatory_readback() {
     use ExternalSettingsCloseState as State;
@@ -120,7 +120,7 @@ fn close_waits_for_operations_and_mandatory_readback() {
     );
 }
 
-/// 原生插件没有网页资源时也必须使用已校验的设置 schema，缺失声明则明确失败。
+/// Even when native plugins don’t have any web resources available, the verified schema must still be used. Any missing declarations will result in an immediate failure.
 #[test]
 fn native_settings_use_validated_package_schema_without_web_resources() {
     use kerminal_plugin_protocol::{
@@ -155,7 +155,7 @@ fn native_settings_use_validated_package_schema_without_web_resources() {
     assert!(super::settings_schema(&package, "schemas/missing.json").is_err());
 }
 
-/// 插件秘密输入按回显基线提交动作：未改动保持原引用，清空删除，改写替换。
+/// Click “Submit” after entering the plugin details. Options include: keeping the reference unchanged, clearing and deleting the data, or replacing the existing content.
 /// @author kongweiguang
 #[test]
 fn secret_edit_respects_echoed_baseline_and_direct_edits() {
@@ -179,7 +179,7 @@ fn secret_edit_respects_echoed_baseline_and_direct_edits() {
     assert!(super::secret_edit(Zeroizing::new(String::new()), None).is_none());
 }
 
-/// 有符号边界以上和 u64 上限都应保持整数精度，超出范围的输入必须拒绝。
+/// Both the signed boundary and the upper limit of the u64 range should maintain integer precision. Any inputs that exceed these limits must be rejected.
 #[test]
 fn integer_input_preserves_full_json_number_range() {
     assert_eq!(
@@ -372,8 +372,10 @@ impl kerminal_application::plugin_settings::PluginSecretRepository for InMemoryS
     }
 }
 
-/// 独立设置表单必须在初载前预建控件以消除布局跳动；秘密输入清空回基线后必须解除脏态，
-/// 保存成功后必须就地同步既有控件而不销毁实体或丢失输入焦点。
+/// When setting up forms independently, it is necessary to pre-create controls before the initial
+/// launch to avoid layout inconsistencies. After secret input clears the baseline, the dirty state
+/// must be resolved. After saving successfully, existing controls should be synchronized in place
+/// without destroying the entities or losing the input focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -532,7 +534,7 @@ fn settings_form_prebuilds_controls_clears_reverted_secret_dirty_and_preserves_f
         assert!(name_input.read(cx).focus_handle(cx).is_focused(window));
         assert_eq!(name_input.read(cx).value().as_ref(), "beta");
 
-        // 在 busy / require_readback / snapshot.is_none 态下，控件事件不得污染草稿或脏态。
+        // In the busy/require_readback/snapshot.is_none state, control events must not contaminate the draft or dirty states of the system.
         let name_input = name_input.clone();
         form.update(cx, |form, _| {
             form.require_readback = Some(super::SettingsReadbackReason::Conflict);

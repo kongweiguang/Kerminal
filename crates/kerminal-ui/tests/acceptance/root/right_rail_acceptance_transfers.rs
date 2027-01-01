@@ -172,7 +172,7 @@ impl RootView {
         files.read(cx).right_rail_acceptance_transfer_rows(target)
     }
 
-    /// 展开状态只从当前 fixture 面板读取，供真实按钮点击后的窗口验收使用。
+    /// The expansion state is only retrieved from the current fixture panel, and is used for verifying the window after actual button clicks.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_sftp_transfer_history_expanded(

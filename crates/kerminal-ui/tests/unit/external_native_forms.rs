@@ -1,4 +1,4 @@
-//! 验证普通原生表单的绑定范围和 schema 校验边界。
+//! Verify the binding range of ordinary native forms, as well as the validation criteria for their schemas.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::NativeForm;
 use kerminal_plugin_protocol::{ConfigurationSchema, native::NativeNodeKind};
 use serde_json::json;
 
-/// schema 字段映射到声明的子对象，提交快照不受无关视图数据影响。
+/// The schema field is mapped to the declared sub-objects. Submitting a snapshot is not affected by data from unrelated views.
 #[test]
 fn form_projects_fields_under_binding_and_validates_only_that_object() {
     let schema = ConfigurationSchema {
@@ -30,7 +30,7 @@ fn form_projects_fields_under_binding_and_validates_only_that_object() {
     assert!(schema.validate(&value).is_err());
 }
 
-/// 不可表示的对象键及秘密字段不能被映射到错误路径或普通明文输入。
+/// Objects with non-representable keys or secret fields cannot be mapped to incorrect paths or plain-text inputs.
 #[test]
 fn form_rejects_ambiguous_paths_and_secret_fields() {
     for document in [

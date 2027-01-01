@@ -1,7 +1,9 @@
-//! 扩展中心左侧插件列表：统一分组投影、固定图标槽列表项、空态与键盘导航。
+//! Expand the plugin list on the left side of the center: unified grouping of projections, fixed icon slots, as well as options for empty states and keyboard navigation.
 //!
-//! 组标题与行共用同一条 `ListEntry` 序列和同一左侧对齐脊线，行首图标槽固定尺寸
-//! 并在加载前展示统一占位，确保图标到达与状态变化不会引发列表行高或文字抖动。
+//! The group title and each row share the same `ListEntry` sequence and the same left-aligned ridge
+//! line. The icon slots at the beginning of each row have fixed sizes, and a unified placeholder is
+//! displayed before loading. This ensures that the appearance of the icons and state changes do not
+//! cause any jitter in the row height or text display.
 //!
 //! @author kongweiguang
 
@@ -32,8 +34,9 @@ use kerminal_application::extensions::{CatalogPlugin, ExtensionsOverview, Instal
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use std::collections::BTreeSet;
 
-/// 将滚动条叠层固定在视口边缘，避免 GPUI 把它和内容一起平移。
-/// 保留原滚动容器及句柄，让键盘定位仍使用直接子元素的索引。
+/// Fix the scroll bar layer at the edge of the viewport, to prevent GPUI from moving it along with
+/// the content. Keep the original scroll container and handle intact, so that keyboard positioning
+/// still uses the index of the direct child elements.
 ///
 /// @author kongweiguang
 pub(super) fn extension_scroll_viewport(
@@ -52,9 +55,12 @@ pub(super) fn extension_scroll_viewport(
 }
 
 impl ExtensionsPage {
-    /// 统一列表的条目序列：已安装外部记录置顶，待重启只列没有安装记录的身份，
-    /// 随后是未安装目录项，最后是已彻底卸载但仍残留数据目录的孤儿数据条目。
-    /// 组标题与行同源于这里，渲染和键盘导航不再各算一套索引。
+    /// The entries in the unified list are arranged as follows: The installed external records are
+    /// marked as top-level items. After a restart, only those with no installed records will be
+    /// listed. Following that are the items from the directory that were not installed at all.
+    /// Finally, there are orphan data entries that have been completely unmounted but still contain
+    /// residual data. The group titles and rows all originate from this list. The render and
+    /// keyboard navigation do not require separate indexing.
     ///
     /// @author kongweiguang
     pub(super) fn list_entries(&self, plugins: &[CatalogPlugin], query: &str) -> Vec<ListEntry> {
@@ -118,9 +124,11 @@ impl ExtensionsPage {
         entries
     }
 
-    /// 已安装记录行：优先使用可信目录元数据补充名称与描述，更新动作只在
-    /// `update_selection` 判定可更新时出现，与批量范围共用同一条件。
-    /// 已在 `state.enabled` 登记的停用插件不触发 drop-in 观察分支。
+    /// Installed records: In cases where trusted directory metadata is available, it will be used
+    /// to supplement the name and description of the plugin. Updates only occur when
+    /// `update_selection` indicates that the plugin can be updated. These updates follow the same
+    /// conditions as those for batch operations. Plugins that have been disabled in `state.enabled`
+    /// will not trigger the drop-in observation branch.
     ///
     /// @author kongweiguang
     fn installed_row(
@@ -187,7 +195,7 @@ impl ExtensionsPage {
         Some(row)
     }
 
-    /// 未安装目录行：已安装、pending-only 与未确认投放都不重复出现，保证同一身份只有一个入口。
+    /// In the “Installed” category, there should be no duplicate entries for items that are already installed or only in the pending state. This ensures that the same identity cannot have multiple entry points.
     ///
     /// @author kongweiguang
     fn market_row(
@@ -244,7 +252,7 @@ impl ExtensionsPage {
             selected: self.row_selected(&SelectedEntry::Plugin(id.clone())),
         };
         if installing {
-            // 行内进度已覆盖第二行，不再叠加状态文字。
+            // The progress within the row has already covered the second row; therefore, the status text will no longer be displayed.
         } else if let Some(available) = available {
             row.action = Some(ExtensionRowAction {
                 label: crate::locale::text("安装", "Install"),
@@ -260,7 +268,7 @@ impl ExtensionsPage {
         Some(row)
     }
 
-    /// 进度文案只属于当前安装行；批量执行时前置“序号/总数”，单项安装保持原样。
+    /// The progress information is only applicable to the current installation step. When performing multiple installations, please include the “sequence number/total number” at the beginning of each installation step. For individual installations, keep the original format unchanged.
     ///
     /// @author kongweiguang
     fn row_progress(&self, id: &PluginId) -> String {
@@ -275,7 +283,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 列表与详情各自滚动；键盘焦点留在列表容器上并绘制清晰焦点边框，行本身不再抢焦点。
+    /// The list and details are both scrollable; the keyboard focus remains on the list container, with a clear border around it. The rows themselves no longer compete for attention.
     ///
     /// @author kongweiguang
     pub(super) fn render_list(
@@ -329,7 +337,7 @@ impl ExtensionsPage {
         extension_scroll_viewport(list, &self.list_scroll).into_any_element()
     }
 
-    /// 空态按搜索、分类与两条来源的加载/失败状态区分；不可用和分类空态均提供显式恢复按钮。
+    /// In the empty state, results are categorized based on search criteria and source types. Both unavailable and categorized-empty states offer explicit recovery options.
     ///
     /// @author kongweiguang
     fn empty_state(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -488,7 +496,7 @@ impl ExtensionsPage {
         empty.into_any_element()
     }
 
-    /// 当前可见条目与渲染同源，组标题和行的序号一起参与键盘滚动定位。
+    /// The currently visible entries are from the same source as the render. The group title and row numbers together contribute to the keyboard-based scrolling positioning.
     ///
     /// @author kongweiguang
     fn keyboard_entries(&self, cx: &App) -> Vec<ListEntry> {
@@ -500,7 +508,7 @@ impl ExtensionsPage {
         self.list_entries(plugins, &query)
     }
 
-    /// 方向键在可见行之间移动；没有当前选择时从列表头或尾进入。
+    /// Use the direction keys to move between visible rows. When no item is selected, you can enter the interface from the top or bottom of the list.
     ///
     /// @author kongweiguang
     pub(super) fn move_selection(
@@ -534,7 +542,7 @@ impl ExtensionsPage {
         self.list_scroll.scroll_to_item(entry_index);
     }
 
-    /// Home/End 跳到当前可见列表的首尾，语义与方向键一致，并确保目标进入视口。
+    /// Home/End moves the cursor to the beginning or end of the currently visible list. This function works similarly to using the direction keys, and ensures that the target element is properly positioned within the viewport.
     ///
     /// @author kongweiguang
     fn select_edge(&mut self, last: bool, detail_visible: bool, cx: &mut Context<Self>) {
@@ -557,7 +565,7 @@ impl ExtensionsPage {
         self.list_scroll.scroll_to_item(entry_index);
     }
 
-    /// 列表键盘路径：仅当列表自身持焦时处理方向键/Home/End 与 Enter。
+    /// List keyboard shortcuts: The direction keys, Home key, End key, and Enter key are only processed when the list window is focused.
     ///
     /// @author kongweiguang
     pub(super) fn handle_list_key(
@@ -613,8 +621,9 @@ impl ExtensionsPage {
     }
 }
 
-/// 组标题统一贴同一条左侧脊线：使用与列表行相同的 `theme.metrics.gap` 内边距，
-/// 确保组标题和行首图标槽从同一横坐标起点对齐。
+/// All group titles should be centered along the same horizontal line on the left side. Use the
+/// same `theme.metrics.gap` padding as used for list items, ensuring that group titles and icons at
+/// the beginning of each row are aligned from the same horizontal reference point.
 ///
 /// @author kongweiguang
 fn group_header(group: RowGroup, count: usize, first: bool, theme: ThemeTokens) -> AnyElement {
@@ -663,7 +672,7 @@ fn group_header(group: RowGroup, count: usize, first: bool, theme: ThemeTokens) 
         .into_any_element()
 }
 
-/// 行本身是普通容器，点击时把焦点交还列表；行首采用固定尺寸图标槽防止图标到达时跳动。
+/// The rows themselves are just ordinary containers. When a click occurs, the focus is returned to the list. At the beginning of each row, there is a fixed-size icon slot, which prevents the icons from moving around when they are displayed.
 ///
 /// @author kongweiguang
 fn render_extension_row(

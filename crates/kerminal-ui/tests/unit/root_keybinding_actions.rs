@@ -1,4 +1,4 @@
-//! Root 标签循环快捷键在 UI 投影顺序上的边界回归。
+//! The shortcut key for the Root tag loop returns to the boundary of the UI projection order.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use gpui_kit::SharedString;
 use kerminal_application::PublicErrorCode;
 use kerminal_domain::identity::TabId;
 
-/// 构造最小标签投影，保持测试覆盖顺序与身份而不引入 Root、文件或终端运行时。
+/// Construct a minimal tag projection, maintaining the order of test coverage and identities, without introducing any issues during root, file, or terminal operations.
 ///
 /// @author kongweiguang
 fn projection(id: &str, kind: WorkspaceTabKind, group_id: Option<&str>) -> WorkspaceTabProjection {
@@ -29,7 +29,7 @@ fn projection(id: &str, kind: WorkspaceTabKind, group_id: Option<&str>) -> Works
     }
 }
 
-/// 混合类型沿用 Controller/UI 的顺序循环，未知标签与临时工作台都可抵达。
+/// The mixing process follows the same sequential order as in the Controller/UI phase. Both unknown tags and temporary workstations can be processed during this stage.
 #[test]
 fn adjacent_tab_cycle_uses_all_projected_kinds_and_wraps() {
     let tabs = vec![
@@ -57,7 +57,7 @@ fn adjacent_tab_cycle_uses_all_projected_kinds_and_wraps() {
     }
 }
 
-/// 无有效活动身份时从方向对应的一端进入，不依赖持久快照的 active 标记。
+/// When there is no valid active identity, enter from the corresponding end of the direction. It does not depend on the active flag of persistent snapshots.
 #[test]
 fn adjacent_tab_cycle_starts_at_projection_edge_without_active_id() {
     let tabs = vec![
@@ -75,7 +75,7 @@ fn adjacent_tab_cycle_starts_at_projection_edge_without_active_id() {
     );
 }
 
-/// 临时工作台打开时仍在持久 active 后追加；被选中后以真实可见 ID 而非后台 active 继续循环。
+/// When the temporary workbench is opened, it remains active indefinitely. After being selected, it continues to be displayed with its actual visible ID, rather than just being marked as active in the background.
 #[test]
 fn adjacent_tab_cycle_tracks_visible_workbench_selection() {
     let workbench_id = TabId::parse("workbench").unwrap();
@@ -111,7 +111,7 @@ fn adjacent_tab_cycle_tracks_visible_workbench_selection() {
     );
 }
 
-/// 折叠组不从 Controller 投影中删除成员，隐藏的当前成员仍以原位置计算相邻标签。
+/// Members of the folding group are not removed from the Controller’s projection. The currently hidden members continue to maintain their original positions and determine neighboring tags accordingly.
 #[test]
 fn adjacent_tab_cycle_keeps_collapsed_group_members_in_projection_order() {
     let tabs = vec![
@@ -130,7 +130,7 @@ fn adjacent_tab_cycle_keeps_collapsed_group_members_in_projection_order() {
     );
 }
 
-/// 空集合不产生伪目标，单标签返回同一身份供 Root 跳过重复激活副作用。
+/// Empty sets produce no synthetic target; a single tab returns the same identity so Root skips duplicate activation side effects.
 #[test]
 fn adjacent_tab_cycle_handles_empty_and_single_projection() {
     assert_eq!(adjacent_workspace_tab_id(&[], None, false), None);
@@ -144,7 +144,7 @@ fn adjacent_tab_cycle_handles_empty_and_single_projection() {
     assert_eq!(adjacent_workspace_tab_id(&tabs, None, true), Some(only));
 }
 
-/// reducer 拒绝或尚未就绪时不授权 Root 导航，避免可见页面绕过 controller 的活动标签状态。
+/// The reducer refuses to grant authorization to the Root navigation when it is not ready yet. This prevents the visible pages from bypassing the controller’s activity tag status.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,7 +156,7 @@ fn rejected_activation_does_not_authorize_root_navigation() {
     assert!(!workspace_tab_activation_accepted::<()>(&event, None));
 }
 
-/// Activate 返回 Unchanged 仍代表 reducer 已确认目标，Root 必须同步可见页；Changed 同样获准。
+/// When the status is “Activated”, it still means that the reducer has confirmed the target. In this case, the Root must also be able to see the page in question. The status “Changed” is also acceptable.
 ///
 /// @author kongweiguang
 #[test]
@@ -170,7 +170,7 @@ fn accepted_activation_authorizes_root_navigation_for_unchanged_and_changed() {
     assert!(workspace_tab_activation_accepted(&event, Some(&changed)));
 }
 
-/// 清空终端历史的各类错误码都必须投影为非空的本地化提示，避免暴露内部错误键或空白反馈。
+/// All error codes recorded in the terminal history must be replaced with non-empty localized messages. This helps prevent the exposure of internal error details or providing meaningless feedback.
 ///
 /// @author kongweiguang
 #[test]

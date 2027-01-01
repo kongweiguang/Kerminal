@@ -1,4 +1,4 @@
-//! 按标签保活右侧 Agent 面板；历史归属不限制 Agent 的全局工具权限。
+//! Click on the agent panel on the right side of the tag list. Having a history ownership does not restrict the agent’s access to global tools.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ pub(super) struct RetainedAgentPanel {
 }
 
 impl RootView {
-    /// 精确查找当前或后台保活的面板，避免将其他标签的 Agent 绑定误当成当前目标。
+    /// Precisely locate the panels that are currently enabled or have been disabled remotely. This helps prevent the mistake of binding agents from other tags as being the target panel.
     ///
     /// @author kongweiguang
     fn agent_panel_for_window_transfer(
@@ -30,7 +30,7 @@ impl RootView {
         }
     }
 
-    /// 移动标签不能丢失原窗口当前持有的 Agent 终端、操作或草稿。
+    /// The moved tag cannot lose the agent terminal, operations, or drafts that were currently in use by the original window.
     ///
     /// @author kongweiguang
     pub(super) fn window_transfer_agent_blocked(
@@ -42,7 +42,7 @@ impl RootView {
             .is_some_and(|panel| panel.read(cx).window_transfer_blocked())
     }
 
-    /// 活动 Agent 的标签将在窗口关闭后消失，需先结束会话并处理未确认草稿。
+    /// The tags of the active agent will disappear after the window closes. It is necessary to end the session and handle any unconfirmed drafts first.
     ///
     /// @author kongweiguang
     pub(super) fn window_close_agent_blocked(
@@ -54,7 +54,7 @@ impl RootView {
             .is_some_and(|panel| panel.read(cx).window_close_tab_blocked())
     }
 
-    /// 没有标签时也可能保留 Agent 标题或待确认操作，窗口关闭前须检查当前及后台面板。
+    /// Even when there are no tags, the agent’s title or actions that need confirmation can still be retained. It is necessary to check both the current status and the backend panel before closing the window.
     ///
     /// @author kongweiguang
     pub(super) fn window_close_unscoped_agent_blocked(&self, cx: &gpui_kit::App) -> bool {
@@ -68,7 +68,7 @@ impl RootView {
         panel.is_some_and(|panel| panel.read(cx).window_close_unscoped_blocked())
     }
 
-    /// 后台标签的异步回执只更新原面板，不得更换当前 CLI 或夺取当前窗口焦点。
+    /// The asynchronous notification for background tags only updates the original panel; it is not allowed to replace the current CLI or take over the focus of the window.
     ///
     /// @author kongweiguang
     pub(super) fn subscribe_agent_panel(
@@ -165,10 +165,14 @@ impl RootView {
         })
     }
 
-    /// 只在活动标签身份变化时换挂既有实体，保留草稿与选择且不重建、重启或重绑 CLI。
-    /// 换挂已保活面板不再隐式重读历史，保留已核验列表、筛选和草稿；全新面板仍由
-    /// `AgentsPanel::new` 首次加载，显式刷新与业务回执仍会刷新。
-    /// 关闭标签当轮就释放其视图缓存和订阅；Agent 进程仍由 AgentService 的显式生命周期管理。
+    /// Only when the status of a tag changes, will the existing entity be replaced. The draft
+    /// versions will remain intact, and no reloading of historical data will occur. The panel will
+    /// not be restarted or re-bound via the CLI. Once the panel is re-enabled, historical data will
+    /// no longer be automatically refreshed; only the verified lists, filters, and drafts will
+    /// remain. The new panel will still be loaded by `AgentsPanel::new`, and any necessary
+    /// refreshes or updates to business-related data will still take place. When a tag is disabled,
+    /// its view cache and subscriptions are released. The agent process remains under the explicit
+    /// lifecycle management of AgentService.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_agent_panel_for_tab(

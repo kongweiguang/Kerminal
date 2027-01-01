@@ -1,9 +1,10 @@
-//! Agent 右栏内嵌终端窗格与工作台顶部横幅渲染模块，从 `RootView::render` 剥离长组合逻辑。
+//! The right rail embeds a terminal pane and a render module at the top of the workbench, removing the complex logic from `RootView::render`.
 //!
-//! 设计约束：
-//! - 工具配置、输入绑定与独立 `TerminalPaneView` 快照同步在非渲染事件入口完成，
-//!   本模块保持纯读取，不再于 `render()` 中调用 `.update()` 或克隆整帧快照；
-//! - 画布与搜索浮层作为兄弟节点挂载，保障 `TERMINAL_INPUT_CONTEXT` 稳定且不阻断浮层 Tab 焦点。
+//! Design constraints:
+//! - Tool configuration, input binding, and independent `TerminalPaneView` snapshot synchronization
+//!   are completed at the non-render event entry. This module remains purely for reading purposes,
+//!   and no calls to `.update()` or cloning entire snapshots are performed in `render()`.
+//! - The canvas and search overlay are mounted as sibling nodes, ensuring that `TERMINAL_INPUT_CONTEXT` remains stable while not blocking the focus of the overlay tab.
 //!
 //! @author kongweiguang
 
@@ -16,7 +17,7 @@ use super::{RootView, terminal_search_overlay::terminal_search_overlay_element};
 use crate::theme::{ThemeTokens, terminal_background_color};
 
 impl RootView {
-    /// 构建 Agent 右栏内嵌终端画布与兄弟搜索浮层。
+    /// Build the agent, with the right rail containing the terminal canvas and the sibling search overlay.
     ///
     /// @author kongweiguang
     pub(super) fn render_agent_terminal_pane(
@@ -32,7 +33,7 @@ impl RootView {
             .zip(self.agent_terminal_tools.clone())
             .zip(self.selected_agent_session_id.clone())?;
 
-        // 关键词规则、命令块轨道、叠加层与独立窗格快照均在变更事件处同步；这里保持纯读取。
+        // Snapshot, keyword rules, command block tracks, overlay layers, and independent panes all synchronize at the change event. Here, only pure reading is performed.
         let search_overlay = tools.read(cx).search_overlay();
         let owner = SessionOwner::Agent { agent_session_id };
         let input_handler = self
@@ -102,7 +103,7 @@ impl RootView {
         )
     }
 
-    /// 收集工作台顶部仅在异常或待处理状态下挂载的横幅；RDP 全屏与常态保持零占位。
+    /// Collect the banners that are mounted only in abnormal or pending states at the top of the workbench; RDP full screen maintains zero placeholder during normal operations.
     ///
     /// @author kongweiguang
     pub(super) fn render_workbench_top_banners(

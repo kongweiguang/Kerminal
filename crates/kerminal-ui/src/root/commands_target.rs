@@ -1,11 +1,11 @@
-//! 命令/日志面板活动目标解析与上下文链接打开路由模块。
+//! In the Command/Log panel, find the “Activity Target Resolution” section. Then, open the “Context Links” tab. There, you will find the routing module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 从 controller 的 active tab 与 focused pane 解析 session，避免依赖旧标签列表。
+    /// Parse sessions based on the controller’s active tab and focused panel, avoiding reliance on outdated tag lists.
     pub(super) fn active_session_id(&self) -> Option<SessionId> {
         let controller = self.workspace_controller.as_ref()?;
         let snapshot = controller.snapshot();
@@ -24,7 +24,7 @@ impl RootView {
         self.workspace_runtime.session_for_pane(&pane_id).cloned()
     }
 
-    /// 键盘只发往明确获得焦点的 Agent 或中央 workspace，切换面板不会隐式换目标。
+    /// The keyboard signals are only sent to agents or central workspaces that have been explicitly selected as focus targets. Switching between panels does not automatically change the target.
     pub(super) fn focused_terminal_session_id(&self) -> Option<SessionId> {
         if self.focused_agent_terminal {
             return self.agent_terminal_session_id.clone();
@@ -34,14 +34,16 @@ impl RootView {
             .flatten()
     }
 
-    /// 只把活动 Ready pane 已安装的完整 UI binding 暴露给命令面板，并附上同代展示名。
+    /// Only the complete UI bindings that have been installed in the Active State panel are exposed to the command panel. Additionally, the names of these bindings are displayed together with their corresponding identifiers.
     ///
-    /// 活动 pane 尚未 Ready、已断开或尚无通过 terminal context 校验的 input handler 时，清空目标；
-    /// 不从侧栏或 Agent 目标推测 session；标签换挂前不刷新旧草稿，同标签内继续跟踪 binding 和名称。
+    /// When the active pane is not yet ready, has been disconnected, or lacks input handlers that
+    /// have been verified through the terminal context, the target will be cleared. Sessions are
+    /// not inferred from the sidebar or Agent targets. The old drafts are not refreshed before the
+    /// tag changes, and tracking of bindings and names continues within the same tag.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_commands_session(&mut self, cx: &mut Context<Self>) {
-        // Controller 先切换、Render 后换挂；过渡期间不得把新目标写进旧标签的草稿实体。
+        // The Controller decides when to switch, and the rendering process occurs afterward. During the transition period, no new targets should be written into the old tags’ draft entities.
         if !self.tab_tool_contents_are_current() {
             return;
         }
@@ -56,7 +58,7 @@ impl RootView {
         }
     }
 
-    /// 工作区 tab 改名只重算同标签实体的名称，切换过渡帧不污染尚未换挂的旧草稿。
+    /// The renaming of the workspace tab only recalculates the names of entities with the same label. Switching between frames does not contaminate the old drafts that have not yet been replaced.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_commands_target_presentation(&self, cx: &mut Context<Self>) {
@@ -71,7 +73,7 @@ impl RootView {
         }
     }
 
-    /// 一次快照同时解析活动 binding 与展示标签，避免标签和真实 session 来自不同 pane。
+    /// A snapshot simultaneously processes active bindings and displays tags, ensuring that tags and actual sessions originate from different panes.
     ///
     /// @author kongweiguang
     pub(super) fn current_commands_target(
@@ -102,10 +104,11 @@ impl RootView {
         (binding, presentation)
     }
 
-    /// 按活动工作区快照解析唯一可用的 UI pane；handler binding 是 generation 的权威来源。
+    /// Parse the unique available UI pane based on the active workspace snapshot; handler binding is the authoritative source of generation.
     ///
-    /// 复用命令日志对 pane/tab/owner 的匹配约束，但不读取目标主机或焦点组件状态，
-    /// 使工具面板打开、窗口焦点移动等 UI 行为不会隐式切换会话。
+    /// Reuses the matching constraints for pane/tab/owner based on command logs, but does not read
+    /// the status of the target host or focused components. This ensures that UI actions such as
+    /// opening tool panels and moving window focus do not implicitly switch sessions.
     ///
     /// @author kongweiguang
     pub(super) fn resolve_active_commands_binding<'a>(
@@ -143,7 +146,7 @@ impl RootView {
         Some(binding.clone())
     }
 
-    /// 目标标签从同一 tab、pane 的可信 UI 投影派生；缺少任何一项时不编造身份。
+    /// The target tags are derived from the trusted UI projections within the same tab or pane. If any of these elements is missing, no identities will be created.
     ///
     /// @author kongweiguang
     pub(super) fn resolve_commands_target_presentation(
@@ -174,7 +177,7 @@ impl RootView {
         })
     }
 
-    /// 历史仅投影当前明确聚焦 pane 的已验证 binding；失去焦点目标时显示空态，不能猜首个 pane 或侧栏主机。
+    /// The history only reflects the verified bindings that are currently in focus. When the focus is lost, it displays an empty state, and it is not possible to guess which pane or sidebar host is the first one.
     ///
     /// @author kongweiguang
     pub(super) fn current_logs_target(
@@ -248,7 +251,7 @@ impl RootView {
         crate::features::commands::LogsTarget::from_ui_target(binding, target, trusted_host)
     }
 
-    /// Context 导航使用既有业务入口；链接点击另行复核 pane、代次、视口与安全 URL，拒绝过期目标。
+    /// The context navigation uses existing business entries; links should be reviewed separately for pane, generation, viewport, and security URLs. Expired targets are rejected.
     pub(super) fn handle_context_panel_event(
         &mut self,
         event: crate::features::context::ContextPanelEvent,
@@ -298,7 +301,7 @@ impl RootView {
         }
     }
 
-    /// 只在终端中心仍活动时打开当前 pane 的缓存候选；中心切换后的迟到事件直接失效。
+    /// Only the cache candidates for the current panel will be kept active in the terminal center. Events that occur after the center switches will become invalid immediately.
     ///
     /// @author kongweiguang
     pub(super) fn open_context_terminal_link(
@@ -386,7 +389,7 @@ impl RootView {
         cx.open_url(link.as_str());
     }
 
-    /// 允许 Context 展示最近一次扫描结果，即使它已 stale；点击时仍必须重新经过完整身份校验。
+    /// It allows the context to display the results of the last scan, even if those results are no longer valid. However, when clicking on these results, a full identity verification must still be performed.
     ///
     /// @author kongweiguang
     pub(super) fn terminal_link_snapshot_for_context(
@@ -400,7 +403,7 @@ impl RootView {
     }
 }
 
-/// 优先保留两级真实名称；仅完全相同的标签合并，避免右侧目标行重复显示同一名称。
+/// Two-level real names are prioritized for retention. Only tags that are exactly identical will be merged together, ensuring that no duplicate names appear in the target rows on the right side.
 ///
 /// @author kongweiguang
 fn merge_commands_target_labels(tab_title: &str, pane_title: &str) -> Option<String> {

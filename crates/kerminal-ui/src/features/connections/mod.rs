@@ -1,4 +1,4 @@
-//! 原生主机目录、连接动作与外部凭据确认界面。
+//! Native host directory, connection actions, and external credential confirmation UI.
 //!
 //! @author kongweiguang
 

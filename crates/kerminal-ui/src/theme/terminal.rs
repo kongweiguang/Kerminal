@@ -1,4 +1,4 @@
-//! 终端配色独立于应用色板，保持 ANSI、光标与默认颜色的原有语义。
+//! The color scheme of the terminal is independent of the application’s color palette, maintaining the original semantics of ANSI colors, cursor, and default colors.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_terminal::snapshot::{TerminalColor, TerminalPalette, TerminalRgb};
 
 use super::is_dark_appearance;
 
-/// 保留终端兼容色值，避免应用外观切换改变正在运行的终端色盘。
+/// Retain the color values used by terminals, to avoid changes in the color scheme of running terminals due to changes in the application’s appearance.
 #[derive(Clone, Copy)]
 struct TerminalThemePalette {
     foreground: u32,
@@ -17,7 +17,7 @@ struct TerminalThemePalette {
     ansi: [u32; 16],
 }
 
-/// 把兼容设置中的色盘和实际明暗外观统一转换成 engine palette，供绘制与 OSC 查询共用。
+/// Convert the color palettes specified in the compatibility settings to an engine-compatible format, so that they can be used for drawing purposes as well as in OSC queries.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_palette_for_mode(
@@ -202,7 +202,7 @@ pub(crate) fn terminal_palette_for_mode(
     )
 }
 
-/// 优先解析完整自定义色盘；引用缺失或颜色损坏时整体回退，避免混用两套 ANSI 颜色。
+/// Prioritize the parsing of the complete custom color palette; in case of missing references or corrupted colors, revert to the fallback setting to avoid mixing two sets of ANSI colors.
 ///
 /// @author kongweiguang
 #[allow(dead_code, reason = "供后续工作区和 OSC 色盘入口接入")]
@@ -237,7 +237,7 @@ pub(crate) fn terminal_palette_for_settings(
     terminal_palette_for_mode(appearance, mode, settings.color_scheme)
 }
 
-/// 仅接受配置契约中的 ASCII #RRGGBB；防止损坏快照造成 UTF-8 切片 panic。
+/// Only ASCII #RRGGBB format in the contract is accepted to prevent panics caused by UTF-8 slicing due to damaged snapshots.
 ///
 /// @author kongweiguang
 fn parse_custom_rgb(value: &str) -> Option<TerminalRgb> {
@@ -250,9 +250,9 @@ fn parse_custom_rgb(value: &str) -> Option<TerminalRgb> {
         .map(rgb_from_hex)
 }
 
-/// 按 WCAG 对比度向与背景对比更高的无彩色端点逼近；不可达时返回该端点。
+/// Approach to the achromatic endpoints with higher contrast compared to the background, according to WCAG guidelines. If the target is unreachable, return to that endpoint instead.
 ///
-/// 关闭时直接返回原值，8 次二分始终保留已达标的一侧以吸收 RGB 取整误差。
+/// When the function is called, it directly returns the original value. After eight binary operations, the side that has reached the target value will always be retained, thereby eliminating any rounding errors in the RGB values.
 ///
 /// @author kongweiguang
 pub(crate) fn enforce_minimum_contrast(
@@ -284,7 +284,7 @@ pub(crate) fn enforce_minimum_contrast(
     mix_srgb(fg, endpoint, high)
 }
 
-/// 让终端面板底色直接来自同一份 engine palette，避免设置 scheme 后外沿与文本背景不一致。
+/// Let the background color of the terminal panel come directly from the same engine palette. This avoids issues where the outer edges of the panel have a different background color from the text.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_background_color(palette: TerminalPalette) -> Hsla {
@@ -293,29 +293,29 @@ pub(crate) fn terminal_background_color(palette: TerminalPalette) -> Hsla {
         .into()
 }
 
-/// 选区底色与前景兜底只在 UI 内派生，终端引擎、持久化与 MCP 都不需要理解选择外观。
+/// The background color of the selection area and the fallback settings are only derived within the UI. There is no need to understand these settings for the terminal engine, persistence, or MCP.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TerminalSelectionStyle {
-    /// 选区使用不透明实色；透明叠色会和任意 ANSI cell 背景组合出不可预测的最终对比度。
+    /// The selection area uses opaque solid colors. Transparent gradients, when used together with any ANSI background color, can result in unpredictable contrast levels.
     pub(crate) background: TerminalRgb,
-    /// 原始 ANSI 前景在选区底上不足 3:1 时改用的可读前景。
+    /// The original ANSI foreground color is used when the ratio of the foreground to the background in the selection area is less than 3:1. This approach ensures that the text remains readable in such cases.
     pub(crate) foreground_fallback: TerminalRgb,
 }
 
-/// 选区必须清楚可见，但不能强到抢走文字注意力；区间来自实测偏淡与过亮两侧的折中。
+/// The selection area must be clearly visible, but not so prominent that it distracts from the text. The boundaries of the area are determined through measurements, taking into account both the areas that are too light and those that are too bright.
 const SELECTION_MIN_CONTRAST: f32 = 1.35;
 const SELECTION_MAX_CONTRAST: f32 = 2.0;
-/// 二分目标取窗口内侧，给 sRGB 取整和色盘差异留出上下余量。
+/// For the two-color targeting, select the inner side of the window. Also, round the values to the nearest integer, and leave some margin above and below the sRGB range to account for any differences between the original color values and the target colors.
 const SELECTION_TARGET_CONTRAST: f32 = 1.45;
-/// 文本优先：原始前景达到 3:1 就保留 ANSI 色。
+/// Text takes precedence: ANSI colors will be retained if the original foreground-to-background ratio reaches 3:1.
 const SELECTION_FOREGROUND_MIN_CONTRAST: f32 = 3.0;
-/// 兜底前景需要达到正文级 4.5:1，避免选区内的低对比色文字消失。
+/// The fallback scenario should achieve a ratio of 4.5:1, ensuring that text with low contrast colors within the selection area does not disappear.
 const SELECTION_FOREGROUND_FALLBACK_CONTRAST: f32 = 4.5;
 const WHITE: TerminalRgb = TerminalRgb::new(0xff, 0xff, 0xff);
 const BLACK: TerminalRgb = TerminalRgb::new(0x00, 0x00, 0x00);
 
 impl TerminalSelectionStyle {
-    /// 文本优先：只有前景与选区底对比不足 3:1 才换兜底色，避免正常彩色文本被统一成白或黑。
+    /// Only when the contrast between the foreground and the background of the selection is less than 3:1, will the fallback color be used. This prevents normal colored text from being uniformly converted to white or black.
     ///
     /// @author kongweiguang
     pub(crate) fn foreground_for(&self, effective: TerminalRgb) -> TerminalRgb {
@@ -327,18 +327,23 @@ impl TerminalSelectionStyle {
     }
 }
 
-/// 从终端 palette 派生选区外观：底色看终端自身明暗，不跟随 UI ThemeMode 或 cursor。
+/// Derive the selection appearance from the terminal palette: The background color depends on the brightness of the terminal itself, and does not follow the UI ThemeMode or cursor settings.
 ///
-/// 用户可以让界面保持深色却选择浅色终端方案；只用 UI 主题判断深浅会把选区画到相反的
-/// 明暗方向。选区底色采用不透明实色，一次填充连续轮廓，避免与图片背景和 ANSI 底色
-/// 做透明度合成后难以保证文字可读性。先以前景计算，保留可达的前景色调；只有候选结果
-/// 仍低于 1.35 时才改用按底色亮度选出的白/黑端点，避免与 cursor 色彩绑定。
+/// Users can choose to keep the interface in dark colors, but still opt for a light-colored
+/// terminal scheme. Using only the UI theme to determine brightness would result in the selection
+/// being drawn in the opposite direction of light and dark. The background color of the selection
+/// should be an opaque solid color, with continuous contours filled in at once, to avoid any issues
+/// where transparency is applied to the image background or ANSI background colors, which could
+/// impair the readability of the text. First, calculate the foreground color, preserving the
+/// available range of foreground colors. Only when the candidate result is still below 1.35, then
+/// use the white/black endpoints determined by the brightness of the background color. This
+/// prevents any confusion with the color of the cursor.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_selection_style(palette: &TerminalPalette) -> TerminalSelectionStyle {
     let background = palette.background;
     let dark = relative_luminance(background) < 0.5;
-    // 深色底混入更多参考色保证可见，浅色底比例更低以免选区像刺眼的实心色块。
+    // For dark backgrounds, use more reference colors to ensure visibility. For light backgrounds, use fewer reference colors, so as not to create overly bright, solid-colored areas that could be distracting.
     let initial = if dark { 0.16 } else { 0.12 };
     let mut selection_background = mix_srgb(
         background,
@@ -346,7 +351,7 @@ pub(crate) fn terminal_selection_style(palette: &TerminalPalette) -> TerminalSel
         bounded_selection_ratio(background, palette.foreground, initial),
     );
 
-    // 前景本身可达 1.35–1.45 时仍保留其色相；只有候选低于下限才换用端点。
+    // When the foreground value reaches 1.35–1.45, its hue remains unchanged; only when the candidate value falls below the lower limit does it change to the corresponding endpoint value.
     if contrast_ratio(selection_background, background) < SELECTION_MIN_CONTRAST {
         let reference = selection_endpoint(background);
         selection_background = mix_srgb(
@@ -363,7 +368,7 @@ pub(crate) fn terminal_selection_style(palette: &TerminalPalette) -> TerminalSel
     }
 }
 
-/// 按底色亮度选择远端黑白端点；只用于前景候选不可达的情况，不读取 cursor。
+/// Select the remote black-and-white endpoints based on the background color brightness. This option is only used when the foreground candidates are unreachable, and no cursor data is read during this process.
 ///
 /// @author kongweiguang
 fn selection_endpoint(background: TerminalRgb) -> TerminalRgb {
@@ -374,11 +379,14 @@ fn selection_endpoint(background: TerminalRgb) -> TerminalRgb {
     }
 }
 
-/// 把初始混入比例调进可辨认但不抢眼的对比度区间，循环上限固定为 8 次。
+/// The initial mixing ratio should be adjusted to a recognizable but not overly striking contrast level. The maximum number of repetitions is set to 8.
 ///
-/// 对比度随混入比例单调上升，因此取区间内侧 1.45 作为二分目标；命中时越过 1.35 下限，
-/// 且离 2.0 上限仍有明显余量。达不到 1.45 二分目标时返回最大混合；调用方仅在结果
-/// 仍低于 1.35 下限时才改用黑白端点，避免死循环或伪造一个不存在的颜色。
+/// The contrast level increases monotonically as the mixing ratio increases. Therefore, a target
+/// value of 1.45 is chosen for the binary threshold. When the target is reached, the value must
+/// exceed 1.35, and there is still a significant margin above 2.0. If 1.45 is not reached, the
+/// maximum possible mixing level is used instead. The caller will only switch to using
+/// black-and-white endpoints when the result remains below 1.35. This prevents infinite loops or
+/// creating colors that don’t actually exist.
 ///
 /// @author kongweiguang
 fn bounded_selection_ratio(background: TerminalRgb, reference: TerminalRgb, initial: f32) -> f32 {
@@ -399,12 +407,16 @@ fn bounded_selection_ratio(background: TerminalRgb, reference: TerminalRgb, init
     high
 }
 
-/// 从 palette 前景向黑白中对比更高的一端混合，最多 8 次；仍未达标时直接返回该端点。
+/// Mix with the foreground of the palette towards the side with a higher contrast between black and white. This process can be repeated up to 8 times. If the result still does not meet the requirements, return directly to that endpoint.
 ///
-/// 先比较白、黑与选区底的实际对比再选目标，避免只用亮度 0.5 判断时把中灰选区推向
-/// 对比更低的一侧。8 次混合可能不足以收敛到 4.5:1；此时返回端点本身，任一同色背景
-/// 与黑白之一至少 4.58:1，因此最终兜底可读。内置浅深方案通常在混合阶段就达标，但
-/// 这里不声称所有中间混合步骤都满足阈值。
+/// First, compare the actual contrast between white, black, and the background of the selection
+/// area, then choose the target. This avoids pushing the mid-gray selection area towards the side
+/// with a lower contrast when only using a brightness of 0.5 for judgment. Eight mixes may not be
+/// enough to achieve a ratio of 4.5:1; in such cases, returning to the endpoints themselves is
+/// necessary. Any combination of a uniform background and either black or white will result in a
+/// ratio of at least 4.58:1, so the final fallback option is still feasible. The built-in
+/// light-dark scheme usually meets the requirements during the mixing process, but it cannot be
+/// claimed that all intermediate mixing steps meet the threshold requirements.
 ///
 /// @author kongweiguang
 fn selection_foreground_fallback(
@@ -433,7 +445,7 @@ fn selection_foreground_fallback(
     target
 }
 
-/// 按 WCAG 相对亮度把选区明暗判断绑定到真实感知亮度，而不是简单比较通道均值。
+/// According to WCAG relative brightness, the judgment of the brightness of the selection area is based on the actual perceived brightness, rather than simply comparing the mean value of the channels.
 ///
 /// @author kongweiguang
 pub(crate) fn relative_luminance(color: TerminalRgb) -> f32 {
@@ -448,7 +460,7 @@ pub(crate) fn relative_luminance(color: TerminalRgb) -> f32 {
     0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
 }
 
-/// 用 WCAG 对比度衡量选区与底色、文字与选区底的关系，测试与生产共用同一公式。
+/// The relationship between the selection area and the background color, as well as between the text and the selection area, is measured using WCAG contrast criteria. The testing and production processes use the same formula for calculation.
 ///
 /// @author kongweiguang
 pub(crate) fn contrast_ratio(left: TerminalRgb, right: TerminalRgb) -> f32 {
@@ -457,7 +469,7 @@ pub(crate) fn contrast_ratio(left: TerminalRgb, right: TerminalRgb) -> f32 {
     (left.max(right) + 0.05) / (left.min(right) + 0.05)
 }
 
-/// 在 sRGB 通道上做线性混合并四舍五入回 8 位色，保持与终端 palette 的离散色值一致。
+/// Perform linear blending on the sRGB channel, and round the result to 8-bit colors, ensuring that the discrete color values remain consistent with those in the terminal palette.
 ///
 /// @author kongweiguang
 fn mix_srgb(from: TerminalRgb, to: TerminalRgb, ratio: f32) -> TerminalRgb {
@@ -474,7 +486,7 @@ fn mix_srgb(from: TerminalRgb, to: TerminalRgb, ratio: f32) -> TerminalRgb {
     )
 }
 
-/// 把已校验的 RGB 字面量转换为纯终端模型颜色，不引入 UI 色彩表示。
+/// Convert the verified RGB values into pure terminal model colors, without using any UI-specific color representations.
 ///
 /// @author kongweiguang
 fn rgb_from_hex(hex: u32) -> TerminalRgb {

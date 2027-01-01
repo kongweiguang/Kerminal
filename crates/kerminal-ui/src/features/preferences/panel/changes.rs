@@ -1,4 +1,4 @@
-//! 配置 watcher 与偏好草稿的并发边界。
+//! Configure the concurrency limit for watching events and managing preferences in a draft state.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
 
 use super::PreferencesPanel;
 
-/// watcher 快照的窄决策结果；只有明确安全的分支才能替换现有草稿。
+/// The narrow decision result of the snapshot; only clearly secure branches can replace the existing drafts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsRevisionAction {
     Install,
@@ -24,7 +24,7 @@ pub(super) enum SettingsRevisionAction {
     ReadOnlyChanged,
 }
 
-/// 只对结果未知或 CAS 冲突重试只读快照读取，不让回读失败变成重复写入授权。
+/// Only retry reading the snapshot for results that are unknown or have CAS conflicts, preventing read-back failures from leading to duplicate write authorizations.
 ///
 /// @author kongweiguang
 pub(super) fn needs_settings_recovery_readback(status: DraftStatus) -> bool {
@@ -35,8 +35,10 @@ pub(super) fn needs_settings_recovery_readback(status: DraftStatus) -> bool {
 }
 
 impl PreferencesPanel {
-    /// 将 watcher 快照归类为保留、安装或冲突，避免后台读回替换受保护草稿。
-    /// 暴露给同一面板状态机测试，避免回归重复实现 revision 分类条件。
+    /// Classify snapshot of watcher as reserved, installed, or conflicting, to prevent the
+    /// background from reading and replacing protected drafts. Test it against the same panel state
+    /// machine to avoid repeating the implementation of revision classification conditions during
+    /// regression.
     ///
     /// @author kongweiguang
     pub(super) fn settings_revision_action(
@@ -70,7 +72,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 每个面板建立独立配置订阅；干净表单按 typed 用例重载，dirty 草稿保留并锁住 CAS。
+    /// Each panel has its own independent configuration subscription; clean forms are reloaded according to the typed use case, while dirty drafts are retained and locked in the CAS.
     ///
     /// @author kongweiguang
     pub(super) fn watch_configuration_changes(&mut self, cx: &mut Context<Self>) {
@@ -146,7 +148,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// watcher 使用独立代次读取 revision，但不锁住表单或提前判定外部冲突。
+    /// The watcher uses a separate generation to read revisions, but does not lock the form or anticipate external conflicts in advance.
     ///
     /// @author kongweiguang
     pub(super) fn begin_settings_revision_check(&mut self) -> u64 {
@@ -154,8 +156,11 @@ impl PreferencesPanel {
         self.settings_load_generation
     }
 
-    /// 保存期间错过的 watcher 事件在回执后 typed 读回；冲突先合并，未知结果先核实。
-    /// 最新读取单独投影忙态，较新的 watcher 仍可递增代次，不因界面防重丢掉外部变化。
+    /// Watcher events that were missed during the saving process will be read back after the
+    /// receipt. Conflicts are merged first, and unknown results are verified first. The most recent
+    /// readings are projected as busy states separately. More recent watchers can still increment
+    /// their generation numbers, ensuring that external changes are not lost due to interface
+    /// anti-duplication mechanisms.
     ///
     /// @author kongweiguang
     pub(super) fn spawn_settings_revision_check(&mut self, cx: &mut Context<Self>) {
@@ -182,7 +187,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 重新打开或显式核对时重试 unknown/conflict 的只读回读；阻止重复请求，绝不重放原写入。
+    /// Retry the read-back that is unknown/conflicting when reopening or explicitly checking it; prevent duplicate requests, and never replay the original write.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn recover_pending_settings_on_open(
@@ -198,9 +203,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// 供桌面多窗口广播调用：当其它窗口提交了设置变更时刷新本窗口快照与 revision，
-    /// 复用既有三方合并门禁，不覆写本窗口正在编辑的脏草稿或在途保存。
-    /// 允许在已有只读回读在途时继续推进代次，避免连续提交中的较晚变更被防重吞掉。
+    /// For multi-window desktop broadcasts: When other windows submit changes to the settings, this
+    /// window’s snapshot and revision are refreshed. Existing third-party merge gate are reused,
+    /// without overwriting the dirty drafts or pending saves that are currently being edited in
+    /// this window. It is allowed to continue advancing the generation process while there are
+    /// already read-back operations that are read-only, to prevent later changes from being
+    /// overwritten due to duplicate submissions.
     ///
     /// @author kongweiguang
     pub(crate) fn sync_from_peer_window(&mut self, cx: &mut Context<Self>) {
@@ -209,9 +217,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// 外部快照按 baseline/local/remote 三方合并；MCP 独立提交也核对同 revision 回读，
-    /// 普通设置的未知写入只在回读等于提交快照时确认，
-    /// 同 revision 的成功写入回声则续存保存期间已排队的后续编辑；只有最新回执释放读回忙态。
+    /// External snapshots are merged according to the baseline/local/remote criteria. MCP
+    /// independent submissions also check read-back of the same revision. Unknown writes set in
+    /// normal settings are only confirmed when the read-back matches the committed snapshot.
+    /// Successful writes of the same revision are saved during the saving process, and any
+    /// subsequent edits that are queued during this period will also be saved. Only the latest
+    /// acknowledgment releases the read-back busy state.
     ///
     /// @author kongweiguang
     fn finish_settings_revision_check(
@@ -230,9 +241,11 @@ impl PreferencesPanel {
         self.settings_readback_running = false;
         cx.notify();
 
-        // 来源意图在恢复读回期间保持不变；只有代次与地址仍匹配时才允许确认或失败，
-        // 避免迟到的恢复结果取消用户刚发起的新来源请求。只有从冲突/未知状态开始的
-        // 核对才拥有来源恢复职责，普通 watcher 回读不能取消在途来源保存。
+        // The source intention remains unchanged during the read-back process. Only when the
+        // generation and address match can a confirmation or failure be allowed, to avoid canceling
+        // user-initiated new source requests due to delayed recovery results. Only those starting
+        // from conflicting/unknown states are responsible for source recovery. Regular watchers
+        // cannot cancel the preservation of ongoing sources during read-back.
         let source_intent = self.extensions.catalog_source_readback_token();
         let source_recovery = self.settings.as_ref().is_some_and(|draft| {
             matches!(
@@ -265,7 +278,7 @@ impl PreferencesPanel {
                     cx.notify();
                     return;
                 }
-                // 在动作分支可能移动 versioned 之前保留一份权威快照，用于确认来源。
+                // Before the action branch may move the versioned files, it is necessary to retain an authoritative snapshot as a reference point.
                 let source_readback = source_intent.as_ref().map(|_| versioned.clone());
                 let current = self.settings.as_ref();
                 let action = Self::settings_revision_action(
@@ -384,8 +397,11 @@ impl PreferencesPanel {
                         ).to_string());
                     }
                 }
-                // 冲突合并成功且需要续写时保留来源意图，由续写回执继续确认；
-                // 其余情况用本次权威回读确认或显式结束来源意图，避免永久 saving。
+                // If the merge of conflicts is successful and further writing is required, the
+                // original intent should be retained, and confirmation should be carried out using
+                // the write-back receipt. In other cases, the original intent should be confirmed
+                // through this authoritative read-back or explicitly terminated to avoid permanent
+                // saving.
                 if !resave_settings_after_readback && let Some(readback) = source_readback {
                     self.confirm_catalog_source_recovery(
                         source_intent,
@@ -400,24 +416,29 @@ impl PreferencesPanel {
                 if initial_load {
                     self.status = None;
                 }
-                // 冲突/未知恢复读回失败时来源无法确认，必须显式结束意图并显示原因；
-                // 只读模式下也不能让来源永久停在保存中。普通 watcher 失败不取消
-                // 正在进行的来源回读，避免无关读错中断来源代次。
+                // When the read-back fails due to a conflict or unknown cause, the source cannot be
+                // identified. It is necessary to explicitly terminate the intention and specify the
+                // reason. Even in read-only mode, the source should not remain in the saving state
+                // indefinitely. If a regular watcher fails without canceling, the ongoing read-back
+                // of the source should be interrupted to avoid unnecessary interruptions during the
+                // generation process.
                 if source_recovery || self.recovery.mode == ConfigurationMode::ReadOnlyRecovery {
                     self.fail_catalog_source_recovery(source_intent, cx);
                 }
             }
         }
         if resave_settings_after_readback && !self.save_settings(cx) {
-            // 冲突合并续写可能因 UI 校验（如外部写入的快捷键冲突）无法启动；
-            // 没有后续回执，必须在这里收口来源意图，不能让它永久停在保存中。
+            // Conflict resolution and continuation may be hindered due to UI validation issues
+            // (e.g., conflicts with shortcuts used for external input). There will be no subsequent
+            // confirmation messages. It’s essential to clarify the intentions of the source here,
+            // so that the process doesn’t remain in a state of saving indefinitely.
             self.finish_unstarted_catalog_source_save(cx);
         }
         self.flush_pending_workbench_layout(cx);
         cx.notify();
     }
 
-    /// 未知结果读回必须匹配提交快照；确认基线后才提交主题缓存和保存期间产生的较新编辑。
+    /// For unknown results, the read-back must match the submitted snapshot. After confirming the baseline, the latest edits made during the cache submission and saving process can be committed.
     ///
     /// @author kongweiguang
     fn finish_unknown_settings_readback(
@@ -426,8 +447,10 @@ impl PreferencesPanel {
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) {
-        // 未知恢复同样持有来源意图：成功确认后切源，任何无法确认的分支都必须
-        // 显式结束意图并保留可见错误，不能让来源弹层永久停在保存中。
+        // The unknown recovery also holds the original intention: after confirmation, the source
+        // should be switched off. Any branches that cannot be confirmed must explicitly end their
+        // intentions and retain visible errors. The source popover should not remain in the saving
+        // state indefinitely.
         let source_intent = self.extensions.catalog_source_readback_token();
         let source_readback = versioned.clone();
         let submitted = self.settings.as_ref().and_then(|draft| {
@@ -494,17 +517,22 @@ impl PreferencesPanel {
         if has_follow_up_edits {
             self.save_settings(cx);
         }
-        // 回读与提交快照一致，来源 URL 已确认落盘；即使 follow-up 已进入保存中，
-        // 也应切换运行源，而不是等待与来源无关的后续回执。
+        // The read-back process is consistent with the snapshot submission process. The source URL
+        // has been confirmed and persisted to disk. Even if the follow-up process is already in
+        // progress, it is still necessary to switch the running source instead of waiting for
+        // subsequent receipts that have nothing to do with the source.
         self.confirm_catalog_source_recovery(source_intent, source_readback, true, cx);
         self.flush_pending_workbench_layout(cx);
     }
 
-    /// 用权威回读确认来源意图；仅在草稿已可确认且非只读恢复时切换。
+    /// Use read-back to confirm the source intent; switch only when the draft is confirmed and it is not a read-only recovery.
     ///
-    /// 来源代次与地址必须仍与恢复开始时一致，迟到的旧回读不能覆盖新请求；
-    /// 冲突合并失败、未知未确认或只读恢复时保留可见错误并结束意图，避免永久
-    /// saving。普通 watcher 回读遇到在途保存时不动来源，交给保存回执处理。
+    /// The source generation and address must remain consistent with those at the start of the
+    /// recovery process. Late read-back operations cannot overwrite new requests. If conflicts
+    /// occur, or when the recovery is in a read-only mode, visible errors should be retained and
+    /// the attempt should be terminated to avoid permanent saving. When a regular watcher
+    /// reads-back data while the source is still being saved, it should be handled by the save
+    /// receipt mechanism.
     ///
     /// @author kongweiguang
     fn confirm_catalog_source_recovery(
@@ -534,7 +562,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 恢复读回无法确认来源时显式结束意图；消息优先复用已投影的恢复错误。
+    /// When it is impossible to determine the source of the read-back data, the operation is explicitly terminated. Messages with already projected recovery information are prioritized for reuse.
     ///
     /// @author kongweiguang
     fn fail_catalog_source_recovery(
@@ -562,7 +590,7 @@ impl PreferencesPanel {
         self.extensions.fail_catalog_source_save(message, cx);
     }
 
-    /// 合并或未知结果回读时同步可用快照，但保留当前未解析数字字段的原始文本。
+    /// When merging or reading-back unknown results, the snapshot can be used for synchronization. However, the original text of the currently unparsed numerical fields remains intact.
     fn sync_settings_inputs_preserving_errors(
         &self,
         settings: &SettingsSnapshot,
@@ -599,7 +627,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// watcher 查询不禁用表单；显式重载期间延后读取，避免旧回执取代用户的恢复动作。
+    /// The watcher query does not disable the form; reads are delayed during explicit reloading, preventing old feedback messages from replacing the user’s recovery actions.
     ///
     /// @author kongweiguang
     fn prepare_external_profile_change(&mut self) -> Option<u64> {
@@ -612,7 +640,7 @@ impl PreferencesPanel {
         Some(self.profiles_watch_generation)
     }
 
-    /// 被显式读取覆盖的监听通知在该读取结束后再次核对，不假设第一次快照已经包含后发修改。
+    /// The monitoring notifications that are explicitly read and overwritten will be rechecked after the reading is completed. It does not assume that the first snapshot already contains any subsequent modifications.
     ///
     /// @author kongweiguang
     pub(super) fn resume_deferred_profile_revision_check(&mut self, cx: &mut Context<Self>) {
@@ -636,8 +664,11 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 回执到达时重新比较当前选中项 revision；相同版本只更新列表，避免覆盖输入或误报自身回声。
-    /// 写入中与未知回执的草稿始终由原事务收尾，外部修改只对真正变化的 dirty Profile 标记冲突。
+    /// When the receipt arrives, compare the revision of the currently selected item again. Only
+    /// update the list if the versions are the same, to avoid overwriting input data or false
+    /// alarms regarding self-echo. The draft created during writing for unknown receipts is always
+    /// finalized by the original transaction. External modifications only conflict with the dirty
+    /// Profile that actually changes.
     ///
     /// @author kongweiguang
     fn finish_profile_revision_check(
@@ -731,15 +762,16 @@ impl PreferencesPanel {
     }
 }
 
-/// 同 revision 回读只在先前保存已成功、草稿回到 Ready 且仍有改动时自动续写。
-/// Failed、ExternalConflict 和 OutcomeUnknown 继续服从各自的显式恢复门禁。
+/// With read-back, it only automatically continues writing when the previous save is successful,
+/// the draft returns to Ready state, and there are still changes. Failed, ExternalConflict, and
+/// OutcomeUnknown cases continue to follow their respective explicit recovery gate rules.
 ///
 /// @author kongweiguang
 pub(super) fn should_resave_ready_self_write_echo(status: DraftStatus, dirty: bool) -> bool {
     status == DraftStatus::Ready && dirty
 }
 
-/// 以序列化对象字段三方合并设置；serde 的结构校验失败时不推进 revision。
+/// Serialization settings for object fields are applied through third-party merging mechanisms. If the structure validation using serde fails, no revisions will be carried out.
 fn merge_settings_snapshot(
     baseline: &SettingsSnapshot,
     local: &SettingsSnapshot,
@@ -751,7 +783,7 @@ fn merge_settings_snapshot(
     serde_json::from_value(merge_json_value(&baseline, &local, &remote)).map_err(|_| ())
 }
 
-/// 未知回执只有在完整 typed 快照与提交值一致时才可确认，避免部分相等误判为成功。
+/// Unknown receipts can only be confirmed when the fully typed snapshot matches the submitted value, to avoid misjudging partial matches as successful.
 fn unknown_settings_readback_matches(
     submitted: &SettingsSnapshot,
     readback: &SettingsSnapshot,
@@ -759,7 +791,7 @@ fn unknown_settings_readback_matches(
     submitted == readback
 }
 
-/// 未改字段取远端、单边修改取修改方、双边对象递归合并，数组或叶子冲突保留本地值。
+/// Fields that haven’t been changed will be taken from the remote source; fields that have been modified individually will retain the values of the modifying party; both parties involved in the modification will have their changes merged recursively. Arrays or leaf nodes with conflicts will keep their local values.
 fn merge_json_value(
     baseline: &serde_json::Value,
     local: &serde_json::Value,
@@ -781,7 +813,7 @@ fn merge_json_value(
     }
 }
 
-/// 合并对象键的增删与递归值，冲突时保留 local 包含的用户选择。
+/// When merging object keys, any additions or deletions to the keys, along with their recursive values, will be processed. In case of conflicts, the user selections specified in the `local` parameter will be retained.
 fn merge_json_object(
     baseline: &serde_json::Map<String, serde_json::Value>,
     local: &serde_json::Map<String, serde_json::Value>,
@@ -803,7 +835,7 @@ fn merge_json_object(
     merged
 }
 
-/// 对单个可选对象成员执行三方选择，删除与并发修改冲突时仍保留本地操作。
+/// Perform third-party selection for individual optional object members. Local operations will still be retained in case of conflicts with concurrent modifications.
 fn merge_json_entry(
     baseline: Option<&serde_json::Value>,
     local: Option<&serde_json::Value>,
@@ -827,14 +859,14 @@ fn merge_json_entry(
     }
 }
 
-/// 将配置根相对路径归一化后只匹配 settings.toml，避免把扩展文件误当主设置。
+/// After normalizing the relative path of the configuration files, only the settings.toml file is matched. This prevents the extension files from being mistakenly treated as the main configuration file.
 fn paths_change_settings(paths: &[String]) -> bool {
     paths
         .iter()
         .any(|path| normalize_relative_path(path) == "settings.toml")
 }
 
-/// Profile watcher 覆盖受控 profile 文件及事务恢复目录，不触碰 hosts 或其它配置草稿。
+/// The Profile Watcher covers the controlled profile files and transaction recovery directories, without affecting the hosts files or other configuration settings.
 fn paths_change_profiles(paths: &[String]) -> bool {
     paths.iter().any(|path| {
         let path = normalize_relative_path(path);
@@ -842,12 +874,12 @@ fn paths_change_profiles(paths: &[String]) -> bool {
     })
 }
 
-/// 把 watcher 的平台分隔符归一化为配置契约中的斜杠路径。
+/// Normalize the separator used in the watcher platform to match the slash path specified in the contract.
 fn normalize_relative_path(path: &str) -> String {
     path.trim_start_matches("./").replace('\\', "/")
 }
 
-/// 面板实体销毁时停止接收，使 watcher 不会因 detached future 延长订阅生命周期。
+/// The receiving of notifications will be stopped when the panel entity is destroyed. This ensures that the watcher won’t have to extend the subscription lifecycle due to the detached future events.
 impl Drop for PreferencesPanel {
     fn drop(&mut self) {
         self.configuration_change_cancellation.cancel();

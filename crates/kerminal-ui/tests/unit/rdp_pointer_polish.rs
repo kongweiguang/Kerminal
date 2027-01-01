@@ -1,10 +1,10 @@
-//! RDP 指针节流与窗口事件顺序回归。
+//! RDP pointer throttling and window-event-order regression.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 连续移动只保留最新点；鼠标按下、松开和滚轮都先发送对应事件坐标。
+/// Continuous movement keeps only the latest point; mouse down/up and wheel each send the event at its own coordinates.
 #[gpui_kit::test]
 fn rdp_pointer_coalesces_and_flushes_before_mouse_actions(app: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px};
@@ -134,7 +134,7 @@ fn rdp_pointer_coalesces_and_flushes_before_mouse_actions(app: &mut TestAppConte
     );
 }
 
-/// 没有后续输入时定时器仍交付最后位置；重连使旧会话定时器失效。
+/// Without further input the timer still delivers the last position; reconnecting invalidates old session timers.
 #[gpui_kit::test]
 fn rdp_pointer_sends_trailing_position_and_cancels_on_reconnect(app: &mut TestAppContext) {
     use gpui_kit::{MouseMoveEvent, point, px};

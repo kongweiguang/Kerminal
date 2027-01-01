@@ -1,4 +1,4 @@
-//! 隔离原生验收观察生产 Root，并允许向已验证身份的测试 pane 注入输入法回调。
+//! Isolate the native acceptance phase, then proceed with production-level operations. Allow input methods to be injected into the verified test environments.
 //!
 //! @author kongweiguang
 
@@ -13,14 +13,14 @@ use super::{RootView, TerminalTargetRequest, command_suggestions::TerminalSugges
 
 const SSH_FIXTURE_HOST_ID: &str = "suggestions-ssh-fixture";
 
-/// 以平台回调为边界区分预编辑、提交和取消，避免验收直接写入 PTY。
+/// Use platform callbacks as the boundary to distinguish between pre-editing, submission, and cancellation, to avoid direct writing into PTY during acceptance.
 pub enum AcceptanceImeEvent<'a> {
     Mark(&'a str),
     Commit(&'a str),
     Cancel,
 }
 
-/// 单帧状态只包含本地验收所需证据，正文不从渲染内容逆向推断。
+/// The single-frame state only contains the evidence required for local acceptance. The text is not inferred from the rendered content.
 pub struct SuggestionsAcceptanceState {
     pub binding: UiSessionBinding,
     pub pane_id: String,
@@ -38,7 +38,7 @@ pub struct SuggestionsAcceptanceState {
     pub line_height: f32,
 }
 
-/// 只开放本地终端及验收专用主机，避免诊断接口把任意真实 SSH pane 当作隔离样本。
+/// Only local terminals and dedicated hosting servers are allowed for testing purposes. This prevents the diagnostic interface from treating any actual SSH connections as isolated samples.
 ///
 /// @author kongweiguang
 fn is_acceptance_target(target: Option<&SessionTarget>) -> bool {
@@ -46,7 +46,7 @@ fn is_acceptance_target(target: Option<&SessionTarget>) -> bool {
         || matches!(target, Some(SessionTarget::Ssh(ssh)) if ssh.host_id.as_str() == SSH_FIXTURE_HOST_ID)
 }
 
-/// Kit 的 ElementId 观察与 GPUI debug selector 是不同索引；先读取实际组件树再兼容原生 selector。
+/// Kit’s ElementId is a different index from the GPUI debug selector. It first reads the actual component tree, and then ensures compatibility with the native selector mechanism.
 fn observed_bounds(window: &Window, id: &str) -> Option<Bounds<Pixels>> {
     gpui_kit::base::test_support::find(window, &[], &ElementId::from(id.to_owned()))
         .filter(|element| element.visible())
@@ -55,7 +55,7 @@ fn observed_bounds(window: &Window, id: &str) -> Option<Bounds<Pixels>> {
 }
 
 impl RootView {
-    /// 失败诊断只报告各层身份是否就绪，不泄露 Shell 文本、路径或实际标识。
+    /// The failure diagnosis only reports whether the identities at each layer are valid, without revealing any detailed information about the Shell text, paths, or actual identifiers.
     pub fn suggestions_acceptance_diagnostic(&self, window: &mut Window) -> String {
         let Some(session) = self.active_session_id() else {
             return "no-active-session".to_owned();
@@ -102,7 +102,7 @@ impl RootView {
         )
     }
 
-    /// 返回隔离 pane 的生产状态和同一帧光标坐标；不触发快照或输入，避免与生产探测竞争。
+    /// Return the production state of the isolated pane and the cursor coordinates of the same frame; avoid triggering snapshots or inputs, to prevent competition with production detection.
     ///
     /// @author kongweiguang
     pub fn suggestions_acceptance_state(
@@ -182,7 +182,7 @@ impl RootView {
         })
     }
 
-    /// 复用实际注册的输入处理器，以验证组合期间的键位分流、焦点约束和 PTY 写入。
+    /// Reuse the actually registered input processors to verify key splitting, focus constraints, and PTY writing during combination processes.
     pub fn suggestions_acceptance_ime(
         &self,
         binding: &UiSessionBinding,
@@ -222,7 +222,7 @@ impl RootView {
         })
     }
 
-    /// 只为固定验收主机走生产创建链路，不能借测试接口打开用户的其它连接。
+    /// It is only used to establish connections for the acceptance phase of hosts. It cannot be used to open other connections for users, including those related to testing interfaces.
     ///
     /// @author kongweiguang
     pub fn suggestions_acceptance_open_ssh(

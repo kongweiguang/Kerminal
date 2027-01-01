@@ -1,4 +1,4 @@
-//! Compose YAML 页内只读预览的次级工具条、路径选择和编辑器布局。
+//! Configure the secondary toolbar, path selection, and editor layout for the read-only preview in the YAML page.
 //!
 //! @author kongweiguang
 
@@ -26,11 +26,13 @@ use super::super::{
 };
 use super::container_panel::{ComposeProjectTab, ContainerHostPage};
 
-/// 完整工作台（非紧凑右栏）下 YAML 预览框的最小可读高度。
+/// The minimum readable height of the YAML preview box under the complete workbench (not the compact right rail).
 const COMPOSE_YAML_DASHBOARD_MIN_HEIGHT: Pixels = px(220.);
 
-/// 在项目页内预览 YAML；次级工具条承载多文件切换、复制路径与中央编辑器只读打开入口。
-/// 刷新不替换已有正文；首载等待期明确展示局部加载提示而非空白框。
+/// Preview the YAML file on the project page. The secondary toolbar allows for switching between
+/// multiple files, copying paths, and opening files using the central editor’s read-only mode.
+/// Refreshing the page does not replace any existing content; a prompt indicating partial loading
+/// is displayed instead of an empty box.
 ///
 /// @author kongweiguang
 pub(super) fn render(
@@ -289,7 +291,7 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// 用窄栏友好的居中状态承载首次读取和无内容提示，避免等待期间出现空白框。
+/// Use a narrow-column layout with friendly centering to handle cases where the first page is read directly, without any prompts. This prevents empty boxes from appearing during the waiting period.
 ///
 /// @author kongweiguang
 fn yaml_state_message(message: impl Into<SharedString>, theme: ThemeTokens) -> AnyElement {
@@ -306,7 +308,7 @@ fn yaml_state_message(message: impl Into<SharedString>, theme: ThemeTokens) -> A
         .into_any_element()
 }
 
-/// 错误和二进制状态展示完整解析路径与失败原因并提供原地重试按钮，帮助区分文件已清理与连接异常。
+/// The error message and binary status display the entire parsing path and the reasons for failure. A “Retry” button is also provided to allow retrying the operation in place, thereby helping to distinguish between cases where the file has been successfully cleaned up and those where there are connection issues.
 ///
 /// @author kongweiguang
 fn yaml_error_message(
@@ -395,7 +397,7 @@ fn yaml_error_message(
         .into_any_element()
 }
 
-/// 元数据显示为轻量文本而不是交互控件，并在截断时保留明确提示。
+/// Metadata is displayed as lightweight text, rather than interactive controls. Clear prompts are provided when the data is truncated.
 ///
 /// @author kongweiguang
 fn yaml_footer(truncated: bool, metadata: &[String], theme: ThemeTokens) -> AnyElement {
@@ -445,7 +447,7 @@ fn yaml_footer(truncated: bool, metadata: &[String], theme: ThemeTokens) -> AnyE
     footer.child(metadata_row).into_any_element()
 }
 
-/// 所有布局都在当前项目页请求所选路径，复用冻结项目和票据隔离迟到回执。
+/// All layouts are requested at the current project page for the selected path. The reused frozen items and ticket isolation late receipts are also processed accordingly.
 ///
 /// @author kongweiguang
 pub(super) fn request_preview_for_selected_path(

@@ -1,4 +1,4 @@
-//! 打开回执可被界面和关闭路径同时等待，完成时不能丢失唤醒。
+//! The open receipt can be awaited by both the UI and the close path; completion must not lose wakeups.
 //!
 //! @author kongweiguang
 
@@ -15,13 +15,13 @@ use std::{
 
 struct Counter(AtomicUsize);
 impl Wake for Counter {
-    /// 每个等待者应收到完成通知，而不依赖另一个任务继续轮询。
+    /// Every waiter must receive the completion notification rather than depending on another task to keep polling.
     fn wake(self: Arc<Self>) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-/// 同一打开结果唤醒两个独立等待者，错误身份不会被转成成功。
+/// One open result wakes two independent waiters; an error identity must not be converted into success.
 #[test]
 fn rdp_pending_open_wakes_each_waiter_and_retains_result() {
     let pending = PendingOpen::new();

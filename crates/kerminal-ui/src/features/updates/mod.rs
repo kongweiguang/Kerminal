@@ -1,4 +1,4 @@
-//! 更新面板只提交 application 更新用例，并把安装与重启意图交还工作台根视图。
+//! The update panel only submits application update use cases and hands install and restart intents back to the workbench root view.
 //!
 //! @author kongweiguang
 
@@ -26,16 +26,16 @@ pub(crate) use settings::{
     about_repository_url,
 };
 
-/// 后台静默自动检查的独立在途句柄；与前台 `UpdatePanelState::Checking` 解耦，
-/// 确保 24 小时周期刷新不会篡改关于页已展示的可用更新、禁用「安装」按钮或抹掉手动检查错误。
+/// Independent in-flight handle for background silent auto checks, decoupled from foreground `UpdatePanelState::Checking`,
+/// so the 24-hour periodic refresh never alters the candidate already shown on About, disables "Install", or erases manual check errors.
 #[derive(Clone, Debug)]
 struct InFlightAutoCheck {
     generation: u64,
     cancel: CancellationToken,
 }
 
-/// 以结构化语义枚举保存更新面板状态与诊断原因，渲染与投影时按当前界面语言即时生成文案，
-/// 从根源消除启动语言未就绪或运行期切换中英文后残留旧语言字符串，并保证 `is_error` 与文案恒一致。
+/// Stores update panel state and diagnostic reasons as a structured semantic enum, generating copy on demand in the current UI language at render and projection time,
+/// eliminating stale-language strings when startup locale is not ready or when switching between Chinese and English at runtime, and keeping `is_error` always consistent with copy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum UpdateStatusMessage {
     ServiceMissing,
@@ -67,7 +67,7 @@ enum UpdateStatusMessage {
 }
 
 impl UpdateStatusMessage {
-    /// 判断该状态是否代表需要警示或用户介入的错误语义。
+    /// Reports whether this state carries an error semantic requiring warning or user intervention.
     ///
     /// @author kongweiguang
     pub(super) const fn is_error(&self) -> bool {
@@ -83,7 +83,7 @@ impl UpdateStatusMessage {
         )
     }
 
-    /// 按当前全局界面语言即时生成用户可见状态文案。
+    /// Generates user-visible status copy on demand in the current global UI language.
     ///
     /// @author kongweiguang
     pub(super) fn text(&self) -> String {
@@ -176,7 +176,7 @@ impl UpdateStatusMessage {
     }
 }
 
-/// 需要退出保护的安装和重启动作作为类型化意图交给 Root 处理。
+/// Install and restart actions requiring exit protection are handed to Root as typed intents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdatesEvent {
     InstallRequested {
@@ -216,7 +216,7 @@ enum UpdatePanelState {
     },
 }
 
-/// 仅保存服务返回的候选与已验签包句柄；网络、签名和安装逻辑都留在 application/infra。
+/// Only stores candidates and signed-package handles returned by the service; network, signature, and install logic stay in application/infra.
 pub struct UpdatesPanel {
     service: Option<UpdateService>,
     notifications: Option<Arc<DesktopNotificationService>>,
@@ -228,12 +228,12 @@ pub struct UpdatesPanel {
     pending_notification: Option<(u64, kerminal_application::updates::UpdateCandidateId)>,
     active_cancel: Option<CancellationToken>,
     cancel_requested: bool,
-    /// 设置页单步安装等待当前下载回执；只在签名验证成功后继续 Root 安装保护。
+    /// Single-step install in the settings page awaits the current download receipt; only after signature verification succeeds does it continue to Root's install protection.
     settings_auto_install: bool,
     check_generation: u64,
     active_check_generation: Option<u64>,
     in_flight_auto_check: Option<InFlightAutoCheck>,
-    /// 记录已发送过系统通知的候选版本号，避免周期复检对同一版本重复弹出系统通知。
+    /// Records candidate versions for which a system notification was already sent, avoiding repeated system notifications for the same version on periodic rechecks.
     last_notified_version: Option<String>,
     auto_check_enabled: bool,
     auto_check_startup_delay: Duration,
@@ -246,12 +246,12 @@ pub struct UpdatesPanel {
 impl EventEmitter<UpdatesEvent> for UpdatesPanel {}
 
 impl UpdatesPanel {
-    /// 只接收组合根提供的真实服务；None 明确呈现未配置状态且绝不伪造“已是最新版”。
+    /// Accepts only the real service provided by the composition root; None explicitly presents the unconfigured state and never fakes "already up to date".
     pub fn new(service: Option<UpdateService>, executor: ApplicationTaskExecutor) -> Self {
         Self::with_notifications(service, executor, None)
     }
 
-    /// 接收组合根共享的通知 service，避免更新面板另建通知策略或绕过用户偏好。
+    /// Takes the shared notification service from the composition root, so the update panel never invents its own notification policy or bypasses user preferences.
     pub fn with_notifications(
         service: Option<UpdateService>,
         executor: ApplicationTaskExecutor,
@@ -289,7 +289,7 @@ impl UpdatesPanel {
         }
     }
 
-    /// 判断当前面板状态是否携带错误语义，供顶栏与关于页同步投影。
+    /// Reports whether the current panel state carries an error semantic, for synchronized projection in the top bar and About page.
     ///
     /// @author kongweiguang
     pub(super) fn has_error_status(&self) -> bool {
@@ -298,14 +298,14 @@ impl UpdatesPanel {
             .is_some_and(UpdateStatusMessage::is_error)
     }
 
-    /// 按当前界面语言即时渲染状态详情文案。
+    /// Renders status detail copy on demand in the current UI language.
     ///
     /// @author kongweiguang
     pub(super) fn status_text(&self) -> Option<String> {
         self.status.as_ref().map(UpdateStatusMessage::text)
     }
 
-    /// 按当前界面语言即时拼接系统通知失败诊断文案。
+    /// Concatenates notification failure diagnostic copy on demand in the current UI language.
     ///
     /// @author kongweiguang
     pub(super) fn notification_error_text(&self) -> Option<String> {
@@ -320,7 +320,7 @@ impl UpdatesPanel {
         })
     }
 
-    /// 用户显式点击检查；若恰逢后台静默检查在途，直接接管为前台手动检查而不重复发起请求。
+    /// User explicitly clicked check; if a background silent check happens to be in flight, takes it over as a foreground manual check without issuing a duplicate request.
     ///
     /// @author kongweiguang
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
@@ -365,7 +365,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 发起一次不干扰前台 UI 的后台静默探测；在途期间保持原 `UpdatePanelState` 与错误现场不变。
+    /// Performs one silent background probe without disturbing foreground UI; keeps the original `UpdatePanelState` and error context intact while in flight.
     ///
     /// @author kongweiguang
     pub(super) fn begin_automatic_check(&mut self, cx: &mut Context<Self>) {
@@ -399,7 +399,7 @@ impl UpdatesPanel {
         self.spawn_check_task(service, executor, user_cancel, check_generation, cx);
     }
 
-    /// 统一投递检查请求至共享 `ApplicationTaskExecutor`，完成时按代次归属分发给前台或静默回执分支。
+    /// Dispatches check requests uniformly to the shared `ApplicationTaskExecutor`, routing completion by generation to foreground or silent receipt branches.
     ///
     /// @author kongweiguang
     fn spawn_check_task(
@@ -427,7 +427,7 @@ impl UpdatesPanel {
         .detach();
     }
 
-    /// 开始下载一个明确候选；进度由 application subscription 合并，UI 不依赖 Tokio 通道。
+    /// Starts downloading an explicit candidate; progress is merged by the application subscription, so the UI never depends on Tokio channels.
     pub fn download_update(&mut self, cx: &mut Context<Self>) {
         let Some(service) = &self.service else {
             return;
@@ -493,7 +493,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 取消检查或下载并保留运行态直到适配器完成有界收尾，避免 UI 报已取消而后台仍无人管理。
+    /// Cancels a check or download and keeps runtime state until the adapter finishes bounded cleanup, avoiding reporting "cancelled" in the UI while the background remains unmanaged.
     pub fn cancel_active_operation(&mut self, cx: &mut Context<Self>) {
         let Some(cancel) = &self.active_cancel else {
             return;
@@ -507,7 +507,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 安装必须先向 Root 请求 dirty-editor 退出保护，不在面板内直接调用平台安装器。
+    /// Install must first request dirty-editor exit protection from Root, never calling the platform installer directly inside the panel.
     pub fn request_install(&mut self, cx: &mut Context<Self>) {
         let UpdatePanelState::ReadyToInstall(update) = &self.state else {
             return;
@@ -522,7 +522,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 用户在 Root 脏状态保护中取消时退回可安装状态，保留已验签句柄供后续处理。
+    /// When the user cancels in Root's dirty-state protection, returns to the installable state and preserves the signed handle for later handling.
     pub fn cancel_install_guard(&mut self, update_id: DownloadedUpdateId, cx: &mut Context<Self>) {
         let UpdatePanelState::AwaitingInstallGuard(update) = &self.state else {
             return;
@@ -535,7 +535,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 仅在 Root 完成编辑器保护和 workspace 保存后进入 desktop 安装状态，不调用安装器。
+    /// Enters the desktop install state only after Root completes editor protection and workspace save, without invoking the installer.
     pub fn begin_host_install(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -560,7 +560,7 @@ impl UpdatesPanel {
         true
     }
 
-    /// desktop 完成 quiesce、安装及必要重启后回报结果；失败状态明确标记后台服务已停止。
+    /// Desktop reports results after quiesce, install, and any necessary restart; failure states explicitly mark the background service as stopped.
     pub fn finish_host_install(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -601,7 +601,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 安装已完成但新进程启动失败时绑定原下载身份，禁止误报成安装失败或安全重试。
+    /// When install completed but launching the new process failed, binds to the original download identity, never misreporting as install failure or safe retry.
     pub fn report_host_restart_failure(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -621,7 +621,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// Windows 安装器保持原进程后若 listener 无法恢复，保留安装回执并关闭同句柄重试入口。
+    /// If the listener cannot recover after the Windows installer keeps the original process, keeps the install receipt and closes retry entry for the same handle.
     pub fn report_host_listener_recovery_failure(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -646,7 +646,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 只允许对端口证明无副作用的失败复用原句柄；重试直达已quiesce的桌面宿主。
+    /// Reuse of the original handle is allowed only for failures that the port proves side-effect-free; retry goes straight to the already-quiesced desktop host.
     pub fn retry_host_install(&mut self, cx: &mut Context<Self>) {
         if !can_retry_host_install(&self.state) {
             return;
@@ -664,7 +664,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 结果未知时只允许退出人工处理，避免用户误把不确定提交再次发送给安装器。
+    /// When the outcome is unknown, only allows exiting for manual handling, preventing the user from resending an uncertain commit to the installer.
     pub fn exit_after_update_failure(&mut self, cx: &mut Context<Self>) {
         if !can_exit_after_install_failure(&self.state) {
             return;
@@ -680,7 +680,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 释放已验签暂存包；失败时保留可见状态并允许用户重试丢弃或重新请求安装。
+    /// Releases the staged signed package; on failure keeps visible state and lets the user retry discarding or re-requesting install.
     pub fn discard_download(&mut self, cx: &mut Context<Self>) {
         let UpdatePanelState::ReadyToInstall(update) = &self.state else {
             return;
@@ -704,7 +704,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 提供 busy 检查以防 GPUI 连续点击重复提交同一个 updater transition。
+    /// Provides a busy check so rapid GPUI clicks cannot submit the same updater transition twice.
     fn is_busy(&self) -> bool {
         matches!(
             &self.state,
@@ -716,7 +716,7 @@ impl UpdatesPanel {
         )
     }
 
-    /// desktop 已接管安装或停止后台服务后禁止再次提交需要 application executor 的操作。
+    /// Once desktop has taken over install or stopped background service, no further operations requiring the application executor may be submitted.
     fn is_host_terminal(&self) -> bool {
         matches!(
             &self.state,
@@ -727,7 +727,7 @@ impl UpdatesPanel {
         )
     }
 
-    /// 只消费匹配代次一次；分别处理前台手动检查与后台静默探测，避免后台离线或刷新篡改前台操作上下文。
+    /// Consumes a matching generation only once; handles foreground manual checks and background silent probes separately, so offline/refresh in the background never tampers with foreground operation context.
     ///
     /// @author kongweiguang
     fn finish_check(
@@ -825,13 +825,13 @@ impl UpdatesPanel {
                     cx.notify();
                 }
                 Err(_) => {
-                    // 后台静默探测遭遇离线或瞬时错误时完全保持原状：既保留已发现的候选版本，也不抹掉此前手动检查的错误提示。
+                    // On offline or transient errors, background silent probes leave everything untouched: preserving both the already discovered candidate and any earlier manual check error hint.
                 }
             }
         }
     }
 
-    /// 将通知投递到应用共享 runtime；OS adapter 的失败只写单独诊断，不改候选或检查结果。
+    /// Delivers notifications to the application's shared runtime; OS adapter failures only write separate diagnostics, never changing the candidate or check result.
     fn send_update_available_notification(
         &mut self,
         candidate: UpdateCandidate,
@@ -857,7 +857,7 @@ impl UpdatesPanel {
         .detach();
     }
 
-    /// 保留通知失败的安全公开文案，同时确保迟到通知结果不影响另一条候选。
+    /// Keeps safe public copy for notification failures while ensuring late notification results never affect another candidate.
     fn finish_update_notification(
         &mut self,
         check_generation: u64,
@@ -878,7 +878,7 @@ impl UpdatesPanel {
         }
     }
 
-    /// 只更新仍对应同一候选的下载进度，忽略过期订阅通知。
+    /// Updates download progress only for the same candidate still displayed, ignoring stale subscription notifications.
     fn set_download_progress(
         &mut self,
         candidate_id: kerminal_application::updates::UpdateCandidateId,
@@ -892,7 +892,7 @@ impl UpdatesPanel {
         }
     }
 
-    /// 取消与成功回执竞争时释放已验签句柄，确保不会自动进入安装保护。
+    /// When cancel races a success receipt, releases the signed handle so automatic entry into install protection never happens.
     fn finish_download(
         &mut self,
         candidate: UpdateCandidate,
@@ -933,7 +933,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 只有释放成功才清除包句柄；失败结果保留可重试引用。
+    /// Clears the package handle only when release succeeds; failure results keep a retryable reference.
     fn finish_discard(
         &mut self,
         update: DownloadedUpdate,
@@ -955,7 +955,7 @@ impl UpdatesPanel {
 }
 
 impl Drop for UpdatesPanel {
-    /// 面板关闭时协作取消前台检查/下载以及仍在途的后台静默探测；共享 executor 仍负责监督后台任务收尾。
+    /// On panel close, cooperatively cancels foreground checks/downloads and any in-flight background silent probe; the shared executor still supervises background task cleanup.
     fn drop(&mut self) {
         if let Some(cancel) = &self.active_cancel {
             cancel.cancel();
@@ -966,12 +966,12 @@ impl Drop for UpdatesPanel {
     }
 }
 
-/// 通过工作台共用 locale 选择更新界面的双语文案，不在 feature 内探测系统语言。
+/// Selects bilingual copy for the update UI via the workbench's shared locale, never probing the system language inside the feature.
 fn localized(zh_cn: &str, en_us: &str) -> String {
     crate::locale::text(zh_cn, en_us).to_string()
 }
 
-/// 把 adapter 的不可用原因映射成简洁双语提示，不暴露源地址或密钥。
+/// Maps adapter unavailability reasons to concise bilingual hints without exposing source URLs or keys.
 fn localized_unavailable(reason: &'static str) -> String {
     match reason {
         "此构建没有有效的更新源或签名公钥" => localized(
@@ -990,7 +990,7 @@ fn localized_unavailable(reason: &'static str) -> String {
     }
 }
 
-/// 只允许当前 checking 代次完成一次；迟到或重复回调不能再发出通知任务。
+/// Allows only one completion of the current checking generation; late or duplicate callbacks cannot emit another notification task.
 fn take_check_operation(
     active_generation: &mut Option<u64>,
     state: &UpdatePanelState,
@@ -1005,7 +1005,7 @@ fn take_check_operation(
     true
 }
 
-/// 只有未取消且真实返回候选的检查才可产生一次更新提醒。
+/// Only an uncancelled check that actually returns a candidate may produce one update notification.
 fn notification_candidate_for_check(
     result: &kerminal_application::AppResult<Option<UpdateCandidate>>,
     was_cancelled: bool,
@@ -1016,7 +1016,7 @@ fn notification_candidate_for_check(
     result.as_ref().ok()?.as_ref().cloned()
 }
 
-/// 使用通知 service 自己的窗口状态和策略，不在 UI 复制设置过滤或阻塞系统调用。
+/// Uses the notification service's own window state and policy, never duplicating settings filtering or blocking system calls in the UI.
 async fn notify_update_available(
     notifications: &DesktopNotificationService,
     version: &str,
@@ -1034,7 +1034,7 @@ async fn notify_update_available(
         .await
 }
 
-/// 只为仍显示的同一候选保留通知错误；检查结果和候选状态保持只读不变。
+/// Keeps notification errors only for the same candidate still displayed, leaving check results and candidate state read-only.
 fn update_notification_diagnostic(
     pending: Option<(u64, kerminal_application::updates::UpdateCandidateId)>,
     requested_generation: u64,
@@ -1050,12 +1050,12 @@ fn update_notification_diagnostic(
         .map(|error| error.public_message().to_owned())
 }
 
-/// 只接收当前正在重启的下载身份，忽略宿主迟到或重复的旧安装回执。
+/// Accepts only the download identity currently restarting, ignoring late or duplicate old install receipts from the host.
 fn restart_failure_matches(state: &UpdatePanelState, requested: DownloadedUpdateId) -> bool {
     matches!(state, UpdatePanelState::RestartPending(update) if update.id == requested)
 }
 
-/// listener 失效回执只允许覆盖同一正在处理的安装，不接收迟到或无关回执。
+/// Listener-failure receipts may only override the same in-progress install, never late or unrelated receipts.
 fn listener_recovery_failure_matches(
     state: &UpdatePanelState,
     requested: DownloadedUpdateId,
@@ -1063,7 +1063,7 @@ fn listener_recovery_failure_matches(
     matches!(state, UpdatePanelState::Installing(update) if update.id == requested)
 }
 
-/// 只对明确无副作用安装失败开放同一已验签句柄的重试。
+/// Allows retry with the same signed handle only for explicitly side-effect-free install failures.
 fn can_retry_host_install(state: &UpdatePanelState) -> bool {
     matches!(
         state,
@@ -1074,7 +1074,7 @@ fn can_retry_host_install(state: &UpdatePanelState) -> bool {
     )
 }
 
-/// 更新检查只允许空闲、无更新和候选态，保留已验签包及所有安装终态句柄。
+/// Update checks are allowed only in idle, no-update, and candidate states, preserving signed packages and all install terminal-state handles.
 fn can_check_for_updates(state: &UpdatePanelState) -> bool {
     matches!(
         state,
@@ -1082,7 +1082,7 @@ fn can_check_for_updates(state: &UpdatePanelState) -> bool {
     )
 }
 
-/// Root 退出门禁只应从失败状态接受退出请求，其他状态不暴露失败恢复动作。
+/// Root's exit gate should accept exit requests only from failure states; other states expose no failure recovery actions.
 fn can_exit_after_install_failure(state: &UpdatePanelState) -> bool {
     matches!(
         state,
@@ -1090,7 +1090,7 @@ fn can_exit_after_install_failure(state: &UpdatePanelState) -> bool {
     )
 }
 
-/// 设置页一次点击只接受候选下载或已验签包安装，其他状态不能覆盖运行中的事务。
+/// One click in the settings page accepts only candidate download or signed-package install; other states cannot override running transactions.
 fn settings_install_step(state: &UpdatePanelState) -> SettingsInstallStep {
     match state {
         UpdatePanelState::Available(_) => SettingsInstallStep::DownloadThenInstall,
@@ -1099,7 +1099,7 @@ fn settings_install_step(state: &UpdatePanelState) -> SettingsInstallStep {
     }
 }
 
-/// 消费单次自动安装意图；取消或失败后清空意图，下一次尝试必须来自新的用户操作。
+/// Consumes a one-shot auto-install intent; after cancel or failure the intent is cleared and the next attempt must come from a new user action.
 fn take_settings_auto_install_after_download(
     settings_install_requested: &mut bool,
     cancellation_requested: bool,
@@ -1115,7 +1115,7 @@ enum SettingsInstallStep {
     Ignore,
 }
 
-/// 把稳定错误类别映射成更新场景的双语安全提示，不展示底层 URL 或路径。
+/// Maps stable error categories to bilingual safe hints for the update scenario, never showing underlying URLs or paths.
 fn localized_error_code(code: PublicErrorCode) -> String {
     let (zh_cn, en_us) = match code {
         PublicErrorCode::Invalid => ("更新请求无效。", "The update request is invalid."),
@@ -1144,12 +1144,12 @@ fn localized_error_code(code: PublicErrorCode) -> String {
     localized(zh_cn, en_us)
 }
 
-/// 从 `AppError` 提取公开错误码并生成双语安全提示。
+/// Extracts the public error code from `AppError` and generates a bilingual safe hint.
 fn localized_error(error: &AppError) -> String {
     localized_error_code(error.public_code())
 }
 
-/// 在 listener 恢复失败后保留原安装分类，避免安全提示遮住安装器的实际回执。
+/// Keeps the original install classification after listener recovery failure, so the safe hint never hides the installer's actual receipt.
 fn install_result_summary(result: &UpdateInstallResult) -> String {
     match result {
         UpdateInstallResult::Installed(_) => localized(
@@ -1177,7 +1177,7 @@ fn install_result_summary(result: &UpdateInstallResult) -> String {
     }
 }
 
-/// 把字节数投影为界面摘要，不依赖包大小一定可由服务端提供。
+/// Projects byte counts into a UI summary without assuming the server always supplies package size.
 fn format_progress(progress: UpdateProgress) -> String {
     match progress.total_bytes {
         Some(total) if total > 0 => {
@@ -1201,7 +1201,7 @@ fn format_progress(progress: UpdateProgress) -> String {
     }
 }
 
-/// 使用人类可读的二进制单位显示进度，避免在界面暴露不必要的原始 byte 数。
+/// Displays progress in human-readable binary units, avoiding unnecessary raw byte counts in the UI.
 fn format_bytes(value: u64) -> String {
     const KIB: u64 = 1024;
     const MIB: u64 = KIB * 1024;

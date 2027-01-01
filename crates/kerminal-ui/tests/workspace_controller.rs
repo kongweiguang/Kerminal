@@ -1,4 +1,4 @@
-//! 工作区 reducer 覆盖恢复投影、资源提交门禁与 Missing/CAS 保存闭环。
+//! The workspace reducer covers the processes of restoring projections, submitting resources through the gate, and maintaining an end-to-end process for saving data.
 //!
 //! @author kongweiguang
 
@@ -29,17 +29,17 @@ use kerminal_ui::features::{
     },
 };
 
-/// 测试使用固定的不透明业务 ID，避免随机值让失败用例难以定位。
+/// Use a fixed, opaque business ID during testing to avoid random values that could make failed use cases difficult to locate.
 fn pane_id(raw: &str) -> PaneId {
     PaneId::parse(raw).expect("valid pane ID")
 }
 
-/// 测试使用固定的不透明业务 ID，验证旧 v3 ID 不要求 UUID 格式。
+/// The test uses a fixed, opaque business ID to verify that the old v3 ID does not require a UUID format.
 fn tab_id(raw: &str) -> TabId {
     TabId::parse(raw).expect("valid tab ID")
 }
 
-/// 组装本地 pane 的完整领域 DTO，目标显式化以便恢复状态机安全判断。
+/// Compiled the complete domain DTO for the local pane. The target has been explicitly defined to ensure safe state restoration during the transition process.
 fn local_pane(id: &str) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id: pane_id(id),
@@ -65,7 +65,7 @@ fn local_pane(id: &str) -> WorkspaceSessionPane {
     }
 }
 
-/// 构造单 pane terminal tab，所有测试都共享同一组 pane/tab 身份约束。
+/// A single-pane terminal tab is created, where all tests share the same set of pane/tab identity constraints.
 fn terminal_tab(id: &str, title: &str, pane: &PaneId) -> WorkspaceSessionTab {
     WorkspaceSessionTab::Terminal {
         id: tab_id(id),
@@ -76,7 +76,7 @@ fn terminal_tab(id: &str, title: &str, pane: &PaneId) -> WorkspaceSessionTab {
     }
 }
 
-/// 生成有效快照，避免测试通过手写 JSON 绕过 typed codec 的约束。
+/// Generate a valid snapshot to avoid passing the test using handwritten JSON, thereby circumventing the constraints of the typed codec.
 fn one_terminal_snapshot() -> WorkspaceSessionSnapshot {
     let pane = local_pane("pane-a");
     WorkspaceSessionSnapshot {
@@ -90,7 +90,7 @@ fn one_terminal_snapshot() -> WorkspaceSessionSnapshot {
     }
 }
 
-/// 构造完整 UI 中含 transient pane 的分屏及其可持久化投影，供 CAS 边界测试复用。
+/// Construct a split pane with a transient pane within the complete UI, and ensure that this split pane can be persistently projected for reuse in CAS boundary testing.
 fn mixed_split_snapshots() -> (WorkspaceSessionSnapshot, WorkspaceSessionSnapshot) {
     let saved_host = HostId::new();
     let external_host = HostId::parse("external:temporary-target").expect("valid external ID");
@@ -154,12 +154,12 @@ fn mixed_split_snapshots() -> (WorkspaceSessionSnapshot, WorkspaceSessionSnapsho
     (full, projected)
 }
 
-/// 构造不含终端资源的 transfer tab，便于在保存期间触发有效的 persistent 选择变化。
+/// Create a transfer tab that does not contain any terminal resources, afin to trigger effective persistent selection changes during the saving process.
 fn transfer_tab() -> WorkspaceSessionTab {
     transfer_tab_with("tab-transfer", "Transfer", None)
 }
 
-/// 构造可指定身份和分组的非终端标签，批量关闭测试不需要伪造 pane 资源。
+/// It is possible to create non-terminal tags that can be assigned specific identities and groups. For batch shutdowns, there is no need to manipulate the pane resources at all.
 fn transfer_tab_with(id: &str, title: &str, group_id: Option<&str>) -> WorkspaceSessionTab {
     WorkspaceSessionTab::SftpTransfer {
         id: tab_id(id),
@@ -179,7 +179,7 @@ fn transfer_tab_with(id: &str, title: &str, group_id: Option<&str>) -> Workspace
     }
 }
 
-/// 构造一组有序标签与空组，保持终端 pane 单一 owner 以验证只变更标签 reducer。
+/// Create a set of ordered labels and an empty group. Ensure that the terminal pane has a single owner, so that only the label reducers can be modified.
 fn grouped_tabs_snapshot() -> WorkspaceSessionSnapshot {
     let mut snapshot = one_terminal_snapshot();
     let group_id = WorkspaceTabGroupId::parse("group-a").unwrap();
@@ -205,7 +205,7 @@ fn grouped_tabs_snapshot() -> WorkspaceSessionSnapshot {
     snapshot
 }
 
-/// 模拟 Root 在另一个终端创建成功后同步完整快照，保留明确目标和新的稳定 pane ID。
+/// After the simulation of the Root is successfully created in another terminal, synchronize the complete snapshot. Keep the specific target and the new stable pane ID.
 fn snapshot_with_second_local_terminal(
     snapshot: &WorkspaceSessionSnapshot,
 ) -> WorkspaceSessionSnapshot {
@@ -221,7 +221,7 @@ fn snapshot_with_second_local_terminal(
     next
 }
 
-/// 模拟保存期间第二个外部 pane 创建完成；它必须留在完整 UI 快照且不进入 durable projection。
+/// The second external pane has been created during the simulation save period. It must remain within the complete UI snapshot and does not enter the durable projection.
 fn snapshot_with_second_transient_pane(
     snapshot: &WorkspaceSessionSnapshot,
 ) -> WorkspaceSessionSnapshot {
@@ -256,7 +256,7 @@ fn snapshot_with_second_transient_pane(
     next
 }
 
-/// 从 typed 快照生成可读文档，revision 始终由调用方作为独立 CAS 输入。
+/// Generate readable documents from typed snapshots. The revision is always provided by the caller as an independent CAS input.
 fn document_for(snapshot: &WorkspaceSessionSnapshot) -> WorkspaceSessionDocument {
     let mut document = WorkspaceSessionDocument::empty_v3();
     document
@@ -265,7 +265,7 @@ fn document_for(snapshot: &WorkspaceSessionSnapshot) -> WorkspaceSessionDocument
     document
 }
 
-/// 从缺失 session 首次创建资源后仍以 Missing CAS 保存，绝不虚构旧 revision。
+/// Even after the resource is created for the first time during a missing session, it will still be saved with the “Missing CAS” status. No fake old revisions will be created under any circumstances.
 #[test]
 fn missing_baseline_synchronizes_created_tab_and_keeps_no_clobber_cas() {
     let mut controller = WorkspaceController::from_missing().unwrap();
@@ -296,7 +296,7 @@ fn missing_baseline_synchronizes_created_tab_and_keeps_no_clobber_cas() {
     );
 }
 
-/// transient pane 仍保留在完整工作区；CAS 只提交过滤后的分屏且回执后状态 clean。
+/// The transient pane remains in the full workspace; the CAS only submits the filtered split pane, and the status after the receipt is “clean”.
 /// @author kongweiguang
 #[test]
 fn projected_save_keeps_transient_split_visible_and_clean() {
@@ -337,7 +337,7 @@ fn projected_save_keeps_transient_split_visible_and_clean() {
     assert!(!controller.has_unsaved_or_pending_work());
 }
 
-/// transient-only 变化经投影与持久化基线相等时无 I/O，不移除界面里的运行资源。
+/// When the changes are transient-only, there is no I/O involved after they are projected and merged with the persistent baseline. The running resources within the interface remain intact.
 #[test]
 fn transient_only_projection_cleans_working_state_without_save_request() {
     let (full, projected) = mixed_split_snapshots();
@@ -363,7 +363,7 @@ fn transient_only_projection_cleans_working_state_without_save_request() {
     assert!(!controller.has_unsaved_or_pending_work());
 }
 
-/// 保存期间发生新的 persistent 选择后，旧回执只确认旧请求快照并保留 dirty 状态。
+/// When a new persistent selection occurs during the saving process, the old receipt only confirms the old request snapshot and retains the dirty state.
 /// @author kongweiguang
 #[test]
 fn projected_save_receipt_does_not_clean_changes_made_while_saving() {
@@ -403,7 +403,7 @@ fn projected_save_receipt_does_not_clean_changes_made_while_saving() {
     assert!(controller.has_unsaved_or_pending_work());
 }
 
-/// 保存 A 期间允许 Root 同步资源 B；A 的旧回执只确认 A，B 仍可按新 revision 再保存。
+/// During the process of saving A, root is allowed to synchronize resources related to B. The old receipts from A only confirm A’s actions; B can still save the data using the new version.
 /// @author kongweiguang
 #[test]
 fn resource_ack_during_save_is_preserved_and_remains_dirty_until_next_cas() {
@@ -453,7 +453,7 @@ fn resource_ack_during_save_is_preserved_and_remains_dirty_until_next_cas() {
     assert_eq!(second_request.desired_snapshot, acknowledged_snapshot);
 }
 
-/// transient pane B 在投影保存 A 时到达；A 回执不丢资源，投影等于新基线后不重复写盘。
+/// The transient pane B arrives when projection saves A. The A reply does not consume any resources, and the projection is updated to the new baseline without requiring additional disk writes.
 /// @author kongweiguang
 #[test]
 fn transient_resource_ack_during_projected_save_stays_visible_without_extra_cas() {
@@ -504,7 +504,7 @@ fn transient_resource_ack_during_projected_save_stays_visible_without_extra_cas(
     assert!(!controller.has_unsaved_or_pending_work());
 }
 
-/// 保存回执采用实际合并文档，后续 UI 意图必须继承另一写入者新增的未知字段。
+/// The receipt is saved in the form of an actual merged document. Any subsequent changes to the UI must inherit the unknown fields added by the other writer.
 ///
 /// @author kongweiguang
 #[test]
@@ -558,7 +558,7 @@ fn saved_merged_document_becomes_the_next_controller_cas_baseline() {
     );
 }
 
-/// 未知提交按投影回读确认；UI 继续显示 transient pane，且其 HostId 不进入持久化基线。
+/// The unknown submission is confirmed through read-back. The UI continues to display the transient pane, and its HostId does not enter the persistent baseline.
 #[test]
 fn projected_unknown_readback_confirms_save_without_replacing_full_ui_snapshot() {
     let (full, projected) = mixed_split_snapshots();
@@ -596,7 +596,7 @@ fn projected_unknown_readback_confirms_save_without_replacing_full_ui_snapshot()
     assert_eq!(controller.snapshot(), &full);
 }
 
-/// 冲突覆盖必须重新提供安全投影，不能把当前 UI 快照中的 external HostId 写入候选文档。
+/// In cases of conflicts, the secure projection must be provided again. The external HostId from the current UI snapshot cannot be written into the candidate document.
 #[test]
 fn conflict_overwrite_persists_projection_without_external_identity() {
     let (full, projected) = mixed_split_snapshots();
@@ -641,7 +641,7 @@ fn conflict_overwrite_persists_projection_without_external_identity() {
     assert_eq!(controller.snapshot(), &full);
 }
 
-/// 运行态快照同步不能越过仍未确认的真实 session 创建/关闭操作。
+/// The snapshot synchronization in the running state cannot bypass the operations related to the creation/closure of real sessions that have not yet been confirmed.
 #[test]
 fn runtime_sync_is_rejected_while_resource_operation_is_pending() {
     let snapshot = one_terminal_snapshot();
@@ -665,7 +665,7 @@ fn runtime_sync_is_rejected_while_resource_operation_is_pending() {
     assert!(controller.pending_resource_operation().is_some());
 }
 
-/// 冲突后仍禁止 Root 同步快照覆盖并发决策，直到用户显式读回或确认覆盖。
+/// After the conflict, root synchronization of snapshot overwriting and concurrent decisions is still prohibited, until the user explicitly reads back or confirms the overwriting.
 #[test]
 fn runtime_sync_remains_rejected_after_conflict() {
     let base = one_terminal_snapshot();
@@ -689,7 +689,7 @@ fn runtime_sync_remains_rejected_after_conflict() {
     assert!(controller.synchronize_snapshot(base).is_err());
 }
 
-/// 保存冲突与异步分屏并发时，资源成功回执不得把冲突降级为普通 dirty 状态。
+/// When saving conflicts and asynchronous split pane concurrency, resource success receipts must not downgrade the conflicts to the normal "dirty" state.
 #[test]
 fn resource_success_preserves_conflict_from_in_flight_save() {
     let base = one_terminal_snapshot();
@@ -737,7 +737,7 @@ fn resource_success_preserves_conflict_from_in_flight_save() {
     assert_eq!(controller.snapshot().terminal_panes.len(), 2);
 }
 
-/// 分屏候选只在 Root 确认新 session 创建后提交，失败可重试或放弃且旧布局不变。
+/// The split pane candidates are only submitted after the new session is confirmed by the Root. If it fails, you can try again or give up, and the old layout remains unchanged.
 #[test]
 fn split_commits_only_after_resource_success_and_failure_can_be_discarded() {
     let snapshot = one_terminal_snapshot();
@@ -821,8 +821,10 @@ fn split_commits_only_after_resource_success_and_failure_can_be_discarded() {
     );
 }
 
-/// 失败候选仍占用资源槽时，用户必须能切换标签/焦点查看失败；选择要镜像进候选，
-/// 重试成功提交的也应是最后选择，而不是把界面拉回失败发生时的标签。
+/// When failed candidates still occupy resource slots, users must be able to switch between
+/// different tags/focus points to view the failed entries. The entries selected for mirroring
+/// should be the last ones to be chosen. It’s important not to revert back to the state where the
+/// interface was in when the failure occurred.
 ///
 /// @author kongweiguang
 #[test]
@@ -880,7 +882,7 @@ fn failed_split_pending_allows_selection_and_commits_latest_selection() {
     assert_eq!(candidate.active_tab_id, Some(tab_id("tab-a")));
     assert_eq!(candidate.focused_pane_id, Some(pane_id("pane-a")));
 
-    // 结构性事件仍由原资源门禁拒绝，不能借失败候选修改布局或分组。
+    // Structural events still involve the original resource gate refusing to allow modifications to the layout or grouping due to failures.
     assert!(
         controller
             .apply_tab_event(WorkspaceTabEvent::Reorder {
@@ -901,8 +903,8 @@ fn failed_split_pending_allows_selection_and_commits_latest_selection() {
     assert_eq!(controller.snapshot().terminal_panes.len(), 3);
 }
 
-/// failed ClosePane 期间用户切到另一个标签，重试成功必须保留用户当前标签与焦点，
-/// 不能把关闭开始时的候选选择再次持久化回去。
+/// During a failed ClosePane operation, if the user switches to another tab, the current tab and
+/// focus must be retained. It is not possible to restore the previously selected option again.
 ///
 /// @author kongweiguang
 #[test]
@@ -979,8 +981,9 @@ fn failed_close_pane_retry_preserves_tab_selected_during_failure() {
     );
 }
 
-/// failed CloseTab 期间用户切到未被关闭的标签，重试成功仍应停留在该标签，
-/// 而不是回退到关闭发起时持有的另一个标签。
+/// During a failed CloseTab operation, the user switches to a tab that is not closed. Even if the
+/// retry succeeds, the user should remain on that tab instead of falling back to another tab that
+/// was held at the time of the original close operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -1044,8 +1047,9 @@ fn failed_close_tab_retry_preserves_other_tab_selected_during_failure() {
     );
 }
 
-/// 当前焦点仍指向已被关闭的 pane 时，重试提交不能保留失效焦点，
-/// 应回退到候选内首个幸存 pane 并保持机器选择一致。
+/// When the current focus is still set to a pane that has been closed, retrying the submission will
+/// not retain the invalid focus. Instead, it should revert to the first surviving pane among the
+/// candidates, ensuring consistent machine selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -1116,7 +1120,7 @@ fn failed_close_pane_retry_does_not_focus_removed_pane() {
     );
 }
 
-/// 未报告实时目录的 shell 仍使用原参数；公开分屏入口不能绕过已有资源操作门禁。
+/// Shells that do not report the real-time directory still use the original parameters; public split pane access cannot bypass existing resource operations for gate management.
 ///
 /// @author kongweiguang
 #[test]
@@ -1163,7 +1167,7 @@ fn split_without_live_directory_preserves_saved_directory_and_pending_guard() {
     }
 }
 
-/// 指定主机分屏清除来源目录并生成独立 target pane，失败仍复用 CreatePane 的重试/放弃边界。
+/// Failed to clear the source directory in the specified host’s split pane and create a separate target pane. The retry/abandonment boundary still uses the CreatePane method.
 ///
 /// @author kongweiguang
 #[test]
@@ -1239,7 +1243,7 @@ fn explicit_host_split_uses_target_parameters_and_keeps_failure_recoverable() {
     assert_eq!(controller.snapshot().terminal_panes.len(), 1);
 }
 
-/// 只有 picker 的显式确认才允许调用目标分屏用例；取消意图与无效来源均不预留资源。
+/// Only when the picker explicitly confirms it is allowed to call the target split pane use case; both cancel intentions and invalid sources do not reserve resources.
 #[test]
 fn target_picker_request_and_stale_source_do_not_create_panes() {
     let snapshot = one_terminal_snapshot();
@@ -1275,7 +1279,7 @@ fn target_picker_request_and_stale_source_do_not_create_panes() {
     assert_eq!(controller.snapshot().terminal_panes.len(), 1);
 }
 
-/// 本地默认 shell 与不支持的历史目标不能进入“选择目标”分屏，避免静默回退到默认终端。
+/// The local default shell and historical targets that are not supported cannot access the "Select Target" split pane, to avoid silently falling back to the default terminal.
 #[test]
 fn target_split_rejects_default_local_and_unavailable_targets() {
     let snapshot = one_terminal_snapshot();
@@ -1310,7 +1314,7 @@ fn target_split_rejects_default_local_and_unavailable_targets() {
     assert_eq!(controller.snapshot().terminal_panes.len(), 1);
 }
 
-/// 恢复计划保留多级 pane、transfer、workspace file 与 group，不给非终端 tab 造 layout。
+/// The recovery plan retains multiple-level panes, transfer functions, workspace files, and groups. It does not create any layouts for those elements that are not part of the terminal interface.
 #[test]
 fn restore_plan_and_projection_preserve_all_supported_tab_kinds() {
     let pane_a = local_pane("pane-a");
@@ -1417,7 +1421,7 @@ fn restore_plan_and_projection_preserve_all_supported_tab_kinds() {
     assert!(projections[2].layout.is_none());
 }
 
-/// 文件工作区复用文件恢复种类但不制造 pane，激活和改名仍由同一 reducer 持有。
+/// The file workspace reuses the file recovery types, but does not create panes. The activation and renaming are still handled by the same reducer.
 /// @author kongweiguang
 #[test]
 fn file_workspace_restore_projection_and_activation_preserve_owner_identity() {
@@ -1496,7 +1500,7 @@ fn file_workspace_restore_projection_and_activation_preserve_owner_identity() {
     assert!(owner.tab_group_id().is_some());
 }
 
-/// Root 的真实回执被错误 pane/tab ID 关联时拒绝，不能提交过期布局候选。
+/// When the real receipt of the Root is associated with an incorrect pane/tab ID, it is rejected, and expired layout candidates cannot be submitted.
 #[test]
 fn stale_resource_receipt_cannot_commit_split_candidate() {
     let snapshot = one_terminal_snapshot();
@@ -1533,7 +1537,7 @@ fn stale_resource_receipt_cannot_commit_split_candidate() {
     );
 }
 
-/// 标签切换更新活跃 pane/目标并写入 dirty 状态，不重建 Root 的 session。
+/// Updates the active pane/target with the new label, and sets it in a dirty state. The Root session is not recreated.
 #[test]
 fn tab_activation_updates_typed_selection_and_save_candidate() {
     let mut snapshot = one_terminal_snapshot();
@@ -1583,7 +1587,7 @@ fn tab_activation_updates_typed_selection_and_save_candidate() {
     );
 }
 
-/// 标签重排和组迁移只修改 typed 快照，数组索引与 v3 稳定 group ID 保持一致。
+/// Tag rearrangement and group migration only modify the typed snapshots. The array indices remain consistent with the stable group IDs from version 3.
 #[test]
 fn tab_reorder_and_group_move_are_persistable_typed_changes() {
     let mut snapshot = one_terminal_snapshot();
@@ -1652,7 +1656,7 @@ fn tab_reorder_and_group_move_are_persistable_typed_changes() {
     assert_eq!(saved.terminal_tabs[1].tab_group_id(), Some(&expected_group));
 }
 
-/// 前后落点对源标签位于目标两侧都使用移除后的目标位置，避免拖动方向改变落点语义。
+/// For both the front and back drop points, the target positions used should be those after the removal of the original tags. This ensures that the direction of dragging does not affect the semantics of the drop points.
 ///
 /// @author kongweiguang
 #[test]
@@ -1731,7 +1735,7 @@ fn explicit_tab_drop_placement_is_stable_when_source_is_before_or_after_target()
     }
 }
 
-/// 显式前后落点在跨组时以稳定目标 ID 定位，迁移目标组归属且保持活动选择与 pane 身份。
+/// The explicit start and end points are determined based on the stable target ID during cross-group operations. The migration targets remain within their respective groups, while maintaining their active status and identity.
 ///
 /// @author kongweiguang
 #[test]
@@ -1842,7 +1846,7 @@ fn cross_group_drop_honors_placement_and_preserves_session_identity() {
     }
 }
 
-/// 拖入未分组标签会退出源组；最后成员离组时一并清理已无用户可见入口的组定义。
+/// If ungrouped tags are dragged in, the source group will be exited. When members leave the group, any group definitions that are no longer visible to users will also be cleared away.
 ///
 /// @author kongweiguang
 #[test]
@@ -1897,8 +1901,10 @@ fn drop_on_ungrouped_tab_cleans_the_empty_source_group() {
     );
 }
 
-/// 尾部空白把组内终端一次性移到未分组末尾，并只产生一代快照变更与一个 CAS 请求。
-/// 身份对照只清除预期改变的组引用，继续逐字段核对其余终端数据没有被重建或改绑。
+/// The trailing blank space moves all terminals within the group to the end of the ungrouped
+/// section, resulting in only one snapshot change and one CAS request. The identity comparison only
+/// removes the group references that are expected to be changed, while ensuring that the data of
+/// the remaining terminals is not recreated or reattached.
 ///
 /// @author kongweiguang
 #[test]
@@ -1987,7 +1993,7 @@ fn trailing_drop_ungroups_and_appends_after_existing_ungrouped_tabs_once() {
     );
 }
 
-/// 没有既有未分组标签时仍以单个意图把源移到投影末尾并清理空源组。
+/// Even when there are no ungrouped tags, the sources still will be placed at the end of the projection list. Additionally, empty source groups will be removed.
 ///
 /// @author kongweiguang
 #[test]
@@ -2050,7 +2056,7 @@ fn trailing_drop_works_without_existing_ungrouped_target() {
     assert!(controller.snapshot().tab_groups.contains_key(&group_b));
 }
 
-/// 已在未分组末尾的标签不生成持久化变更，过期源则失败关闭且不碰快照。
+/// Tags that are not grouped at the end will not generate persistent changes. Expired sources will fail and will not affect the snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -2101,7 +2107,7 @@ fn trailing_drop_at_end_is_noop_and_stale_source_is_unchanged() {
     assert!(controller.begin_save().unwrap().is_none());
 }
 
-/// 同组拖放只按命中标签排序，不清除仍在使用的组定义或改变任何资源身份。
+/// Drag-and-drop operations within the same group are sorted based on matching tags. No group definitions that are still in use will be removed, and no changes will be made to the identities of any resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -2152,7 +2158,7 @@ fn drop_within_same_group_reorders_without_changing_group_membership() {
     );
 }
 
-/// 自拖放与源/目标失效均不改变快照，保证迟到 UI 事件不会篡改新工作区状态。
+/// Both self-touch and source/target failures do not affect the snapshot, ensuring that late UI events do not alter the state of the new workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -2198,7 +2204,7 @@ fn self_or_stale_tab_drop_leaves_snapshot_unchanged() {
     assert_eq!(controller.snapshot(), &original);
 }
 
-/// 新建命名组进入既有 v3 聚合和 CAS 候选；重复名称返回可由 Root 显示的业务错误。
+/// Create a new named group. The system will then consider the existing v3 aggregation and CAS candidates for selection. If there are duplicate names, a business error will be reported, and the root node will be used to handle such errors.
 #[test]
 fn tab_group_creation_is_named_and_persistable() {
     let snapshot = one_terminal_snapshot();
@@ -2237,7 +2243,7 @@ fn tab_group_creation_is_named_and_persistable() {
     );
 }
 
-/// Chrome/Edge 穿插式分组：对中间标签建组保持原位，移入分组向目标组靠拢，整组支持按步或拖放穿插移动。
+/// Chrome/Edge Interlaced Groups: The intermediate tags are kept in their original positions when grouped together, and can be moved closer to the target group. The entire group can be moved around by stepping or dragging.
 ///
 /// @author kongweiguang
 #[test]
@@ -2254,7 +2260,7 @@ fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop()
     )
     .unwrap();
 
-    // 在中间标签 tab-b 上建组：原地成组，不跳到最左。
+    // Group the items under the middle tab-b: Group them in place, without moving to the far left.
     controller
         .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
             tab_id: tab_id("tab-b"),
@@ -2276,7 +2282,7 @@ fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop()
         ]
     );
 
-    // 将左侧普通标签 tab-a 移入 Middle 组：应加入组尾而非把整组拉去最左。
+    // Move the regular tab “tab-a” on the left side to the Middle group: It should be added at the end of the group, rather than being moved to the far left.
     controller
         .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
             tab_id: tab_id("tab-a"),
@@ -2297,7 +2303,7 @@ fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop()
         ]
     );
 
-    // 向右移动整组一步，穿插到 tab-c 右侧。
+    // Move the entire group to the right, so that it overlaps with the area on the right side of tab-c.
     controller
         .apply_tab_event(WorkspaceTabEvent::MoveGroupStep {
             group_id: middle_group_id.clone(),
@@ -2313,7 +2319,7 @@ fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop()
         vec!["tab-c", "tab-b", "tab-a", "tab-d"]
     );
 
-    // 将整组拖放到末尾普通标签 tab-d 之后。
+    // Drag and drop the entire group to the end of the ordinary tabs, under the tab-d label.
     controller
         .apply_tab_event(WorkspaceTabEvent::DropGroupOnTab {
             group_id: middle_group_id,
@@ -2331,7 +2337,7 @@ fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop()
     );
 }
 
-/// 菜单移出、移入它组、改建新组和单项关闭离开最后成员时均自动清理空组，且新建分组自动轮选不撞色。
+/// When a menu item is removed, moved to another group, reorganized into a new group, or the member who last used that item is no longer part of the group, the empty group will be automatically cleared. Additionally, when creating a new group, items will be randomly assigned to avoid color conflicts.
 ///
 /// @author kongweiguang
 #[test]
@@ -2346,7 +2352,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
     )
     .unwrap();
 
-    // 建第一个组（自动得 Blue）
+    // Creating the first group (automatically assigned to “Blue”).
     controller
         .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
             tab_id: tab_id("tab-a"),
@@ -2359,7 +2365,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
         Some(WorkspaceTabGroupColor::Blue)
     );
 
-    // 建第二个组（自动避开 Blue 选 Mint）
+    // Create a second group (automatically avoid Blue, choose Mint).
     controller
         .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
             tab_id: tab_id("tab-b"),
@@ -2373,7 +2379,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
         .unwrap();
     assert_eq!(second.color, Some(WorkspaceTabGroupColor::Mint));
 
-    // 自定义十六进制颜色规范为小写，非法值被拒绝
+    // The custom hexadecimal color specification must be in lowercase. Invalid values will be rejected.
     controller
         .apply_tab_event(WorkspaceTabEvent::SetGroupColor {
             group_id: second.id.clone(),
@@ -2393,7 +2399,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
             .is_err()
     );
 
-    // 菜单“移入它组”令 First 变空 -> 自动清理 First
+    // The "Move to Group" menu option empties the First folder -> Automatically clears First folder.
     controller
         .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
             tab_id: tab_id("tab-a"),
@@ -2407,7 +2413,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
             .contains_key(&WorkspaceTabGroupId::parse(&first_id).unwrap())
     );
 
-    // 菜单“移出分组”令 Second 逐个离开，最后成员离开时自动清理 Second
+    // The "Move out of group" option allows members to leave one by one. When the last member leaves, Second will be automatically cleared away.
     controller
         .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
             tab_id: tab_id("tab-a"),
@@ -2428,7 +2434,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
         .unwrap();
     assert!(controller.snapshot().tab_groups.is_empty());
 
-    // 从单成员组关闭最后标签 -> 提交关闭回执后自动清理空组
+    // Closing empty groups after the last tag is removed from a single-member group – submitting the cancellation request will automatically clean up those empty groups.
     controller
         .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
             tab_id: tab_id("tab-b"),
@@ -2453,7 +2459,7 @@ fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
     assert!(controller.snapshot().tab_groups.is_empty());
 }
 
-/// 分组顺序在 v3 中由标签首次出现顺序表达，重排会规范数组并保留组内标签顺序。
+/// In v3, the order of grouping is determined by the order in which the tags appear. Any rearrangements will result in a standardization of the array structure, while the order of tags within each group remains unchanged.
 #[test]
 fn group_order_is_derived_from_tabs_and_reordering_is_persistable() {
     let mut snapshot = one_terminal_snapshot();
@@ -2555,7 +2561,7 @@ fn group_order_is_derived_from_tabs_and_reordering_is_persistable() {
     assert!(controller.snapshot().tab_groups[&group_b].collapsed);
 }
 
-/// 标签改名、组元数据编辑和解组只改快照已知字段，不损失其他组属性或成员标签。
+/// Tag renaming, group metadata editing, and ungrouping only affect the fields known to the snapshot, without causing any loss of other group attributes or member tags.
 #[test]
 fn tab_group_metadata_and_ungroup_are_complete_typed_operations() {
     let snapshot = grouped_tabs_snapshot();
@@ -2610,7 +2616,7 @@ fn tab_group_metadata_and_ungroup_are_complete_typed_operations() {
     );
 }
 
-/// 批次失败停在当前标签；只接受原点击语义和剩余 ID，重试成功后再发起下一项。
+/// The batch processing failed at the current stage. Only those items with valid click semantics and remaining IDs will be processed. If the retry succeeds, the next task will be initiated.
 #[test]
 fn close_batch_stops_on_failure_and_retries_only_the_fixed_remainder() {
     let snapshot = grouped_tabs_snapshot();
@@ -2727,7 +2733,7 @@ fn close_batch_stops_on_failure_and_retries_only_the_fixed_remainder() {
     );
 }
 
-/// 空组不创建孤儿状态，明确“关闭组”即可删除其目录元数据。
+/// An empty group does not create orphaned objects. To delete the directory metadata associated with it, simply disable the group.
 #[test]
 fn closing_an_empty_group_deletes_its_metadata_without_resource_work() {
     let mut snapshot = grouped_tabs_snapshot();
@@ -2761,7 +2767,7 @@ fn closing_an_empty_group_deletes_its_metadata_without_resource_work() {
     assert!(controller.pending_resource_operation().is_none());
 }
 
-/// 确认弹层打开后若组成员发生变化，controller 拒绝旧点击快照而不关闭任何标签。
+/// After confirming that the popover is open, if the group members change, the controller will reject the old click snapshot without closing any tags.
 #[test]
 fn stale_close_group_snapshot_is_rejected_after_membership_changes() {
     let snapshot = grouped_tabs_snapshot();
@@ -2790,7 +2796,7 @@ fn stale_close_group_snapshot_is_rejected_after_membership_changes() {
     assert!(controller.pending_resource_operation().is_none());
 }
 
-/// 关闭右侧和关闭其他都必须采用显示顺序中的精确锚点快照，不能由 controller 扩大目标。
+/// To close the right side and other areas, it is necessary to use the exact anchor snapshot in the display order. The target cannot be expanded by the controller.
 #[test]
 fn close_right_and_close_others_require_exact_anchor_snapshots() {
     let snapshot = grouped_tabs_snapshot();
@@ -2853,7 +2859,7 @@ fn close_right_and_close_others_require_exact_anchor_snapshots() {
     ));
 }
 
-/// 组内菜单移动按稳定身份交换相邻成员，边界或过期组目标不改会话与布局 owner。
+/// In the layout, moving menus involves exchanging adjacent members based on stable identities. The boundaries or expiration targets of groups remain unchanged, as does the session and layout owner.
 ///
 /// @author kongweiguang
 #[test]
@@ -2931,7 +2937,7 @@ fn move_within_group_uses_stable_id_and_preserves_terminal_resources() {
     );
 }
 
-/// 组范围批量关闭复用逐项资源 ACK，并拒绝成员变化或伪造的保留组快照。
+/// Batchly disable reused resources within the group scope, and reject any changes or forged retention group snapshots.
 ///
 /// @author kongweiguang
 #[test]
@@ -3038,7 +3044,7 @@ fn group_scoped_close_batches_validate_membership_and_start_exact_targets() {
     assert!(stale_controller.pending_resource_operation().is_none());
 }
 
-/// 拖放候选仍复用 CAS 保存门禁；未知提交必须显式回读，确认未提交后才允许重试。
+/// The drag-and-drop candidates still reuse the CAS for saving the gate status; unknown submissions must be explicitly read-back. Only after confirming that no submission has been made can a retry be allowed.
 #[test]
 fn unknown_save_requires_readback_before_explicit_retry() {
     let mut controller = WorkspaceController::from_missing().unwrap();
@@ -3104,7 +3110,7 @@ fn unknown_save_requires_readback_before_explicit_retry() {
     );
 }
 
-/// 缺失目标在载入时明确失败； Root 不能将其当作默认本地目标重连。
+/// The missing target clearly failed during loading; the Root cannot be used as a default local target for reconnection.
 #[test]
 fn restore_status_preserves_unavailable_target_failure() {
     let mut snapshot = one_terminal_snapshot();

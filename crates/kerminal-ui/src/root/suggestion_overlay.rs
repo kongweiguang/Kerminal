@@ -1,4 +1,4 @@
-//! 终端建议的当前帧锚点和视觉让位策略。
+//! The current frame anchor point recommended by the terminal, along with the visual replacement strategy.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_terminal::snapshot::{RenderSnapshot, TerminalCursor};
 use super::command_suggestions::TerminalCommandSuggestionMenu;
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 滚动历史、选区或隐藏光标时不可从屏幕坐标推断当前输入位置。
+/// When scrolling through history, selecting a region, or hiding the cursor, it is not possible to determine the current input position based on the screen coordinates.
 pub(super) fn anchor_available(snapshot: &RenderSnapshot, has_selection: bool) -> bool {
     !has_selection
         && snapshot.selection.is_none()
@@ -22,7 +22,7 @@ pub(super) fn anchor_available(snapshot: &RenderSnapshot, has_selection: bool) -
         && snapshot.cursor.column < snapshot.size.columns()
 }
 
-/// 只检查光标后是否已有可见字符，以便让位给 Shell 自身的预测；绝不据此恢复命令正文。
+/// It only checks whether there are any visible characters after the cursor has been moved, thereby allowing room for the Shell’s own prediction mechanisms to work effectively. It never relies on this check to determine the actual command text.
 pub(super) fn has_native_prediction(snapshot: &RenderSnapshot) -> bool {
     snapshot
         .rows
@@ -43,7 +43,7 @@ pub(super) fn has_native_prediction(snapshot: &RenderSnapshot) -> bool {
         })
 }
 
-/// 保存实际提交给文字绘制器的参数，独立于只供观测的 UI 节点布局。
+/// Save the parameters actually submitted to the text renderer, independently of the UI node layout that is only for observation purposes.
 struct InlineGhostLine {
     origin: Point<Pixels>,
     clip: Bounds<Pixels>,
@@ -52,7 +52,7 @@ struct InlineGhostLine {
 }
 
 impl InlineGhostLine {
-    /// ASCII 使用正文相同的 cell advance；宽字形自然 shaping，行高和原点都不经过 UI 像素取整。
+    /// ASCII uses the same cell advancement as regular text; wide characters are naturally shaped, and both line height and origin are calculated without rounding to nearest UI pixels.
     fn new(
         pane: Bounds<Pixels>,
         cursor: TerminalCursor,
@@ -80,8 +80,11 @@ impl InlineGhostLine {
     }
 }
 
-/// 提示直接走正文的 ShapedLine 绘制路径；普通 Text 元素会取整行高和布局坐标，导致相邻文字上下错位。
-/// 观测节点只标记裁剪区域，不能参与字形定位；提示始终单行裁剪，也不占用终端布局或输入焦点。
+/// It is recommended to use the ShapedLine drawing path for the main text. Ordinary Text elements
+/// will round the row height and adjust the layout coordinates, resulting in misalignment of
+/// adjacent text characters. The observation nodes only mark the clipping area and cannot be
+/// involved in character positioning. It is always a single-line clip, and it does not occupy any
+/// terminal layout or input focus.
 pub(super) fn inline_ghost(
     selector: SharedString,
     text: SharedString,
@@ -132,7 +135,7 @@ pub(super) fn inline_ghost(
     .size_full()
 }
 
-/// 光标原点保留正文的完整精度；仅裁剪区域受 pane 边界约束，禁止为了贴边而移动文字基线。
+/// The original position of the cursor retains the full accuracy of the text; only the clip area is constrained by the pane boundaries, preventing the text baseline from being moved for edge alignment purposes.
 fn inline_ghost_geometry(
     pane: Bounds<Pixels>,
     cursor: TerminalCursor,
@@ -151,8 +154,10 @@ fn inline_ghost_geometry(
     (origin, clip)
 }
 
-/// 在终端 pane 内按真实光标放置菜单，空间不足时翻到上方并限制在 pane 内。
-/// 覆盖层显式固定左上原点，不能沿用终端画布之后的静态位置，否则整层会偏移到 pane 下方。
+/// In the terminal pane, place the menu where the real cursor is located. If there isn’t enough
+/// space, scroll to the top and limit the position within the pane. The overlay explicitly fixes
+/// itself at the upper-left corner; it cannot use the static position of the terminal canvas.
+/// Otherwise, the entire overlay will be displaced below the pane.
 pub(super) fn anchored_menu(
     menu: Entity<TerminalCommandSuggestionMenu>,
     cursor: TerminalCursor,
@@ -190,7 +195,7 @@ pub(super) fn anchored_menu(
     .size_full()
 }
 
-/// 几何计算使用当前帧测量值，确保缩放、分屏与窗口变化后不会复用过期坐标。
+/// Geometric calculations use the measurements from the current frame, ensuring that coordinates are not reused after scaling, splitting the pane, or window changes.
 fn menu_position(
     pane: Bounds<Pixels>,
     cursor: Point<Pixels>,

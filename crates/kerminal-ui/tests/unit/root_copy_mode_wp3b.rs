@@ -1,4 +1,4 @@
-//! 验证 Vi 模式对大小写和控制字符的映射，防止平台文本与物理按键混淆。
+//! Verifies the mapping between Vi mode characters and uppercase/lowercase letters as well as control characters, to prevent confusion between platform-specific text and actual keyboard keys.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_terminal::{
     },
 };
 
-/// 两种退出场景都从可验证的可见行开始，以隔离用户按键与内容替换的影响。
+/// Both exit scenarios start with verifiable visible lines, thereby isolating the effects of user button presses on the content displayed.
 fn visible_copy_frame() -> RenderSnapshot {
     let mut captured = frame(SessionId::new(), Default::default());
     captured.rows = vec![TerminalRow {
@@ -42,7 +42,7 @@ fn visible_copy_frame() -> RenderSnapshot {
     captured
 }
 
-/// 原地改写可见行不改变坐标，状态机仍须报告失效，按键和快照路径均应给出退出提示。
+/// The snapshot does not change the coordinates when the visible lines are rewritten in place. The state machine still needs to report the failure. Both the button press and the snapshot path should provide exit prompts.
 #[test]
 fn changed_visible_row_exits_copy_mode_with_reason() {
     let captured = visible_copy_frame();
@@ -57,7 +57,7 @@ fn changed_visible_row_exits_copy_mode_with_reason() {
     assert!(!copy_frame_matches(&captured, &changed));
 }
 
-/// 正常退出不产生见证失效提示，同 revision 的视口滚动则必须取消待提交复制。
+/// Normal exit does not generate a warning about invalidation. For viewports with the same revision, scrolling must be canceled before submitting the copy.
 #[test]
 fn ordinary_escape_and_late_scroll_have_distinct_copy_outcomes() {
     let captured = visible_copy_frame();
@@ -73,7 +73,7 @@ fn ordinary_escape_and_late_scroll_have_distinct_copy_outcomes() {
     assert!(!copy_frame_matches(&captured, &moved));
 }
 
-/// Ctrl+V 可能携带控制字符，块选必须根据物理键识别；大写 V 继续表示行选。
+/// Ctrl+V may contain control characters. Block selection needs to be identified based on physical keys. If it’s an uppercase “V”, it indicates line selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -100,7 +100,7 @@ fn copy_mode_resolves_control_and_shift_independently() {
     assert_eq!(copy_key(&escape), Some(CopyModeKey::Escape));
 }
 
-/// 用真实按键切换选区来核对角标，重连后的同名会话也必须看不到旧标签。
+/// Use actual button presses to switch the selection and verify the diagonal coordinates. The reconnection of sessions with the same name must also prevent the old labels from being visible.
 ///
 /// @author kongweiguang
 #[test]

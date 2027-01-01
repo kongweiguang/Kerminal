@@ -1,4 +1,4 @@
-//! 将 RDP 全屏限定在已确认的标签、内容实例和原生窗口内。
+//! Enables RDP to operate in full screen mode only within the confirmed tags, content instances, and native windows.
 //!
 //! @author kongweiguang
 
@@ -20,10 +20,10 @@ use super::{CenterPanel, RootView};
 #[path = "../../tests/unit/rdp_fullscreen.rs"]
 mod tests;
 
-/// 退出等待迟到原生全屏确认的有界宽限；超时后放弃等待并停止 250ms 轮询，避免永久锁死全屏入口。
+/// Exit the waiting process for delayed full-screen confirmation within a bounded time limit. If the timeout occurs, abandon the waiting process and stop the 250ms polling to prevent permanent locking of the full-screen entry.
 const RDP_FULLSCREEN_EXIT_GRACE: Duration = Duration::from_secs(5);
 
-/// 区分原先已全屏和本次请求，并记住异步平台是否已经确认窗口状态。
+/// It is necessary to distinguish between cases where the window was fully displayed initially, and those where such display occurs during this request. Additionally, it’s important to keep track of whether the asynchronous platform has already confirmed the window’s state.
 pub(super) struct RdpFullscreenState {
     tab_id: TabId,
     identity: ContentInstanceIdentity,
@@ -37,7 +37,7 @@ pub(super) struct RdpFullscreenState {
 }
 
 impl RootView {
-    /// 禁止真实模态、设置及退出准备期间进入或停留在独占布局，普通下拉菜单不属于模态。
+    /// It is prohibited to enter or stay in the exclusive layout during the real mode, setting, and exit preparation periods. Regular drop-down menus do not belong to the modal state.
     fn rdp_fullscreen_modal_open(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         window.has_active_prompt()
             || window.has_active_dialog(cx)
@@ -54,7 +54,7 @@ impl RootView {
             || self.custom_agent_manager.is_some()
     }
 
-    /// 进入和续留均核验可见标签、内容代次与真实挂载状态，不能用后台活动标签冒充画布。
+    /// Both entry and retention processes must verify the visible tags, content generation, and actual mount status. It is not allowed to use backend activity tags to replace the canvas.
     fn rdp_fullscreen_target_is_current(
         &self,
         state: &RdpFullscreenState,
@@ -78,7 +78,7 @@ impl RootView {
             && view.read(cx).fullscreen_available()
     }
 
-    /// 请求来源必须仍是同一就绪实例；已经全屏的系统窗口由用户继续拥有。
+    /// The source of the request must still be the same ready instance. The system window that was in full screen mode will remain owned by the user.
     pub(super) fn toggle_rdp_fullscreen(
         &mut self,
         action: &ToggleRdpFullscreen,
@@ -100,7 +100,7 @@ impl RootView {
                 self.exit_rdp_fullscreen(window, cx);
                 return;
             }
-            // 未确认的原生请求仍有迟到风险；重新进入只接管该请求，不排队第二次 toggle。
+            // Unconfirmed native requests still carry the risk of being delayed. Re-entering the system will only handle that specific request, without any need for a second round of queuing process.
             if !self.rdp_fullscreen_target_is_current(state, cx)
                 || self.rdp_fullscreen_modal_open(window, cx)
             {
@@ -169,7 +169,7 @@ impl RootView {
         let generation = state.generation;
         let window_handle = window.window_handle();
         self.rdp_fullscreen = Some(state);
-        // 部分平台的全屏变化不改变边界；低频核对只在状态变化时重绘，避免空闲窗口持续绘制。
+        // On some platforms, changes to the full screen layout do not affect the boundaries of the window. Frequent checks are only performed when the state changes, thereby avoiding unnecessary rendering for idle windows.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -202,14 +202,14 @@ impl RootView {
         cx.notify();
     }
 
-    /// 仅实际独占时隐藏工作台；等待异步进入回执的退出状态立即恢复正常内容。
+    /// The dashboard will be hidden only during actual exclusivity period. Once the asynchronous confirmation process is completed and the system returns to a normal state, the dashboard will reappear.
     pub(super) fn rdp_fullscreen_visible(&self) -> bool {
         self.rdp_fullscreen
             .as_ref()
             .is_some_and(|state| !state.exit_requested)
     }
 
-    /// 平台切换异步完成前先解除独占，待确认后再还原系统窗口，避免迟到进入导致卡住。
+    /// The platform switch will be completed asynchronously. Please release the exclusive access rights before that process is finished. Once confirmation is received, the system window can be restored to its normal state. This helps prevent any delays or freezes that might occur due to late entry.
     pub(super) fn exit_rdp_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut state) = self.rdp_fullscreen.take() else {
             return;
@@ -217,7 +217,7 @@ impl RootView {
         if let Some(view) = state.view.upgrade()
             && !view.read(cx).is_detached()
         {
-            // 迟到的主窗口回执只恢复主窗口，不能改写已迁到独立窗口的全屏状态。
+            // The delayed acknowledgment message only affects the main window; it cannot be used to change the full-screen state of windows that have been moved to separate locations.
             view.update(cx, |view, cx| view.set_fullscreen(false, cx));
         }
         if self.rdp_fullscreen_target_is_current(&state, cx)
@@ -240,8 +240,11 @@ impl RootView {
         cx.notify();
     }
 
-    /// 重绘与轮询都检查外部全屏退出、标签变化、断线和模态，任何失效都走同一恢复路径；
-    /// 退出宽限超时后清空状态并停止 250ms 轮询，防止系统忽略全屏请求时永久锁死。
+    /// Both repainting and polling check for external full-screen exits, tag changes,
+    /// disconnections, and modal states. If any of these conditions fail, the same recovery path is
+    /// followed. After the timeout period for exiting the window expires, the state is cleared and
+    /// the 250ms polling is stopped to prevent the system from permanently locking up when handling
+    /// full-screen requests.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_rdp_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {

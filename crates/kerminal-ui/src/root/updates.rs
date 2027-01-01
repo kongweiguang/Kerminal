@@ -1,17 +1,17 @@
-//! Root 的更新退出保护请求协调；外部对话框回执必须匹配原始下载句柄。
+//! Coordinates Root's update exit-protection requests; receipts from external dialogs must match the original download handle.
 //!
 //! @author kongweiguang
 
 use kerminal_application::updates::DownloadedUpdateId;
 
-/// 在设置、编辑器和 workspace 保存门禁期间保持不变的安装身份。
+/// Installation identity that stays constant across the settings, editor, and workspace save gates.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UpdateInstallRequest {
     pub update_id: DownloadedUpdateId,
     pub version: String,
 }
 
-/// Root 已有保护流程中的请求接纳结果，避免重复点击或旧请求覆盖新句柄。
+/// Admission result for a request in Root's existing protection flow, preventing duplicate clicks or stale requests from overwriting new handles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GuardRequestResult {
     Started,
@@ -19,14 +19,14 @@ pub(crate) enum GuardRequestResult {
     Busy,
 }
 
-/// 单个根窗口一次只保护一个更新安装；桌面安装生命周期仍由 composition root 持有。
+/// A single root window protects only one update installation at a time; the desktop install lifecycle is still held by the composition root.
 #[derive(Default)]
 pub(crate) struct UpdateInstallGuard {
     pending: Option<UpdateInstallRequest>,
 }
 
 impl UpdateInstallGuard {
-    /// 接纳首个安装请求；相同句柄视作重复提交，不同句柄在现有保护结束前拒绝。
+    /// Admits the first install request; an identical handle is treated as a duplicate submission, and a different handle is rejected while the current protection is active.
     pub(crate) fn begin(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -43,7 +43,7 @@ impl UpdateInstallGuard {
         }
     }
 
-    /// 只消费与当前请求匹配的成功回执，防止迟到对话框启动另一个版本的更新。
+    /// Only consumes success receipts matching the current request, preventing late dialogs from launching an update of another version.
     pub(crate) fn approve(
         &mut self,
         update_id: DownloadedUpdateId,
@@ -51,17 +51,17 @@ impl UpdateInstallGuard {
         self.take_matching(update_id)
     }
 
-    /// 取消时只清理对应句柄；调用方据此让面板恢复 Ready 而不影响新请求。
+    /// On cancel, only cleans up the corresponding handle; callers use this to restore the panel to Ready without affecting new requests.
     pub(crate) fn cancel(&mut self, update_id: DownloadedUpdateId) -> Option<UpdateInstallRequest> {
         self.take_matching(update_id)
     }
 
-    /// 读取当前待保护身份，便于 Root 将设置、编辑器和保存回执绑定到同一个请求。
+    /// Reads the current pending identity so Root can bind settings, editor, and save receipts to the same request.
     pub(crate) fn pending(&self) -> Option<&UpdateInstallRequest> {
         self.pending.as_ref()
     }
 
-    /// 不匹配时保留活动请求；仅精确身份可解除门禁状态。
+    /// Keeps the active request on mismatch; only an exact identity match releases the gate state.
     fn take_matching(&mut self, update_id: DownloadedUpdateId) -> Option<UpdateInstallRequest> {
         if self
             .pending

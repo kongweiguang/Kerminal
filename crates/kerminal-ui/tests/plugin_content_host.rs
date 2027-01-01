@@ -1,4 +1,4 @@
-//! 真实 GPUI 实体与内容工厂的身份、恢复和关闭回执约束。
+//! Identity, restoration and close-receipt constraints for real GPUI entities and content factories.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ struct FixtureView {
 }
 
 impl Render for FixtureView {
-    /// 用可保留状态的真实实体验证宿主持有的是视图，而非空元数据。
+    /// Verify with real entities carrying retainable state that the host holds views, not empty metadata.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().child(self.value.to_string())
     }
@@ -42,17 +42,17 @@ struct FixtureFactory {
 }
 
 impl ContentFactory for FixtureFactory {
-    /// 测试工厂使用固定身份，使恢复过程只依赖注册表而不依赖具体类型分支。
+    /// Test factories use fixed identities so restoration depends only on the registry, not on concrete-type branches.
     fn content_id(&self) -> &str {
         "example.notes"
     }
 
-    /// 同一实现允许页面和标签，但每个作用域持有自己的实体。
+    /// The same implementation allows both page and tab scopes, but each scope holds its own entity.
     fn supports(&self, _: ContentKind) -> bool {
         true
     }
 
-    /// 从提供者状态创建实体，证明内容状态实际进入新实例。
+    /// Create entities from provider state, proving content state actually enters the new instance.
     fn create(
         &self,
         _: &ContentScope,
@@ -72,7 +72,7 @@ impl ContentFactory for FixtureFactory {
         }))
     }
 
-    /// 把宿主身份交给可编辑视图，模拟视图随后分发状态变化动作。
+    /// Hand the host identity to an editable view, simulating the view later dispatching state-change actions.
     fn create_with_identity(
         &self,
         identity: &ContentInstanceIdentity,
@@ -103,17 +103,17 @@ struct FailingIdentityFactory {
 }
 
 impl ContentFactory for FailingIdentityFactory {
-    /// 保持同一贡献身份，使测试只改变创建代次。
+    /// Keep the same contribution identity so the test only changes the creation generation.
     fn content_id(&self) -> &str {
         self.inner.content_id()
     }
 
-    /// 继续复用正式 fixture 的作用域支持规则。
+    /// Continue reusing the formal fixture's scope-support rules.
     fn supports(&self, kind: ContentKind) -> bool {
         self.inner.supports(kind)
     }
 
-    /// 旧入口保留原实体构造，供默认工厂行为复用。
+    /// The legacy entry point keeps the original entity construction for reuse by default factory behavior.
     fn create(
         &self,
         scope: &ContentScope,
@@ -124,7 +124,7 @@ impl ContentFactory for FailingIdentityFactory {
         self.inner.create(scope, state, window, cx)
     }
 
-    /// 模拟失败工厂已经向外发送动作，但在返回实例前报告错误。
+    /// Simulate a failing factory that already emitted actions outward but reports an error before returning the instance.
     fn create_with_identity(
         &self,
         identity: &ContentInstanceIdentity,
@@ -141,12 +141,12 @@ impl ContentFactory for FailingIdentityFactory {
 }
 
 impl ContentInstance for FixtureInstance {
-    /// 每次返回同一个实体身份，确保重绘和切换不会丢失草稿。
+    /// Return the same entity identity every time, ensuring repaints and switches never lose drafts.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 直接从实体提取当前状态，模拟实际插件的内存草稿。
+    /// Extract current state directly from the entity, simulating a real plugin's in-memory draft.
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState> {
         Ok(ContentSavedState {
             version: 1,
@@ -154,13 +154,13 @@ impl ContentInstance for FixtureInstance {
         })
     }
 
-    /// 重复的可见性通知不应重复触发提供者工作。
+    /// Duplicate visibility notifications must not retrigger provider work.
     fn visibility_changed(&mut self, _: bool, _: bool, _: &mut App) -> AppResult<()> {
         self.visibility_changes.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
-    /// 首次失败、重试成功，使测试验证失败期间资源 owner 仍然存在。
+    /// First failure then retry success, so the test verifies the resource owner still exists during the failure.
     fn begin_close(&mut self, _: Instant, _: &mut App) -> AppResult<ContentCloseFuture> {
         let attempt = self.close_attempts.fetch_add(1, Ordering::SeqCst);
         Ok(Box::pin(async move {
@@ -173,7 +173,7 @@ impl ContentInstance for FixtureInstance {
     }
 }
 
-/// 非终端实例可修改并恢复；关闭失败可重试，窗口事件不能重启关闭中的资源。
+/// Non-terminal instances can be modified and restored; close failure can be retried; window events must not restart a closing resource.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn registered_factory_owns_page_and_persistent_tab_until_close_ack(app: &mut TestAppContext) {
@@ -283,7 +283,7 @@ fn registered_factory_owns_page_and_persistent_tab_until_close_ack(app: &mut Tes
     });
 }
 
-/// 工厂失败后即使同一作用域立即重建，失败实例泄露的旧通知也不能更新新实例。
+/// After a factory failure, even if the same scope is immediately rebuilt, stale notifications leaked by the failed instance must not update the new instance.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

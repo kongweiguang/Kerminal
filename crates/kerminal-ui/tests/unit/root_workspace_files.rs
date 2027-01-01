@@ -35,7 +35,7 @@ use crate::root::{
 };
 
 impl WorkspaceFileRuntime {
-    /// 保留 Compose 描述的只读约束，让测试复用真实登记与恢复门禁。
+    /// Retain the read-only constraints described in Compose, allowing tests to reuse the actual registration and recovery processes for the gate.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn register_pending_compose_yaml_tab(
@@ -55,7 +55,7 @@ impl WorkspaceFileRuntime {
         self.register_pending_file_tab(tab)
     }
 
-    /// 测试直接装配已验证端点及其 lease，才能检查临时目标的独立生命周期。
+    /// The test requires that the directly assembled verified endpoints and their leases are properly configured, in order to assess the independent lifecycle of temporary targets.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn register_open_file_tab(
@@ -77,7 +77,7 @@ impl WorkspaceFileRuntime {
         true
     }
 
-    /// 测试保留只读快照与编辑器的原有事务，避免迁移测试辅助代码时丢失回滚覆盖。
+    /// Test the retention of read-only snapshots and the original transactions of the editor, to avoid losing rollback coverage during the migration of auxiliary code.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn restrict_file_to_readonly(
@@ -130,7 +130,7 @@ impl WorkspaceFileRuntime {
         let changed = *access != WorkspaceFileAccess::Readonly;
         *access = WorkspaceFileAccess::Readonly;
 
-        // 先检查 controller 的资源和保存门禁；随后编辑器事务不会产生并发 Root 回调。
+        // First, check the resources of the controller and save the gate information. After that, the editor transactions will not cause concurrent root callbacks.
         controller.synchronize_snapshot(original)?;
         editor.update(cx, |workspace, cx| {
             let old_policy = workspace.workspace_file_readonly_before_restriction(endpoint, cx)?;
@@ -150,7 +150,7 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// 只读测试中暂存的双端点，验证 CAS 门禁没有丢弃面板的最新选择。
+    /// During the read-only test, the temporarily stored dual endpoints were verified to ensure that the CAS gate did not discard the latest selection made by the panel.
     ///
     /// @author kongweiguang
     pub(crate) fn pending_transfer_endpoints(
@@ -161,7 +161,7 @@ impl WorkspaceFileRuntime {
     }
 }
 
-/// 关闭当前传输页后跟随 reducer 的后继传输标签，不能继续引用已释放的面板。
+/// After closing the current transfer page, the subsequent transfer tags associated with the reducer will no longer be available. Any panels that have been released cannot be referenced anymore.
 ///
 /// @author kongweiguang
 #[test]
@@ -181,7 +181,7 @@ fn closing_selected_transfer_follows_confirmed_surviving_tab() {
     assert_eq!(selection, FilesWorkspaceSelection::TransferTab(survivor_id));
 }
 
-/// 关闭最后一个传输页或后继是编辑页时回到共享工作台，不把缺失面板误报为服务故障。
+/// When closing the last transfer page or proceeding to the next editing page, make sure to return to the shared workbench. This prevents false reports of missing panels as if they were service failures.
 ///
 /// @author kongweiguang
 #[test]
@@ -200,7 +200,7 @@ fn closing_selected_transfer_falls_back_to_workbench_without_transfer_successor(
     }
 }
 
-/// 后台标签的关闭回执不能把用户后来打开的共享工作台或其它传输页抢走。
+/// The cancellation notification for background tags cannot prevent users from later opening any shared workspaces or other related pages.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn closing_background_transfer_preserves_explicit_files_surface() {
     }
 }
 
-/// 文件操作必须解析同 ID 的 Ready endpoint；Pending、错误 ID 或快照目标漂移均拒绝。
+/// File operations must resolve the Ready endpoint with the same ID; Pending, error IDs, or snapshot target drift will result in rejection.
 ///
 /// @author kongweiguang
 #[test]
@@ -253,7 +253,7 @@ fn workspace_file_action_requires_exact_ready_tab_endpoint() {
     );
 }
 
-/// 本地/远端复制只包含文件路径，不泄漏主机 ID 或其它 endpoint 元数据。
+/// Local/distance replication only includes the file path, without disclosing any information about the host ID or other endpoint metadata.
 ///
 /// @author kongweiguang
 #[test]
@@ -275,7 +275,7 @@ fn workspace_file_full_path_copies_path_without_target_identity() {
     );
 }
 
-/// 默认 Profile 标题只使用缓存的已加载显示名，未就绪时保留本地化回退；SSH 仍按 HostId 查名。
+/// The default Profile title only uses the cached loaded display name. When it is not ready, the localized fallback is retained. SSH still uses HostId for naming purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -308,7 +308,7 @@ fn terminal_tab_title_uses_localized_default_and_explicit_host_alias() {
     );
 }
 
-/// 自动本地标签名不能覆盖 pane 的 shell 标题，真正的用户改名仍按自定义名显示。
+/// Automatic local tag names cannot override the shell title of the panel. The actual user name will still be displayed as specified.
 ///
 /// @author kongweiguang
 #[test]
@@ -333,7 +333,7 @@ fn localized_local_tab_title_keeps_shell_pane_title() {
     ));
 }
 
-/// 创建最小 typed workspace 快照，避免测试依赖 JSON codec 或磁盘 fixture。
+/// Create a snapshot of the smallest typed workspace to avoid testing dependencies on the JSON codec or disk fixtures.
 fn snapshot_with_tabs(tabs: Vec<WorkspaceSessionTab>) -> WorkspaceSessionSnapshot {
     WorkspaceSessionSnapshot {
         pinned_containers: Vec::new(),
@@ -346,7 +346,7 @@ fn snapshot_with_tabs(tabs: Vec<WorkspaceSessionTab>) -> WorkspaceSessionSnapsho
     }
 }
 
-/// 创建本地工作区文件 DTO，集中保持测试使用的目标与来源契约一致。
+/// Create a local workspace file called DTO, to centrally maintain consistency between the targets used in testing and the source contract.
 fn local_workspace_file(id: TabId, access: WorkspaceFileAccess) -> WorkspaceSessionTab {
     WorkspaceSessionTab::WorkspaceFile {
         id,
@@ -361,7 +361,7 @@ fn local_workspace_file(id: TabId, access: WorkspaceFileAccess) -> WorkspaceSess
     }
 }
 
-/// YAML 新入口必须继承工作区只读策略，重复登记不能替换既有资源描述。
+/// The new YAML entry must inherit the read-only policy of the workspace. Duplicate registrations cannot replace existing resource descriptions.
 ///
 /// @author kongweiguang
 #[test]
@@ -385,7 +385,7 @@ fn new_compose_yaml_tab_retains_readonly_policy_and_rejects_duplicate_registrati
     );
 }
 
-/// Compose 专用入口不能被可写文件或一般文件别名绕过，不在快照安装前丢失资源归属。
+/// The dedicated entry for Compose cannot be bypassed by writable files or general file aliases. Resources are not lost before the snapshot is installed.
 ///
 /// @author kongweiguang
 #[test]
@@ -405,7 +405,7 @@ fn compose_yaml_registration_rejects_editable_or_non_compose_descriptors() {
     assert!(runtime.pending_tab_ids().is_empty());
 }
 
-/// 映射规则保留 SSH 主机身份和绝对 POSIX 路径，不从标签 machineId 猜测目标。
+/// The mapping rules retain the SSH host identity and absolute POSIX paths. The target is not inferred from the label “machineId”.
 #[test]
 fn workspace_file_ssh_target_maps_to_remote_endpoint() {
     let host_id = HostId::parse("ssh-host-1").expect("valid test host id");
@@ -427,7 +427,7 @@ fn workspace_file_ssh_target_maps_to_remote_endpoint() {
     );
 }
 
-/// 容器路径映射同时保留已保存的 runtime 与容器 ID，不隐式改成 Docker。
+/// Container path mapping retains both the saved runtime information and container IDs. It does not implicitly convert them to Docker format.
 #[test]
 fn workspace_file_container_target_preserves_podman_runtime() {
     let host_id = HostId::parse("ssh-host-1").expect("valid test host id");
@@ -456,7 +456,7 @@ fn workspace_file_container_target_preserves_podman_runtime() {
     );
 }
 
-/// 无法安全解析的目标和临时 external 主机不得静默回退到本地或已选主机。
+/// Targets that cannot be safely resolved and temporary external hosts should not be silently fallback to local or selected hosts.
 ///
 /// @author kongweiguang
 #[test]
@@ -496,7 +496,7 @@ fn unavailable_and_external_targets_are_rejected() {
     );
 }
 
-/// SFTP 双面板恢复严格使用锁定左主机、右目录与初始选中项的持久化值。
+/// SFTP dual-panel restoration strictly relies on using the persistent values of the locked left-host, right-directory, and initially selected items.
 #[test]
 fn sftp_transfer_restores_both_endpoints_and_selection() {
     let previous_left = HostId::parse("previous-left").expect("valid test host id");
@@ -540,7 +540,7 @@ fn sftp_transfer_restores_both_endpoints_and_selection() {
     );
 }
 
-/// 新建 SFTP 标签固定目标主机、远端路径和本地起始目录，并建立独立待恢复运行态。
+/// Create a new SFTP tag to define the target host, remote path, and local starting directory. Also, create a separate instance ready for restoration.
 ///
 /// @author kongweiguang
 #[test]
@@ -599,7 +599,7 @@ fn new_host_transfer_tab_preserves_exact_host_path_and_pending_tab_identity() {
     assert_eq!(runtime.pending_tab_ids(), vec![existing_id, tab_id]);
 }
 
-/// SFTP 旧描述缺少右侧目标时恢复为空态，临时连接仍不能当作可恢复标签。
+/// The previous description of SFTP lacked a mechanism for restoring the connection to its initial state when the target on the right side was missing. Additionally, temporary connections could not be considered as recoverable connections at all.
 ///
 /// @author kongweiguang
 #[test]
@@ -668,7 +668,7 @@ fn sftp_transfer_local_path_and_ephemeral_target_are_handled_explicitly() {
     );
 }
 
-/// 右侧本机与未选择写出不同的 v3 组合，旧锁仅负责初始来源且下一次变更后解除。
+/// The right side shows a combination of v3 versions where the local machine’s version is different from the selected version. The old lock mechanism only applies to the initial state; it will be removed after the next change occurs.
 ///
 /// @author kongweiguang
 #[test]
@@ -713,7 +713,7 @@ fn transfer_descriptor_roundtrips_local_remote_and_unselected_targets() {
     }
 }
 
-/// 不能把临时连接写成可恢复主机；校验失败不得部分修改原标签描述。
+/// Do not refer to temporary connections as “recoverable hosts”. If the verification fails, the original tag description must be modified completely.
 ///
 /// @author kongweiguang
 #[test]
@@ -738,7 +738,7 @@ fn transfer_descriptor_rejects_temporary_target_without_mutating_tab() {
     assert_eq!(tab, original);
 }
 
-/// 只读策略在同 endpoint 的多个工作区标签间取严格值，不能由可编辑别名放宽。
+/// The read-only policy takes a strict value among the tags of multiple workpaces at the same endpoint, and cannot be relaxed by editable aliases.
 #[test]
 fn duplicate_workspace_file_endpoint_keeps_readonly_alias() {
     let editable_id = TabId::new();
@@ -755,7 +755,7 @@ fn duplicate_workspace_file_endpoint_keeps_readonly_alias() {
     assert!(runtime.workspace_file_requires_readonly(&endpoint));
 }
 
-/// 两种来源及待恢复、失败状态都按完整端点复用，不能将其它主机的同名路径合并。
+/// Both from two different sources and those in a state of failure can be reused as complete endpoints. However, paths with the same name from other hosts cannot be merged together.
 ///
 /// @author kongweiguang
 #[test]
@@ -805,7 +805,7 @@ fn pending_and_failed_file_descriptors_match_endpoint_across_sources() {
     }
 }
 
-/// 快照只允許首次安裝；未完成 Root 关闭门禁前拒绝替换并保留原 TabId 映射。
+/// The snapshot is only allowed during the first installation. If the root is not disabled before closing the gate, replacement will be refused, and the original TabId mapping will remain intact.
 #[test]
 fn snapshot_replacement_is_rejected_without_close_gate() {
     let first_id = TabId::new();
@@ -827,7 +827,7 @@ fn snapshot_replacement_is_rejected_without_close_gate() {
     assert_eq!(runtime.pending_tab_ids(), vec![first_id]);
 }
 
-/// 失败项只有收到显式重试后才重新进入 Pending，避免 render 驱动无限重连。
+/// The failed items will only re-enter the Pending state after receiving an explicit retry request, to avoid infinite reconnections caused by the render driver.
 #[test]
 fn retry_changes_failed_tab_back_to_pending() {
     let tab_id = TabId::new();
@@ -851,7 +851,7 @@ fn retry_changes_failed_tab_back_to_pending() {
     );
 }
 
-/// 本机容器没有可持久恢复的宿主身份，显式重试必须沿用本轮 runtime 的真实端点。
+/// The local container does not have a host identity that can be used for persistent recovery. Therefore, the explicit retry must use the actual endpoint of the current runtime.
 ///
 /// @author kongweiguang
 #[test]
@@ -881,7 +881,7 @@ fn transient_file_retry_keeps_the_original_endpoint() {
     assert!(runtime.transient_tab_ids().contains(&tab_id));
 }
 
-/// Editor 行回执只接受仍打开的 endpoint，迟到的 Files 点击不能重新打开已关闭文件。
+/// The editor only accepts endpoints that are still open. For late-filed files, it is not possible to reopen the closed files.
 ///
 /// @author kongweiguang
 #[test]
@@ -920,7 +920,7 @@ fn editor_activation_projection_rejects_closed_endpoint() {
     ));
 }
 
-/// 最后一个临时文件关闭恢复原终端，但空初始投影、其他页面及文件型标签都不能抢占导航。
+/// The last temporary file is closed, restoring the original terminal state. However, the empty initial projection, as well as all other pages and file-type tabs, cannot take over as the current focus of the navigation interface.
 ///
 /// @author kongweiguang
 #[test]

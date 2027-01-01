@@ -1,4 +1,4 @@
-//! 工作区标签、分组和拖放区域的 GPUI 绘制实现。
+//! The implementation of GPUI for creating workspace labels, grouping items, and performing drag-and-drop operations.
 //!
 //! @author kongweiguang
 
@@ -38,19 +38,19 @@ use crate::theme::ThemeTokens;
 mod color_dialog;
 pub(super) mod menus;
 
-/// 一帧内共享真实标签边界；只保存视图测量，不持有会话或覆盖用户滚动。
+/// The real label boundaries are shared within a single session. Only view measurements are saved, and no sessions or user scrolling is considered during this process.
 struct TabRevealMeasurement {
     tab_id: TabId,
     bounds: Rc<RefCell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
 }
 
-/// 把同一组的绘制决策放在一起，避免多个布尔参数和异步测量目标发生错配。
+/// Place all the drawing decisions belonging to the same group together, to avoid conflicts between multiple boolean parameters and asynchronous measurement targets.
 struct WorkspaceTabGroupRenderOptions {
     show_header: bool,
     tab_reveal: Option<TabRevealMeasurement>,
 }
 
-/// 键盘目标顺序只包含已挂载的标签，同时保留可供程序化聚焦的稳定句柄。
+/// The keyboard target order only includes the tags that have been mounted, while maintaining stable handles that can be programmatically focused on.
 type WorkspaceTabKeyboardTargets = Rc<Vec<(TabId, FocusHandle)>>;
 
 const WORKSPACE_TAB_BUTTON_WIDTH: f32 = 28.;
@@ -61,7 +61,7 @@ const WORKSPACE_TAB_CONTENT_GAP: f32 = 8.;
 const WORKSPACE_TAB_ATTENTION_DOT_SIZE: f32 = 6.;
 const WORKSPACE_TAB_DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// 固定一帧内的新建目标目录、搜索和 owner，避免列表内容与重试来源来自不同快照。
+/// Fix the newly created target directory, search, and owner within a single frame, to ensure that the list content and retry sources come from different snapshots.
 ///
 /// @author kongweiguang
 struct WorkspaceCreateTargetListProjection {
@@ -76,7 +76,7 @@ struct WorkspaceCreateTargetListProjection {
     theme: ThemeTokens,
 }
 
-/// 将标签栏新建候选投影到共享列表；目标选择只发布 typed ref，资源创建仍由 Root 校验并执行。
+/// The newly created tags will be projected onto the shared list. For target selection, only typed references will be published. Resource creation will still be verified and executed by Root.
 ///
 /// @author kongweiguang
 fn workspace_create_target_list(
@@ -154,7 +154,7 @@ fn workspace_create_target_list(
     list
 }
 
-/// 溢出状态由真实 scroll viewport 测量决定；退出时回补 picker 槽位，避免按钮自身制造溢出。
+/// The overflow state is determined based on the actual scroll viewport size. When exiting the interface, the picker slots are reallocated to prevent excessive resource consumption due to excessive button usage.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_tab_picker_should_show(
@@ -162,7 +162,7 @@ pub(super) fn workspace_tab_picker_should_show(
     picker_visible: bool,
 ) -> bool {
     let release_threshold = if picker_visible {
-        // 隐藏 picker 后，右侧终端按钮回到滚动轨道；回补 picker 宽度和相邻间距消除自致溢出。
+        // After the picker is hidden, the buttons on the right side return to their original positions on the scroll track. The width of the picker and the spacing between adjacent buttons are adjusted accordingly to eliminate any overflow issues.
         px(WORKSPACE_TAB_BUTTON_WIDTH + WORKSPACE_TAB_GAP)
     } else {
         px(0.)
@@ -170,13 +170,13 @@ pub(super) fn workspace_tab_picker_should_show(
     max_offset > release_threshold
 }
 
-/// 标签拖拽预览只显示标题，不携带终端或文件资源，避免拖动期间误持有会话。
+/// The tag drag-and-drop preview only displays the title, without any information about the terminal or file resources. This helps prevent accidental retention of sessions during the dragging process.
 struct TabDragPreview {
     title: SharedString,
 }
 
 impl Render for TabDragPreview {
-    /// 用简短预览反馈拖动目标，不重建原标签或其关联运行态。
+    /// Use the short preview to drag the target object. Do not re-create the original tag or its associated states.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx).for_workbench();
         div()
@@ -189,17 +189,17 @@ impl Render for TabDragPreview {
     }
 }
 
-/// 分组拖动使用独立 payload，避免将组身份误解为标签身份。
+/// Group dragging uses a separate payload, to avoid confusing group identities with tag identities.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GroupDragPayload(String);
 
-/// 分组拖拽预览只呈现用户可见名称，组 ID 仍只用于稳定绑定。
+/// In the group dragging preview, only the names visible to the user are displayed. The group ID remains used solely for ensuring proper binding between groups.
 struct GroupDragPreview {
     title: SharedString,
 }
 
 impl Render for GroupDragPreview {
-    /// 为分组排序显示轻量预览，拖动不会变更持久化快照。
+    /// Display lightweight previews for grouped items. Dragging does not change the persisted snapshot.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx).for_workbench();
         div()
@@ -212,7 +212,7 @@ impl Render for GroupDragPreview {
     }
 }
 
-/// 共用可见组名投影，使绘制与滚动宽度预算对本地化/不可用组回退保持一致。
+/// Use the same visible group name for projection, ensuring that the drawing and scrolling width budget remains consistent with those of the localized/inaccessible groups.
 ///
 /// @author kongweiguang
 fn workspace_group_title(
@@ -228,7 +228,7 @@ fn workspace_group_title(
     })
 }
 
-/// 当前标签与相邻项均未激活或悬停时才显示竖分隔线，避免线条穿过高亮表面。
+/// The vertical separator line is only displayed when neither the current tag nor any adjacent items are activated or hovered over, afin to avoid creating lines that might highlight overly bright surfaces.
 ///
 /// @author kongweiguang
 pub(super) fn should_draw_tab_separator(
@@ -241,7 +241,7 @@ pub(super) fn should_draw_tab_separator(
         && hovered_tab_id.is_none_or(|hovered| hovered != &left.id && hovered != &right.id)
 }
 
-/// 复用导航栏统一的细线几何，仅切换分隔色，避免选中/悬停时相邻标签发生位移。
+/// The navigation bar uses a uniform, fine-line geometry. Only the separator colors are changed, ensuring that adjacent tags do not shift position when selected or hovered over.
 ///
 /// @author kongweiguang
 fn tab_separator(
@@ -258,10 +258,14 @@ fn tab_separator(
     crate::features::navigation_chrome::navigation_separator(color)
 }
 
-/// 滚动内容必须能收缩到宿主剩余宽度并在两轴裁切，不能盖住左侧折叠入口或右端列表。
-/// 列表按钮放在此 viewport 之外；滚轮与自动定位继续共用原 ScrollHandle，不新增导航状态。
-/// 滚动 API 要求有身份的 Stateful 元素；稳定 ID 只在此设置一次，调用方不再重复包装。
-/// 验收 feature 额外暴露真实滚动裁切边界，防止屏外标签的调试坐标误导原生点击。
+/// The scrollable content must be able to shrink to the remaining width of the host and be cropped
+/// along both axes. It should not cover the left-side fold entrance or the right-side list. The
+/// list buttons should be placed outside this viewport. The wheel and automatic positioning
+/// continue to use the same ScrollHandle, without adding any additional navigation states. The
+/// scroll API requires a Stateful element with an identity. The stable ID is only set once, and the
+/// caller does not need to wrap it again. The acceptance feature additionally exposes the actual
+/// scroll cropping boundaries, preventing debugging coordinates of off-screen labels from
+/// misleading native clicks.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_tabs_scroll_viewport() -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -277,7 +281,7 @@ pub(super) fn workspace_tabs_scroll_viewport() -> gpui_kit::Stateful<gpui_kit::D
 }
 
 impl WorkspaceTabs {
-    /// 焦点句柄按稳定 TabId 与组 ID 保留；新项才分配句柄，关闭或解组后删除以避免悬空焦点。
+    /// The focus handle is retained based on the stable TabId and group ID. Only new items are assigned handles. Handles are deleted after closing or ungrouping to prevent the focus from remaining empty.
     ///
     /// @author kongweiguang
     fn reconcile_tab_focus_handles(&mut self, cx: &mut Context<Self>) {
@@ -297,8 +301,11 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 每次有效拖动最多运行一个短间隔轮询；静止停在边缘时仍可滚动，且不把动画任务带出窗口生命周期。
-    /// 窗口失焦、GPUI 结束拖动或源标签/分组失效都会使循环退出；实际投放回调立即撤销任务句柄。
+    /// Each valid drag operation can only run one short interval polling; scrolling is still
+    /// possible when the window is stationary at the edge, and the animation task is not removed
+    /// from the window's lifecycle. The loop will be terminated if the window becomes blurred, the
+    /// GPUI stops dragging, or the source tag/group becomes invalid. The actual placement callback
+    /// will immediately revoke the task handle.
     ///
     /// @author kongweiguang
     fn start_drag_edge_scroll(
@@ -386,7 +393,7 @@ impl WorkspaceTabs {
         self.drag_scroll_task = Some(task);
     }
 
-    /// 投放、取消或更换拖拽源时增加代次并丢弃唯一任务，避免迟到 tick 继续改滚动位置。
+    /// When the drag source is replaced, canceled, or changed, the generation is incremented, and the unique task is discarded to avoid delays in the ticking process.
     ///
     /// @author kongweiguang
     fn stop_drag_edge_scroll(&mut self) {
@@ -395,8 +402,10 @@ impl WorkspaceTabs {
         self.drag_scroll_source = None;
     }
 
-    /// Root 在 Escape 或失焦时只取消此组件由类型化 Tab/Group drag source 登记的拖拽。
-    /// 记录源身份而非重新校验 membership，确保标签在拖动中被关闭后仍能收回 GPUI drag。
+    /// When the Root is in an escape or blur state, it only cancels the dragging action registered
+    /// by the typed Tab/Group drag source. It records the source identity instead of rechecking the
+    /// membership, ensuring that the tag can still be recovered after being closed during dragging
+    /// with GPUI drag.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_workspace_tab_drag(
@@ -419,14 +428,24 @@ impl WorkspaceTabs {
         true
     }
 
-    /// 固定标签宽度避免内容长短造成抖动；溢出菜单按真实 viewport 测量显隐，新建按钮跟随尾部布局。
-    /// 右键菜单捕获稳定身份；持久标签可拖动，临时标签（共享 SFTP 工作台、设置）不参与拖拽重排与落点。
-    /// 标题用可聚焦 Tab 语义承载切换和拖动；未修饰的键盘激活复用同一事件，组合键交给 Root/系统。
-    /// 每个 Tab 使用稳定焦点句柄；每次裸方向键/Home/End都用真实边界最小滚动，包括焦点已在目标的情况。
-    /// 外框统一使用 main 的高度、圆角和内距，关闭命中区独立保留 22px，末项不会贴右缘。
-    /// 拖放边界绑定到完整标签外框，关闭按钮仍独立接收点击。
-    /// 标签本身不叠加组内横向留白；分隔线到首项的距离由工作台唯一外层提供。
-    /// 插件内容沿用提供方给出的对象标题，设置标签用前置 Settings 图标标识，不让内部类型身份挤占窄标签的阅读空间；终端提示点固定占位避免抖动。
+    /// Fix the width of the label to avoid jitter caused by differences in content length; menu
+    /// overflows should be displayed or hidden based on the actual viewport size. Newly created
+    /// buttons should follow the layout of the text. The right-click menu maintains a stable
+    /// position; persistent labels can be dragged, while temporary labels (shared with the SFTP
+    /// workspace, settings) do not participate in dragging or repositioning. Headings use focusable
+    /// Tab semantics for switching and dragging; unmodified keyboard events are reused, while
+    /// combination keys are handled by the Root/system. Each Tab uses a stable focus handle;
+    /// whenever the arrow keys/Home/End are used, the minimum scroll distance is based on the
+    /// actual boundaries, even when the focus is already on the target. The outer frame uses the
+    /// same height, rounded corners, and spacing as the main element. The 22px padding area is
+    /// retained independently, and the last item does not stick to the right edge. The
+    /// drag-and-drop boundary is tied to the entire label's outer frame, and the button still
+    /// receives clicks independently. The label itself does not overlap with horizontal whitespace
+    /// within the group; the distance between the separator line and the first item is determined
+    /// by the outermost layer of the workspace. Plugin content follows the object titles provided
+    /// by the provider. Settings labels are marked with a "Settings" icon at the beginning,
+    /// preventing internal types from occupying the reading space of narrow labels. Terminal
+    /// prompts are fixed in place to avoid jitter.
     ///
     /// @author kongweiguang
     fn render_tab(
@@ -474,7 +493,7 @@ impl WorkspaceTabs {
         let group_drag_over_bounds = drop_bounds.clone();
         let group_on_drop_bounds = drop_bounds.clone();
 
-        // 重启验收通过原生快照核对 Tab 语义与真实布局；test_support 在生产构建是零成本包装。
+        // After the restart and acceptance, verify the tab semantics and real layout using the native snapshot. test_support provides zero-cost packaging during production builds.
         let label = div()
             .id(format!("workspace-tab-label-{}", tab_id.as_str()))
             .test_support()
@@ -575,7 +594,7 @@ impl WorkspaceTabs {
                     .child(title),
             )
             .when(tab_kind == WorkspaceTabKind::Terminal, |label| {
-                // 固定槽位防止后台提示出现和消失时挤动标签宽度。
+                // The fixed slot prevents the width of the label from changing when the background prompts appear or disappear.
                 label.child(
                     div()
                         .flex_none()
@@ -679,7 +698,7 @@ impl WorkspaceTabs {
             .on_drop(cx.listener(
                 move |tabs, dragged: &kerminal_domain::identity::TabId, window, cx| {
                     tabs.stop_drag_edge_scroll();
-                    // 异步关闭可能先于最后一次滚动 tick；释放时重新核对双方并排除临时标签，过期拖动静默收尾。
+                    // Asynchronous closure may occur before the last rolling tick; during release, both parties need to be rechecked, and any temporary tags should be removed. Expired tags will be silently cleaned up during the cleanup process.
                     if dragged == &drop_id
                         || !tabs
                             .projection
@@ -783,13 +802,20 @@ impl WorkspaceTabs {
             .into_any_element()
     }
 
-    /// 真实分组只保留色标与可折叠标题，次要操作统一由右键承载，不额外占用标签左端。
-    /// 未分组命中区挂在末尾组区域而非标题，横向剩余空间可整片投放；父级单一回退 handler 仍仅接收 TabId。
-    /// 右键仍可打开同一菜单；组拖放继续以原始组 ID 为目标，不重建标签或会话。
-    /// 标题继续使用紧凑 Button 的原生焦点与点击语义，不改标签高度或右键目标。
-    /// 活动标签定位只读取该帧真实子项边界，保持组标题、拖放区域与用户滚动不变。
-    /// 拖组按组头左右半区提交 before-group，拖标签落在组头时定位到组内末项之后。
-    /// 折叠标题持续显示成员数和活动标记，颜色只来自当前主题下的组色投影。
+    /// The real groups only retain color indicators and collapsible titles. Secondary operations
+    /// are still performed through right-clicking, without occupying additional space at the left
+    /// end of the tag. Ungrouped items are displayed at the end of the group area, rather than at
+    /// the title. The remaining horizontal space can be fully utilized for display purposes. The
+    /// parent single fallback handler still only receives TabId. Right-clicking can still open the
+    /// same menu. Group dragging continues to target the original group ID, without re-creating
+    /// tags or sessions. Titles continue to use the native focus and click semantics of compact
+    /// Buttons, without changing the tag height or right-click target. Active tags are positioned
+    /// only by reading the boundaries of the actual sub-items in that frame, maintaining the
+    /// stability of group titles, drag-and-drop areas, and user scrolling. When dragging a group,
+    /// it is submitted in the left and right halves of the group head. When dragging a tag onto the
+    /// group head, it is positioned after the last item within the group. Collapsible titles
+    /// continue to display the number of members and active markers. The colors come from the group
+    /// colors under the current topic.
     ///
     /// @author kongweiguang
     fn render_group(
@@ -1178,7 +1204,7 @@ impl WorkspaceTabs {
             .child(header)
             .when(!collapsed, |container| container.child(tab_row))
             .when(group_id.is_some(), |container| {
-                // 使用绝对定位的 2px 底边色带，避免挤压 36px 标签高度，并让折叠与展开态保持完全齐平。
+                // Use a 2px bottom border with absolute positioning to avoid squeezing the 36px height of the label. This ensures that both the folded and expanded states of the element are completely flush with each other.
                 container.child(
                     div()
                         .absolute()
@@ -1195,21 +1221,36 @@ impl WorkspaceTabs {
 }
 
 impl Render for WorkspaceTabs {
-    /// 标签栏固定 36px；名称编辑和单行错误都留在原行，避免额外反馈被标题栏裁剪。
-    /// 错误态关闭 Input 焦点环以保留错误边框，并让输入/错误摘要在窄栏收缩，保存与取消控件保持可见。
-    /// 只有真实溢出才显示列表入口；无溢出时 + 位于最后标签后，溢出时固定在列表入口右侧。
-    /// 滚动轨道撑满标题栏并居中子项，使尾随 + 与轨道外的列表/新建按钮使用同一条垂直中线。
-    /// 方向键/Home/End只在当前可见标签间移动焦点；活动选择等待 picker 布局稳定后再最小滚动，手动滚动优先。
-    /// 拖拽边缘滚动由单个短间隔任务维持，松手、取消、失焦或源失效即退出。
-    /// 加号单击发布本地新建意图，右键菜单在打开时读取左栏同源主机快照并保留分组。
-    /// 加号消费左键按下和点击，防止 Windows 标题栏默认处理接管按下、丢失后续释放；右键仍交给 Popover。
-    /// Enter/空格确认与左键共用本地新建意图；上下文菜单键与 Shift+F10 才打开主机选择器。
-    /// 列表打开时读取完整投影，折叠组和屏外标签仍可按稳定 ID 激活，长列表沿用原生菜单滚动。
-    /// Kit Input 没有 description builder，完整错误仍并入可访问名称和保存按钮提示。
-    /// 空白未分组区域只在活动拖拽时扩张到组列末尾剩余空间；静止布局不显示独立未分组标题。
-    /// 标题栏宿主统一绘制材质，轨道与根容器不重复刷底，避免透明背景被遮住。
-    /// 普通态也按可见组头与固定标签预算轨道宽度，确保 ScrollHandle 测得完整内容；拖拽态仅额外计入末尾 72px 投放区。
-    /// 拖放反馈只在 GPUI payload 与当前稳定 ID 投影均有效时显示；边缘滚动任务仅暂存来源和代次。
+    /// The label bar is fixed at 36px; name editing and single-line errors are kept on the original
+    /// line to avoid them being clipped by the title bar. When an error occurs, the input focus is
+    /// circled to retain the error border, and the input/error summary is displayed in a narrow
+    /// column. Save and cancel controls remain visible. Only when there is an actual overflow will
+    /// the list entry be displayed; when there is no overflow, the plus sign is placed after the
+    /// last label, and when there is an overflow, it remains fixed on the right side of the list
+    /// entry. The scrolling track fills the title bar and centers the sub-items, ensuring that
+    /// trailing plus signs and buttons outside the track use the same vertical midline. The
+    /// direction keys, Home, and End only move the focus between currently visible labels; active
+    /// selections wait for the picker layout to stabilize before minimizing the scroll, with manual
+    /// scrolling taking precedence. Edge scrolling is maintained by individual short intervals;
+    /// exiting occurs when releasing the grip, canceling, or there is a blur or source failure.
+    /// Clicking the plus sign publishes a new intention locally; the right-click menu reads the
+    /// left-column host snapshot when opened and retains the grouping. Clicking the plus sign
+    /// consumes the left-click down and click events, preventing Windows title bars from defaultly
+    /// handling presses and subsequent releases; right-clicking still goes to the Popover.
+    /// Entering/spacebar confirmation shares the same new-intention functionality as left-clicking;
+    /// the context menu key and Shift+F10 open the host selector. When the list is opened, the
+    /// complete projection is read; collapsed groups and off-screen labels can still be activated
+    /// with stable IDs, and long lists continue to use native menu scrolling. For Kit Input, there
+    /// is no description builder; complete error messages are still included in accessible name and
+    /// save button prompts. Ungrouped empty areas only expand to the remaining space at the end of
+    /// the group column during active dragging; static layouts do not display independent ungrouped
+    /// titles. The title bar host has a unified material drawing, and tracks and root containers
+    /// are not repeated, avoiding transparent backgrounds being obscured. In normal states, visible
+    /// group headers and fixed label budgets also match the track width to ensure that ScrollHandle
+    /// measures the complete content; in the dragging state, only an additional 72px area at the
+    /// end is counted. Scrolling feedback is only displayed when both the GPUI payload and the
+    /// current stable ID projection are valid; edge scrolling tasks only temporarily store the
+    /// source and generation.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1225,7 +1266,7 @@ impl Render for WorkspaceTabs {
         let callback_bounds = tab_reveal_bounds.clone();
         let pending_for_callback = pending_tab_reveal.clone();
         window.on_next_frame(move |window, app| {
-            // prepaint 会按新内容夹紧旧偏移，只有精确匹配该夹紧结果才保留自动定位。
+            // During the pre-painting process, the old offsets will be adjusted according to the new content. Only those cases where the adjustments match exactly will be retained, and automatic positioning will be applied to those objects.
             let measured_max_offset = scroll_handle.max_offset();
             let max_changed = measured_max_offset.x != scroll_max;
             let next_picker_visible =
@@ -1301,7 +1342,7 @@ impl Render for WorkspaceTabs {
                         if !may_reveal || !target_is_current {
                             tabs.pending_tab_reveal = None;
                         } else if picker_changed {
-                            // picker 改变视口宽度，下一帧必须使用新布局的边界。
+                            // The picker changes the viewport width, and the next frame must use the boundaries of the new layout.
                             if let Some(pending) = tabs.pending_tab_reveal.as_mut() {
                                 pending.expected_offset = current_offset;
                             }
@@ -1468,7 +1509,7 @@ impl Render for WorkspaceTabs {
                 .compact()
                 .flex_none()
                 .label(crate::locale::text("保存", "Save"));
-            // 完整错误保留在提示中；行内仅展示可收缩摘要，避免挤走保存/取消按钮。
+            // The full error message is retained in the prompt; only a concise summary is displayed within the line to avoid crowding out the save/cancel buttons.
             let save_button = if let Some(error) = self.name_error.clone() {
                 save_button.tooltip(error)
             } else {
@@ -1782,7 +1823,7 @@ impl Render for WorkspaceTabs {
                             style
                         }
                     })
-                    // 尾部命中只发一个带稳定 TabId 的意图，让 controller 原子完成解组和追加。
+                    // When a request hits the backend, only one intention with a stable TabId is sent, allowing the controller to perform the unpacking and additional processing efficiently.
                     .on_drop(cx.listener(move |tabs, dragged: &TabId, _, cx| {
                         tabs.stop_drag_edge_scroll();
                         if let Some(event) = trailing_tab_drop_event(dragged, &tabs.projection) {

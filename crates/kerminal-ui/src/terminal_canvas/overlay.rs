@@ -1,4 +1,4 @@
-//! 把绝对终端坐标映射成 grapheme 对齐的绘制区间。
+//! Map the absolute terminal coordinates to a drawing interval that is aligned with grapheme units.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_terminal::snapshot::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// 屏幕覆盖层以终端绝对行和 cell 列表达，结束点使用半开区间。
+/// The screen overlay is represented using absolute rows for the terminals and columns for the cells. The end points are indicated using semi-open intervals.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TerminalCellOverlay {
     pub range: Range<TerminalPoint>,
@@ -19,14 +19,14 @@ pub(crate) struct TerminalCellOverlay {
     pub style: Option<TerminalOverlayStyle>,
 }
 
-/// 搜索或关键词覆盖层的可选颜色；值已在 UI 边界解析为当前主题下的真实 RGB。
+/// Optional color for the search or keyword overlay layer. The value is automatically converted into actual RGB values according to the current theme in the UI layout.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TerminalOverlayStyle {
     pub foreground: Option<TerminalRgb>,
     pub background: Option<TerminalRgb>,
 }
 
-/// 高亮类型只描述展示优先级，颜色由 Canvas 使用当前终端 palette 决定。
+/// The highlight type only describes the priority of the element. The color is determined by the current terminal’s palette used by the Canvas.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TerminalOverlayKind {
     Keyword,
@@ -35,7 +35,7 @@ pub(crate) enum TerminalOverlayKind {
     Selection,
 }
 
-/// 某一 viewport row 上的半开 cell 区间，用于把异步搜索和选择映射到可见网格。
+/// It refers to the partially open cell area within a certain viewport row. This area is used to map asynchronous search and selection operations to the visible grid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CellOverlaySpan {
     pub start_column: u16,
@@ -44,17 +44,17 @@ pub(crate) struct CellOverlaySpan {
     pub style: Option<TerminalOverlayStyle>,
 }
 
-/// 已解析的文本覆盖层外观，用于合并相邻且最终绘制效果相同的 grapheme。
+/// The parsed text overlay serves to combine graphemes that are adjacent to each other and have the same final visual appearance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CellOverlayPaint {
     pub kind: TerminalOverlayKind,
     pub style: Option<TerminalOverlayStyle>,
 }
 
-/// 可选 RGB 维持 None 优先及通道词典序，类型别名不改变覆盖排序或产生新分配。
+/// The optional RGB value can be set to "None" as a priority, or it can follow the channel dictionary order. The type aliases will not change the overwrite order or result in new assignments.
 type OverlayColorSortKey = Option<(u8, u8, u8)>;
 
-/// 一个完整 grapheme 对应的原始 cell 范围和当前可见范围；渲染从原始起点定位并按可见区裁剪。
+/// The original cell range corresponding to a complete grapheme, as well as the currently visible range; the render process starts from the original starting point and clips according to the visible area.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CellTextSegment {
     pub byte_range: Range<usize>,
@@ -63,7 +63,7 @@ pub(crate) struct CellTextSegment {
     pub paint: Option<CellOverlayPaint>,
 }
 
-/// 搜索范围是 engine 某个 revision 的绝对坐标，快照前进后必须隐藏旧投影并等待新查询。
+/// The search range is the absolute coordinates of a certain revision of the engine. After the snapshot is advanced, the old projection must be hidden, and a new query must be waited for.
 ///
 /// @author kongweiguang
 pub(crate) fn search_result_revision_matches(
@@ -73,7 +73,7 @@ pub(crate) fn search_result_revision_matches(
     result_revision == Some(snapshot_revision)
 }
 
-/// 将选择与外部搜索/关键词投影裁成当前行列范围，避免滚动缓存外的坐标进入绘制阶段。
+/// The selected area will be cropped to the current grid size, ensuring that coordinates outside the cached region are not included in the rendering process.
 ///
 /// @author kongweiguang
 #[cfg_attr(
@@ -94,9 +94,9 @@ pub(crate) fn spans_for_row(
     spans
 }
 
-/// 复用调用方缓冲区写入当前行的有序覆盖区间，稳态帧避免逐行分配 `Vec`。
+/// Write the current row into the ordered overwrite area of the reuse caller’s buffer. This avoids the need for line-by-line allocation during steady-state scenarios `Vec`.
 ///
-/// 排序规则与 `spans_for_row` 完全一致，调用方可直接用于后续背景收集与文本分段。
+/// The sorting rules are completely consistent with those defined in `spans_for_row`. Therefore, these rules can be directly used for subsequent background data collection and text segmentation processes.
 ///
 /// @author kongweiguang
 pub(crate) fn spans_for_row_into(
@@ -149,7 +149,7 @@ pub(crate) fn spans_for_row_into(
     });
 }
 
-/// 任一覆盖命中宽字符的部分列时扩展到完整 glyph，避免绘制半个字符背景或反色文本。
+/// When a column contains wide characters, it will be rendered as a complete glyph to avoid displaying half of a character or text in reverse color. This ensures accurate rendering of text.
 ///
 /// @author kongweiguang
 fn expand_spans_to_cell_boundaries(spans: &mut [CellOverlaySpan], row: &TerminalRow) {
@@ -167,7 +167,7 @@ fn expand_spans_to_cell_boundaries(spans: &mut [CellOverlaySpan], row: &Terminal
     }
 }
 
-/// 把一段终端文本按 grapheme 和 overlay 优先级切分，宽字符命中会扩展到完整 cell 区间。
+/// Divide a segment of terminal text into individual graphemes and overlays, with priority given to those that are more likely to be encountered in actual use. This approach ensures that wide characters are handled properly, by covering the entire cell area associated with them.
 ///
 /// @author kongweiguang
 #[allow(
@@ -195,10 +195,12 @@ pub(crate) fn text_overlay_segments(
     segments
 }
 
-/// 复用分段与活跃区间缓冲完成 grapheme 切分，消除热路径逐 run 堆分配。
+/// Reused segmentation and active interval buffering are used to perform grapheme splitting, thereby eliminating the need for per-run heap allocation on hot paths.
 ///
-/// 纯 ASCII 且无覆盖层的常见 run 无需进入 `unicode_segmentation`，可直接走快路径；
-/// 若仍调用本函数，算法与 `text_overlay_segments` 保持 100% 等价。
+/// For common runs that are purely ASCII-based and lack any overlay layers, there’s no need to
+/// access `unicode_segmentation`; they can be handled directly via the shortcut path. If this
+/// function is still called, the algorithm remains 100% equivalent to that used in
+/// `text_overlay_segments`.
 ///
 /// @author kongweiguang
 pub(crate) fn text_overlay_segments_into(
@@ -262,7 +264,7 @@ pub(crate) fn text_overlay_segments_into(
     }
 }
 
-/// 优先使用引擎给出的 UTF-8 到 cell 映射；仅对缺失映射的退化快照按 grapheme 宽度兜底。
+/// Prioritize the UTF-8 to cell mapping provided by the engine; only use the grapheme width as a fallback for degraded snapshots where no mapping exists.
 ///
 /// @author kongweiguang
 fn grapheme_columns(
@@ -300,7 +302,7 @@ fn grapheme_columns(
     })
 }
 
-/// 用可选 RGB 的原词典序为同优先级覆盖层排序，避免重叠关键词随输入顺序闪烁换色。
+/// Sort the layers with optional RGB values in their original order, ensuring that layers of the same priority are covered by each other. This prevents overlapping keywords from flashing or changing color due to the input order.
 ///
 /// @author kongweiguang
 pub(super) fn style_sort_key(
@@ -312,7 +314,7 @@ pub(super) fn style_sort_key(
     })
 }
 
-/// 把绝对行区间裁成单行的半开列范围；行外区间不会产生绘制对象。
+/// Convert the absolute row boundaries into a semi-open range of individual rows; regions outside the rows will not generate any drawing objects.
 ///
 /// @author kongweiguang
 fn range_span(range: &Range<TerminalPoint>, line: i64, columns: u16) -> Option<(u16, u16)> {
@@ -332,7 +334,7 @@ fn range_span(range: &Range<TerminalPoint>, line: i64, columns: u16) -> Option<(
     (start < end).then_some((start, end))
 }
 
-/// 将 Alacritty 的起止方向选择转成可见半开列范围，保留按行、字符和块选择的差异。
+/// Convert the start and end positions of Alacritty’s selection to a visible, semi-open range. Keep the differences between row-based, character-based, and block-based selections intact.
 ///
 /// @author kongweiguang
 fn selection_span(selection: TerminalSelection, line: i64, columns: u16) -> Option<(u16, u16)> {
@@ -360,7 +362,7 @@ fn selection_span(selection: TerminalSelection, line: i64, columns: u16) -> Opti
     }
 }
 
-/// 把包含端点的文本选区转换成有界半开列范围。
+/// Convert the text selection that contains endpoints into a bounded semi-open range.
 ///
 /// @author kongweiguang
 fn inclusive_columns(start: u16, end: u16, columns: u16) -> Option<(u16, u16)> {
@@ -377,7 +379,7 @@ fn inclusive_columns(start: u16, end: u16, columns: u16) -> Option<(u16, u16)> {
     Some((start, end.saturating_add(1).min(columns)))
 }
 
-/// 用稳定的行列顺序归一化用户反向拖拽形成的选择端点。
+/// Normalize the selection endpoints generated by user reverse dragging, using a stable order of rows and columns.
 ///
 /// @author kongweiguang
 fn point_order(left: TerminalPoint, right: TerminalPoint) -> std::cmp::Ordering {

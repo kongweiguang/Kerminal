@@ -1,4 +1,4 @@
-//! RDP 客户端分派与单次覆盖使用真实连接面板和隔离主机目录。
+//! RDP client dispatch and one-shot override use real connection panels and an isolated host directory.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_application::connections::management::{
 use kerminal_domain::{connections::HostEndpoint, preferences::ConfigRevision};
 use std::{cell::RefCell, rc::Rc};
 
-/// 构造完整但不含凭据的主机快照，避免测试触及用户配置。
+/// Builds a complete but credential-free host snapshot so the test never touches user configuration.
 fn rdp_host(id: HostId, mode: RdpClientMode) -> ManagedHost {
     ManagedHost {
         id,
@@ -45,7 +45,7 @@ fn rdp_host(id: HostId, mode: RdpClientMode) -> ManagedHost {
     }
 }
 
-/// 默认模式决定分派；一次覆盖不写回主机配置，也不会在外部启动器缺失时回退内置。
+/// The default mode decides dispatch; a one-shot override neither writes back host config nor falls back to built-in when the external launcher is missing.
 #[gpui_kit::test]
 fn rdp_routing_saved_mode_and_temporary_override(app: &mut TestAppContext) {
     let embedded = HostId::new();

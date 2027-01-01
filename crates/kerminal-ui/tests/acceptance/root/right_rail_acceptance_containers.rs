@@ -1,4 +1,4 @@
-//! 容器验收只委托当前 fixture 视图，不通过直接改快照绕过生产确认和 Root 目标门禁。
+//! Container acceptance only involves the current fixture view; if it fails, the snapshot is directly modified, bypassing production confirmation and the root target gate.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use crate::features::operations::OperationsView;
 use crate::root::{RootView, RuntimePanePhase};
 
 impl RootView {
-    /// 向后台验收暴露目标绑定编辑器的真实绘制边界，既不改变内容也不发出额外文件请求。
+    /// Exposes the actual rendering boundaries of the target binding editor to the backend acceptance process. This approach does not alter the existing content, nor does it generate any additional file requests.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_editor_bounds(
@@ -36,7 +36,7 @@ impl RootView {
             .right_rail_acceptance_compose_editor_bounds(host, target, cx)
     }
 
-    /// 将夹具项目的展示状态限定在当前容器视图，只提供读回，不代替生产点击触发导航。
+    /// The display status of the fixture items is limited to the current container view. Only read operations are available; no navigation actions are triggered by clicking on these items.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_presentation(
@@ -50,7 +50,7 @@ impl RootView {
             .right_rail_acceptance_compose_presentation(host, target)
     }
 
-    /// 读取前先核对真实列表中的唯一所有权标签，future 只捕获本轮固定端点而不暴露文件服务。
+    /// Please verify the unique ownership tags in the actual list before reading. Future only captures the endpoints of this round, without exposing any file services.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_read_compose_fixture(
@@ -93,7 +93,7 @@ impl RootView {
         })
     }
 
-    /// 普通文件打开复用 Root 的生产订阅入口，并要求当前终端或文件上下文仍属于原项目。
+    /// This function opens a subscription entry for the Root file, requiring that the current terminal or file context still belong to the original project.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_compose_fixture_as_file(
@@ -114,7 +114,7 @@ impl RootView {
         Ok(true)
     }
 
-    /// Compose 入口保持 Operations 事件与 Root live gate，文件 Tab 活动时也核对其宿主和身份。
+    /// The compose interface ensures that Operations events and Root live gates are synchronized, as well as the host and identity during file tab activities.
     ///
     /// @author kongweiguang
     pub fn request_right_rail_acceptance_compose_fixture_config(
@@ -150,7 +150,7 @@ impl RootView {
         })
     }
 
-    /// 同时核对导航、运行态和编辑器的唯一身份、权限与真实正文，加载或脏稿不能冒充就绪。
+    /// It is also necessary to verify that the navigation system, operating state, and the editor’s identity, permissions, are all consistent with the actual text content. Any loaded or partially processed drafts must be confirmed to be ready before being used.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_fixture_file_ready(
@@ -225,7 +225,7 @@ impl RootView {
         Ok(ready.then(|| tab_id.clone()))
     }
 
-    /// 就绪后只关闭精确内部文档，不以关闭宿主冒充单文件关闭；完成仍由双投影消失证明。
+    /// After it is ready, only the precise internal documents are closed, not the host pretending to close as a single file. The final confirmation still depends on the double projection disappearance.
     ///
     /// @author kongweiguang
     pub fn close_right_rail_acceptance_compose_fixture_file(
@@ -258,7 +258,7 @@ impl RootView {
         Ok(true)
     }
 
-    /// 两个投影都移除精确端点才认定关闭完成，避免异步关闭留下重复导航或缓冲。
+    /// Both projections are considered to be closed only after all precise endpoints have been removed. This prevents any duplicate navigation or buffering issues that might occur during asynchronous closures.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_fixture_file_closed(
@@ -284,7 +284,7 @@ impl RootView {
         Ok(nav_empty && editor_empty)
     }
 
-    /// 活动终端与文件投影分别验证真实上下文，避免借后台终端向其他主机发送项目请求。
+    /// Both the active terminal and the projected files are verified against their actual contexts, thereby preventing any attempts to send requests from the backend terminal to other hosts.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_compose_fixture_context(
@@ -316,7 +316,7 @@ impl RootView {
         self.right_rail_acceptance_compose_context_ready(host, active, target, cx)
     }
 
-    /// Compose 验收只读取当前 fixture 宿主中的完整项目快照，不跨宿主寻找同名容器。
+    /// The compose acceptance only reads the complete project snapshot from the current host’s fixture, without searching for containers with the same name across different hosts.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_owned_state(
@@ -330,7 +330,7 @@ impl RootView {
             .right_rail_acceptance_compose_owned_state(host, target)
     }
 
-    /// 拆除后的项目仍通过原宿主视图选择已知目标，禁止切换到其他同名项目。
+    /// After the project is demolished, it can still be selected as a known target through the original host view. Switching to other projects with the same name is not allowed.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_select_owned_compose(
@@ -345,7 +345,7 @@ impl RootView {
             })
     }
 
-    /// 实际根确认必须仍对应原宿主和完整项目，不能把其他模态当成拆除确认。
+    /// The actual root confirmation must still correspond to the original host and the complete project. Other modes cannot be considered as confirmation of removal.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_compose_down_confirmation_ready(
@@ -359,7 +359,7 @@ impl RootView {
             .right_rail_acceptance_compose_down_confirmation_ready(host, target)
     }
 
-    /// 取消仅调用生产模态的关闭路径，后续状态必须由原宿主列表回读证明。
+    /// Cancel only calls the shutdown path in the production mode. The subsequent status must be confirmed by reading-back from the original host list.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_cancel_compose_down(
@@ -374,7 +374,7 @@ impl RootView {
             })
     }
 
-    /// 提交通过 Operations 生产事件和 Root live gate，不直接调用 Compose 服务。
+    /// Events are submitted through Operations and Root live gate mechanisms. The Compose service is not used directly for this purpose.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_confirm_compose_down(
@@ -389,7 +389,7 @@ impl RootView {
             })
     }
 
-    /// 日志必须来自当前可写日志 PTY 的实际网格；同宿主普通 shell 和旧快照都不能满足回读。
+    /// The log must come from the actual grid where the current writable log PTY is located; neither the host’s regular shell nor the old snapshot can satisfy the read-back requirement.
     pub fn right_rail_acceptance_container_logs_text(
         &self,
         host: &HostId,
@@ -441,7 +441,7 @@ impl RootView {
         Ok(None)
     }
 
-    /// 校验活动 pane 后取得原视图；测试失去目标也必须失败，不能借左栏选择改投。
+    /// After verifying the activity panel, the original view is obtained. If the test fails to achieve the desired goal, it must be considered a failure. No changes can be made in the left-hand column.
     fn right_rail_acceptance_container_view(
         &self,
         host: &HostId,
@@ -455,7 +455,7 @@ impl RootView {
             .ok_or_else(|| "容器验收视图不可用".to_owned())
     }
 
-    /// 状态来自生产列表回执，同时保留容器 ID，防止停止再启动时误认同名新对象。
+    /// The status is derived from the notification messages in the production list. Additionally, the container ID is retained to avoid misidentifying new objects during restart operations.
     pub fn right_rail_acceptance_container_state(
         &self,
         host: &HostId,
@@ -467,7 +467,7 @@ impl RootView {
             .right_rail_acceptance_container_state(host, name)
     }
 
-    /// 确认仍由原生产方法创建，Root 通过既有事件承载模态和焦点约束。
+    /// It has been confirmed that the object is still created using the original production method. The Root uses existing events to handle modal and focus-related constraints.
     pub fn right_rail_acceptance_open_container_lifecycle_confirmation(
         &mut self,
         host: &HostId,
@@ -484,7 +484,7 @@ impl RootView {
             })
     }
 
-    /// 等待原 Operations 草稿就绪，不能把发出打开事件当作确认框已挂载。
+    /// Wait for the original Operations to be ready. Do not consider the event that was triggered as confirmation that the mount has been completed.
     pub fn right_rail_acceptance_container_confirmation_ready(
         &self,
         host: &HostId,
@@ -496,7 +496,7 @@ impl RootView {
             .right_rail_acceptance_container_confirmation_ready(host, name)
     }
 
-    /// 取消走同一个生产关闭入口，保留未执行操作的对象和列表用于回读。
+    /// Cancel and go through the same production shutdown process, retaining the objects and lists that have not been executed for read-back purposes.
     pub fn right_rail_acceptance_cancel_container_confirmation(
         &mut self,
         host: &HostId,
@@ -509,7 +509,7 @@ impl RootView {
             })
     }
 
-    /// 提交仍经冻结 ticket 和正常事件回验，测试不直接调用 application 变更服务。
+    /// Submissions still need to be verified against both frozen tickets and normal events. The testing does not directly involve calling any changes to the application services.
     pub fn right_rail_acceptance_confirm_container_confirmation(
         &mut self,
         host: &HostId,
@@ -522,7 +522,7 @@ impl RootView {
             })
     }
 
-    /// main 的启动直接提交，保持与停止和重启的确认交互不同。
+    /// The startup of “main” is handled directly, without the need for confirmation processes like stopping or restarting.
     pub fn right_rail_acceptance_start_container(
         &mut self,
         host: &HostId,
@@ -535,7 +535,7 @@ impl RootView {
             })
     }
 
-    /// 日志入口委托生产事件创建正常工作区 Tab，后续必须核对真实终端目标与输出。
+    /// For log entry delegation to create a working area, it is necessary to check the actual terminal targets and outputs later.
     pub fn right_rail_acceptance_request_container_logs(
         &mut self,
         host: &HostId,
@@ -548,7 +548,7 @@ impl RootView {
             })
     }
 
-    /// 使用真实 inspect 的启动时间证明 Restart，不能用操作前后的相同 Running 状态冒充回读。
+    /// The startup time of the actual inspect proves that Restart cannot be impersonated using the same Running state before and after the operation.
     pub fn right_rail_acceptance_container_started_at(
         &self,
         host: &HostId,
@@ -561,7 +561,7 @@ impl RootView {
     }
 }
 
-/// 只构造当前命名空间下的唯一 Compose 文件，所有参数必须指向同一宿主和运行 ID。
+/// It only creates a unique Compose file within the current namespace. All parameters must point to the same host and run ID.
 ///
 /// @author kongweiguang
 fn compose_fixture_endpoint(
@@ -593,7 +593,7 @@ fn compose_fixture_endpoint(
     })
 }
 
-/// 嵌套描述同时核对宿主、路径、标题、目录和合法来源，重复文档不能被单一运行态索引掩盖。
+/// The nested description checks the host, path, title, directory, and legitimate sources simultaneously. Duplicate documents cannot be masked by a single runtime index.
 ///
 /// @author kongweiguang
 fn compose_fixture_tabs<'a>(

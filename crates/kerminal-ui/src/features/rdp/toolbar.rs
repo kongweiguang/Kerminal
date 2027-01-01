@@ -1,4 +1,4 @@
-//! 远程桌面紧凑工具栏和连接状态反馈。
+//! Compact remote desktop toolbar and connection status feedback.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::{
     view::{RdpSessionView, RdpViewPhase},
 };
 
-/// 会话状态对应真实连接阶段；TCP 建立不能提前显示为已连接。
+/// Session state corresponds to the real connection phase; TCP establishment must not show as connected early.
 ///
 /// @author kongweiguang
 pub(crate) fn phase_label(phase: RdpViewPhase) -> SharedString {
@@ -58,7 +58,7 @@ pub(crate) fn phase_label(phase: RdpViewPhase) -> SharedString {
     }
 }
 
-/// 状态提示只汇总已报告的公开信息，完整指纹仍可在 Context 面板查看。
+/// The status hint only aggregates public information already reported; the full fingerprint remains visible in the Context panel.
 pub(super) fn status_summary(view: &RdpSessionView) -> SharedString {
     let mut summary = format!("{} · {}", view.host_name, phase_label(view.phase));
     if !view.endpoint.is_empty() {
@@ -73,7 +73,7 @@ pub(super) fn status_summary(view: &RdpSessionView) -> SharedString {
     summary.into()
 }
 
-/// 工具栏仅在活动会话提供连接操作；全屏入口与其它控件共享窄窗布局。
+/// The toolbar only offers connection operations for the active session; the fullscreen entry shares the narrow-window layout with other controls.
 pub(super) fn render(
     view: &mut RdpSessionView,
     window: &mut Window,
@@ -179,13 +179,13 @@ pub(super) fn render(
         );
     }
     if view.detached && !connected && !reconnecting {
-        // 断线与认证状态仍须允许返回原标签，不以连接状态阻断窗口所有权恢复。
+        // Disconnected and authentication states must still allow returning to the original tab; connection state must not block restoring window ownership.
         bar = bar.child(detach_button(view, cx));
     }
     bar.into_any_element()
 }
 
-/// 隐藏时入口绝对定位在画布上方，悬停展开快捷操作且不改变画布尺寸。
+/// When hidden, the entry is absolutely positioned above the canvas; hovering expands quick actions without changing the canvas size.
 pub(super) fn render_hidden(view: &RdpSessionView, cx: &mut Context<RdpSessionView>) -> AnyElement {
     let mut handle = div()
         .id("rdp-hidden-toolbar-handle")
@@ -205,7 +205,7 @@ pub(super) fn render_hidden(view: &RdpSessionView, cx: &mut Context<RdpSessionVi
             }
         }));
     if view.hidden_toolbar_hovered {
-        // 展开按钮始终保持居中，悬停后用户原本的点击不会落到别的操作上。
+        // The expand button stays centered, so after hover the user's original click never lands on a different action.
         handle = handle
             .child(fullscreen_button(view, true, cx))
             .child(toolbar_visibility_button(true, cx))
@@ -229,7 +229,7 @@ pub(super) fn render_hidden(view: &RdpSessionView, cx: &mut Context<RdpSessionVi
         .into_any_element()
 }
 
-/// 空闲和终态提供唯一连接入口；连接中保留进度，重连时保留最后一帧。
+/// Idle and terminal states provide the single connect entry; connecting keeps progress, reconnecting keeps the last frame.
 pub(super) fn overlay(
     view: &RdpSessionView,
     cx: &mut Context<RdpSessionView>,

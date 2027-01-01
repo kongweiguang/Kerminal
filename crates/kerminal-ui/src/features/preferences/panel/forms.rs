@@ -1,4 +1,4 @@
-//! 原生文本/多行输入构造与配置快照回显。
+//! Native single-line/multiline input construction and configuration snapshot echoing.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use super::{
     SettingsInputs, SettingsTextField,
 };
 
-/// settings 文本字段建立原生 GPUI Kit 输入状态并订阅值变化。
+/// A settings text field builds native GPUI Kit input state and subscribes to value changes.
 fn create_settings_input(
     placeholder: SharedString,
     field: SettingsTextField,
@@ -29,7 +29,7 @@ fn create_settings_input(
     (input, subscription)
 }
 
-/// Profile 文本输入订阅只更新 typed 草稿，不执行文件或进程 I/O。
+/// Profile text input subscriptions only update the typed draft; no file or process I/O is performed.
 fn create_profile_input(
     placeholder: SharedString,
     field: ProfileTextField,
@@ -46,7 +46,7 @@ fn create_profile_input(
     (input, subscription)
 }
 
-/// 多行参数和环境变量复用 GPUI Kit Textarea，避免把行分隔符压成不可编辑的单行文本。
+/// Multiline arguments and environment variables reuse the GPUI Kit Textarea, avoiding flattening line separators into a non-editable single-line text.
 fn create_profile_textarea(
     placeholder: SharedString,
     field: ProfileTextField,
@@ -67,7 +67,7 @@ fn create_profile_textarea(
     (input, subscription)
 }
 
-/// Agent Launcher 新定义仅收集普通配置文本，具体 command 安全约束在保存前说明。
+/// New Agent Launcher definitions only collect plain configuration text; concrete command security constraints are documented before saving.
 fn create_agent_launcher_input(
     placeholder: SharedString,
     field: AgentLauncherTextField,
@@ -83,7 +83,7 @@ fn create_agent_launcher_input(
     (input, subscription)
 }
 
-/// 仅变更现有输入的提示文案，保持其值、选择区间和焦点身份不变。
+/// Only change the placeholder copy of existing inputs, keeping their values, selection ranges, and focus identities unchanged.
 ///
 /// @author kongweiguang
 fn refresh_input_placeholder(
@@ -97,7 +97,7 @@ fn refresh_input_placeholder(
     });
 }
 
-/// 多行字段与单行字段分开更新，避免换语言时重建 textarea 的滚动/选区状态。
+/// Multiline and single-line fields are updated separately, avoiding rebuilding the textarea scroll/selection state when switching languages.
 ///
 /// @author kongweiguang
 fn refresh_textarea_placeholder(
@@ -112,7 +112,7 @@ fn refresh_textarea_placeholder(
 }
 
 impl PreferencesPanel {
-    /// 原地更新已缓存的设置、快捷键和表单输入占位符，不重建状态或改变用户输入/焦点。
+    /// Update cached settings, shortcut, and form input placeholders in place, without rebuilding state or changing user input/focus.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_locale_placeholders(
@@ -243,13 +243,13 @@ impl PreferencesPanel {
             cx,
         );
 
-        // 扩展页只在进入分类时创建；已创建时同步搜索占位符，未创建时留待首次构建读取新语言。
+        // The extensions page is created lazily when entering its category; when already created sync the search placeholder, otherwise the first build reads the new language.
         self.extensions.refresh_locale(window, cx);
     }
 }
 
 impl PreferencesPanel {
-    /// 固定 settings 控件用数组映射和解构保持字段一一对应，避免 Vec 顺序变更造成启动期 panic。
+    /// Fixed settings controls map and destructure arrays to keep fields in one-to-one correspondence, avoiding startup panics from Vec order changes.
     pub(super) fn create_settings_inputs(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -385,7 +385,7 @@ impl PreferencesPanel {
         (values, subscriptions)
     }
 
-    /// Profile 字段通过数组解构绑定输入与订阅，避免新增字段后遗漏实体或触发运行时断言。
+    /// Profile fields bind inputs and subscriptions through array destructuring, avoiding missing entities or runtime assertions after adding new fields.
     pub(super) fn create_profile_inputs(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -441,7 +441,7 @@ impl PreferencesPanel {
         (values, subscriptions)
     }
 
-    /// 临时新建框在面板生命周期内保持稳定，避免输入时每帧重建原生控件。
+    /// The temporary new-entry box stays stable across the panel lifetime, avoiding rebuilding the native control every frame while typing.
     pub(super) fn create_agent_launcher_inputs(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -468,7 +468,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 同步单个输入控件的文本时清空 undo 并避免产生伪造 Change 事件。
+/// Sync a single input control's text while clearing undo and avoiding fabricated Change events.
 pub(super) fn set_input(
     input: &Entity<InputState>,
     value: String,
@@ -478,7 +478,7 @@ pub(super) fn set_input(
     input.update(cx, |state, cx| state.set_value(value, window, cx));
 }
 
-/// 同步多行输入的恢复值而不触发 Change，保证从文件加载不会被算成用户编辑。
+/// Sync a multiline input's recovery value without triggering Change, ensuring file loads are not counted as user edits.
 pub(super) fn set_textarea(
     input: &Entity<TextareaState>,
     value: String,
@@ -488,7 +488,7 @@ pub(super) fn set_textarea(
     input.update(cx, |state, cx| state.set_value(value, window, cx));
 }
 
-/// 按当前操作系统返回背景图片路径示例，避免在 macOS/Linux 上出现 Windows 盘符路径占位符。
+/// Return a background-image path example for the current OS, avoiding Windows drive-letter placeholders on macOS/Linux.
 ///
 /// @author kongweiguang
 fn background_path_placeholder() -> SharedString {

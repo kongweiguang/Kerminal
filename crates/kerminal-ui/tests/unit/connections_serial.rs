@@ -1,11 +1,11 @@
-//! 串口设备选择器区分服务不可用、枚举失败与真实空列表。
+//! The serial device selector distinguishes between service unavailable situations, enumeration failures, and actually empty lists.
 //!
 //! @author kongweiguang
 
 use super::{SerialPortListState, serial_port_list_state};
 use crate::features::connections::panel::SerialPortScanIssue;
 
-/// 未注入平台服务时给出不可用提示，不把此状态显示成空设备目录。
+/// When the platform services have not been injected, an unavailable status will be indicated. This status will not be displayed as an “empty device directory”.
 /// @author kongweiguang
 #[test]
 fn missing_service_is_not_reported_as_an_empty_directory() {
@@ -15,7 +15,7 @@ fn missing_service_is_not_reported_as_an_empty_directory() {
     );
 }
 
-/// 明确区分加载、取消、驱动失败、未扫描和空扫描反馈。
+/// Clearly distinguish between loading, cancellation, driver failure, unscanned, and empty scan feedback.
 /// @author kongweiguang
 #[test]
 fn scan_feedback_preserves_each_completion_state() {

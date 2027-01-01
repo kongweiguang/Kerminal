@@ -1,4 +1,4 @@
-//! 偏好设置“工具栏”分类：统一管理六区图标位置、顺序、显隐与工具面板打开方向。
+//! Preferable configuration for the “Toolbar” category: It allows for unified management of the positions, order, visibility, and opening direction of icons in the six different areas.
 //!
 //! @author kongweiguang
 
@@ -35,14 +35,14 @@ use super::super::{
     render_settings::settings_ghost_variant,
 };
 
-/// 图标位置下拉触发器固定宽度，确保七组所有行共享同一列对齐主轴。
+/// The icon’s position is set to a fixed width, ensuring that all seven groups of rows share the same column for alignment with the main axis.
 const ZONE_CONTROL_WIDTH_REMS: f32 = 8.25;
-/// 面板方向下拉触发器固定宽度；动作项保留等宽空槽避免后续按钮左移。
+/// The dropdown trigger for the panel direction has a fixed width. The action items are arranged in equally wide empty spaces, to prevent any need for subsequent buttons to be moved to the left.
 const PLACEMENT_CONTROL_WIDTH_REMS: f32 = 6.25;
-/// 拖放预览卡片最小宽度，防止拖动短名称项时浮层过窄抖动。
+/// Adjust the minimum width of the drag-and-drop preview card to prevent the overlay from being too narrow when dragging short name items.
 const DRAG_PREVIEW_MIN_WIDTH_REMS: f32 = 9.0;
 
-/// 单条工具栏项渲染规格，成组传递位置、排序与状态以避免长参数列表错位。
+/// For each toolbar item, the render specifications are grouped together. The position, sorting, and status of these items are also organized to avoid misalignment due to long parameter lists.
 ///
 /// @author kongweiguang
 struct ToolbarRowSpec<'a> {
@@ -55,7 +55,7 @@ struct ToolbarRowSpec<'a> {
     theme: ThemeTokens,
 }
 
-/// 工具栏编辑页的七个分区容器：六个可见工作台锚点区 + 一个已隐藏区。
+/// The toolbar editing page consists of seven sections: six visible workbench anchor points, and one hidden section.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +92,7 @@ const ALL_PLACEMENTS: [ToolRailPanelPlacement; 5] = [
 ];
 
 impl PreferencesPanel {
-    /// 渲染设置页“工具栏”分类：全部修改即时进入草稿预览并防抖 CAS 自动保存，不另设保存按钮。
+    /// On the render settings page, under the "Toolbar" category: All modifications will immediately enter the draft preview mode. The debounce function is also activated. CAS automatically saves the changes, and no separate save button is required.
     ///
     /// @author kongweiguang
     pub(super) fn render_toolbar(
@@ -140,7 +140,7 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 渲染工具栏页头与右侧“全部显示 / 恢复默认”轻量动作，统一使用设置页页头层级。
+    /// The header of the render toolbar and the "Show All/Restore Default" button on the right side should use the same level as the settings page header.
     ///
     /// @author kongweiguang
     fn render_toolbar_header(
@@ -192,7 +192,7 @@ impl PreferencesPanel {
         .into_any_element()
     }
 
-    /// 渲染单个分组区块（六区之一或已隐藏区）：标题行在分组容器外，容器内以 1px 细线分隔行，避免卡片套卡片。
+    /// Render a single group block (one of the six zones or hidden zones): The title row is outside the group container, and the rows within the container are separated by a 1px thin line to avoid overlapping cards.
     ///
     /// @author kongweiguang
     fn render_toolbar_bucket(
@@ -287,9 +287,14 @@ impl PreferencesPanel {
             .into_any_element()
     }
 
-    /// 渲染可折行工具栏项：前导组承载拖拽手柄、图标槽与标题说明，尾随控件组承载位置菜单、
-    /// 面板方向、上下移与显隐开关；窄窗时控件组自动折行右对齐，避免压碎标题说明或裁切出界。
-    /// 首尾行应用同心内圆角，保证隐藏底色与拖拽悬停高亮严格贴合外框圆角。
+    /// The renderable toolbar items are arranged in a folded-line format. The leading control group
+    /// includes the drag handle, icon slots, and title descriptions. The trailing control group
+    /// contains the position menu, panel orientation, up/down movement controls, and visibility
+    /// switches. When the window is narrow, the control groups automatically align to the right,
+    /// ensuring that the title descriptions are not obscured or cut off by the window boundaries.
+    /// The first and last lines use concentric inner rounded corners to ensure that the hidden
+    /// background color and the highlighted elements during drag and hover strictly fit within the
+    /// rounded corners of the outer frame.
     ///
     /// @author kongweiguang
     fn render_toolbar_row(&self, spec: ToolbarRowSpec<'_>, cx: &mut Context<Self>) -> AnyElement {
@@ -626,7 +631,7 @@ impl PreferencesPanel {
             .into_any_element()
     }
 
-    /// 在当前分组内交换相邻项顺序，跳过其它分组、未注册插件与历史 Context 项。
+    /// Swap the order of adjacent items within the current group, skipping all other groups, unregistered plugins, and historical Context items.
     ///
     /// @author kongweiguang
     fn move_toolbar_item_in_bucket(
@@ -645,7 +650,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 将拖拽项投放到目标行上：同组向后拖时插到目标后以支持两项直接互换，其余情况插到目标前。
+    /// Drag the items onto the desired rows: When dragging an item backward within the same group, it will be inserted behind the target item, allowing for direct swapping of both items. In other cases, the item will be inserted in front of the target item.
     ///
     /// @author kongweiguang
     fn drop_toolbar_item_onto(
@@ -664,7 +669,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 将拖拽项投放到目标分组尾部（含空区落点），拒绝禁止落点。
+    /// Drag the items to the end of the target group (including any empty slots available). Any attempts to place the items elsewhere will be rejected.
     ///
     /// @author kongweiguang
     fn drop_toolbar_item_at_end(
@@ -680,7 +685,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 通过下拉菜单修改图标所属分区；对禁止分区做二次兜底拒绝。
+    /// Modify the partition to which the icon belongs through the drop-down menu; apply a secondary fallback rejection for prohibited partitions.
     ///
     /// @author kongweiguang
     fn set_toolbar_item_zone(
@@ -696,7 +701,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 切换任意工具栏项的显隐状态；允许全部隐藏，不再强制保留至少一项。
+    /// You can switch the visibility of any toolbar item. All items can be hidden, and there is no longer any requirement to keep at least one item visible.
     ///
     /// @author kongweiguang
     fn set_toolbar_item_visible(
@@ -712,7 +717,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 修改工具项的面板打开方向，动作项无面板方向因此不经过此入口。
+    /// The panel for modifying the direction of tool items is open in a certain direction. As for action items, they don’t have any panels, so they don’t go through this entry point.
     ///
     /// @author kongweiguang
     fn set_toolbar_tool_placement(
@@ -728,7 +733,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 取消隐藏所有当前可编辑工具栏项，同时保留未注册插件与历史 Context 项原状。
+    /// Cancel hiding all currently editable toolbar items, while keeping unregistered plugins and historical context items in their original state.
     ///
     /// @author kongweiguang
     fn show_all_toolbar_items(&mut self, cx: &mut Context<Self>) {
@@ -739,7 +744,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 将所有可编辑工具栏项恢复默认顺序、默认分区、全显与默认面板方向，无损保留未注册插件与 Context。
+    /// Resets all editable toolbar items to their default order, partition settings, display mode, and panel orientation. All unregistered plugins and Context data are preserved without any loss.
     ///
     /// @author kongweiguang
     fn restore_default_toolbar(&mut self, cx: &mut Context<Self>) {
@@ -750,7 +755,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// 仅在工具栏配置确有变化时进入统一的 `edit_toolbar_settings` 预览与防抖自动保存管线。
+    /// The unified `edit_toolbar_settings` preview and debounce automatic saving pipeline will only be activated when there are changes in the toolbar configuration.
     ///
     /// @author kongweiguang
     fn apply_toolbar_mutation(
@@ -762,7 +767,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 渲染区域概览统计条，安静展示六区与已隐藏数量，不堆叠彩色徽标或阴影。
+/// Render area overview statistics, displaying the number of six zones and hidden items in a quiet manner. No colored logos or shadows are stacked.
 ///
 /// @author kongweiguang
 fn render_zone_overview_strip(
@@ -803,7 +808,7 @@ fn render_zone_overview_strip(
 }
 
 impl ToolbarBucket {
-    /// 返回稳定的 DOM/ElementId 后缀，便于无障碍与测试定位。
+    /// Returns a stable DOM/ElementId suffix, making it easier to identify elements during accessibility and testing processes.
     ///
     /// @author kongweiguang
     const fn id(self) -> &'static str {
@@ -818,7 +823,7 @@ impl ToolbarBucket {
         }
     }
 
-    /// 返回分组卡片标题，与工作台六个真实锚点区域一一对应。
+    /// Returns the title of each group card, which corresponds to one of the six designated areas on the dashboard.
     ///
     /// @author kongweiguang
     fn title(self) -> SharedString {
@@ -845,7 +850,7 @@ impl ToolbarBucket {
         }
     }
 
-    /// 返回区域概览条使用的紧凑名称，避免窄窗时频繁折行。
+    /// Return the compact name used in the area overview bar. This prevents excessive line wrapping when the window width is limited.
     ///
     /// @author kongweiguang
     fn short_label(self) -> SharedString {
@@ -855,7 +860,7 @@ impl ToolbarBucket {
         }
     }
 
-    /// 返回空分区的安静拖放提示文案。
+    /// Returns the quiet drag-and-drop notification text for an empty partition.
     ///
     /// @author kongweiguang
     fn empty_hint(self) -> SharedString {
@@ -872,7 +877,7 @@ impl ToolbarBucket {
     }
 }
 
-/// 返回六区在下拉触发器、下拉选项与概览条共用的短名称。
+/// Returns the short name used for Region 6, which is shared among the dropdown menu items, options, and overview bar.
 ///
 /// @author kongweiguang
 fn zone_short_label(zone: ToolbarZone) -> SharedString {
@@ -886,7 +891,7 @@ fn zone_short_label(zone: ToolbarZone) -> SharedString {
     }
 }
 
-/// 返回工具面板五种打开方向的统一双语文案。
+/// Returns the unified dual-language description of the five possible opening directions in the tool panel.
 ///
 /// @author kongweiguang
 fn placement_label(placement: ToolRailPanelPlacement) -> SharedString {
@@ -899,8 +904,10 @@ fn placement_label(placement: ToolRailPanelPlacement) -> SharedString {
     }
 }
 
-/// 返回五个内置动作与所有工具项（内置 + 已注册外部插件）的展示元数据；
-/// 内置动作直接复用 `toolbar_chrome::builtin_action_presentation` 保证标题、说明与图标单一真相源。
+/// Returns the metadata for five built-in actions and all available tools (both built-in actions
+/// and registered external plugins). The built-in actions use
+/// `toolbar_chrome::builtin_action_presentation` to ensure that their titles, descriptions, and
+/// icons come from a single source.
 ///
 /// @author kongweiguang
 fn toolbar_item_presentation(
@@ -928,7 +935,7 @@ fn toolbar_item_presentation(
     }
 }
 
-/// 构造当前窗口可编辑的全部工具栏项集合：13 个内置项 + 已注册外部插件工具（不含历史 Context）。
+/// All editable toolbar items for the current window have been constructed: 13 built-in items + registered external plugins (excluding historical data).
 ///
 /// @author kongweiguang
 fn editable_toolbar_items(
@@ -947,7 +954,7 @@ fn editable_toolbar_items(
     items
 }
 
-/// 按当前设置顺序投影全部可编辑项，缺失的新注册插件追加到末尾而不改动原顺序。
+/// All editable items are projected according to the current setting order. Any missing newly registered plugins will be appended at the end, without affecting the original order.
 ///
 /// @author kongweiguang
 fn ordered_editable_items(
@@ -968,7 +975,7 @@ fn ordered_editable_items(
     ordered
 }
 
-/// 判断某工具栏项当前归属的编辑分组（已隐藏优先，否则取生效分区）。
+/// Determines the editing group to which a certain toolbar item currently belongs. If the group is hidden, it will be considered as belonging to the default editing group; otherwise, the setting of the effective editing group will apply.
 ///
 /// @author kongweiguang
 fn effective_bucket(settings: &ToolRailSettings, item: ToolbarItemId) -> ToolbarBucket {
@@ -979,7 +986,7 @@ fn effective_bucket(settings: &ToolRailSettings, item: ToolbarItemId) -> Toolbar
     }
 }
 
-/// 投影指定分组内按当前顺序排列的可编辑工具栏项。
+/// Projections of editable toolbar items within the specified group, arranged in chronological order.
 ///
 /// @author kongweiguang
 fn bucket_items(
@@ -993,7 +1000,7 @@ fn bucket_items(
         .collect()
 }
 
-/// 判断工具栏项是否允许落入目标分组；`ToggleHostSidebar` 禁止进入左边栏底部。
+/// Determine whether the toolbar items are allowed to be placed in the target group. `ToggleHostSidebar` prohibits their placement at the bottom of the left sidebar.
 ///
 /// @author kongweiguang
 fn item_allows_bucket(item: ToolbarItemId, bucket: ToolbarBucket) -> bool {
@@ -1003,7 +1010,7 @@ fn item_allows_bucket(item: ToolbarItemId, bucket: ToolbarBucket) -> bool {
     }
 }
 
-/// 仅比较可编辑项的生效顺序、显隐、分区与面板方向，决定“恢复默认”按钮是否禁用。
+/// Only those editable items whose order of execution, visibility, partitioning, and panel orientation differ will be considered. Based on these differences, the “Restore to Default” button will be enabled or disabled accordingly.
 ///
 /// @author kongweiguang
 fn is_toolbar_at_default(settings: &ToolRailSettings, editable: &[ToolbarItemId]) -> bool {
@@ -1023,7 +1030,7 @@ fn is_toolbar_at_default(settings: &ToolRailSettings, editable: &[ToolbarItemId]
     true
 }
 
-/// 在变更顺序前补齐缺失的可编辑项，避免已注册插件尚未写入 `order` 时丢失位置。
+/// Please fill in any missing editable items before changing the order, to avoid losing the positions of certain elements when those plugins have not yet been written into `order`.
 ///
 /// @author kongweiguang
 fn ensure_editable_in_order(settings: &mut ToolRailSettings, editable: &[ToolbarItemId]) {
@@ -1034,7 +1041,7 @@ fn ensure_editable_in_order(settings: &mut ToolRailSettings, editable: &[Toolbar
     }
 }
 
-/// 在目标分组内交换指定项与相邻项的全局索引，不干扰其它分组、未注册插件与 Context。
+/// Within the target group, the global indices of specified items and adjacent items are exchanged. This process does not interfere with other groups, unregistered plugins, or the Context.
 ///
 /// @author kongweiguang
 fn apply_move_item_in_bucket(
@@ -1074,10 +1081,11 @@ fn apply_move_item_in_bucket(
     true
 }
 
-/// 将 `source` 投放到目标分组中的 `target` 上；跨区或跨显隐时同步更新归属。
+/// Deploy `source` to the `target` in the target group. During cross-regional or cross-hidden/visible operations, the ownership will be updated accordingly.
 ///
-/// 同分组内且 `source` 原先位于 `target` 之前时，将 `source` 插到 `target` 之后，
-/// 保证两项同组向后拖拽可直接互换顺序，与工作台直接拖拽共享同一重排语义。
+/// When items within the same group are originally arranged before `target`, by placing `source`
+/// after `target`, it ensures that these two items can be easily swapped in order when dragged
+/// backward. This maintains the same sorting semantics as when dragging directly on the workbench.
 ///
 /// @author kongweiguang
 fn apply_drop_item_onto(
@@ -1136,7 +1144,7 @@ fn apply_drop_item_onto(
     *settings != before
 }
 
-/// 将 `source` 追加到目标分组末尾（支持空区落点），拒绝禁止区域投放。
+/// Append `source` at the end of the target group (empty placeholders are also supported). Any attempts to place items in prohibited areas will be rejected.
 ///
 /// @author kongweiguang
 fn apply_drop_item_at_end(
@@ -1172,7 +1180,7 @@ fn apply_drop_item_at_end(
     *settings != before
 }
 
-/// 同步拖拽项在目标分组中的显隐与分区归属；拖入“已隐藏”保留其原记忆分区。
+/// Synchronizes the display and hiding of items in the target group, as well as their assignment to specific partitions. Items marked as “Hidden” will remain in their original memory partitions.
 ///
 /// @author kongweiguang
 fn apply_bucket_membership(
@@ -1193,7 +1201,7 @@ fn apply_bucket_membership(
     }
 }
 
-/// 通过位置下拉更新图标所属分区；保留显隐状态，并对禁止区域做兜底拦截。
+/// Update the partition to which the icon belongs through a location dropdown menu; retain the visibility status, and implement fallback interception for prohibited areas.
 ///
 /// @author kongweiguang
 fn apply_set_item_zone(
@@ -1212,7 +1220,7 @@ fn apply_set_item_zone(
     true
 }
 
-/// 通过开关切换工具栏项显隐，允许全部隐藏。
+/// You can switch the visibility of toolbar items using the switches. All items can be hidden at the same time.
 ///
 /// @author kongweiguang
 fn apply_set_item_visible(
@@ -1236,7 +1244,7 @@ fn apply_set_item_visible(
     }
 }
 
-/// 更新工具项的面板打开方向。
+/// The direction in which the panel for updating tool items is opened.
 ///
 /// @author kongweiguang
 fn apply_set_tool_placement(
@@ -1257,7 +1265,7 @@ fn apply_set_tool_placement(
     true
 }
 
-/// 取消隐藏所有可编辑项，不触碰未注册插件与历史 Context 的隐藏记录。
+/// Cancel hiding all editable items, without affecting the hiding settings of unregistered plugins and historical contexts.
 ///
 /// @author kongweiguang
 fn apply_show_all_editable(settings: &mut ToolRailSettings, editable: &[ToolbarItemId]) -> bool {
@@ -1266,7 +1274,7 @@ fn apply_show_all_editable(settings: &mut ToolRailSettings, editable: &[ToolbarI
     settings.hidden.len() != before
 }
 
-/// 将可编辑项恢复默认配置，同时无损保留未注册插件工具与历史 Context 的顺序与配置。
+/// The editable items will be restored to their default settings. Meanwhile, the order and configurations of unregistered plugins and historical contexts will be preserved without any loss.
 ///
 /// @author kongweiguang
 fn apply_restore_default_editable(
@@ -1290,7 +1298,7 @@ fn apply_restore_default_editable(
     true
 }
 
-/// 仅替换可编辑项在全局顺序中的槽位，保持未注册插件与历史 Context 的相对位置不变。
+/// Only the slots where editable items are located are replaced in the overall sequence. The relative positions of unregistered plugins and historical contexts remain unchanged.
 ///
 /// @author kongweiguang
 fn merge_editable_order(
@@ -1313,7 +1321,7 @@ fn merge_editable_order(
     result
 }
 
-/// 拖放预览浮层沿用应用语义令牌，不引入额外硬编码颜色或阴影。
+/// The drag-and-drop preview overlay continues to use application-specific tokens for semantic identification, without any additional hard-coded colors or shadows.
 ///
 /// @author kongweiguang
 struct ToolbarDragPreview {
@@ -1322,7 +1330,7 @@ struct ToolbarDragPreview {
 }
 
 impl Render for ToolbarDragPreview {
-    /// 预览只展示当前拖拽项名称，固定最小宽度防止拖动过程中尺寸跳动。
+    /// The preview only shows the name of the item being dragged. A fixed minimum width is maintained to prevent changes in the item’s size during dragging.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

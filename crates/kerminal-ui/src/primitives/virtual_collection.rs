@@ -1,10 +1,10 @@
-//! 万级虚拟化可筛选列表/表格原语：恒定 O(visible) 渲染、稳定主键选择、键盘导航与零占位抖动。
+//! For the ten-thousand-level virtualization filterable list/formula: constant O(visible) rendering, stable primary key selection, keyboard navigation, and zero jitter.
 //!
-//! 设计要点：
-//! - 过滤与选择状态收敛在纯数据模型 `VirtualCollectionModel<Row>` 中，支持脱离窗口做 10,000+ 行单测；
-//! - 查询追加收窄时仅在当前 `filtered_indices` 内增量过滤，避免每次按键重扫全集；
-//! - 刷新数据时按领域主键恢复 `selected_key`，且 `busy == true` 且已有数据时保留原列表不插骨架占位；
-//! - 预缓存 `item_sizes: Rc<Vec<Size<Pixels>>>`，稳态渲染 O(1) 引用克隆，零每帧万级分配。
+//! Key design considerations:
+//! - The filtering and selection processes converge in the pure data model `VirtualCollectionModel<Row>`. It supports performing unit tests on over 10,000 rows, even when the application is not in the window interface.
+//! - When the query range is narrowed down, the filtering is only performed within the current `filtered_indices` range. This prevents the need to scroll through all items every time a key is pressed.
+//! - When refreshing data, restore the placeholder based on the domain primary key. If there is already data in `busy == true` area, keep the original list unchanged without inserting any placeholders.
+//! - Pre-cached `item_sizes: Rc<Vec<Size<Pixels>>>`; steady-state rendering with O(1) reference cloning, zero allocation per frame at the ten-thousand level.
 //!
 //! @author kongweiguang
 
@@ -22,18 +22,18 @@ use gpui_kit::{
 
 use crate::{theme::ThemeTokens, ui_surface};
 
-/// 虚拟集合对外发出的语义事件，供宿主视图更新详情面板或触发打开/执行动作。
+/// The semantic events sent out by the virtual collection are used to update the details panel in the host's view or to trigger opening/execution actions.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VirtualCollectionEvent {
-    /// 用户通过鼠标或键盘变更了当前选中行（`None` 表示列表为空或选择被清空）。
+    /// The user has changed the currently selected row using the mouse or keyboard. (`None` indicates that the list is empty or the selection has been cleared.)
     SelectionChanged(Option<SharedString>),
-    /// 用户按 `Enter` 激活了当前选中行。
+    /// The user activated the currently selected row by pressing `Enter`.
     Activated(SharedString),
 }
 
-/// 空态与无匹配态的可定制文案，默认提供中性且可恢复的中文/英文提示。
+/// Customizable messages for both empty states and states where no matches are found. By default, neutral and recoverable Chinese/English prompts are provided.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -46,7 +46,7 @@ pub(crate) struct VirtualCollectionEmptyCopy {
 }
 
 impl Default for VirtualCollectionEmptyCopy {
-    /// 提供产品统一的空态与无匹配回退文案。
+    /// Provide a unified fallback message for products in the empty state and those with no matching results.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -64,7 +64,7 @@ impl Default for VirtualCollectionEmptyCopy {
 }
 
 impl VirtualCollectionEmptyCopy {
-    /// 设置列表为空时的图标。
+    /// The icon used when the list is empty.
     ///
     /// @author kongweiguang
     pub(crate) fn empty_icon(mut self, icon: IconName) -> Self {
@@ -72,7 +72,7 @@ impl VirtualCollectionEmptyCopy {
         self
     }
 
-    /// 设置列表为空时的标题。
+    /// The title when the list is empty.
     ///
     /// @author kongweiguang
     pub(crate) fn empty_title(mut self, title: impl Into<SharedString>) -> Self {
@@ -80,7 +80,7 @@ impl VirtualCollectionEmptyCopy {
         self
     }
 
-    /// 设置列表为空时的辅助说明。
+    /// Supplementary instructions for when the list is empty.
     ///
     /// @author kongweiguang
     pub(crate) fn empty_detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -88,7 +88,7 @@ impl VirtualCollectionEmptyCopy {
         self
     }
 
-    /// 设置搜索无匹配时的标题。
+    /// Set the title to be displayed when no matches are found during the search.
     ///
     /// @author kongweiguang
     pub(crate) fn no_match_title(mut self, title: impl Into<SharedString>) -> Self {
@@ -96,7 +96,7 @@ impl VirtualCollectionEmptyCopy {
         self
     }
 
-    /// 设置搜索无匹配时的辅助说明。
+    /// Set up additional instructions to provide guidance in case no results are found during the search.
     ///
     /// @author kongweiguang
     pub(crate) fn no_match_detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -110,7 +110,7 @@ type RowMatcher<Row> = Rc<dyn Fn(&Row, &str) -> bool>;
 type RowRenderer<Row> =
     Rc<dyn Fn(&Row, usize, bool, ThemeTokens, &mut Window, &mut App) -> AnyElement>;
 
-/// 脱离 GPUI 窗口可独立测试的虚拟集合数据、过滤与键盘选择模型。
+/// The virtual collection data, filtering mechanisms, and keyboard-based selection models can be tested independently, without the need to remain within the GPUI window.
 ///
 /// @author kongweiguang
 pub(crate) struct VirtualCollectionModel<Row> {
@@ -127,7 +127,7 @@ pub(crate) struct VirtualCollectionModel<Row> {
 }
 
 impl<Row> VirtualCollectionModel<Row> {
-    /// 创建空模型并绑定领域主键提取器与行匹配函数。
+    /// Create an empty model and bind the domain primary key extractor with the row matching function.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -148,7 +148,7 @@ impl<Row> VirtualCollectionModel<Row> {
         }
     }
 
-    /// 替换完整数据集并按当前查询重算过滤索引，尽可能保持 `selected_key` 选中不丢失。
+    /// Replace the entire dataset with the updated data, and recalculate the filter indexes based on the current query. This ensures that `selected_key` remains selected, without any loss of functionality.
     ///
     /// @author kongweiguang
     pub(crate) fn set_rows(&mut self, rows: Vec<Row>) {
@@ -156,7 +156,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.rebuild_filtered_full();
     }
 
-    /// 更新搜索查询：当新查询在旧查询基础上继续收窄时，仅扫描当前可见子集。
+    /// Update the search query: When a new query further narrows down the search range based on the old one, only the currently visible subset will be scanned.
     ///
     /// @author kongweiguang
     pub(crate) fn set_query(&mut self, query: impl Into<String>) {
@@ -178,28 +178,28 @@ impl<Row> VirtualCollectionModel<Row> {
         }
     }
 
-    /// 清空搜索查询并恢复全部数据行，同时保留仍在结果中的 `selected_key`。
+    /// Clear the search query and restore all data rows. Keep `selected_key` as it still appears in the results.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_query(&mut self) {
         self.set_query(String::new());
     }
 
-    /// 更新忙标志；已有数据刷新时 `is_initial_loading()` 仍为 `false`，禁止插入骨架占位。
+    /// Update the placeholder status; when existing data is refreshed, `is_initial_loading()` remains `false`, preventing the insertion of skeleton placeholders.
     ///
     /// @author kongweiguang
     pub(crate) fn set_busy(&mut self, busy: bool) {
         self.busy = busy;
     }
 
-    /// 更新或清除错误消息；错误不清空当前已有行数据。
+    /// Update or clear error messages. Note that error messages cannot be cleared while existing row data is still present in the system.
     ///
     /// @author kongweiguang
     pub(crate) fn set_error(&mut self, error: Option<SharedString>) {
         self.error = error;
     }
 
-    /// 按可见索引选中行；越界时返回 `false`。
+    /// Select the row based on the visible index; if out of range, `false` will be returned.
     ///
     /// @author kongweiguang
     pub(crate) fn select_visible_index(&mut self, visible_index: usize) -> bool {
@@ -214,7 +214,7 @@ impl<Row> VirtualCollectionModel<Row> {
         changed
     }
 
-    /// 按领域主键选中行（若当前查询过滤掉了该键，仅记录键并将可见索引置空）。
+    /// Select rows based on domain primary keys. If the key is not found during the query, only the key will be recorded, and the corresponding index will be set to null.
     ///
     /// @author kongweiguang
     pub(crate) fn select_key(&mut self, key: Option<SharedString>) -> bool {
@@ -225,7 +225,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.selected_key != prev_key || self.selected_visible_index != prev_index
     }
 
-    /// 沿可见列表按偏移移动选择（支持键盘 `Up`/`Down`/`PageUp`/`PageDown`），首尾自动夹紧。
+    /// Select items by moving them along the visible list, based on the offset indicated by the `Up`/`Down`/`PageUp`/`PageDown` keys. The beginning and end of the list will be automatically adjusted accordingly.
     ///
     /// @author kongweiguang
     pub(crate) fn move_selection(&mut self, delta: isize) -> bool {
@@ -241,7 +241,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.select_visible_index(target)
     }
 
-    /// 选中第一条可见记录。
+    /// The first visible record is selected.
     ///
     /// @author kongweiguang
     pub(crate) fn select_first(&mut self) -> bool {
@@ -251,7 +251,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.select_visible_index(0)
     }
 
-    /// 选中最后一条可见记录。
+    /// The last visible record is selected.
     ///
     /// @author kongweiguang
     pub(crate) fn select_last(&mut self) -> bool {
@@ -261,28 +261,28 @@ impl<Row> VirtualCollectionModel<Row> {
         self.select_visible_index(last)
     }
 
-    /// 读取当前可见（过滤后）行数。
+    /// Read the number of rows that are currently visible (after filtering).
     ///
     /// @author kongweiguang
     pub(crate) fn visible_len(&self) -> usize {
         self.filtered_indices.len()
     }
 
-    /// 读取过滤前总行数。
+    /// Number of rows before filtering.
     ///
     /// @author kongweiguang
     pub(crate) fn total_len(&self) -> usize {
         self.rows.len()
     }
 
-    /// 是否完全没有原始数据。
+    /// Is there absolutely no original data at all?
     ///
     /// @author kongweiguang
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
-    /// 是否处于“有原始数据但当前查询无匹配”的状态。
+    /// It indicates whether the current state is “there are original data available, but no matches found in the current query”.
     ///
     /// @author kongweiguang
     pub(crate) fn is_no_match(&self) -> bool {
@@ -291,49 +291,49 @@ impl<Row> VirtualCollectionModel<Row> {
             && !self.normalized_query.is_empty()
     }
 
-    /// 仅当首次无任何数据且正在加载时返回 `true`；刷新阶段保持已有列表不抖动。
+    /// Only returns `true` when there is no data for the first time and it is still loading; during the refresh phase, the existing list remains unchanged.
     ///
     /// @author kongweiguang
     pub(crate) fn is_initial_loading(&self) -> bool {
         self.busy && self.rows.is_empty()
     }
 
-    /// 后台刷新中且已有可见数据。
+    /// Data is being refreshed in the background. Some data is already available for viewing.
     ///
     /// @author kongweiguang
     pub(crate) fn is_refreshing(&self) -> bool {
         self.busy && !self.rows.is_empty()
     }
 
-    /// 读取当前错误消息。
+    /// Read the current error message.
     ///
     /// @author kongweiguang
     pub(crate) fn error(&self) -> Option<&SharedString> {
         self.error.as_ref()
     }
 
-    /// 读取当前原始搜索词。
+    /// Read the current original search term.
     ///
     /// @author kongweiguang
     pub(crate) fn query(&self) -> &str {
         &self.query
     }
 
-    /// 读取当前选中项领域主键。
+    /// Read the primary key of the currently selected field.
     ///
     /// @author kongweiguang
     pub(crate) fn selected_key(&self) -> Option<&SharedString> {
         self.selected_key.as_ref()
     }
 
-    /// 读取当前选中项在过滤结果中的可见索引。
+    /// Read the visible index of the currently selected item in the filtered results.
     ///
     /// @author kongweiguang
     pub(crate) fn selected_visible_index(&self) -> Option<usize> {
         self.selected_visible_index
     }
 
-    /// 获取指定可见索引对应的行引用（O(1)）。
+    /// Get the row references corresponding to the specified visible index (O(1)).
     ///
     /// @author kongweiguang
     pub(crate) fn row_at_visible(&self, visible_index: usize) -> Option<&Row> {
@@ -341,7 +341,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.rows.get(raw_index)
     }
 
-    /// 获取指定可见索引对应的行键（O(1)）。
+    /// Get the row key corresponding to the specified visible index (O(1)).
     ///
     /// @author kongweiguang
     pub(crate) fn key_at_visible(&self, visible_index: usize) -> Option<SharedString> {
@@ -349,7 +349,7 @@ impl<Row> VirtualCollectionModel<Row> {
         Some((self.key_fn)(row))
     }
 
-    /// 读取当前选中行引用。
+    /// Read the references associated with the currently selected row.
     ///
     /// @author kongweiguang
     pub(crate) fn selected_row(&self) -> Option<&Row> {
@@ -357,7 +357,7 @@ impl<Row> VirtualCollectionModel<Row> {
             .and_then(|ix| self.row_at_visible(ix))
     }
 
-    /// 全量重建过滤索引并同步稳定选中索引。
+    /// Rebuild the index completely, including all relevant entries, and synchronize it with the already selected indexes.
     ///
     /// @author kongweiguang
     fn rebuild_filtered_full(&mut self) {
@@ -377,7 +377,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.sync_selected_visible_index();
     }
 
-    /// 查询收窄时原地保留仍匹配的索引，将单次过滤复杂度收敛到上一次可见集规模。
+    /// When the query range is narrowed down, any indexes that still match the criteria are retained. This helps to reduce the complexity of single-filtering operations, allowing the size of the filterable data set to be reduced accordingly.
     ///
     /// @author kongweiguang
     fn rebuild_filtered_incremental(&mut self) {
@@ -389,7 +389,7 @@ impl<Row> VirtualCollectionModel<Row> {
         self.sync_selected_visible_index();
     }
 
-    /// 按领域主键重新定位 `selected_visible_index`，防止数据增删或排序导致选中漂移。
+    /// Reposition `selected_visible_index` based on the domain primary key, to prevent changes in the selected value due to data addition, deletion, or sorting operations.
     ///
     /// @author kongweiguang
     fn sync_selected_visible_index(&mut self) {
@@ -410,11 +410,13 @@ struct ItemSizesCache {
     sizes: Rc<Vec<Size<Pixels>>>,
 }
 
-/// 基于 `gpui_kit::component::v_virtual_list` 的万级虚拟集合视图，严格遵循 Pure Render Law。
+/// The ten-thousand-level virtual collection view based on `gpui_kit::component::v_virtual_list` strictly adheres to the principles of Pure Render Law.
 ///
-/// 稳态渲染不重分配 `item_sizes`、不执行全量扫描、不插入加载骨架，仅对可视区间回调 `render_row`。
-/// `item_sizes_cache` 仅保存按 `(row_height, visible_len)` 惰性 memoize 的布局尺寸向量，
-/// 不影响业务状态且不触发重绘通知。
+/// In steady-state rendering, no reallocation is performed for `item_sizes`, full scanning is not
+/// carried out, and loading skeletons are not inserted. Only callbacks are made for the visible
+/// area, `render_row`. `item_sizes_cache` only saves the layout dimension vectors memoized in an
+/// inert manner by `(row_height, visible_len)`. This does not affect the business state and does
+/// not trigger repaint notifications.
 ///
 /// @author kongweiguang
 pub(crate) struct VirtualCollectionView<Row: 'static> {
@@ -432,7 +434,7 @@ pub(crate) struct VirtualCollectionView<Row: 'static> {
 impl<Row: 'static> EventEmitter<VirtualCollectionEvent> for VirtualCollectionView<Row> {}
 
 impl<Row: 'static> Focusable for VirtualCollectionView<Row> {
-    /// 返回集合自身的键盘焦点句柄，支撑上下键、`Home`/`End` 与 `Enter` 激活。
+    /// Returns the keyboard focus handle of the collection itself, supporting activation via up/down keys, `Home`/`End`, and `Enter`.
     ///
     /// @author kongweiguang
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -441,7 +443,7 @@ impl<Row: 'static> Focusable for VirtualCollectionView<Row> {
 }
 
 impl<Row: 'static> VirtualCollectionView<Row> {
-    /// 创建虚拟集合视图；`key_fn` 提取稳定主键，`filter_fn` 接收已小写去空白的查询词。
+    /// Created a virtual collection view. `key_fn` is used to extract the stable primary key, while `filter_fn` is used to receive the query terms that have been converted to lowercase and stripped of any whitespace.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -468,7 +470,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         }
     }
 
-    /// 覆盖单行高度（例如主机树专用双行密度），未设置时自动跟随 `theme.metrics.row_height`。
+    /// Overlaps the height of a single line (e.g., used for dual-line layouts specific to host trees). If not specified, it will automatically follow `theme.metrics.row_height`.
     ///
     /// @author kongweiguang
     pub(crate) fn set_row_height(&mut self, height: Option<Pixels>, cx: &mut Context<Self>) {
@@ -482,7 +484,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 定制空态与无匹配提示文案。
+    /// Customize the empty state design and avoid any matching prompts.
     ///
     /// @author kongweiguang
     pub(crate) fn set_empty_copy(
@@ -494,7 +496,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 替换数据行并使尺寸缓存按当前行数同步，保持 `selected_key` 选中与滚动稳定。
+    /// Replace the data rows and synchronize the size cache according to the current number of rows. This will ensure that `selected_key` remains selected and the scrolling function continues to work properly.
     ///
     /// @author kongweiguang
     pub(crate) fn set_rows(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
@@ -503,7 +505,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 更新搜索词并按需增量收缩过滤集合，同时保持仍匹配的选中项。
+    /// Update the search terms and perform incremental filtering on the collection based on user requirements. At the same time, ensure that those items that still match the criteria remain in the filtered list.
     ///
     /// @author kongweiguang
     pub(crate) fn set_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
@@ -512,7 +514,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 清除搜索词并恢复全部数据行。
+    /// Clear the search terms and restore all data rows.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_query(&mut self, cx: &mut Context<Self>) {
@@ -521,7 +523,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 设置忙碌状态；不会清空既有列表内容或插入骨架行。
+    /// Set to busy status; existing list contents will not be cleared, and no skeleton rows will be inserted.
     ///
     /// @author kongweiguang
     pub(crate) fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
@@ -532,7 +534,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 设置或清除错误消息；不抹除已有可读数据。
+    /// Set or clear error messages; existing readable data will not be deleted.
     ///
     /// @author kongweiguang
     pub(crate) fn set_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
@@ -543,7 +545,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cx.notify();
     }
 
-    /// 按领域主键选中并滚动至可视区域。
+    /// Select the item by clicking on its primary key, then scroll it into the visible area.
     ///
     /// @author kongweiguang
     pub(crate) fn select_key(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
@@ -559,21 +561,21 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         }
     }
 
-    /// 只读借用底层模型，方便宿主读取选中项、总行数与筛选状态。
+    /// The underlying model is read-only, allowing the host to easily access the selected items, total number of rows, and filtering status.
     ///
     /// @author kongweiguang
     pub(crate) fn model(&self) -> &VirtualCollectionModel<Row> {
         &self.model
     }
 
-    /// 借用滚动句柄，供外部程序化定位。
+    /// Borrow the scroll handle for external programmatic positioning.
     ///
     /// @author kongweiguang
     pub(crate) fn scroll_handle(&self) -> &VirtualListScrollHandle {
         &self.scroll_handle
     }
 
-    /// 仅在可见行数或行高变化时重建 `item_sizes` 缓存，使稳态帧实现 O(1) 引用克隆。
+    /// The `item_sizes` cache is only recreated when the number of visible rows or the row height changes. This ensures that steady-state frames can achieve O(1) reference cloning efficiency.
     ///
     /// @author kongweiguang
     fn item_sizes_for(&self, row_height: Pixels, visible_len: usize) -> Rc<Vec<Size<Pixels>>> {
@@ -585,7 +587,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         Rc::clone(&cache.sizes)
     }
 
-    /// 显式按已确定的行高更新缓存（如 `set_row_height` 覆盖后）。
+    /// Explicitly update the cache based on the determined row height (e.g., after `set_row_height` is applied).
     ///
     /// @author kongweiguang
     fn invalidate_item_sizes(&self, row_height: Pixels) {
@@ -595,7 +597,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         cache.sizes = Rc::new(vec![size(px(0.), row_height); len]);
     }
 
-    /// 数据行或过滤集合变化时复用上一次真实测得的行高同步缓存，避免无谓退化为默认硬编码高度。
+    /// When the number of data rows or the filtered collection changes, the system reuses the last accurately measured row height for synchronization purposes. This prevents unnecessary degradation to the default hardcoded height.
     ///
     /// @author kongweiguang
     fn sync_item_sizes_for_current_height(&self) {
@@ -609,7 +611,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         }
     }
 
-    /// 统一处理列表键盘导航与 `Enter` 激活，阻止已消费按键继续冒泡至外层弹窗。
+    /// The list navigation interface is unified with `Enter` activation. This prevents any consumed key presses from continuing to trigger additional pop-ups.
     ///
     /// @author kongweiguang
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -647,7 +649,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
         }
     }
 
-    /// 仅渲染 `v_virtual_list` 计算出的可视区间，保持恒定 O(visible) 成本。
+    /// Only the visible area calculated by `v_virtual_list` is rendered, maintaining a constant O(visible) cost.
     ///
     /// @author kongweiguang
     fn render_visible_rows(
@@ -679,7 +681,7 @@ impl<Row: 'static> VirtualCollectionView<Row> {
 }
 
 impl<Row: 'static> Render for VirtualCollectionView<Row> {
-    /// 纯声明式渲染虚拟滚动区、错误信息与空态/无匹配态；`item_sizes` 按密度与 rem 惰性缓存为 O(1)。
+    /// Pure declarative rendering of virtual scrolling areas, error messages, and empty/matchless states; `item_sizes` operates with O(1) efficiency based on density and rem inertia caching.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -731,7 +733,7 @@ impl<Row: 'static> Render for VirtualCollectionView<Row> {
                 .flex()
                 .flex_col()
                 .gap(theme.metrics.gap / 2.)
-                // 刷新失败时保留既有可读行数据，仅在顶部展示可辨识错误提示。
+                // If the refresh attempt fails, the existing readable data will be retained. Only error messages that are clearly identifiable will be displayed at the top.
                 .when_some(error, |col, error| {
                     col.child(super::form_builder::render_error_notice(theme, error))
                 })
@@ -754,7 +756,7 @@ impl<Row: 'static> Render for VirtualCollectionView<Row> {
             .min_h_0()
             .flex()
             .flex_col()
-            // `kit.rs` 全局关闭外扩 focus_ring；始终预留 1px 边框槽并在聚焦时高亮，避免 1px 布局抖动。
+            // `kit.rs` globally disables the extended focus ring; always reserves a 1px border space and highlights during focus, preventing 1px layout jitter.
             .border_1()
             .border_color(if focused {
                 theme.accent

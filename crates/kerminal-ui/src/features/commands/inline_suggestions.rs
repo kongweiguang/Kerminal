@@ -1,6 +1,6 @@
-//! Inline/menu 建议的短暂输入投影与安全接受计划。
+//! Inline/menu suggestions for brief input projections and secure acceptance plans.
 //!
-//! 可信 Shell 编辑快照是实际输入的权威来源；绝不从终端回显重建命令行。
+//! The trusted Shell-edited snapshot is the authoritative source of the actual input; never reconstruct the command line from the terminal output.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ const MAX_INPUT_CHARACTERS: usize = SHELL_EDITING_MAX_INPUT_CHARACTERS;
 const MAX_INPUT_BYTES: usize = 32_000;
 const MAX_CANDIDATES: usize = 20;
 
-/// 接受结果固定原始 UI owner 和终端版本；调用方逐个写入时必须沿用返回的新版本。
+/// The accepted results will always be in the original UI format and corresponding terminal versions. When the calling parties write data one by one, they must use the newly returned version of those data.
 #[derive(Clone, Eq, PartialEq)]
 pub struct TerminalSuggestionAcceptance {
     pub binding: UiSessionBinding,
@@ -44,12 +44,12 @@ pub struct TerminalSuggestionAcceptance {
     pub cursor_after: usize,
     pub replacement_text: String,
     pub events: Vec<TerminalInputEvent>,
-    /// 写入必须使用产生该候选的真实快照，缺失时 UI 不得退回旧的投影写入路径。
+    /// The write operation must use the actual snapshot that generated the candidate. In case of a missing snapshot, the UI should not revert to the old write path.
     pub shell_snapshot: Option<ShellEditingSnapshot>,
 }
 
 impl fmt::Debug for TerminalSuggestionAcceptance {
-    /// 接受计划可能包含未提交凭据；诊断只展示身份与长度，不打印正文或候选标识。
+    /// The accepted plan may include credentials that have not been submitted yet. The diagnosis only shows the identity and length of the credentials, without printing out the actual text or candidate identifiers.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("TerminalSuggestionAcceptance")
@@ -82,25 +82,25 @@ enum ProjectionInputUpdate {
     Invalid,
 }
 
-/// 只公开完整匹配当前 session/prompt/input 版本的候选，迟到查询不能覆盖新输入。
+/// Only those candidates that fully match the current session/prompt/input version are displayed. Late queries cannot override the newly entered data.
 #[derive(Default)]
 pub struct InlineSuggestionController {
     projection: Option<Projection>,
     query: Option<TerminalSuggestionQuery>,
     batch: Option<TerminalSuggestionBatch>,
     query_cancellation: Option<CancellationToken>,
-    /// 输入已经入队但尚无最终 ACK 时，旧查询可用于保留菜单状态，却不能再次接受结果。
+    /// When data has been added to the queue, but there is still no final acknowledgment, the old query can be used to maintain the menu state. However, the system cannot accept any new results from this query.
     suspended: bool,
     next_request_generation: u64,
 }
 
 impl InlineSuggestionController {
-    /// 创建空控制器，只有新鲜的可信 runtime context 才能开启输入投影。
+    /// Create an empty controller. Only fresh, reliable runtime contexts can enable input projection.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 同步 OSC、owner 和 generation 状态；Raw 输入、切换会话或全屏程序会清除候选。
+    /// Synchronize the OSC, owner, and generation status; Raw input, switching sessions, or full-screen mode will clear the candidates.
     pub fn observe_context(&mut self, context: &TerminalCommandContext) -> bool {
         if context.availability != TerminalCommandAvailability::Available
             || context.alternate_screen
@@ -141,7 +141,7 @@ impl InlineSuggestionController {
         true
     }
 
-    /// 按当前 GPUI 明确维护的文本和 Unicode 光标创建请求，并取消旧代次的高成本查询。
+    /// Create requests based on the text and Unicode cursor clearly maintained by the current GPUI, and cancel the high-cost queries of the previous generations.
     pub fn update_input(
         &mut self,
         context: &TerminalCommandContext,
@@ -156,7 +156,7 @@ impl InlineSuggestionController {
         self.make_query(input, cursor, mode)
     }
 
-    /// 精确匹配的 Shell 读回可以恢复未知行，但不能改变旧命令生命周期 context 的含义。
+    /// Precise matching of Shell operations allows for the recovery of lost lines, but it does not alter the meaning of the lifecycle context of previous commands.
     pub fn update_shell_snapshot(
         &mut self,
         context: &TerminalCommandContext,
@@ -183,7 +183,7 @@ impl InlineSuggestionController {
         self.make_query(snapshot.input.clone(), snapshot.cursor, mode)
     }
 
-    /// 只有已校验的输入可分配查询代次；统一入口确保旧 provider 令牌先被撤销。
+    /// Only the input that has been verified can be assigned to a specific generation. A unified entry ensures that the old provider tokens are revoked first.
     fn make_query(
         &mut self,
         input: String,
@@ -212,7 +212,7 @@ impl InlineSuggestionController {
         Some((query, cancellation))
     }
 
-    /// 按一次已成功写入的 UI 事件更新唯一输入投影；不从终端回显推导文本或光标。
+    /// Click once to update the unique input projection, after the UI event has been successfully written. Do not derive text or cursor positions from terminal output.
     pub fn apply_tracked_input(
         &mut self,
         context: &TerminalCommandContext,
@@ -244,14 +244,14 @@ impl InlineSuggestionController {
         self.update_input(context, input, cursor, mode)
     }
 
-    /// 给 Root 的菜单快捷键复用已跟踪文本与 Unicode cursor，不再维护第二个输入缓冲。
+    /// The menu shortcut keys for the Root user now reuse the tracked text and Unicode cursor information. There is no need to maintain a separate input buffer for this purpose.
     pub fn input_projection(&self) -> Option<(&str, usize)> {
         self.projection
             .as_ref()
             .map(|projection| (projection.input.as_str(), projection.cursor))
     }
 
-    /// 确认建议接受仍绑定到 controller 当前投影，拒绝切换 pane 后重放旧事件。
+    /// Confirmed to accept the suggestion. The current projection will still be bound to the controller. If you refuse the switch, old events will be replayed instead.
     pub fn projection_matches(
         &self,
         binding: &UiSessionBinding,
@@ -262,7 +262,7 @@ impl InlineSuggestionController {
         })
     }
 
-    /// 仅接受与活动查询和最新 session/prompt/input 版本完全一致的 provider 结果。
+    /// Only results from providers that completely match the requirements of the current activity query, as well as the latest version of session/prompt/input data, will be accepted.
     pub fn apply_batch(&mut self, mut batch: TerminalSuggestionBatch) -> bool {
         if !self.is_request_active() {
             return false;
@@ -295,21 +295,21 @@ impl InlineSuggestionController {
         true
     }
 
-    /// 只借用当前有效 batch 的候选；下一次输入、context 变化或清除会立即使该列表失效。
+    /// Only the candidates from the currently valid batch are used; any changes in input, context, or clearing will immediately render this list ineffective.
     pub fn candidates(&self) -> &[CommandSuggestionCandidate] {
         self.batch
             .as_ref()
             .map_or(&[], |batch| batch.candidates.as_slice())
     }
 
-    /// 暴露当前请求投影供 Root 生成 ghost 和过滤异步错误，不复制第二份 query 状态。
+    /// The current request data is exposed for use by Root to generate ghosts and filter asynchronous errors. The second copy of the query data is not copied.
     ///
     /// @author kongweiguang
     pub fn current_query(&self) -> Option<&TerminalSuggestionQuery> {
         self.query.as_ref()
     }
 
-    /// 将选中候选转成有界终端输入计划；不直接写终端，避免绕过 SessionService 的版本检查。
+    /// Convert the selected candidates into bounded terminals for inclusion in the plan. Avoid specifying the exact terminal address directly, to prevent bypassing the version check conducted by SessionService.
     pub fn accept(
         &mut self,
         candidate_id: &str,
@@ -362,7 +362,7 @@ impl InlineSuggestionController {
         Some(acceptance)
     }
 
-    /// 失焦、未知编辑、Tab 切换或部分写失败时同步取消请求并清除所有可接受状态。
+    /// When there is a blur, unknown editing, tab switching issues, or partial writing failures, the cancel request will be initiated and all acceptable states will be cleared.
     pub fn clear(&mut self) {
         self.cancel_query();
         self.projection = None;
@@ -370,7 +370,7 @@ impl InlineSuggestionController {
         self.batch = None;
     }
 
-    /// 只取消当前 provider 查询并移除旧候选，保留可信输入投影供 UI 反馈错误后重试。
+    /// Cancel the current provider query and remove the old candidates. Keep the trusted input projections for UI feedback in case of errors, allowing for retrying.
     pub fn cancel_query(&mut self) {
         if let Some(cancellation) = self.query_cancellation.take() {
             cancellation.cancel();
@@ -380,7 +380,7 @@ impl InlineSuggestionController {
         self.suspended = false;
     }
 
-    /// 输入入队后立即撤销当前结果，但保留菜单模式，直到同一 FIFO 的最新回执重建查询。
+    /// The current result will be canceled immediately after being entered into the queue. However, the menu mode will remain active until the latest response from the same FIFO is received and used for further queries.
     pub fn suspend_query(&mut self) {
         if let Some(cancellation) = self.query_cancellation.take() {
             cancellation.cancel();
@@ -389,7 +389,7 @@ impl InlineSuggestionController {
         self.suspended = true;
     }
 
-    /// 被撤销的代次不能接收迟到结果，也不能用旧输入重新打开查询。
+    /// The removed generation cannot receive late results, nor can it be re-opened using the old input data for querying.
     pub fn is_request_active(&self) -> bool {
         !self.suspended
             && self.query.is_some()
@@ -399,13 +399,13 @@ impl InlineSuggestionController {
                 .is_some_and(|cancellation| !cancellation.is_cancelled())
     }
 
-    /// 菜单快捷键在输入尚未回执时必须等待，避免用旧投影新建合法查询。
+    /// The menu shortcuts will only be available after the input has been confirmed. This prevents the use of old projections to create legitimate queries.
     pub fn is_suspended(&self) -> bool {
         self.suspended
     }
 }
 
-/// 从 runtime context 提取可写入的精确 owner binding，不允许从 active Tab 重新路由。
+/// Extract the exact owner binding that can be written from the runtime context. Re-routing from the active tab is not allowed.
 fn binding_for(context: &TerminalCommandContext) -> UiSessionBinding {
     UiSessionBinding {
         session_id: context.session_id.clone(),
@@ -414,7 +414,7 @@ fn binding_for(context: &TerminalCommandContext) -> UiSessionBinding {
     }
 }
 
-/// 限制文本长度、光标位置和控制字符，保证 Unicode scalar replacement range 有界。
+/// Limit the text length, cursor position, and control characters, ensuring that the Unicode scalar replacement range is bounded.
 fn valid_input(input: &str, cursor: usize) -> bool {
     let characters = input.chars().count();
     characters <= MAX_INPUT_CHARACTERS
@@ -423,7 +423,7 @@ fn valid_input(input: &str, cursor: usize) -> bool {
         && !input.chars().any(char::is_control)
 }
 
-/// 过滤无效替换区间和控制文本，避免 provider 结果变成换行、转义或提交按键。
+/// Filter out invalid replacement intervals and control texts, to prevent the provider results from becoming indented, escaped, or otherwise causing issues during submission.
 fn valid_candidate(candidate: &CommandSuggestionCandidate, input: &str) -> bool {
     let input_length = input.chars().count();
     let replacement_length = candidate.replacement_text.chars().count();
@@ -450,14 +450,14 @@ fn valid_candidate(candidate: &CommandSuggestionCandidate, input: &str) -> bool 
             .all(|value| safe_candidate_text(value))
 }
 
-/// 控制 provider 返回的可见文本尺寸，并拒绝终端控制字符污染 GPUI 标签。
+/// Control the size of the visible text returned by the provider, and prevent terminal-controlled characters from contaminating the GPUI tags.
 fn safe_candidate_text(value: &str) -> bool {
     value.chars().count() <= MAX_INPUT_CHARACTERS
         && value.len() <= MAX_INPUT_BYTES
         && !value.chars().any(char::is_control)
 }
 
-/// 查询模式决定展示位置；危险候选只会通过 domain allowlist 留在主动菜单。
+/// The query mode determines where the results are displayed; candidate items that are considered dangerous will only remain in the active menu if they are listed in the domain allowlist.
 fn presentation_for(mode: SuggestionQueryMode) -> SuggestionPresentation {
     match mode {
         SuggestionQueryMode::Inline => SuggestionPresentation::Inline,
@@ -465,7 +465,7 @@ fn presentation_for(mode: SuggestionQueryMode) -> SuggestionPresentation {
     }
 }
 
-/// 只展示原文严格匹配且 writer 可追加的后缀；Unicode 字符数和 UTF-8 字节数分别校验。
+/// Only those suffixes that are strictly matched by the original text and can be added by the writer are displayed. The number of Unicode characters and the number of UTF-8 bytes are verified separately.
 pub(crate) fn appendable_suffix<'a>(
     candidate: &'a CommandSuggestionCandidate,
     query: &TerminalSuggestionQuery,
@@ -492,7 +492,7 @@ pub(crate) fn appendable_suffix<'a>(
         })
 }
 
-/// 按候选声明的 Unicode scalar 边界分段，但不得把组合字符截断在字素内部。
+/// Divide the candidate expressions according to their Unicode scalar boundaries. However, combined characters should not be truncated within individual graphemes.
 fn accepted_replacement_end(
     candidate: &CommandSuggestionCandidate,
     query: &TerminalSuggestionQuery,
@@ -525,7 +525,7 @@ fn accepted_replacement_end(
         .unwrap_or(total)
 }
 
-/// Shell 路径中的反斜杠和 PowerShell 反引号可能转义后续字符，不能把它们单独追加。
+/// Backslashes in the Shell path and PowerShell backticks may cause issues with the interpretation of subsequent characters. They cannot be added separately.
 fn ends_with_unpaired_escape(text: &str, boundary: usize) -> bool {
     let prefix = text.chars().take(boundary).collect::<Vec<_>>();
     let Some(&last) = prefix.last() else {
@@ -541,7 +541,7 @@ fn ends_with_unpaired_escape(text: &str, boundary: usize) -> bool {
             == 1
 }
 
-/// 仅生成一个后缀粘贴事件，不移动光标、不删除内容，也绝不隐式执行命令。
+/// Only a post-event with the specified suffix is generated. The cursor is not moved, no content is deleted, and no commands are executed implicitly.
 fn build_edit_plan(
     query: &TerminalSuggestionQuery,
     candidate: &CommandSuggestionCandidate,
@@ -573,7 +573,7 @@ fn build_edit_plan(
     ))
 }
 
-/// 通过一次可信 context 初始化空行投影；会话目标仍由 binding 独立持有。
+/// A blank line projection is initialized through a trusted context; the session target is still independently held by the binding.
 fn empty_projection(
     binding: UiSessionBinding,
     version: TerminalCommandContextVersion,
@@ -587,7 +587,7 @@ fn empty_projection(
     }
 }
 
-/// 只模拟可以从已提交的 UI 事件精确还原的文本插入、光标移动和删除操作。
+/// It only simulates text insertion, cursor movement, and deletion operations that can be accurately restored from the submitted UI events.
 fn edit_projection(
     input: &str,
     cursor: usize,
@@ -620,7 +620,7 @@ fn edit_projection(
                 return ProjectionInputUpdate::Invalid;
             }
             let next_cursor = match key.key {
-                // Character 没有附带已提交文本，无法证明它与后续 IME/文本事件一一对应。
+                // The “Character” field contains no text that has been submitted yet. Therefore, it’s not possible to establish a direct correlation between this field and any subsequent IME/text events.
                 TerminalKey::Character(_) => return ProjectionInputUpdate::Invalid,
                 TerminalKey::Backspace => {
                     if cursor > 0 {
@@ -663,7 +663,7 @@ fn edit_projection(
     }
 }
 
-/// 在 Unicode scalar cursor 插入明确文本；超长或控制字符立即使投影失效。
+/// Inserts explicit text into the Unicode scalar cursor; overly long or control characters immediately cause the projection to become invalid.
 fn insert_projection_text(input: &str, cursor: usize, text: &str) -> ProjectionInputUpdate {
     if text.is_empty() {
         return ProjectionInputUpdate::NoChange;

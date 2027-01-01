@@ -1,4 +1,4 @@
-//! 生产主机导航的真实右键与菜单动作回归，仓储仅保留内存快照。
+//! The real right-click and menu actions of the production host navigation have returned to normal. Only memory snapshots are retained in the storage.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use tokio::runtime::{Builder, Runtime};
 use super::super::HostNavigation;
 use super::{ConfigRevision, HostGroup, HostId, HostNavigationEvent, ManagedHost, RemoteProtocol};
 
-/// 目录只返回固定快照；任何写操作都代表菜单测试越过范围。
+/// The directory only returns fixed snapshots; any write operation indicates that the menu test has exceeded its range.
 struct MenuDirectory {
     rows: Vec<ManagedHost>,
     plugin_rows: Vec<PluginHost>,
@@ -39,27 +39,27 @@ struct MenuDirectory {
 
 #[async_trait]
 impl HostManagementRepository for MenuDirectory {
-    /// 打开菜单只产生意图，不应进入持久化门禁。
+    /// Opening the menu only generates intentions; it should not lead to persistent access to the gate.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         panic!("菜单回归不得申请写入")
     }
 
-    /// 实际导航构造器仍执行异步 reload，数据来自隔离快照。
+    /// The actual navigation constructor still performs an asynchronous reload, and the data comes from the isolated snapshot.
     async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
         Ok(std::sync::Arc::from(self.rows.clone()))
     }
 
-    /// 按稳定身份读取快照，不打开用户配置。
+    /// Read the snapshot with a stable identity, without enabling user configurations.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(self.rows.iter().find(|host| &host.id == host_id).cloned())
     }
 
-    /// 扩展主机与内置主机来自同一隔离快照，导航据此复核插件启停。
+    /// The extended host and the built-in host originate from the same isolated snapshot. You can review the activation and deactivation of the plugin based on this information.
     async fn list_plugin_hosts(&self) -> AppResult<std::sync::Arc<[PluginHost]>> {
         Ok(std::sync::Arc::from(self.plugin_rows.clone()))
     }
 
-    /// 测试不提交任何新建或编辑草稿。
+    /// The test does not generate any new or edited drafts.
     async fn save_host(
         &self,
         _: HostId,
@@ -69,12 +69,12 @@ impl HostManagementRepository for MenuDirectory {
         panic!("菜单回归不得保存主机")
     }
 
-    /// 测试不删除主机，即使菜单中存在删除入口。
+    /// The test does not involve deleting hosts, even if there is a delete option in the menu.
     async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
         panic!("菜单回归不得删除主机")
     }
 
-    /// 保持分组和主机来自同一隔离目录，覆盖真实 reload 的组匹配。
+    /// Ensure that both the group and the host originate from the same isolated directory. This will override the group-based matching rules used during actual reload operations.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot {
             groups: self.groups.clone(),
@@ -82,7 +82,7 @@ impl HostManagementRepository for MenuDirectory {
         })
     }
 
-    /// 只验证菜单事件，分组写入必须由其它事务测试覆盖。
+    /// Only menu events are verified. The grouping and writing operations need to be tested by other transactions.
     async fn save_group(
         &self,
         _: HostGroupDraft,
@@ -91,7 +91,7 @@ impl HostManagementRepository for MenuDirectory {
         panic!("菜单回归不得保存分组")
     }
 
-    /// 防止错误菜单动作触发配置删除或成员迁移。
+    /// This configuration prevents incorrect menu actions from causing the deletion of members or other related operations.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -103,7 +103,7 @@ impl HostManagementRepository for MenuDirectory {
     }
 }
 
-/// 在独立 Tokio 执行器和 GPUI 测试窗口中挂载真正导航，并保留订阅直到断言完成。
+/// Mount the actual navigation in the independent Tokio executor and GPUI test window, and keep the subscription until the assertion is completed.
 fn fixture(
     app: &mut TestAppContext,
     rows: Vec<ManagedHost>,
@@ -119,7 +119,7 @@ fn fixture(
     fixture_with_plugins(app, rows, Vec::new(), groups, mode, events, None)
 }
 
-/// 可注入冻结插件视图的同一挂载入口；插件主机仍经过生产仓储与导航 reload。
+/// The same mount entry can be used to inject frozen plugin views; the plugin host still undergoes production storage and navigation reload.
 fn fixture_with_plugins(
     app: &mut TestAppContext,
     rows: Vec<ManagedHost>,
@@ -183,7 +183,7 @@ fn fixture_with_plugins(
     (runtime, navigation, subscription, visual)
 }
 
-/// 构造只关闭指定主机类型的冻结视图，其余核心内置贡献保持以 `kerminal` 静态注册。
+/// This configuration only disables the frozen views for specified host types. All other core-related settings remain static, registered as `kerminal`.
 ///
 /// @author kongweiguang
 fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
@@ -225,7 +225,7 @@ fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
     Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
-/// 插件主机快照保持最小可运行身份，供导航与 PluginHostService 使用同一 provider/type。
+/// The plugin host snapshot maintains a minimum viable identity, which is used by Navigation and PluginHostService with the same provider/type.
 fn plugin_host(provider_id: &str, type_id: &str) -> PluginHost {
     PluginHost {
         id: HostId::new(),
@@ -241,7 +241,7 @@ fn plugin_host(provider_id: &str, type_id: &str) -> PluginHost {
     }
 }
 
-/// Kit 全局初始化只做一次；参数化场景可在同一测试应用中创建多个窗口。
+/// The Kit global initialization is performed only once. Parametric scenarios allow for the creation of multiple windows within the same test application.
 fn init(app: &mut TestAppContext) {
     app.update(|app| {
         crate::init(app);
@@ -249,7 +249,7 @@ fn init(app: &mut TestAppContext) {
     });
 }
 
-/// 让 deferred 菜单及其无障碍节点完成真实绘制，再读取当前帧事实。
+/// Allow the deferred menu and its accessible nodes to complete their rendering, then read the actual state of the current frame.
 fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     visual.update(|window, app| window.draw(app).clear(app));
@@ -257,7 +257,7 @@ fn draw(visual: &mut VisualTestContext) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 使用当前控件边界执行真实右键，确保没有绕过命中测试或菜单事件冒泡。
+/// Use the boundaries of the current control to perform the right-click operation. Make sure that no attempts are made to bypass the hit testing or menu event bubbling mechanisms.
 fn open_menu(visual: &mut VisualTestContext, selector: &str) -> Vec<String> {
     draw(visual);
     let target = visual.update(|window, _| {
@@ -288,7 +288,7 @@ fn open_menu(visual: &mut VisualTestContext, selector: &str) -> Vec<String> {
     })
 }
 
-/// 从当前菜单可访问节点取得动作坐标并点击，避免使用与菜单顺序耦合的索引。
+/// You can obtain the action coordinates by selecting a node from the current menu, and then click on it. This avoids the need to use indices that are tied to the menu order.
 fn click_menu_item(visual: &mut VisualTestContext, label: &str) {
     let target = visual.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
@@ -305,7 +305,7 @@ fn click_menu_item(visual: &mut VisualTestContext, label: &str) {
     draw(visual);
 }
 
-/// 验证两侧图标共用外框留白，避免清除按钮内缩；真实点击还须恢复目录与输入焦点。
+/// Verified that the icons on both sides share the same outer border space, ensuring that the delete button doesn’t become too compact. In reality, it’s still necessary to restore the focus of the directory and input field when clicking on the button.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn clear_search_restores_directory_and_focus(app: &mut TestAppContext) {
@@ -367,7 +367,7 @@ fn clear_search_restores_directory_and_focus(app: &mut TestAppContext) {
     });
 }
 
-/// 分组测试统一使用真实目录中可匹配的 ID，不把树中的显示标签当作分组身份。
+/// For group-based testing, only IDs that can be matched from the actual directory will be used as grouping criteria. The display labels within the tree structure are not considered as part of the grouping identity.
 fn group(id: &str) -> HostGroup {
     HostGroup {
         id: id.to_owned(),
@@ -378,7 +378,7 @@ fn group(id: &str) -> HostGroup {
     }
 }
 
-/// 右键远端行只打开自身菜单，同组新建携带真实组或未分组，空目的列表不显示移动子菜单。
+/// Right-clicking on a remote row will only open its own menu. If a new group is created within the same group, it may carry either a real group ID or an empty group ID. The move sub-menu will not be displayed if the destination list is empty.
 #[gpui_kit::test]
 fn remote_menu_new_connection_uses_clicked_group(app: &mut TestAppContext) {
     init(app);
@@ -427,9 +427,11 @@ fn remote_menu_new_connection_uses_clicked_group(app: &mut TestAppContext) {
     }
 }
 
-/// 背景“新建主机…”不携带目标分组并标记为非显式，表单才能沿用上次选择；
-/// 顶栏不再放 SSH Config 导入按钮，保留清爽的搜索与浏览工具槽位。
-/// 行与分组入口始终标记显式，未分组目标不会被默认值改写。
+/// The background option “Create new host…” does not carry any target groups. It is marked as
+/// “implicit” so that the form can retain the settings from the previous selection. The top bar no
+/// longer contains the SSH Config import button; instead, it retains space for search and browsing
+/// tools. All rows and group entries are marked as “explicit”, meaning that ungrouped targets will
+/// not be changed by default values.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn background_menu_marks_group_not_explicit(app: &mut TestAppContext) {
@@ -454,7 +456,7 @@ fn background_menu_marks_group_not_explicit(app: &mut TestAppContext) {
         !header_has_import,
         "顶部搜索栏不应再展示导入 SSH Config 按钮"
     );
-    // 侧栏底部空白属于背景菜单；树本身没有独立 ElementId，不能按目录元素定位。
+    // The blank space at the bottom of the sidebar represents the background menu. The tree itself doesn’t have an independent ElementId, so it cannot be positioned based on directory elements.
     let target = visual.update(|window, _| {
         let viewport = window.visual_viewport_bounds();
         gpui_kit::point(
@@ -486,7 +488,7 @@ fn background_menu_marks_group_not_explicit(app: &mut TestAppContext) {
     );
 }
 
-/// 协议菜单不再提供主机容器入口；SFTP 转 SSH 的点击事件保留被右击的准确主机身份。
+/// The protocol menu no longer provides an entry for host containers. The “SFTP to SSH” option still retains the ability to display the exact host identity when right-clicked.
 #[gpui_kit::test]
 fn protocol_menu_omits_containers_and_routes_sftp_copy(app: &mut TestAppContext) {
     init(app);
@@ -537,7 +539,7 @@ fn protocol_menu_omits_containers_and_routes_sftp_copy(app: &mut TestAppContext)
     }
 }
 
-/// 快速导航展开命中的分组；失效快照不得清空选择或发出导航事件。
+/// Quick navigation expands the group of hit items; invalid snapshots cannot be cleared. Select or trigger navigation events accordingly.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn external_host_selection_rejects_stale_snapshot(app: &mut TestAppContext) {
@@ -593,7 +595,7 @@ fn external_host_selection_rejects_stale_snapshot(app: &mut TestAppContext) {
     }
 }
 
-/// 只读恢复隐藏配置写入，也不提供已移除的连接详情入口。
+/// Read-only recovery of hidden configurations is also not supported. There is also no interface for accessing information related to removed connections.
 #[gpui_kit::test]
 fn readonly_host_menu_hides_configuration_writes(app: &mut TestAppContext) {
     init(app);
@@ -619,7 +621,7 @@ fn readonly_host_menu_hides_configuration_writes(app: &mut TestAppContext) {
     }
 }
 
-/// 本地 Profile 取它所在的真实分组，悬空引用与无分组都不能泄露失效的组 ID。
+/// For the local profile, it refers to the actual group it belongs to. Any empty references or groups without a defined group ID cannot reveal the group ID.
 #[gpui_kit::test]
 fn local_menu_new_connection_uses_its_displayed_group(app: &mut TestAppContext) {
     init(app);
@@ -665,7 +667,7 @@ fn local_menu_new_connection_uses_its_displayed_group(app: &mut TestAppContext) 
     }
 }
 
-/// 固定容器被嵌套在宿主行下方；每个动作仍须独占菜单并携带同一完整 pin 身份。
+/// The fixed container is nested below the host line; each action still needs to occupy the menu exclusively and carry the same complete identity.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pinned_container_menu_keeps_details_files_and_remove_on_clicked_pin(app: &mut TestAppContext) {
@@ -731,7 +733,7 @@ fn pinned_container_menu_keeps_details_files_and_remove_on_clicked_pin(app: &mut
     }
 }
 
-/// SSH 禁用后固定容器仍保留详情与移除，但“打开文件”经 SSH 执行必然失败，菜单中隐藏。
+/// After SSH is disabled, fixed containers still retain their details and settings. However, opening files via SSH will fail, and these functions are hidden from the menu.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pinned_container_menu_hides_files_when_ssh_disabled(app: &mut TestAppContext) {
@@ -773,7 +775,7 @@ fn pinned_container_menu_hides_files_when_ssh_disabled(app: &mut TestAppContext)
     assert!(labels.contains(&crate::locale::text("从侧栏移除", "Remove from sidebar").to_string()));
 }
 
-/// 禁用 SSH 后既有主机仍完整列出，但不再进入分屏候选，双击也不产生连接意图。
+/// After disabling SSH, the existing hosts are still listed completely, but they no longer appear as candidates in the split pane. Double-clicking on them also does not trigger any connection attempts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -833,7 +835,7 @@ fn disabled_protocol_keeps_host_listed_but_rejects_connect_and_split(app: &mut T
     });
 }
 
-/// SSH 单元禁用时，SSH 主机的文件与传输动作都依赖同一连接能力，必须一并隐藏。
+/// When the SSH unit is disabled, all file and transmission operations related to the SSH host rely on the same connection. Therefore, these operations must be hidden together.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_ssh_hides_sftp_actions_on_ssh_host(app: &mut TestAppContext) {
@@ -865,9 +867,11 @@ fn disabled_ssh_hides_sftp_actions_on_ssh_host(app: &mut TestAppContext) {
     }
 }
 
-/// 菜单闭包或旧帧在插件停用后仍可能调用动作入口；SFTP 与独立传输请求必须按当前
-/// 启用视图拒绝，且不能改变既有选择。SSH 主机的文件动作依赖 SSH，即使 SFTP 仍启用
-/// 也不能绕过硬性连接能力。
+/// Even after the plugin is disabled, the menu closures or previous frames may still trigger
+/// certain actions. SFTP and other transmission requests must be rejected based on the current
+/// settings, and no changes can be made to existing selections. File operations related to SSH
+/// hosts rely on SSH protocols; even if SFTP is still enabled, it cannot bypass the security
+/// connections.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn stale_sftp_requests_are_rejected_when_required_units_disabled(app: &mut TestAppContext) {
@@ -919,7 +923,7 @@ fn stale_sftp_requests_are_rejected_when_required_units_disabled(app: &mut TestA
     }
 }
 
-/// 纯 SFTP 主机不依赖 SSH 单元，SSH 禁用时仍保留自己的打开文件与传输入口。
+/// Pure SFTP hosts do not rely on SSH units. Even when SSH is disabled, these hosts can still maintain their own mechanisms for opening files and transmitting data.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_ssh_keeps_sftp_only_host_file_actions(app: &mut TestAppContext) {
@@ -957,7 +961,7 @@ fn disabled_ssh_keeps_sftp_only_host_file_actions(app: &mut TestAppContext) {
         "SSH 禁用时复制为 SSH 入口应隐藏"
     );
 
-    // 旧帧入口仍需实际派发确认，不能只凭菜单可见推断动作仍可用。
+    // The entry point of the old frames still requires actual confirmation before it can be used. It’s not sufficient to assume that the actions are still available just based on the menus.
     visual.update(|_, app| {
         navigation.update(app, |navigation, cx| {
             navigation.request_open_sftp(host_id.clone(), cx);
@@ -973,7 +977,7 @@ fn disabled_ssh_keeps_sftp_only_host_file_actions(app: &mut TestAppContext) {
     );
     visual.update(|_, app| {
         navigation.update(app, |navigation, cx| {
-            // 连续动作共用重复双击保护；测试显式清空以分别验证两个入口。
+            // Continuous actions require repeated double-clicking for protection purposes. Testing will involve explicitly clearing the data to verify both entry points separately.
             navigation.last_open_request = None;
             navigation.request_create_sftp_transfer_tab(host_id.clone(), cx);
         });
@@ -988,7 +992,7 @@ fn disabled_ssh_keeps_sftp_only_host_file_actions(app: &mut TestAppContext) {
     );
 }
 
-/// 禁用插件后扩展主机仍保留在树中，但打开和选择入口都不派发运行意图。
+/// Even after disabling the plugin, the extended host will still be displayed in the tree. However, opening or selecting it will not trigger any execution actions.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1032,7 +1036,7 @@ fn disabled_plugin_host_remains_listed_but_cannot_open_or_select(app: &mut TestA
     });
 }
 
-/// PluginHostService 与主机管理服务复用同一冻结视图，避免打开入口各自维护启停映射。
+/// PluginHostService and the host management service share the same frozen view, thereby avoiding the need to maintain separate mappings for activation and deactivation processes.
 ///
 /// @author kongweiguang
 #[test]
@@ -1054,8 +1058,9 @@ fn plugin_host_service_reuses_the_same_frozen_gate() {
     assert!(!plugin_service.host_enabled(&host));
 }
 
-/// SFTP 单元禁用时导航头不再渲染工作台入口；按钮隐藏与 Root 事件门禁形成双层
-/// 防护，旧帧点击或其它快捷键路径仍会被拒绝。
+/// When the SFTP unit is disabled, the navigation header no longer renders at the workbench
+/// entrance. The hidden button forms a double-layer protection with the Root event gate. Even
+/// attempts to click on old frames or use other shortcut keys will still be rejected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

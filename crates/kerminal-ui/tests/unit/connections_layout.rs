@@ -1,10 +1,10 @@
-//! 主机弹层在缩放和小窗口下的尺寸边界。
+//! The size boundaries of the popover when the host popover is scaled down to a small window.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 中文标签轴至少容纳当前最长的 8 个全角字符，避免“默认目录（可选）”在固定列内折行。
+/// The Chinese label axis can accommodate at least 8 full-width characters. This ensures that the “Default Directory (optional)” field doesn’t need to be split across multiple lines when displayed in a fixed column format.
 /// @author kongweiguang
 #[test]
 fn field_label_lane_fits_longest_localized_label() {
@@ -14,7 +14,7 @@ fn field_label_lane_fits_longest_localized_label() {
     assert!(FORM_FIELD_LABEL_WIDTH_REM * 16.0 >= text_sm_px * full_width_glyphs);
 }
 
-/// 正常窗口保持设计尺寸，窗口缩小时保留外边距且不会产生负正文尺寸。
+/// The normal window retains its designed dimensions. When the window is resized, it will still maintain its margin, and the text size will not become negative.
 /// @author kongweiguang
 #[test]
 fn modal_is_clamped_to_viewport_at_multiple_scales() {

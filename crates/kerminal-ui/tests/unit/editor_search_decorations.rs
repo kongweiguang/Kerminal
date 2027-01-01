@@ -1,4 +1,4 @@
-//! 原生编辑器查找字形装饰回归。
+//! The native editor is responsible for finding glyph decorations during regression.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use gpui_kit::WindowAppearance;
 use super::{SearchDecorationStyles, search_decorations};
 use crate::theme::ThemeTokens;
 
-/// CJK 命中继续使用 UTF-8 半开字节范围，活动项与其它匹配应用不同主题色。
+/// CJK still uses the UTF-8 half-open byte range for character encoding. The active items also have a different theme color compared to other matching applications.
 #[test]
 fn decorations_keep_utf8_ranges_and_distinguish_active_match() {
     let content = "终端终端";
@@ -25,7 +25,7 @@ fn decorations_keep_utf8_ranges_and_distinguish_active_match() {
     assert!(decorations[1].style.background_color.is_some());
 }
 
-/// 普通与活动命中沿用 ThemeTokens 的浅深配对，避开固定单主题色造成的不可读。
+/// For both ordinary and dynamic elements, the use of ThemeTokens’ system of light/dark pairing is maintained. This approach avoids the problem caused by using a single fixed theme color, which can lead to unreadable text.
 #[test]
 fn paired_themes_keep_search_styles_distinct_and_theme_aware() {
     let light =

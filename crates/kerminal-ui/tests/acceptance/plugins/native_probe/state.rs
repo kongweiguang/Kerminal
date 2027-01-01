@@ -1,10 +1,10 @@
-//! P0.4 探针的分页状态，不依赖 GPUI 或进程传输。
+//! The pagination status of the P0.4 probe, which does not depend on GPUI or process transmission.
 //!
 //! @author kongweiguang
 
 use std::ops::Range;
 
-/// 一行的身份由数据源提供；滚动位置不能代替该身份。
+/// The identity of the row is provided by the data source; the scrolling position cannot replace this identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProbeRow {
     index: usize,
@@ -13,7 +13,7 @@ pub struct ProbeRow {
 }
 
 impl ProbeRow {
-    /// 由 RPC 适配器建立完整行，避免 UI 在缺少数据时伪造行内容。
+    /// The complete row is created by the RPC adapter, preventing the UI from generating fake row contents when necessary data is missing.
     pub fn new(index: usize, title: String, subtitle: String) -> Self {
         Self {
             index,
@@ -22,23 +22,23 @@ impl ProbeRow {
         }
     }
 
-    /// 对照响应范围校验稳定身份，防止错误页面污染现有内容。
+    /// Verify the stability of the identity by comparing it with the expected response range. This helps prevent incorrect pages from contaminating the existing content.
     pub fn index(&self) -> usize {
         self.index
     }
 
-    /// 返回数据源的标题，渲染时不重新计算或触发数据读取。
+    /// Return the title of the data source. The data will not be recalculated or read during rendering.
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// 副标题与标题来自同一响应，保留完整上一屏数据。
+    /// The subtitle and the main title come from the same response. All data from the previous screen remains intact.
     pub fn subtitle(&self) -> &str {
         &self.subtitle
     }
 }
 
-/// RPC 请求固定实际可视范围，id 区分迟到或重复响应。
+/// RPC requests are limited to the actual visible range. IDs are used to distinguish between late responses and duplicate requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageRequest {
     id: u64,
@@ -46,23 +46,23 @@ pub struct PageRequest {
 }
 
 impl PageRequest {
-    /// 启动预热和逐帧可视请求共用同一协议表示。
+    /// It means that the protocols used for both preheating and frame-by-frame visualization requests are the same.
     pub fn new(id: u64, range: Range<usize>) -> Self {
         Self { id, range }
     }
 
-    /// 请求身份用于校验跨进程回执。
+    /// The request identity is used for verifying cross-process acknowledgments.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// 返回半开区间，与 GPUI 可视 range 的边界一致。
+    /// Return to the semi-open interval, which coincides with the boundary of the GPUI’s visible range.
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 }
 
-/// 回执保留原始请求，接收方仍需逐项核对行身份。
+/// The receipt retains the original request information; the recipient still needs to verify each item individually.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageResponse {
     request: PageRequest,
@@ -70,13 +70,13 @@ pub struct PageResponse {
 }
 
 impl PageResponse {
-    /// RPC 传输只封装返回值，页面归属校验留给状态所有者。
+    /// The RPC transmission only encapsulates the return values. Verifying the ownership of a particular page is left to the state owner.
     pub fn new(request: PageRequest, rows: Vec<ProbeRow>) -> Self {
         Self { request, rows }
     }
 }
 
-/// 最多保留一个在途请求与一页真实数据，避免滚动时清空旧内容。
+/// Only one ongoing request and one page of actual data can be retained at a time, to avoid clearing old content during scrolling.
 #[derive(Debug)]
 pub struct PageCache {
     total: usize,
@@ -86,7 +86,7 @@ pub struct PageCache {
 }
 
 impl PageCache {
-    /// 首屏必须先由相同 RPC 拉取成功，避免构造空白占位行。
+    /// The first screen must be successfully pulled by the same RPC to avoid creating empty placeholder rows.
     pub fn new(total: usize, initial: PageResponse) -> Result<Self, &'static str> {
         Self::validate_page(total, &initial)?;
         Ok(Self {
@@ -97,7 +97,7 @@ impl PageCache {
         })
     }
 
-    /// 一次仅发一个可视区间，滚动中间范围自然合并到下一次请求。
+    /// Only one visual range can be requested at a time. The overlapping parts within the middle range will be automatically merged into the next request.
     pub fn request_visible(
         &mut self,
         visible: Range<usize>,
@@ -117,7 +117,7 @@ impl PageCache {
         Ok(Some(request))
     }
 
-    /// 只接受对应在途请求且逐行身份正确的结果，失败时保持旧页。
+    /// Only accepts responses that match the requested data and whose identity is confirmed at each step. If the request fails, the old page remains available for use.
     pub fn accept(&mut self, response: PageResponse) -> Result<(), &'static str> {
         if self.pending.as_ref() != Some(&response.request) {
             return Err("stale or mismatched response");
@@ -128,7 +128,7 @@ impl PageCache {
         Ok(())
     }
 
-    /// 未命中时沿用上一页的真实行；视口扩大时不重复旧行来填充新位置。
+    /// When no hit occurs, the actual rows from the previous page are used; when the viewport expands, old rows are not reused to fill new positions.
     pub fn project(&self, visible: Range<usize>) -> Vec<ProbeRow> {
         let page_range = &self.page.request.range;
         if page_range.start <= visible.start && page_range.end >= visible.end {
@@ -140,17 +140,17 @@ impl PageCache {
         }
     }
 
-    /// 反馈当前范围是否使用了缓存，供结果区分刷新期间的旧页。
+    /// Feedback whether caching is used for the current range, to distinguish between pages that were refreshed during different periods.
     pub fn covers(&self, visible: &Range<usize>) -> bool {
         self.page.request.range.start <= visible.start && self.page.request.range.end >= visible.end
     }
 
-    /// 结束测量前等待最后一个 RPC，避免将未完成的页面计作成功。
+    /// Wait for the last RPC before ending the measurement process. This ensures that any incomplete pages are not counted as successful results.
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// 按半开区间和行身份校验边界，任何异常都不能替换上一页。
+    /// Verify the boundaries based on semi-open intervals and row identities. No exceptions are allowed to replace the previous page.
     fn validate_page(total: usize, page: &PageResponse) -> Result<(), &'static str> {
         let range = &page.request.range;
         if range.start >= range.end

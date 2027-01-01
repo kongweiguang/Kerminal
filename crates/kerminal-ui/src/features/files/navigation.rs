@@ -1,4 +1,4 @@
-//! 文件面板导航、路径输入、选择、键盘焦点与跨栏打开用例。
+//! File panel navigation, path input, selection, keyboard focus, and cross-bar opening of use cases.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use super::{
 };
 
 impl FilesPane {
-    /// 外部连接入口将文件面板切换到明确提供的 endpoint，不推断当前终端或其它主机。
+    /// The external connection interface switches the file panel to the explicitly specified endpoint, without attempting to infer the current terminal or other hosts involved.
     ///
     /// @author kongweiguang
     pub fn open_endpoint(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -38,9 +38,13 @@ impl FilesPane {
         self.open_endpoint_on_side(side, endpoint, cx);
     }
 
-    /// 主机默认目录仅用于首次绑定；共享工作台延迟选主机时只在左侧仍处初始路径时应用本机默认目录。
-    /// 同一远端再次打开保留用户位置，恢复或显式导航优先于默认值。
-    /// 本机起点重绑也撤销旧写入的展示资格，不释放在途请求的 busy。
+    /// The default directory of the host is only used during the initial binding process. When
+    /// selecting a host through the shared workspace, this default directory will still be applied,
+    /// provided that the initial path remains on the left side. If the same remote host is opened
+    /// again, the user’s previous location will be retained, and either the default value or
+    /// explicit navigation will take precedence over it. Additionally, re-binding to the same host
+    /// will revoke any previously stored information, without releasing any resources occupied by
+    /// ongoing requests.
     ///
     /// @author kongweiguang
     pub(crate) fn open_host_endpoint(
@@ -80,7 +84,7 @@ impl FilesPane {
             }
             self.initialized = true;
             self.sync_target_name_requests(cx);
-            // 无效初始目录沿原读取错误展示，不静默回退主目录或其它位置。
+            // The invalid initial directory will be displayed as an error, and the main directory or other locations will not be silently returned.
             self.load_panel(0, cx);
             self.reload_transfers(cx);
         } else if apply_shared_local_start && let Some(path) = initial_local_directory {
@@ -105,7 +109,7 @@ impl FilesPane {
         }
     }
 
-    /// 切换活动面板时复用目标级书签缓存。
+    /// Reusing the target bookmark cache when switching between active panels.
     ///
     /// @author kongweiguang
     pub(super) fn activate_side(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -117,7 +121,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 将 endpoint 放入指定面板；工作区锁定只约束左侧，不影响右侧复制目标。
+    /// Place the endpoint in the specified panel. The workspace lock only applies to the left side, and does not affect the copying of targets on the right side.
     ///
     /// @author kongweiguang
     pub(super) fn open_endpoint_on_side(
@@ -129,7 +133,7 @@ impl FilesPane {
         self.open_endpoint_on_side_with_selection(side, endpoint, None, cx);
     }
 
-    /// 将 endpoint 与待选策略一次写入面板，再发起目录读取，避免响应快于选择设置。
+    /// Write the endpoint and the policy to be selected into the panel at once, then initiate directory reading. This prevents the response time from being faster than what is set through the selection process.
     ///
     /// @author kongweiguang
     pub(super) fn open_endpoint_on_side_with_selection(
@@ -169,7 +173,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 首次绘制时创建路径输入，并只在 endpoint 真正变化后同步其值，保留未提交草稿。
+    /// When creating the path input for the first time, only create it initially. Update its value only when the endpoint actually changes. Keep the draft version unchanged until it is submitted for approval.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_path_input(
@@ -204,7 +208,7 @@ impl FilesPane {
         input
     }
 
-    /// 用当前已打开目录覆盖路径草稿；取消不发起 IO，也不改变当前列表。
+    /// Cancel the path draft by using the currently opened directory; no IO operations will be performed, and the current list will not be changed.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_path_edit(
@@ -224,7 +228,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// Enter 和跳转按钮共用路径提交；输入法组合未结束时保留草稿与目录，避免提交未确认文本。
+    /// The “Enter” and “Jump” buttons use the same submission path. If the keyboard combination is not released, the draft text and directory will be retained, preventing the submission of unconfirmed content.
     ///
     /// @author kongweiguang
     pub(super) fn commit_path_edit(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -268,7 +272,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 隐藏文件同时裁剪不可见选择，结果由行和计数表达，不额外插入选择裁剪提示。
+    /// Hidden files are also clipped and become invisible. The results are expressed in rows and counts, with no additional prompts for selected clips.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_hidden_files(&mut self, cx: &mut Context<Self>) {
@@ -292,7 +296,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 按当前可见且已排序的目录投影返回名称，范围选择、筛选与绘制共享同一顺序。
+    /// The returned names are sorted according to the currently visible and ordered directories. The selection of ranges, filtering, and rendering all follow the same order.
     ///
     /// @author kongweiguang
     pub(super) fn visible_names(&self, side: usize) -> Vec<String> {
@@ -317,7 +321,7 @@ impl FilesPane {
             .collect()
     }
 
-    /// 从当前列表投影出仍然存在且符合当前类型筛选的多选项；旧恢复入口的单项选择保留兼容回退。
+    /// From the current list, select multiple options that still exist and meet the current type filtering criteria. The single selection from the old recovery entry will remain compatible with the fallback option.
     ///
     /// @author kongweiguang
     pub(super) fn selected_entries(&self, side: usize) -> Vec<FileEntry> {
@@ -342,7 +346,7 @@ impl FilesPane {
         entries
     }
 
-    /// 更新选择并绑定稳定身份；切换侧别时同时加载该侧书签。
+    /// Update the selected identity and bind it to a stable account. When switching sides, bookmarks on that side will also be loaded simultaneously.
     ///
     /// @author kongweiguang
     pub(super) fn select_entry(
@@ -399,7 +403,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 鼠标行不保留独立焦点，点击后回到列表 owner 以便箭头键跨虚拟行持续工作。
+    /// The mouse cursor does not retain its independent focus. After clicking, the cursor returns to the list owner, allowing the arrow keys to be used to navigate across virtual rows smoothly.
     ///
     /// @author kongweiguang
     pub(super) fn focus_browser_list(
@@ -417,7 +421,7 @@ impl FilesPane {
         }
     }
 
-    /// 校验目标后按当前 viewport 移动，并直接滚动到活动行；行高沿用触发事件的绘制帧，避免文字缩放后翻页错位。
+    /// After verifying the target position, move the cursor to the current viewport, and scroll directly to the active row. The height of the row is determined based on the frame in which the event was triggered, afin to avoid misalignment when text scales during navigation.
     ///
     /// @author kongweiguang
     pub(super) fn move_list_keyboard_focus(
@@ -501,7 +505,7 @@ impl FilesPane {
         scroll.scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
     }
 
-    /// 键盘操作只读取当前 generation 的可见活动项，避免回收行或迟到事件操作旧目录。
+    /// Keyboard operations only read the visible items of the current generation, avoiding the need to reclaim rows or handle outdated directory entries due to delayed events.
     ///
     /// @author kongweiguang
     pub(super) fn keyboard_active_entry(
@@ -530,7 +534,7 @@ impl FilesPane {
             .cloned()
     }
 
-    /// 对活动目录执行全选或清空；全选严格作用于当前过滤后的可见行。
+    /// Select all or clear the entries in the Active Directory list. The “Select All” option applies only to the rows that are visible after filtering.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_select_all(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -598,8 +602,10 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// Enter 与双击共用文件打开门禁，临时目标必须在离开源面板前取得独立租约。
-    /// 树形模式下仅更新端点级树选区，不向根列表 `selection` 写入子目录文件名，避免跨标签交接误拒树快照。
+    /// Entering and double-clicking to open the gate allows the temporary target to obtain an
+    /// independent lease before leaving the source panel. In a tree-based mode, only the
+    /// endpoint-level tree selection is updated; sub-directory file names are not written to the
+    /// root list `selection`, to avoid errors in passing tree snapshots across tags.
     ///
     /// @author kongweiguang
     pub(super) fn open_entry(&mut self, side: usize, entry: FileEntry, cx: &mut Context<Self>) {
@@ -633,7 +639,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 所有文件入口共用租约检查；目标已失效时保留原面板并显示错误，不改投当前主机。
+    /// All file entries use the same lease checking mechanism. If the target becomes invalid, the original panel will remain displayed, along with an error message. The current host will not be changed accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn request_open_file(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -658,7 +664,7 @@ impl FilesPane {
         });
     }
 
-    /// 打开传输目标的父目录；目标可能尚未发布，只有存在时才选择它。
+    /// Open the parent directory of the transfer target. Make sure the target is not already published; only select it if it actually exists.
     ///
     /// @author kongweiguang
     pub(super) fn locate_transfer_destination(
@@ -690,8 +696,10 @@ impl FilesPane {
         self.open_endpoint_on_side_with_selection(side, parent, selection, cx);
     }
 
-    /// 恢复一个独立的双面板传输工作区，并校验左侧锁定主机与初始选择。
-    /// 两侧重绑均更换导航身份，旧写入只收尾资源，不干扰恢复后的工作区。
+    /// Restore an independent dual-panel transfer workspace, and verify that the locked host on the
+    /// left side matches the initial selection. Both rebindings require the navigation identity to
+    /// be changed. Any old writes should only be cleaned up, without interfering with the restored
+    /// workspace.
     ///
     /// @author kongweiguang
     pub fn open_workspace_transfer(
@@ -757,7 +765,7 @@ impl FilesPane {
         Ok(())
     }
 
-    /// 原子接收 Root 转交的一次性 SFTP 目标：校验成功且 retain 后才改动当前面板。
+    /// Atomic reception of Root transfer for one-time SFTP targets: Verification is successful, and the current panel is modified only after retention is completed.
     ///
     /// @author kongweiguang
     pub fn open_external_endpoint(
@@ -784,7 +792,7 @@ impl FilesPane {
         Ok(())
     }
 
-    /// Root 在外部 workspace 确认关闭时释放 pane scope；进行中的 I/O 克隆会延长它的寿命。
+    /// When the Root component is confirmed to have been closed in the external workspace, the pane scope is released. Any ongoing I/O operations related to cloning will continue to run for a while longer.
     ///
     /// @author kongweiguang
     pub fn release_external_target(&mut self, host_id: &HostId) -> bool {
@@ -800,12 +808,12 @@ impl FilesPane {
         }
     }
 
-    /// 根视图同步偏好主题；页面绘制统一消费 Kit 的当前语义色板。
+    /// Root view synchronization preferences; the page is rendered using the current semantic color scheme defined by the Kit.
     pub fn set_theme_mode(&mut self, _mode: ThemeMode, cx: &mut Context<Self>) {
         cx.notify();
     }
 
-    /// 首次绘制才启动 I/O，并为左右列表各创建一个持久焦点 owner，避免随虚拟行反复分配。
+    /// I/O operations are initiated only during the first rendering process. A persistent focus owner is created for both the left and right lists, preventing repeated allocation of resources due to frequent reallocation of virtual rows.
     ///
     /// @author kongweiguang
     pub(super) fn initialize(&mut self, cx: &mut Context<Self>) {
@@ -833,7 +841,7 @@ impl FilesPane {
         self.reload_transfers(cx);
     }
 
-    /// 手动刷新同时核对左右目录与统一传输队列，未选择远端时不重复读取左侧本机目录。
+    /// Manually refreshing the data while checking the left and right directories and the unified transmission queue. If no remote device is selected, the local directory on the left side will not be read again.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_workbench(&mut self, cx: &mut Context<Self>) {
@@ -845,7 +853,7 @@ impl FilesPane {
         self.reload_transfers(cx);
     }
 
-    /// 为当前远端文件用例借用 pane scope；异步操作持有 clone 到 IO 清理结束。
+    /// Borrow the pane scope for the current remote file use case; the asynchronous operation holds the clone until the IO is cleaned up.
     ///
     /// @author kongweiguang
     pub(super) fn external_target_lease_for_endpoint(
@@ -856,7 +864,7 @@ impl FilesPane {
         (endpoint.host_id() == Some(lease.host_id())).then(|| lease.clone())
     }
 
-    /// 仅当传输端点实际引用当前临时 HostId 时传递 lease，保存主机仍走普通队列入口。
+    /// The lease is only transmitted when the transmission endpoint actually references the current temporary HostId. Saving the host information still occurs through the regular queue mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn external_target_lease_for_request(

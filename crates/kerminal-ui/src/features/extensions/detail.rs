@@ -1,7 +1,9 @@
-//! 扩展中心右侧详情面板：详情路由、目录/本地/待重启头部组装与窄窗键盘返回。
+//! On the details panel on the right side of the center, you can find information about the routing, directory/local status, and pending restart processes. Additionally, there’s a button to return to the narrow window keyboard interface.
 //!
-//! 分体管理菜单、反馈块、README、权限表与元信息属性表放在 `detail_sections`，
-//! 固定身份槽与按需加载的 README 确保异步内容到达时不引发排版跳动。
+//! The split management menu, feedback section, README file, permission table, and metadata
+//! attribute table are all located in `detail_sections`. The fixed identity slots and
+//! on-demand-loaded READMEs ensure that asynchronous content is displayed properly, without any
+//! issues related to layout inconsistencies.
 //!
 //! @author kongweiguang
 
@@ -34,7 +36,7 @@ use gpui_kit::{
 use kerminal_application::extensions::{CatalogPlugin, InstalledPluginView};
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 
-/// 本地扩展详情页的三段布局槽位，消除多参抑制并保持签名清晰。
+/// The three-section layout slots on the local expansion details page are designed to eliminate redundancy and maintain clear signatures.
 ///
 /// @author kongweiguang
 struct LocalDetailSlots {
@@ -44,7 +46,7 @@ struct LocalDetailSlots {
 }
 
 impl ExtensionsPage {
-    /// 详情标题与主操作区固定在上方，权限、元信息与 README 在下方独立滚动。
+    /// The title of each item is displayed above the main operation area. Permissions, metadata, and additional information are presented below in a scrollable manner.
     ///
     /// @author kongweiguang
     pub(super) fn render_detail(
@@ -162,7 +164,7 @@ impl ExtensionsPage {
         render_empty_detail(detail, theme)
     }
 
-    /// 目录扩展详情：支持安装/更新、已安装启停与卸载、以及概览/权限/元信息三页签。
+    /// Details of directory expansion: Supports installation/update, activation/deactivation and unmount operations. Additionally, it includes tabs for overview, permissions, and metadata.
     ///
     /// @author kongweiguang
     fn render_catalog_detail(
@@ -281,7 +283,7 @@ impl ExtensionsPage {
                             })),
                     );
         } else if pending_change {
-            // 待重启状态由右侧版本状态统一表达，不再重复禁用安装按钮。
+            // The restart status will be indicated by the version status on the right side. There will be no need to repeatedly click the “Disable Installation” button anymore.
         } else if let Some(target) = install_target.clone() {
             let caption = if current.is_some() {
                 crate::locale::text("更新", "Update")
@@ -565,7 +567,7 @@ impl ExtensionsPage {
             .into_any_element()
     }
 
-    /// 本地安装或手动放入（drop-in）扩展详情：保留显式确认启用、卸载与清除数据闭环。
+    /// Local installation or manual placement of extension details: Explicit confirmation for enabling, unmounting, and clearing data is retained in the end-to-end process.
     ///
     /// @author kongweiguang
     fn render_local_detail(
@@ -779,7 +781,7 @@ impl ExtensionsPage {
             .into_any_element()
     }
 
-    /// 首次安装待重启条目详情：说明已提交状态与重启生效规则。
+    /// Details of the entry that needs to be restarted upon installation: The status has been submitted, and the rules for triggering the restart have been implemented.
     ///
     /// @author kongweiguang
     fn render_pending_detail(
@@ -843,7 +845,7 @@ impl ExtensionsPage {
             .into_any_element()
     }
 
-    /// 已彻底卸载生效但仍残留数据目录的条目详情：暴露显式数据清理确认入口。
+    /// The details of the entries that have been completely unmounted but still contain residual data directories: an exposed entry for explicit data cleanup confirmation.
     ///
     /// @author kongweiguang
     fn render_orphan_data_detail(
@@ -948,7 +950,7 @@ impl ExtensionsPage {
             .into_any_element()
     }
 
-    /// 窄窗详情焦点链上的 Escape 返回列表并恢复列表焦点，避免冒泡关闭设置页。
+    /// Return to the list of items related to the “Narrow Window” details, and restore the focus of the list. This prevents the setting page from being closed prematurely.
     ///
     /// @author kongweiguang
     fn handle_detail_key(

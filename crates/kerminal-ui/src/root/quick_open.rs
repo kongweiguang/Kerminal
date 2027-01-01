@@ -1,4 +1,4 @@
-//! Root 对 Quick Open 与命令面板的精确导航和输入提交协调。
+//! Root ensures precise navigation between Quick Open and the command panel, as well as proper submission of commands.
 //!
 //! @author kongweiguang
 
@@ -26,8 +26,11 @@ use crate::features::quick_open::{
 use super::{CenterPanel, RootView, SessionCommand, terminal_keyboard};
 
 impl RootView {
-    /// 检查是否存在 Quick Open 以外的活动模态、系统弹框或选择器，避免双层遮罩争抢焦点陷阱。
-    /// 仅 Quick Open 自身已打开时仍允许保留返回焦点并切换模式，但其它模态可见时一律拦截打开。
+    /// Check for the presence of any active modal windows, system pop-ups, or selectors other than
+    /// those of the Quick Open type. This helps prevent issues caused by double masking of focus.
+    /// Only when the Quick Open modal is already open, allowing the focus to remain on it and
+    /// switching between modes, should it be allowed to open. Otherwise, all other modal windows
+    /// must be blocked from opening.
     ///
     /// @author kongweiguang
     fn quick_open_blocked_by_other_modal(
@@ -51,9 +54,12 @@ impl RootView {
                 .is_create_target_picker_open()
     }
 
-    /// 打开时固定 workspace 快照和当前可信 prompt binding，并镜像模态状态以隔离底层输入。
-    /// 输入门禁只读 Root 的镜像，不能在 Command 回调持有子实体时反向借用面板。
-    /// 非终端发起焦点单独捕获；终端继续用 binding 恢复，避免绕过重连代次校验。
+    /// When opened, it fixes the workspace snapshot and the current trusted prompt binding, and
+    /// mirrors the modal state to isolate the underlying input. It is possible to borrow the image
+    /// of the read-only Root in the gate; however, it is not allowed to borrow the panel when the
+    /// Command callback holds sub-entities. Non-terminal devices initiate independent capture;
+    /// terminals continue to use the binding to restore, avoiding unnecessary reconnect
+    /// verification.
     ///
     /// @author kongweiguang
     pub(super) fn open_quick_open(
@@ -82,7 +88,7 @@ impl RootView {
         self.quick_open_modal_open = true;
     }
 
-    /// 校验打开面板时捕获的终端绑定是否对应当前活动终端，兼顾运行态与已退出只读历史终端。
+    /// Verifying that the terminal bindings captured during the panel opening process correspond to the currently active terminal. This includes both terminals that are still running and those that have already exited their read-only mode.
     ///
     /// @author kongweiguang
     fn quick_open_terminal_binding_is_active(&self, binding: &UiSessionBinding) -> bool {
@@ -125,8 +131,10 @@ impl RootView {
         }
     }
 
-    /// 从当前 reducer/runtime 独立捕获动作 binding 和 clean-prompt 上下文，插件命令也固定此刻的安全目标。
-    /// 已退出/断开的只读历史终端也会回退读取 `terminal_view_bindings`，以便命令面板执行搜索与清空历史。
+    /// Fallback independently captures the action binding and clean-prompt context from the current
+    /// reducer/runtime. The plugin commands also adhere to the current security objectives.
+    /// Read-only historical terminals that have been exited/disconnected will still read
+    /// `terminal_view_bindings`, allowing the command panel to perform searches and clear history.
     ///
     /// @author kongweiguang
     fn quick_open_open_context(&self) -> QuickOpenOpenContext {
@@ -188,12 +196,16 @@ impl RootView {
         }
     }
 
-    /// 命令面板打开时从冻结插件目录导出禁用工具身份，供动作映射隐藏入口。
-    /// 复用右栏的集中门禁，SSH 依赖导致的隐藏（tmux、容器、端口、服务器信息）与图标、
-    /// 快捷键保持一致；搜索实体只接收纯身份集合，不持有目录或运行时。
-    /// 片段/工作流内容由 commands 单元门禁、历史由 logs 单元门禁，
-    /// 两者显式并入同一集合，让查询和后续选择只读这一份冻结启用视图；
-    /// 空目录代表离线测试未装配插件服务，两个判定都按启用处理。
+    /// When the command panel is opened, the disabled tool identities are exported from the frozen
+    /// plugin directory, allowing for the hiding of entry points in action mapping. The right
+    /// rail’s centralized gate system is reused, with the hidden states caused by SSH dependencies
+    /// (tmux, containers, ports, server information) being consistent with icons and shortcut keys.
+    /// Searches only receive pure identity collections, without holding any directories or runtime
+    /// data. Fragment/workflow content is managed by the commands unit, while historical data is
+    /// handled by the logs unit. Both are explicitly integrated into the same collection, ensuring
+    /// that queries and subsequent selections are based on this frozen enabled view. Empty
+    /// directories indicate offline testing without any plugin services installed; both conditions
+    /// are treated as enabled.
     ///
     /// @author kongweiguang
     fn quick_open_disabled_tools(&self) -> BTreeSet<ToolRailToolId> {
@@ -208,9 +220,12 @@ impl RootView {
         disabled
     }
 
-    /// 将 typed 选择还原为现有操作；终端动作沿用打开面板时捕获的 binding，禁止失效后转投。
-    /// 事件在实体更新结束后处理；若面板已重开，旧关闭事件不能解除新一轮模态门禁。
-    /// 先恢复有效发起焦点再派发选择，目标失效或只更新列表选择时也不会遗留隐藏输入焦点。
+    /// Restore the selected option to its original state; follow the binding settings captured when
+    /// the panel was opened. Prohibit switching back after the binding is invalidated. Handle
+    /// events after the entity update is completed. If the panel has been reopened, the old closed
+    /// event cannot be cleared, preventing a new modal state from being triggered. Restore the
+    /// effective focus before making any selections. Even if the target becomes invalid or only the
+    /// list selection is updated, there will be no remaining hidden input focus.
     ///
     /// @author kongweiguang
     pub(super) fn handle_quick_open_event(
@@ -227,7 +242,7 @@ impl RootView {
             return;
         }
         self.quick_open_modal_open = false;
-        // 模态面板接收按键释放；归还原焦点前清除终端旧记录，避免下一次长按误用旧手势。
+        // The modal panel receives the release signal from the button press. It also clears any old records associated with the current focus, preventing the misuse of previous gestures in future operations.
         self.clear_keybinding_chord();
         let return_focus = self.quick_open_return_focus.take();
         let binding = match event {
@@ -260,7 +275,7 @@ impl RootView {
                     );
                 }
                 QuickOpenSelection::Extensions => {
-                    // 扩展页作为设置标签内的分类呈现：命令面板入口打开单例设置标签并定位到扩展分类。
+                    // The extended pages are displayed as categories within the settings tab. To access this, open the “Settings” panel and locate the “Extended Categories” section.
                     self.open_preferences_tab(window, cx);
                     if !self.preferences_tab_is_selected() {
                         self.status = Some(crate::locale::text(
@@ -415,8 +430,10 @@ impl RootView {
         }
     }
 
-    /// 取消时优先返回仍挂载的非终端发起控件，终端仍须核验原 session incarnation。
-    /// 控件已卸载时退回常驻 Root，不将焦点交给已销毁的搜索框。
+    /// When canceling, it is preferred to return to the non-terminal controls that are still
+    /// mounted. The terminal still needs to verify the original session incarnation. When the
+    /// controls are unmounted, they are returned to the permanent position at the Root level. The
+    /// focus is not given to the destroyed search box.
     ///
     /// @author kongweiguang
     fn restore_quick_open_focus_or_root(
@@ -432,12 +449,12 @@ impl RootView {
             return;
         }
         if !binding.is_some_and(|binding| self.restore_quick_open_focus(binding, window, cx)) {
-            // 搜索框会随面板/设置模态卸载；无效目标时用常驻 Root handle，避免恢复到已销毁控件。
+            // The search box will be unmounted when the panel/settings modal is closed. If the target is invalid, a persistent Root handle will be used to prevent the control from being restored to an already destroyed state.
             window.focus(&self.focus_handle, cx);
         }
     }
 
-    /// 只在原 owner 与 session generation 仍有效时恢复终端焦点，避免焦点转到重连后的同 ID 会话。
+    /// The terminal focus is only restored when the original owner and the session generation are still valid, to avoid focusing on a session with the same ID after reconnection.
     ///
     /// @author kongweiguang
     fn restore_quick_open_focus(
@@ -473,7 +490,7 @@ impl RootView {
         true
     }
 
-    /// Host 选择只更新左栏与运维目标，不自动连接，也不打开已移除的中央详情页。
+    /// The host chooses to update only the left-side panel and operational details. It does not attempt to connect to the removed central dashboard pages, nor does it open those pages.
     fn select_quick_open_host(
         &mut self,
         host_id: &kerminal_domain::identity::HostId,
@@ -488,7 +505,7 @@ impl RootView {
         }
     }
 
-    /// 按当前 workspace 中的精确 TabId 激活标签，过期搜索结果不会映射到相邻标签；只有 reducer 接受后才同步 Root 可见页。
+    /// Activate tags based on the exact TabId in the current workspace. Expired search results will not be mapped to adjacent tags. The root page will only be synchronized after it is accepted by the reducer.
     ///
     /// @author kongweiguang
     fn activate_quick_open_tab(
@@ -521,7 +538,7 @@ impl RootView {
         }
     }
 
-    /// 只聚焦当前 terminal layout 确认存在的 pane；目标状态变化时不切到其它 session。
+    /// Only focus on the current terminal layout and confirm the existing panes; do not switch to other sessions when the target state changes.
     fn focus_quick_open_pane(
         &mut self,
         tab_id: &TabId,
@@ -552,7 +569,7 @@ impl RootView {
         self.focus_workspace_pane(tab_id.clone(), pane_id.clone(), window, cx);
     }
 
-    /// 当前目录结果只导航到对应 pane，不向 shell 写入 cd 或执行任何命令。
+    /// The results of the current directory operation only navigate to the corresponding panel. No commands are executed in the shell, nor any actions taken.
     fn focus_quick_open_directory(
         &mut self,
         tab_id: &TabId,
@@ -597,7 +614,7 @@ impl RootView {
         self.focus_workspace_pane(tab_id.clone(), pane_id.clone(), window, cx);
     }
 
-    /// 只定位仍存在的文件宿主或内部文档描述，不凭内部路径伪造顶层标签；脏状态仍由原 owner 保护。
+    /// Only the host of the still-existing files or internal document descriptions is identified, without relying on internal paths to forge top-level tags; the dirty state is still protected by the original owner.
     /// @author kongweiguang
     fn activate_quick_open_file(
         &mut self,
@@ -629,9 +646,12 @@ impl RootView {
         self.activate_quick_open_tab(tab_id, window, cx);
     }
 
-    /// 历史命令仅作为待编辑文本插入，并用打开时 context version 原子拒绝旧候选；FIFO 接管同一 work Box。
-    /// logs 单元在面板打开后可能被停用，确认时必须按当前启用视图拒绝，
-    /// 不能把历史文本写进已关闭命令能力的宿主；禁用只更新现有状态栏。
+    /// Historical commands are only inserted as text that needs to be edited. When the context
+    /// version is opened, old candidates are rejected atomically; FIFO takes over the same work
+    /// box. The logs unit may be disabled after the panel is opened. When confirming, it is
+    /// necessary to reject using the currently enabled view. Historical text cannot be written into
+    /// hosts that have lost their command capabilities; disabling only updates the existing status
+    /// bar.
     ///
     /// @author kongweiguang
     fn insert_quick_open_history(
@@ -705,9 +725,11 @@ impl RootView {
         }
     }
 
-    /// 打开片段工具后按稳定 ID 导航；同一 Window 沿宿主入口传递，不绕过编辑器保护。
-    /// commands 单元可能在面板打开后被停用，确认时先复核启用视图；
-    /// 否则 `ensure_tool_panel_visible` 会静默返回，却仍按旧候选打开编辑器。
+    /// After opening the snippet tool, navigate using the stable ID; the same window will be passed
+    /// along the host entrance without bypassing the editor protection. The commands unit may be
+    /// disabled after the panel is opened. Please check and enable the view before proceeding;
+    /// otherwise, `ensure_tool_panel_visible` will return silently, but the editor will still be
+    /// opened using the old candidate.
     ///
     /// @author kongweiguang
     fn open_quick_open_snippet(
@@ -737,8 +759,10 @@ impl RootView {
         commands.update(cx, |view, cx| view.open_snippet_by_id(id, cx_window, cx));
     }
 
-    /// 工作流选择沿当前 Window 打开既有宿主，继续使用 versioned editor 的脏状态转场。
-    /// 与片段共用 commands 单元门禁，禁用时只更新状态而不触发宿主切换或编辑器加载。
+    /// The workflow selection opens existing hosts along the current window, and continues to use
+    /// the versioned editor's dirty state transition. It shares commands with other segments, and
+    /// when disabled, only the state is updated without triggering any host switching or editor
+    /// loading.
     ///
     /// @author kongweiguang
     fn open_quick_open_workflow(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -763,7 +787,7 @@ impl RootView {
         commands.update(cx, |view, cx| view.open_workflow_by_id(id, window, cx));
     }
 
-    /// 显示 Agent 宿主时沿用当前 Window，仍只选择已验证列表项，不能借 ID 重建或恢复会话。
+    /// When displaying the host of the agent, it still uses the current window. Only verified items are selected. It is not possible to re-create or restore a session using the ID.
     ///
     /// @author kongweiguang
     fn select_quick_open_agent(
@@ -784,7 +808,7 @@ impl RootView {
         let _ = panel.update(cx, |panel, cx| panel.select_existing_agent(id, cx));
     }
 
-    /// 使用真实挂载结果打开工具；窄窗中已有槽位但抽屉隐藏时只重新显示抽屉。
+    /// Use the actual mount result to open the tool; if there are already slots in the narrow window but the drawer is hidden, only the drawer will be redisplayed.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_tool_panel_visible(
@@ -793,7 +817,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 搜索导航等程序化入口不经过快捷键；禁用工具即使仍保留持久槽位也不能打开抽屉。
+        // Programmatic interfaces such as search and navigation cannot use shortcut keys. Even if tools are disabled, they still cannot be opened from the drawer, even if persistent slots are still available.
         if !self.tool_rail_tool_enabled(tool) {
             return;
         }
@@ -827,7 +851,7 @@ impl RootView {
         }
     }
 
-    /// 用双语状态显示目标过期或服务缺失，不把静默 no-op 当成导航成功。
+    /// Display notifications in both languages when the target has expired or the service is unavailable. Do not treat a “no-op” response as a success in the navigation process.
     ///
     /// @author kongweiguang
     fn set_quick_open_status(
@@ -841,7 +865,7 @@ impl RootView {
     }
 }
 
-/// 历史正文不允许控制字符或多行输入，面板选择后也不会自动提交 Enter。
+/// The historical text input does not allow the use of special characters or multi-line inputs. Even after selecting a panel, there is no automatic submission of the input data via Enter key.
 fn history_command_is_safe(command: &str) -> bool {
     !command.trim().is_empty()
         && command.chars().count() <= 8_000

@@ -1,4 +1,4 @@
-//! 标签投影的编号、分组目标和新组名称校验。
+//! Verified the number of tags, group targets, and the name of the new group.
 //!
 //! @author kongweiguang
 
@@ -20,8 +20,10 @@ use gpui_kit::{Bounds, SharedString, point, px, size};
 use kerminal_domain::identity::TabId;
 use std::cell::Cell;
 
-/// 实际 viewport builder 必须可压缩并独立裁切，固定入口不能由宽轨道撑开或越界遮挡。
-/// 此处只验证布局投影；左折叠按钮命中与右端菜单焦点仍需 Root 原生验收。
+/// The actual viewport builder must be compressible and capable of independent cropping. Fixed
+/// entries should not be obscured by wide tracks or boundaries. Only the layout projection is
+/// verified here; the left-side collapse button and the right-side menu focus still require native
+/// validation by the Root.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +40,7 @@ fn workspace_tab_viewport_shrinks_and_clips_without_navigation_slots() {
     assert_eq!(style.overflow.y, Some(Overflow::Hidden));
 }
 
-/// 下拉只在标签与尾随 + 实际溢出时出现；已出现时回补自身槽位后即可退出。
+/// The dropdown menu only appears when there are tags and trailing characters, and when there is actual overflow. Once it appears, it can be replaced with its own slots, and then the process can be terminated.
 ///
 /// @author kongweiguang
 #[test]
@@ -52,8 +54,10 @@ fn tab_picker_visibility_tracks_overflow_without_self_locking() {
     assert!(!should_show(px(0.), true));
 }
 
-/// 总列表按穿插显示顺序保留全部折叠组与未分组标签，完整长标题、活动标记和稳定 ID 不被过滤。
-/// 菜单快照独立于后续投影排序，避免点击旧菜单时用新索引激活错误标签。
+/// The main list retains all collapsed groups and ungrouped tags in the displayed order. Complete
+/// titles, activity markers, and stable IDs are not filtered out. The menu snapshot is independent
+/// of subsequent projection sorting, preventing errors when clicking on old menus and activating
+/// incorrect tags with the new index.
 ///
 /// @author kongweiguang
 #[test]
@@ -104,7 +108,7 @@ fn tab_picker_keeps_collapsed_and_ungrouped_tabs_with_stable_identities() {
     assert_eq!(after_swap[0].1.as_ref(), "1  完整而未省略的长标签标题");
 }
 
-/// 文件右键事件捕获原 TabId；其他标签类型不生成会误操作文件的动作。
+/// Captures the original TabId from the right-click event on the file. Actions that involve other types of tags will not cause accidental modifications to the file.
 ///
 /// @author kongweiguang
 #[test]
@@ -130,7 +134,7 @@ fn workspace_file_context_actions_keep_stable_target_and_reject_other_kinds() {
     );
 }
 
-/// 共享 SFTP 临时标签只在实际选中时独占 active；隐藏时保留 controller 的持久 active 投影。
+/// Shared SFTP temporary tags are only active when explicitly selected; when hidden, they still retain their persistent active state.
 ///
 /// @author kongweiguang
 #[test]
@@ -168,7 +172,7 @@ fn shared_sftp_workbench_projection_has_one_active_owner() {
     assert!(!hidden_workbench.active);
 }
 
-/// 批量关闭先从持久 reducer 意图剔除共享临时标签，且拒绝把它伪装成锚点或分组成员。
+/// When closing multiple items at once, it’s necessary to remove those shared temporary tags from the persistent reducer’s list of eligible items. Additionally, such tags should not be treated as anchors or members of any group.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,8 +226,10 @@ fn shared_sftp_workbench_close_batch_filters_only_the_temporary_target() {
     ));
 }
 
-/// 批量关闭可以包含临时工作台，但 reducer 只接收持久标签；分组成员和锚点仍必须真实存在。
-/// 仅由外置单测验证临时工作台拆分契约，避免生产代码保留 `allow(dead_code)` 包装。
+/// Batch closure can include temporary workstations, but the reducer only receives persistent tags;
+/// group members and anchors must still exist in reality. The contract for temporary workstations
+/// is only verified by external unit tests to avoid keeping `allow(dead_code)` packaging in
+/// production code.
 ///
 /// @author kongweiguang
 fn partition_shared_sftp_workbench_close_batch(
@@ -234,7 +240,7 @@ fn partition_shared_sftp_workbench_close_batch(
     Some((!removed.is_empty(), filtered))
 }
 
-/// 实测 bounds 只移动遮挡距离；已可见标签不动，过宽标签以左边缘对齐。
+/// The measured bounds only adjust the distance of objects that are occluded; the labels that are already visible remain unchanged. Labels that are too wide will be aligned with the left edge.
 ///
 /// @author kongweiguang
 #[test]
@@ -281,7 +287,7 @@ fn active_tab_reveal_offset_is_minimal_and_handles_tabs_wider_than_viewport() {
     );
 }
 
-/// 由固定 ID 构造只读标签，测试只覆盖排序投影，不需要创建 GPUI 窗口。
+/// Read-only tags are created using fixed IDs. The test only covers sorting projections, and no GPUI window needs to be created.
 fn tab(id: &str, title: &str, group_id: Option<&str>) -> WorkspaceTabProjection {
     WorkspaceTabProjection {
         id: TabId::parse(id).expect("valid tab ID"),
@@ -293,7 +299,7 @@ fn tab(id: &str, title: &str, group_id: Option<&str>) -> WorkspaceTabProjection 
     }
 }
 
-/// 同名检查用显示标题而不是内部 ID，避免旧版任意组 ID 泄漏到交互语义。
+/// A reordering change for the same active ID discards the previous frame's measurement without applying the stale bounds delta to the new order.
 fn group(id: &str, title: &str, order: usize) -> WorkspaceTabGroupProjection {
     WorkspaceTabGroupProjection {
         id: id.to_owned(),
@@ -304,7 +310,7 @@ fn group(id: &str, title: &str, order: usize) -> WorkspaceTabGroupProjection {
     }
 }
 
-/// 同一 active ID 的排序变化会丢弃上一帧测量，但不把旧 bounds delta 用到新顺序。
+/// Changes in sorting for the same active ID will discard the measurements from the previous frame, but the old bounds delta values will not be used in the new order.
 ///
 /// @author kongweiguang
 #[test]
@@ -335,7 +341,7 @@ fn active_tab_reorder_invalidates_stale_measurement_without_new_reveal() {
     assert!(pending.is_none());
 }
 
-/// 同一 active ID 的分组/折叠布局变化仅使旧测量失效，不凭布局变化发起自动滚动。
+/// Changes in the grouping/folding layout of the same active ID only invalidate the old measurements, and automatic scrolling is not triggered due to these layout changes.
 ///
 /// @author kongweiguang
 #[test]
@@ -364,7 +370,7 @@ fn group_projection_change_invalidates_stale_measurement_without_new_reveal() {
     assert!(pending.is_none());
 }
 
-/// 相同组快照不会使待测量请求作废，重复 refresh 不应制造可见滚动跳变。
+/// Snapshots in the same group will not invalidate the requests to be measured. Repeated refreshes should not cause visible scrolling changes.
 ///
 /// @author kongweiguang
 #[test]
@@ -388,7 +394,7 @@ fn unchanged_group_projection_preserves_pending_reveal() {
     assert_eq!(current.expected_offset, captured.expected_offset);
 }
 
-/// 无变化的重复快照保留同一请求，避免普通 refresh 吃掉尚待下一帧处理的 reveal。
+/// Repetitive snapshots with no changes retain the same request, preventing regular refreshes from consuming data that should be processed in the next frame.
 ///
 /// @author kongweiguang
 #[test]
@@ -420,7 +426,7 @@ fn unchanged_tab_projection_preserves_pending_reveal() {
     assert_eq!(current.expected_offset, captured.expected_offset);
 }
 
-/// 标题更新不改变稳定顺序或可见性；保留键盘请求但换代，令下一帧重测新投影边界。
+/// The title update does not change the stabilization order or visibility of the elements. Keyboard input requests are retained, but the current state is replaced with a new one, allowing the next frame to recalculate the projection boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -456,7 +462,7 @@ fn metadata_projection_change_retags_pending_keyboard_reveal() {
     assert_eq!(request.reason, TabRevealReason::KeyboardFocus);
 }
 
-/// active ID 变化才建立新请求，且捕获当时偏移供手动滚动 stale gate 使用。
+/// A new request is only created when the active ID changes. The offset at that time is captured for manual scrolling of the stale gate.
 ///
 /// @author kongweiguang
 #[test]
@@ -489,7 +495,7 @@ fn active_identity_change_creates_one_reveal_for_new_tab() {
     assert_eq!(request.expected_offset, expected_offset);
 }
 
-/// 调色菜单的九个预设顺序稳定，默认项为 `None` 以清除自定义或预设强调色。
+/// The nine preset colors in the color selection menu are arranged in a stable order. The default value is `None` – this serves to clear any custom or preset emphasized colors.
 ///
 /// @author kongweiguang
 #[test]
@@ -515,7 +521,7 @@ fn group_color_presets_keep_complete_palette_order() {
     );
 }
 
-/// 只有真实命名组才显示分组标题；未分组标签始终以普通标签呈现，不生成“未分组”伪组头。
+/// Only those groups with a real name will display a group title. Tags that are not grouped will always be displayed as regular tags, without any special “ungrouped” headers being generated.
 ///
 /// @author kongweiguang
 #[test]
@@ -542,7 +548,7 @@ fn workspace_group_header_visibility_never_shows_header_for_ungrouped_tabs() {
     ));
 }
 
-/// 溢出拖拽投放槽只在存在命名组且处于活动拖拽期间启用，空闲态不占轨道空间。
+/// The overflow dragging slot is only activated when there are named groups available and during periods of active dragging. In the idle state, it does not occupy any track space.
 ///
 /// @author kongweiguang
 #[test]
@@ -553,7 +559,7 @@ fn ungrouped_drop_target_requires_groups_and_active_drag() {
     assert!(should_enable_ungrouped_drop_target(true, true));
 }
 
-/// Chrome/Edge 风格穿插分段把未分组标签保留在原位，并准确计算分组相对相邻普通标签/分组的可移动方向。
+/// The Chrome/Edge style uses segmented layouts to keep ungrouped tags in their original positions. It also accurately calculates the possible movement directions of grouped elements relative to adjacent ordinary tags/groupings.
 ///
 /// @author kongweiguang
 #[test]
@@ -588,7 +594,7 @@ fn interleaved_sections_preserve_ungrouped_positions_and_group_step_bounds() {
     );
 }
 
-/// 自定义十六进制颜色在 UI 色值和 HSLA 往返转换中保持精度一致。
+/// Custom hexadecimal colors maintain consistent precision in both UI color value representation and HSLA color conversion processes.
 ///
 /// @author kongweiguang
 #[test]
@@ -601,7 +607,7 @@ fn custom_group_color_tint_and_hex_conversion_roundtrip() {
     assert_eq!(color.custom_rgb(), Some(0x22c55e));
 }
 
-/// 尾部投放只发源标签末尾意图，避免合成工作台成为被拒绝的持久化落点。
+/// Tail-end placement focuses on placing tags at the end of the URL, to prevent the synthetic workbench from becoming a potential target for persistent attacks.
 ///
 /// @author kongweiguang
 #[test]
@@ -655,7 +661,7 @@ fn trailing_drop_appends_atomically_and_ignores_stale_or_already_last_sources() 
     );
 }
 
-/// 多组、多固定宽标签时滚动轨道仍将 72px 末尾 drop 区计入宽度，避免目标落在不可滚动溢出中。
+/// When there are multiple groups or tags with varying widths, the scrolling track still includes a 72px drop zone at the end of the width measurement. This ensures that the target doesn’t fall into an overflow state where scrolling isn’t possible.
 ///
 /// @author kongweiguang
 #[test]
@@ -691,7 +697,7 @@ fn wide_workspace_track_budget_keeps_trailing_ungrouped_target_scrollable() {
     assert_eq!(track_width, content_width + 72.);
 }
 
-/// 普通态多组固定宽标签也使用完整轨道预算，避免内容溢出未进入 ScrollHandle 的滚动范围。
+/// In the normal state, multi-group fixed-width tags also use the full track budget, ensuring that content does not overflow and go beyond the scroll range defined by ScrollHandle.
 ///
 /// @author kongweiguang
 #[test]
@@ -716,7 +722,7 @@ fn wide_workspace_track_budget_keeps_normal_tabs_scrollable_without_drop_target(
     assert_eq!(track_width, 1_203.);
 }
 
-/// 序号跟随全局投影索引，不因标签组或滚动窗口变化而重排。
+/// The serial numbers follow the global projection index, and do not need to be rearranged due to changes in tag groups or scrolling windows.
 #[test]
 fn tab_numbers_follow_global_projection_order() {
     let mut tabs = WorkspaceTabs::new(vec![
@@ -731,7 +737,7 @@ fn tab_numbers_follow_global_projection_order() {
     assert_eq!(tabs.display_title(2).to_string(), "3  C");
 }
 
-/// 投影保留外部历史文件残留的空组以便可见清理，但不再合成空的 `(None, [])` 伪未分组段。
+/// The projection retains the empty groups left over from the external historical files, so that they can be easily identified and cleaned up. However, it no longer combines those empty `(None, [])` pseudo-group segments together.
 ///
 /// @author kongweiguang
 #[test]
@@ -751,7 +757,7 @@ fn grouped_projection_keeps_empty_groups_without_synthetic_empty_ungrouped() {
     );
 }
 
-/// 仅提交规范化后的名称；空白、控制字符和大小写无关重复组都在发事件前拒绝。
+/// Only standardized names are accepted for submission. Blank characters, control characters, and duplicate entries regardless of case are rejected before they can be processed.
 #[test]
 fn new_group_name_is_trimmed_and_validated() {
     let groups = vec![group("group-a", "DevOps", 0)];
@@ -779,7 +785,7 @@ fn new_group_name_is_trimmed_and_validated() {
     );
 }
 
-/// 改名事件保留打开菜单时捕获的 TabId，不会依据后来变化的活动标签重新定位。
+/// The renaming process retains the TabId captured when the menu was opened, and will not re-position the user based on any subsequent changes to the activity label.
 ///
 /// @author kongweiguang
 #[test]
@@ -801,7 +807,7 @@ fn rename_event_keeps_the_captured_tab_identity() {
     );
 }
 
-/// 拖放事件同时保留源和目标 TabId，使 reducer 不必依赖可能过期的投影索引。
+/// The drag-and-drop operation retains both the source and target TabIds, allowing the reducer to avoid relying on potentially expired projection indexes.
 ///
 /// @author kongweiguang
 #[test]
@@ -823,7 +829,7 @@ fn drop_event_keeps_both_captured_tab_identities() {
     );
 }
 
-/// 拖放命中按目标实际左右半区决定，边界归入后半区以保持单一、可重复落点。
+/// The decision regarding where to perform the drag-and-drop operation is based on the actual left or right half of the target area. The boundaries are categorized into the right half to ensure consistency and reproducibility of the drop points.
 ///
 /// @author kongweiguang
 #[test]
@@ -843,7 +849,7 @@ fn tab_drop_placement_uses_target_half() {
     );
 }
 
-/// 组头拖放到其它组头按左右半区直接绑定目标组首/末成员，保证穿插排布中精确落位且不自拖或命中空组。
+/// Drag the selected head to another head in the same group. The target member will be directly assigned to that position, ensuring accurate placement without any accidental assignments or assignments to empty positions.
 ///
 /// @author kongweiguang
 #[test]
@@ -901,7 +907,7 @@ fn group_header_drop_targets_first_or_last_member_and_ignores_self_or_empty() {
     );
 }
 
-/// 标签方向键循环移动焦点，Home/End 到可见集合两端；未知键不消费或改写焦点。
+/// The label direction keys allow the focus to move cyclically. The Home/End keys bring the focus to either end of the visible collections. Unknown keys do not affect or modify the focus at all.
 ///
 /// @author kongweiguang
 #[test]
@@ -938,7 +944,7 @@ fn workspace_tab_keyboard_order_wraps_and_respects_boundaries() {
     );
 }
 
-/// 拖动只在边缘推进滚动并遵守两端上限，鼠标离开边缘后不会留下滚动动作。
+/// Dragging causes the scroll to move along the edges, respecting the maximum limits at both ends. Once the mouse leaves the edges, any scrolling actions will cease.
 ///
 /// @author kongweiguang
 #[test]
@@ -1006,7 +1012,7 @@ fn tab_drag_edge_scroll_is_clamped_and_stops_outside_edge_zones() {
     );
 }
 
-/// 竖线只保留在未激活、未悬停的相邻标签间，激活或悬停不留下短色线。
+/// Vertical lines are retained only between adjacent tags that are not activated or hovered over. Tags that are activated or hovered over will not have vertical lines drawn around them.
 ///
 /// @author kongweiguang
 #[test]
@@ -1021,7 +1027,7 @@ fn tab_separator_is_hidden_next_to_active_or_hovered_tabs() {
     assert!(!separator_visible(&left, &right, None));
 }
 
-/// 输入先处理 IME 键并清除 marked range，父级快捷键仍须使用按键前快照而不取消编辑。
+/// Enter to process the IME key and clear the marked range. The parent shortcut key still needs to be used before pressing the key, without canceling the editing.
 ///
 /// @author kongweiguang
 #[test]
@@ -1031,7 +1037,7 @@ fn ime_key_uses_pre_action_composition_snapshot() {
         let live_composing = Cell::new(true);
 
         capture_workspace_name_edit_key(&snapshot, 7, key, true, live_composing.get());
-        // InputState 会在事件冒泡前处理组合键；之后读取实时状态已不能代表按键时状态。
+        // InputState will process combined keys before they trigger any events. After that, reading the real-time state no longer represents the state when the button is not pressed.
         live_composing.set(false);
 
         assert!(!live_composing.get());
@@ -1047,7 +1053,7 @@ fn ime_key_uses_pre_action_composition_snapshot() {
     }
 }
 
-/// 快捷键快照只在输入聚焦时建立，并且不能跨重命名代次保存或取消另一标签。
+/// The snapshot created by the shortcut key is only established when the focus is input, and it cannot be saved or canceled across generations.
 ///
 /// @author kongweiguang
 #[test]
@@ -1073,7 +1079,7 @@ fn rename_key_snapshot_requires_focus_and_current_generation() {
     );
 }
 
-/// 批量关闭只复制点击瞬间的分组/顺序目标，后续新标签不会扩展原操作范围。
+/// Batch deletion only applies to the group/order targets at the moment of the click. Subsequent new tags will not expand the scope of the original operation.
 #[test]
 fn close_intents_capture_ordered_tab_ids_at_click_time() {
     let mut tabs = WorkspaceTabs::new(vec![
@@ -1127,7 +1133,7 @@ fn close_intents_capture_ordered_tab_ids_at_click_time() {
     );
 }
 
-/// 新菜单动作分别固定“保留整个组”与“保留组内锚点”，目标快照不会随投影刷新扩展。
+/// The new menu actions are set to “Keep the entire group” and “Keep the anchors within the group” respectively. The target snapshot will not be updated as the projection expands.
 ///
 /// @author kongweiguang
 #[test]
@@ -1179,7 +1185,7 @@ fn group_scoped_close_intents_capture_keep_members_and_exact_targets() {
     );
 }
 
-/// 用真实标签类型构造确认目标，避免把未参与关闭的文件或传输标签算入说明。
+/// Use appropriate tag types to identify targets accurately. Avoid including files or transmission tags that are not related to the closure process in the description.
 ///
 /// @author kongweiguang
 fn close_target(id: &str, kind: WorkspaceTabKind) -> WorkspaceTabProjection {
@@ -1188,7 +1194,7 @@ fn close_target(id: &str, kind: WorkspaceTabKind) -> WorkspaceTabProjection {
     projection
 }
 
-/// 单终端说明不引入文件或内部资源规则，两种语言都保留关闭失败时的可恢复结果。
+/// For single-terminal scenarios, no files or internal resources are involved in the rules. Both languages retain a recoverable state in case of failure to close.
 ///
 /// @author kongweiguang
 #[test]
@@ -1205,7 +1211,7 @@ fn close_confirmation_single_terminal_uses_short_description() {
     );
 }
 
-/// 纯终端批量确认使用捕获数量与自然复数，不展示无关文件保护说明。
+/// For pure terminal scenarios, the number of files to be captured during batch confirmation is based on the natural plural form. Instructions related to file protection are not displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1228,7 +1234,7 @@ fn close_confirmation_terminal_batch_uses_actual_count() {
     );
 }
 
-/// 混合关闭只统计捕获的真实文件，保留其它标签的总数，并覆盖双语单复数与未保存提示。
+/// When mixed mode is disabled, only the number of actual files captured will be counted. The total number of files with other labels remains unchanged. Additionally, errors related to bilingual singular and plural forms, as well as those indicating that no save operation was performed, are not displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1274,7 +1280,7 @@ fn close_confirmation_mixed_targets_count_only_selected_files() {
     }
 }
 
-/// 传输和未知标签不触发文件说明，未选中的真实文件也不扩展本次确认范围。
+/// Transmissions and files with unknown tags will not trigger the generation of file descriptions. Also, real files that are not selected will not be included in this confirmation process.
 ///
 /// @author kongweiguang
 #[test]
@@ -1300,7 +1306,7 @@ fn close_confirmation_non_file_targets_omit_unsaved_file_notice() {
     );
 }
 
-/// 共享工作台关闭说明明确只收起视图，避免用户误以为已有传输任务会被终止。
+/// The instructions for closing the shared workspace clearly state that the interface should be minimized, to prevent users from assuming that any ongoing transfer tasks will be terminated.
 ///
 /// @author kongweiguang
 #[test]
@@ -1353,9 +1359,10 @@ mod close_confirmation_gpui {
     }
 
     impl ConfirmationHarness {
-        /// Keep both focus nodes mounted while observing the real tab event emitter;
-        /// the fixture intentionally does not emulate Root's asynchronous close reducer.
-        /// 夹具显式保留单标签顺序，避免关闭确认测试构造出与投影不一致的焦点集合。
+        /// Keep both focus nodes mounted while observing the real tab event emitter. The fixture
+        /// intentionally avoids emulating Root’s asynchronous close mechanism. The fixture
+        /// explicitly maintains the order of tags, preventing any inconsistencies in the focus set
+        /// caused by incorrect closing procedures during testing.
         ///
         /// @author kongweiguang
         fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1545,7 +1552,7 @@ mod close_confirmation_gpui {
         });
     }
 
-    /// 外部直接关闭弹层时不应把关闭确认门禁永久卡死，再次请求关闭须自愈并撤销旧焦点票据。
+    /// When the popover is directly closed from the outside, the confirmation button for closing the gate should not be permanently locked. If the closure is requested again, it must be self-repaired, and the old focus ticket must be revoked.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1581,7 +1588,7 @@ mod close_confirmation_gpui {
         });
     }
 
-    /// 勾选“关闭时不再提示”并确认后，应通过偏好钩子关闭后续确认弹窗，再次关闭不再弹窗。
+    /// After checking the box “Do not prompt again when closing”, you can avoid seeing those confirmation pop-ups by using the preference option. Once this is done, no more pop-ups will appear.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1633,7 +1640,7 @@ mod close_confirmation_gpui {
             });
         });
 
-        // 偏好生效后，再次关闭终端标签直接发出关闭事件，不再弹出确认框。
+        // Once the preference takes effect, closing the terminal tab will directly trigger the closure event, without any confirmation dialog box appearing.
         cx.update(|window, app| {
             let (tabs, tab_id) = harness.read_with(app, |harness, _| {
                 (harness.tabs.clone(), harness.tab_id.clone())
@@ -1649,7 +1656,7 @@ mod close_confirmation_gpui {
         });
     }
 
-    /// 勾选“关闭时不再提示”但取消关闭时，不得落盘修改设置，也不得关闭标签。
+    /// Select “Do not prompt again when closing”, but if you cancel the closing process, you cannot persist to disk to modify settings, nor can you close the tag.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1695,14 +1702,14 @@ mod close_confirmation_gpui {
             });
         });
 
-        // 下次关闭依然弹窗，且默认恢复未勾选。
+        // The pop-up window still appears when the application is closed next time, and the default setting is to keep it enabled.
         open_confirmation(&harness, cx);
         cx.dispatch_action(Confirm { secondary: false });
         cx.run_until_parked();
         assert_eq!(disable_calls.get(), 0);
     }
 
-    /// 只读或冲突锁定态下不得展示可写的“关闭时不再提示”复选框。
+    /// In read-only or conflicting lock states, the “Displays a checkbox indicating that notifications will not be shown when the application is closed” option cannot be displayed.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1856,8 +1863,11 @@ mod workspace_tabs_gpui_chrome {
         (harness, visual)
     }
 
-    /// Draw after dispatch so next-frame real bounds and the scheduled minimal reveal settle together.
-    /// 测试窗口没有平台帧循环，因此只显式交付两次实际绘制后排队的 GPUI 帧回调，并在两帧间排空任务；固定上限避免用无界补帧掩盖生产侧漏调度。
+    /// The drawing occurs after the dispatch, so the actual bounds of the next frame and the
+    /// scheduled minimum reveal time coincide. The test window doesn’t involve any platform frame
+    /// cycles, so only two explicit rendering callbacks for GPUI frames are executed, with tasks
+    /// being cleared between these two frames. A fixed upper limit is used to prevent unbounded
+    /// frame supplementation from masking missed scheduling on the production side.
     ///
     /// @author kongweiguang
     fn draw(visual: &mut VisualTestContext) {
@@ -1874,8 +1884,10 @@ mod workspace_tabs_gpui_chrome {
         visual.run_until_parked();
     }
 
-    /// 三次关闭使列表入口消失，再重开文件标签让入口出现；必须按最终视口测量并可命中关闭按钮。
-    /// 150% 缩放使用真实 GPUI 布局，避免仅凭固定宽度算术通过回归。
+    /// Closing the layout three times will make the list entry disappear. Reopening the file tab
+    /// will restore the entry. It is necessary to measure against the final viewport and ensure
+    /// that the close button is accessible. Scaling by 150% uses the actual GPUI layout, avoiding
+    /// regression based solely on fixed-width arithmetic calculations.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -1947,7 +1959,7 @@ mod workspace_tabs_gpui_chrome {
         }));
     }
 
-    /// 内容缩短触发 GPUI 自动夹紧时，活动标签的新请求仍须定位到目标而非误判成人工滚动。
+    /// When the content is shortened enough to trigger automatic clamping by GPUI, the new requests for the active tag should still be directed to the correct target, rather than being misinterpreted as manual scrolling.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2001,7 +2013,7 @@ mod workspace_tabs_gpui_chrome {
         );
     }
 
-    /// 新选择的下一帧到来前若用户已改变偏移，旧自动定位不能覆盖手动位置。
+    /// If the user changes the offset before the next frame arrives after the new selection is made, the old automatic positioning mechanism will not be able to overwrite the manually set position.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2032,7 +2044,7 @@ mod workspace_tabs_gpui_chrome {
         assert!(!pending, "manual scrolling supersedes the pending reveal");
     }
 
-    /// 真实滚轮事件直接撤销尚未执行的自动定位，避免后续布局变化误判用户意图。
+    /// The real scroll event directly cancels the unexecuted automatic positioning, preventing subsequent layout changes from misinterpreting user intentions.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2067,7 +2079,7 @@ mod workspace_tabs_gpui_chrome {
         );
     }
 
-    /// 上一帧的延迟测量不能消费后来选择的代次；新目标仍按其真实边界显示。
+    /// The delay measurement from the previous frame cannot be used for the subsequent generation. The new target still appears according to its actual boundaries.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2115,7 +2127,7 @@ mod workspace_tabs_gpui_chrome {
         assert!(target_bounds.right() <= viewport.right());
     }
 
-    /// 折叠组不会挂载活动标签；该目标不能因为缺少 bounds 永久保留定位请求。
+    /// The folded group will not mount active tags; this target cannot permanently retain positioning requests due to the absence of bounds.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2138,9 +2150,12 @@ mod workspace_tabs_gpui_chrome {
         assert!(!visual.update(|_, app| tabs.read(app).pending_tab_reveal.is_some()));
     }
 
-    /// Home/End move real GPUI focus to clipped tabs and reveal them from their measured bounds, even when Home targets the already-focused tab.
-    /// Modified chords remain unhandled so Alt+Space reaches the window system.
-    /// 固定 12 个测试标签对应静态 selector，满足 GPUI 测试查询的静态生命周期约束。
+    /// The Home/End button now shifts the focus to the selected tabs, making them visible within
+    /// their designated boundaries, even when the Home button is pressed while the tab is already
+    /// focused. Modified chord combinations are not processed yet; therefore, the Alt+Space
+    /// combination is used to navigate between windows. A total of 12 test tabs are used, each
+    /// corresponding to a static selector, thereby satisfying the static lifecycle requirements of
+    /// GPUI testing.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2370,8 +2385,10 @@ mod workspace_tabs_gpui_chrome {
         );
     }
 
-    /// 按下与释放之间允许真实重绘，避免同帧点击测试漏掉按钮状态在下一帧丢失的回归。
-    /// 同时覆盖三种主题、空标签栏及溢出布局；右键只打开选择器，不创建本地会话。
+    /// Allow for real repaints between pressing and releasing buttons, to avoid missing button
+    /// states in the next frame due to testing errors during the same frame. This also covers three
+    /// types of themes, empty label bars, and overflow layouts. Right-click only to open the
+    /// selector, without creating a local session.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -2442,8 +2459,11 @@ mod workspace_tabs_gpui_chrome {
         }
     }
 
-    /// 键盘确认应与左键执行同一新建命令，不能被承载右键选择器的 Popover 抢走。
-    /// 空工作区只有加号参与 Tab 顺序；上下文菜单关闭后必须返回原按钮，允许继续键盘操作。
+    /// The keyboard confirmation should execute the same create command as the left-click
+    /// operation. It cannot be interrupted by the popovers that can carry right-click selectors. In
+    /// an empty workspace, only the plus sign participates in the Tab order. After the context menu
+    /// is closed, the user must return to the original button, allowing continued keyboard
+    /// operations.
     ///
     /// @author kongweiguang
     #[gpui::test]

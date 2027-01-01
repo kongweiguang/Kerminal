@@ -1,4 +1,4 @@
-//! 运维工作台的状态边界与跨组件事件契约。
+//! The status boundaries of the operation and maintenance workbench and the contracts between different components.
 //!
 //! @author kongweiguang
 
@@ -68,7 +68,7 @@ pub use container_panel::{
 };
 pub use state::ContainerMutationRequest;
 
-/// 固定项必须等同宿主列表确认目标，失败与仍在读取分开返回给侧栏请求。
+/// The fixed items must be equivalent to the host list to confirm the target. Failures and those still being read should be returned separately to the sidebar request.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SidebarContainerReveal {
@@ -77,7 +77,7 @@ pub(crate) enum SidebarContainerReveal {
     Unavailable,
 }
 
-/// Root 对当前 pane context 的结论；Unavailable 与 Absent 必须区分，前者禁止选主机回退。
+/// The Root is the conclusion of the current pane context; Unavailable and Absent must be distinguished. The former prohibits the selection of hosts for fallback purposes.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,7 +88,7 @@ pub(crate) enum ActiveOperationsPaneTarget {
     Ssh(HostId),
 }
 
-/// 只在没有活动 pane context 时采用侧栏明确选择；已有 pane 无论本机、未就绪或身份不符都优先拒绝回退。
+/// The fallback option is only used when there is no active pane context. For existing panes, regardless of whether they are local, not ready, or not authorized, the fallback request will be rejected first.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_tool_rail_operation_target(
@@ -106,7 +106,7 @@ pub(crate) fn resolve_tool_rail_operation_target(
     }
 }
 
-/// 固定右栏目标将无目标、本机 pane 和 SSH HostId 明确区分；None 不再隐式代表本机。
+/// Fixing the right rail will clearly distinguish between no targets, local pane, and SSH HostId; "None" will no longer implicitly represent the local machine.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -116,7 +116,7 @@ pub enum ToolRailOperationTarget {
     Ssh { host_id: HostId },
 }
 
-/// 添加转发只从显式 SSH 目标取主机；完整运维页才使用用户选中的主机，不把 Local/Unavailable 回退为 SSH。
+/// The forwarding is only applied to the explicitly specified SSH targets; the fully managed pages will use the hosts selected by the user. The Local/Unavailable targets are not included in the fallback list for SSH.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_forward_add_host(
@@ -130,7 +130,7 @@ pub(crate) fn resolve_forward_add_host(
     }
 }
 
-/// 容器详情只为 Ports 提供说明上下文；即使解析器给出宿主，也不能把容器会话当作 SSH 隧道目标。
+/// The container details only provide instructions for Ports; even if the host is specified by the resolver, the container session cannot be used as a target for an SSH tunnel.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_ports_panel_target(
@@ -144,7 +144,7 @@ pub(crate) fn resolve_ports_panel_target(
     }
 }
 
-/// 无可用 SSH HostId 时按是否处于容器目标显示 main 对应的提示，不改变转发提交门禁。
+/// When there is no available SSH HostId, the prompt corresponding to main will be displayed depending on whether the container target is active or not. However, the forwarding and gate management remain unchanged.
 ///
 /// @author kongweiguang
 pub(crate) fn forward_unavailable_hint(
@@ -160,7 +160,7 @@ pub(crate) fn forward_unavailable_hint(
     }
 }
 
-/// 编辑始终取原定义主机，新建只取打开表单时的快照；刻意不接收易变的当前面板目标。
+/// The editing always refers to the original defined host. For new creations, only the snapshot taken when the form is opened is used; deliberately not accepting the current panel target that is prone to change.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_forward_form_host(
@@ -170,7 +170,7 @@ pub(crate) fn resolve_forward_form_host(
     edit_host_id.or(add_host_snapshot).cloned()
 }
 
-/// 只有仍打开且绑定明确 SSH 主机的表单可提交，隐藏或失去快照都必须阻止写入。
+/// Only forms that are still open and bound to a valid SSH host can be submitted. Any hidden or lost snapshots must be prevented from being written to.
 ///
 /// @author kongweiguang
 pub(crate) fn forward_form_can_save(form_open: bool, host_id: Option<&HostId>) -> bool {
@@ -178,7 +178,7 @@ pub(crate) fn forward_form_can_save(form_open: bool, host_id: Option<&HostId>) -
 }
 
 impl ToolRailOperationTarget {
-    /// 服务输入只承载 SSH 主机；Unavailable 与 Local 都不冒充另一台远端主机。
+    /// Service inputs only support SSH hosts as targets. Both “Unavailable” and “Local” options cannot act as targets for other remote hosts.
     ///
     /// @author kongweiguang
     fn host_id(&self) -> Option<HostId> {
@@ -189,12 +189,12 @@ impl ToolRailOperationTarget {
     }
 }
 
-/// 面板只发出需要工作区或文件服务完成的请求；Root 负责分配 Tab/Pane 所有权。
+/// The panel only sends requests that require processing by the workspace or file service. The Root is responsible for assigning ownership of Tabs/Panes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperationsEvent {
-    /// 根模态协调器重新投影唯一运维确认状态，不复制目标或业务前置条件。
+    /// The root mode coordinator re-projects the unique operation confirmation status. It does not copy any target or business prerequisites.
     RootConfirmationChanged,
-    /// 隧道失败交给工作区短暂提示，避免在每个行或标题重复保留结果。
+    /// If the tunnel fails, a brief notification will be sent to the workspace to avoid repeating the results in each line or heading.
     ForwardError { message: String },
     OpenContainerFilesRequested {
         container_panel_context: Option<ContainerPanelContext>,
@@ -222,7 +222,7 @@ pub enum OperationsEvent {
         selection_name: String,
         root_path: Option<String>,
     },
-    /// 页内 YAML 预览复用文件用例；request_id 只用于回执隔离，不授予新的目标权限。
+    /// Use case for reusing files in the YAML preview within a page; request_id is only used for receipt isolation and does not grant any new target permissions.
     ComposeYamlPreviewRequested {
         context: Option<ContainerPanelContext>,
         request_id: u64,
@@ -260,12 +260,12 @@ pub enum OperationsEvent {
         session_name: String,
         terminal: Option<TmuxAttachTerminalBinding>,
     },
-    /// 请求 Root 向点击时冻结的原终端队列发送一次默认分离快捷键。
+    /// Request that the original terminal queue, which is frozen when the Root button is clicked, receives one default separation shortcut key.
     TmuxDetachCurrentRequested {
         target: TmuxTarget,
         terminal: TmuxAttachTerminalBinding,
     },
-    /// 权威 `list_sessions` 刷新完成后通知 Root 核对运行期附加状态，自动清除已手动脱离或销毁的会话。
+    /// After the authority `list_sessions` session is refreshed, notify Root to check the additional status during operation. Sessions that have been manually disconnected or terminated will be automatically cleared.
     TmuxSnapshotUpdated {
         target: TmuxTarget,
         snapshot_generation: u64,
@@ -273,21 +273,21 @@ pub enum OperationsEvent {
     },
 }
 
-/// Root 路由区分 tmux 快捷键和 shell 命令，避免把控制字节当普通文本处理。
+/// The Root routing mechanism distinguishes between tmux shortcuts and shell commands, ensuring that control characters are treated as special characters rather than ordinary text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TmuxQuickrefKind {
     Command,
     Shortcut,
 }
 
-/// Root 确认可见、聚焦且 Ready 的 tmux pane；运维面板只携带投影，不自行解析当前终端。
+/// Root confirmed that the tmux pane is visible, focused, and ready. The operation panel only carries the projection information, without attempting to parse the current terminal itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TmuxQuickrefTerminalBinding {
     pub pane_id: PaneId,
     pub binding: UiSessionBinding,
 }
 
-/// Root 投影的当前本机或 SSH 终端目标；互斥变体避免 profile 与 host 混成含糊目标。
+/// It refers to the current local target or SSH terminal target for the Root projection. The mutually exclusive variant prevents confusion between the “profile” and “host” targets.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -297,7 +297,7 @@ pub enum TmuxAttachTarget {
 }
 
 impl TmuxAttachTarget {
-    /// 将可信 pane 目标转换成运维服务输入；本机 profile 只沿用实际绑定值，不推断默认 profile。
+    /// Convert the trusted target into an input for the operations service. The local profile will use the actual binding value instead of default values.
     ///
     /// @author kongweiguang
     pub fn to_tmux_target(&self) -> TmuxTarget {
@@ -313,7 +313,7 @@ impl TmuxAttachTarget {
         }
     }
 
-    /// 返回与侧栏目标对齐所需的 host；本机必须保持 `None`，不能借用已选中的远端主机。
+    /// Return the host that is required to align with the sidebar target; the local machine must remain at `None`, and no other selected remote hosts can be borrowed.
     ///
     /// @author kongweiguang
     pub fn host_id(&self) -> Option<&HostId> {
@@ -323,7 +323,7 @@ impl TmuxAttachTarget {
         }
     }
 
-    /// 比较 pane 的 host/profile 身份而保留调用方 socket 作用域，避免 attach 被重定向到别的 pane。
+    /// Compare the host/profile information of the panes, while maintaining the socket scope of the caller. This helps prevent the attach operation from being redirected to another pane.
     ///
     /// @author kongweiguang
     pub fn matches_tmux_target(&self, target: &TmuxTarget) -> bool {
@@ -334,7 +334,7 @@ impl TmuxAttachTarget {
     }
 }
 
-/// 主机级 tmux 查询不授予终端写入；attach 控件必须持有精确 pane target binding。
+/// Host-level TMUX queries do not grant write privileges to the terminal; the attach control must have a precise pane target binding.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_attach_binding_matches_target(
@@ -344,7 +344,7 @@ pub(super) fn tmux_attach_binding_matches_target(
     binding_target.is_some_and(|binding| binding.matches_tmux_target(target))
 }
 
-/// Root 投影的当前终端身份，供 tmux attach 精确写回原 pane 而不新建 Tab。
+/// It represents the current terminal identity used by Root for tmux attach operations. This allows for precise restoration to the original pane without the need to create a new tab.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -355,12 +355,15 @@ pub struct TmuxAttachTerminalBinding {
     pub working_directory: Option<String>,
 }
 
-/// 固定 tmux 的 attach owner 与 host/profile 读取目标必须分开判断。
+/// The process of attaching to a tmux session involves separate decisions regarding which target to read from either the `owner` or `host/profile` configuration.
 ///
-/// 同 host 换 pane 只改变 owner：必须递增视图代次并撤销冻结的确认、detach 意图和
-/// 迟到写回可见性，但会话列表及窗口/pane/capture 详情仍绑定同一个 `TmuxTarget`，
-/// 可以直接复用。只有目标身份变化或目标失效才重置读取与详情，避免旧目标数据或
-/// 旧请求跨目标显示；重置后是否立即读取仍由可见性和初始化状态决定。
+/// Switching panes between the same host only changes the owner: It is necessary to increment the
+/// session generation and revoke the freeze confirmation, detach intent, and late write-back
+/// visibility. However, the session list as well as the details of the window/pane/capture are
+/// still bound to the same `TmuxTarget`, allowing for direct reuse. Reading and accessing details
+/// are only reset when the target identity changes or becomes invalid, to avoid displaying old
+/// target data or requests across different targets. Whether reading can be performed immediately
+/// after resetting depends on the visibility and initialization status of the system.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -370,7 +373,7 @@ pub(super) struct TmuxAttachTransition {
     pub(super) load_sessions: bool,
 }
 
-/// 把 owner 变化与数据目标变化拆开，避免换 pane 时清空同一 tmux 服务器的会话与详情。
+/// Separate the changes to the owner from those to the data targets, so that sessions and details of the same tmux server are not cleared when panes are switched.
 ///
 /// @author kongweiguang
 fn plan_tmux_attach_transition(
@@ -393,7 +396,7 @@ fn plan_tmux_attach_transition(
     };
     let target_changed = previous_target != next_target;
     let reset_reads = target_changed || !target_available;
-    // 首次挂载或从不可用恢复时，只有可见且已初始化才主动补读；隐藏面板等待激活后读取。
+    // Only when the device is mounted for the first time or recovered from being unavailable, and only when it is visible and initialized, will it actively read the data. Hidden panels will wait until they are activated before being read.
     let load_sessions =
         target_available && can_read && (reset_reads || phase == SectionPhase::NotLoaded);
     TmuxAttachTransition {
@@ -403,7 +406,7 @@ fn plan_tmux_attach_transition(
     }
 }
 
-/// 分离请求冻结 tmux 查询目标和可见终端身份，不要求该 pane 曾提交 attach 命令。
+/// The separation request freezes the tmux session, allowing for querying of target locations and identifying visible terminals. It is not required that the pane has ever executed the `attach` command before.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -412,7 +415,7 @@ struct TmuxDetachIntent {
     terminal: TmuxAttachTerminalBinding,
 }
 
-/// 瞬时 attach 票据只绑定本次连接的目标、会话 ID 与终端身份，解除对详情列表 RPC 的耦合。
+/// The instant attach ticket only binds the target of this connection, the session ID, and the terminal identity. This eliminates the coupling with the RPC for the details list.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -422,7 +425,7 @@ struct TmuxPendingAttachTicket {
     terminal: TmuxAttachTerminalBinding,
 }
 
-/// 优先展示已保存主机名称，其次副标题，缺省回退通用标签，避免暴露裸 UUID `HostId`。
+/// Fallback will be used to display the saved host names first, followed by the subtitle. By default, common tags will be used for fallback purposes, to avoid exposing the bare UUID `HostId`.
 ///
 /// @author kongweiguang
 pub(super) fn desensitized_host_label(
@@ -438,7 +441,7 @@ pub(super) fn desensitized_host_label(
     crate::locale::text("SSH 主机", "SSH host").to_string()
 }
 
-/// 切回固定容器面板时，仅在未加载、存在待核对写入或目标脏标记时才重新拉取列表。
+/// When returning to the fixed container panel, the list will only be re-fetched if there are no loaded containers, no pending write operations, and no dirty flags associated with the target container.
 ///
 /// @author kongweiguang
 fn should_reload_containers_on_activate(
@@ -450,7 +453,7 @@ fn should_reload_containers_on_activate(
         || (phase != SectionPhase::Loading && (needs_mutation_refresh || is_dirty))
 }
 
-/// detach 只绑定 pane、transport 和完整 UI session binding；工作目录不是写入身份。
+/// The "detach" operation only applies to the binding of panes, transports, and the entire UI session. The working directory is not involved in the process of storing credentials.
 ///
 /// @author kongweiguang
 fn tmux_detach_terminal_matches(
@@ -462,8 +465,9 @@ fn tmux_detach_terminal_matches(
         && expected.binding == current.binding
 }
 
-/// 分离请求必须仍命中 tmux 服务目标及完整可见终端代次。
-/// 工作目录变化不改变写入目标；pane、transport、owner 或 generation 任一变化都拒绝。
+/// The separation request must still hit the tmux service target and the terminal generation should
+/// be fully visible. Changes in the working directory do not affect the writing destination; any
+/// changes to pane, transport, owner, or generation will be rejected.
 ///
 /// @author kongweiguang
 fn tmux_detach_intent_matches_current(
@@ -476,7 +480,7 @@ fn tmux_detach_intent_matches_current(
         && terminal.target.matches_tmux_target(target)
 }
 
-/// 只有目标与 pane 仍精确匹配且没有重复请求或并行写操作时才允许发送分离键。
+/// Separate keys can be sent only when the target and pane exactly match, and there are no duplicate requests or concurrent write operations occurring.
 ///
 /// @author kongweiguang
 fn tmux_detach_intent_can_send(
@@ -491,7 +495,7 @@ fn tmux_detach_intent_can_send(
 
 impl EventEmitter<OperationsEvent> for OperationsView {}
 
-/// 运维页的真实能力分区；切换只改变当前视图，不重建服务、连接或在途请求。
+/// The actual capacity of the Ops page is divided into different regions. Switching between regions only changes the current view, without requiring any reconfiguration of services, connections, or ongoing requests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationsSection {
     ServerInfo,
@@ -500,7 +504,7 @@ pub enum OperationsSection {
     PortForwards,
 }
 
-/// 服务器资源的自动刷新周期；手动模式只保留首次加载和用户主动刷新。
+/// The automatic refresh cycle for server resources. In manual mode, only the first time the data was loaded and any manually initiated refreshes are retained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerInfoRefreshInterval {
     Manual,
@@ -514,7 +518,7 @@ pub enum ServerInfoRefreshInterval {
 }
 
 impl ServerInfoRefreshInterval {
-    /// 提供有限的产品周期选项，避免任意值造成远端探针压力。
+    /// Provide limited product cycle options to avoid any arbitrary values causing pressure on remote probes.
     pub(super) const OPTIONS: [Self; 8] = [
         Self::Manual,
         Self::OneSecond,
@@ -526,7 +530,7 @@ impl ServerInfoRefreshInterval {
         Self::FiveMinutes,
     ];
 
-    /// 固定数字和单位的紧凑写法，避免语言切换改变右栏选择器宽度；手动项仍按语言本地化。
+    /// A compact way of writing fixed numbers and units, to avoid changing the width of the right rail selector when switching languages; manual items will still be localized according to the language setting.
     pub(super) const fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::Manual => ("手动", "Manual"),
@@ -540,7 +544,7 @@ impl ServerInfoRefreshInterval {
         }
     }
 
-    /// 隐藏时停掉周期采样，让既有 driver 等待可见性唤醒；重显沿负责即时刷新。
+    /// When hidden, the periodic sampling is stopped, allowing any existing drivers to wait for a visibility signal to activate again. The repaint mechanism is responsible for updating the display in real time.
     ///
     /// @author kongweiguang
     pub(super) fn period(self, panel_active: bool) -> Option<Duration> {
@@ -561,7 +565,7 @@ impl ServerInfoRefreshInterval {
     }
 }
 
-/// 自动采样 driver 的最小设置快照；设置变更唤醒同一个串行任务。
+/// The minimum setting for the automatic sampling driver’s snapshot; changes to this setting will wake up the same serial task.
 #[derive(Clone)]
 struct ServerMonitorConfiguration {
     revision: u64,
@@ -575,7 +579,7 @@ struct ServerMonitorConfiguration {
     wake: CancellationToken,
 }
 
-/// 详情读取状态与结果快照分开，刷新或取消时仍能展示同目标的最后成功结果。
+/// The details of the read status are separated from the result snapshot. Even when refreshing or canceling, the last successful result for the same target can still be displayed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -588,7 +592,7 @@ pub(super) enum DetailReadPhase {
     Failed,
 }
 
-/// 详情投影按精确目标保留快照；目标变化才丢弃旧数据，失败与取消不伪装成空结果。
+/// Details of the projection retain the snapshot based on precise targets; only when the target changes, old data is discarded. Failures and cancellations are not disguised as empty results.
 ///
 /// @author kongweiguang
 pub(super) struct DetailReadState<Target, Value> {
@@ -599,7 +603,7 @@ pub(super) struct DetailReadState<Target, Value> {
 }
 
 impl<Target, Value> Default for DetailReadState<Target, Value> {
-    /// 空详情从未读取状态开始，避免要求领域投影实现默认值。
+    /// The empty details have never been read from any source. This avoids the need to require the domain projection to implement default values.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -613,7 +617,7 @@ impl<Target, Value> Default for DetailReadState<Target, Value> {
 }
 
 impl<Target: PartialEq, Value> DetailReadState<Target, Value> {
-    /// 新目标才清空投影；同目标刷新保留可识别的旧快照直到新回执到达。
+    /// The new target will clear the projection; the same target will refresh and retain the recognizable old snapshots until the new receipt arrives.
     ///
     /// @author kongweiguang
     pub(super) fn begin(&mut self, target: Target) {
@@ -625,7 +629,7 @@ impl<Target: PartialEq, Value> DetailReadState<Target, Value> {
         self.feedback = None;
     }
 
-    /// 只接受当前目标且仍处于读取中的回执，错误会保留该目标最后一次成功结果。
+    /// Only those acknowledgments that are currently being processed and still in the read state will be accepted. Any errors will result in the retention of the last successful outcome of that target.
     ///
     /// @author kongweiguang
     pub(super) fn complete(&mut self, target: &Target, result: Result<Value, String>) -> bool {
@@ -646,7 +650,7 @@ impl<Target: PartialEq, Value> DetailReadState<Target, Value> {
         true
     }
 
-    /// 仅在真正读取中标记取消，保留快照和精确目标供用户显式重试。
+    /// Cancel only during actual reading, while retaining the snapshot and precise target for the user to explicitly retry.
     ///
     /// @author kongweiguang
     pub(super) fn cancel(&mut self, message: String) -> bool {
@@ -658,42 +662,42 @@ impl<Target: PartialEq, Value> DetailReadState<Target, Value> {
         true
     }
 
-    /// 目标失效或 runtime 改变时丢弃所有详情，避免对失效对象展示旧数据。
+    /// When the target becomes invalid or there are changes during runtime, all related details should be discarded to avoid displaying outdated data for invalid objects.
     ///
     /// @author kongweiguang
     pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// 查询状态供 UI 判断是否仍在等待；读取投影不会暴露可变字段。
+    /// The query status is used by the UI to determine whether it is still in the waiting state. Reading projections does not expose any sensitive fields.
     ///
     /// @author kongweiguang
     pub(super) fn phase(&self) -> DetailReadPhase {
         self.phase
     }
 
-    /// 只读访问最后成功快照，避免渲染或用例绕过结果状态写数据。
+    /// Only read-only access is allowed for the last successfully created snapshot, to avoid rendering or use cases bypassing the result state when writing data.
     ///
     /// @author kongweiguang
     pub(super) fn data(&self) -> Option<&Value> {
         self.data.as_ref()
     }
 
-    /// 以同一详情区域呈现取消或失败原因，并保持领域错误的展示边界。
+    /// The reasons for cancellation or failure are presented in the same detail area, while maintaining the display boundary for domain errors.
     ///
     /// @author kongweiguang
     pub(super) fn feedback(&self) -> Option<&str> {
         self.feedback.as_deref()
     }
 
-    /// 读取目标供权威列表校验，只有目标仍存在时才保留可重试详情。
+    /// The read target is verified against the authoritative list. Retry details are only retained if the target still exists.
     ///
     /// @author kongweiguang
     pub(super) fn target(&self) -> Option<&Target> {
         self.target.as_ref()
     }
 
-    /// 区分尚未请求与加载中但还没有成功数据的状态。
+    /// Differentiate between states where data has not been requested yet, and those where data is being loaded but has not yet been successfully retrieved.
     ///
     /// @author kongweiguang
     pub(super) fn has_state(&self) -> bool {
@@ -701,7 +705,7 @@ impl<Target: PartialEq, Value> DetailReadState<Target, Value> {
     }
 }
 
-/// 同一个容器的日志和资源快照属于不同读取目标，不能交叉复用。
+/// The logs and resource snapshots of the same container belong to different read targets and cannot be reused interchangeably.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ContainerOutputTarget {
     pub(super) target: ContainerTarget,
@@ -714,7 +718,7 @@ pub(super) enum ContainerOutputKind {
     Stats,
 }
 
-/// 保留资源快照的结构和原始数据，展示层不能从本地化摘要反向解析指标。
+/// Retain the structure of the resource snapshot and the original data. The display layer cannot reverse-parse the metrics from the localized summary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ContainerOutputData {
     Logs(String),
@@ -722,7 +726,7 @@ pub(super) enum ContainerOutputData {
 }
 
 impl ContainerOutputData {
-    /// 完整运维工作台沿用原摘要，右栏监控则从同一快照绘制 main 的指标分区。
+    /// The complete operation and maintenance workbench continues to use the original summary. The monitoring on the right rail displays the main metric partitions drawn from the same snapshot.
     pub(super) fn display_text(&self) -> String {
         match self {
             Self::Logs(output) => output.clone(),
@@ -741,7 +745,7 @@ impl ContainerOutputData {
         }
     }
 
-    /// 只允许资源读取分支取得结构化数据，日志不能冒充空指标快照。
+    /// Only resources with read access to branches are allowed to obtain structured data. Logs cannot be used as empty metric snapshots.
     pub(super) fn stats(&self) -> Option<&ContainerStats> {
         match self {
             Self::Stats(stats) => Some(stats),
@@ -750,14 +754,14 @@ impl ContainerOutputData {
     }
 }
 
-/// tmux 内容需要区分“服务器不可用”和成功查询到零个 session。
+/// For tmux, it's necessary to distinguish between situations where the "server is unavailable" and those where zero sessions are found.
 #[derive(Clone, Debug)]
 pub(super) struct TmuxSnapshot {
     pub(super) capability: TmuxCapability,
     pub(super) sessions: Vec<TmuxSession>,
 }
 
-/// 选定 session 的窗口、pane 与捕获结果只属于该 session 的展示投影。
+/// The windows, panes, and captured results associated with a specific session are only displayed during that session.
 #[derive(Default)]
 pub(super) struct TmuxDetailState {
     pub(super) session_id: Option<String>,
@@ -779,7 +783,7 @@ pub(super) struct TmuxDetailState {
 }
 
 impl TmuxDetailState {
-    /// 面板隐藏时只结束进行中的 tmux 详情读取，并为对应操作留下明确重试提示。
+    /// When the panel is hidden, only the currently ongoing TMUX operations will be terminated. A clear retry message will be provided for the corresponding operations.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_reads(&mut self) {
@@ -827,27 +831,27 @@ impl TmuxDetailState {
     }
 }
 
-/// 每项能力各自保留最后成功快照和错误状态，Docker/tmux 故障不会遮蔽服务器与转发。
+/// Each capability retains the last successful snapshot and error status. Faults in Docker/tmux will not affect the server or forwarding processes.
 pub struct OperationsView {
     operations: Arc<OperationsService>,
     executor: ApplicationTaskExecutor,
     host_target: Option<HostId>,
-    /// None 仅代表完整运维页；固定右栏用 Unavailable 显式阻止本机回退。
+    /// None represents the complete operation and maintenance page; the fixed right rail is explicitly blocked from falling back using the "Unavailable" status.
     tool_rail_target: Option<ToolRailOperationTarget>,
-    /// Ports 只用精确容器身份区分 main 的提示；它不会授权该容器的 SSH 宿主创建隧道。
+    /// Ports only uses the precise container identity to distinguish between the main ones; it does not authorize the SSH host of that container to create tunnels.
     tool_rail_container_target: Option<ContainerTarget>,
-    /// 仅用于标题和转发行文案；实际目标仍由 HostId/typed target 独立绑定。
+    /// Used only for titles and promotional texts; the actual target is still independently determined by HostId/typed target.
     host_display_names: HashMap<HostId, gpui_kit::SharedString>,
     host_subtitles: HashMap<HostId, gpui_kit::SharedString>,
-    /// ToolRail 隐藏时保留低频服务器采样，但停止高频查询和转发状态订阅。
+    /// When ToolRail is hidden, low-frequency server samples are still retained. However, high-frequency queries and subscription operations are stopped.
     active: bool,
     runtime: ContainerRuntime,
-    /// 容器 runtime 与 host 一起构成容器列表的请求世代，runtime 切换不作废其他区块。
+    /// The container runtime, along with the host, forms the request generation that determines the list of containers. Changes to the runtime do not affect other components of the system.
     container_generation: u64,
     target_generation: u64,
-    /// tmux 视图世代覆盖同 host pane 切换，迟到 mutation 回执不能改写新焦点的 UI。
+    /// In tmux, view generations can be switched between using the “host pane” method. However, notifications related to late mutations cannot be updated, resulting in a UI that shows incorrect information.
     tmux_view_generation: u64,
-    /// 服务器信息面板当前明确查询的主机或容器，不从选中 Tab 隐式推断。
+    /// The server information panel currently only displays the hosts or containers that have been explicitly queried. None of the selected hosts or containers are inferred automatically from the selected tab.
     server_info_target: ServerInfoTarget,
     server_generation: u64,
     server: SectionState<ServerInfoSnapshot>,
@@ -855,7 +859,7 @@ pub struct OperationsView {
     server_history: ServerInfoHistory,
     server_network_filter: render::server::ServerNetworkFilter,
     server_process_sort: render::server::ServerProcessSort,
-    /// 系统监控面板默认折叠的明细区域与磁盘筛选状态，供渲染层直接消费。
+    /// The detailed information area and disk filtering status, which are collapsed by default in the system monitoring panel, are available for direct use by the render layer.
     pub(in crate::features::operations) server_cpu_cores_expanded: bool,
     pub(in crate::features::operations) server_system_details_expanded: bool,
     pub(in crate::features::operations) server_disk_filter: state::ServerDiskFilter,
@@ -864,71 +868,76 @@ pub struct OperationsView {
     server_refresh_interval: ServerInfoRefreshInterval,
     server_monitor_revision: u64,
     server_monitor_immediate_revision: u64,
-    /// 用户手动刷新完成后递增，用于重置后台 driver 计时节奏避免立刻撞上周期 tick。
+    /// After the user manually refreshes the data, the value is incremented to reset the background driver’s timing mechanism, thereby avoiding sudden collisions with periodic ticks.
     server_monitor_manual_refresh_revision: u64,
-    /// 连续采样失败次数，用于计算监控 driver 的指数退避时长。
+    /// The number of consecutive sampling failures, used to calculate the exponential backoff duration for monitoring drivers.
     server_consecutive_failures: u32,
     server_monitor_started: bool,
     server_monitor_cancellation: CancellationToken,
     server_monitor_wake: CancellationToken,
     containers: SectionState<Vec<ContainerSummary>>,
-    /// 列表导航和筛选保留在宿主视图，跨 pane 不重建同宿主的用户选择。
+    /// List navigation and filtering are retained in the host view. User selections across panes are not recreated for the same host.
     container_host: render::container_panel::ContainerHostPresentation,
-    /// 离开容器列表前的滚动位置；返回列表时恢复，避免长列表跳回顶部。
+    /// The scrolling position before leaving the container list; this position is restored when returning to the list, preventing the browser from scrolling back to the top of a very long list.
     container_list_scroll: Option<Point<Pixels>>,
-    /// 离开 Compose 项目页前的滚动位置；容器详情或暂时不可用返回项目时恢复。
+    /// Leave the scrolling position at the Compose project page; the container details will be restored when returning to the project, or if they are temporarily unavailable.
     container_project_scroll: Option<Point<Pixels>>,
-    /// 运维正文的唯一滚动句柄；页面或目标切换时显式归零或恢复记录位置。
+    /// The unique rolling handle of the operation and maintenance text; it explicitly resets or restores the recording position when the page or target is switched.
     operations_scroll: ScrollHandle,
-    /// 页内预览固定请求端点，避免跨项目或宿主的迟到内容覆盖当前 YAML。
+    /// The page preview fixed request endpoint is used to avoid late content from other projects or hosts overwriting the current YAML.
     compose_yaml: compose_yaml::ComposeYamlPreviewState,
-    /// Compose YAML 页内预览进入来源，用于返回按钮与 Escape 一次回到来源页/页签。
+    /// Preview the content in the YAML format. The source page is used for the back button and to return to the original page/tab.
     compose_yaml_origin: state::ComposeYamlOrigin,
-    /// 保留完整 Compose 执行范围，拆除后仍显示再次启动入口，不依据同名容器补猜路径。
+    /// The full scope of Compose operations remains intact. Even after the removal, the entry point for re-starting the service remains visible. No attempts are made to guess the path based on containers with the same name.
     compose_projects: Vec<ComposeProjectTarget>,
-    /// 拆除确认固定原 host/runtime/目录/配置序列，切目标时撤销确认。
+    /// Confirm the removal of the original host/runtime/directory/config sequences. During the transition to the target environment, these confirmations will be revoked.
     compose_pending_down: Option<ComposeProjectTarget>,
-    /// 根层确认同时冻结当前容器 context；最终写入仍需 Root 对 live context 再做一次门禁。
+    /// During the root-level confirmation, the current container context is frozen. Ultimately, the write operation still requires the Root to perform another gate operation on the live context.
     compose_pending_context: Option<ContainerPanelContext>,
-    /// Down 最终提交只消费确认回调登记的同目标一次性票据。
+    /// The final submission only involves the processing of those one-time bills that have been registered for confirmation.
     confirmed_compose_down: Option<(ContainerPanelContext, ComposeProjectTarget)>,
-    /// 命令回执与同宿主列表刷新分开记录，未核对前禁止重复写入。
+    /// The command response and the refresh of the host list are recorded separately. Repeated writing is prohibited until verification is completed.
     container_mutations: container_mutation::ContainerMutationTracker,
-    /// 确认内容拥有独立焦点句柄，根层负责保存及恢复原工作区焦点。
+    /// Confirm that the content has a separate focus handle. The root layer is responsible for saving and restoring the original workspace focus.
     confirmation_focus: Option<gpui_kit::FocusHandle>,
     tmux: SectionState<TmuxSnapshot>,
     forwards: SectionState<Vec<kerminal_application::operations::ManagedPortForwardSnapshot>>,
-    /// 未显示目标的写操作回执要求返回时重新读取权威状态。
+    /// When the write operation acknowledgment for the target is not displayed, it is necessary to re-read the authoritative status.
     dirty_targets: DirtyOperationTargets,
-    /// 四个固定数据区各自只保留一次“目标变化后首个成功结果”的局部入场状态；
-    /// 不复制列表内容，也不参与数据展示与请求生命周期。
+    /// The four fixed data areas each retain only one instance of the “first successful result
+    /// after the target change”. They do not copy the list contents, nor are they involved in any
+    /// data display or request processing mechanisms.
     server_data_entrance: TargetDataEntrance,
     container_data_entrance: TargetDataEntrance,
     tmux_data_entrance: TargetDataEntrance,
     forward_data_entrance: TargetDataEntrance,
-    /// Revision watcher 随视图取消；等待与读取仍由应用执行器追踪。
+    /// The Revision Watcher is canceled along with the view; waiting and reading are still tracked by the application executor.
     forward_watch_cancellation: CancellationToken,
     forward_watch_started: bool,
     forward_watch_generation: u64,
     busy: bool,
-    /// 写操作使用独立取消令牌；只有拿到真实回执才可报告成功或失败。
+    /// The write operation uses a separate cancel token; only after receiving the actual receipt can success or failure be reported.
     mutation_cancellation: Option<CancellationToken>,
     status: Option<String>,
-    /// 区分常规成功提示与错误/待核验提示，避免完整工作台在底部渲染常驻成功卡片。
+    /// Differentiate between regular success notifications and error/verification-related notifications, to avoid displaying success cards permanently at the bottom of the full dashboard.
     status_is_success: bool,
-    /// 隐藏期间已提交写入的最新回执按 Host/runtime 暂存，回来时反馈并回读，不触碰当前其它目标。
+    /// The latest write-back submitted during the hiding period is temporarily stored by host/runtime. It will be reported and read-back when it returns, without affecting any other targets currently in use.
     deferred_container_feedback: VecDeque<(Option<HostId>, ContainerRuntime, String)>,
-    /// 离开原 tmux 目标后才到达的写回执按完整目标和操作身份有界暂存；返回该目标时
-    /// 消费一次，当前同目标换 pane 直接显示，不把失败、取消或未知结果静默丢弃。
+    /// Write receipts for operations that are completed after leaving the original tmux target.
+    /// These receipts are temporarily stored based on the complete target and the identity of the
+    /// operation. When returning to that target, they are consumed once. If the target is switched
+    /// to another pane during the same process, the results are displayed directly. Failures,
+    /// cancellations, or unknown results are not silently discarded.
     deferred_tmux_feedback: VecDeque<TmuxMutationFeedback>,
-    /// 暂存队列因同身份覆盖或容量淘汰而丢弃的未展示结果条数；丢弃必须显式可见，
-    /// 否则用户无法察觉有结果被有界策略吞掉。
+    /// The number of unshown results that are discarded from the queue due to overlap with other
+    /// identities or capacity limitations. Discarded results must be explicitly visible, otherwise
+    /// users won’t be aware that some results have been removed by the bounded policy.
     deferred_tmux_feedback_losses: state::TmuxFeedbackLosses,
     container_output: DetailReadState<ContainerOutputTarget, ContainerOutputData>,
     container_inspect: DetailReadState<ContainerTarget, ContainerInspect>,
-    /// None 表示传统运维页；固定容器工具必须持有 Root 每轮重投影的精确上下文。
+    /// “None” indicates a traditional operation and maintenance page. Fixed container tools must possess precise context information necessary for each round of re-projection by the Root entity.
     container_panel_context: Option<ContainerPanelContext>,
-    /// 只读详情页的最后选中区块；内容按需读取，不通过后台轮询更新。
+    /// The last selected block on the read-only details page. The content is retrieved as needed, without any background polling for updates.
     container_info_tab: ContainerReadKind,
     container_inspect_request: LatestRequestState,
     container_output_request: LatestRequestState,
@@ -936,57 +945,57 @@ pub struct OperationsView {
     container_delete_confirmation: Option<container_delete::ContainerDeleteConfirmation>,
     container_output_target_label: Option<String>,
     tmux_details: TmuxDetailState,
-    /// 展开与快捷命令是呈现状态，不改变 tmux 服务的选中对象或连接身份。
+    /// Expanding and using shortcut commands does not affect the selected object or connection status of the tmux service.
     tmux_panel: render::tmux::TmuxPanelPresentation,
-    /// 每次权威 `list_sessions` 刷新成功后递增，用于防旧快照误清刚建立的运行期 tmux 附加状态。
+    /// The snapshot is incremented after each successful update by the authority `list_sessions`, to prevent the accidental deletion of old snapshots that may affect the newly created tmux session state.
     tmux_snapshot_generation: u64,
     tmux_current_session_id: Option<String>,
     tmux_current_session_name: Option<String>,
-    /// 快捷内容仅能发到 Root 明确投影的当前 tmux pane，不从选中主机推断写入目标。
+    /// Quickly submit content only to the currently active tmux pane within the Root environment. The data will not be written to the target device unless explicitly specified.
     tmux_quickref_binding: Option<TmuxQuickrefTerminalBinding>,
-    /// tmux attach 只写入 Root 显式投影的当前同目标本机/SSH pane。
+    /// The `tmux attach` command only writes the current session information to the root shell or SSH pane on the target machine.
     tmux_attach_binding: Option<TmuxAttachTerminalBinding>,
-    /// 本次发出的瞬时 attach 票据，用于回执核对而不强耦合详情窗口查询。
+    /// The instant attach tickets issued here are used for backoff verification purposes, without the need to explicitly open detailed windows for inquiries.
     tmux_pending_attach: Option<TmuxPendingAttachTicket>,
-    /// Root 正校验并排队分离按键时挡住重复点击；失败回执解除 pending 后可重试。
+    /// Root is performing verification operations, and separating keys that are being pressed simultaneously to prevent duplicate clicks. If the attempt fails, the pending notification can be cleared, and the process can be retried.
     tmux_detach_pending: Option<TmuxDetachIntent>,
     tmux_pending_kill: Option<String>,
     tmux_rename_target: Option<String>,
-    /// 弹窗固定 host/profile/socket 与视图代次，按键和按钮不能转向后来切换的终端。
+    /// The pop-up window fixes the host/profile/socket and the view generation. Keys and buttons cannot be moved to later terminals for switching.
     tmux_dialog_context: Option<(TmuxTarget, u64)>,
-    /// 外层 Option 标记创建弹框已捕获目录；内层 None 表示打开时没有可继承 cwd。
+    /// The outer "Option" tag is used to create a pop-up window that displays the captured directory. The inner "None" indicates that no current working directory is inherited during the opening of the pop-up window.
     tmux_create_cwd_snapshot: Option<Option<String>>,
-    /// 改名与结束确认保留当时的会话身份；刷新不能把旧 ID 解释成后来创建的会话。
+    /// Renaming and confirmation of termination retain the current session identity; refreshing does not allow the old ID to be interpreted as a later-created session.
     tmux_dialog_session: Option<TmuxSession>,
     tmux_quickref_open: bool,
     tmux_create_form_open: bool,
     forward_kind: ForwardKind,
-    /// 编辑保留原定义作为 CAS 基线；表单不提供主机改绑操作。
+    /// The original definitions remain unchanged and serve as the basis for CAS configuration. Forms do not allow for changes in the host assignment.
     forward_edit_expected: Option<PortForwardDefinition>,
-    /// 编辑打开时记录原隧道是否处于活动/启动中，避免编辑已停止项时默认强行启动。
+    /// When editing, it records whether the original tunnel is still active or has been stopped. This prevents forced activation of a paused tunnel by default.
     forward_edit_was_active: bool,
-    /// 临时运行实例编辑后成为可管理的新定义，原 ID 只用于精确停止旧实例。
+    /// After editing, the temporarily running instance becomes a newly defined manageable entity. The original ID is still used for precisely stopping the old instance.
     forward_edit_transient_id: Option<String>,
-    /// Add 表单打开时冻结 SSH 主机，目标栏后续变化不得改变本次定义的归属。
+    /// When the Add Form is opened, the SSH host will be frozen. Any changes to the target column later on must remain consistent with this initial configuration.
     forward_add_host_expected: Option<HostId>,
-    /// 表单级内联错误（如端点校验失败或保存后启动端口冲突），随表单保留以便直接修正重提。
+    /// Form-level errors, such as failed endpoint validation or port conflicts after saving, are retained with the form for easy correction.
     pub(super) forward_form_error: Option<String>,
-    /// 未知保存保留原事务 ID 与期望内容，核对前不允许再次写入。
+    /// The unknown storage retains the original transaction ID and expected content. No further writes are allowed before verification.
     forward_save_pending: Option<PortForwardDefinition>,
-    /// 删除确认冻结定义和目标代次，过期确认不能删除后来切换或修改的对象。
+    /// Confirm the deletion of the freeze definition and the target generation. Objects that are switched or modified later cannot be deleted after the expiration of this confirmation period.
     forward_pending_delete: Option<(PortForwardDefinition, u64)>,
     theme_mode: ThemeMode,
     compact_layout: bool,
     section_selection: SectionSelection,
     initialized: bool,
     inputs: Option<OperationsInputs>,
-    /// SOCKS 应用面板只读取运行态快照，具体 session binding 由 Root 注入。
+    /// The SOCKS application panel only reads snapshot data in the running state. The specific session binding is injected by the Root.
     proxy_panel: Option<Entity<proxy_panel::ProxyApplicationPanel>>,
     proxy_panel_observer: Option<gpui_kit::Subscription>,
 }
 
 impl OperationsView {
-    /// 尚未收敛的运维动作及可编辑表单不能随只读面板缓存一起丢弃。
+    /// Operational actions that have not yet been completed, as well as editable forms, cannot be discarded along with the read-only panel cache.
     ///
     /// @author kongweiguang
     pub(crate) fn window_transfer_blocked(&self, cx: &gpui_kit::App) -> bool {
@@ -1018,7 +1027,7 @@ impl OperationsView {
                 .is_some_and(|panel| panel.read(cx).window_transfer_blocked())
     }
 
-    /// 只注入组合根创建的用例和任务执行器；输入实体延迟到真实窗口出现后初始化。
+    /// Only the use cases and task executors created by the composite root are injected; the input entities are initialized only after the actual window appears.
     ///
     /// @author kongweiguang
     pub fn new(operations: Arc<OperationsService>, executor: ApplicationTaskExecutor) -> Self {
@@ -1128,7 +1137,7 @@ impl OperationsView {
         }
     }
 
-    /// 清除当前面板反馈文案，供紧凑错误条关闭按钮或显式复位调用。
+    /// Clear the current panel feedback message. This is useful when using the “Close Compact Error Bar” button or performing an explicit reset operation.
     ///
     /// @author kongweiguang
     pub(super) fn clear_status(&mut self, cx: &mut Context<Self>) {
@@ -1140,7 +1149,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 获取脱敏后的主机显示名，依次使用已保存名称、副标题与通用标签，不暴露裸 UUID。
+    /// Obtain the masked host name. The saved name, subtitle, and generic tag will be used sequentially, ensuring that the actual UUID remains confidential.
     ///
     /// @author kongweiguang
     pub(super) fn host_display_label(&self, host_id: &HostId) -> String {
@@ -1152,14 +1161,14 @@ impl OperationsView {
         )
     }
 
-    /// 查询服务器监控是否正处于后台静默刷新中，已有快照时不将页头状态点闪灰。
+    /// Check whether the server monitoring is in a background silent refresh mode. If there are already snapshots, do not flash the header status indicator in gray.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn server_background_refreshing(&self) -> bool {
         self.server.is_background_loading()
     }
 
-    /// 切换系统监控 CPU 每核占用明细展开状态。
+    /// Switched to view detailed information on CPU core utilization in system monitoring.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_server_cpu_cores_expanded(
@@ -1170,7 +1179,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 切换系统监控系统详情折叠状态。
+    /// Switch the display mode of the system monitoring interface.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_server_system_details_expanded(
@@ -1181,7 +1190,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 切换系统监控磁盘筛选范围（主卷 / 全部挂载）。
+    /// Switch the system monitoring disk filtering range (primary volume / all mounted disks).
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_server_disk_filter(
@@ -1196,7 +1205,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 切换系统监控网络接口详情展开状态。
+    /// Switch the system monitoring network interface details to display the status.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_server_net_expanded(
@@ -1207,7 +1216,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 切换系统监控进程列表展开状态。
+    /// Switches the display mode between the system monitoring process list.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_server_processes_expanded(
@@ -1218,7 +1227,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 记录 Compose YAML 页内预览的进入来源，支持返回按钮与 Escape 一次回到来源位置。
+    /// Record the source from which the preview on the Compose YAML page was retrieved. The system supports returning to the original position using both a “Return” button and an escape mechanism.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn set_compose_yaml_origin(
@@ -1228,14 +1237,14 @@ impl OperationsView {
         self.compose_yaml_origin = origin;
     }
 
-    /// 读取当前 Compose YAML 预览的进入来源。
+    /// Read the entry source used in the current Compose YAML preview.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn compose_yaml_origin(&self) -> state::ComposeYamlOrigin {
         self.compose_yaml_origin
     }
 
-    /// 从 Compose YAML 预览返回进入来源页或原项目页签，并同步恢复滚动位置。
+    /// Return to the source page or original project page via the Compose YAML preview interface. Also, synchronize the scrolling position back to its initial state.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn return_from_compose_yaml(
@@ -1261,28 +1270,28 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 新建隧道默认保存并启动；编辑仅对原本运行中的隧道默认启动，已停止或失败项默认仅保存。
+    /// Newly created tunnels will be saved and launched by default. Editing operations will only affect existing tunnels that are currently running. Tunnels that have been stopped or failed will only be saved, without being launched.
     ///
     /// @author kongweiguang
     pub(super) fn default_start_after_forward_save(&self) -> bool {
         self.forward_edit_expected.is_none() || self.forward_edit_was_active
     }
 
-    /// 读取当前转发表单的可见内联错误信息。
+    /// Read the visible and actionable error messages from the current forwarding table.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn forward_form_error(&self) -> Option<&str> {
         self.forward_form_error.as_deref()
     }
 
-    /// 判断当前是否存在可协作取消的在途写操作。
+    /// Determine whether there are any ongoing write operations that can be canceled together.
     ///
     /// @author kongweiguang
     pub(super) fn can_cancel_mutation(&self) -> bool {
         self.mutation_cancellation.is_some()
     }
 
-    /// 判断当前在途写操作是否已发出取消请求，避免重复点击。
+    /// Determine whether a cancel request has been sent for the ongoing write operation, to avoid double-clicking.
     ///
     /// @author kongweiguang
     pub(super) fn mutation_cancel_requested(&self) -> bool {
@@ -1291,16 +1300,19 @@ impl OperationsView {
             .is_some_and(CancellationToken::is_cancelled)
     }
 
-    /// 只在 Root 已把 attach 命令与回车排进精确终端 FIFO 后登记瞬时意图；
-    /// 校验绑定独立瞬时 attach 票据而非详情列表选择，固定栏不再白发 `list_windows`。
-    /// 读取最近一次权威 `list_sessions` 刷新的单调代次，供 Root 附加记录防旧快照竞态。
+    /// The instantaneous intention is only registered after the Root has placed the attach command
+    /// and the return in the precise terminal FIFO. The binding is based on individual
+    /// instantaneous attach tickets, rather than selecting from a detailed list. The fixed column
+    /// is no longer white `list_windows`. The monotonic generation of the most recent authoritative
+    /// `list_sessions` refresh is used to prevent race conditions when the Root attaches records
+    /// and saves snapshots.
     ///
     /// @author kongweiguang
     pub(crate) fn tmux_snapshot_generation(&self) -> u64 {
         self.tmux_snapshot_generation
     }
 
-    /// 固定栏以终端回显反馈受理，不插入成功提示挤动正文，也不把排队当作连接完成。
+    /// The fixed column accepts feedback through terminal output. There is no success prompt when insertion is completed, and queuing is not considered as a sign of connection completion.
     ///
     /// @author kongweiguang
     pub(crate) fn report_tmux_attach_queued(
@@ -1341,7 +1353,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// Root 拒绝 tmux 连接或速查发送时，将可读原因同步回流到来源面板，不再只写不可见全局状态。
+    /// When Root refuses to establish a connection with tmux, or when a quick query is sent, the reason for refusal will be returned to the source panel. It no longer remains as an invisible global status message.
     ///
     /// @author kongweiguang
     pub(crate) fn report_tmux_action_rejected(
@@ -1358,14 +1370,14 @@ impl OperationsView {
         }
     }
 
-    /// 当前聚焦终端确实已附着到 tmux 会话且可接收分离按键时才允许发送 `Ctrl-b d`。
+    /// The currently focused terminal must be attached to the tmux session and able to receive separation commands before `Ctrl-b d` can be sent.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn tmux_detach_ready(&self) -> bool {
         self.current_tmux_attach_intent().is_some()
     }
 
-    /// 只有当前终端明确附着在 tmux 会话上且目标/pane 绑定匹配时才放行发送 `Ctrl-b d`。
+    /// Only when the current terminal is explicitly attached to a tmux session and the target/pane matches the conditions specified, can `Ctrl-b d` be sent.
     ///
     /// @author kongweiguang
     fn current_tmux_attach_intent(&self) -> Option<TmuxDetachIntent> {
@@ -1391,7 +1403,7 @@ impl OperationsView {
         .then_some(intent)
     }
 
-    /// 分离事件先登记单次 pending 以挡住双击；Root 再按冻结 owner 核验并报告是否成功入队。
+    /// The separation event first registers as a single pending event to prevent double-clicking. Then, the Root node freezes the owner process to verify its identity, and reports whether the process has been successfully added to the queue.
     ///
     /// @author kongweiguang
     fn request_tmux_detach_current(&mut self, cx: &mut Context<Self>) {
@@ -1406,7 +1418,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// Root 发键前复核 pending intent、当前附着状态、目标及原始 pane 代次，拒绝延迟事件改投新目标。
+    /// Before pressing the Root key, review the pending intent, current attachment status, target, and original generation. Reject any delayed events and switch to a new target.
     ///
     /// @author kongweiguang
     pub(crate) fn tmux_detach_request_is_current(
@@ -1433,7 +1445,7 @@ impl OperationsView {
             && tmux_detach_intent_matches_current(pending, target, terminal)
     }
 
-    /// 固定栏受理后不插入已发送提示；失败仍展示原因，受理不冒充服务端已分离。
+    /// When a request is successfully processed, no message indicating successful processing will be displayed. If the request fails, the reason for the failure will still be indicated. The processing of requests is not attempted to mimic actions performed by the server.
     ///
     /// @author kongweiguang
     pub(crate) fn report_tmux_detach_current_result(
@@ -1484,7 +1496,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 语言变化时刷新已创建表单的提示，不初始化隐藏面板或替换任何输入状态。
+    /// When the language changes, any created forms will be refreshed automatically. No hidden panels will be initialized, and no input values will be replaced.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
@@ -1493,7 +1505,7 @@ impl OperationsView {
         }
     }
 
-    /// 创建独立固定分区视图供 ToolRail 多槽挂载；实例状态独立而服务与执行器由组合根共享。
+    /// Create a separate fixed partition view for multi-slot mounting on ToolRail; the instance status is independent, while services and executors are shared by the composite root.
     pub fn new_panel(
         operations: Arc<OperationsService>,
         executor: ApplicationTaskExecutor,
@@ -1505,7 +1517,7 @@ impl OperationsView {
         view
     }
 
-    /// 预置容器面板目标而不启动 I/O；首次读取由面板激活后的生命周期触发。
+    /// The container panel targets are set up without initiating any I/O operations. The first read operation is triggered during the lifecycle of the panel after it becomes active.
     ///
     /// @author kongweiguang
     pub fn with_initial_container_panel_context(mut self, context: ContainerPanelContext) -> Self {
@@ -1514,7 +1526,7 @@ impl OperationsView {
         self
     }
 
-    /// 更新 Root 校验出的终端或文件宿主上下文；身份变化会撤销旧确认，已提交写入仍等待原回执。
+    /// Update the host context of the terminal or file verified by Root. Any changes in identity will revoke previous confirmations, and any submitted writes will still wait for the original acknowledgment.
     ///
     /// @author kongweiguang
     pub fn set_container_panel_context(
@@ -1526,15 +1538,20 @@ impl OperationsView {
             return;
         }
         let previous_container_scope = (self.host_target.clone(), self.runtime);
-        // 不可用分支只切换面板门禁并保留同宿主快照，恢复时不应把保留内容当成新目标重播；
-        // 若恢复后确实换了宿主，reset_for_target 会清空旧数据，保守跳过也比误播安全。
+        // The unavailable branch only needs to switch the panel gate and retain the snapshot with
+        // the same host. When restoring, the retained content should not be used as a new target
+        // for replaying. If the host is indeed changed after restoration, reset_for_target will
+        // clear the old data. It’s safer to skip this step to avoid incorrect replays.
         let previous_was_unavailable = matches!(
             self.container_panel_context,
             Some(ContainerPanelContext::Unavailable { .. })
         );
         if matches!(context, ContainerPanelContext::Unavailable { .. }) {
-            // 连接中、终端结束或协议不支持只是面板暂时不可用；保留同宿主已建立的导航与快照，
-            // 回到可用 pane 时再恢复原页，避免一次聚焦丢失项目/容器层级。
+            // The panel may be temporarily unavailable due to connection issues, termination of the
+            // terminal, or incompatible protocols. It is recommended to retain the navigation and
+            // snapshots established with the host. When the panel becomes available again, the
+            // original page will be restored, ensuring that the level of items/containers is not
+            // lost during the focus change.
             let was_unavailable = matches!(
                 self.container_panel_context,
                 Some(ContainerPanelContext::Unavailable { .. })
@@ -1560,7 +1577,7 @@ impl OperationsView {
             .as_ref()
             .is_some_and(|previous| container_panel::same_host_context_scope(previous, &context));
         if same_host {
-            // 同宿主跨 pane 或文件 Tab 保留读取；未提交确认仍固定原身份，切换后必须重新发起。
+            // Keep reading across panes or files with the same host. If not confirmed, the original identity remains unchanged. You must initiate the process again after switching.
             self.container_panel_context = Some(context);
             self.container_delete_confirmation = None;
             self.compose_pending_down = None;
@@ -1604,7 +1621,7 @@ impl OperationsView {
             self.container_host.page(),
             render::container_panel::ContainerHostPage::List
         ) {
-            // 从暂时不可用状态回到同一宿主时恢复列表原位置；项目页恢复项目位置。
+            // When returning to the same host from a temporarily unavailable state, the list will be restored to its original position; the project page will also be restored to its correct position.
             self.container_project_scroll = None;
             self.restore_container_list_scroll();
         } else if matches!(
@@ -1635,14 +1652,14 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 只读访问 Root 最新提供的上下文，供组合根在提交外部动作前作精确比较。
+    /// Read-only access to the latest context provided by Root, used for precise comparison before the composite root performs any external actions.
     ///
     /// @author kongweiguang
     pub fn container_panel_context(&self) -> Option<&ContainerPanelContext> {
         self.container_panel_context.as_ref()
     }
 
-    /// 离开容器页前按列表/项目分别记录位置；进入项目或容器页时正文从顶部开始。
+    /// Before leaving the container page, record the positions separately for each item in the list. When entering the project or container page, the text will start from the top.
     fn leave_container_page_scroll(&mut self) {
         match self.container_host.page() {
             render::container_panel::ContainerHostPage::List => {
@@ -1657,24 +1674,24 @@ impl OperationsView {
         self.operations_scroll.set_offset(Default::default());
     }
 
-    /// 返回宿主容器列表时恢复离开前的位置；列表变短时由 GPUI 夹取到有效范围。
+    /// When returning to the list of host containers, the previous position before leaving is restored; when the list becomes shorter, it is captured by GPUI within the valid range.
     fn restore_container_list_scroll(&mut self) {
         let offset = self.container_list_scroll.take().unwrap_or_default();
         self.operations_scroll.set_offset(offset);
     }
 
-    /// 容器详情返回来源项目时恢复项目容器页签的滚动位置。
+    /// When the container details return from the source project, the scrolling position of the project container tab is restored.
     fn restore_container_project_scroll(&mut self) {
         let offset = self.container_project_scroll.take().unwrap_or_default();
         self.operations_scroll.set_offset(offset);
     }
 
-    /// 项目页切页或离开项目时丢弃旧位置，避免把另一页/另一项目的偏移带回来。
+    /// When switching between pages within a project or leaving the project, it’s important to discard the old positions to prevent any offsets from being carried over to other pages or projects.
     fn clear_container_project_scroll(&mut self) {
         self.container_project_scroll = None;
     }
 
-    /// 返回宿主容器列表并恢复离开前的位置。
+    /// Return to the list of host containers and restore the previous state before leaving.
     pub(super) fn back_to_container_list(&mut self) {
         self.container_host.navigate_to_list();
         self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
@@ -1682,19 +1699,19 @@ impl OperationsView {
         self.restore_container_list_scroll();
     }
 
-    /// 页内切页或切区块时从顶部开始，避免继承上一页的滚动偏移。
+    /// When cutting at the top of a page or a block of data, it’s important to avoid inheriting the scrolling offset from the previous page.
     fn scroll_operations_to_top(&mut self) {
         self.operations_scroll.set_offset(Default::default());
     }
 
-    /// 宿主或 runtime 变化时丢弃旧列表/项目位置，避免把位置带到另一个目标。
+    /// When the host or runtime changes, discard the old list/project locations to avoid carrying the old positions to another target.
     fn reset_operations_scroll(&mut self) {
         self.container_list_scroll = None;
         self.container_project_scroll = None;
         self.operations_scroll.set_offset(Default::default());
     }
 
-    /// 回到同一宿主但读取票据已失效时解除 Loading，保留最后快照并重新启用刷新。
+    /// When returning to the same host but the read ticket has become invalid, the Loading process is terminated. The last snapshot is retained, and the refresh function is re-enabled.
     fn cancel_interrupted_container_reads(&mut self) {
         if self.container_inspect.phase() == DetailReadPhase::Loading {
             self.container_inspect.cancel(
@@ -1717,7 +1734,7 @@ impl OperationsView {
         self.compose_yaml.cancel_pending_preview();
     }
 
-    /// 侧栏固定项只在当前宿主、运行时和最新列表同时匹配后进入详情，复用现有 live-context 读取门禁。
+    /// The fixed items in the sidebar will only be displayed in the details when they match the current host, runtime, and the latest list at the same time. The gate information is retrieved from the existing live-context.
     ///
     /// @author kongweiguang
     pub(crate) fn reveal_sidebar_container(
@@ -1777,7 +1794,7 @@ impl OperationsView {
         }
     }
 
-    /// 将不再可见目标的最新回执有界保存；相同 Host/runtime 的旧反馈由新回执覆盖。
+    /// The latest acknowledgments related to the target will no longer be visible; any old feedback associated with the same host/runtime environment will be overwritten by the new acknowledgments.
     ///
     /// @author kongweiguang
     pub(super) fn remember_container_feedback(
@@ -1797,7 +1814,7 @@ impl OperationsView {
         }
     }
 
-    /// 只有返回宿主管理模式才消费 Host/runtime 回执，避免串到同宿主的另一容器详情页。
+    /// Only when returning to the host management mode does the Host/runtime receipt consumption occur, to avoid mixing it with the details page of another container belonging to the same host.
     ///
     /// @author kongweiguang
     fn restore_deferred_container_feedback(&mut self, context: &ContainerPanelContext) {
@@ -1820,7 +1837,7 @@ impl OperationsView {
         }
     }
 
-    /// 权威回读核对完容器目标后清理对应的暂存反馈，防止残留条目永久阻塞窗口迁移。
+    /// After the authoritative read-back verification of the container target is completed, the corresponding temporary feedback is cleared to prevent residual entries from permanently blocking window migration.
     ///
     /// @author kongweiguang
     pub(super) fn clear_deferred_container_feedback(
@@ -1834,7 +1851,7 @@ impl OperationsView {
             });
     }
 
-    /// 统一重置 Docker/Podman 运行时切换状态，确保滚动、反馈、预览、确认与暂存回执一致收敛。
+    /// Unified reset of Docker/Podman runtime states ensures consistent convergence during the rolling update process. This ensures that feedback, previewing, confirmation, and temporary storage of responses are all carried out smoothly.
     ///
     /// @author kongweiguang
     pub(super) fn reset_container_runtime_state(
@@ -1870,11 +1887,14 @@ impl OperationsView {
         cx.emit(OperationsEvent::RootConfirmationChanged);
     }
 
-    /// 返回当前目标时消费该目标的待投递写回执；拼接后清空，避免返回时重复播放，
-    /// 也避免在尚未回到该目标时把旧提示串到其它 profile/socket。
-    /// 隐藏面板不消费：隐藏期 status 可能随目标重置被清空，留给重新显示时再显示一次。
-    /// 丢弃计数同时清零并转为一次显式提示：丢失只报一次，不跨消费重复播放，
-    /// 计数不与具体目标绑定，因此提示也不伪投给某个目标的结果区。
+    /// When returning to the current target, the pending write acknowledgments for that target are
+    /// consumed. After concatenation, these entries are cleared, preventing duplicate display
+    /// during subsequent returns. This also avoids storing old notifications in other
+    /// profiles/sockets before resuming communication with the target. If the panel is hidden, its
+    /// status may be cleared upon reset of the target, allowing it to be displayed again when
+    /// needed. The discard count is also reset to zero, and any notifications are treated as
+    /// explicit prompts rather than being re-received multiple times. Since the count isn’t tied to
+    /// any specific target, notifications aren’t also sent to that target’s notification area.
     ///
     /// @author kongweiguang
     fn restore_deferred_tmux_feedback(&mut self) {
@@ -1886,8 +1906,12 @@ impl OperationsView {
             .into_iter()
             .collect::<Vec<_>>();
         let losses = std::mem::take(&mut self.deferred_tmux_feedback_losses);
-        // 目标回执与丢失提示同一次消费拼接：丢失只报一次，不跨消费重复播放；
-        // 只报条数与原因，不携带目标归属，不把被丢结果伪投成当前目标的内容。
+        // The target receipt and notification of loss are combined during the same consumption
+        // process. Only one notification is sent for cases where the item is lost, and no repeated
+        // notifications will be generated for multiple consumptions. Only the number of items lost
+        // and the reasons for the loss are reported; the origin of the items is not included in the
+        // notifications. The lost items are not re-allocated to the current target instead of being
+        // ignored.
         if losses > 0 {
             messages.push(state::tmux_feedback_loss_notice(losses));
         }
@@ -1903,11 +1927,15 @@ impl OperationsView {
         });
     }
 
-    /// 紧凑布局下确认成功没有文案，但旧代码在代次门禁内会显式清空 status；
-    /// 反馈改走投递通道后，None 仍必须保留“清除残留等待/取消提示”的语义，
-    /// 否则“已请求取消”会在远端实际成功后永久残留，与真实终态矛盾。
-    /// None 只在当前可见目标仍与冻结目标一致时清 status：目标已离开时 status 属于
-    /// 新目标，不能代清；隐藏面板的 status 本就会随目标重置被清理，无需处理。
+    /// There is no description for the success confirmation under a compact layout, but the old
+    /// code will explicitly clear the status within the generation gate. After switching to the
+    /// delivery channel, the "Clear residual waiting/cancel prompt" semantics must still be
+    /// maintained for None. Otherwise, the "Cancel requested" status will remain permanently after
+    /// the actual completion at the remote end, which contradicts the real final state. The status
+    /// of None is only cleared when the current visible target is consistent with the frozen
+    /// target: when the target has left, the status belongs to a new target and cannot be cleared
+    /// on its behalf. The status of the hidden panel will naturally be cleared as the target is
+    /// reset, so no further handling is required.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn apply_tmux_mutation_receipt(
@@ -1926,10 +1954,16 @@ impl OperationsView {
         }
     }
 
-    /// 写回执只写入仍展示同一完整目标的可见面板；目标已离开、面板隐藏或该目标不再是
-    /// 当前查询时，按完整目标与操作身份有界暂存，重新显示且目标仍一致或返回该目标后
-    /// 显示一次。当前同目标换 pane 只是视图代次变化，提示仍立即写入，不因代次抑制而丢失。
-    /// 暂存侧溢出或同身份覆盖由共享计数记录，待面板下次消费时显式报告，不静默丢弃。
+    /// When writing the receipt, only the visible panels that still display the same target are
+    /// updated. If the target has been removed, the panel is hidden, or the target no longer exists
+    /// during the current query, the data is temporarily stored based on the complete target and
+    /// the identity of the operator. Once the data is re-displayed, it will still match the
+    /// original target, or be displayed again after the target is retrieved. Changing the pane with
+    /// the same target simply changes the view generation level; the notifications are still
+    /// written immediately, and are not lost due to generation level suppression. Overflow on the
+    /// temporary storage side or overwriting by the same identity is recorded through the shared
+    /// count mechanism. The results will be explicitly reported when the panel is consumed next
+    /// time, and will not be silently discarded.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn apply_tmux_mutation_feedback(
@@ -1938,8 +1972,10 @@ impl OperationsView {
         identity: TmuxMutationIdentity,
         message: String,
     ) {
-        // 隐藏面板的 status 会在后续目标重置中被清空；先暂存，重显时再消费一次，
-        // 避免用户看不到的提示被当成已展示而静默丢弃。
+        // The status of the hidden panel will be cleared during subsequent target resets. It is
+        // recommended to save the changes temporarily before redisplaying them, afin preventing any
+        // hints that might not be visible from users from being silently discarded as if they had
+        // been displayed.
         if self.active && &self.tmux_target() == frozen_target {
             self.status = Some(message);
             return;
@@ -1955,14 +1991,14 @@ impl OperationsView {
         );
     }
 
-    /// 让 Root 拒绝面板隐藏后迟到的 exec、文件与 Compose 配置事件。
+    /// Let Root reject any exec commands, file-related events, and Compose configuration updates that are delayed due to the panel being hidden.
     ///
     /// @author kongweiguang
     pub(crate) fn container_panel_is_active(&self) -> bool {
         self.active
     }
 
-    /// 冻结容器行创建时的 target/context/runtime 代次，旧 UI listener 不能绑定新会话。
+    /// It freezes the target/context/runtime generation when the container row is created. The old UI listener cannot be bound to a new session.
     ///
     /// @author kongweiguang
     fn container_action_ticket(
@@ -1977,7 +2013,7 @@ impl OperationsView {
         }
     }
 
-    /// 事件触发前再次核对票据；Host 受当前 runtime 限制，ContainerInfo 仅可读唯一绑定目标。
+    /// Check the documents again before the event triggers. The Host is limited by current runtime conditions; ContainerInfo can only be used to identify the unique target.
     ///
     /// @author kongweiguang
     fn container_action_ticket_is_current(
@@ -2025,7 +2061,7 @@ impl OperationsView {
         }
     }
 
-    /// Compose YAML 预览是只读结果，可跨同宿主 Tab 变化继续回填，写操作仍使用精确票据。
+    /// The Compose YAML preview is a read-only result. It can be updated across tabs on the same host, but write operations still require precise tickets.
     ///
     /// @author kongweiguang
     fn container_read_ticket_is_current(&self, ticket: &ContainerPanelActionTicket) -> bool {
@@ -2039,7 +2075,7 @@ impl OperationsView {
             )
     }
 
-    /// 专用面板的手动刷新经 Root live gate；无绑定的旧 dashboard 仍走自己的显式目标读取。
+    /// The manual refresh of the dedicated panel is controlled through Root live gate. For those dashboards that are not bound to any specific targets, they still use their own explicit targeting mechanisms to determine what to display.
     ///
     /// @author kongweiguang
     fn request_container_panel_refresh(
@@ -2080,7 +2116,7 @@ impl OperationsView {
         }
     }
 
-    /// 只允许 Host 管理当前 host/runtime 的容器；ContainerInfo 的所有写入都在视图层拒绝。
+    /// Only the host is allowed to manage containers within its own host/runtime environment. All writes related to ContainerInfo are rejected at the view layer.
     ///
     /// @author kongweiguang
     fn container_mutation_allowed(&self, target: &ContainerTarget) -> bool {
@@ -2122,7 +2158,7 @@ impl OperationsView {
         }
     }
 
-    /// 写入按完整 Compose 身份复核已知项目；同名或陈旧菜单不能提交到另一个目录。
+    /// The entries are checked against the complete Compose identity. Menus with the same name or outdated information cannot be saved in another directory.
     ///
     /// @author kongweiguang
     fn compose_mutation_allowed(&self, target: &ComposeProjectTarget) -> bool {
@@ -2144,7 +2180,7 @@ impl OperationsView {
             )
     }
 
-    /// 当前宿主还有未核对写入时，仅保留刷新入口以恢复可操作状态。
+    /// The current host still has unverified writes. Only the refresh entries are retained to restore the system to an operable state.
     ///
     /// @author kongweiguang
     fn container_write_scope_blocked(&self) -> bool {
@@ -2152,7 +2188,7 @@ impl OperationsView {
             .blocks_scope(&self.host_target, self.runtime)
     }
 
-    /// Host 行读取须命中当前列表范围；ContainerInfo 只能读取上下文唯一指定的容器。
+    /// The Host row must contain values within the current list range. ContainerInfo can only refer to containers that are uniquely identified in the context of the current operation.
     ///
     /// @author kongweiguang
     fn container_read_allowed(&self, target: &ContainerTarget) -> bool {
@@ -2193,7 +2229,7 @@ impl OperationsView {
         }
     }
 
-    /// Root 完成 live session 检查后，View 再核对冻结 Host context 才提交生命周期写入。
+    /// After the Root completes the check of the live session, the View will verify that the host context has been unlocked before submitting any changes to the lifecycle.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_container_mutation_for_context(
@@ -2211,7 +2247,7 @@ impl OperationsView {
         self.mutate_container(request, cx);
     }
 
-    /// Root 完成 live session 检查和 Down 确认后，View 仅接受同 context 的 Compose 写入。
+    /// After the Root completes the checks and confirms that everything is ready, the View will only accept Compose operations within the same context.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_compose_mutation_for_context(
@@ -2253,7 +2289,7 @@ impl OperationsView {
         self.execute_compose(target, action, cx);
     }
 
-    /// Root 对详情读取执行 live-context gate 后，View 仍核对目标及可见状态再调用服务。
+    /// After the Root reads the details and applies the live-context gate, the View still verifies the target and its visibility before invoking the service.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_container_read_for_context(
@@ -2272,7 +2308,7 @@ impl OperationsView {
         self.submit_container_read(target, kind, cx);
     }
 
-    /// Root live gate 通过后才切换运行时并读取宿主清单，旧面板事件无法重启隐藏查询。
+    /// After passing through the Root live gate, the runtime will be switched and the host list will be read. Old panel events cannot be restarted, and hidden queries cannot be executed.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_container_refresh_for_context(
@@ -2298,7 +2334,7 @@ impl OperationsView {
         self.load_containers(cx);
     }
 
-    /// 根据只读页选中的区块启动恰好一种读取，不请求宿主全量列表。
+    /// Start exactly one type of reading based on the block selected in the read-only page, without requesting the full list of hosts.
     ///
     /// @author kongweiguang
     pub(super) fn submit_container_read(
@@ -2323,7 +2359,7 @@ impl OperationsView {
         }
     }
 
-    /// 将容器面板上下文投影到已有宿主与 ToolRail 目标字段，不从左栏选择补猜目标。
+    /// Project the container panel context onto existing hosts and ToolRail target fields. Do not select additional targets from the left column.
     ///
     /// @author kongweiguang
     fn apply_container_panel_context(&mut self, context: ContainerPanelContext) {
@@ -2362,7 +2398,7 @@ impl OperationsView {
         self.host_target = host_id;
     }
 
-    /// 当前固定容器工具的刷新只读取 Host 清单或详情页选中的单个容器。
+    /// The current fixed container tool only refreshes the list of hosts or the details of a single container selected on the details page.
     ///
     /// @author kongweiguang
     fn reload_container_context(&mut self, cx: &mut Context<Self>) {
@@ -2377,7 +2413,7 @@ impl OperationsView {
         }
     }
 
-    /// 纯设置首次目标，避免 ToolRail 创建面板时先查询本机再切换到所选 SSH 主机。
+    /// Set the target explicitly to prevent ToolRail from querying the local machine first before switching to the selected SSH host during panel creation.
     pub fn with_initial_host_target(mut self, host_id: Option<HostId>) -> Self {
         self.host_target = host_id.clone();
         self.server_info_target = host_id.map_or(ServerInfoTarget::Local, |host_id| {
@@ -2386,7 +2422,7 @@ impl OperationsView {
         self
     }
 
-    /// 固定 ToolRail 初次挂载时保留目标来源，避免无目标被初始化成 Local。
+    /// When the ToolRail is mounted for the first time, it retains the target source to prevent initialization of no targets as Local.
     ///
     /// @author kongweiguang
     pub fn with_initial_tool_rail_target(mut self, target: ToolRailOperationTarget) -> Self {
@@ -2401,7 +2437,7 @@ impl OperationsView {
         self
     }
 
-    /// Ports 首帧携带容器提示，同时把提交目标降为不可用，避免首帧借用宿主或侧栏选择。
+    /// The first frame of Ports carries a container prompt, and at the same time, the submitted target is marked as unavailable, to prevent the first frame from borrowing the host or selecting the sidebar option.
     ///
     /// @author kongweiguang
     pub(crate) fn with_initial_ports_container_target(
@@ -2422,7 +2458,7 @@ impl OperationsView {
         self
     }
 
-    /// ToolRail 按固定槽位提供宽度模式；这里只调整绘制状态，不触发目标读取或任务重排。
+    /// ToolRail provides width settings based on fixed slots. This operation only adjusts the rendering state, without triggering any actual data reading or task reordering.
     ///
     /// @author kongweiguang
     pub fn set_compact_layout(&mut self, compact: bool, cx: &mut Context<Self>) {
@@ -2433,13 +2469,13 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 注入由 Root 持有并订阅的代理面板，保持工作区会话绑定不由运维页猜测。
+    /// Inject the proxy panel held and subscribed by Root, ensuring that the workspace session binding is not guessed by the operation page.
     pub fn with_proxy_panel(mut self, panel: Entity<proxy_panel::ProxyApplicationPanel>) -> Self {
         self.proxy_panel = Some(panel);
         self
     }
 
-    /// 供完整工作台工具快捷键切换分区；离开容器区时撤销针对旧行的删除确认。
+    /// Provides shortcut keys for switching between partitions in the complete workbench. Allows undo the deletion of old rows when leaving the container area.
     ///
     /// @author kongweiguang
     pub fn select_section(&mut self, section: OperationsSection, cx: &mut Context<Self>) {
@@ -2466,8 +2502,11 @@ impl OperationsView {
         }
     }
 
-    /// 隐藏只暂停新的采样并撤销未提交确认；原目标在途读取正常收尾，避免反复开关制造取消错误。
-    /// 固定 tmux 已有结果或在途读取时，恢复焦点不额外刷新；首载与原目标的未核对变更仍须读取。
+    /// Cleanup only pauses new samples and cancels those that have not been confirmed. The original
+    /// target’s ongoing reads are processed normally, avoiding errors caused by repeated switching
+    /// between states. When tmux is in a fixed state or during ongoing reads, focus is restored
+    /// without additional refreshes. Changes that have not been checked against the original target
+    /// still need to be read.
     ///
     /// @author kongweiguang
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -2481,13 +2520,13 @@ impl OperationsView {
             self.compose_pending_context = None;
             self.confirmed_compose_down = None;
             self.forward_pending_delete = None;
-            // 隐藏时立即停止固定数据区的帧请求；尚未消费的目标等待保留给隐藏期结果。
+            // When hiding, the frame requests for maintaining the fixed data area are immediately stopped; any targets that have not been consumed will be reserved for use during the hiding period.
             self.settle_fixed_data_entrance();
             cx.emit(OperationsEvent::RootConfirmationChanged);
         }
         if active {
             self.request_immediate_server_sample();
-            // 隐藏期间到达的写回执在这里显示一次；同一目标重显不重放写操作。
+            // The receipt for the write operations performed during the hiding period is displayed here. If the same target is redisplayed, no write operation will be performed again.
             self.restore_deferred_tmux_feedback();
             if (self.is_fixed_containers_view() || !self.section_selection.is_fixed())
                 && let Some(context) = self.container_panel_context.clone()
@@ -2516,8 +2555,10 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 周期变化只重排下一次采样，不启动并发请求或重建面板任务；
-    /// 连续失败暂停时，用户重新点选当前或任意自动周期均解除暂停并立即重采一次。
+    /// The periodic changes only rearrange the next sampling operation; they do not trigger any
+    /// concurrent requests or reconfigure the panel settings. When a continuous failure occurs and
+    /// the system pauses, users can resume the process by selecting either the current automatic
+    /// cycle or any other cycle. This will immediately restart the sampling process.
     ///
     /// @author kongweiguang
     pub(super) fn set_server_refresh_interval(
@@ -2544,7 +2585,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 容器 exec 终态可能修改镜像内资源；只标记创建时的 host/runtime，当前目标一致才重读。
+    /// The final state of a container may modify the resources within the image. Only the host/runtime at the time of creation is marked; rereading is only performed when the current target matches the original value.
     pub fn mark_container_target_dirty(
         &mut self,
         host_id: Option<HostId>,
@@ -2560,14 +2601,14 @@ impl OperationsView {
         }
     }
 
-    /// 根视图显式传入 host；隐藏视图只记录目标并取消旧请求，激活后再读取新目标。
+    /// The root view explicitly passes in the host; the hidden view only records the target and cancels the old request. After activation, the new target is read again.
     ///
     /// @author kongweiguang
     pub fn set_host_target(&mut self, host_id: Option<HostId>, cx: &mut Context<Self>) {
         self.set_target_context(host_id, None, None, cx);
     }
 
-    /// 固定右栏消费 Root 的目标判定；Local 和 Unavailable 即使 host 都为 None 也会失效旧请求。
+    /// Determine the target for fixed consumption in the right rail; both Local and Unavailable will no longer be effective even if the host is set to None.
     ///
     /// @author kongweiguang
     pub fn set_tool_rail_target(
@@ -2579,7 +2620,7 @@ impl OperationsView {
         self.set_target_context(host_id, Some(target), None, cx);
     }
 
-    /// Ports 以容器身份覆盖宿主猜测；同一代次更新目标与提示，拒绝旧对象的迟到回执。
+    /// Generations cover hosts in a container-like manner; updates for the same generation target and prompts are implemented, rejecting late receipts from old objects.
     ///
     /// @author kongweiguang
     pub(crate) fn set_tool_rail_target_with_container_target(
@@ -2593,7 +2634,7 @@ impl OperationsView {
         self.set_target_context(host_id, Some(target), container_target, cx);
     }
 
-    /// 按区块取得固定右栏的数据入场状态；完整工作台不接入局部动效。
+    /// Obtain the data status of the right rail for each block; the complete workbench does not incorporate local animations.
     ///
     /// @author kongweiguang
     fn data_entrance(&self, section: OperationsSection) -> &TargetDataEntrance {
@@ -2605,7 +2646,7 @@ impl OperationsView {
         }
     }
 
-    /// 只允许当前固定区块修改自己的入场状态，避免其他面板切换推进代次。
+    /// Only the current fixed generation is allowed to modify its entry status, to prevent other panels from switching the generation level.
     ///
     /// @author kongweiguang
     fn data_entrance_mut(&mut self, section: OperationsSection) -> &mut TargetDataEntrance {
@@ -2617,10 +2658,11 @@ impl OperationsView {
         }
     }
 
-    /// 目标身份真实变化时登记一次入场等待；同一目标换 pane 或普通刷新不调用。
+    /// When the target identity changes significantly, registration is required to enter the game again. However, if the same target switches to another pane or simply refreshes its information, no additional action is necessary.
     ///
-    /// 只有固定区块参与；隐藏面板仍登记代次，但成功结果会以静止方式消费，
-    /// 重新显示时不会补播跨隐藏期的动画。
+    /// Only fixed generations participate; the hidden panels still record the generation, but the
+    /// successful results are consumed in a static manner. When re-displayed, animations that span
+    /// across hidden periods will not be replaid.
     ///
     /// @author kongweiguang
     fn arm_fixed_data_entrance(
@@ -2637,9 +2679,9 @@ impl OperationsView {
             .target_changed(has_target, allow_motion, Instant::now());
     }
 
-    /// 当前目标首个有效成功结果消费入场；失败、取消和旧代次不调用。
+    /// The first valid successful result of the current target has been consumed; failures, cancellations, and old generations will not be called.
     ///
-    /// 隐藏期间成功也要消费，避免重新显示后把已存在的数据再次压暗。
+    /// Even if the data is successfully hidden during the hiding period, it still needs to be consumed. This helps prevent the existing data from being darkened again after it reappears on the screen.
     ///
     /// @author kongweiguang
     pub(super) fn complete_fixed_data_entrance(
@@ -2660,7 +2702,7 @@ impl OperationsView {
             .ready(epoch, Instant::now(), animate);
     }
 
-    /// 固定容器只在 Root 提供宿主上下文时拥有可替换的列表数据。
+    /// The fixed container only has an replaceable list of data when the host context is provided by Root.
     ///
     /// @author kongweiguang
     fn container_data_entrance_has_target(&self) -> bool {
@@ -2677,7 +2719,7 @@ impl OperationsView {
         }
     }
 
-    /// 容器目标身份变化后登记入场；同一宿主上下文切换或普通刷新不重播。
+    /// The container's target identity has changed, and it has been registered for entry. No replay is performed during context switching or normal refreshes within the same host.
     ///
     /// @author kongweiguang
     fn arm_container_data_entrance_if_changed(
@@ -2695,7 +2737,7 @@ impl OperationsView {
         );
     }
 
-    /// 固定数据区按当前入场采样返回局部透明度；非固定工作台始终完整显示。
+    /// The fixed data area returns local transparency based on the current sampling value; the non-fixed workbenches remain fully displayed throughout.
     ///
     /// @author kongweiguang
     pub(super) fn fixed_data_entrance_opacity(&self) -> f32 {
@@ -2706,7 +2748,7 @@ impl OperationsView {
             .opacity(Instant::now())
     }
 
-    /// 只有固定右栏正在播放入场时才请求后续帧，避免后台轮询空转。
+    /// Only requests for subsequent frames are made when the right rail is currently playing, to avoid unnecessary background polling.
     ///
     /// @author kongweiguang
     pub(super) fn fixed_data_entrance_is_running(&self, now: Instant) -> bool {
@@ -2716,7 +2758,7 @@ impl OperationsView {
                 .is_running(now)
     }
 
-    /// 减少动效时立即落位，但保留尚未消费的目标等待供首个有效结果决定。
+    /// When the animation effect is reduced, the objects immediately take their positions. However, those targets that have not been consumed remain available, waiting to be decided as the first valid candidate.
     ///
     /// @author kongweiguang
     pub(super) fn settle_fixed_data_entrance(&mut self) {
@@ -2726,7 +2768,7 @@ impl OperationsView {
         }
     }
 
-    /// 目标来源、身份或容器提示改变时撤销瞬时意图并复用代次流程，拒绝旧目标迟到回执。
+    /// When there are changes in the target source, identity, or container, cancel the immediate intention and reuse the generation process. Reject any old target late receipts.
     ///
     /// @author kongweiguang
     fn set_target_context(
@@ -2742,7 +2784,7 @@ impl OperationsView {
         {
             return;
         }
-        // 目标身份变化可能同时影响四种固定数据区；先冻结旧身份，真实变化才登记入场。
+        // The change in target identity may affect four fixed data regions simultaneously. It is necessary to freeze the old identity first, so that any actual changes can be registered properly.
         let previous_container_scope = (self.host_target.clone(), self.runtime);
         let previous_tmux_target = self.tmux_target();
         let previous_tmux_available = self.tmux_target_available();
@@ -2783,9 +2825,11 @@ impl OperationsView {
         {
             self.arm_fixed_data_entrance(OperationsSection::Tmux, next_tmux_available, cx);
         }
-        // 完整运维页没有后续 binding setter 清理 status，可在此消费；固定 tmux 的
-        // Root 生产顺序还会紧接着调用 binding setter，若它推进 owner 会先清 status。
-        // 为避免一次提示被先消费后清空，固定视图统一交给 binding setter 或渲染前补投。
+        // The complete operation page does not include a subsequent binding setter to clear the
+        // status. This can be consumed here. The fixed tmux Root production order will also
+        // immediately call the binding setter. If it advances the owner, the status will be cleared
+        // first. To avoid consuming and clearing notifications at the same time, the fixed views
+        // should be handed over to the binding setter or re-allocated before rendering.
         if !self.is_fixed_tmux_view()
             && (previous_tmux_target != next_tmux_target
                 || (!previous_tmux_available && next_tmux_available))
@@ -2815,7 +2859,7 @@ impl OperationsView {
         }
     }
 
-    /// Dashboard 的 None 仍表示本机；固定工具只有显式 pane 或 HostId 才能发起读取。
+    /// The “None” status in the dashboard still refers to the local machine. The fixed tools can only be read through the explicit pane or using the HostId parameter.
     ///
     /// @author kongweiguang
     pub(super) fn operation_target_available(&self) -> bool {
@@ -2824,7 +2868,7 @@ impl OperationsView {
             .is_none_or(|target| !matches!(target, ToolRailOperationTarget::Unavailable))
     }
 
-    /// 新建 SSH 转发必须有明确 HostId；已保存定义的编辑仍绑定原始 host。
+    /// When creating a new SSH forwarding configuration, it is necessary to specify a unique HostId. Any saved definitions will still be associated with the original host.
     ///
     /// @author kongweiguang
     pub(super) fn can_add_forward(&self) -> bool {
@@ -2832,7 +2876,7 @@ impl OperationsView {
             .is_some()
     }
 
-    /// 表单提交只接受当前打开表单的固定 HostId，避免空表单或关闭表单复用陈旧目标。
+    /// Form submission only accepts the fixed HostId of the currently opened form. This prevents the use of empty forms or forms that have been closed and are then reused with outdated targets.
     ///
     /// @author kongweiguang
     pub(super) fn can_save_forward(&self) -> bool {
@@ -2844,7 +2888,7 @@ impl OperationsView {
         )
     }
 
-    /// 返回编辑基线主机或 Add 打开时捕获的主机，不读取当前选择以保持表单意图稳定。
+    /// Return to the page where you can edit the baseline host, or select the host that was captured when the “Add” option was used. This prevents reading the current selection, thereby maintaining the integrity of the form’s functionality.
     ///
     /// @author kongweiguang
     pub(super) fn forward_form_host_id(&self) -> Option<HostId> {
@@ -2856,7 +2900,7 @@ impl OperationsView {
         )
     }
 
-    /// 面板头部展示真实 target；没有可用目标时给引导，不把占位 Local 展示为结果。
+    /// The header of the panel displays the actual target. When there are no available targets, a guide is provided, and the placeholder Local value is not displayed as the result.
     ///
     /// @author kongweiguang
     pub(super) fn tool_rail_target_label(&self) -> String {
@@ -2883,7 +2927,7 @@ impl OperationsView {
         }
     }
 
-    /// 当前快照就绪才允许按会话 ID 连接；Root 消费事件时复核，防止刷新使旧事件失效。
+    /// Only when the current snapshot is ready can connections be made based on the session ID. When the Root consumer processes events, it is necessary to recheck to prevent outdated events from becoming invalid due to refreshes.
     ///
     /// @author kongweiguang
     pub(crate) fn tmux_session_attach_allowed(
@@ -2904,7 +2948,7 @@ impl OperationsView {
             })
     }
 
-    /// attach 必须同时具备精确 pane binding 与相同的主机/profile，查询目标不能代替写入授权。
+    /// The "attach" operation requires both precise pane binding and the same host/profile. The query function cannot replace the writing authorization process.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_attach_ready(&self) -> bool {
@@ -2916,7 +2960,7 @@ impl OperationsView {
         )
     }
 
-    /// 从 Root 接收当前目录的名称投影；更新显示名不能触发切换目标或重建任何会话。
+    /// Receive the name of the current directory from the Root; updating the display name does not trigger any switching or re-establishing of sessions.
     ///
     /// @author kongweiguang
     pub fn set_host_display_names(
@@ -2931,7 +2975,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 主机端点为只读展示投影，更新文案不会重建请求、切换目标或覆盖未提交草稿。
+    /// The host endpoint serves only as a read-only display mechanism. Any updates to the text will not result in the reformation of requests, changes in targets, or overwriting of unsubmitted drafts.
     /// @author kongweiguang
     pub(crate) fn set_host_subtitles(
         &mut self,
@@ -2944,7 +2988,7 @@ impl OperationsView {
         }
     }
 
-    /// 当前 tmux 标签取自 focused pane 的真实持久绑定，不以面板选中行冒充已连接会话。
+    /// The current tmux tag is based on the true persistent binding of the focused pane. It does not use the selected row in the panel to represent the connected session.
     /// @author kongweiguang
     pub(crate) fn set_tmux_current_session_id(
         &mut self,
@@ -2957,8 +3001,9 @@ impl OperationsView {
         }
     }
 
-    /// 当前 tmux 名称与 ID 一样只来自 Root 核验的 focused pane 持久绑定。
-    /// 名称用于兼容同目标内 ID 变化的当前会话显示，不参与写操作寻址。
+    /// The current tmux name and ID are only permanently bound to the focused pane verified by the
+    /// root. The name is used to ensure compatibility with sessions whose IDs change within the
+    /// same target, and it does not participate in write operations.
     ///
     /// @author kongweiguang
     pub(crate) fn set_tmux_current_session_name(
@@ -2972,7 +3017,7 @@ impl OperationsView {
         }
     }
 
-    /// 只同步当前目标的运行快照，保留 Root 会话绑定和异步叶子的恢复生命周期。
+    /// Only the running snapshot of the current target is synchronized. The binding of the Root session and the recovery lifecycle of the asynchronous leaf nodes are retained.
     ///
     /// @author kongweiguang
     pub(super) fn sync_proxy_forward_projection(&self, cx: &mut Context<Self>) {
@@ -3000,13 +3045,13 @@ impl OperationsView {
         });
     }
 
-    /// 主题变化只触发语义色板重绘，不改变运维目标和正在执行的用例。
+    /// Changes in the theme only trigger the repaint of the semantic color palette, without affecting the operational goals or the currently executing use cases.
     pub fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
         self.theme_mode = mode;
         cx.notify();
     }
 
-    /// 接收 Root 的 pane 与 owner/generation 快照；相等时不触发无意义重绘。
+    /// Receive the pane and owner/generation snapshot from the Root; no meaningless repainting will occur if they are equal.
     pub fn set_tmux_quickref_binding(
         &mut self,
         binding: Option<TmuxQuickrefTerminalBinding>,
@@ -3019,12 +3064,15 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// pane 变化只失效 owner 级意图；host/profile 目标变化或失效才重置会话与详情。
+    /// The changes in the pane only take effect at the owner level; the session and details are reset only when there are changes or failures in the host/profile targets.
     ///
-    /// 同一 ssh host 的不同 pane 共享 tmux 服务器，已加载列表和详情可以继续展示；
-    /// 视图代次仍必须递增，确保旧 pane 的确认、detach 和迟到 mutation 回执不能改写
-    /// 新焦点的 UI。写操作本身仍由原 worker 收尾，不因切换 pane 被取消或重放；
-    /// 其反馈按冻结目标暂存并在最终步骤补投，不随被抑制的视图回写一起消失。
+    /// Different panes on the same SSH host share the tmux server. The loaded list and details can
+    /// still be displayed. The view generation must continue to increase, ensuring that the
+    /// confirmation, detach, and late mutation receipts of the old pane cannot overwrite the UI of
+    /// the new focus. The write operation is still handled by the original worker, and it will not
+    /// be canceled or replayed due to the switching of panes. Its feedback is temporarily stored in
+    /// the frozen target and supplemented in the final step. It does not disappear along with the
+    /// suppressed views.
     ///
     /// @author kongweiguang
     pub fn set_tmux_attach_binding(
@@ -3057,11 +3105,13 @@ impl OperationsView {
         if self.is_fixed_tmux_view() && transition.owner_changed {
             self.tmux_view_generation = self.tmux_view_generation.wrapping_add(1).max(1);
             if transition.reset_reads {
-                // 目标身份变化或失效时旧快照不再属于当前查询；递增列表代次并中断详情，
-                // 避免迟到回执把旧会话、窗口或 capture 应用到新目标。
+                // When the target identity changes or becomes invalid, the old snapshot is no
+                // longer relevant for the current query. Increase the generation level and
+                // interrupt the details to prevent late acknowledgments from applying old sessions,
+                // windows, or captures to the new target.
                 self.target_generation = self.target_generation.wrapping_add(1).max(1);
                 self.tmux.reset(self.target_generation);
-                // 新目标在首次读取前即处于未核对状态；离开旧目标时无需保留历史 dirty。
+                // The new target remains unverified until it is read for the first time. When leaving the old target, there is no need to retain any historical data related to “dirty” states.
                 self.dirty_targets.mark_tmux_dirty(next_target.clone());
                 self.tmux_details.cancel_pending_reads();
                 let generation = self.tmux_details.generation.wrapping_add(1).max(1);
@@ -3075,15 +3125,21 @@ impl OperationsView {
             self.status = None;
             self.status_is_success = false;
             cx.emit(OperationsEvent::RootConfirmationChanged);
-            // 可用性恢复（例如同目标 Local 从无 pane 变为 Ready）不重置读取，但旧画面
-            // 曾是“目标不可用”状态；仍应把首个新成功结果当作一次内容替换。首次挂载由
-            // 入场自身的未初始化基线吸收，同 pane 普通刷新不会进入这里。
+            // The availability recovery (for example, changing the target Local from unavailable to
+            // ready) does not reset the read status. However, the old state was previously
+            // considered “target unavailable”. Therefore, the first successful new result should
+            // still be treated as a content replacement. The initial mount is absorbed by the
+            // uninitialized baseline of the system itself. Regular refreshes with the same pane do
+            // not affect this process.
             if previous_target != next_target || previous_available != next_available {
                 self.arm_fixed_data_entrance(OperationsSection::Tmux, next_available, cx);
             }
-            // 回到原目标或同目标换 pane 后补投一次离开/隐藏期间到达的写回执；这里位于
-            // status 清理之后，保证 Root 两步生产顺序不会把刚恢复的提示抹掉。隐藏时
-            // restore 自行跳过，留给重新显示时消费。
+            // After returning to the original target or switching to another target, attempt to
+            // send another request to write the acknowledgment message that was received during the
+            // exit/hide period. This action occurs after the status is cleared, ensuring that the
+            // order of two-step operations does not cause the recently restored messages to be
+            // overwritten. The restoration process is skipped during hiding, and can be processed
+            // again when the object is displayed again.
             self.restore_deferred_tmux_feedback();
             if transition.load_sessions {
                 self.load_tmux(cx);
@@ -3092,7 +3148,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 固定 tmux 只服务当前聚焦的 Ready 本机/SSH pane；完整运维页仍使用显式目标。
+    /// The tmux is fixed to only serve the currently focused Ready local/SSH pane; the complete operation page still uses explicit targets.
     ///
     /// @author kongweiguang
     pub(super) fn tmux_target_available(&self) -> bool {
@@ -3109,7 +3165,7 @@ impl OperationsView {
         }
     }
 
-    /// 判断实例是否为只展示 tmux 的固定工具栏面板，避免改变完整运维页的显式目标语义。
+    /// Determine whether the instance only displays the fixed toolbar panel of tmux, to avoid changing the explicit target semantics of the full operation page.
     ///
     /// @author kongweiguang
     fn is_fixed_tmux_view(&self) -> bool {
@@ -3117,7 +3173,7 @@ impl OperationsView {
             && self.section_selection.active() == OperationsSection::Tmux
     }
 
-    /// 判断实例是否为只展示容器管理的固定工具栏面板。
+    /// Determine whether the instance only displays the fixed toolbar panel managed by the container.
     ///
     /// @author kongweiguang
     fn is_fixed_containers_view(&self) -> bool {
@@ -3125,8 +3181,9 @@ impl OperationsView {
             && self.section_selection.active() == OperationsSection::Containers
     }
 
-    /// 固定容器面板重显时仅在尚未加载、有待核对写入或存在脏标记时才发起拉取，
-    /// 避免每次开关右栏都闪烁 Loading 并禁用所有按钮。
+    /// When the fixed container panel is redrawn, the pull operation is only initiated when it has
+    /// not yet been loaded, needs to be checked for writes, or has dirty markers. This prevents all
+    /// buttons from flashing and being disabled every time the right rail is switched on.
     ///
     /// @author kongweiguang
     fn container_panel_needs_reload_on_activate(&self) -> bool {
@@ -3150,7 +3207,7 @@ impl OperationsView {
         }
     }
 
-    /// 固定面板只刷新自己的可取消 section；完整工作台并行刷新所有能力且不互相遮蔽。
+    /// The fixed panel only refreshes its cancelable sections; the entire dashboard refreshes all capabilities simultaneously without any overlapping.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         match self.section_selection.refresh_scope() {
             Some(OperationsSection::ServerInfo) => self.load_server(cx),
@@ -3166,7 +3223,7 @@ impl OperationsView {
         }
     }
 
-    /// 激活或重新显示时只启动当前分区的读取和适用的状态订阅。
+    /// When it is activated or redisplayed, only the reading of the current partition and any applicable state subscriptions will be enabled.
     fn start_visible_services(&mut self, cx: &mut Context<Self>) {
         if !self.active {
             return;
@@ -3181,14 +3238,14 @@ impl OperationsView {
         }
     }
 
-    /// 采样设置变化唤醒唯一 driver，避免每次切换周期都另开轮询任务。
+    /// Changes to sampling settings trigger a unique driver notification, preventing the need to start new polling tasks every time the cycle is changed.
     fn publish_server_monitor_configuration(&mut self) {
         self.server_monitor_revision = self.server_monitor_revision.wrapping_add(1).max(1);
         self.server_monitor_wake.cancel();
         self.server_monitor_wake = CancellationToken::new();
     }
 
-    /// 记录必须尽快采样的状态边沿，即使 driver 忙时未观察到中间的隐藏状态。
+    /// The recording must capture the state boundaries at the earliest possible moment. Even if the driver is busy, any hidden states during this process should still be captured.
     fn request_immediate_server_sample(&mut self) {
         self.server_monitor_immediate_revision = self
             .server_monitor_immediate_revision
@@ -3196,7 +3253,7 @@ impl OperationsView {
             .max(1);
     }
 
-    /// 手动刷新完成后同步重置后台定时 driver 节奏，避免刚手动刷新就立刻撞上周期 tick。
+    /// After the manual refresh is completed, the background timer for updating data is reset accordingly. This prevents any conflicts with the periodic tick cycles that occur right after the manual refresh.
     ///
     /// @author kongweiguang
     pub(super) fn notify_server_manual_refresh_completed(&mut self) {
@@ -3207,13 +3264,13 @@ impl OperationsView {
         self.publish_server_monitor_configuration();
     }
 
-    /// dashboard 离开服务器分区时暂停采集；固定面板永远展示自己的服务器分区。
+    /// When the dashboard leaves the server partition, data collection will be paused. The fixed panel will always display information related to the current server partition.
     fn server_section_visible(&self) -> bool {
         self.operation_target_available()
             && self.section_selection.active() == OperationsSection::ServerInfo
     }
 
-    /// 原子快照设置与对应唤醒令牌，避免配置刚变化后 driver 才订阅新令牌而漏掉唤醒。
+    /// Set the atomic snapshot and corresponding wake-up tokens to avoid missing the wake-up process because the driver only subscribes to new tokens after the configuration changes.
     fn server_monitor_configuration(&self) -> ServerMonitorConfiguration {
         ServerMonitorConfiguration {
             revision: self.server_monitor_revision,
@@ -3228,7 +3285,7 @@ impl OperationsView {
         }
     }
 
-    /// 自动采样只负责服务器区块，其他能力继续使用自己的目标代次和请求状态。
+    /// Automatic sampling is only responsible for server blocks. Other capabilities continue to use their own target generations and request states.
     fn reload_non_server(&mut self, cx: &mut Context<Self>) {
         match self.section_selection.refresh_scope() {
             Some(OperationsSection::ServerInfo) => {}
@@ -3243,7 +3300,7 @@ impl OperationsView {
         }
     }
 
-    /// 宿主或运行时变化时同时释放旧详情和 attach 意图，防止对过期目标执行后续动作。
+    /// When the host or runtime changes, both old details and the attach intent are released simultaneously to prevent any subsequent actions being taken on expired targets.
     ///
     /// @author kongweiguang
     fn clear_target_details(&mut self) {
@@ -3267,7 +3324,7 @@ impl OperationsView {
         self.clear_tmux_dialog();
     }
 
-    /// 销毁面板时取消读取票据；普通隐藏保留在途请求，目标变化由各自代次拒绝旧结果。
+    /// When the panel is destroyed, the reading of tickets is canceled. Ordinary hidden requests are retained, and changes in targets result in the rejection of old results by each generation.
     ///
     /// @author kongweiguang
     fn cancel_panel_requests(&mut self) {
@@ -3300,7 +3357,7 @@ impl OperationsView {
 }
 
 impl Drop for OperationsView {
-    /// 页面销毁时取消 driver、区块读取和长期订阅；共享 executor 继续负责协作清理。
+    /// When the page is destroyed, cancels the driver, block reading, and long-term subscriptions; the shared executor continues to handle the cleanup tasks.
     fn drop(&mut self) {
         self.cancel_panel_requests();
         self.server_monitor_cancellation.cancel();

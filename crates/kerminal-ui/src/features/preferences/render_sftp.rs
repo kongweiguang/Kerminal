@@ -1,4 +1,4 @@
-//! GPUI SFTP 设置页：采用统一限宽表单原语，保留基础并发与可折叠的高级传输参数。
+//! GPUI SFTP settings page: uses the unified width-limited form primitives, keeping basic concurrency plus collapsible advanced transfer parameters.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
 };
 
 impl PreferencesPanel {
-    /// 搜索命中高级参数时先展开折叠区，避免焦点落在不可见控件上。
+    /// Expand the collapsed section first when a search hit targets advanced parameters, avoiding focus landing on invisible controls.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn reveal_sftp_advanced(
@@ -32,8 +32,8 @@ impl PreferencesPanel {
         }
     }
 
-    /// 复用原输入实体保留数字编辑中间态；按随 `rem` 缩放的真实可读宽度决策 1/2/3 列网格，
-    /// 并允许只读恢复或冲突态下继续展开查看高级参数（内部输入框仍按 `locked` 禁用）。
+    /// Reuse the original input entities to preserve intermediate numeric editing state; decide the 1/2/3-column grid by the real readable width scaling with `rem`,
+    /// and allow expanding advanced parameters for viewing even in read-only recovery or conflict states (inner inputs remain disabled per `locked`).
     ///
     /// @author kongweiguang
     pub(super) fn render_sftp(
@@ -181,7 +181,7 @@ impl PreferencesPanel {
     }
 }
 
-/// SFTP 数值设置项的声明式规格，统一网格容器 ID、标签、后缀与辅助说明。
+/// Declarative spec of an SFTP numeric setting item, unifying grid container ID, label, suffix, and help text.
 ///
 /// @author kongweiguang
 struct SftpNumberFieldSpec<'a> {
@@ -192,7 +192,7 @@ struct SftpNumberFieldSpec<'a> {
     help: SharedString,
 }
 
-/// 将 SFTP 数值规格切片渲染为等宽响应式网格，消除基础并发与高级参数的重复拼装。
+/// Render a slice of SFTP numeric specs as an even responsive grid, removing the duplicated assembly of basic concurrency and advanced parameters.
 ///
 /// @author kongweiguang
 fn render_sftp_field_grid<'a>(
@@ -219,7 +219,7 @@ fn render_sftp_field_grid<'a>(
         }))
 }
 
-/// 普通单行 Input 复用既有 InputState 订阅与统一控件高度，保留原始文本、校验和自动保存边界。
+/// A normal single-line Input reuses the existing InputState subscriptions and unified control height, keeping the original text, validation, and autosave boundaries.
 ///
 /// @author kongweiguang
 fn sftp_number_setting(
@@ -246,7 +246,7 @@ fn sftp_number_setting(
     settings_field(label, field, help, theme)
 }
 
-/// 用“无进度保护”描述 idle timeout，避免被误解为限制传输总时长。
+/// Describe the idle timeout as "no-progress protection" so it is not mistaken for a cap on total transfer duration.
 ///
 /// @author kongweiguang
 fn format_idle_timeout_summary(seconds: u16) -> SharedString {

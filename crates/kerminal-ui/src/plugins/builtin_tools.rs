@@ -1,4 +1,4 @@
-//! 内置工具只借用宿主已经持有的实体，不另建业务资源或订阅。
+//! Built-in tools only borrow entities the host already owns; they create no extra business resources or subscriptions.
 //!
 //! @author kongweiguang
 
@@ -17,28 +17,28 @@ pub(super) struct BuiltinToolFactory {
 }
 
 impl ToolFactory for BuiltinToolFactory {
-    /// 沿用配置中的稳定身份，使内置工具与扩展工具使用相同的宿主索引。
+    /// Follows the stable identity from configuration, so built-in tools share the same host indexing as extension tools.
     ///
     /// @author kongweiguang
     fn tool_id(&self) -> &str {
         self.tool.as_str()
     }
 
-    /// 显示信息来自内置目录，不由视图或标签状态推导。
+    /// Display information comes from the built-in catalog and is never derived from view or tab state.
     ///
     /// @author kongweiguang
     fn presentation(&self) -> ToolPresentation {
         self.presentation.clone()
     }
 
-    /// 实例范围由原有实体所有者决定，容器导航与其他标签工具可以不同。
+    /// Instance scope is decided by the original entity owner; container navigation may differ from other tab tools.
     ///
     /// @author kongweiguang
     fn scope(&self) -> ToolScope {
         self.scope
     }
 
-    /// 工厂不延长原实体寿命；创建时才获取强引用，失效或未装配时明确报错。
+    /// The factory does not extend the original entity's lifetime; it acquires the strong reference at creation time and errors clearly when invalid or unassembled.
     ///
     /// @author kongweiguang
     fn create(
@@ -61,14 +61,14 @@ struct BuiltinToolInstance {
 }
 
 impl ToolInstance for BuiltinToolInstance {
-    /// 保留原实体身份，移动宿主时继续使用同一份草稿和订阅。
+    /// Keeps the original entity identity, so moving hosts reuses the same draft and subscriptions.
     ///
     /// @author kongweiguang
     fn view(&self) -> AnyView {
         self.view.clone()
     }
 
-    /// 此适配器只释放视图引用；实体、任务和订阅由原工作区关闭流程回收。
+    /// This adapter only releases view references; entities, tasks, and subscriptions are reclaimed by the original workspace close flow.
     ///
     /// @author kongweiguang
     fn begin_close(&mut self, _deadline: Instant, _cx: &mut App) -> AppResult<ToolCloseFuture> {

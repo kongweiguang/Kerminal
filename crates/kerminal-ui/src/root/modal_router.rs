@@ -1,9 +1,9 @@
-//! 工作台模态路由与根确认协调模块：统一连接编辑器、外部认证提示与危险操作确认的焦点边界与代次。
+//! Workbench generation routing and root confirmation coordination module: It unified the focus boundaries between the connection editor, external authentication prompts, and dangerous operation confirmations.
 //!
-//! 设计约束：
-//! - 每次打开/关闭模态均递增单调代次并撤销旧异步焦点意图，防止迟到帧回调抢走当前输入焦点；
-//! - 正在进行的认证提示与退出准备始终高于普通表单模态，不被后台刷新覆盖；
-//! - 只协调焦点与遮罩生命周期，业务草稿与保存/撤销门禁仍归各自 feature 实体持有。
+//! Design constraints:
+//! - Each time the modal is opened/closed, a new generation is created, and the previous asynchronous focus intention is canceled. This prevents late-frame callbacks from taking over the current input focus.
+//! - The authentication prompts and exit preparations are always displayed at a higher priority than those of regular form modals, and thus are not overwritten by background updates.
+//! - It only coordinates the lifecycle of focus and masks. The business drafts and saved/revoked gate operations are still held by their respective feature entities.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use super::{
 use crate::features::editor::FileEditorWorkspace;
 
 impl RootView {
-    /// 打开或从设置挂起恢复主机编辑模态；若更高优先级确认或认证提示正在展示则拒绝抢占。
+    /// Enable or resume the host editing mode from the suspended state in settings. If there are higher-priority confirmation or authentication prompts being displayed, preemption will be rejected.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_connection_editor_modal(
@@ -58,11 +58,11 @@ impl RootView {
             return false;
         }
         if self.compact_host_drawer_open {
-            // 仅在获准打开编辑模态时收起紧凑主机抽屉，确保返回焦点落回原工作区而非已卸载抽屉。
+            // The compact host drawer can only be collapsed when it is allowed to enter the editing mode. This ensures that when the focus returns to the original workspace, the unmounted drawer is no longer visible.
             self.close_compact_drawer(window, cx);
         }
 
-        // 模态曾经打开即失效旧异步焦点请求，不能仅依赖最终句柄是否相同。
+        // The modal state becomes invalid once it is activated, and the old asynchronous focus request cannot rely solely on whether the final handle is the same.
         self.clear_pending_pane_focus();
         self.connections_modal_return_focus = window.focused(cx);
         self.connections_modal_open = true;
@@ -97,8 +97,10 @@ impl RootView {
         true
     }
 
-    /// 跟随 ConnectionsPanel 的草稿状态开关遮罩，直接由实体观察器调用而不轮询。
-    /// 保存后的 SFTP 回投与外部认证排队等真实模态关闭再继续，不以渲染帧猜测表单何时收起。
+    /// Follow the draft status mask of the ConnectionsPanel. It is directly called by the entity
+    /// observer without any polling. After saving, real-mode operations such as SFTP retransmission
+    /// and external authentication queuing are disabled, and rendering does not attempt to guess
+    /// when the form will be closed.
     ///
     /// @author kongweiguang
     pub(super) fn sync_connection_editor_modal(
@@ -138,7 +140,7 @@ impl RootView {
         }
     }
 
-    /// 危险确认固定发起它的 Entity；其它运维面板刷新不能关闭或替换当前目标。
+    /// Identify the entity that triggers this action. Other operation panels should not be used to refresh or replace the current target.
     ///
     /// @author kongweiguang
     pub(super) fn sync_operations_root_confirmation(
@@ -163,7 +165,7 @@ impl RootView {
         }
     }
 
-    /// 编辑器确认固定发起 Entity；切标签或恢复文件不能把原确认转向另一份文件实体。
+    /// The editor confirms that the specified entity is indeed the one to be modified. Changing the tag or restoring the file does not result in the original confirmation being transferred to another file entity.
     ///
     /// @author kongweiguang
     pub(super) fn sync_editor_root_confirmation(
@@ -182,7 +184,7 @@ impl RootView {
             if self.root_confirmation_owner.is_none() || owns_current {
                 self.root_confirmation_editor = Some(editor);
                 self.open_root_confirmation(RootConfirmationOwner::Editor, None, window, cx);
-                // 同一 Entity 可从关闭确认推进到覆盖或下一份退出确认，必须重绘而不重置焦点 owner。
+                // The same entity can progress from the “close” confirmation to the “cover” or “next exit” confirmation stage. It is necessary to redraw the interface without resetting the focus to the appropriate owner.
                 cx.notify();
             }
         } else if owns_current {
@@ -190,7 +192,7 @@ impl RootView {
         }
     }
 
-    /// 被其它根确认暂挡的请求仍保留在原 feature；空闲后只提升一项，不重放业务操作。
+    /// Requests that have been temporarily blocked by other roots remain in their original state. Once available again, only one of these requests will be activated, and no additional business operations will be performed.
     ///
     /// @author kongweiguang
     pub(super) fn sync_pending_root_confirmation(
@@ -229,7 +231,7 @@ impl RootView {
         }
     }
 
-    /// 文件弹框的目标 Entity 固定在发起操作的 pane；其它标签的刷新不能改写本次目标。
+    /// The target entity for the file pop-up window is fixed to the panel from which the operation was initiated. The refresh operations of other tabs cannot change this target.
     ///
     /// @author kongweiguang
     pub(super) fn sync_file_delete_root_confirmation(
@@ -258,7 +260,7 @@ impl RootView {
         }
     }
 
-    /// 新确认开始时撤销旧 pane 聚焦回执并冻结原焦点，避免关闭确认后旧回执抢焦点或按键穿透。
+    /// When the new confirmation starts, the old pane’s focus is revoked, and the original focus is frozen. This prevents the old confirmation from taking over the focus or causing any button presses after the confirmation is completed.
     ///
     /// @author kongweiguang
     pub(super) fn open_root_confirmation(
@@ -289,7 +291,7 @@ impl RootView {
         self.schedule_root_confirmation_focus(window, cx);
     }
 
-    /// 关闭只发生在 feature 已消费/撤销待确认状态后；异步恢复焦点受代次和其它模态保护。
+    /// The closure only occurs after the feature has been consumed/rejected for confirmation. Asynchronous focus restoration is protected by generation and other modalities.
     ///
     /// @author kongweiguang
     pub(super) fn close_root_confirmation(
@@ -347,7 +349,7 @@ impl RootView {
         });
     }
 
-    /// 延迟到 overlay 已挂载后聚焦；连接认证提示仍具有更高优先级。
+    /// The delay is only applied after the overlay is mounted; connection authentication still has higher priority.
     ///
     /// @author kongweiguang
     fn schedule_root_confirmation_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,7 +369,7 @@ impl RootView {
         });
     }
 
-    /// 文件与运维共享根 trap，再按各自规则聚焦；文件先聚焦关闭按钮，运维保留表单焦点。
+    /// The file and operation management share a common root trap, and then each is focused according to their own rules. The file is first focused on the close button, while the operation management retains the focus on the form.
     ///
     /// @author kongweiguang
     pub(super) fn focus_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -387,7 +389,7 @@ impl RootView {
         }
     }
 
-    /// Escape/遮罩取消只调用 feature 的撤销入口；正在消费或提交的危险操作不作伪取消。
+    /// The cancel function only calls the undo entry of the feature. Dangerous operations that are currently being consumed or submitted will not be falsely canceled.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_root_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -411,8 +413,10 @@ impl RootView {
         }
     }
 
-    /// 单独出现的连接确认也提升为 Root 模态，避免它只遮住左栏而让工作区仍可操作；
-    /// 更高优先级模态（设置页或全局退出确认）打开时拒绝抢走焦点到未渲染分支。
+    /// The individual connection confirmations are also elevated to Root mode, ensuring that they
+    /// do not only cover the left sidebar while still allowing access to the workspace.
+    /// Higher-priority modes (such as those on the settings page or global exit confirmation) will
+    /// prevent the focus from being taken away by unrendered branches.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_connection_confirmation_modal(
@@ -436,7 +440,7 @@ impl RootView {
         true
     }
 
-    /// 先聚焦 Root 的 trap，再下一帧把输入移交给一次性认证框；用户名/密码确认本身保留 trap 焦点。
+    /// First, focus on the trap related to Root. In the next frame, the input will be handed over to the one-time authentication box. The username/password confirmation remains under the focus of the trap.
     ///
     /// @author kongweiguang
     pub(super) fn focus_connection_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -463,7 +467,7 @@ impl RootView {
         self.cancel_unfocused_pane_compositions(window, cx);
     }
 
-    /// 确认提示关闭但编辑器仍开时恢复表单输入，不让焦点落回被遮罩的终端。
+    /// When the confirmation prompt is dismissed, but the editor remains open, form input functionality is restored. This ensures that the focus never returns to the element that was previously masked.
     ///
     /// @author kongweiguang
     pub(super) fn focus_connection_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -490,7 +494,7 @@ impl RootView {
         });
     }
 
-    /// 遮罩、Escape 和取消按钮共用 ConnectionsPanel 的保存/脏草稿门禁。
+    /// The mask, Escape, and Cancel buttons share the save/corrupt draft gate of the ConnectionsPanel.
     ///
     /// @author kongweiguang
     pub(super) fn request_close_connection_editor(
@@ -508,7 +512,7 @@ impl RootView {
         }
     }
 
-    /// 只有编辑器已通过自身关闭门禁后才撤下模态；延迟恢复时让其它模态、Quick Open、退出流程和系统提示保有焦点。
+    /// Only when the editor successfully closes the gate will the modal be removed. During the delayed recovery period, other modals, Quick Open functions, exit processes, and system notifications should remain focused.
     ///
     /// @author kongweiguang
     pub(super) fn close_connection_editor_modal(

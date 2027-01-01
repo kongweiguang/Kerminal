@@ -1,4 +1,4 @@
-//! 主机表单的快捷保存门禁；在输入组件消费按键前读取 IME 状态。
+//! Quick-save gate for host forms; reads IME state before input components consume the key.
 //!
 //! @author kongweiguang
 
@@ -10,8 +10,8 @@ use gpui_kit::{
 use super::panel::{ConnectionsEditorKind, ConnectionsPanel};
 
 impl ConnectionsPanel {
-    /// Escape 先关闭最上层删除确认，且只调用既有取消入口，写入门禁和未知回执仍由原逻辑裁决。
-    /// 面板内按钮持有焦点时也必须在这一层截断按键，否则会穿透到终端或全局快捷键。
+    /// Escape closes the topmost delete confirmation first and only calls the existing cancel entry; write gates and unknown receipts are still adjudicated by the original logic.
+    /// Keys must be intercepted at this layer even when a panel button holds focus, otherwise they fall through to the terminal or global shortcuts.
     ///
     /// @author kongweiguang
     pub(super) fn handle_confirmation_escape(
@@ -34,8 +34,8 @@ impl ConnectionsPanel {
         self.cancel_pending_deletion_confirmation(cx);
     }
 
-    /// Ctrl/Cmd+S 只提交当前单行编辑任务；多行、IME 和顶层分组弹层拥有自己的输入语义。
-    /// 捕获阶段读取组合态，避免输入组件先提交候选词后把同一按键误判为保存。
+    /// Ctrl/Cmd+S only submits the current single-line editing task; multiline, IME, and the top-level group popup own their input semantics.
+    /// Composition state is read in the capture phase, so the same key is not misjudged as save after an input component commits a candidate first.
     /// @author kongweiguang
     pub(super) fn handle_editor_save_key(
         &mut self,
@@ -79,7 +79,7 @@ impl ConnectionsPanel {
     }
 }
 
-/// 按住重复、组合输入和嵌套任务均不能重复或提前提交底层草稿。
+/// Key repeat, composition input, and nested tasks must never re-submit or prematurely submit the underlying draft.
 /// @author kongweiguang
 fn shortcut_may_save(held: bool, multiline: bool, composing: bool, nested: bool) -> bool {
     !held && !multiline && !composing && !nested

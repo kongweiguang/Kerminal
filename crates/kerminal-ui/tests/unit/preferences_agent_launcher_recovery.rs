@@ -1,4 +1,4 @@
-//! 自定义 Agent Preferences 读回收据必须区分真实提交与同步拒绝，并核对完整基线。
+//! For customizing Agent Preferences, it is necessary to distinguish between genuine submissions and synchronization failures, and ensure that the baseline is complete.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use kerminal_application::{
 };
 use kerminal_domain::preferences::ConfigRevision;
 
-/// 读回与同步拒绝前的旧值相同，不能伪装成一次已写入请求的成功回执。
+/// The read back value is still the same as that before the synchronization failure occurs. It cannot be falsely reported as a successful response to a write operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -51,7 +51,7 @@ fn readback_confirms_only_a_write_that_was_actually_submitted() {
     ));
 }
 
-/// 只接受无并行编辑且完整值、revision 都等于真实读回的 clean Ready 草稿。
+/// Only accepts clean drafts where there is no concurrent editing, and all values are complete. Additionally, all revisions must equal the actual read-back value.
 ///
 /// @author kongweiguang
 #[test]
@@ -105,7 +105,7 @@ fn retry_requires_exact_full_settings_and_revision() {
     ));
 }
 
-/// 原始 TOML 注释变化会更换 revision，即使 watcher 解析出的 Settings 值未变也必须阻止旧管理器写入。
+/// Changes to the original TOML annotations will result in a change of revision. Even if the values specified in the Settings remain unchanged, the old manager must still be prevented from making any writes.
 ///
 /// @author kongweiguang
 #[test]
@@ -132,7 +132,7 @@ fn comment_only_revision_change_rejects_the_open_manager_baseline() {
     assert_eq!(recovery.failure_code, PublicErrorCode::Conflict);
 }
 
-/// 外部已改动 Agent 目录时同时保留打开基线和用户请求，并禁止读回后以旧草稿覆盖外部定义。
+/// When the agent directory has been modified externally, both the baseline version and the user-defined version should remain intact. Reading back data from the external definition is also prohibited, so that it cannot overwrite the previously defined version.
 ///
 /// @author kongweiguang
 #[test]
@@ -174,7 +174,7 @@ fn external_agent_change_is_preserved_and_blocks_retry() {
     ));
 }
 
-/// 基线未变时允许新提交；读回仅有非 Agent 偏好变化时仍可安全重试，且完整读回需与当前草稿一致。
+/// New submissions are allowed as long as the baseline remains unchanged. Retries can still be performed safely, provided that there are no changes in non-Agent preferences. Additionally, the retrieved data must be consistent with the current draft version.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn unchanged_agent_baseline_allows_retry_after_unrelated_settings_change() {
     ));
 }
 
-/// 同步拒绝可能没有来得及保存 recovery；首次读回应沿用窗口打开时的 A1 基线，而非 watcher 的 A2。
+/// If synchronization is rejected, it may not be possible to save the recovery data in time. The initial read response will use the A1 baseline at the time when the window was opened, rather than the A2 value set by the watcher.
 ///
 /// @author kongweiguang
 #[test]
@@ -268,7 +268,7 @@ fn missing_recovery_keeps_opening_baseline_after_external_agent_reload() {
     assert!(!retry_allowed);
 }
 
-/// 已有写入结果未知时，读回不得用新打开参数覆盖原提交的 baseline、请求和核对收据。
+/// When the writing results are unknown, reading back the data cannot overwrite the originally submitted baseline, requests, and verification receipts with new parameters.
 ///
 /// @author kongweiguang
 #[test]
@@ -325,7 +325,7 @@ fn existing_unknown_write_recovery_is_preserved_verbatim() {
     assert_eq!(preserved_readback.retry_allowed, readback.retry_allowed);
 }
 
-/// 自有 CAS 结果可推进管理器的版本链，watcher 的后续 revision 仍与该确认基线冲突。
+/// The available CAS results can be used to update the version chain of the manager. However, the subsequent revisions of the watcher still conflict with the confirmed baseline.
 ///
 /// @author kongweiguang
 #[test]

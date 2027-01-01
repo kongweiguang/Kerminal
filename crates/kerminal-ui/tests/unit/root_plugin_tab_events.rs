@@ -1,4 +1,4 @@
-//! 标签事件必须来自真实 Root 导航，并沿正式应用事件服务交付。
+//! The tag events must originate from the actual root navigation layer, and must be delivered via the official application event system.
 //! @author kongweiguang
 
 use super::*;
@@ -21,22 +21,22 @@ struct EventProcess {
 
 #[async_trait]
 impl PluginProcessPort for EventProcess {
-    /// 本回归没有反向进程调用，拒绝意外装配避免把缺失桥接误判为成功。
+    /// This regression does not involve reverse process calls. It prevents unexpected assembly from misjudging missing bridges as successful ones.
     fn register_host_router(&self, _: Weak<dyn PluginHostRouter>) -> AppResult<()> {
         Err(AppError::unsupported("测试不建立进程路由"))
     }
 
-    /// 订阅和正式发布共享固定代次，通知仍经过应用服务的代次检查。
+    /// Subscriptions and official releases of shared fixed generations are still subject to the generation check by the application service.
     fn state(&self, _: &RuntimePluginId) -> AppResult<PluginRuntimeState> {
         Ok(PluginRuntimeState::Ready { generation: 1 })
     }
 
-    /// 原生内存内容不启动外部进程，意外激活必须使测试失败。
+    /// The native memory contents do not trigger any external processes. Any accidental activation will inevitably lead to test failures.
     async fn activate(&self, _: &RuntimePluginId, _: Instant) -> AppResult<u64> {
         Err(AppError::unsupported("测试不启动进程"))
     }
 
-    /// 导航只需单向事件；拒绝 RPC 防止测试绕过发布路径。
+    /// The navigation only requires one-way events; rejecting RPC prevents tests from bypassing the release path.
     async fn call(
         &self,
         _: &RuntimePluginId,
@@ -49,7 +49,7 @@ impl PluginProcessPort for EventProcess {
         Err(AppError::unsupported("测试不调用进程"))
     }
 
-    /// 只记录事件服务实际交付的通知，测试自身不调用发布或队列接口。
+    /// Only records notifications related to actual deliveries by the event service. The test system does not call any publishing or queue-related interfaces.
     async fn notify(
         &self,
         _: &RuntimePluginId,
@@ -64,18 +64,18 @@ impl PluginProcessPort for EventProcess {
         Ok(())
     }
 
-    /// 测试不模拟进程回传；正式事件发布不应依赖此通道。
+    /// The test does not simulate process return; formal event publishing should not rely on this channel.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
         broadcast::channel(1).1
     }
 
-    /// 替身不持有系统资源，关闭不会伪造任何运行中进程的回收。
+    /// The substitute does not hold any system resources, and closing it will not cause any running processes to be corrupted.
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 实际打开、激活与重复刷新必须交付三个有序通知；测试窗口先取得模拟焦点，不绕过生产导航门禁。
+/// When the gate is actually opened, activated, and refreshed repeatedly, three sequential notifications must be delivered. The test window first acquires the simulated focus, without bypassing the production navigation gate.
 #[gpui_kit::test]
 fn root_navigation_publishes_ordered_tab_changes(app: &mut TestAppContext) {
     let provider = PluginId::new("fixture.recovery-provider").unwrap();

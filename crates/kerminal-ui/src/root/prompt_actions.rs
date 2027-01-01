@@ -1,4 +1,4 @@
-//! Shell 提示符导航与最近命令输出复制使用真实集成标记，不从屏幕文本推测边界。
+//! Shell prompt navigation and copying of recently executed commands are handled using real-time integration markers. Border boundaries are determined based on actual screen text, rather than inferred from text on the screen.
 //!
 //! @author kongweiguang
 
@@ -11,10 +11,10 @@ use super::RootView;
 #[path = "../../tests/unit/root_prompt_actions_wp3b.rs"]
 mod tests;
 
-/// 输出拷贝有界，避免大型结果无限占用界面进程和系统剪贴板。
+/// The output copies are limited in size, ensuring that large results do not occupy excessive resources on the interface or the system clipboard.
 const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
 
-/// 从同一快照的全部有效提示符计算相邻视口，滚动提交仍走 binding 的会话队列。
+/// Calculate adjacent viewports based on all valid prompts from the same snapshot. Scroll to submit, and the session queue will still follow the binding rules.
 ///
 /// @author kongweiguang
 fn adjacent_prompt_offset(
@@ -41,7 +41,7 @@ fn adjacent_prompt_offset(
 }
 
 impl RootView {
-    /// 提示符位置只取同代快照，实际滚动通过带 binding 的 FIFO 入队，避免跳到重连后的新会话。
+    /// The prompt position only takes snapshots of the same generation. In reality, data is enqueued through a FIFO with binding, to avoid jumping to the new session after reconnection.
     ///
     /// @author kongweiguang
     pub(super) fn jump_to_adjacent_prompt(&mut self, previous: bool, cx: &mut Context<Self>) {
@@ -68,7 +68,7 @@ impl RootView {
         }
     }
 
-    /// 读取前后核对 session generation，回执再核对原焦点，避免复制重连后新会话的输出。
+    /// Check the session generation before and after reading, and recheck the original focus in the reply form to avoid copying the output of new sessions after reconnection.
     ///
     /// @author kongweiguang
     pub(super) fn copy_last_command_output(&mut self, cx: &mut Context<Self>) {
@@ -131,7 +131,7 @@ impl RootView {
     }
 }
 
-/// 只有服务返回的上下文完整匹配才使用结果；相同 session ID 不代表重连前的目标仍有效。
+/// Only results that match the complete context returned by the service will be used. The same session ID does not mean that the target remains valid even after reconnection.
 ///
 /// @author kongweiguang
 fn binding_matches_context(

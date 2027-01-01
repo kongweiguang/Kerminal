@@ -1,4 +1,4 @@
-//! 关键词高亮规则列表与单规则编辑器。
+//! List of keyword highlighting rules and individual rule editors.
 //!
 //! @author kongweiguang
 
@@ -37,12 +37,12 @@ use super::{
     panel::terminal::{KEYWORD_RULE_LIMIT, KeywordPresetNotice, parse_hex_color},
 };
 
-/// 关键词高亮在内容区宽于该 `rem` 阈值时启用左右双栏，窄窗或高缩放下自动堆叠。
+/// When the keyword highlighting in the content area exceeds the `rem` threshold, dual-column display will be enabled for both the left and right sides. In cases where the window width is narrow or the zoom level is high, the keywords will automatically stack together.
 const KEYWORD_WIDE_BREAKPOINT_REMS: f32 = 52.0;
-/// 规则行前导摘要组最小宽度，避免窄列表将规则模式与备注压成极窄竖条。
+/// The minimum width of the summary group before each rule entry is set this way, ensuring that even narrow lists won’t compress the rule details and comments into extremely narrow vertical lines.
 const KEYWORD_ROW_LEADING_MIN_WIDTH_REMS: f32 = 10.0;
 
-/// main 的八个色板值分别提供浅深主题预览，列表顺序与持久规则顺序一致。
+/// The eight color values of the “main” palette provide preview images for light and dark themes. The order of these values corresponds to the order of the persistent rules.
 ///
 /// @author kongweiguang
 const PRESET_STYLES: [TerminalKeywordHighlightStyle; 8] = [
@@ -74,10 +74,13 @@ struct KeywordRuleDragPreview {
     pattern: String,
 }
 
-/// GPUI 先更新子区偏移再派发此监听器，行单位必须采用子区绘制时的行高还原原偏移。
-/// 仅在子区原本还能沿该方向滚动时阻止外层同步滚动。
-/// 分数布局中的 f32 偏移还原存在舍入误差，边界保留千分之一逻辑像素余量。
-/// 已到边界则让滚轮自然传给正文，避免用户必须把指针移出列表或编辑区才能继续浏览。
+/// In GPUI, the sub-area offset is updated first, and then the listener is distributed. The row
+/// height used for drawing in the sub-area must be restored to the original offset. Outer
+/// synchronization scrolling is only prevented when the sub-area can still scroll in that
+/// direction. In a fractional layout, the f32 offset has rounding errors, and a margin of
+/// one-thousandth of a logical pixel is reserved at the boundaries. When the boundary is reached,
+/// the wheel gesture is allowed to directly affect the main content, avoiding the need for users to
+/// move the pointer out of the list or editing area to continue browsing.
 ///
 /// @author kongweiguang
 fn route_keyword_scroll(
@@ -99,7 +102,7 @@ fn route_keyword_scroll(
 }
 
 impl Render for KeywordRuleDragPreview {
-    /// 拖动时显示被移动的规则文本，复用应用语义浮层令牌，避免只有空占位框或与壁纸/主题脱节。
+    /// When dragging, the text of the rule that is being moved will be displayed. This reuse of semantic floating tokens helps to avoid situations where there are only empty placeholder boxes or when the design does not match the wallpaper/theme.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -117,7 +120,7 @@ impl Render for KeywordRuleDragPreview {
     }
 }
 
-/// 带右上角字数计数的规则编辑字段容器，保持与标准 `settings_field` 相同的标签层级与前缘。
+/// Container for the rule-based counting of characters at the top right corner. It maintains the same tag hierarchy and structure as the standard `settings_field` format.
 ///
 /// @author kongweiguang
 fn keyword_counter_field(
@@ -150,7 +153,7 @@ fn keyword_counter_field(
         .child(control)
 }
 
-/// 动作选项固定顺序，显示文本与持久化枚举分离。
+/// The order of action options is fixed, and the displayed text is separated from the persistent enumeration.
 /// @author kongweiguang
 fn trigger_options() -> [TerminalKeywordTriggerAction; 3] {
     [
@@ -160,7 +163,7 @@ fn trigger_options() -> [TerminalKeywordTriggerAction; 3] {
     ]
 }
 
-/// 保持列表和编辑器的动作名称一致。
+/// Ensure that the action names in the list are consistent with those in the editor.
 /// @author kongweiguang
 fn trigger_label(action: TerminalKeywordTriggerAction) -> gpui_kit::SharedString {
     match action {
@@ -170,7 +173,7 @@ fn trigger_label(action: TerminalKeywordTriggerAction) -> gpui_kit::SharedString
     }
 }
 
-/// 预设分组的双语名称只用于菜单/说明，不写入持久化规则。
+/// The bilingual names of preset groups are only used in menus/information texts, and are not stored in persistent rules.
 ///
 /// @author kongweiguang
 fn preset_group_names(id: KeywordHighlightPresetGroupId) -> (&'static str, &'static str) {
@@ -181,7 +184,7 @@ fn preset_group_names(id: KeywordHighlightPresetGroupId) -> (&'static str, &'sta
     }
 }
 
-/// 菜单展示前预计算的单组状态；渲染阶段只复制三个轻量值，不克隆规则集合或字符串。
+/// A pre-calculated set of states before the menu is displayed; during the render phase, only three lightweight values are copied, without cloning the rule set or strings.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -190,7 +193,7 @@ struct PresetMenuState {
     missing: usize,
 }
 
-/// 从现有规则一次计算三组剩余待添加条数，供菜单显示及已全部添加勾选态。
+/// Based on the existing rules, three groups of remaining items to be added are calculated at once. These values are then used for menu display, along with indicating that all items have been added.
 ///
 /// @author kongweiguang
 fn preset_menu_states(existing: &[TerminalKeywordHighlightRule]) -> [PresetMenuState; 3] {
@@ -203,7 +206,7 @@ fn preset_menu_states(existing: &[TerminalKeywordHighlightRule]) -> [PresetMenuS
     })
 }
 
-/// 菜单标签统一显示「日志级别（推荐）」与剩余条数；已全部添加由勾选列显示 ✓。
+/// The menu label now displays both “Log Level (Recommended)” and the remaining quantities of items available. All items that have been selected are marked with a checkmark to indicate they have been added to the list.
 ///
 /// @author kongweiguang
 fn preset_import_menu_label(state: PresetMenuState) -> gpui_kit::SharedString {
@@ -229,7 +232,7 @@ fn preset_import_menu_label(state: PresetMenuState) -> gpui_kit::SharedString {
     }
 }
 
-/// 复用共享下拉菜单表面构造三个分组入口；导入操作携带窗口以便空状态卸载时交接焦点。
+/// The shared dropdown menu is structured into three groups for easy access. The import operation includes a window to facilitate the unmount process when the system is in an empty state.
 ///
 /// @author kongweiguang
 fn preset_import_menu_button(
@@ -268,7 +271,7 @@ fn preset_import_menu_button(
         .into_any_element()
 }
 
-/// 新建规则尚无列表行，动作必须随编辑草稿一起提交或取消。
+/// The new rule does not have any list entries yet. The actions must be submitted or canceled along with the draft editing.
 ///
 /// @author kongweiguang
 fn trigger_draft_picker(
@@ -317,8 +320,12 @@ fn trigger_draft_picker(
 }
 
 impl PreferencesPanel {
-    /// 全出血主从布局：顶部统一细线页头承载总开关、规则计数与新建入口，下方按实际内容宽度切换左右分栏或上下堆叠，
-    /// 两侧独立滚动并保留固定底部操作栏；列表行滚轮按预绘行高路由，子区未到边界时不带动外层滚动。
+    /// Full bleeding master-slave layout: The top section features a thin-line header that houses
+    /// the main switch, rule count, and new entry button. Below, columns are arranged left-to-right
+    /// or stacked vertically depending on the content width. Both sides allow independent
+    /// scrolling, while a fixed bottom toolbar remains intact. The list row scroll bar adjusts to
+    /// the pre-drawn row height; when the sub-area does not reach the boundary, the outer scroll is
+    /// not triggered.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn render_keyword_highlights(
@@ -331,7 +338,7 @@ impl PreferencesPanel {
             return self.render_settings_loading(theme);
         };
 
-        // 直接复用 `settings_content_width` 同步判定宽度断点，避免每帧注册 `on_next_frame` 回调导致首帧抖动与 render 副作用。
+        // Directly reuse `settings_content_width` for synchronization to determine the break point, thereby avoiding the need to register `on_next_frame` callbacks for each frame, which could lead to jitter in the first frame and side effects during rendering.
         let wide = settings_content_width(&self.content_scroll, window)
             >= window.rem_size().as_f32() * KEYWORD_WIDE_BREAKPOINT_REMS;
         let keyword_settings = settings.terminal.keyword_highlights;
@@ -513,8 +520,10 @@ impl PreferencesPanel {
                                     .disabled(locked)
                                     .label(crate::locale::text("功能总开关", "Enable highlights"))
                                     .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                                        // 总开关变化即视为新操作，清除可能矛盾的历史导入成功提示；
-                                        // 在途批次身份仍保留，由回执按权威规则集合核对真实落盘数。
+                                        // A change in the master switch is considered a new operation. Any
+                                        // conflicting historical import success messages should be cleared. The
+                                        // status of ongoing batches remains intact, and the actual number of items
+                                        // persisted to disk is verified according to authoritative rules.
                                         panel.clear_keyword_preset_notice();
                                         panel.edit_settings(
                                             |settings| {
@@ -814,9 +823,11 @@ impl PreferencesPanel {
         )
     }
 
-    /// 列表条目只操作持久规则；编辑器草稿字段仅通过其独立保存按钮提交。
-    /// 两行摘要按内容撑高，列表滚动时不压缩行高；同时通过前导摘要组与尾随动作组自动折行，
-    /// 保证窄列表下摘要永不被动作按钮挤碎。
+    /// List items only affect persistent rules. The editor’s draft section can only be submitted
+    /// using the separate save button. Two-line summaries are indented according to their content;
+    /// line spacing is not compressed during list scrolling. Additionally, line breaking is
+    /// performed automatically through leading and trailing action groups, ensuring that summaries
+    /// never get squeezed between action buttons when displayed in narrow lists.
     ///
     /// @author kongweiguang
     fn render_keyword_rule_row(
@@ -1067,9 +1078,12 @@ impl PreferencesPanel {
             }))
     }
 
-    /// 编辑字段独立滚动，固定底部操作区保证窄窗和自定义色板展开时仍可保存。
-    /// 行滚轮按预绘行高还原真实偏移，避免样式继承导致错误的边界判断。
-    /// 等待 CAS 时锁定编辑字段，避免在回执确认前改变同一提交会话。
+    /// The editing fields are displayed independently, with a fixed bottom area for operations,
+    /// ensuring that they can still be saved when the narrow window and custom color palettes are
+    /// expanded. The row scrollbar restores the true offset based on the pre-drawn row height,
+    /// preventing incorrect boundary judgments due to style inheritance. The editing fields are
+    /// locked during the CAS wait period, avoiding changes to the same submission session before
+    /// confirmation.
     ///
     /// @author kongweiguang
     fn render_keyword_rule_editor(
@@ -1667,7 +1681,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 匹配模式使用 main 的中性分段选中态，共享同一草稿入口而不引入独立保存动作。
+/// The matching mode utilizes the neutral selection state of the “main” segment. Both entities share the same draft entry point, without the need for separate save actions.
 ///
 /// @author kongweiguang
 fn mode_button(
@@ -1696,7 +1710,7 @@ fn mode_button(
         }))
 }
 
-/// 无备注、文本、整词和正则在列表及搜索中使用同一人类可读标签。
+/// In lists and searches, there are no notes, texts, or special characters. All items use the same human-readable label for identification.
 ///
 /// @author kongweiguang
 fn match_mode_label(mode: TerminalKeywordHighlightMatchMode) -> &'static str {
@@ -1707,7 +1721,7 @@ fn match_mode_label(mode: TerminalKeywordHighlightMatchMode) -> &'static str {
     }
 }
 
-/// 将浅深主题预览并排绘制在稳定方形区域内，不因颜色值变化挤动规则行。
+/// The light and dark themes are displayed side by side within a stable square area. The rows remain intact, regardless of changes in color values.
 ///
 /// @author kongweiguang
 fn color_pair_swatch(foreground: gpui_kit::Hsla, background: gpui_kit::Hsla) -> impl IntoElement {
@@ -1735,7 +1749,7 @@ fn color_pair_swatch(foreground: gpui_kit::Hsla, background: gpui_kit::Hsla) -> 
         )
 }
 
-/// 按当前应用明暗主题取规则对应的预设或自定义色对，确保终端效果预览与实际终端着色一致。
+/// Use the preset or custom color pairs specified by the current application’s lighting theme to ensure that the visual effects in the preview match those in the actual terminal.
 ///
 /// @author kongweiguang
 fn preview_colors(
@@ -1750,7 +1764,7 @@ fn preview_colors(
     }
 }
 
-/// 规则列表的颜色标记同时解析自适应浅色/深色色板；非法十六进制值安全回退到默认黄板而不触发 panic。
+/// The color markers in the rule list also support parsing of adaptive light/dark color palettes. Invalid hexadecimal values will safely fall back to the default yellow background without triggering a panic.
 ///
 /// @author kongweiguang
 fn rule_swatch_colors(
@@ -1791,7 +1805,7 @@ fn rule_swatch_colors(
     )
 }
 
-/// 颜色重置按钮只在已设置的单个字段上可用，保留其他主题和颜色值。
+/// The Color Reset button is available only for the individual field that has been selected. Other themes and color values remain unchanged.
 ///
 /// @author kongweiguang
 fn target_color_is_unset(
@@ -1801,7 +1815,7 @@ fn target_color_is_unset(
     target.setting_value(rule.custom_colors.as_ref()).is_none()
 }
 
-/// 给色板按钮的提示使用 main 同一中文名，英文 locale 下也保持可读。
+/// The prompt for the color palette button uses the same Chinese name as in the main interface. This makes it easy to read even in English-speaking environments.
 ///
 /// @author kongweiguang
 fn style_label(style: TerminalKeywordHighlightStyle) -> &'static str {
@@ -1818,7 +1832,7 @@ fn style_label(style: TerminalKeywordHighlightStyle) -> &'static str {
     }
 }
 
-/// 返回 main 的双主题八色值，正则/文本字段不参与颜色解析。
+/// Return the dual-themed eight-color values for the main topic. Regular expression/text fields are not involved in the color parsing process.
 ///
 /// @author kongweiguang
 fn style_palette(

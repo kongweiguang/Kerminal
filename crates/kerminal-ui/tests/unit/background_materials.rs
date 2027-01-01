@@ -1,4 +1,4 @@
-//! 背景材料投影边界测试。
+//! Background material projection boundary testing.
 //!
 //! @author kongweiguang
 
@@ -7,21 +7,21 @@ use gpui_kit::{WindowAppearance, WindowBackgroundAppearance};
 use kerminal_application::preferences::{AppColorScheme, ThemeMode, WindowBackdrop};
 
 impl ThemeTokens {
-    /// 旧有组件测试采用默认色板，生产入口始终使用完整的配色身份。
+    /// For testing existing components, the default color scheme is used. For production environments, the full color configuration is always applied.
     ///
     /// @author kongweiguang
     pub(crate) fn for_appearance(appearance: WindowAppearance) -> Self {
         Self::for_scheme(appearance, ThemeMode::System, AppColorScheme::Kerminal)
     }
 
-    /// 保持既有材料测试的默认配色语义，避免为测试向生产模块加入闲置入口。
+    /// Maintain the default color scheme used for testing existing materials. Avoid adding any unnecessary interfaces for testing purposes in the production module.
     ///
     /// @author kongweiguang
     pub(crate) fn for_mode(appearance: WindowAppearance, mode: ThemeMode) -> Self {
         Self::for_scheme(appearance, mode, AppColorScheme::Kerminal)
     }
 
-    /// 从基色投影材料，测试不能复用已降低透明度的表面。
+    /// For base color projection materials, it is necessary to ensure that surfaces with reduced transparency cannot be reused.
     ///
     /// @author kongweiguang
     fn for_dark_with_materials(dark: bool, settings: BackgroundMaterialSettings) -> Self {
@@ -29,7 +29,7 @@ impl ThemeTokens {
     }
 }
 
-/// 不透明且无壁纸时，所有表面保持精确实色（alpha = 1.0）且窗口采用原生 Opaque 模式。
+/// When the screen is opaque and lacks wallpapers, all surfaces remain accurately colored (alpha = 1.0). In this case, the window uses native Opaque mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn opaque_window_without_wallpaper_preserves_exact_solid_palette() {
     assert!(!materials.image_visible);
 }
 
-/// 有壁纸且窗口 100% 不透明时只让全视口底色保持不透明，工作区材料必须透出图片。
+/// When there is a wallpaper and the window is 100% opaque, only the background color of the full viewport should remain opaque. The materials in the workspace must be transparent enough to show through the image.
 #[test]
 fn wallpaper_materials_keep_only_the_root_base_opaque() {
     let theme = ThemeTokens::for_dark_with_materials(
@@ -90,7 +90,7 @@ fn wallpaper_materials_keep_only_the_root_base_opaque() {
     assert_eq!(materials.image_opacity, 1.0);
 }
 
-/// 窗口透明度低于 100% 时按单一表面归属投影，不叠加 root_base / shell，并正确映射平台背景材质。
+/// When the window transparency is less than 100%, projection should be performed based on a single surface. No overlay of root_base/shell is required, and the platform background material should be mapped correctly.
 ///
 /// @author kongweiguang
 #[test]
@@ -126,7 +126,7 @@ fn reduced_window_opacity_marks_compositing_as_translucent() {
     }
 }
 
-/// 同时启用壁纸与透明窗口时，图片透明度与遮罩同步随窗口透明度缩放，确保仍可透出桌面。
+/// When both the wallpaper and transparent windows are enabled, the transparency of the images will scale automatically with the transparency of the windows. This ensures that the images still remain visible on the desktop.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn wallpaper_with_reduced_window_opacity_scales_image_and_veil() {
     assert!(materials.image_veil > 0.0 && materials.image_veil < 0.60);
 }
 
-/// 多次应用同一设置从不透明色板重新投影，避免浅深切换和保存后 alpha 累乘。
+/// Applying the same settings multiple times to the transparency palette prevents sudden changes in brightness and avoids issues related to alpha multiplication after saving changes.
 #[test]
 fn material_projection_is_idempotent_from_base_palette() {
     let settings = BackgroundMaterialSettings {
@@ -173,7 +173,7 @@ fn material_projection_is_idempotent_from_base_palette() {
     assert!(first.image_veil > 0.0);
 }
 
-/// 嵌套内容容器不能累加宿主的透明材质；浮层、字段与正文颜色仍须保持可读。
+/// The nested content container cannot accumulate the transparent material of the host; the color of the overlay, fields, and text still needs to be readable.
 ///
 /// @author kongweiguang
 #[test]
@@ -220,7 +220,7 @@ fn tool_content_leaves_surface_compositing_to_its_host() {
     }
 }
 
-/// 工作台局部配色不能重复降低材质透明度，也不能因跟随系统主题而污染原始令牌。
+/// The color scheme used for the workbench should not be repeated. The transparency of the material should also not be reduced. Additionally, the colors chosen should not interfere with the original theme of the system.
 ///
 /// @author kongweiguang
 #[test]
@@ -241,7 +241,7 @@ fn workbench_palette_preserves_material_alpha_in_all_theme_modes() {
     }
 }
 
-/// 无背景滤镜的平台必须遮住底层正文；同一共享令牌同时约束菜单、弹框和自由工具窗。
+/// Platforms with no background filters must conceal the underlying text. The same sharing token can be used to control menus, pop-ups, and free tools simultaneously.
 ///
 /// @author kongweiguang
 #[test]
@@ -259,7 +259,7 @@ fn floating_surfaces_keep_content_readable_without_a_backdrop_filter() {
     }
 }
 
-/// 桌面窗口初始化使用的公开投影入口必须与 `BackgroundMaterials::project` 保持单一真源。
+/// The public API used for initializing desktop windows must have a single origin associated with `BackgroundMaterials::project`.
 ///
 /// @author kongweiguang
 #[test]
@@ -289,8 +289,11 @@ fn window_background_for_settings_matches_material_projection() {
     );
 }
 
-/// `kerminal_ui::init` 注册的根表面插件在不修改 vendored `gpui-component` 的前提下，
-/// 保证非不透明窗口（透明/系统模糊）首帧及切换时根表面均为透明，不透明窗口保持主题实色。
+/// The registered root surface plugin for `kerminal_ui::init` ensures that, without modifying the
+/// vendored `gpui-component` plugin, non-transparent windows (such as transparent/system-filtered
+/// ones) will have a transparent root surface during the first frame, and remain transparent during
+/// transitions between different states. Transparent windows, however, continue to display the
+/// original color scheme of the theme.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

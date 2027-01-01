@@ -1,4 +1,4 @@
-//! 远端分辨率、视图缩放和系统快捷键菜单。
+//! Menus for remote resolution, view scaling, and system shortcuts.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_application::connections::rdp_session::{
 
 use super::{content::RdpScaleMode, view::RdpSessionView};
 
-/// 远端尺寸与本地缩放分别展示，避免固定分辨率被误认成自动调整。
+/// Remote size and local scaling are displayed separately, so a fixed resolution is never mistaken for auto-fit.
 pub(super) fn display_button(
     view: &RdpSessionView,
     cx: &mut Context<RdpSessionView>,
@@ -115,7 +115,7 @@ pub(super) fn display_button(
         })
 }
 
-/// 临时扫描码按逆序释放，已有按键保持原状；发送失败时保留未释放键供失焦清理。
+/// Temporary scancodes are released in reverse order and existing keys are left untouched; on send failure the unreleased keys are kept for blur cleanup.
 pub(super) fn send_windows_shortcut(
     view: &mut RdpSessionView,
     scancode: u8,
@@ -180,7 +180,7 @@ pub(super) fn send_windows_shortcut(
     }
 }
 
-/// 常用组合键通过菜单显式发送；Windows 桌面和锁屏无需修改引擎契约。
+/// Common key combinations are sent explicitly through the menu; Windows desktop and lock screen require no engine contract changes.
 pub(super) fn shortcuts_button(
     view: &RdpSessionView,
     compact: bool,
@@ -232,8 +232,8 @@ pub(super) fn shortcuts_button(
         })
 }
 
-/// 按钮共用于普通工具栏和悬浮栏，捕获状态仍由会话实体唯一持有。
-/// 快捷键锁定属于模式开关而非表单提交，用 ghost + selected/toggled 表达开启态并保留可读无障碍状态。
+/// Buttons are shared by the normal toolbar and the floating bar; capture state is still uniquely owned by the session entity.
+/// Shortcut locking is a mode toggle rather than a form submission, expressed with ghost + selected/toggled for the enabled state while preserving a readable accessible state.
 ///
 /// @author kongweiguang
 pub(super) fn capture_button(
@@ -268,7 +268,7 @@ pub(super) fn capture_button(
         }))
 }
 
-/// 窗口操作只改变展示位置；会话及其生命周期始终由原内容宿主持有。
+/// Window operations only change display placement; the session and its lifecycle are always owned by the original content host.
 pub(super) fn detach_button(view: &RdpSessionView, cx: &mut Context<RdpSessionView>) -> Button {
     let detached = view.detached;
     let label = if detached {
@@ -295,7 +295,7 @@ pub(super) fn detach_button(view: &RdpSessionView, cx: &mut Context<RdpSessionVi
     .on_click(cx.listener(|view, _, window, cx| view.request_detached(window, cx)))
 }
 
-/// 隐藏状态进入工作区快照；恢复按钮复用同一写入通知和实体。
+/// Hidden state enters the workspace snapshot; the restore button reuses the same write notification and entity.
 pub(super) fn toolbar_visibility_button(hidden: bool, cx: &mut Context<RdpSessionView>) -> Button {
     let label = if hidden {
         crate::locale::text("展开工具栏", "Show toolbar")
@@ -324,7 +324,7 @@ pub(super) fn toolbar_visibility_button(hidden: bool, cx: &mut Context<RdpSessio
     }))
 }
 
-/// 同一动作用于进入和退出；文案与提示明确其快捷键及当前方向。
+/// The same action enters and exits; copy and tooltip make its shortcut and current direction explicit.
 pub(super) fn fullscreen_button(
     view: &RdpSessionView,
     compact: bool,

@@ -1,4 +1,4 @@
-//! 原生主窗口的 GPUI 事件观察、离屏恢复和有界持久化桥接。
+//! It supports GPUI event monitoring, off-screen restoration, and bounded persistence bridging capabilities.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ const DEFAULT_WINDOW_RECT: WindowRect = WindowRect {
     height: 820,
 };
 
-/// 将 GPUI 订阅保存在 app 全局中，防止窗口生命周期内观察器被提前释放。
+/// Save the GPUI subscription within the app’s global settings, to prevent observers from being released prematurely during the window’s lifecycle.
 pub struct WindowStateBinding {
     handle: WindowStateHandle,
     _subscriptions: Vec<Subscription>,
@@ -39,7 +39,7 @@ pub struct WindowStateBinding {
 
 impl Global for WindowStateBinding {}
 
-/// 可克隆的窗口状态写入句柄，由 desktop 在同一 shutdown deadline 下显式 flush。
+/// The handle of the cloneable window state is written, and the desktop explicitly flushes it within the same shutdown deadline.
 #[derive(Clone)]
 pub struct WindowStateHandle {
     controller: Arc<WindowStateController>,
@@ -69,7 +69,7 @@ struct VisibilityState {
 }
 
 impl WindowStateBinding {
-    /// 订阅窗口与侧栏状态并共用 CAS 写入器，保证窗口几何和导航状态不会相互覆盖。
+    /// The subscription window and sidebar are configured to share the same CAS writer. This ensures that the geometry of the window and its navigation elements do not overlap with each other.
     /// @author kongweiguang
     pub fn install(
         root: &mut RootView,
@@ -178,14 +178,14 @@ impl WindowStateBinding {
         }
     }
 
-    /// 给 desktop 获取独立的 flush 句柄；GPUI observer 的订阅仍由 Global 保活。
+    /// Giving the desktop an independent flush handle; the subscription to GPUI observers is still maintained by Global.
     pub fn handle(&self) -> WindowStateHandle {
         self.handle.clone()
     }
 }
 
 impl WindowStateHandle {
-    /// 平台异常时保留最后有效状态；克隆快照使侧栏集合不跨线程共享可变引用。
+    /// Retains the last valid state in case of platform abnormalities; cloning snapshots ensures that the sidebar collection does not share mutable references across threads.
     /// @author kongweiguang
     fn snapshot(&self) -> WindowStateSnapshot {
         self.controller
@@ -195,7 +195,7 @@ impl WindowStateHandle {
             .unwrap_or_else(|_| default_snapshot())
     }
 
-    /// 在普通交互和退出前捕获导航视图，滚动条拖动也能在退出时可靠保存。
+    /// It’s possible to capture the navigation view before completing normal interactions or exiting the application. Scrolling the sidebar can also ensure that the state is properly saved upon exit.
     /// @author kongweiguang
     pub fn capture_navigation(&self, root: &RootView, cx: &mut Context<RootView>) {
         let Some(navigation) = root.host_navigation_entity() else {
@@ -209,7 +209,7 @@ impl WindowStateHandle {
         self.capture(snapshot, cx);
     }
 
-    /// 将 bounds 变更合并为单个有界 debounce；后续 CAS 由共享 ApplicationTaskExecutor 执行。
+    /// The boundaries have been merged into a single, bounded debounce function. Subsequent CAS operations will be performed by the shared ApplicationTaskExecutor.
     fn capture(&self, snapshot: WindowStateSnapshot, cx: &mut Context<RootView>) {
         if !snapshot.normal_bounds.is_valid() {
             return;
@@ -253,7 +253,7 @@ impl WindowStateHandle {
         }
     }
 
-    /// 把最后一个待写快照提交完成；desktop 用同一个绝对 deadline 限制此 future 与宿主关闭。
+    /// Submit the last snapshot that needs to be written; use the same absolute deadline to limit this future and the host’s closure.
     pub async fn flush(&self) -> AppResult<()> {
         loop {
             let (wait_for_worker, should_run) = {
@@ -271,7 +271,7 @@ impl WindowStateHandle {
                 if state.worker_running {
                     (state.completed.clone(), false)
                 } else {
-                    // 退出路径允许重试一次先前失败的 CAS；持久化层仍以原 revision 拒绝未知覆盖。
+                    // The exit path allows for one additional attempt to process the CAS that failed previously. The persistence layer still rejects any unknown overwrites using the original revision number.
                     state.failure = None;
                     state.worker_running = true;
                     state.completed = CancellationToken::new();
@@ -285,7 +285,7 @@ impl WindowStateHandle {
         }
     }
 
-    /// 仅经共享 runtime 完成 CAS；克隆当前快照使并发侧栏变化能够排入下一代写入。
+    /// The CAS is only completed through the shared runtime. Cloning the current snapshot allows changes on the concurrent sidebar to be queued for subsequent writes.
     /// @author kongweiguang
     async fn persist_pending(&self) -> AppResult<()> {
         loop {
@@ -356,7 +356,7 @@ impl WindowStateHandle {
         }
     }
 
-    /// 结束唯一 writer 并唤醒显式 flush 等待者，错误时保留安全摘要供后续关窗门禁展示。
+    /// End the only writer process and wake up all explicit flush waiters. In case of an error, retain the security summary for subsequent window and gate operations.
     fn finish_worker(&self, failure: Option<String>) {
         if let Ok(mut state) = self.controller.state.lock() {
             if let Some(message) = failure {
@@ -368,7 +368,7 @@ impl WindowStateHandle {
     }
 }
 
-/// 读取恢复快照并把离屏窗口移到可用显示器；没有有效记录时沿用 GPUI 默认布局。
+/// Read the snapshot and move the off-screen window to an available monitor; if there is no valid record, use the default layout of GPUI.
 pub fn restored_window_bounds(load: &WindowStateLoad, cx: &App) -> Option<WindowBounds> {
     let WindowStateLoad::Restored { snapshot, .. } = load else {
         return None;
@@ -385,7 +385,7 @@ pub fn restored_window_bounds(load: &WindowStateLoad, cx: &App) -> Option<Window
     })
 }
 
-/// 至少保留可抓取的标题栏区域；否则按 primary display 重新居中，避免拔屏后窗口失联。
+/// At least keep the title bar area visible; otherwise, re-center the window according to the primary display setting, to prevent the window from becoming disconnected after the screen is detached.
 pub fn restore_rect_for_displays(rect: WindowRect, displays: &[WindowRect]) -> WindowRect {
     let Some(primary) = displays
         .first()
@@ -429,12 +429,12 @@ pub fn restore_rect_for_displays(rect: WindowRect, displays: &[WindowRect]) -> W
     }
 }
 
-/// 显示器可见区域只需非零面积，避免低分辨率或工作区裁切时失去恢复目标。
+/// The visible area of the monitor should be non-zero, to avoid losing the recovery target when the low resolution or workspace is cut off.
 fn display_has_area(display: WindowRect) -> bool {
     display.width > 0 && display.height > 0
 }
 
-/// 先限制窗口尺寸到主显示器可视区域，再检查标题栏条带是否有可操作的屏幕交集。
+/// First, limit the window size to the visible area of the main monitor. Then, check whether there is any screen area where the title bar strips can be operated on.
 fn clamp_rect_to_display(rect: WindowRect, display: WindowRect) -> WindowRect {
     let width = rect.width.min(display.width).max(1);
     let height = rect.height.min(display.height).max(1);
@@ -446,7 +446,7 @@ fn clamp_rect_to_display(rect: WindowRect, display: WindowRect) -> WindowRect {
     }
 }
 
-/// 只把窗口顶部标题栏条带与可视显示区域的交集作为可恢复判断，避免主体露出但标题栏离屏。
+/// Only the intersection between the title bar at the top of the window and the visible display area is considered valid for recovery purposes. This ensures that the main content remains hidden, while the title bar remains visible on the screen.
 fn titlebar_intersects(rect: WindowRect, display: WindowRect) -> bool {
     let left = i64::from(rect.x).max(i64::from(display.x));
     let right = (i64::from(rect.x) + i64::from(rect.width))
@@ -457,7 +457,7 @@ fn titlebar_intersects(rect: WindowRect, display: WindowRect) -> bool {
     right - left >= MIN_VISIBLE_TITLEBAR_WIDTH && bottom - top >= MIN_VISIBLE_TITLEBAR_HEIGHT
 }
 
-/// 将 GPUI 现有 visible_bounds 转为纯几何 DTO，平台查询只发生在创建窗口的 UI callback。
+/// Convert the existing visible bounds of GPUI into pure geometric DTOs. Platform queries will only occur during the UI callback when windows are created.
 fn display_visible_rects(cx: &App) -> Vec<WindowRect> {
     let displays = cx.displays();
     let primary_id = cx.primary_display().map(|display| display.id());
@@ -477,7 +477,7 @@ fn display_visible_rects(cx: &App) -> Vec<WindowRect> {
     rects
 }
 
-/// 将显示器矩形转换为 GPUI WindowBounds，保持窗口位置与尺寸采用同一像素坐标系。
+/// Convert the display rectangle into GPUI WindowBounds format. Keep the window’s position and size using the same pixel coordinate system.
 fn gpui_bounds(rect: WindowRect) -> Bounds<Pixels> {
     Bounds {
         origin: point(px(rect.x as f32), px(rect.y as f32)),
@@ -485,8 +485,10 @@ fn gpui_bounds(rect: WindowRect) -> Bounds<Pixels> {
     }
 }
 
-/// 读取当前 GPUI 几何与最大化/全屏状态；后两种 bounds 是 GPUI 的还原矩形，转换失败时只保留上一份正常矩形。
-/// 窗口几何事件只更新几何部分，保留同一写入队列中的侧栏状态。
+/// Read the current GPUI geometry and the maximum/minimum window size settings. The latter two
+/// values represent the restore rectangle of the GPUI interface. If the conversion fails, only the
+/// last valid rectangle will be retained. Only the geometry information is updated; the status of
+/// the sidebar remains unchanged.
 /// @author kongweiguang
 fn snapshot_from_window(window: &Window, previous: WindowStateSnapshot) -> WindowStateSnapshot {
     let bounds = window.window_bounds();
@@ -515,7 +517,7 @@ fn snapshot_from_window(window: &Window, previous: WindowStateSnapshot) -> Windo
     }
 }
 
-/// 首次启动不预设侧栏状态，让目录读取后依据真实分组数量决定默认展开。
+/// When starting up for the first time, no preset status is assigned to the sidebars. Instead, the default layout is determined based on the actual number of groups in the directory.
 /// @author kongweiguang
 fn default_snapshot() -> WindowStateSnapshot {
     WindowStateSnapshot {
@@ -526,7 +528,7 @@ fn default_snapshot() -> WindowStateSnapshot {
     }
 }
 
-/// 仅把有限坐标转换为整数像素，异常平台结果保留调用方提供的上一有效矩形。
+/// Only the limited coordinates are converted to integer pixels. For exceptional platform results, the previous valid rectangle provided by the caller is retained.
 fn rect_from_bounds(bounds: Bounds<Pixels>) -> Option<WindowRect> {
     let x = f32::from(bounds.origin.x);
     let y = f32::from(bounds.origin.y);
@@ -544,7 +546,7 @@ fn rect_from_bounds(bounds: Bounds<Pixels>) -> Option<WindowRect> {
     rect.is_valid().then_some(rect)
 }
 
-/// 把 GPUI 窗口真实可见与激活状态映射到通知策略，不从托盘动作推断窗口仍在前台。
+/// Map the true visibility and activation state of the GPUI window to the notification strategy. Do not infer that the window is still in the foreground based on tray actions.
 fn apply_notification_visibility(
     notifications: &Option<Arc<DesktopNotificationService>>,
     state: Arc<Mutex<VisibilityState>>,

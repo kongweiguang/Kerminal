@@ -1,4 +1,4 @@
-//! 分屏命令栏维护按 Tab 投影的草稿与动作意图，终端写入统一由工作台动作链执行。
+//! The split-view command bar maintains per-Tab projected drafts and action intents; terminal writes are uniformly executed by the workbench action chain.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use kerminal_domain::identity::{PaneId, TabId};
 use super::{WorkspaceBroadcastTargetMode, broadcast_draft_error};
 use crate::theme::ThemeTokens;
 
-/// Root 每次渲染投影一份有界展示状态；异步执行和业务校验仍由 Root 持有。
+/// Root projects one bounded display state per render; async execution and business validation stay owned by Root.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -44,7 +44,7 @@ pub(crate) struct WorkspaceBroadcastBarProjection {
     pub status_is_error: bool,
 }
 
-/// Root 投影当前 Tab 的 pane 展示和可选状态；组件不从 pane 自行读取运行态。
+/// Root projects the current Tab's pane display and optional state; the component never reads runtime state from panes itself.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -58,7 +58,7 @@ pub(crate) struct WorkspaceBroadcastTargetProjection {
     pub current: bool,
 }
 
-/// 每个目标单独投影发送确定性，避免部分失败被汇总成全成功。
+/// Each target projects send certainty individually, so partial failures are never aggregated into full success.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,7 +67,7 @@ pub(crate) struct WorkspaceBroadcastDeliveryProjection {
     pub state: String,
 }
 
-/// 工具栏事件只携带稳定 Tab 身份与用户意图；Root 在异步边界重新检查目标代次。
+/// Toolbar events carry only stable Tab identity and user intent; Root re-checks target generations at the async boundary.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -92,7 +92,7 @@ pub(crate) enum WorkspaceBroadcastBarEvent {
     },
 }
 
-/// 模式名集中在一处解析，弹层选项与无障碍描述共用，避免两处文案各自漂移。
+/// Mode names are resolved in one place, shared by popup options and accessibility descriptions, avoiding copy drift between the two.
 ///
 /// @author kongweiguang
 fn target_mode_name(mode: WorkspaceBroadcastTargetMode) -> SharedString {
@@ -103,7 +103,7 @@ fn target_mode_name(mode: WorkspaceBroadcastTargetMode) -> SharedString {
     }
 }
 
-/// 左列表达模式，右列只显示该模式的目标标题或数量，避免长标题挤压用户可比较的模式名。
+/// The left column expresses the mode while the right column only shows that mode's target titles or count, so long titles never squeeze the comparable mode names.
 ///
 /// @author kongweiguang
 fn target_mode_option_labels(
@@ -149,8 +149,8 @@ fn target_mode_option_labels(
     ]
 }
 
-/// 触发区只显示布局分屏数与当前模式的选中数，模式名和 pane 标题留给弹层与提示，
-/// 这样宽屏下命令输入不必为目标摘要让位，计数也不会与右侧重复。
+/// The trigger area only shows the layout split count and the current mode's selected count; mode names and pane titles are left to the popup and tooltip,
+/// so the command input never yields to target summaries on wide screens and the count never duplicates on the right.
 ///
 /// @author kongweiguang
 fn target_mode_trigger_label(projection: &WorkspaceBroadcastBarProjection) -> String {
@@ -167,9 +167,9 @@ fn target_mode_trigger_label(projection: &WorkspaceBroadcastBarProjection) -> St
     .to_string()
 }
 
-/// 简化触发区后仍要在提示与无障碍描述中说明模式身份和两项计数的来源，
-/// 否则用户无法从短标签区分“全部”与“自定义”模式；异常态只追加结果提示，
-/// 不丢弃模式与计数，避免提示语义随发送结果切换而缺失目标信息。
+/// With the simplified trigger area, the tooltip and accessibility description must still explain the mode identity and the source of both counts,
+/// otherwise users cannot distinguish "all" from "custom" modes from the short label; abnormal states only append result hints,
+/// never dropping mode and counts, so the tooltip semantics never lose target information when switching with send results.
 ///
 /// @author kongweiguang
 fn target_mode_trigger_accessibility(
@@ -202,7 +202,7 @@ fn target_mode_trigger_accessibility(
     )
 }
 
-/// 输入实体可以跨 workspace render 重用；projection 的 Tab id 门禁阻止旧 UI 回调污染新草稿。
+/// The input entity can be reused across workspace renders; the projection's Tab id gate prevents stale UI callbacks from polluting new drafts.
 pub(crate) struct WorkspaceBroadcastBar {
     draft: Entity<InputState>,
     target_mode_open: bool,
@@ -213,7 +213,7 @@ pub(crate) struct WorkspaceBroadcastBar {
 impl EventEmitter<WorkspaceBroadcastBarEvent> for WorkspaceBroadcastBar {}
 
 impl WorkspaceBroadcastBar {
-    /// 在拥有 GPUI Window 的创建点构造输入状态，Root 仅替换投影而不在后台初始化控件。
+    /// Input state is constructed at the creation point owning the GPUI Window; Root only replaces the projection and never initializes controls in the background.
     ///
     /// @author kongweiguang
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -264,7 +264,7 @@ impl WorkspaceBroadcastBar {
         }
     }
 
-    /// Root 的 per-Tab 草稿是唯一真值；更新控件前先更新比较基线，忽略程序化 Change 回声。
+    /// Root's per-Tab draft is the single source of truth; the comparison baseline is updated before updating the control, ignoring programmatic Change echoes.
     ///
     /// @author kongweiguang
     pub(crate) fn set_projection(
@@ -299,14 +299,14 @@ impl WorkspaceBroadcastBar {
         cx.notify();
     }
 
-    /// 展开入口卸载前会失去焦点；重开时只恢复到仍然可见的同一 Tab 草稿。
+    /// The expand entry loses focus before being unmounted; on reopen only the draft of the same still-visible Tab is restored.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// IME composition 期间不改焦点或提交命令，确保输入法的 Enter 只完成组合文本。
+    /// During IME composition neither focus nor commands are committed, ensuring the IME's Enter only completes the composed text.
     ///
     /// @author kongweiguang
     fn is_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -315,8 +315,8 @@ impl WorkspaceBroadcastBar {
         })
     }
 
-    /// 当前与全部是一次选择；自定义和失败详情保持弹层打开，连续操作仍固定原 Tab 身份。
-    /// 模式 Button 的 hover 由 Kit 变体拥有，避免在组件渲染时重复写入 GPUI hover 状态。
+    /// Current and all are one-shot selections; custom and failure details keep the popup open, and consecutive operations keep the original Tab identity fixed.
+    /// The mode Button's hover is owned by the Kit variant, avoiding duplicate writes to GPUI hover state during component rendering.
     ///
     /// @author kongweiguang
     fn render_target_mode(
@@ -708,7 +708,7 @@ impl WorkspaceBroadcastBar {
             })
     }
 
-    /// Enter 与图标共享同一准入，忙碌、空命令或目标失效时不发出重复的发送意图。
+    /// Enter and the icon share the same admission; no duplicate send intents are emitted while busy, with empty commands, or with invalid targets.
     ///
     /// @author kongweiguang
     pub(crate) fn can_send(&self) -> bool {
@@ -721,7 +721,7 @@ impl WorkspaceBroadcastBar {
 }
 
 impl Render for WorkspaceBroadcastBar {
-    /// 单一圆角表面承载目标、草稿与动作；异常进入目标弹层，避免终端上方增减反馈行。
+    /// One rounded surface carries targets, draft, and actions; abnormalities go into the target popup, avoiding feedback rows appearing or disappearing above the terminal.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -777,8 +777,8 @@ impl Render for WorkspaceBroadcastBar {
                     .flex_1()
                     .min_w_0()
                     .debug_selector(|| "workspace-broadcast-draft-input-slot".to_owned())
-                    // Input 的 PressEnter 订阅晚于默认文本派发；必须在 action 捕获阶段
-                    // 消费组合态 Enter，避免默认换行先清掉组合标记后误发命令。
+                    // Input's PressEnter subscription runs later than the default text dispatch; composed Enter must be consumed
+                    // at the action capture phase, otherwise the default newline clears the composition flag first and the command is sent by mistake.
                     .capture_action(move |_: &gpui_kit::component::input::Enter, window, cx| {
                         if enter_draft.read(cx).is_composing() {
                             window.prevent_default();

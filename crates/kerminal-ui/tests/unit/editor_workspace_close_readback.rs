@@ -1,4 +1,4 @@
-//! 编辑器关闭读回取消、失败和普通重试的状态回归。
+//! The editor closes, reads back the cancel message, and reverts to the states of failure and normal retrying.
 //!
 //! @author kongweiguang
 
@@ -13,14 +13,14 @@ use super::{
     evaluate_editor_quit_gate, take_workspace_close_cancellation, take_workspace_close_resolution,
 };
 
-/// 构造稳定的本地文件身份，让收据测试聚焦 endpoint 与读取代次匹配。
+/// Construct a stable local file identity, ensuring that the receipt testing focuses on the endpoint and the generation to which it belongs.
 fn test_endpoint() -> FileEndpoint {
     FileEndpoint::Local {
         path: PathBuf::from("C:/workspace/readback.txt"),
     }
 }
 
-/// 取消当前确认读回会发出失败收据，普通重试不能继承关闭动作。
+/// Canceling the current confirmation will result in a failure receipt. Normal retries cannot inherit the closed action.
 #[test]
 fn cancelled_readback_resolves_close_false_and_retry_keeps_editor_tab() {
     let endpoint = test_endpoint();
@@ -52,7 +52,7 @@ fn cancelled_readback_resolves_close_false_and_retry_keeps_editor_tab() {
     assert!(pending_close.is_none());
 }
 
-/// 读回失败同样清理原关闭意图并保留文档，下一次普通成功读取不会删除编辑器标签。
+/// If the read operation fails, the previously closed documents will be cleared, while the documents that were successfully read in previous operations will remain intact. In subsequent normal reads, no editor tabs will be deleted.
 #[test]
 fn failed_readback_resolves_close_false_and_retry_is_not_close_authorized() {
     let endpoint = test_endpoint();
@@ -79,7 +79,7 @@ fn failed_readback_resolves_close_false_and_retry_is_not_close_authorized() {
     assert!(!close_intent.finish_load(22, true));
 }
 
-/// 迟到 generation 或其它文件的关闭回执不能消费当前 workspace close owner。
+/// The closure receipts from late-generated files or other documents cannot be used to consume the current workspace’s close owner information.
 #[test]
 fn close_receipt_requires_same_endpoint_and_load_generation() {
     let endpoint = test_endpoint();
@@ -105,8 +105,9 @@ fn close_receipt_requires_same_endpoint_and_load_generation() {
     );
 }
 
-/// Quit(A) 抢占 Close(B) 后仍按 B 的原 owner 回报未关闭，取消 A 不会遗留 B 的挂起操作。
-/// 回归只操作纯确认与回执状态，既不移除文档也不把仍有脏内容的退出门禁误判为 Ready。
+/// Canceling the operation of A does not leave any lingering suspended state from B. Regression
+/// only handles confirmation and acknowledgment tasks; it neither removes documents nor
+/// misclassifies exits with still dirty content as being in a Ready state.
 ///
 /// @author kongweiguang
 #[test]
@@ -175,7 +176,7 @@ fn quit_releases_original_workspace_close_when_confirmation_moves_to_another_fil
     assert!(next_close.is_none());
 }
 
-/// 替换仅在加载完成、权限可写且 GPUI 编辑器已初始化时可用。
+/// The replacement option is only available after the loading process is complete, when write permissions are granted, and the GPUI editor has been initialized.
 #[test]
 fn replacement_is_disabled_while_loading_readonly_or_without_editor() {
     assert!(!can_replace(true, false, true));
@@ -184,7 +185,7 @@ fn replacement_is_disabled_while_loading_readonly_or_without_editor() {
     assert!(can_replace(false, false, true));
 }
 
-/// 保存取消只标记同文件同代次请求，保存 owner 仍保留到实际终态回执。
+/// Canceling only marks requests from the same generation for the same file. The “owner” information is still retained until the actual final state of the receipt is reached.
 #[test]
 fn save_cancel_request_keeps_endpoint_generation_owner_until_receipt() {
     let endpoint = test_endpoint();

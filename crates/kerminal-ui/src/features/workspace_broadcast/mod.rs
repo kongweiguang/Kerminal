@@ -1,11 +1,11 @@
-//! 分屏群发的 pane/header 投影与工具栏组件。
+//! Pane/header projections and toolbar components for split-view broadcast.
 //!
 //! @author kongweiguang
 
 mod toolbar;
 
-/// 草稿校验与发送准入共享既有字节预算，避免多字节文本在两层得到不同结论。
-/// 保留不合法草稿供用户修正；这里只返回原因，不截断或替换输入。
+/// Draft validation and send admission share the existing byte budget, so multi-byte text never yields different conclusions across the two layers.
+/// Invalid drafts are preserved for the user to fix; only the reason is returned here without truncating or replacing the input.
 ///
 /// @author kongweiguang
 pub(crate) fn broadcast_draft_error(draft: &str) -> Option<gpui_kit::SharedString> {
@@ -29,7 +29,7 @@ pub(crate) use toolbar::{
     WorkspaceBroadcastDeliveryProjection, WorkspaceBroadcastTargetProjection,
 };
 
-/// pane header 只呈现当前 Tab 的群发目标状态，不持有任何 PTY 或业务 binding。
+/// The pane header only presents the broadcast target state of the current tab and holds no PTY or business binding.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,7 +39,7 @@ pub(crate) struct PaneBroadcastProjection {
     pub enabled: bool,
 }
 
-/// 广播目标选择始终是显式状态，避免焦点变化意外重写用户的自定义选择。
+/// Broadcast target selection is always explicit state, so focus changes never accidentally rewrite the user's custom selection.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

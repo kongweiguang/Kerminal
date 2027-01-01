@@ -1,11 +1,11 @@
-//! 内置内容的真实绘制工厂；资源仍由既有 typed 工作区持有。
+//! It is a real-time rendering engine for built-in content; resources are still held by the existing typed workpaces.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Hsla, IntoElement, div, prelude::*, px};
 use kerminal_application::{AppError, AppResult};
 
-/// 输入只携带现有工作区已准备好的视图，不允许绘制工厂取得 Root 或创建资源。
+/// The input only carries the views that have been prepared in the existing workspace. It is not allowed to draw factory-related elements or create new resources.
 pub(crate) enum BuiltinContentInput {
     Terminal {
         view: AnyElement,
@@ -35,7 +35,7 @@ pub(crate) enum BuiltinContentInput {
 
 type BuiltinContentFactory = fn(BuiltinContentInput) -> AppResult<AnyElement>;
 
-/// 页面动作只表达既有导航意图；具体焦点、模态及标签身份仍由 Root 校验和管理。
+/// Page actions only indicate the overall navigation intentions; the specific focus, modal status, and tag identities are still verified and managed by the Root system.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BuiltinPageRoute {
     Terminal,
@@ -45,13 +45,13 @@ pub(crate) enum BuiltinPageRoute {
     Commands,
     Connections,
     Agents,
-    /// 传输标签必须依赖当前实际标签，不能凭页面动作新建或猜测传输目标。
+    /// The transfer label must rely on the actual label at that time. It is not allowed to create or guess the transfer target based on page actions alone.
     SftpTransfer,
-    /// 工作区文件标签必须依赖当前实际标签，不能凭页面动作新建或猜测文件。
+    /// The file tags in the workspace must be based on the actual tags at that time. It is not allowed to create or guess file tags based on page actions.
     WorkspaceFile,
 }
 
-/// 稳定贡献身份映射到真正绘制内容的工厂；同一文件面板可作为页面或传输标签。
+/// The stable contribution identity is mapped to the factory responsible for actually rendering the content. The same file panel can be used as both a page element and a transmission label.
 const FACTORIES: &[(&str, BuiltinContentFactory, BuiltinPageRoute)] = &[
     ("terminal", render_terminal, BuiltinPageRoute::Terminal),
     ("files", render_files, BuiltinPageRoute::Files),
@@ -76,7 +76,7 @@ const FACTORIES: &[(&str, BuiltinContentFactory, BuiltinPageRoute)] = &[
     ("agents", render_agents, BuiltinPageRoute::Agents),
 ];
 
-/// 只识别内置身份，扩展贡献继续交给内容宿主解析和创建。
+/// It only recognizes built-in identities. Any additional contributions will be handled by the content host for parsing and creation.
 ///
 /// @author kongweiguang
 pub(crate) fn page_route(id: &str) -> Option<BuiltinPageRoute> {
@@ -85,7 +85,7 @@ pub(crate) fn page_route(id: &str) -> Option<BuiltinPageRoute> {
         .find_map(|(registered, _, route)| (*registered == id).then_some(*route))
 }
 
-/// 按注册身份选择绘制工厂；未知身份和类型不匹配都显式失败。
+/// Select the manufacturing plant based on your registered identity. If your identity or type does not match, the selection will fail explicitly.
 pub(crate) fn render(id: &str, input: BuiltinContentInput) -> AppResult<AnyElement> {
     let factory = FACTORIES
         .iter()
@@ -94,8 +94,10 @@ pub(crate) fn render(id: &str, input: BuiltinContentInput) -> AppResult<AnyEleme
     factory(input)
 }
 
-/// 终端保留原有广播栏和密度间距，实体本身仍由工作区运行时保持。
-/// 上下缩进改用与画布不重叠的独立边带绘制，避免在透明窗口下既漏空又重复叠加终端底色。
+/// The terminal retains its original broadcast bar and density spacing. The physical structure
+/// itself remains unchanged during runtime in the workspace. The vertical indentings are now drawn
+/// using separate borders that do not overlap with the canvas, thereby avoiding the need for
+/// overlapping the terminal's background color under transparent windows.
 ///
 /// @author kongweiguang
 fn render_terminal(input: BuiltinContentInput) -> AppResult<AnyElement> {
@@ -165,7 +167,7 @@ fn render_terminal(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .into_any_element())
 }
 
-/// 文件页面和 SFTP 传输标签共用容器，不转移已有面板实体的所有权。
+/// The file page and SFTP transmission tab share the same container. Therefore, the ownership of any existing panels remains unchanged.
 fn render_files(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Files { view } = input else {
         return Err(AppError::invalid("内置文件内容输入不匹配"));
@@ -177,7 +179,7 @@ fn render_files(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .into_any_element())
 }
 
-/// 编辑器维持原有共享实体和脏文件门禁，工厂只负责挂载它。
+/// The editor maintains the original shared entities and dirty file gate settings. The factory is only responsible for mounting them.
 fn render_workspace_file(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::WorkspaceFile { view } = input else {
         return Err(AppError::invalid("内置工作区文件内容输入不匹配"));
@@ -189,7 +191,7 @@ fn render_workspace_file(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .into_any_element())
 }
 
-/// 命令页面维持既有实体和尺寸约束，执行动作仍由原面板处理。
+/// The command page retains the existing constraints regarding entities and dimensions. Actions are still processed by the original panel.
 fn render_commands(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Commands { view } = input else {
         return Err(AppError::invalid("内置命令页面输入不匹配"));
@@ -201,7 +203,7 @@ fn render_commands(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .into_any_element())
 }
 
-/// 连接页面只挂载现有实体，主机编辑和模态所有权仍由 Root 管理。
+/// The connection page only mounts existing entities. Host editing and modal ownership are still managed by Root.
 fn render_connections(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Connections { view } = input else {
         return Err(AppError::invalid("内置连接页面输入不匹配"));
@@ -213,7 +215,7 @@ fn render_connections(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .into_any_element())
 }
 
-/// 设置目前位于模态窗口；保留既有中央占位的布局和文案。
+/// Set it to be in the modal window; retain the existing central placeholder and text content.
 fn render_preferences(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Preferences { view } = input else {
         return Err(AppError::invalid("内置设置页面输入不匹配"));
@@ -221,7 +223,7 @@ fn render_preferences(input: BuiltinContentInput) -> AppResult<AnyElement> {
     Ok(view)
 }
 
-/// Agent 会话仍位于右栏；中央占位直接沿用调用方准备的元素。
+/// The Agent session still remains in the right rail; the elements prepared by the caller are directly used in the central placeholder.
 fn render_agents(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Agents { view } = input else {
         return Err(AppError::invalid("内置 Agent 页面输入不匹配"));

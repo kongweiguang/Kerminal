@@ -1,4 +1,4 @@
-//! 跨窗口事务只传递稳定身份及唯一资源所有权，关闭门禁与桌面宿主解耦。
+//! Cross-window transactions only transfer stable identities and unique resource ownership, eliminating the need for decoupling the gate from the desktop host.
 //!
 //! @author kongweiguang
 
@@ -31,14 +31,14 @@ use super::{
 };
 use crate::features::workspace_controller::DetachedWorkspaceTab;
 
-/// 主窗口拥有唯一持久工作区，副窗口的 ID 只在当前应用运行期有效。
+/// The main window has a unique, persistent workspace. The IDs of secondary windows are only valid during the current application's runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowRole {
     Primary,
     Secondary { window_id: u64 },
 }
 
-/// pane 的可观察身份随载荷冻结，运行态本体另按值保存以保留租约与快照门禁。
+/// The observable identity of the pane is frozen along with the payload. The running state of the ontology is saved separately to retain the lease and snapshot gate.
 #[derive(Clone, Debug)]
 pub struct DetachedPaneRuntime {
     pane_id: PaneId,
@@ -49,35 +49,35 @@ pub struct DetachedPaneRuntime {
 }
 
 impl DetachedPaneRuntime {
-    /// 身份来自布局叶子，不依赖窗口内的视图顺序。
+    /// The identity comes from the layout leaf, and does not depend on the order of views within the window.
     ///
     /// @author kongweiguang
     pub fn pane_id(&self) -> &PaneId {
         &self.pane_id
     }
 
-    /// 没有会话的未恢复 pane 保留空值，不能伪造已创建资源。
+    /// The unrecovered pane without a session retains an empty value and cannot forge already created resources.
     ///
     /// @author kongweiguang
     pub fn session_id(&self) -> Option<&SessionId> {
         self.session_id.as_ref()
     }
 
-    /// 代次只取已核实的 UI binding，缺失时不能推断为零。
+    /// The generation only takes into account the already verified UI bindings. If there are any missing bindings, they cannot be inferred to be zero.
     ///
     /// @author kongweiguang
     pub fn session_generation(&self) -> Option<u64> {
         self.session_generation
     }
 
-    /// 实际目标保留为类型化引用，避免通过标题重新解析连接。
+    /// The actual target is stored as a typed reference, to avoid re-parsing the connection through the header.
     ///
     /// @author kongweiguang
     pub fn target(&self) -> Option<&SessionTarget> {
         self.target.as_ref()
     }
 
-    /// 快照可在新订阅首帧前展示，但不能代替当前会话的后续回执。
+    /// The snapshot can be displayed before the first frame of the new subscription, but it cannot replace the subsequent receipts of the current session.
     ///
     /// @author kongweiguang
     pub fn latest_snapshot(&self) -> Option<&RenderSnapshot> {
@@ -85,7 +85,7 @@ impl DetachedPaneRuntime {
     }
 }
 
-/// 只允许一次消费的事务内容；窗口创建失败前由源窗口和宿主共同持有同一个槽位。
+/// The transaction content can only be consumed once; before the window creation fails, the same slot is held by both the source window and the host.
 pub(super) struct DetachedTabPayload {
     pub(super) metadata: DetachedWorkspaceTab,
     pub(super) runtime: DetachedRuntimeTab,
@@ -94,7 +94,7 @@ pub(super) struct DetachedTabPayload {
     pub(super) subscriptions: Vec<(SessionId, SessionSubscription)>,
 }
 
-/// 校验载荷内的所有身份与布局在同一次预订中一致，防止局部 pane 被重复接管。
+/// Verify that all identities and layouts within the load are consistent in the same reservation, to prevent local panes from being taken over repeatedly.
 ///
 /// @author kongweiguang
 fn transfer_payload_is_complete(payload: &DetachedTabPayload) -> bool {
@@ -145,12 +145,12 @@ fn transfer_payload_is_complete(payload: &DetachedTabPayload) -> bool {
         && subscribed == expected_sessions
 }
 
-/// GPUI 事件按引用广播，因此克隆句柄共享唯一可消费槽位，不克隆底层会话 owner。
+/// GPUI events are broadcast by reference, so cloned handles share a unique consumable slot. The underlying session owner is not cloned.
 #[derive(Clone)]
 pub struct DetachedTabTransfer(Rc<RefCell<Option<DetachedTabPayload>>>);
 
 impl DetachedTabTransfer {
-    /// 视图身份与 runtime 一起冻结；会话及代次只取与 pane 一致的已有 binding。
+    /// The view identity is frozen together with the runtime; sessions and generations only use the existing bindings that match the pane.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -186,7 +186,7 @@ impl DetachedTabTransfer {
         }))))
     }
 
-    /// 标签身份用于路由确认，不暴露或复制持有会话的内部槽位。
+    /// The tag identity is used for routing confirmation, ensuring that the internal slots holding sessions are not exposed or copied.
     ///
     /// @author kongweiguang
     pub fn tab_id(&self) -> Option<TabId> {
@@ -196,7 +196,7 @@ impl DetachedTabTransfer {
             .map(|payload| payload.metadata.tab.id().clone())
     }
 
-    /// 返回只读标签元数据副本；实际 owner 仍只能从槽位取走一次。
+    /// Returns a read-only copy of the tag metadata. In reality, the actual owner can still retrieve the data only once from the slot.
     ///
     /// @author kongweiguang
     pub fn tab(&self) -> Option<WorkspaceSessionTab> {
@@ -206,7 +206,7 @@ impl DetachedTabTransfer {
             .map(|payload| payload.metadata.tab.clone())
     }
 
-    /// pane 投影不持有连接关闭权；只有内部事务载荷持有实际运行态。
+    /// The pane does not have the right to terminate connections; only the internal transaction payload has the ability to operate in the actual running state.
     ///
     /// @author kongweiguang
     pub fn panes(&self) -> Vec<DetachedPaneRuntime> {
@@ -217,14 +217,14 @@ impl DetachedTabTransfer {
             .unwrap_or_default()
     }
 
-    /// 单次摘取防止事件广播或重试同时把同一 session 接入两个窗口。
+    /// Single extraction prevents event broadcasting or retrying, while still allowing the same session to be accessed in two different windows.
     ///
     /// @author kongweiguang
     pub(super) fn take(&self) -> Option<DetachedTabPayload> {
         self.0.borrow_mut().take()
     }
 
-    /// 接收失败时归还原槽位，让源窗口仍能恢复同一批运行资源；异常冲突时装箱保留原载荷。
+    /// When reception fails, the resource is returned to the original slot, allowing the source window to continue using the same set of resources. In case of unexpected conflicts, the package retains its original payload.
     ///
     /// @author kongweiguang
     pub(super) fn put_back(
@@ -241,7 +241,7 @@ impl DetachedTabTransfer {
 }
 
 impl fmt::Debug for DetachedTabTransfer {
-    /// 调试输出只展示事务状态，不展开终端内容或连接目标。
+    /// The debugging output only shows the status of the transaction, without revealing any details about the terminal or the connected targets.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -253,7 +253,7 @@ impl fmt::Debug for DetachedTabTransfer {
 }
 
 impl PartialEq for DetachedTabTransfer {
-    /// 事件相等性比较唯一事务槽位，不能把两份相似快照视为同一资源所有权。
+    /// The event equality comparison identifies the unique transaction slot. It is not possible to consider two similar snapshots as belonging to the same resource ownership.
     ///
     /// @author kongweiguang
     fn eq(&self, other: &Self) -> bool {
@@ -262,7 +262,7 @@ impl PartialEq for DetachedTabTransfer {
 }
 impl Eq for DetachedTabTransfer {}
 
-/// 外部插件只归属主窗口，禁止把依赖插件主机的分屏送入未装配插件的副窗口。
+/// External plugins are only associated with the main window. It is not allowed to send split panes that depend on the host of the dependent plugins to the secondary window where no plugins are installed.
 ///
 /// @author kongweiguang
 pub(super) fn secondary_plugin_target_blocked(
@@ -273,14 +273,14 @@ pub(super) fn secondary_plugin_target_blocked(
         && matches!(target, Some(WorkspaceTargetRef::PluginHost { .. }))
 }
 
-/// 副窗口关闭保留原退出轮次和待移回标签，直到所有资源真实收尾或用户取消。
+/// The secondary window remains closed, retaining the original exit level and the tag to be moved back, until all resources are truly cleaned up or the user cancels it.
 pub(super) struct SecondaryCloseState {
     round_id: Option<u64>,
     remaining_tabs: std::collections::VecDeque<TabId>,
     merging: bool,
 }
 
-/// 只在桌面事件线程维护窗口集合和一轮退出门禁；具体窗口句柄由宿主持有。
+/// The gate only maintains a collection of windows during desktop events and at the time of one round of exit from the gate; the specific window handle is owned by the host.
 #[derive(Default)]
 pub struct WindowCoordinator {
     next_id: u64,
@@ -289,14 +289,14 @@ pub struct WindowCoordinator {
     pending_close: Option<CloseRound>,
 }
 
-/// 退出轮次独立分代，取消后同一窗口的迟到回执不能完成下一次退出。
+/// Canceling the exit from a single generation will prevent late receipts in the same window from being processed for the next exit.
 struct CloseRound {
     id: u64,
     pending: BTreeSet<u64>,
 }
 
 impl WindowCoordinator {
-    /// 递增身份不复用已关闭窗口，迟到事件无法误命中新窗口。
+    /// Incremental identities are no longer reused, and windows that were closed are no longer reutilized. Therefore, late events cannot accidentally affect new windows.
     ///
     /// @author kongweiguang
     pub fn reserve_secondary(&mut self) -> Option<u64> {
@@ -309,7 +309,7 @@ impl WindowCoordinator {
         Some(id)
     }
 
-    /// 建窗失败或确认关闭后撤销窗口；退出轮次也只消费同一个身份。
+    /// If the window creation fails, or if the window is closed after confirmation, the window will be removed. Each exit attempt also only affects the same user account.
     ///
     /// @author kongweiguang
     pub fn remove_secondary(&mut self, id: u64) -> bool {
@@ -320,7 +320,7 @@ impl WindowCoordinator {
         removed
     }
 
-    /// 冻结本轮窗口集合，期间不接纳新窗口以免绕过退出门禁。
+    /// Freeze the current set of windows. No new windows are allowed during this period to prevent bypassing the exit gate.
     ///
     /// @author kongweiguang
     pub fn begin_global_close(&mut self) -> Option<(u64, Vec<u64>)> {
@@ -338,7 +338,7 @@ impl WindowCoordinator {
         Some((round_id, ids))
     }
 
-    /// 从仍待关闭的集合取队首，独立关闭的窗口已由 remove_secondary 同步移除。
+    /// The first element of the collection that still needs to be closed has been retrieved. The independently closed windows have been removed using the remove_secondary method.
     ///
     /// @author kongweiguang
     pub fn next_secondary_to_close(&self, round_id: u64) -> Option<u64> {
@@ -350,7 +350,7 @@ impl WindowCoordinator {
             .copied()
     }
 
-    /// 仅队首可应答当前询问，避免尚未被询问的窗口推进下一步。
+    /// Only the first team member can respond to current inquiries, thereby preventing windows that have not yet been addressed from progressing to the next step.
     ///
     /// @author kongweiguang
     pub fn secondary_close_ready(&mut self, round_id: u64, id: u64) -> bool {
@@ -359,7 +359,7 @@ impl WindowCoordinator {
         })
     }
 
-    /// 所有真实窗口都回执后才能交给主窗口继续已有关闭和宿主收尾。
+    /// All real windows must be cleaned up before being returned to the main window for further processing and cleanup by the host.
     ///
     /// @author kongweiguang
     pub fn global_close_ready(&self, round_id: u64) -> bool {
@@ -368,7 +368,7 @@ impl WindowCoordinator {
             .is_some_and(|round| round.id == round_id && round.pending.is_empty())
     }
 
-    /// 取消只撤销尚未提交的协调轮次；之后迟到回执不再拥有退出资格。
+    /// Canceling only removes the coordination rounds that have not yet been submitted; subsequent late receipts will no longer be eligible for cancellation.
     ///
     /// @author kongweiguang
     pub fn cancel_global_close(&mut self, round_id: u64) -> bool {
@@ -383,14 +383,14 @@ impl WindowCoordinator {
         true
     }
 
-    /// 确认该副窗口身份仍在协调器登记中，供异步建窗落地前识别已被取消的预留。
+    /// Confirm that the status of this secondary window is still registered with the coordinator, so that reserved resources can be identified before asynchronous window creation is completed.
     ///
     /// @author kongweiguang
     pub fn contains_secondary(&self, id: u64) -> bool {
         self.secondaries.contains(&id)
     }
 
-    /// 普通运行路径只判断当前真实副窗口数量，不从视图标签推断窗口存活。
+    /// The default runtime path only determines the current number of active windows; it does not rely on view tags to determine whether a window is still alive.
     ///
     /// @author kongweiguang
     pub fn has_secondaries(&self) -> bool {
@@ -399,7 +399,7 @@ impl WindowCoordinator {
 }
 
 impl RootView {
-    /// 关闭最后一个标签后延迟回到原生窗口关闭入口，让草稿和工具仍经过相同门禁。
+    /// After closing the last tab, wait for a moment before returning to the original window’s exit point. This ensures that both the draft and tools remain under the same gate control.
     ///
     /// @author kongweiguang
     pub(super) fn maybe_close_empty_secondary(&mut self, cx: &mut Context<Self>) {
@@ -437,7 +437,7 @@ impl RootView {
         .detach();
     }
 
-    /// 副窗口先处理自己的资源与草稿；存在终端时由用户选择移回、关闭或取消。
+    /// The secondary window will first handle its own resources and drafts. When there is a terminal available, the user can choose to move it back, close it, or cancel it.
     ///
     /// @author kongweiguang
     pub fn request_secondary_window_close(
@@ -449,7 +449,7 @@ impl RootView {
         let WindowRole::Secondary { .. } = self.window_role else {
             return;
         };
-        // 副窗口已进入 StopFailed / Stopping 停止页时直接走本窗口重试关闭，不再弹出“移回主窗口”对话框。
+        // When the secondary window reaches the “StopFailed/Stopping” page, it will directly attempt to close again using this window. The dialog box for “Return to Main Window” will no longer appear.
         if self.host_shutdown_requested {
             if self.host_lifecycle == super::RootHostLifecycle::StopFailed {
                 self.retry_host_shutdown(cx);
@@ -591,7 +591,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 全局退出只消费同一轮次的取消回执；普通窗口关闭取消不影响其他窗口。
+    /// Global exit only consumes cancellation receipts from the same round; closing a regular window does not affect other windows.
     ///
     /// @author kongweiguang
     fn emit_secondary_close_cancelled(&self, round_id: Option<u64>, cx: &mut Context<Self>) {
@@ -607,7 +607,7 @@ impl RootView {
         }
     }
 
-    /// 关闭插件内容失败时撤销当前全局轮次，原失败状态仍由窗口保留供用户重试。
+    /// When attempting to disable the plugin, if there is an error, the current global iteration will be canceled. The original failure status will still be retained in the window, allowing users to try again.
     ///
     /// @author kongweiguang
     pub fn cancel_failed_secondary_close(&mut self, cx: &mut Context<Self>) {
@@ -616,7 +616,7 @@ impl RootView {
         }
     }
 
-    /// 取消只撤销本次窗口关闭；尚未完成的其他窗口和共享服务保持原有生命周期。
+    /// Cancel only cancels the closure of this window; other windows and shared services that have not been completed will continue to follow their original lifecycle.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_secondary_close(&mut self, cx: &mut Context<Self>) {
@@ -627,7 +627,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 先冻结所有终端标签的身份；每一项只有主窗口确认接收后才继续下一项。
+    /// First, freeze the identities of all terminal labels. Only after each item has been confirmed by the main window can we proceed to the next item.
     ///
     /// @author kongweiguang
     fn begin_secondary_merge(&mut self, cx: &mut Context<Self>) {
@@ -652,7 +652,7 @@ impl RootView {
         self.continue_secondary_merge(cx);
     }
 
-    /// 同一批次只允许一个在途转移；全部接收后再走已有草稿和内容关闭门禁。
+    /// Only one in-transit transfer is allowed per batch. After all receipts are received, the existing drafts and content can be closed, and the gate can be turned off.
     ///
     /// @author kongweiguang
     fn continue_secondary_merge(&mut self, cx: &mut Context<Self>) {
@@ -672,7 +672,7 @@ impl RootView {
         }
     }
 
-    /// 草稿确认仍由原 Root 退出门禁负责；未受理的关闭立即通知桌面撤销全局轮次。
+    /// The confirmation of the draft is still handled by the original Root who manages the gate. If it is not accepted, immediate notification will be given to the desktop to cancel the global round.
     ///
     /// @author kongweiguang
     fn begin_secondary_quit(&mut self, cx: &mut Context<Self>) {
@@ -682,7 +682,7 @@ impl RootView {
         }
     }
 
-    /// 内容门禁完成后只关闭本窗口登记的会话，并以原绝对截止时间等待真实回执。
+    /// After the gate is completed, only the session registered in this window will be closed, and the real receipt will be awaited until the original absolute deadline.
     ///
     /// @author kongweiguang
     pub fn begin_secondary_session_shutdown(
@@ -693,7 +693,7 @@ impl RootView {
         if !matches!(self.window_role, WindowRole::Secondary { .. }) {
             return;
         }
-        // StopFailed 后点击重试关闭时，secondary_close 可能已被前次失败清理；只要已进入本窗口关闭态就地重建。
+        // After clicking “Retry” after encountering a “StopFailed” error, the secondary_close function might have already been cleaned up due to the previous failure. As long as the window is in the closing state, it will be recreated immediately.
         if self.secondary_close.is_none() {
             if !self.host_shutdown_requested {
                 return;
@@ -835,7 +835,7 @@ impl RootView {
         .detach();
     }
 
-    /// 桌面成功创建目标后原子安装控制器与运行态；任何预检失败都把唯一载荷留给源窗口。
+    /// After the desktop target is successfully created, the atomic installation process for the controller will begin. If any pre-checking fails, a unique identifier will be reserved for the source window.
     ///
     /// @author kongweiguang
     pub fn accept_window_transfer(
@@ -847,7 +847,7 @@ impl RootView {
         self.install_window_transfer(transfer, false, window, cx)
     }
 
-    /// 源窗口只在同一事务失败时恢复原顺序和焦点，避免迟到失败回滚更新的事务。
+    /// The source window only restores the original order and focus when the same transaction fails, thereby avoiding rolling back updated transactions due to late failures.
     ///
     /// @author kongweiguang
     pub fn rollback_window_transfer(
@@ -878,7 +878,7 @@ impl RootView {
         true
     }
 
-    /// 宿主确认目标接收后源窗口才释放事务句柄并保存自己的持久化投影。
+    /// The host releases the transaction handle and saves its persistent projection only after confirming that the target has received it.
     ///
     /// @author kongweiguang
     pub fn finish_window_transfer(
@@ -921,7 +921,7 @@ impl RootView {
         true
     }
 
-    /// 控制器和 runtime 的候选都先预检；失败返回同一载荷，不销毁会话或租约。
+    /// Both the controller and the runtime candidates undergo preliminary checks first. If they fail, the same payload is returned, without terminating the session or lease.
     ///
     /// @author kongweiguang
     fn install_window_transfer(
@@ -1025,7 +1025,7 @@ impl RootView {
             .as_ref()
             .and_then(|controller| controller.snapshot().active_tab_id.as_ref())
             == Some(&tab_id);
-        // 回滚必须保留源窗口原有焦点；普通接收才主动激活新标签并选择可输入 pane。
+        // During a rollback, the original focus of the source window must be retained. In normal reception scenarios, the new tab is actively activated, and an inputable pane is selected.
         if active && !rollback {
             self.activate_workspace_tab(&tab_id, window, cx);
         }
@@ -1036,7 +1036,7 @@ impl RootView {
         true
     }
 
-    /// 接收预订阅时重用创建路径的完整生命周期处理，避免两个窗口观察到不同事件语义。
+    /// It utilizes the full lifecycle of the creation path when receiving pre-subscriptions, thereby avoiding situations where two windows observe different event semantics.
     ///
     /// @author kongweiguang
     fn start_transferred_session_watch(
@@ -1070,7 +1070,7 @@ impl RootView {
         );
     }
 
-    /// 窗口关闭前先保护活动 Agent，以及未确认操作和其他工具草稿。
+    /// Please save the active agent, any unconfirmed operations, and other draft files before closing the window.
     ///
     /// @author kongweiguang
     fn window_close_associated_blocker(
@@ -1087,7 +1087,7 @@ impl RootView {
         self.window_transfer_tool_blocker(tab_id, cx)
     }
 
-    /// 活动面板和未确认草稿不能随干净的只读缓存一起释放，转移前重新核对。
+    /// The active panel and unconfirmed drafts cannot be released along with the clean, read-only cache. Please recheck these before transferring them.
     ///
     /// @author kongweiguang
     fn window_transfer_associated_blocker(
@@ -1104,7 +1104,7 @@ impl RootView {
         self.window_transfer_tool_blocker(tab_id, cx)
     }
 
-    /// 先检查会话 FIFO、重连和恢复门禁；目标绑定必须来自固定 Tab/Pane，不能跟随当前焦点。
+    /// First, check the session FIFO, reconnect, and restore the gate. The target binding must come from a fixed Tab/Pane and cannot change with the current focus.
     ///
     /// @author kongweiguang
     fn window_transfer_sources(
@@ -1190,7 +1190,7 @@ impl RootView {
         Ok(sources)
     }
 
-    /// 移动前先订阅每个原会话；只在全部订阅成功且身份仍一致时摘取源 owner。
+    /// Subscribe to each original session before moving it; only pick up the source owner when all subscriptions are successful and identities remain consistent.
     ///
     /// @author kongweiguang
     pub(super) fn request_window_transfer(

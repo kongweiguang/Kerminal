@@ -1,5 +1,5 @@
-//! tmux 会话展开详情：紧凑元数据与真实的 `Session → Window → Pane` 只读树及有界输出捕获预览。
-//! 后端仅提供只读列表与 capture 接口，严禁虚构关闭窗口或关闭分屏按钮。
+//! tmux session expansion details: compact metadata, the real read-only `Session → Window → Pane` tree, and bounded output capture previews.
+//! The backend only provides read-only list and capture interfaces; fabricating close-window or close-pane buttons is strictly forbidden.
 //!
 //! @author kongweiguang
 
@@ -21,11 +21,11 @@ use super::super::{OperationsView, bounded_text, error_row, localized_text};
 use super::tmux_session_name;
 use crate::theme::ThemeTokens;
 
-/// Pane 捕获预览输出的最大字符数，防止单次捕获撑爆布局与文本排版。
+/// Maximum character count of a pane capture preview, preventing a single capture from blowing up layout and text layout.
 const TMUX_CAPTURE_PREVIEW_CHAR_LIMIT: usize = 12_000;
 
 impl OperationsView {
-    /// 固定右栏展开会话时呈现一行紧凑元数据，并按需接入真实的 `Session → Window → Pane` 只读树。
+    /// When the fixed sidebar expands a session, show one compact metadata row and attach the real read-only `Session → Window → Pane` tree on demand.
     ///
     /// @author kongweiguang
     pub(super) fn render_tmux_tool_rail_session_tree(
@@ -86,8 +86,8 @@ impl OperationsView {
         container.into_any_element()
     }
 
-    /// 完整运维页展开会话详情：复用同一 `Window → Pane → Capture` 树与紧凑元数据，
-    /// 并将低频的「分离此会话全部客户端」保留在底部动作行。
+    /// Full operations page session expansion details: reuse the same `Window → Pane → Capture` tree and compact metadata,
+    /// keeping the low-frequency "detach all clients of this session" in the bottom action row.
     ///
     /// @author kongweiguang
     pub(super) fn render_tmux_details(
@@ -165,7 +165,7 @@ impl OperationsView {
             .into_any_element()
     }
 
-    /// 按需展示当前选中会话的 Window → Pane 渐进层级与 Pane 输出预览。
+    /// Show the Window → Pane progressive hierarchy and pane output preview of the currently selected session on demand.
     ///
     /// @author kongweiguang
     fn render_tmux_window_pane_tree(
@@ -236,7 +236,7 @@ impl OperationsView {
         tree.into_any_element()
     }
 
-    /// 单个窗口节点：点击展开并加载其分屏，再次点击已展开且无错的窗口收起分屏子区。
+    /// A single window node: click to expand and load its panes; clicking an already-expanded error-free window again collapses the pane subtree.
     ///
     /// @author kongweiguang
     fn render_tmux_window_branch(
@@ -376,7 +376,7 @@ impl OperationsView {
         branch.into_any_element()
     }
 
-    /// 展开窗口下的分屏列表与点击触发的只读输出预览；不提供未接线的关闭分屏按钮。
+    /// The pane list under an expanded window and click-triggered read-only output preview; no unwired close-pane buttons are offered.
     ///
     /// @author kongweiguang
     fn render_tmux_window_panes(
@@ -449,7 +449,7 @@ impl OperationsView {
         subtree.into_any_element()
     }
 
-    /// 单个分屏节点：点击直接触发 `capture_tmux_pane`，在其下方展示有界等宽只读预览。
+    /// A single pane node: clicking directly triggers `capture_tmux_pane`, showing a bounded fixed-width read-only preview below it.
     ///
     /// @author kongweiguang
     fn render_tmux_pane_leaf(
@@ -598,8 +598,8 @@ impl OperationsView {
         leaf.into_any_element()
     }
 
-    /// 有界等宽只读输出预览：使用 `theme.code_surface()` 与 `cx.theme().mono_font_family`，
-    /// 限制预览高度独立滚动，提供复制、刷新与收起预览三个轻量图标动作。
+    /// Bounded fixed-width read-only output preview: uses `theme.code_surface()` and `cx.theme().mono_font_family`,
+    /// caps the preview height with independent scrolling, and provides three light icon actions: copy, refresh, and collapse preview.
     ///
     /// @author kongweiguang
     fn render_tmux_capture_preview(
@@ -723,7 +723,7 @@ impl OperationsView {
             .into_any_element()
     }
 
-    /// 收起窗口分屏子树时递增详情代次，防止在途分屏或捕获回执重新打开已折叠节点。
+    /// Bump the details generation when collapsing a window's pane subtree, preventing in-flight pane or capture receipts from reopening collapsed nodes.
     ///
     /// @author kongweiguang
     fn collapse_tmux_window_panes(&mut self, cx: &mut Context<Self>) {
@@ -742,7 +742,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 关闭输出预览并递增代次，使同 pane 尚未返回的捕获结果自动失效。
+    /// Close the output preview and bump the generation, automatically invalidating pending capture results for the same pane.
     ///
     /// @author kongweiguang
     fn clear_tmux_pane_capture(&mut self, cx: &mut Context<Self>) {
@@ -755,7 +755,7 @@ impl OperationsView {
     }
 }
 
-/// 将会话 ID、工作目录与目标标识紧凑收纳为单行可折行元数据，消除旧 2×2 Grid 的第四格留白缺口。
+/// Fold session ID, working directory, and target identity into a single compact wrappable metadata row, eliminating the fourth-cell whitespace gap of the old 2x2 grid.
 ///
 /// @author kongweiguang
 fn tmux_compact_metadata_row(
@@ -802,7 +802,7 @@ fn tmux_compact_metadata_row(
         )
 }
 
-/// 格式化分屏摘要：优先呈现序号与当前命令，标题与命令不同时补充标题。
+/// Format a pane summary: prefer index plus current command, supplementing the title when it differs from the command.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) fn tmux_pane_summary(pane: &TmuxPane) -> String {
@@ -819,7 +819,7 @@ pub(in crate::features::operations::render) fn tmux_pane_summary(pane: &TmuxPane
     }
 }
 
-/// 树节点内联错误与重试入口，避免把局部读取失败放大成整页空态。
+/// Tree nodes carry inline errors with retry entries, avoiding local read failures blowing up into a whole-page empty state.
 ///
 /// @author kongweiguang
 fn tmux_tree_error_retry_row(
@@ -846,7 +846,7 @@ fn tmux_tree_error_retry_row(
         )
 }
 
-/// 行级主点击按钮背景保持透明，由外层统一绘制 hover 与 `surface_selected()`，避免双重底色叠框。
+/// Row-level main click buttons keep transparent backgrounds; the outer layer uniformly paints hover and `surface_selected()`, avoiding double backgrounds stacking.
 ///
 /// @author kongweiguang
 pub(super) fn transparent_row_button_variant(

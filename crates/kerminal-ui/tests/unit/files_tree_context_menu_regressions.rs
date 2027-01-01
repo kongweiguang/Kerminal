@@ -1,4 +1,4 @@
-//! 文件树右键菜单的已选行保留、单行替换和批量快照校验。
+//! The right-click menu of the file tree allows options such as retaining selected lines, replacing individual lines, and performing batch snapshot verification.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{files::FileEntryKind, identity::HostId};
 use super::*;
 use crate::features::files::{action_test_support as support, selection::SelectionGesture};
 
-/// 树行菜单保留已选行上的多选，未选行右键时改为目标单选。
+/// The tree-style menu retains the multiple selection option for the selected rows. When right-clicking on unselected rows, it switches to a single selection mode.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -75,7 +75,7 @@ fn tree_context_row_preserves_selected_rows_and_replaces_unselected_target(
     });
 }
 
-/// 树批量菜单要求 endpoint 顺序一致，并对旧面板代次 fail closed。
+/// The tree batch menu requires that the endpoints be ordered consistently, and old panel generations should be closed successfully.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

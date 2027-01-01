@@ -1,4 +1,4 @@
-//! 终端画布键盘输入与快捷键路由；粘贴和按键共用固定 pane binding。
+//! Terminal canvas, keyboard input, and shortcut key routing are all managed together. Paste and button operations share the same fixed pane binding.
 //!
 //! @author kongweiguang
 
@@ -17,8 +17,10 @@ use super::{
     pane_input::PaneTerminalInputHandler, terminal_input_modal_blocked, terminal_key,
 };
 
-/// 识别断线瞬间在途按键撞上会话不可写或换代的竞态错误；标题栏已即时展示连接状态，
-/// 不必再弹出右下角浮窗打扰用户。
+/// It identifies the race condition that occurs when the button is pressed during a disconnection,
+/// which may lead to session write-off or generation errors. The connection status is displayed in
+/// the title bar immediately, eliminating the need for a pop-up window in the lower right corner to
+/// notify users.
 ///
 /// @author kongweiguang
 pub(super) fn is_silent_write_disconnect_race(status: &str) -> bool {
@@ -28,7 +30,7 @@ pub(super) fn is_silent_write_disconnect_race(status: &str) -> bool {
     )
 }
 
-/// 识别断线切换瞬间或只读按键留下的短暂提示，重连恢复可写后自动撤除，避免提示与真实状态矛盾。
+/// Recognize the brief prompts left by the moment of disconnection switching or when the read-only button is pressed. The reconnect will automatically remove these prompts once writing becomes possible, preventing conflicts between the prompts and the actual state.
 ///
 /// @author kongweiguang
 pub(super) fn is_transient_disconnect_status(status: &str) -> bool {
@@ -56,8 +58,11 @@ enum TerminalViewportScroll {
     Absolute(usize),
 }
 
-/// 将滚动快捷键与剪贴板手势集中解析，避免按键分流和终端协议编码各自解释修饰键。
-/// Kitty 已声明接管按键时保留原始事件；备用屏上的按键也继续交给 TUI。
+/// By combining the scroll shortcut keys with the clipboard gestures, we can avoid issues related
+/// to multiple button presses and different interpretations of modifier keys based on each
+/// terminal’s protocol. Kitty has been designed to retain the original event handling when buttons
+/// are activated; additionally, button operations on the secondary screen will continue to be
+/// handled by the TUI.
 ///
 /// @author kongweiguang
 fn viewport_scroll_action(
@@ -73,7 +78,7 @@ fn viewport_scroll_action(
     viewport_scroll_action_for_keys(key, modifiers, page_rows)
 }
 
-/// 解析纯本地视口快捷键；调用方已确认输入归属，避免历史 pane 受退出前残留 TUI 模式阻挡。
+/// Parsed local viewport shortcuts. The caller has confirmed the proper assignment of these shortcuts, ensuring that the historical pane is not affected by the remaining TUI mode after exit.
 ///
 /// @author kongweiguang
 fn viewport_scroll_action_for_keys(
@@ -98,11 +103,14 @@ fn viewport_scroll_action_for_keys(
     }
 }
 
-/// 只按物理修饰键判定复制手势；平台参数显式传入，让跨平台单测与宿主系统解耦。
+/// The replication gesture is determined only based on physical modification keys. Platform parameters are explicitly passed in, allowing for cross-platform testing without being tied to the host system.
 ///
-/// 复制组合必须是精确集合：macOS 仅 Cmd+C，Windows/Linux 额外支持 Ctrl+Insert，
-/// Ctrl+C/Ctrl+Shift+C 保持既有“有选择复制、无选择中断”的语义。Alt（AltGr、物理
-/// Option）和 Fn 一律排除，Win/Ctrl/Shift 混合同样不触发，避免与系统或 TUI 快捷键冲突。
+/// The copied items must be exact copies of the original. In macOS, only Cmd+C is available for
+/// copying. On Windows and Linux, Ctrl+Insert can also be used for copying. Ctrl+C/Ctrl+Shift+C
+/// remains unchanged, maintaining its functionality of copying items without interrupting the
+/// current process. Keys like Alt (or AltGr, physical Option key) and Fn are completely excluded
+/// from this process. Mixing Win/Ctrl/Shift keys also does not trigger the copying mechanism,
+/// thereby avoiding conflicts with system or TUI shortcut keys.
 ///
 /// @author kongweiguang
 fn terminal_clipboard_action_for_platform(
@@ -131,8 +139,9 @@ fn terminal_clipboard_action_for_platform(
             }
             None
         }
-        // Zed 与 Windows Terminal 在 Windows/Linux 用 Ctrl+Insert 复制；macOS 的
-        // Insert 组合不是复制习惯，仍交给终端协议编码。
+        // In Windows/Linux, you can use Ctrl+Insert to copy text between Zed and Windows Terminal.
+        // On macOS, the “Insert” key isn’t used for copying purposes; it remains a
+        // command-line-based operation.
         TerminalKey::Insert
             if !macos && modifiers.control && !modifiers.shift && !modifiers.platform =>
         {
@@ -142,11 +151,12 @@ fn terminal_clipboard_action_for_platform(
     }
 }
 
-/// 本地复制手势先服从平台字符输入优先级，再使用原始 GPUI 修饰键判定。
+/// For local replication gestures, the priority of platform character input is respected first. After that, the original GPUI modifier keys are used for determination.
 ///
-/// 不能复用终端输入修饰键：macOS 关闭 Option-as-Meta 后映射会抹掉物理 Option，
-/// 若再用映射结果判断，Cmd+Option+C 会被误认成 Cmd+C。IME 组合或 AltGr 声明
-/// 字符优先时也必须原样交还平台文本通道。
+/// The terminal input modifier keys cannot be reused: In macOS, disabling Option-as-Meta will erase
+/// the physical Option key from the mapping. If the mapping result is used again, Cmd+Option+C will
+/// be misinterpreted as Cmd+C. When IME combinations or AltGr are declared as characters that take
+/// precedence, the platform text channel must be returned to its original state.
 ///
 /// @author kongweiguang
 fn terminal_clipboard_shortcut(
@@ -166,10 +176,14 @@ fn terminal_clipboard_shortcut(
     )
 }
 
-/// Ctrl+Insert 在 Windows/Linux 既是未配置时的默认复制手势，也可能被用户显式绑定为动作。
-/// 在剪贴板分支前只对精确的物理 Ctrl+Insert 先跑一次同一 keymap resolver，
-/// 命中动作、插件或 chord 前缀时让配置优先；未命中（Unhandled）才回落到本地复制。
-/// 这里返回同一次解析结果供后续分支复用，避免二次 dispatch 改变多段序列的前缀状态。
+/// Ctrl+Insert is both the default copying gesture in Windows/Linux, when no other settings are
+/// configured, and can also be explicitly assigned by users as a custom action. Before reaching the
+/// clipboard branch, the same keymap resolver is invoked only once for precise physical Ctrl+Insert
+/// inputs. If the input matches any of the supported actions, plugins, or combinations of keys, the
+/// current setting takes precedence over any other options. If the input does not match any of
+/// these options, then local copying is used instead. This approach ensures that the same parsing
+/// result is reused across different branches, preventing unnecessary changes to the prefix state
+/// of the sequence during subsequent operations.
 ///
 /// @author kongweiguang
 fn resolve_ctrl_insert_override(
@@ -178,7 +192,7 @@ fn resolve_ctrl_insert_override(
     event: &KeyDownEvent,
     ime_composing: bool,
 ) -> Option<keybindings::KeybindingDispatch> {
-    // macOS 的 Insert 组合不是复制习惯，也不参与该优先级，仍交给终端协议编码。
+    // In macOS, the “Insert” key combination is not used for copying data. It also doesn’t participate in any priority-based processes; instead, it is handled by the terminal’s protocol protocols.
     if cfg!(target_os = "macos")
         || key != TerminalKey::Insert
         || ime_composing
@@ -187,7 +201,7 @@ fn resolve_ctrl_insert_override(
         return None;
     }
     let modifiers = event.keystroke.modifiers;
-    // 与本地复制保持同一精确组合：Shift/Alt/Win/Fn 混合键不能被当成可配置 Ctrl+Insert。
+    // Maintain the same precise combination as local replication: Shift/Alt/Win/Fn keys cannot be used interchangeably with configurable Ctrl+Insert keys.
     if !modifiers.control
         || modifiers.shift
         || modifiers.alt
@@ -199,17 +213,18 @@ fn resolve_ctrl_insert_override(
     Some(resolve_terminal_shortcut(runtime, event, ime_composing))
 }
 
-/// 只有配置 keymap 真正命中的 Ctrl+Insert 才压过默认复制；Unhandled 表示没有用户绑定。
+/// Only those Ctrl+Insert key combinations that are actually recognized by the keymap will override the default copy behavior. Unhandled indicates that no such key combinations have been bound by the user.
 ///
 /// @author kongweiguang
 fn ctrl_insert_override_wins(dispatch: Option<&keybindings::KeybindingDispatch>) -> bool {
     dispatch.is_some_and(|dispatch| *dispatch != keybindings::KeybindingDispatch::Unhandled)
 }
 
-/// 判定某次 keydown 是否只是已消费快捷键的长按重复。
+/// Determine whether a certain keydown event is simply a repeated occurrence of a shortcut key pressed long.
 ///
-/// 只看物理主键，因此修饰键先松开仍能识别；`prefer_character_input` 时保留文本通道，
-/// 并让 `resolve_terminal_shortcut` 负责清理旧记录。
+/// Only physical primary keys are considered, so the modifier key can be released before
+/// recognition. When `prefer_character_input` is used, the text channel is retained, and
+/// `resolve_terminal_shortcut` is responsible for cleaning up old records.
 ///
 /// @author kongweiguang
 fn consumed_terminal_shortcut_repeat(
@@ -221,8 +236,9 @@ fn consumed_terminal_shortcut_repeat(
         && runtime.is_terminal_shortcut_repeat(&event.keystroke)
 }
 
-/// AltGr 的布局字符由平台文本回调提交，避免把同一个键按 Ctrl+Alt 编成控制字节。
-/// 普通 Ctrl+Alt 快捷键可能也有优先标记，只有可打印的布局字符才切换到文本路径。
+/// The layout of AltGr characters is submitted via platform text callbacks, to avoid using the same
+/// key combination as Ctrl+Alt to generate control bytes. Regular Ctrl+Alt shortcut keys may also
+/// have priority markings, and only printable layout characters will be switched to the text path.
 ///
 /// @author kongweiguang
 fn platform_preferred_terminal_text(event: &KeyDownEvent) -> Option<&str> {
@@ -233,7 +249,7 @@ fn platform_preferred_terminal_text(event: &KeyDownEvent) -> Option<&str> {
         .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
-/// 让活动终端和只读历史使用同一键身份，防止把系统键名的首字母误发成控制字节。
+/// Ensure that the activity terminal and the read-only history storage use the same key, thereby preventing the accidental use of the first letter of the system key name as a control byte.
 ///
 /// @author kongweiguang
 fn terminal_key_down_event(
@@ -251,8 +267,10 @@ fn terminal_key_down_event(
     })
 }
 
-/// 先保留平台字符输入和用户键位的优先级，再补足 Windows/Linux 的标准粘贴手势。
-/// 活动终端和只读历史共用解析结果，由各自的粘贴处理决定是否可写。
+/// First, prioritize the input from platform characters and user keys. Then, apply Windows/Linux
+/// standard paste gestures for additional functionality. The results of these operations are shared
+/// between active terminals and read-only history entries. Whether a piece of data can be written
+/// to the system depends on the processing method used by each terminal.
 ///
 /// @author kongweiguang
 fn resolve_terminal_shortcut(
@@ -281,7 +299,7 @@ fn resolve_terminal_shortcut(
     dispatch
 }
 
-/// 兼容常用终端粘贴手势，使用精确的物理修饰键避免误抢 TUI 组合键，且只认首次按下。
+/// Compatible with common terminal paste gestures. Precise physical modifier keys are used to prevent accidental presses of TUI combination keys. Only the first press of each key is considered valid.
 ///
 /// @author kongweiguang
 fn is_standard_terminal_paste(event: &KeyDownEvent) -> bool {
@@ -308,7 +326,7 @@ fn is_standard_terminal_paste(event: &KeyDownEvent) -> bool {
     shift_insert || windows_ctrl_shift_v
 }
 
-/// 复用已聚焦 pane 的固定 binding 和输入队列投递剪贴板内容，不另建异步输入通道。
+/// Reuse the fixed binding of the already focused pane and the clipboard content of the input queue, without creating additional asynchronous input channels.
 ///
 /// @author kongweiguang
 pub(super) fn paste_bound_terminal(
@@ -352,7 +370,7 @@ pub(super) fn paste_bound_terminal(
     accepted
 }
 
-/// Agent 终端没有中央标签或分屏身份，命令面板和快捷键都不能借用当前显示的工作区作为目标。
+/// The Agent terminal does not have a central label or split pane identity. Neither the command panel nor the shortcut keys can borrow the currently displayed workspace as their target.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_action_can_target_workspace(
@@ -382,7 +400,7 @@ pub(super) fn terminal_action_can_target_workspace(
 }
 
 impl RootView {
-    /// 本地操作可能立即改变界面，仍须保留本次按键的归属，避免长按或 Kitty 释放落入 Shell。
+    /// Local operations may immediately change the interface state. It is still necessary to keep track of which button was pressed, to avoid long presses or situations where Kitty releases the button prematurely.
     ///
     /// @author kongweiguang
     fn consume_local_terminal_key(
@@ -398,7 +416,7 @@ impl RootView {
         cx.stop_propagation();
     }
 
-    /// 先取消左栏主机拖动，再处理 WorkspaceTabs；组件确认归属后才停止 GPUI drag。
+    /// First, cancel the dragging of the hosts in the left column. Then, handle the WorkspaceTabs. Only after confirming the ownership of the components should you stop the GPUI dragging.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_workbench_drag(
@@ -418,8 +436,11 @@ impl RootView {
         })
     }
 
-    /// 先处理拖动和模态归属，再让复制/快速选择拥有本地键盘，最后执行终端快捷键和协议输入。
-    /// 普通字符交还平台文本/IME；Windows 会用传播结果决定是否执行 TranslateMessage。
+    /// First, handle the issues related to dragging and modal states. Then, enable
+    /// copy/speed-select functionality, allowing users to use their own keyboards during the
+    /// process. Finally, implement terminal shortcuts and protocol input mechanisms. Ordinary
+    /// characters will be returned to the platform’s text/IME system. In Windows environments, the
+    /// TranslateMessage function will be determined based on the results of this process.
     ///
     /// @author kongweiguang
     pub(super) fn handle_pane_key_down(
@@ -431,7 +452,7 @@ impl RootView {
     ) {
         let ime_composing = input_handler.read(cx).is_composing();
         if terminal_input_modal_blocked(false, self.quick_open_modal_open) {
-            // Quick Open 可见时，即使系统仍把按键送给旧终端 Entity，也不能落入 PTY。
+            // When Quick Open is enabled, even if the system still sends input signals to the old terminal entity, it will not fall into the PTY state.
             cx.stop_propagation();
             return;
         }
@@ -535,9 +556,12 @@ impl RootView {
             })
             .unwrap_or((TerminalModes::default(), 1, false));
         if consumed_terminal_shortcut_repeat(&self.keybinding_runtime, event) {
-            // 已消费的物理主键在 keyup 前保持同一身份：模式仍允许时继续本地滚动以保留
-            // 连续翻页；否则整段吞掉，避免选择消失后 Ctrl+C 重算为 Interrupt，或
-            // Kitty/alternate 状态切换、修饰键先松开时把重复键漏进 PTY。
+            // The physically consumed primary keys will remain in the same state until the end of
+            // keyup: if it’s still allowed, the process will continue locally to maintain
+            // continuous scrolling; otherwise, the entire segment will be discarded. This prevents
+            // situations where Ctrl+C is used to reset the state, or where changes in
+            // Kitty/alternate mode or the release of modifier keys cause duplicate keys to be
+            // accidentally added to the PTY list.
             if self
                 .keybinding_runtime
                 .is_terminal_scroll_key(&event.keystroke)
@@ -547,7 +571,7 @@ impl RootView {
             {
                 let _ = dispatch_viewport_scroll(self, &binding, scroll, cx);
             }
-            // 重复按键不是新 stroke，保留尚未超时的组合键前缀。
+            // Repeated key presses are not considered new strokes. The prefixes of combination keys that have not timed out will be retained.
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -597,7 +621,7 @@ impl RootView {
             self.terminal_command_suggestions.dismiss_menu();
             self.suggestion_menu_binding = None;
             self.sync_suggestion_menu(cx);
-            // 菜单仍可见时按下 Enter，意图是接受建议。锚点失效后也不能让这次按键执行命令。
+            // If the menu is still visible, pressing Enter will accept the suggested action. However, even after the anchor point becomes invalid, this key press will still not execute any commands.
             if !event.prefer_character_input
                 && !event.keystroke.modifiers.modified()
                 && event.keystroke.key.eq_ignore_ascii_case("enter")
@@ -729,8 +753,10 @@ impl RootView {
             return;
         }
 
-        // Windows/Linux 的 Ctrl+Insert 默认复制可能被用户改写为终端动作：先让现有 keymap
-        // 解析并缓存结果，命中时跳过本地复制，交由下面的统一动作分发处理。
+        // In Windows/Linux, the default behavior of Ctrl+Insert when copying data might be modified
+        // by users to act as a terminal command. This means that the existing keymap is used to
+        // parse and cache the results. If the desired key is already present in the cache, local
+        // copying is skipped, and the action is handled by the underlying workflow mechanism.
         let ctrl_insert_dispatch = terminal_event.and_then(|terminal_event| {
             resolve_ctrl_insert_override(
                 &mut self.keybinding_runtime,
@@ -747,15 +773,17 @@ impl RootView {
             })
         {
             if event.is_held && action != TerminalClipboardAction::Interrupt {
-                // 首次 press 已在下面登记物理主键；修饰键先松开后的重复 event 继续按复制手势吞掉。
+                // The first press registered a physical primary key below. For repeated events after releasing the modifier key, continue pressing the copy gesture to carry over the data.
                 self.keybinding_runtime.clear_pending();
                 cx.stop_propagation();
                 return;
             }
             match action {
                 TerminalClipboardAction::CopySelection => {
-                    // 显式复制手势始终交给所属选择工具；没有选择时 selected_text 返回 None，
-                    // 既不改写剪贴板也不向 PTY 写入，这里只负责消费按键并给出反馈。
+                    // The explicit copy gesture is always handled by the corresponding selection
+                    // tool. When no selection is made, selected_text returns None. It neither
+                    // modifies the clipboard nor writes anything to the PTY. This function simply
+                    // processes the button press and provides feedback accordingly.
                     if !dispatch_selection_action(
                         self,
                         &binding,
@@ -772,7 +800,7 @@ impl RootView {
                         ));
                         cx.notify();
                     }
-                    // 记录已消费的物理主键，让 keyup 和修饰键先松开的重复键都不进入 PTY/Kitty。
+                    // Only those physical primary keys that have been consumed will be recorded. Duplicate keys that are released by the keyup or modifier keys will not be included in the PTY/Kitty list.
                     self.keybinding_runtime
                         .remember_terminal_shortcut_key(&event.keystroke);
                 }
@@ -857,7 +885,7 @@ impl RootView {
                 self.keybinding_runtime
                     .release_terminal_shortcut_key(&event.keystroke);
                 if ctrl_insert_override {
-                    // 已命中的 Ctrl+Insert 不能在动作暂不可达时回落成 Insert 协议编码漏进 PTY。
+                    // The Ctrl+Insert combination that has already been activated cannot be reverted to the “Insert” mode when the action is not yet available. As a result, the text entered may get lost.
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -868,10 +896,10 @@ impl RootView {
         if let Some(scroll) = terminal_event.and_then(|terminal_event| {
             viewport_scroll_action(terminal_event.key, modifiers, modes, page_rows)
         }) {
-            // 已经识别的本地滚动即使排队失败也不能回落到 PTY：Shift+PageUp 等会变成 ANSI 序列。
+            // The identified local scroll operations will not be abandoned even if the queueing fails. Instead, actions like Shift+PageUp will still result in ANSI sequences being displayed.
             self.keybinding_runtime.clear_pending();
             let _ = dispatch_viewport_scroll(self, &binding, scroll, cx);
-            // 登记滚动归属，使重复事件和 keyup 都遵守首次按下的路由。
+            // Registering the "rolling ownership" feature ensures that both duplicate events and keyup events follow the same routing rules as when they are pressed for the first time.
             self.keybinding_runtime
                 .remember_terminal_scroll_key(&event.keystroke);
             cx.stop_propagation();
@@ -898,7 +926,7 @@ impl RootView {
             .filter(|text| !text.is_empty())
             .cloned();
         let Some(input) = terminal_key_input(key_event, modes, associated_text.as_deref()) else {
-            // 普通字符需要继续产生平台 commit；既不发送空输入，也不抑制后续文本。
+            // Regular characters still need to be committed to the platform. Neither empty inputs nor subsequent text will be suppressed.
             return;
         };
         if let TerminalInputEvent::KeyWithText { text, .. } = &input {
@@ -909,8 +937,11 @@ impl RootView {
         cx.stop_propagation();
     }
 
-    /// Exited pane 仅保留读操作；本地滚动不读取旧 TUI 模式，且任何事件都不向已退出 PTY 写入。
-    /// 重连已有标题栏反馈，稳定断开时只提示首次按键，避免长按重复弹出同一提示。
+    /// The exit panel only retains read operations; local scrolling does not read the old TUI mode,
+    /// and no events are written to the PTY that has been exited. Reconnecting will provide
+    /// feedback on the existing title bar. When a stable disconnection occurs, only the first
+    /// button press will be indicated, avoiding repeated pop-ups with the same prompt due to
+    /// prolonged pressing.
     ///
     /// @author kongweiguang
     pub(super) fn handle_terminal_history_key_down(
@@ -923,14 +954,14 @@ impl RootView {
         if self.terminal_view_bindings.get(&binding.session_id) != Some(&binding) {
             return false;
         }
-        // 只读历史终端同样允许使用 Quick Select 与键盘 Copy Mode 快速复制报错输出。
+        // The read-only historical terminal also supports Quick Select and Keyboard Copy Mode functions, allowing for quick copying of error outputs.
         if self.handle_quick_select_key(&binding, event, cx) {
             return true;
         }
         if self.handle_keyboard_copy_key(&binding, event, cx) {
             return true;
         }
-        // 修饰键先松开时，仍由首次消费方接管，避免长按变成字符提示或默认滚动。
+        // When the modifier key is released first, it will still be handled by the first consumer. This prevents prolonged pressing from causing character prompts or default scrolling.
         if consumed_terminal_shortcut_repeat(&self.keybinding_runtime, event) {
             return true;
         }
@@ -979,7 +1010,7 @@ impl RootView {
             return false;
         }
 
-        // 历史 pane 与活动终端一致：已配置的 Ctrl+Insert 优先，未命中才复制只读选择。
+        // The History panel behaves similarly to the active terminal: Ctrl+Insert keys are prioritized for operations, while read-only items are copied only when no other options are available.
         let ctrl_insert_dispatch = terminal_event.and_then(|terminal_event| {
             resolve_ctrl_insert_override(
                 &mut self.keybinding_runtime,
@@ -992,11 +1023,11 @@ impl RootView {
 
         if !ctrl_insert_override
             && let Some(action) = terminal_event.and_then(|key| {
-                // 历史 pane 没有输入法组合状态，但仍要遵守平台声明的字符输入优先级。
+                // The History panel does not display any input method combinations. However, it is still necessary to follow the character input priorities specified by the platform.
                 terminal_clipboard_shortcut(key.key, event, has_selection, false)
             })
         {
-            // 历史没有可发送的中断事件，长按复制或中断都不应重复操作或刷新提示。
+            // There are no historical events that require sending notifications. Therefore, keeping the copy button pressed or triggering an interrupt should not result in repeated operations or refreshing of notifications.
             if event.is_held {
                 self.keybinding_runtime.clear_pending();
                 return true;
@@ -1005,8 +1036,9 @@ impl RootView {
                 .remember_terminal_shortcut_key(&event.keystroke);
             match action {
                 TerminalClipboardAction::CopySelection => {
-                    // 与 live pane 相同：显式复制手势始终消费；没有选择时选择工具返回 None，
-                    // 不会写剪贴板，也不会因为只读而回落到任何输入通道。
+                    // Same as the live pane: Explicitly copied gestures are always consumed; when
+                    // no tool is selected, the value returns to None. It neither writes to the
+                    // clipboard nor falls back to any input channels due to being read-only.
                     if !dispatch_selection_action(
                         self,
                         &binding,
@@ -1039,8 +1071,11 @@ impl RootView {
         let reconnecting = matches!(&binding.owner, SessionOwner::Ui { pane_id, .. }
             if self.session_action_projection(pane_id).is_some_and(|action| action.busy));
 
-        // 长按 Tab 跨断线或重连期间必须留在当前只读锚点，防止焦点乱跳并取消自动回焦；
-        // 稳定断开时的单次 Tab / Shift+Tab 仍显式推进焦点，保留标题栏重连按钮的键盘可达性。
+        // When pressing Tab continuously, the cursor must remain at the current read-only anchor
+        // point during reconnection to prevent the focus from jumping around and canceling the
+        // automatic refocus. During a stable disconnection, single Tab/Shift+Tab keystrokes will
+        // still move the focus forward, ensuring that the reconnection button in the title bar
+        // remains accessible via keyboard input.
         if matches!(
             terminal_event.map(|key| key.key),
             Some(TerminalKey::Tab | TerminalKey::BackTab)
@@ -1063,7 +1098,7 @@ impl RootView {
             return true;
         }
 
-        // 稳定断开时按纯 Enter 直接触发原位重连（与 Zed/主流终端一致）；重连进行中或长按重复键静默忽略。
+        // When disconnecting stably, simply pressing Enter will trigger a reconnection to the original state (consistent with Zed/mainstream terminals). During reconnection or by continuously pressing the key, the system will silently ignore the input.
         if terminal_event.map(|key| key.key) == Some(TerminalKey::Enter)
             && !modifiers.control
             && !modifiers.alt
@@ -1089,8 +1124,10 @@ impl RootView {
             return true;
         }
 
-        // 断开后标题栏已有明确的“未连接/重连中”状态与重连入口；普通字符按键静默吞掉，
-        // 不再反复弹出右下角浮窗遮挡终端正文。
+        // After disconnection, the title bar clearly displays the status “Not
+        // Connected/Reconnecting”, along with a reconnect button. Regular character keys are
+        // silently ignored, and the floating window in the lower right corner no longer obstructs
+        // the terminal text.
         if matches!(
             terminal_event.map(|key| key.key),
             Some(TerminalKey::Character(_))
@@ -1102,7 +1139,7 @@ impl RootView {
             return true;
         }
 
-        // 与活动终端一样让显式绑定先于滚动。长按继续由首次消费方处理，避免改绑后回落到翻页。
+        // Just like with active terminals, it’s important to ensure that the explicit binding occurs before proceeding to the next page. Holding down the button will continue to be handled by the first party involved in the transaction, thereby preventing any backtracking after the binding is established.
         let dispatch = ctrl_insert_dispatch.unwrap_or_else(|| {
             resolve_terminal_shortcut(&mut self.keybinding_runtime, event, false)
         });
@@ -1146,7 +1183,7 @@ impl RootView {
                     return true;
                 }
                 if ctrl_insert_override {
-                    // 配置命中的 Ctrl+Insert 在只读历史里即使动作暂时不可达也不能继续下传。
+                    // For the Ctrl+Insert key combination used to configure actions, even if the action is temporarily inaccessible within the read-only history, the operation can still continue to be executed.
                     return true;
                 }
             }
@@ -1164,7 +1201,7 @@ impl RootView {
     }
 }
 
-/// 将 PgUp/PgDn 作为相对命令排队，避免多个未确认按键共享过期绝对 offset。
+/// Use PgUp/PgDn as relative commands for queuing purposes, to avoid multiple unconfirmed presses of these keys sharing the same absolute offset.
 fn dispatch_viewport_scroll(
     root: &mut RootView,
     binding: &UiSessionBinding,
@@ -1185,7 +1222,7 @@ fn dispatch_viewport_scroll(
     }
 }
 
-/// 选择动作始终发给 binding 所属的工具实体，失去选择或工具尚未装配时不转投当前焦点。
+/// The selected action is always executed on the tool entity to which the “binding” refers. If no selection is made, or the tool is not yet assembled, the action will not be executed.
 ///
 /// @author kongweiguang
 fn dispatch_selection_action(
@@ -1219,10 +1256,10 @@ fn dispatch_selection_action(
     true
 }
 
-/// 复用唯一协议编码器判定本次 keydown 是否被接管，不在 UI 再维护字符/模式白名单。
+/// The unique protocol encoder is used to determine whether the current keydown operation is controlled by someone else. No additional character/mode allowlists are maintained in the UI.
 ///
-/// 普通字母在 legacy 模式返回 None，由 GPUI 的文本回调提交；Kitty 等实际编码的按键仍沿原 FIFO。
-/// 编码结果只用于分流，真实写入仍在原 owner/generation 校验后的运行时执行，不能直接绕写 PTY。
+/// Regular letters return `None` in legacy mode so GPUI's text callback commits them; encoded keys such as Kitty continue along the original FIFO.
+/// Encoded results are used only for routing; actual writes still run on the runtime after owner/generation validation and never bypass to the PTY.
 ///
 /// @author kongweiguang
 fn terminal_key_input(
@@ -1244,8 +1281,10 @@ fn terminal_key_input(
     encode_input(&input, modes).map(|_| input)
 }
 
-/// 只有终端协议确实会编码的 key-up 才进入输入 FIFO，避免空释放事件被误认为真实输入。
-/// Kitty `REPORT_EVENT_TYPES` 下仍保留可编码的释放通知；legacy 模式不产生空输入副作用。
+/// Only those key-up events that are actually encoded according to the terminal protocol will be
+/// sent to the input FIFO. This prevents false detections of empty input events as actual inputs.
+/// In Kitty `REPORT_EVENT_TYPES`, encoded release notifications are still retained; the legacy mode
+/// does not cause any side effects related to empty inputs.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_key_release_input(

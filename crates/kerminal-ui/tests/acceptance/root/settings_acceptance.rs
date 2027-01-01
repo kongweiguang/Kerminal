@@ -56,76 +56,76 @@ pub struct SettingsAcceptanceState {
 }
 
 impl SettingsAcceptanceState {
-    /// 返回编辑器的 Profile 身份，供隔离原生验收等待真实回执。
+    /// Return to the Editor’s Profile interface, where the entity can wait for a real confirmation before proceeding with the isolated native acceptance process.
     ///
     /// @author kongweiguang
     pub fn profile_id(&self) -> Option<&str> {
         self.profile.id.as_deref()
     }
 
-    /// 原生验收分别检查实际输入和保存状态，避免将页面呈现当作持久化成功。
+    /// The native acceptance process involves checking both the actual input data and the state of the saved results. This ensures that the page is presented correctly, and it doesn’t mean that the persistence process is complete yet.
     /// @author kongweiguang
     pub fn profile_name(&self) -> Option<&str> {
         self.profile.name.as_deref()
     }
 
-    /// 暴露 Shell 字段以确认输入已进入 typed 草稿。
+    /// Expose the Shell fields to confirm that the input has been entered in the typed draft format.
     /// @author kongweiguang
     pub fn profile_shell(&self) -> Option<&str> {
         self.profile.shell.as_deref()
     }
 
-    /// 保存和读回期间或草稿未落盘时不得声称原生验收成功。
+    /// It cannot be claimed that the native acceptance is successful during the saving and read-back process, or when the draft has not yet been persisted to disk.
     /// @author kongweiguang
     pub fn profile_ready(&self) -> bool {
         !self.profile.pending && !self.profile.dirty
     }
 
-    /// 草稿可以包含未保存输入；只有事务和列表读取空闲时才尝试原生输入。
+    /// The draft can contain unsaved inputs; native input is only attempted when there is no other activity occurring during data reading.
     /// @author kongweiguang
     pub fn profile_input_ready(&self) -> bool {
         !self.profile.pending && self.profile.id.is_some()
     }
 
-    /// 返回生产名称输入的真实焦点句柄，验收不得以坐标命中推断已聚焦。
+    /// Return the actual focus handle entered during production, as verification cannot rely on coordinate matching to determine whether it has been focused.
     /// @author kongweiguang
     pub fn profile_name_focus(&self) -> &FocusHandle {
         &self.profile.name_focus
     }
 
-    /// Shell 与名称分别持有焦点，避免验收把文字送入前一个字段。
+    /// Both the Shell and the name fields have focus, ensuring that no text is entered into the previous field during validation.
     /// @author kongweiguang
     pub fn profile_shell_focus(&self) -> &FocusHandle {
         &self.profile.shell_focus
     }
 
-    /// 默认标记来自列表回读，而非按钮点击的假设。
+    /// The default assumption is that the markers come from the read-back of the list, rather than from button clicks.
     /// @author kongweiguang
     pub fn profile_is_default(&self) -> bool {
         self.profile.is_default
     }
 
-    /// 只有仓库和同步/密钥状态都稳定时，原生验收才发送真实按钮点击。
+    /// The real button will be sent only when both the warehouse and synchronization/key status are stable.
     pub fn sync_ready(&self) -> bool {
         self.sync_ready
     }
 
-    /// 包含后台状态刷新，避免把运行中残留回执当成本轮终态。
+    /// It includes background status updates to prevent any remaining acknowledgments from ongoing processes being considered as part of the current final state.
     pub fn sync_busy(&self) -> bool {
         self.sync_busy
     }
 
-    /// 提供完整阶段结果供验收断言 commit/pull/push 的实际顺序。
+    /// Provide the complete stage results for the actual order of assertion commit/pull/push during acceptance.
     pub fn sync_result(&self) -> Option<&kerminal_application::configuration_sync::SyncRunReport> {
         self.sync_result.as_ref()
     }
 
-    /// 保留独立的读取/启动错误，避免验收超时掩盖真实原因。
+    /// Keep separate records of read/startup errors to avoid the situation where timeout issues mask the real causes.
     pub fn sync_error(&self) -> Option<&str> {
         self.sync_error.as_deref()
     }
 
-    /// 区分协议查询的终态与加载帧；读取失败仍由生产页面呈现真实错误。
+    /// It is necessary to distinguish between the final state of protocol queries and the frames that are being loaded. If the read operation fails, the actual error should still be displayed on the production page.
     pub fn protocol_settled(&self) -> bool {
         self.protocol_settled
     }
@@ -160,7 +160,7 @@ impl SettingsAcceptanceState {
         self.draft_dirty
     }
 
-    /// 单独暴露设置事务诊断以区分失败、未知结果与保存未完成，保持原生等待条件不变。
+    /// The “Individual Exposure” setting allows for transaction diagnosis, enabling differentiation between failed operations, unknown results, and unfinished saves. The original waiting conditions remain unchanged.
     /// @author kongweiguang
     pub fn draft_diagnostic(&self) -> &str {
         &self.draft_diagnostic
@@ -176,49 +176,49 @@ impl SettingsAcceptanceState {
         self.draft_theme_mode
     }
 
-    /// 分别读取草稿和 Root 运行态，避免把页面选中误报为已经应用。
+    /// Read the draft state and the Root state separately, to avoid falsely reporting that a page has been applied when it hasn’t.
     ///
     /// @author kongweiguang
     pub fn draft_app_color_scheme(&self) -> Option<&'static str> {
         self.draft_app_color_scheme
     }
 
-    /// Root 消费的配色标识由设置快照提供，不暴露生产环境的可变入口。
+    /// The color identification used by the Root consumer is provided by the snapshot settings, ensuring that the variable entry points of the production environment are not exposed.
     ///
     /// @author kongweiguang
     pub fn applied_app_color_scheme(&self) -> Option<&'static str> {
         self.applied_app_color_scheme
     }
 
-    /// 核对 Kit 全局背景、正文和主操作色均已投影到选中方案，避免只验证草稿状态。
+    /// Checked that the global background color, text color, and main operation color of the kit are all properly applied to the selected scheme. This ensures that only the final version is verified, rather than just the draft status.
     ///
     /// @author kongweiguang
     pub fn kit_theme_matches_app_color(&self) -> bool {
         self.kit_theme_matches_app_color
     }
 
-    /// 导出小范围实色用于验收区分不同方案，不将 UI 实现颜色写进产品 API。
+    /// Exports a small set of solid colors for acceptance differentiation without leaking UI implementation colors into product APIs.
     ///
     /// @author kongweiguang
     pub fn kit_theme_fingerprint(&self) -> &str {
         &self.kit_theme_fingerprint
     }
 
-    /// 终端色盘更新代次用于证明单独切换应用配色没有重发引擎更新。
+    /// The generation used for updating the terminal color palette ensures that changing the application’s color scheme does not trigger an update of the redirection engine.
     ///
     /// @author kongweiguang
     pub fn terminal_palette_update_generation(&self) -> u64 {
         self.terminal_palette_update_generation
     }
 
-    /// 使用引擎同一完整色盘值比较 ANSI、前景、背景和光标，不只比较设置名称。
+    /// When comparing ANSI, foreground, background, and cursor values using the same full color palette, it’s important to note that only the actual values are compared, not just the names of the settings.
     ///
     /// @author kongweiguang
     pub fn terminal_palette(&self) -> &kerminal_terminal::snapshot::TerminalPalette {
         &self.terminal_palette
     }
 
-    /// 读取活动会话已有渲染快照的色盘，验证引擎回读而非只验证预期投影。
+    /// Read the color palette of the rendered snapshot from the active session. Verify that the engine performs a read-back, rather than only verifying the expected projection.
     ///
     /// @author kongweiguang
     pub fn rendered_terminal_palette(
@@ -227,49 +227,49 @@ impl SettingsAcceptanceState {
         self.rendered_terminal_palette.as_ref()
     }
 
-    /// 暴露 Root 已应用的主题身份，持久化及终端快照仍须分别核对。
+    /// The identity of the themes that have been applied by the Root is exposed. It is necessary to verify the persistence and terminal snapshots separately.
     ///
     /// @author kongweiguang
     pub fn terminal_color_scheme(&self) -> kerminal_application::preferences::TerminalColorScheme {
         self.terminal_color_scheme
     }
 
-    /// 读取真实终端字体族，而非设置页下拉框的显示标签。
+    /// Read the actual font family used by the terminal, rather than simply displaying the options from the dropdown menu on the settings page.
     ///
     /// @author kongweiguang
     pub fn terminal_font_family(&self) -> &str {
         &self.terminal_font_family
     }
 
-    /// 返回实际终端字号，供数值控件与渲染投影交叉验收。
+    /// Return the actual terminal font size for cross-verification between numerical controls and rendered projections.
     ///
     /// @author kongweiguang
     pub fn terminal_font_size(&self) -> u16 {
         self.terminal_font_size
     }
 
-    /// 比例以千分数表达，使原生验收比较行高时不依赖浮点的精确相等。
+    /// The ratio is expressed in thousands of parts per thousand, ensuring that the comparison during initial acceptance is accurate without relying on floating-point precision.
     ///
     /// @author kongweiguang
     pub fn terminal_line_height_milli(&self) -> u16 {
         self.terminal_line_height_milli
     }
 
-    /// 用现有 Ready 本地会话身份验证主题切换没有重建或替换终端。
+    /// Use the existing Ready local session authentication topic to switch without re-creating or replacing the terminal.
     ///
     /// @author kongweiguang
     pub fn ready_local_session_ids(&self) -> &[String] {
         &self.ready_local_session_ids
     }
 
-    /// 等待工作区控制器就绪后再点击真实创建入口，避免把异步启动误判成配色问题。
+    /// Wait for the workspace controller to be ready before clicking to create the real entrance. This helps prevent misjudging the asynchronous startup as a color-related issue.
     ///
     /// @author kongweiguang
     pub fn workspace_ready(&self) -> bool {
         self.workspace_ready
     }
 
-    /// 核对真实右栏工具仍在当前工作区展开，避免把只包含工具栏的截图当作面板证据。
+    /// Verify that the real right rail tools are still displayed in the current workspace. Avoid using screenshots that only show the toolbar as evidence for the panel.
     ///
     /// @author kongweiguang
     pub fn snippets_tool_open(&self) -> bool {
@@ -296,7 +296,7 @@ impl SettingsAcceptanceState {
         &self.language_select_focus
     }
 
-    /// 按 SFTP、外部启动、MCP、通知的固定顺序返回真实展开状态。
+    /// Return to the actual deployment status in the following order: SFTP, External Startup, MCP, Notifications.
     ///
     /// @author kongweiguang
     pub fn expanded_disclosures(&self) -> [bool; 4] {
@@ -343,7 +343,7 @@ impl SettingsAcceptanceState {
         self.keyword_save_pending
     }
 
-    /// 验收按动作身份区分当前录制会话，不将界面字符串当成绑定状态。
+    /// Accept sessions based on the identity of each action. Do not consider interface strings as binding states.
     ///
     /// @author kongweiguang
     pub fn shortcut_capture_action(&self) -> Option<&str> {
@@ -352,7 +352,7 @@ impl SettingsAcceptanceState {
             .map(|capture| capture.action.as_str())
     }
 
-    /// 返回录制器捕获的真实组合键，以验证按键没有落入底层终端或窗口动作。
+    /// Returns the actual combination of keys that was pressed by the recorder, to ensure that these keys did not end up being used for underlying terminal operations or window actions.
     ///
     /// @author kongweiguang
     pub fn shortcut_capture_strokes(&self) -> Option<&[String]> {
@@ -361,7 +361,7 @@ impl SettingsAcceptanceState {
             .map(|capture| capture.strokes.as_slice())
     }
 
-    /// 区分等待按键与等待确认，避免向尚未完成焦点交接的控件发送输入。
+    /// Differentiate between waiting for a button press and waiting for confirmation. This helps prevent sending input to controls whose focus has not been properly transferred yet.
     ///
     /// @author kongweiguang
     pub fn shortcut_capture_recording(&self) -> bool {
@@ -370,14 +370,14 @@ impl SettingsAcceptanceState {
             .is_some_and(|capture| capture.recording)
     }
 
-    /// 按真实焦点身份等待拦截器可用，截图可见不等于键盘输入目标已切换。
+    /// Wait for the interceptor to become available based on the actual focus of the target. As can be seen from the screenshot, the target has not been switched yet, even though the keyboard input indicates that the target has changed.
     ///
     /// @author kongweiguang
     pub fn shortcut_capture_focus(&self) -> Option<&FocusHandle> {
         self.shortcut_capture.as_ref().map(|capture| &capture.focus)
     }
 
-    /// 提供录制校验的可见错误，避免等待超时掩盖冲突或保留键原因。
+    /// Provide visible errors for recording verification, to avoid conflicts being masked by timeout delays or retaining key reasons.
     ///
     /// @author kongweiguang
     pub fn shortcut_capture_error(&self) -> Option<&str> {
@@ -388,7 +388,7 @@ impl SettingsAcceptanceState {
 }
 
 impl RootView {
-    /// 只导出焦点身份用于比较窗口焦点，不改变 Root 的模态与焦点生命周期。
+    /// Only the focus identity is exported for comparing window focuses. The modal state of the Root object and its focus lifecycle remain unchanged.
     ///
     /// @author kongweiguang
     pub fn settings_acceptance_focus_identities(&self) -> [gpui_kit::ElementId; 3] {
@@ -399,7 +399,7 @@ impl RootView {
         ]
     }
 
-    /// 使用实际主机表单的裁切区安排原生滚轮，避免将屏外控件误当作可点击。
+    /// Use the cutout areas defined in the actual host form to arrange the native scroll bars, thereby avoiding the confusion of controls that are not visible on the screen being mistaken for clickable elements.
     ///
     /// @author kongweiguang
     pub fn settings_acceptance_local_editor_bounds(
@@ -411,7 +411,7 @@ impl RootView {
             .and_then(|panel| panel.read(cx).settings_acceptance_local_editor_bounds())
     }
 
-    /// 默认模板名称仅用于确认侧栏目录已经处理了最新配置事件。
+    /// The default template name is used only to ensure that the sidebar menu has been updated with the latest configuration changes.
     ///
     /// @author kongweiguang
     pub fn settings_acceptance_default_profile_name(&self, cx: &Context<Self>) -> Option<String> {
@@ -421,7 +421,7 @@ impl RootView {
             .map(|name| name.to_string())
     }
 
-    /// 侧栏名称来自已加载的主机目录；模板本身不应因同名而被误判为主机。
+    /// The name of the sidebar comes from the loaded host directory. The template itself should not be misidentified as an host due to having the same name.
     ///
     /// @author kongweiguang
     pub fn settings_acceptance_local_host_name(
@@ -435,7 +435,7 @@ impl RootView {
             .map(|name| name.to_string())
     }
 
-    /// 只读投影当前正文的实际裁切区域，验收仍使用真实滚轮而不写入滚动位置。
+    /// It only displays the actual cut-out area of the current text. During acceptance, the actual scroll wheel is still used, and no information about the scrolling position is displayed.
     pub fn settings_acceptance_content_bounds(
         &self,
         cx: &Context<Self>,
@@ -445,7 +445,7 @@ impl RootView {
             .settings_acceptance_content_bounds()
     }
 
-    /// 从生产 Root 和面板读取快照，区分草稿、运行态和真实终端而不更改业务状态；诊断仅含阶段和公开错误。
+    /// Read snapshots from the production Root and panel. Distinguish between draft, running states, and real terminals without changing the business state. Diagnostics only cover stage-related and public errors.
     ///
     /// @author kongweiguang
     pub fn settings_acceptance_state(&self, cx: &Context<Self>) -> SettingsAcceptanceState {

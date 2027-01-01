@@ -1,4 +1,4 @@
-//! 终端文本属性、前景调暗和覆盖层颜色的 GPUI 投影。
+//! GPUI projection with terminal text attributes, dark foreground color, and overlay layer background.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_terminal::snapshot::{
 use super::overlay::{CellOverlayPaint, TerminalOverlayKind};
 use crate::theme::{TerminalSelectionStyle, enforce_minimum_contrast};
 
-/// 将终端样式映射到文字属性，网格背景由独立 cell quad 绘制以填满空白列。
+/// The terminal style is mapped to text attributes. The grid background is rendered using individual cell quad elements, thereby filling the empty columns.
 ///
 /// @author kongweiguang
 pub(super) fn apply_terminal_style(
@@ -68,10 +68,12 @@ pub(super) fn apply_terminal_style(
     }
 }
 
-/// 提取 cell 在 inverse 与 dim 之后的实际前景，供普通文字和选区兜底共用同一判断。
+/// Extract the actual foreground of the cell after inversion and dimensioning, so that it can be used for both regular text and selection areas in the same judgment.
 ///
-/// 选区需要知道用户真正看到的前景色，而不是 style.foreground 的原始语义；这样
-/// inverse cell 在选区中仍保持反色语义，dim 文本也不会被误判为高对比。
+/// The selection area needs to know the true foreground color of the user’s view, rather than the
+/// original semantic meaning of “style.foreground”. In this way, inverse-colored cells will still
+/// maintain their inverted color scheme within the selection area, and dimmed text will not be
+/// misinterpreted as having a high contrast level.
 ///
 /// @author kongweiguang
 pub(super) fn effective_terminal_foreground(
@@ -86,7 +88,7 @@ pub(super) fn effective_terminal_foreground(
     resolve_foreground(foreground, style.attributes.dim, palette)
 }
 
-/// 根据 cell 的颜色语义处理 dim；已 dim 的 ANSI 颜色不会被重复压暗。
+/// The dimness is determined based on the color semantics of the cells. ANSI colors that have already been made dimmer will not be darkened again.
 ///
 /// @author kongweiguang
 fn resolve_foreground(color: TerminalColor, dim: bool, palette: &TerminalPalette) -> TerminalRgb {
@@ -107,7 +109,7 @@ fn resolve_foreground(color: TerminalColor, dim: bool, palette: &TerminalPalette
     }
 }
 
-/// 在覆盖层完成后按实际 cell 背景补偿前景，关闭时不做颜色转换或亮度计算。
+/// After the covering layer is completed, perform background compensation for the foreground elements. When the function is turned off, no color conversion or brightness calculations are carried out.
 ///
 /// @author kongweiguang
 pub(super) fn apply_minimum_contrast(
@@ -152,7 +154,7 @@ pub(super) fn apply_minimum_contrast(
     }
 }
 
-/// 在主题强调色之上选择可读前景，也复用终端正文的 WCAG 补偿规则。
+/// It is important to choose readable foreground colors that complement the main theme color. Additionally, the WCAG compliance guidelines applied to the main text content are also utilized in this approach.
 ///
 /// @author kongweiguang
 pub(super) fn readable_foreground(foreground: Hsla, background: Hsla, minimum: f32) -> Hsla {
@@ -168,7 +170,7 @@ pub(super) fn readable_foreground(foreground: Hsla, background: Hsla, minimum: f
     ))
 }
 
-/// 令 hidden 属性只隐藏 glyph 与装饰，不抹去终端背景或其他 cell overlay。
+/// The “hidden” property ensures that only the glyphs and decorations are hidden, while the background of the cell or any other overlays remain intact.
 ///
 /// @author kongweiguang
 pub(super) fn hide_text(run: &mut TextRun) {
@@ -177,10 +179,12 @@ pub(super) fn hide_text(run: &mut TextRun) {
     run.strikethrough = None;
 }
 
-/// 应用搜索、关键词或选择样式；显式主题色优先，否则只读取对应覆盖类型的默认色。
+/// Search by application, keyword, or style selection. If a explicit theme color is specified, it will be used; otherwise, the default color for the corresponding coverage type will be used.
 ///
-/// 选区背景已由连续轮廓统一绘制，这里只决定文字颜色且不重复写入 background，
-/// 避免每个 glyph 再画一块与轮廓错位的矩形。
+/// The background of the selection area has been uniformly rendered using continuous contours. It’s
+/// sufficient to determine the text color here, and the “background” property can be set once, to
+/// avoid having to draw a separate rectangle for each glyph that might overlap with the contour
+/// lines.
 ///
 /// @author kongweiguang
 pub(super) fn apply_overlay_paint(
@@ -212,7 +216,7 @@ pub(super) fn apply_overlay_paint(
     }
 }
 
-/// 搜索与关键词仍复用终端 palette；选区由连续几何单独绘制，因此不提供通用覆盖色。
+/// The search function and keywords still use the same terminal palette. The selection area is drawn separately using continuous geometry, so no universal overlay colors are provided.
 ///
 /// @author kongweiguang
 pub(super) fn highlight_colors(
@@ -232,7 +236,7 @@ pub(super) fn highlight_colors(
     }
 }
 
-/// 按 RGB 线性压低不带 palette 语义的 Indexed/RGB 前景，保持 dim 的可预测结果。
+/// Lower the RGB values linearly, without considering the palette semantics of theIndexed/RGB foreground. This approach ensures predictable results when using the “dim” mode.
 ///
 /// @author kongweiguang
 fn dim_rgb(color: TerminalRgb) -> TerminalRgb {
@@ -243,7 +247,7 @@ fn dim_rgb(color: TerminalRgb) -> TerminalRgb {
     )
 }
 
-/// 把终端 RGB 转成 GPUI 色值，palette 的解析已在纯终端层完成。
+/// The terminal’s RGB values have been converted into GPUI color formats. The processing of the palette data has been completed at the terminal level.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_rgb(color: TerminalRgb) -> Hsla {

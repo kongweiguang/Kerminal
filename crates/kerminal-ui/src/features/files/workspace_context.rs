@@ -1,4 +1,4 @@
-//! 文件上下文的显式宿主边界，避免文件激活被误解释为终端目录跟随。
+//! An explicit host boundary for the file context, to avoid misinterpreting file activation as follows through the terminal directory.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use super::{
     view_mode::{FileEntryFilter, FilesViewMode},
 };
 
-/// 缺少终端 binding 不能代表文件来源；容器也始终使用它自己的文件系统身份。
+/// The absence of terminal binding does not indicate the source of the file; containers always use their own file system identities.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum CompactFilesContext {
     Terminal(UiSessionBinding),
@@ -30,7 +30,7 @@ pub(super) enum CompactFilesContext {
     Unavailable,
 }
 
-/// 跨顶层标签只交接已提交的浏览值，不共享 Entity、滚动控制器或任何请求/写入所有权。
+/// Cross-top-level tags only transfer the submitted browsing data, without sharing any information related to entities, scrolling controllers, or ownership of any requests/writes.
 #[derive(Clone, Debug)]
 pub(crate) struct FileBrowserContextSnapshot {
     endpoint: FileEndpoint,
@@ -45,11 +45,11 @@ pub(crate) struct FileBrowserContextSnapshot {
     scroll_offset: Point<Pixels>,
     tree_context: Option<FileTreeContextSnapshot>,
     tree_scroll_offset: Point<Pixels>,
-    /// 只保留已观察提交的纯值基线，避免新实体把旧成功任务误判成新目录变更。
+    /// Only those pure-value baselines that have been observed and submitted will be retained. This helps prevent new entities from mistakenly identifying old successful tasks as new directory changes.
     observed_transfer_rows: Vec<kerminal_domain::files::TransferSummary>,
 }
 
-/// 目录打开是显式用户意图，Root 负责工作区去重和内部标签 owner。
+/// Opening a directory indicates an explicit user intention. The Root role is responsible for deduplicating data in the workspace and managing internal tags.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct OpenDirectoryInWorkspaceRequested {
@@ -57,7 +57,7 @@ pub struct OpenDirectoryInWorkspaceRequested {
     pub lease: Option<ExternalTargetLease>,
 }
 
-/// 只在目录读取成功提交后投影路径，失败或迟到请求不能污染持久描述。
+/// The projection path is only used after the directory read operation is successful. Failed or delayed requests cannot affect the persistent description of the object.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct FileWorkspaceDirectoryChanged {
@@ -65,8 +65,10 @@ pub struct FileWorkspaceDirectoryChanged {
 }
 
 impl FilesPane {
-    /// 只交接已经提交且当前仍可操作的列表；在途导航、树读取和写入不能被伪装成完成快照。
-    /// 快照不携带终端能力、租约或取消 owner，源面板仍独立拥有全部异步生命周期。
+    /// Only lists that have been submitted and are still operable at present will be transferred.
+    /// In-transit navigation, tree reading, and writing cannot be disguised as completed snapshots.
+    /// Snapshots do not carry terminal capabilities, leases, or cancelation owners. The source
+    /// panel still retains full asynchronous lifecycle independence.
     ///
     /// @author kongweiguang
     pub(crate) fn capture_file_browser_context(
@@ -115,8 +117,9 @@ impl FilesPane {
         })
     }
 
-    /// 只恢复到未绑定的空闲右栏，并再次核对清单、选择和文件系统身份。
-    /// 重新创建BrowserPanel和滚动控制器，不共享Entity；精确目标及lease仍由下一步setter授权。
+    /// Only the unbound right rail is restored, and the list, selections, and file system
+    /// identities are rechecked. The BrowserPanel and scroll controller are recreated, but no
+    /// entities are shared; precise targets and leases remain authorized by the next setter step.
     ///
     /// @author kongweiguang
     pub(crate) fn restore_file_browser_context(
@@ -207,8 +210,10 @@ impl FilesPane {
         true
     }
 
-    /// 文件激活只更新宿主身份；同文件系统保留浏览、选择、滚动和正在进行的目录请求。
-    /// 首次绑定或跨文件系统才初始化，避免编辑器内部切文件反复读取父目录。
+    /// File activation only updates the host identity; the same file system retains browsing,
+    /// selection, scrolling, and ongoing directory requests. Initialization occurs only during the
+    /// first binding or across file systems, to avoid repeated reading of parent directories within
+    /// the editor.
     ///
     /// @author kongweiguang
     pub(crate) fn set_file_workspace_target(
@@ -235,8 +240,10 @@ impl FilesPane {
             }
         };
         let restored = self.restored_file_browser_endpoint.take();
-        // 文件工作区不播放紧凑右栏入场：进入该上下文时落位残留等待，
-        // 避免 preserve 分支不产生读取时，旧武装被之后任意一次普通刷新借用消费。
+        // The file workspace does not play the compact right rail entry: When entering this
+        // context, it remains in a reserved state waiting for further action. This prevents the
+        // preserve branch from generating reads, and ensures that old assets are not consumed
+        // during any subsequent normal refresh operations.
         if self.data_entrance.awaiting_result() {
             self.disarm_target_data_entrance(cx);
         }
@@ -261,8 +268,10 @@ impl FilesPane {
         }
     }
 
-    /// 租约只可用于其精确主机；同目标复用已保留的独立 scope，不随重绘重复申请。
-    /// 容器仍保留 Container endpoint，绝不改写为宿主根目录。
+    /// The lease can only be used for the exact host it is assigned to. The target reuse of the
+    /// reserved independent scope does not need to be re-applied when it is redrawn. The container
+    /// still retains its Container endpoint and will never be rewritten as part of the host root
+    /// directory.
     ///
     /// @author kongweiguang
     fn retain_file_target_lease(
@@ -288,8 +297,10 @@ impl FilesPane {
             .cloned())
     }
 
-    /// 宿主目录页复用同一 FilesPane 实体，但只允许单栏文件布局；重复入口保持幂等。
-    /// 这是文件工作区与双端 SFTP 工作台的边界，不能靠调用方偶然保持。
+    /// The host directory page reuses the same FilesPane entity, but only allows a single-column
+    /// file layout; duplicate entries remain idempotent. This serves as the boundary between the
+    /// file workspace and the dual-end SFTP workstation, and cannot be accidentally maintained by
+    /// the caller.
     ///
     /// @author kongweiguang
     pub(crate) fn ensure_host_workspace_layout(&mut self, cx: &mut Context<Self>) {
@@ -311,8 +322,11 @@ impl FilesPane {
         }
     }
 
-    /// 每个内部目录由 Root 持有独立 Entity；此配置只去掉双端编排外壳，不另建浏览状态。
-    /// 来源首项是新任务 owner，其余仅作历史别名，空集合拒绝以防任务无来源。
+    /// Each internal directory is associated with a separate entity owned by the Root. This
+    /// configuration eliminates the need for a two-way orchestration framework, and no browsing
+    /// state is required. The first item in the list represents the owner of the new task; the
+    /// remaining items serve only as historical aliases. An empty collection is also rejected to
+    /// prevent tasks having no source.
     ///
     /// @author kongweiguang
     pub(crate) fn configure_file_workspace(
@@ -347,8 +361,11 @@ impl FilesPane {
         Ok(())
     }
 
-    /// 目录实体是已提交写操作与对话框的回执 owner，不能用移除实体冒充取消成功。
-    /// 单纯读取可由 Drop 取消；写入、受理中传输、恢复归档和未决确认必须先完成或显式撤销。
+    /// The directory entity represents the acknowledgment of submitted write operations and
+    /// dialogs. It cannot be removed to simulate a successful cancel operation. Simple reads can be
+    /// canceled by Drop; however, writes, transmissions in progress, restores to archiving, and
+    /// unresolved confirmations must be completed or explicitly revoked before cancellation is
+    /// possible.
     ///
     /// @author kongweiguang
     pub(crate) fn file_workspace_directory_close_blocked(&self) -> bool {
@@ -366,14 +383,14 @@ impl FilesPane {
             || self.queue.is_clearing_history()
     }
 
-    /// Root 可在保存或订阅时读取已提交路径；不把在途导航冒充目录成功。
+    /// The Root can read the committed path during saving or subscription processes. It ensures that pending navigations are not mistakenly treated as directories.
     ///
     /// @author kongweiguang
     pub(crate) fn current_directory_endpoint(&self) -> &FileEndpoint {
         &self.panels[1].endpoint
     }
 
-    /// 菜单冻结明确目录和独立连接 scope；Root 接受前切换来源不会把请求改投其它主机。
+    /// The menu allows for the freezing of explicit directories and independent connection scopes. When the Root node is switched to another source, the request will not be rerouted to other hosts.
     ///
     /// @author kongweiguang
     pub(super) fn request_open_directory_in_workspace(
@@ -396,11 +413,15 @@ impl FilesPane {
         cx.emit(OpenDirectoryInWorkspaceRequested { endpoint, lease });
     }
 
-    /// 查询切换只失效队列投影代次，不导航目录、不撤销入队准备，也不改创建来源。
-    /// 精确来源集合同时作为“当前来源”的别名集合；全部视图不覆盖该集合。
-    /// 共享传输台内部切换「全部 / 当前来源」保留视觉稳定性：切到全部直接复用内存全局快照，
-    /// 切到当前来源先按范围裁剪恢复项、待权威回读原子替换活队列，避免列表先塌缩再撑开；
-    /// 跨来源重绑仍立即清空两份缓存以守住不同主机/标签的隔离边界。
+    /// The query switch only invalidates the generation projection, without navigating directories,
+    /// canceling queue preparation, or changing the creation source. The precise source set also
+    /// serves as an alias for the “current source”; all views do not overwrite this set. When
+    /// switching within the shared transfer station between “all” and “current source”, visual
+    /// stability is maintained: switching to all directly reuses the memory global snapshot;
+    /// switching to the current source first restores items by clip, and pending authoritative
+    /// read-back atomicly replaces the active queue, avoiding the list collapsing and then
+    /// expanding again; when rebinding across sources, both caches are immediately cleared to
+    /// maintain the isolation boundary between different hosts/tags.
     ///
     /// @author kongweiguang
     pub(crate) fn set_transfer_query_scope(
@@ -452,7 +473,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 只有共享传输台提供全局显示开关，独立传输与右栏始终沿用调用方指定范围。
+    /// Only the shared transfer platform provides a global display option. Independent transfers and the right rail always follow the range specified by the caller.
     ///
     /// @author kongweiguang
     pub(super) fn has_transfer_scope_selector(&self) -> bool {

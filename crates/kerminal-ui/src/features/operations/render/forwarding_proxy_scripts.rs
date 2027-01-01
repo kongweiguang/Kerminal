@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-/// 为已运行的远端 SOCKS 隧道生成与 main 一致的用户级配置脚本；调用方只负责展示或复制。
+/// Generate user-level configuration scripts for the currently running remote SOCKS tunnel, similar to those used for the main tunnel. The caller is only responsible for displaying or copying these scripts.
 pub(super) fn user_proxy_setup_script(session_id: &str, proxy_url: &str) -> String {
     let session_id = shell_safe_slug(session_id);
     let quoted_proxy = shell_quote(proxy_url);
@@ -116,7 +116,7 @@ pub(super) fn user_proxy_setup_script(session_id: &str, proxy_url: &str) -> Stri
     .join("\n")
 }
 
-/// 为远端 SOCKS ID 生成可逆的用户级撤销脚本；脚本只有在用户粘贴执行后才会改动远端配置。
+/// A reversible user-level undo script is generated for the remote SOCKS ID. This script only affects the remote configuration after being executed by the user.
 pub(super) fn user_proxy_undo_script(session_id: &str) -> String {
     let session_id = shell_safe_slug(session_id);
     [
@@ -216,12 +216,12 @@ pub(super) fn user_proxy_undo_script(session_id: &str) -> String {
     .join("\n")
 }
 
-/// Shell 单引号转义保持 URL 和稳定 ID 作为单一文本参数传递。
+/// The Shell single quote character is used for escaping purposes. URLs and stable IDs should be passed as a single text parameter.
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 过滤远端文件名片段，避免将会话 ID 插入 profile 路径或 heredoc 标记。
+/// Filter out fragments of remote file names to avoid inserting session IDs into the profile path or heredoc markers.
 fn shell_safe_slug(value: &str) -> String {
     let slug = value
         .chars()

@@ -1,4 +1,4 @@
-//! Root 退出与更新重启事务；桌面组合根仍负责实际资源关闭。
+//! The Root process exits, and the transaction is restarted for updates. The desktop combination root still responsible for actually closing resources.
 //!
 //! @author kongweiguang
 
@@ -27,38 +27,38 @@ use super::{RootView, terminal_open};
 #[path = "plugin_shutdown.rs"]
 mod plugin_shutdown;
 
-/// 内容与桌面服务共享一次退出的总预算；显式重试再分配新的绝对截止时间。
+/// The total budget for exiting the service once is shared among all users; explicit retries are allowed to reallocate new deadlines.
 const HOST_SHUTDOWN_BUDGET: Duration = Duration::from_secs(12);
 
-/// 桌面退出或更新重启的意图；RootView 统一完成草稿和编辑文件的脏状态保护。
+/// Desired behavior when exiting the desktop, or after updates/rebootings. RootView handles both drafting and editing files with ease, ensuring no corrupted states are left behind.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuitIntent {
     Exit,
-    /// 扩展变更需要完整关闭服务后以同一配置根重新启动。
+    /// To make any changes, it is necessary to completely shut down the service first, and then restart it with the same configuration.
     RestartForExtensions,
     RestartForUpdate {
         version: String,
     },
 }
 
-/// 根窗口仅在全部用户草稿与文件编辑器门禁完成后向桌面组合根报告。
+/// The root window only reports to the desktop combination root after all users’ drafts and file editor gate operations are completed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RootViewEvent {
-    /// 窗口创建只由桌面宿主执行，避免 Root 持有平台工厂。
+    /// Window creation is only performed by the desktop host, to prevent the Root from holding control over the platform factory.
     OpenNewWindow,
-    /// 载荷由源窗口保留到目标确认，失败时可回滚原始会话。
+    /// The load is retained from the source window to the target. If it fails, the original session can be rolled back.
     DetachTabToNewWindow(super::DetachedTabTransfer),
-    /// 副窗口移回时仍由宿主确认主窗口接收。
+    /// When the secondary window is moved back, it still requires confirmation by the host before the main window can receive it.
     MergeTabToPrimaryWindow(super::DetachedTabTransfer),
-    /// 副窗口完成自己的脏状态和资源门禁后才允许宿主销毁窗口。
+    /// The sub-window can only be destroyed after completing its own dirty state and resource management tasks.
     SecondaryWindowCloseReady {
         window_id: u64,
     },
-    /// 用户取消会撤销本轮全局退出，而不是等待一个不会到达的关闭回执。
+    /// If the user cancels, the global exit for this round will be revoked, instead of waiting for a closure receipt that won’t actually occur.
     SecondaryWindowCloseCancelled {
         window_id: u64,
     },
-    /// 全局退出回执带轮次，取消后旧窗口回执不能放行新一轮退出。
+    /// Global exit receipts are per-round. After cancellation, the old window receipts cannot be released for the next round of exits.
     SecondaryWindowCloseReadyForRound {
         window_id: u64,
         round_id: u64,
@@ -67,11 +67,11 @@ pub enum RootViewEvent {
         window_id: u64,
         round_id: u64,
     },
-    /// 任一窗口提交设置变更后通知桌面宿主广播给其余存活窗口同步快照与 revision。
+    /// After any window submits the configuration changes, it will notify the desktop host to broadcast the changes to the remaining active windows, so that they can synchronize the snapshot and revision with each other.
     PreferencesCommitted,
-    /// 任一窗口提交主机/分组/导入变更后通知桌面宿主广播给其余存活窗口刷新目录。
+    /// After any window submits changes to the host/group/import, it will notify the desktop host to broadcast the updates to all remaining active windows, so that the directories can be updated accordingly.
     HostDirectoryCommitted,
-    /// 主窗口在自身不可逆收尾之前请求宿主协调副窗口。
+    /// The main window requests the host to coordinate the cleanup of the secondary window before it can be cleaned up irreversibly.
     CoordinateGlobalQuit {
         intent: QuitIntent,
         update_id: Option<DownloadedUpdateId>,
@@ -92,7 +92,7 @@ pub enum RootViewEvent {
     },
 }
 
-/// 根窗口的服务生命周期；进入停止失败后只允许查询、清理和安全重试。
+/// The service lifecycle of the root window; after entry or shutdown attempts fail, only querying, cleaning up, and retrying are allowed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RootHostLifecycle {
     Running,
@@ -105,7 +105,7 @@ pub enum RootHostLifecycle {
     Stopped,
 }
 
-/// 只有尚未派发收尾的 Running 可以从普通回执继续门禁；Stopping 由原 workspace CAS owner 驱动。
+/// Only those Running tasks that have not yet been completed can continue with the gate process from the regular receipts. Stopping tasks is driven by the CAS owner of the original workspace.
 ///
 /// @author kongweiguang
 pub(super) fn quit_preparation_is_running(
@@ -115,7 +115,7 @@ pub(super) fn quit_preparation_is_running(
     lifecycle == RootHostLifecycle::Running && !host_shutdown_requested
 }
 
-/// Stopping 在宿主派发前表示原 CAS 仍拥有准备流程，任何公共 emit 入口都只能等待其回执。
+/// Stopping before the host distributes it means that the original CAS still has the preparation process in progress. Any public emit entry can only wait for its receipt.
 ///
 /// @author kongweiguang
 fn workspace_quit_preparation_in_flight(
@@ -125,7 +125,7 @@ fn workspace_quit_preparation_in_flight(
     lifecycle == RootHostLifecycle::Stopping && !host_shutdown_requested
 }
 
-/// 只投影既有生命周期；收尾请求事实与失败正文不构成第二套业务状态机。
+/// It only projects the existing lifecycle; the cleanup requests and failure descriptions do not constitute a second set of business state machines.
 struct HostShutdownPresentation {
     title: SharedString,
     detail: Option<SharedString>,
@@ -133,7 +133,7 @@ struct HostShutdownPresentation {
     retry_restart: bool,
 }
 
-/// 已派发的宿主收尾可能部分完成，退出重试必须复用既有路径，不能恢复普通服务。
+/// The cleanup of the hosts that have been distributed may be partially completed. To exit and retry, it is necessary to reuse the existing paths; normal services cannot be restored.
 ///
 /// @author kongweiguang
 fn can_retry_exit(lifecycle: RootHostLifecycle) -> bool {
@@ -147,7 +147,7 @@ fn can_retry_exit(lifecycle: RootHostLifecycle) -> bool {
     )
 }
 
-/// 仅投影既有确定失败的原更新身份；真正重试仍交面板和 Root 的双重 typed 门禁判断。
+/// Only the existing failed updates are projected; actual retries still involve dual checks for the panel and Root’s typed gate status.
 ///
 /// @author kongweiguang
 fn retryable_update_request(
@@ -162,10 +162,10 @@ fn retryable_update_request(
     })
 }
 
-/// 以宿主回执判断成功或失败。重试期间收起上次错误，避免将已经开始的操作仍显示为失败。
+/// Determine success or failure based on the host confirmation message. Retry the process, and avoid repeating the same mistakes from previous attempts, so that operations that have already been carried out are not marked as failures.
 ///
 /// @author kongweiguang
-/// 区分主窗口应用退出与副窗口单窗关闭的停止页文案，避免副窗口关闭失败误导为全局退出。
+/// It is necessary to distinguish between the exit caused by the main window being closed, and the stoppage caused by the closure of secondary windows. This helps prevent situations where the closure of secondary windows leads to an overall exit from the application.
 ///
 /// @author kongweiguang
 fn host_shutdown_presentation_for_role(
@@ -221,7 +221,7 @@ fn host_shutdown_presentation_for_role(
     })
 }
 
-/// 已交给 host 或明确准备失败的退出不能再隐藏；普通运行和用户取消仍使用原托盘策略。
+/// Those who have been handed over to the host or those who clearly plan to fail cannot be hidden anymore; normal operations and user cancellations still follow the original tray policy.
 ///
 /// @author kongweiguang
 fn window_close_policy(
@@ -237,8 +237,11 @@ fn window_close_policy(
     }
 }
 
-/// 准备失败只阻止隐藏并保留原错，不表示 host 已停止，也不持有可被迟到回执重放的退出意图。
-/// 成功结果清空提示，实际派发仍须走原有确认和宿主门禁。
+/// If the preparation fails, it only prevents the hidden status and retains the original error.
+/// This does not mean that the host has stopped, nor does it indicate any intention to cancel the
+/// delivery due to being late. In case of a successful result, a clear message will be displayed,
+/// and the actual distribution still requires the usual confirmation process and the host's gate
+/// control.
 ///
 /// @author kongweiguang
 fn workspace_quit_preparation_failure(
@@ -270,9 +273,13 @@ fn workspace_quit_preparation_failure(
 }
 
 impl RootView {
-    /// 拒绝本次退出而不是取消原写入：草稿、CAS 与未知结果仍由连接面板持有，处理后须由用户重新退出。
-    /// 若主机编辑弹框当前因跳转设置页而被挂起，立即解除挂起、隐藏返回条并聚焦恢复弹框，绝不让阻断退出的草稿停在不可见状态。
-    /// 不创建自动续跑的退出事务，防止迟到保存回执突然关闭用户正在操作的窗口。
+    /// Reject this exit instead of canceling the original write: drafts, CAS operations, and
+    /// unknown results are still held by the connection panel. After processing, users must
+    /// re-enter to complete the operation. If the host editing dialog box is currently suspended
+    /// due to a redirect to the settings page, immediately remove the suspension, hide the return
+    /// button, and restore the dialog box’s focus. Ensure that any draft transactions that cause
+    /// interruptions in exiting do not remain invisible. Do not create automatic renewal exit
+    /// transactions to prevent the window being closed suddenly when the save receipt is delayed.
     ///
     /// @author kongweiguang
     fn cancel_quit_for_connection_changes(&mut self, cx: &mut Context<Self>) -> bool {
@@ -313,7 +320,7 @@ impl RootView {
         true
     }
 
-    /// 从准确的更新意图提取已验证句柄，跨窗口协调不能只传版本字符串。
+    /// Extract the verified handle from the accurate update intention. Cross-window coordination cannot rely solely on version strings.
     ///
     /// @author kongweiguang
     fn coordinated_update_id(&self, intent: &QuitIntent) -> Option<DownloadedUpdateId> {
@@ -327,7 +334,7 @@ impl RootView {
         }
     }
 
-    /// 副窗口发起的更新携带同一已验证句柄，主窗口才能在所有关闭门禁完成后交给宿主。
+    /// The update initiated by the secondary window must carry the same verified handle, and only after all gate closures are completed can it be handed over to the host.
     ///
     /// @author kongweiguang
     pub fn request_coordinated_quit(
@@ -361,7 +368,7 @@ impl RootView {
         accepted
     }
 
-    /// 源副窗口将更新请求交给主窗口后释放自己的面板门禁；取消不会删除已下载的安装包。
+    /// The source sub-window will release its own panel gate after submitting the request to the main window; canceling will not delete the downloaded installation package.
     ///
     /// @author kongweiguang
     pub fn finish_forwarded_quit(
@@ -385,7 +392,7 @@ impl RootView {
         self.report_host_status(message, cx);
     }
 
-    /// 副窗口取消会撤回主窗口尚未派发的更新句柄，避免下载面板停在等待确认状态。
+    /// Canceling the secondary window will retract the update handle that has not been distributed in the main window, preventing the panel from staying in a waiting state for confirmation.
     ///
     /// @author kongweiguang
     pub fn cancel_coordinated_quit(&mut self, intent: &QuitIntent, cx: &mut Context<Self>) {
@@ -395,8 +402,10 @@ impl RootView {
         self.report_host_status("已取消退出，副窗口仍在使用。", cx);
     }
 
-    /// 布局真正在途时保留退出意图等收据；主机写入或草稿须先处理，不能以关闭窗口丢弃结果核对所有权。
-    /// 已提交收尾的失败终态只走既有退出重试，不重新调用已停服务。
+    /// When the cleanup is in progress, it should retain the intention to exit. The results written
+    /// by the host or in the draft must be processed first. The results cannot be discarded by
+    /// closing the window. For failed cleanup operations that have already been submitted, only
+    /// existing exit attempts will be carried out, and the stopped services will not be re-called.
     ///
     /// @author kongweiguang
     pub fn request_quit(&mut self, intent: QuitIntent, cx: &mut Context<Self>) -> bool {
@@ -425,8 +434,10 @@ impl RootView {
         if self.quit_ready_emitted || self.pending_quit_intent.is_some() {
             return false;
         }
-        // 已离开 Running（例如副窗口 StopFailed）时的退出重试必须留在当前窗口收尾路径，
-        // 绝不能因 secondary_close 已清空而误升级为 CoordinateGlobalQuit 关闭整个应用。
+        // The exit retry mechanism should remain in the current window’s cleanup path when the
+        // running process is terminated (for example, when a secondary window stops due to
+        // StopFailed). It must not be misinterpreted as leading to a CoordinateGlobalQuit, thereby
+        // closing the entire application due to the cleanup performed by secondary_close.
         if self.host_lifecycle != RootHostLifecycle::Running {
             if can_retry_exit(self.host_lifecycle) && intent == QuitIntent::Exit {
                 if matches!(self.window_role, super::WindowRole::Secondary { .. }) {
@@ -472,7 +483,7 @@ impl RootView {
         self.continue_quit_after_preferences(cx)
     }
 
-    /// 失败保留不可逆的收尾事实和独立原错，普通任务迟到状态不能掩盖重试退出入口。
+    /// Failure retains irreversible cleanup actions and independent errors. The status of ordinary tasks being delayed cannot cover up the entry points for retry exits.
     ///
     /// @author kongweiguang
     pub fn report_quit_failure(
@@ -495,12 +506,12 @@ impl RootView {
         cx.notify();
     }
 
-    /// 给 desktop 一个只读生命周期视图，避免它从状态栏文字推断服务是否仍可用。
+    /// Provide a read-only view of the desktop’s lifecycle, so that we can avoid relying on text in the status bar to determine whether the service is still available.
     pub fn host_lifecycle(&self) -> RootHostLifecycle {
         self.host_lifecycle
     }
 
-    /// StopFailed 后重试同一收尾意图时保留请求事实，不重新开放普通服务调用。
+    /// When the StopFailed occurs, if the same cleanup intention is attempted again, the request details will be retained, and normal service calls will not be reopened.
     ///
     /// @author kongweiguang
     pub fn retry_host_shutdown(&mut self, cx: &mut Context<Self>) -> bool {
@@ -550,7 +561,7 @@ impl RootView {
         true
     }
 
-    /// 安装前收尾失败保留同一验签句柄及独立原错，Retry 重新收尾而非直接安装。
+    /// The cleanup before installation failed. The same verification handle and the original error remain intact. Retry the cleanup process instead of proceeding with the installation directly.
     ///
     /// @author kongweiguang
     pub fn report_update_quiesce_failure(
@@ -582,7 +593,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 安装回执只更新匹配句柄；已停止和结果未知仍保留独立原因，绝不投影为可继续工作。
+    /// The installation receipt only updates the matching handle; those that have been stopped or with unknown results are still retained for separate reasons, and will never be marked as ready for continued operation.
     ///
     /// @author kongweiguang
     pub fn complete_update_install(
@@ -621,7 +632,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 新进程启动失败保留确定事实和独立诊断，普通任务回执不能覆盖手动恢复指引。
+    /// The launch of the new process failed. It is necessary to document the exact circumstances and perform independent diagnostics. The results of regular task executions cannot be used to override the manual recovery procedures.
     ///
     /// @author kongweiguang
     pub fn report_update_restart_failure(
@@ -648,7 +659,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 更新被准备门禁拒绝时将验签包交还面板；只有实际开始收尾的请求才留在宿主恢复流程。
+    /// When the update is rejected due to the gate being closed, the verification package must be returned to the panel. Only requests that actually start the cleanup process will remain in the host's recovery process.
     ///
     /// @author kongweiguang
     pub(super) fn handle_updates_event(
@@ -752,7 +763,7 @@ impl RootView {
         let _ = window;
     }
 
-    /// 取消只适用于宿主派发前；迟到确认不能清除已进入收尾的更新身份或将应用重新标为 Running。
+    /// Canceling only applies before the host distributes it; late confirmation cannot clear updates that have already been cleaned up or re-label applications as Running.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_update_install(&mut self, cx: &mut Context<Self>) {
@@ -773,8 +784,11 @@ impl RootView {
         }
     }
 
-    /// 只有 Running 准备阶段可在设置门禁通过后 flush 布局；等待确认期间产生的主机草稿也须重新检查。
-    /// 无法发送的失败/只读/冲突队列中止本次退出并保留更新请求，用户核对后再次退出。
+    /// Only during the Running preparation phase can the layout be flushed after the gate is set
+    /// up. The host drafts generated during the waiting period also need to be rechecked. If there
+    /// are any failures, read-only issues, or conflicts, the process will be aborted, and the
+    /// update requests will be retained. Users can check these requests again before proceeding
+    /// further.
     ///
     /// @author kongweiguang
     pub(super) fn continue_quit_after_preferences(&mut self, cx: &mut Context<Self>) -> bool {
@@ -814,8 +828,10 @@ impl RootView {
         }
     }
 
-    /// 编辑器等迟到确认不能在 Stopping 抢走原 CAS 意图；Running 仍复查主机所有权并等布局末收据。
-    /// 停止失败后的重试不再调用已停止的服务。
+    /// After the layout is completed, the editing tool cannot interrupt the original CAS intent
+    /// during the stopping process. The host ownership will still be reviewed during the running
+    /// phase until the layout is finalized. Retries after a failure to stop will not call the
+    /// stopped services again.
     ///
     /// @author kongweiguang
     pub(super) fn emit_quit_ready(&mut self, cx: &mut Context<Self>) {
@@ -878,7 +894,7 @@ impl RootView {
             }
             return;
         }
-        // CAS 准备期间保留原退出意图；布局失败/明确取消可以撤销它，迟到成功不能复活退出。
+        // During the preparation for CAS, the original exit intention is retained. If the layout fails or the cancel operation is performed, it can be undone. However, if the exit is successful after being delayed, it cannot be recovered.
         self.pending_quit_intent = Some(intent.clone());
         if self.services.workspace_sessions.is_none() {
             let has_extension_tab =
@@ -929,8 +945,10 @@ impl RootView {
         );
     }
 
-    /// workspace CAS 不冻结鼠标回执；提交宿主前复查主机草稿与布局，避免迟到成功绕过用户写入所有权。
-    /// 只在尚未派发宿主收尾时修改生命周期，不能将部分停止的应用伪装成 Running。
+    /// The workspace CAS does not freeze the mouse pointer during cleanup. Before submitting to the
+    /// host, review the host draft and layout to avoid delays in successful bypassing of
+    /// user-written ownership. Only modify the lifecycle when the cleanup is still pending; do not
+    /// disguise partially stopped applications as running ones.
     ///
     /// @author kongweiguang
     fn finish_quit_after_workspace_save(
@@ -943,7 +961,7 @@ impl RootView {
             return;
         }
         if self.pending_quit_intent.as_ref() != Some(&intent) {
-            // 本次 CAS 仅属准备阶段；取消后不以迟到成功重新开始 host 收尾。
+            // This CAS is only in the preparation stage; after cancellation, it will not restart with a successful completion of the host cleanup.
             self.host_lifecycle = RootHostLifecycle::Running;
             cx.notify();
             return;
@@ -963,7 +981,7 @@ impl RootView {
                 ) {
                     self.host_lifecycle = RootHostLifecycle::Running;
                     self.pending_quit_intent = None;
-                    // 新布局操作仍可继续等待，真实失败则把已验签的更新包交还面板。
+                    // The new layout operation can still continue. If there is a real failure, the already verified update package will be returned to the panel.
                     if self.workbench_layout_save_error.is_none() {
                         if !self.request_quit(intent, cx) && self.pending_quit_intent.is_none() {
                             self.cancel_pending_update_install(cx);
@@ -1002,7 +1020,7 @@ impl RootView {
         }
     }
 
-    /// 内容 owner 全部确认后才消费更新句柄，并把同一截止时间交给桌面收尾。
+    /// After all owners have confirmed, the handle is updated and the same deadline is handed over to the desktop for cleanup.
     ///
     /// @author kongweiguang
     fn finish_quit_after_content_shutdown(
@@ -1055,7 +1073,7 @@ impl RootView {
         self.emit_quit_ready_event(intent, deadline, cx);
     }
 
-    /// 收尾前可撤销更新请求；内容已关闭时保留停止失败态，不能假装应用仍完整运行。
+    /// The update request can be revoked before the cleanup is completed. When the content is closed, the failed state should be retained, and it cannot be assumed that the application is still running properly.
     ///
     /// @author kongweiguang
     fn fail_update_after_content_shutdown(&mut self, intent: QuitIntent, cx: &mut Context<Self>) {
@@ -1073,7 +1091,7 @@ impl RootView {
         }
     }
 
-    /// 派发时单调记录已交给宿主的事实；即使收尾失败，也不能重新使用已取消的服务。
+    /// During distribution, it is necessary to record the fact that the task has been handed over to the host. Even if the cleanup fails, the canceled services cannot be reused again.
     ///
     /// @author kongweiguang
     fn emit_quit_ready_event(
@@ -1091,8 +1109,10 @@ impl RootView {
         cx.emit(RootViewEvent::QuitReady { intent, deadline });
     }
 
-    /// 隐藏面板仍可能持有失败后的草稿，退出确认必须可见且保留原退出身份。
-    /// 其它模态占用呈现或按键入口时取消本次退出；只由排队的取消事件清理原意图，防止旧回执撤销新请求。
+    /// The hidden panel may still contain the draft from the failed operation. The confirmation
+    /// message must be visible, and the original identity of the user should be retained. Other
+    /// modal windows or input fields will prevent this exit attempt. Only the cancel event from the
+    /// queue will clear the previous intent, preventing old receipts from canceling new requests.
     ///
     /// @author kongweiguang
     pub(super) fn show_preferences_quit_confirmation(
@@ -1129,7 +1149,7 @@ impl RootView {
         self.open_preferences_tab(window, cx);
     }
 
-    /// 丢稿决定只在宿主派发前继续门禁；迟到的取消回执不能撤销已经发生的资源收尾。
+    /// The decision to cancel the submission will only continue under the gate until the host distributes it. The cancellation receipt for late submissions cannot be revoked, and the cleanup of the resources already incurred cannot be undone.
     ///
     /// @author kongweiguang
     pub(super) fn handle_preferences_quit_result(
@@ -1150,7 +1170,7 @@ impl RootView {
         let _ = self.continue_quit_after_preferences(cx);
     }
 
-    /// 实际收尾或准备失败后的 X 只走显式退出重试；失败原错不能因隐藏到托盘而失去入口。
+    /// In the case of actual cleanup or preparation failures, explicit exit retries are performed for X times; the original errors cannot be hidden in the tray and thus remain accessible.
     ///
     /// @author kongweiguang
     pub(super) fn handle_window_close_request(
@@ -1180,8 +1200,10 @@ impl RootView {
         let _ = self.request_quit(QuitIntent::Exit, cx);
     }
 
-    /// 仅在退出准备工作区保存已明确失败时，由用户显式放弃工作区持久化并继续正常资源收尾；
-    /// 绝不跳过内容宿主、会话或桌面服务的停机流程，避免工作区保存异常导致应用永久无法退出。
+    /// Only when the workspace is saved after a clear failure, the user can explicitly abandon the
+    /// persistence of the workspace and continue with the normal cleanup process. In no case should
+    /// the shutdown processes of content hosts, sessions, or desktop services be skipped, to avoid
+    /// permanent inability to exit the application due to abnormal workspace saving.
     ///
     /// @author kongweiguang
     pub(super) fn quit_without_saving_workspace(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1229,8 +1251,11 @@ impl RootView {
         true
     }
 
-    /// 准备失败保留普通工作台以处理原关闭/保存错误；提供重试、放弃保存并退出和继续使用三条出口。
-    /// 提示挂载于标题栏下方（不与 macOS 交通灯或窗口控制重叠），不挂模态也不重用 host lifecycle。
+    /// Preparation failed. The regular workspace will be retained to handle the original close/save
+    /// errors. Three options are provided: retry, abandon the save and exit, or continue using the
+    /// system. The notification is displayed below the title bar (without overlapping with the
+    /// macOS traffic light or window controls). It does not become modal, nor is it reused during
+    /// the host lifecycle.
     ///
     /// @author kongweiguang
     pub(super) fn render_quit_preparation_failure(
@@ -1304,7 +1329,7 @@ impl RootView {
         )
     }
 
-    /// 停止视图只展示用户原本选择的操作及可执行的恢复动作；实际资源仍由原 owner 收尾。
+    /// The cleanup phase only displays the operations that the user has selected and the recovery actions that can be performed. In reality, the actual resources are still handled by the original owner.
     ///
     /// @author kongweiguang
     pub(super) fn render_host_shutdown(

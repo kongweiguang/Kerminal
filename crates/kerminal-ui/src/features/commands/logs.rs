@@ -1,4 +1,4 @@
-//! 终端工具栏中的独立命令历史视图，不复用命令工作区的 Entity 状态。
+//! The independent command history view in the terminal toolbar does not reuse the Entity status of the command workspace.
 //!
 //! @author kongweiguang
 
@@ -59,12 +59,14 @@ use render_history::{
 
 pub(super) const HISTORY_LIMIT: usize = 100;
 
-/// 隐藏期间收敛的写操作结果暂存上限；只覆盖快速跨目标切换的少数在途写入，
-/// 超出即淘汰最旧，避免长会话无界积累。同一时刻在途写操作入口互相门禁，
-/// 实际并发量远低于该值。
+/// The upper limit for temporarily storing the results of write operations during the hidden
+/// period; it only covers a small number of in-transit writes that involve rapid switching between
+/// targets. If this limit is exceeded, the oldest entries will be removed to prevent unbounded
+/// accumulation over long sessions. The number of in-transit write operations at the same time does
+/// not actually exceed this value.
 const DEFERRED_MUTATION_LIMIT: usize = 4;
 
-/// 列表绘制与分页测量共用同一份密度投影，避免文字放大后沿用旧的固定行容量。
+/// List rendering and pagination processing use the same density projection, ensuring that text remains readable even when enlarged. This avoids issues caused by using outdated row-based scaling methods.
 #[derive(Clone, Copy)]
 pub(super) struct HistoryGeometry {
     pub(super) row_height: gpui_kit::Pixels,
@@ -73,7 +75,7 @@ pub(super) struct HistoryGeometry {
 }
 
 impl HistoryGeometry {
-    /// 控件、留白与物理边线分别取自共享度量和单像素边界，紧凑默认保持原有可见容量。
+    /// Controls, whitespace, and physical boundaries are all derived from shared metrics and single-pixel boundaries. The compact layout retains the original visible space as much as possible by default.
     ///
     /// @author kongweiguang
     pub(super) fn from_metrics(metrics: UiMetrics) -> Self {
@@ -85,7 +87,7 @@ impl HistoryGeometry {
     }
 }
 
-/// Logs 当前绑定的 pane、目标和可信 host；session generation 只用于迟到响应保护。
+/// Logs include the currently bound panes, targets, and trusted hosts. Session generation is used solely for late-response protection purposes.
 #[derive(Clone, Debug)]
 pub struct LogsTarget {
     binding: UiSessionBinding,
@@ -95,7 +97,7 @@ pub struct LogsTarget {
 }
 
 impl PartialEq for LogsTarget {
-    /// 展示标题不属于历史请求身份，pane 改名不能使在途查询或清理回执失效。
+    /// The displayed title does not correspond to any historical request identifiers. Changing the pane’s name does not invalidate any pending queries or cancel pending notifications.
     ///
     /// @author kongweiguang
     fn eq(&self, other: &Self) -> bool {
@@ -106,17 +108,18 @@ impl PartialEq for LogsTarget {
 impl Eq for LogsTarget {}
 
 impl LogsTarget {
-    /// Root 复用已验证的历史目标绑定，为片段预填冻结同一 pane/session 身份。
+    /// Root reuses previously verified target bindings, automatically pre-populating the fragment with information related to the current pane/session.
     ///
     /// @author kongweiguang
     pub(crate) fn binding(&self) -> &UiSessionBinding {
         &self.binding
     }
 
-    /// 将真实 UI binding 与会话快照匹配后冻结历史 scope；HostId 只接受组合根提供的可信引用。
+    /// After matching the real UI binding with the session snapshot, the historical scope is frozen. HostId only accepts trusted references provided by the composite root.
     ///
-    /// Telnet 与 Serial 的 SessionTarget 不包含 HostId，因此缺少配置映射时省略该筛选，
-    /// 不从网络地址或设备路径推导主机身份。
+    /// Telnet and Serial sessions do not include the HostId in their SessionTarget configuration.
+    /// Therefore, this filter is omitted during configuration mapping. The host identity is not
+    /// determined from the network address or device path.
     ///
     /// @author kongweiguang
     pub fn from_ui_session(
@@ -130,11 +133,13 @@ impl LogsTarget {
         Self::from_ui_target(binding, &session.target, remote_host_id)
     }
 
-    /// 从 Root pane 投影的强类型目标构造 scope，不要求伪造或补查完整 SessionInfo。
+    /// The scope is constructed from the strongly typed targets projected from the Root pane. There is no need to forge or retrieve additional information regarding the entire SessionInfo structure.
     ///
-    /// SSH 的 HostId 必须与目标内的 HostId 一致；Telnet/Serial 没有 HostId 字段，
-    /// 只接收调用方按该 pane 的权威保存目标解析出的可信 HostId，不使用当前选中主机。
-    /// Local/Container 沿用旧 Logs 的目标范围，不继承无关的远端 HostId。
+    /// The SSH HostId must match the HostId of the target system. Telnet/Serial does not have a
+    /// HostId field; it only accepts the trusted HostId provided by the calling party based on the
+    /// authoritative data stored in that panel. The currently selected host is not used in this
+    /// case. Local/Container continues to use the same target range as the old logs, and does not
+    /// inherit any irrelevant remote HostIds.
     ///
     /// @author kongweiguang
     pub fn from_ui_target(
@@ -163,7 +168,7 @@ impl LogsTarget {
         ))
     }
 
-    /// 把会话目标映射为冻结 0.3.45 历史筛选，不把一次 session ID 写进 pane 级查询；detail 仅用于目标展示。
+    /// Map the session target to the frozen 0.3.45 historical filtering mechanism. Do not write the session ID into the pane-level query; the detail information is only used for target display purposes.
     ///
     /// @author kongweiguang
     fn from_session_parts(
@@ -203,14 +208,14 @@ impl LogsTarget {
         }
     }
 
-    /// 返回当前 pane 级请求范围，清理确认和搜索始终从同一 target 快照创建。
+    /// Return the current pane-level request range. Cleanup confirmations and searches are always created from the same target snapshot.
     ///
     /// @author kongweiguang
     fn scope(&self) -> &HistoryScope {
         &self.scope
     }
 
-    /// 片段管理器按 main 只限定 pane，避免额外 target/host 筛选漏掉该分屏的历史。
+    /// The segment manager only restricts the pane to the main one, preventing additional target/host filtering from missing the history of that split pane.
     ///
     /// @author kongweiguang
     pub(crate) fn snippet_history_request(
@@ -225,21 +230,21 @@ impl LogsTarget {
         }
     }
 
-    /// 构造与 main 一致的简短目标类型标签；具体身份由单独的 detail 展示。
+    /// Create a short target type label that matches the format of the main label. The specific identity will be displayed in a separate section called “detail”.
     ///
     /// @author kongweiguang
     pub(super) fn label(&self) -> SharedString {
         target_label(self.target)
     }
 
-    /// 提供稳定的会话目标身份，不从筛选文字或当前选择推断 HostId。
+    /// Provide a stable session target identity. The HostId is not inferred from filtered text or the current selection.
     ///
     /// @author kongweiguang
     pub(super) fn detail(&self) -> &str {
         &self.detail
     }
 
-    /// 只接受同一 UI pane 的展示标题，避免焦点切换期间错配到冻结的历史目标。
+    /// Only titles from the same UI panel are accepted. This prevents misalignment between the current focus and any frozen historical targets.
     ///
     /// @author kongweiguang
     pub(crate) fn with_pane_detail(mut self, pane_id: &PaneId, detail: String) -> Self {
@@ -264,7 +269,7 @@ struct HistoryReadKey {
     source: Option<CommandHistorySource>,
 }
 
-/// 终端写入结果携带点击时的 binding 和焦点，Root 仍需确认当前视图及焦点后再归还终端。
+/// The results of the terminal’s write operations include information about the binding and focus points at the time of clicking. The Root still needs to determine the current view and focus before returning the results to the terminal.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -274,7 +279,7 @@ pub(crate) struct LogsTerminalFillCompleted {
     pub(crate) generation: u64,
 }
 
-/// 单次填入独占写入槽，切换目标只请求取消并等待原 writer 的真实回执。
+/// For a single insertion, the exclusive write slot is used. When switching targets, only a cancel request is required, and the original writer’s confirmation message should be waited for.
 pub(super) struct HistoryFillOperation {
     generation: u64,
     pub(super) entry_id: String,
@@ -288,10 +293,13 @@ pub(super) enum HistoryFillStatus {
     Problem(String),
 }
 
-/// 回读结果如何对待 `status`：普通刷新可能对应已被取代的旧提示，删除/清理成功后的
-/// 权威回读则只刷新列表，不能让刚写入的确认文案在下一帧消失。
-/// Preserve 携带发起写操作时的交互代次，回读落盘时若代次已变，说明新交互已经接管提示，
-/// 此时既不能清掉也不能保留旧确认，只能不动当前提示。
+/// How should the read-back results be handled for `status`? Regular refreshing may correspond to
+/// old prompts that have been replaced. After deletion/cleanup, authoritative read-back only
+/// refreshes the list, and cannot cause the just-written confirmation text to disappear in the next
+/// frame. It is necessary to preserve the generation carried during the write operation. If the
+/// generation has changed during read-back, it indicates that a new interaction has taken over the
+/// prompt. In this case, neither the old prompt nor the confirmation text can be deleted or
+/// preserved; the current prompt must remain unchanged.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,10 +308,12 @@ enum HistoryStatusPolicy {
     Preserve(u64),
 }
 
-/// 写操作在面板隐藏或目标暂时离开后收敛的结果；按发起目标保存，
-/// 只有原目标重新成为当前可见视图时才交还提示，避免被无关目标冒领。
-/// 不携带交互代次：回执已经发生，重显时按当前可见视图重新归属，
-/// 之后的用户交互仍通过既有 status/error 清理规则接管。
+/// The results of write operations converge after the panel is hidden or the target temporarily
+/// leaves the view. Only when the original target becomes visible again will a prompt be sent, to
+/// prevent it from being claimed by unrelated targets. Without carrying over interaction data: The
+/// acknowledgment has already been sent. When the view is re-displayed, it will be reattributed
+/// based on the currently visible view. Subsequent user interactions will continue to be handled
+/// according to the existing status/error handling rules.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -312,7 +322,7 @@ struct DeferredMutationOutcome {
     message: MutationMessage,
 }
 
-/// 写操作结果的展示类别；成功确认需要列表回读配合，失败必须让用户看到。
+/// The category of the read-back result; successful cases require a list read-back, while failed cases must be indicated to the user.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -321,7 +331,7 @@ enum MutationMessage {
     Failed(String),
 }
 
-/// 将焦点票据和反馈状态放在一起，使列表交互只能丢弃已确认的提示。
+/// By placing the focus on the tickets along with their status, the list interface allows users to discard only those alerts that have been confirmed.
 #[derive(Default)]
 pub(super) struct HistoryFillFeedback {
     pub(super) generation: u64,
@@ -330,7 +340,7 @@ pub(super) struct HistoryFillFeedback {
 }
 
 impl HistoryFillFeedback {
-    /// 用户开始新的列表交互后，旧成功与焦点票据失效；未解决结果仍须等待用户处理。
+    /// After the user begins interaction with the new list, the previous successful transactions and those currently focused on become ineffective. Any unresolved issues still need to be addressed by the user.
     ///
     /// @author kongweiguang
     pub(super) fn begin_interaction(&mut self) -> u64 {
@@ -341,7 +351,7 @@ impl HistoryFillFeedback {
         self.generation
     }
 
-    /// 只展示仍属于当前交互的成功；过期回执不能恢复提示或触发焦点转移。
+    /// Only those successful interactions that are still ongoing are displayed. Expired acknowledgments cannot be restored, nor can they trigger any focus changes.
     ///
     /// @author kongweiguang
     fn confirm(&mut self, generation: u64, message: String) -> bool {
@@ -352,14 +362,14 @@ impl HistoryFillFeedback {
         true
     }
 
-    /// 失败即使迟到也要告知用户，不能因为列表变化而丢弃。
+    /// Even if the failure occurs later, users must be informed immediately. The list should not be discarded simply due to changes in the data structure.
     ///
     /// @author kongweiguang
     fn fail(&mut self, message: String) {
         self.status = Some(HistoryFillStatus::Problem(message));
     }
 
-    /// 未知结果独立保留原目标和重试门禁，避免列表交互造成重复写入。
+    /// Unknown results should retain the original targets and retry the gate operations, to avoid duplicate writes due to list interactions.
     ///
     /// @author kongweiguang
     fn outcome_unknown(&mut self, target: LogsTarget) {
@@ -368,7 +378,7 @@ impl HistoryFillFeedback {
     }
 }
 
-/// 历史视图运行态观测计数，用于诊断与测试核验入场动画启动与过期回执拒绝次数。
+/// It records the number of observations during the running state of the historical view, which is useful for diagnosing issues and verifying the successful initiation of animations, as well as the number of times rejection notifications are issued due to expired animations.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -377,7 +387,7 @@ pub struct LogsTelemetry {
     pub stale_responses_rejected: usize,
 }
 
-/// 独立 Logs Entity；只持有筛选与展示状态，所有历史数据仍由共享 CommandsService 读取。
+/// It represents an independent entity responsible for filtering and displaying data. All historical data is still retrieved using the shared CommandsService.
 pub struct LogsView {
     pub(super) commands: Arc<CommandsService>,
     executor: ApplicationTaskExecutor,
@@ -385,41 +395,48 @@ pub struct LogsView {
     pub(super) query: Entity<InputState>,
     pub(super) query_value: String,
     pub(super) target: Option<LogsTarget>,
-    /// 仅用于历史卡片的友好标签；请求和清理仍以 entry 中的 HostId 为准。
+    /// Used only for friendly labels associated with historical cards. Requests and cleanup operations still rely on the HostId specified in the entry data.
     pub(super) host_display_names: HashMap<HostId, SharedString>,
     theme_mode: ThemeMode,
     pub(super) active: bool,
-    /// 数据区入场只响应“目标变化 + 首个已接纳结果”，普通刷新与迟到响应不重放。
+    /// Entries into the data area only respond to changes in targets and the first accepted result. Regular refreshes and late responses are not replayed.
     pub(super) data_entrance: TargetDataEntrance,
-    /// 可选的系统侧动效覆写；生产默认 `None` 并回退系统查询，应用内 `reduce_motion` 始终优先。
+    /// Optional system-side animation overwriting; by default, `None` is used for production, and system queries are performed in fallback cases. Within the application, `reduce_motion` always takes precedence.
     motion_override: Option<bool>,
-    /// 运行期可观测计数：入场启动与过期回执拒绝，供诊断与回归直接读取。
+    /// Observable counts during operation: Startup upon entry and rejection of expiration receipts, available for direct reading by diagnostic tools and regression analysis.
     telemetry: LogsTelemetry,
     pub(super) source: Option<CommandHistorySource>,
     pub(super) page: usize,
     pub(super) page_size: usize,
     entries: Vec<CommandHistoryEntry>,
-    /// 成功结果对应的完整 target/query/source；只有它与当前筛选一致时，空态和计数才可信。
-    /// 用 key 而不是布尔值，避免新筛选等待期沿用旧结果；LogsTarget 比较忽略展示 detail。
+    /// The complete target/query/source information corresponding to the successful results. Only
+    /// when this information matches the current filters, the empty status and counts can be
+    /// considered reliable. Using keys instead of boolean values helps ensure that new filters
+    /// continue to use the same results as before. The LogsTarget field is set to “ignore details”.
     history_snapshot_key: Option<HistoryReadKey>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) status: Option<String>,
-    /// 最近一次复制成功的历史行 ID，用于原地局部图标反馈，避免插入状态条挤动列表。
+    /// The ID of the last successful copy operation. This ID is used for providing immediate feedback regarding the status of the icon, thereby preventing the status bar from overlapping with other items in the list.
     pub(super) copied_entry_id: Option<String>,
-    /// 待用户二次确认清空的历史目标快照；切目标、切页签或隐藏面板时立即作废。
+    /// Wait for the user to confirm again before clearing the historical snapshots. Any changes made during the process will be immediately invalidated.
     pub(super) pending_clear_confirmation: Option<LogsTarget>,
-    /// 写入反馈与历史查询分开保存，避免刷新结果覆盖待用户检查的操作结果。
+    /// The write feedback is stored separately from historical queries, ensuring that updated results do not overwrite the operation results that need to be checked by users.
     pub(super) fill_feedback: HistoryFillFeedback,
     pub(super) fill_operation: Option<HistoryFillOperation>,
     pub(super) clear_target_in_flight: Option<LogsTarget>,
-    /// 隐藏或目标离开期间收敛的删除/清理结果；每个目标最多一条，超过上限淘汰最旧，
-    /// 既保证结果不被静默丢弃，也避免长会话跨多个 pane 切换时无界积累。
+    /// Deletion/cleanup results that are converged during the period when the session is hidden or
+    /// the target leaves the system. Each target can have at most one such result. If the limit is
+    /// exceeded, the oldest result will be eliminated. This ensures that the results are not
+    /// silently discarded, and also prevents unbounded accumulation of data during long sessions
+    /// when switching between multiple panes.
     deferred_mutations: Vec<DeferredMutationOutcome>,
     generation: u64,
     read_key: Option<HistoryReadKey>,
-    /// 接受性 readiness 要区分“成功返回空列表”和“尚未返回”；不进入普通运行构建。
-    /// 它只服务 acceptance 的读取完成判定，展示可信快照仍由 history_snapshot_key 独立维护。
+    /// The acceptance readiness needs to distinguish between "successful return of an empty list"
+    /// and "no return yet"; it does not enter the normal build process. It only serves for the
+    /// completion determination of acceptance reading, indicating that the trusted snapshot is
+    /// still independently maintained by history_snapshot_key.
     #[cfg(feature = "right-rail-acceptance")]
     loaded_read_key: Option<HistoryReadKey>,
     #[cfg(feature = "right-rail-acceptance")]
@@ -434,7 +451,7 @@ impl EventEmitter<LogsTerminalFillCompleted> for LogsView {}
 impl EventEmitter<LogsRecordingEvent> for LogsView {}
 
 impl LogsView {
-    /// 在 Root 单独创建工具 Entity 并订阅输入变化；搜索变更使旧成功反馈和焦点票据失效。
+    /// In the Root context, create a separate entity for the tool, and subscribe to detect any changes. Any previous successful feedback or relevant documents should be marked as invalid due to these changes.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -496,7 +513,7 @@ impl LogsView {
         }
     }
 
-    /// 注入组合根持有的终端填入用例；日志视图不自行创建会话服务或绕过 writer。
+    /// The terminal held by the injected composite root is used in the use case; the log view does not create sessions on its own or bypasses the writer.
     ///
     /// @author kongweiguang
     pub(crate) fn set_terminal_fill_service(
@@ -508,7 +525,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 焦点票据必须仍属于相同活动视图及目标，避免异步完成后抢占新导航。
+    /// The focus ticket must still be associated with the same activity view and target. This ensures that the new navigation action is not triggered after the asynchronous process is completed.
     ///
     /// @author kongweiguang
     pub(crate) fn terminal_fill_completion_is_current(
@@ -525,7 +542,7 @@ impl LogsView {
         )
     }
 
-    /// 同步 Root 已加载的主机名投影，仅改变历史上下文的可读标签，不触碰冻结筛选目标。
+    /// Synchronizes the projection of the names of hosts whose roots have been loaded. This operation only changes the readable labels associated with historical contexts, without affecting the frozen filter targets.
     ///
     /// @author kongweiguang
     pub fn set_host_display_names(
@@ -539,7 +556,7 @@ impl LogsView {
         }
     }
 
-    /// 语言切换只刷新搜索占位，不重建输入实体或清空当前查询与焦点。
+    /// Language switching only refreshes the search placeholder, without re-creating the entered entities or clearing the current query and focus.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -553,8 +570,11 @@ impl LogsView {
         cx.notify();
     }
 
-    /// pane/session generation 改变时取消旧查询与待接纳的填入，并保留仍在收敛或待核对的写入结果；
-    /// 数据区入场只登记目标代次和中断采样，待该目标的首个有效结果消费，仅在可见时播放，不缓存旧列表。
+    /// When the generation of generations is changed, the old queries and pending entries will be
+    /// canceled, while the results that are still being processed or awaiting verification will be
+    /// retained. Data entries are only recorded for the target generation and interrupted samples.
+    /// Only when the first valid result of the target is consumed will it be played back. Old lists
+    /// are not cached.
     ///
     /// @author kongweiguang
     pub fn set_target(&mut self, target: Option<LogsTarget>, cx: &mut Context<Self>) {
@@ -573,8 +593,11 @@ impl LogsView {
         self.cancel_read();
         self.cancel_terminal_fill();
         self.fill_feedback.begin_interaction();
-        // 目标离开后，该目标隐藏期间收敛的删除/清理结果不再属于任何可见视图，
-        // 一次性作废且不补投：保留会在切换回来时展示过期的操作反馈，属于冒领。
+        // After the target leaves, any deletion/cleanup results achieved during the hiding period
+        // will no longer be visible. These results are invalidated permanently and cannot be
+        // retried. It is important to note that any operation feedback related to these expired
+        // results will still be displayed when the target returns to the visible state. This
+        // behavior constitutes an act of fraud.
         self.deferred_mutations.clear();
         #[cfg(feature = "right-rail-acceptance")]
         self.acceptance
@@ -594,8 +617,10 @@ impl LogsView {
         self.copied_entry_id = None;
         self.pending_clear_confirmation = None;
         let has_target = self.target.is_some();
-        // 先完成对 self 的只读动效判断，再可变借用入场状态，避免参数求值期间重叠借用。
-        // 无目标时 armed 恒为假，allow_motion 不会被消费；跳过系统偏好查询省一次 SPI。
+        // First, complete the read-only effect judgment for the self. Then, adjust the borrow-in
+        // state to avoid overlapping borrows during parameter evaluation. When there is no target,
+        // armed remains false, and allow_motion will not be consumed. This saves one round of
+        // system preference queries through SPI.
         let allow_motion = has_target && self.data_motion_allowed(cx.reduce_motion());
         self.data_entrance
             .target_changed(has_target, allow_motion, Instant::now());
@@ -605,7 +630,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 主题变化只触发重绘；颜色由 Window 当前主题令牌提供，不保留硬编码主题副本。
+    /// Theme changes only trigger a repaint. The colors are provided by the current window theme token, and no hard-coded theme copies are retained.
     ///
     /// @author kongweiguang
     pub fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
@@ -615,10 +640,14 @@ impl LogsView {
         }
     }
 
-    /// 隐藏时允许读取收敛，并协作取消尚未接纳的填入；返回后不能沿用旧成功提示或焦点票据。
-    /// 数据区入场立即落位并停止帧请求；仅当没有成功结果时才保留等待，隐藏期间的成功会静默消费，
-    /// 重显后的同目标刷新不再重放入场。隐藏期间收敛的删除/清理结果进入暂存区，
-    /// 重显时按原目标交还给用户，不在隐藏瞬间写入提示。
+    /// When hidden, read convergence is allowed, and cancellations of unaccepted entries are
+    /// processed. After reappearance, the old success prompts or focus tickets cannot be used. Data
+    /// area entries are immediately placed in position and frame requests are stopped; waiting is
+    /// only retained if there are no successful results. Successes during hiding are silently
+    /// consumed, and the same target is not re-entered after reappearance. Deletion/cleanup results
+    /// from convergence during hiding are stored in a temporary storage area. When reappearing, the
+    /// items are returned to the user according to the original target, and no prompts are written
+    /// at the moment of hiding.
     ///
     /// @author kongweiguang
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -627,8 +656,11 @@ impl LogsView {
         }
         self.active = active;
         if active {
-            // 重显先清掉过期的等待状态，再交还本目标隐藏期间收敛的删除/清理结果；
-            // 交还只改展示，权威回读由原异步任务完成，交还成功后由 Preserve 规则保留提示。
+            // After the read-back, the expired waiting state is cleared first. Then, the
+            // deletion/cleaning results achieved during the hidden period of the main target are
+            // returned. The return only changes the display method. The authoritative read-back is
+            // completed by the original asynchronous task. After the return is successful, it is
+            // retained by the Preserve rule with a prompt.
             self.loading = false;
             self.deliver_deferred_mutations(cx);
             self.reload_history(cx);
@@ -655,8 +687,10 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 把暂存的删除/清理结果交给当前可见目标：成功写回确认（其后的权威回读按
-    /// Preserve 保留），失败写入 error；不属于当前目标的结果继续等待，不冒领。
+    /// Submit the deleted/cleaned results to the currently visible target: Successfully written
+    /// back and confirmed (future authoritative readbacks will be preserved according to Preserve).
+    /// If there is a failure, an error message will be generated. Results that do not belong to the
+    /// current target will continue to wait without being automatically processed.
     ///
     /// @author kongweiguang
     fn deliver_deferred_mutations(&mut self, cx: &mut Context<Self>) {
@@ -673,8 +707,10 @@ impl LogsView {
         };
         match outcome.message {
             MutationMessage::Confirmed(text) => {
-                // 交还属于新的可见结果：先开启新的交互上下文，避免旧代次规则拦截；
-                // 其后的权威回读用该代次 Preserve，确认不会被同帧刷新清掉。
+                // Returning to the new visible results: First, start a new interaction context to
+                // avoid being intercepted by old generation rules. The subsequent authoritative
+                // read-back uses the generation's Preserve setting, ensuring that it will not be
+                // cleared during the same frame.
                 let interaction = self.fill_feedback.begin_interaction();
                 self.status = Some(text.clone());
                 self.fill_feedback.confirm(interaction, text);
@@ -686,14 +722,14 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 返回历史视图运行期观测计数快照，供诊断与回归核验真实状态分支。
+    /// Return the snapshot of the observation count during the historical view operation, to assist in diagnosing and verifying the true state of the branch during regression.
     ///
     /// @author kongweiguang
     pub fn telemetry(&self) -> LogsTelemetry {
         self.telemetry
     }
 
-    /// 动效判断始终让应用内 reduce_motion 优先；存在显式覆写时采用覆写值，否则查询系统偏好。
+    /// In all cases, the dynamic motion judgment should prioritize the use of reduce_motion within the application. If there is an explicit override, the override value will be used; otherwise, the system preferences will be considered.
     ///
     /// @author kongweiguang
     fn data_motion_allowed(&self, reduce_motion: bool) -> bool {
@@ -706,7 +742,7 @@ impl LogsView {
         motion_allowed(false)
     }
 
-    /// 根据当前已确认的记录与 pane 范围取正文，避免旧行点击复制另一个目标的数据；有效操作使旧成功提示失效。
+    /// Based on the currently confirmed records and the range of panes, extract the relevant text. This prevents users from clicking on old rows in order to copy data from another destination. Effective operations ensure that any previous success notifications are no longer displayed.
     ///
     /// @author kongweiguang
     pub(super) fn copy_entry(&mut self, entry_id: &str, cx: &mut Context<Self>) {
@@ -731,7 +767,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 校验历史行仍属于当前已确认快照后，通过类型化事件交由 Root 打开新建片段表单并预填命令。
+    /// After verifying that the historical rows still belong to the currently confirmed snapshot, the type-based event is used to open the new segment form through the Root, and the command is filled in advance.
     ///
     /// @author kongweiguang
     pub(super) fn save_entry_as_snippet(&mut self, entry_id: &str, cx: &mut Context<Self>) -> bool {
@@ -754,7 +790,7 @@ impl LogsView {
         true
     }
 
-    /// 关闭历史填入错误提示，不影响未知结果的核对门禁。
+    /// Disabling the history entry error message does not affect the verification of unknown results.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_fill_problem(&mut self, cx: &mut Context<Self>) {
@@ -767,7 +803,7 @@ impl LogsView {
         }
     }
 
-    /// 仅向点击时冻结的可见终端写入单行 Paste；不追加回车，并保留迟到的失败或未知回执。
+    /// Only those visible terminals that are frozen during the click operation will receive single-line Paste operations. No new entries will be added, and any failed or unknown responses from earlier requests will remain intact.
     ///
     /// @author kongweiguang
     pub(super) fn fill_entry(
@@ -876,7 +912,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 切换目标只通知用例停止尚未提交的写入；在途操作保留到收到明确或未知回执。
+    /// The switch target only notifies use cases that have not yet committed their writes; ongoing operations are retained until a clear or unknown acknowledgment is received.
     ///
     /// @author kongweiguang
     fn cancel_terminal_fill(&mut self) {
@@ -885,9 +921,12 @@ impl LogsView {
         }
     }
 
-    /// 暂存隐藏/目标离开期间收敛的删除/清理结果。每个目标只保留最新一条：
-    /// 同一目标不可能同时有两个合法在途写操作（入口互相门禁），重复到达只会是
-    /// 已被取代的旧结果；上限淘汰最旧条目，防止跨目标反复切换造成无界积累。
+    /// The results of deletions and clean-ups that are temporarily stored during the hidden state
+    /// or when targets leave the system. Only the latest result for each target is retained. It’s
+    /// impossible for the same target to have two valid write operations in progress simultaneously
+    /// (gate operations). Repeated arrivals will only result in older, replaced results. The oldest
+    /// entries are eliminated to prevent unbounded accumulation due to repeated switching between
+    /// targets.
     ///
     /// @author kongweiguang
     fn defer_mutation_outcome(&mut self, outcome: DeferredMutationOutcome) {
@@ -905,7 +944,7 @@ impl LogsView {
         self.deferred_mutations.push(outcome);
     }
 
-    /// 仅接受当前活动 UI binding 的成功查询；空历史是有效的实际回执，未完成或失败则不通过。
+    /// Only successful queries related to the current UI binding are accepted. Empty historical records are considered valid responses, while incomplete or failed queries will not be accepted.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -925,8 +964,10 @@ impl LogsView {
             && self.loaded_read_key.as_ref() == Some(&expected_key)
     }
 
-    /// 只有成功结果仍对应当前 target/query/source 时，旧空态和范围计数才是已确认数据。
-    /// 同筛选刷新继续可信，避免等待期内容消失；新目标或新筛选不能借用旧快照。
+    /// Only when the successful results still correspond to the current target/query/source, can
+    /// the old empty state and range counts be considered confirmed data. Filter refreshing remains
+    /// valid to avoid the disappearance of content during the waiting period; new targets or new
+    /// filters cannot borrow from old snapshots.
     ///
     /// @author kongweiguang
     pub(super) fn history_snapshot_is_current(&self) -> bool {
@@ -940,8 +981,12 @@ impl LogsView {
         })
     }
 
-    /// 新筛选或失败等待期间旧 entries 仍留在内存，但不能作为当前列表展示或开放动作。
-    /// 只有 key 仍匹配时才返回真实行；同筛选刷新因此保留可信内容，目标切换因 key 清空而隐藏。
+    /// During the process of new entries being filtered or when there are failures in processing,
+    /// some old entries may still remain in memory. However, these entries cannot be displayed in
+    /// the current list or used for any actions. Only those entries whose keys still match will be
+    /// returned. As the filtering process is refreshed, only the valid entries are retained. On the
+    /// other hand, those entries whose keys have been cleared will be hidden during the switching
+    /// of targets.
     ///
     /// @author kongweiguang
     pub(super) fn displayed_entries(&self) -> &[CommandHistoryEntry] {
@@ -952,24 +997,29 @@ impl LogsView {
         }
     }
 
-    /// 只查询明确 pane 目标的最近一百条；权威刷新不改变填入反馈，空结果也能证明读取完成。
-    /// 请求发起时捕获目标代次，迟到结果既受 generation 拒绝，也不能消费新目标的入场机会。
-    /// 普通刷新不承诺保留 `status`：它可能描述的是已被新交互取代的旧结果。
+    /// Only the last 100 items of the specified generation are queried; authoritative updates do
+    /// not affect the feedback provided, and empty results can still indicate that the reading
+    /// process is complete. When a request is initiated, the target generation is captured. Late
+    /// results will be rejected by the generation, and no new opportunities to consume the new
+    /// targets will be available. Regular updates do not promise to retain `status`: it may refer
+    /// to old results that have been replaced by new interactions.
     ///
     /// @author kongweiguang
     pub(super) fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.reload_history_with(cx, HistoryStatusPolicy::Replace);
     }
 
-    /// 删除/清理成功后的权威回读只更新列表，不抹除刚产生的确认文案。
-    /// 记录发起时的交互代次，使回读期间发生的新交互仍能接管提示。
+    /// After the deletion/cleanup is successful, the read-back only updates the list, without
+    /// erasing the newly generated confirmation messages. The generation at the time of initiation
+    /// is recorded, so that any new interactions during the read-back process can still take over
+    /// the prompt.
     ///
     /// @author kongweiguang
     fn reload_history_after_mutation(&mut self, interaction: u64, cx: &mut Context<Self>) {
         self.reload_history_with(cx, HistoryStatusPolicy::Preserve(interaction));
     }
 
-    /// 回读共用实现：同一请求身份、代次和入场规则，只在结果落盘时按策略处理操作提示。
+    /// Read-back implementation: The same request identity, generation, and entry rules are used. Only when the results are persisted to disk, will the operation prompts be processed according to the policy.
     ///
     /// @author kongweiguang
     fn reload_history_with(&mut self, cx: &mut Context<Self>, status_policy: HistoryStatusPolicy) {
@@ -1075,17 +1125,26 @@ impl LogsView {
                         view.history_snapshot_key = Some(request_key.clone());
                         view.page =
                             logs_page_window(view.page, view.entries.len(), view.page_size).0;
-                        // 只有删除/清理成功触发的这次权威回读保留刚写入的确认；
-                        // 其它刷新仍按原语义清掉可能已被新交互取代的旧提示。
+                        // Only the read-back triggered by deletion/cleanup retains the confirmation
+                        // of the newly written data; other refreshes still remove old prompts that
+                        // may have been replaced by new interactions.
                         if status_policy == HistoryStatusPolicy::Replace {
                             view.status = None;
                         }
-                        // 成功结果当前就必须消费入场，隐藏读取也一样：否则等待会跨越隐藏期，
-                        // 重显后的同目标刷新会把已可见的数据再次压暗。active 只决定是否播放，
-                        // 隐藏成功以 animate=false 静默落位；尚无成功结果的等待才继续保留。
-                        // 已知禁动效的缓存先于 Windows SPI 复查，避免不必要的系统查询。
-                        // Windows 没有系统偏好实时事件，已启动的短入场可能自然完成；
-                        // 应用内 reduce_motion 变化仍会在下一帧由 render 立即落位。
+                        // For successful results, they must be consumed immediately upon
+                        // appearance. The same applies to hidden elements: otherwise, the waiting
+                        // time will exceed the hidden period, and any subsequent refreshments of
+                        // the same target will cause the already visible data to become invisible
+                        // again. The "active" flag determines whether the element should be
+                        // displayed or not. Elements that have successfully been hidden will be
+                        // placed in a silent state withanimate=false; only those without any
+                        // successful results will continue to remain visible. Caches for elements
+                        // that are currently prohibited from being animated are checked first,
+                        // preventing unnecessary system queries. Since Windows doesn’t have
+                        // real-time system events, short-lived animations that are already started
+                        // may complete naturally. Any changes made usingreduce_motion within the
+                        // application will still be applied in the next frame by therender
+                        // function.
                         let animate = view.active
                             && view.data_entrance.awaiting_result()
                             && view.data_entrance.allows_motion()
@@ -1104,9 +1163,13 @@ impl LogsView {
                     }
                     Err(error) => {
                         view.error = Some(error.public_message().to_owned());
-                        // 删除/清理后的权威回读失败时，列表已不可信：刚写入的确认不能让用户误以为
-                        // 列表已被核对，相关错误必须替换它，避免“已删除”和查询失败同时出现。
-                        // 只有仍属于同一次交互才清理，避免误删用户新操作产生的提示。
+                        // When the read-back of the authoritative data fails after
+                        // deletion/cleanup, the list becomes unreliable. The newly written
+                        // confirmation should not lead users to believe that the list has been
+                        // verified. Any related errors must be replaced to prevent simultaneous
+                        // occurrence of "deleted" status and query failures. Only data that still
+                        // belongs to the same interaction will be cleaned up, to avoid accidentally
+                        // deleting prompts generated by users' new operations.
                         if let HistoryStatusPolicy::Preserve(interaction) = status_policy
                             && view.fill_feedback.generation == interaction
                         {
@@ -1125,7 +1188,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 删除时重新校验行与 pane scope，并使此前的成功提示失效；后台权威刷新不会重复作废反馈。
+    /// During deletion, the row and pane scope will be rechecked, and any previous success notifications will be canceled. Backend updates will not cause duplicate invalidations.
     ///
     /// @author kongweiguang
     pub(super) fn delete_entry(&mut self, requested_entry_id: &str, cx: &mut Context<Self>) {
@@ -1172,8 +1235,11 @@ impl LogsView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if !view.operation_target_is_current(&target) {
-                    // 面板已隐藏或目标暂时离开：结果不得写入其它目标的视图，
-                    // 暂存到发起目标名下，待原目标重显时交还；目标被替换时整体作废。
+                    // The panel is hidden, or the target has temporarily left the scene. Therefore,
+                    // the results cannot be written to other targets’ views. They are temporarily
+                    // stored under the name of the originating target, and will be returned to
+                    // their original state when the target reappears. If the target is replaced,
+                    // all previous results become invalid.
                     let message = match result {
                         Ok(true) => MutationMessage::Confirmed(
                             crate::locale::text("历史记录已删除", "History entry deleted")
@@ -1193,15 +1259,18 @@ impl LogsView {
                 }
                 match result {
                     Ok(true) => {
-                        // 成功提示只属于发起删除时的交互：用户已换筛选或开始其它操作时，
-                        // 回执仍须刷新列表，但不能把旧确认写回，也不能抹掉新交互产生的提示。
+                        // The success message is only displayed during the deletion process: once
+                        // the user changes the filtering criteria or starts any other operations,
+                        // the confirmation message still needs to be refreshed in the list.
+                        // However, the old confirmation message cannot be written back, and the new
+                        // message generated during the deletion process will remain visible.
                         if view.fill_feedback.generation == interaction {
                             view.status = Some(
                                 crate::locale::text("历史记录已删除", "History entry deleted")
                                     .to_string(),
                             );
                         }
-                        // 删除成功后的回读只同步列表；否则紧随其后的成功结果会立即清空确认文案。
+                        // After the deletion is successful, only the list is synchronized during the read-back process. Otherwise, the confirmation message will be cleared immediately after the successful result.
                         view.reload_history_after_mutation(interaction, cx);
                     }
                     Ok(false) => {
@@ -1229,7 +1298,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 冻结当前可清理的终端目标，供模态二次确认对话框与状态机测试共用。
+    /// Freezes the currently eligible terminal targets for use in modal confirmation dialogs and state machine testing purposes.
     ///
     /// @author kongweiguang
     pub(super) fn arm_clear_history_confirmation(
@@ -1255,7 +1324,7 @@ impl LogsView {
         Some(target)
     }
 
-    /// 右栏“清空命令历史”二次确认弹层：不改变卡片高度，明确提示不受搜索筛选影响且不可撤销。
+    /// The popover for double confirmation of "Clear Command History" in the right rail: The height of the card remains unchanged, and it is clearly indicated that this action is not affected by search filters and cannot be undone.
     ///
     /// @author kongweiguang
     pub(super) fn request_clear_history_confirmation(
@@ -1344,7 +1413,7 @@ impl LogsView {
         true
     }
 
-    /// 取消清空命令历史二次确认，不修改列表数据或查询条件。
+    /// Cancel the confirmation of the command history twice. Do not modify the list data or query conditions.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_clear_history_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -1353,7 +1422,7 @@ impl LogsView {
         }
     }
 
-    /// 仅在确认目标仍与冻结目标和当前活动终端完全一致时执行清空，防止切终端后误删新目标历史。
+    /// The clearing operation is only performed when it is confirmed that the target still matches exactly with the frozen target and the currently active terminal. This prevents accidental deletion of new target records after changing the terminal.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_clear_history(
@@ -1372,8 +1441,10 @@ impl LogsView {
         true
     }
 
-    /// 清空使用点击时冻结的 pane scope 并作废旧成功提示；重复点击在异步清理收敛前被合并。
-    /// 保留直调入口以兼容 `right_rail_acceptance_clear_history` 验收与确认回调复用。
+    /// Clear the pane scope that was frozen during the click operation, and stop displaying success
+    /// notifications. Repeated clicks will only be processed before asynchronous cleanup begins.
+    /// The direct access point is retained to ensure compatibility with
+    /// `right_rail_acceptance_clear_history` acceptance and confirmation callback mechanisms.
     ///
     /// @author kongweiguang
     fn clear_history(&mut self, cx: &mut Context<Self>) {
@@ -1433,8 +1504,10 @@ impl LogsView {
                                     .to_string(),
                                 );
                             }
-                            // 与删除一致：成功确认由本次权威回读保留，避免下一帧闪退；
-                            // 若用户已换筛选，Preserve 代次不匹配时同样不会改写当前提示。
+                            // Same as deletion: It is confirmed that this generation will be retained
+                            // by the read-back process, to avoid a crash at the next frame. If the
+                            // user has changed the filter settings, and the Preserve generation does
+                            // not match, the current prompt will not be rewritten either.
                             view.reload_history_after_mutation(interaction, cx);
                         }
                         Err(error) => {
@@ -1444,8 +1517,11 @@ impl LogsView {
                         }
                     }
                 } else {
-                    // 面板隐藏或目标暂时离开：清理结果同样暂存到发起目标名下，
-                    // 原目标重显时交还；目标被替换时随暂存区整体作废，不冒领新视图。
+                    // If the panel is hidden or the target temporarily leaves the scene, the
+                    // cleanup results will also be temporarily stored under the original target’s
+                    // name. When the target reappears, these results will be returned to it.
+                    // However, if the target is replaced, all temporary storage will be lost, and
+                    // no new views will be allocated to the new target.
                     view.loading = false;
                     let message = match result {
                         Ok(count) => MutationMessage::Confirmed(
@@ -1466,8 +1542,12 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 搜索输入和原生验收共用同一变更入口，避免缓存提前更新绕过成功反馈及焦点失效规则。
-    /// 新搜索开启新的交互上下文，旧操作提示立即失效，不能搭新查询的等待窗口继续显示。
+    /// The search input interface shares the same change management mechanism as the native
+    /// acceptance process. This ensures that cache updates are not carried out prematurely, thereby
+    /// avoiding situations where successful feedback is missed or rules related to focus are
+    /// violated. The new search interface introduces a new interactive context, and any old
+    /// operation prompts will immediately become ineffective. There is no longer any need to
+    /// display waiting windows for new queries.
     ///
     /// @author kongweiguang
     fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -1482,8 +1562,10 @@ impl LogsView {
         self.reload_history(cx);
     }
 
-    /// 改变来源时复位分页并作废旧成功反馈；旧查询会协作取消并检查 generation。
-    /// 来源与搜索同属查询身份，切换即让旧操作提示过期。
+    /// When the source is changed, the pagination is reset and any successful feedback is
+    /// invalidated. The old queries will be canceled and their generation will be checked. Both the
+    /// source and the search belong to the same query identity; switching between them means that
+    /// the old operations become invalid.
     ///
     /// @author kongweiguang
     pub(super) fn set_source(
@@ -1502,15 +1584,17 @@ impl LogsView {
         self.reload_history(cx);
     }
 
-    /// 判断当前是否启用了搜索词或非默认来源筛选，用于在 0 条结果时区分“空历史”与“无匹配”。
+    /// Determines whether search terms or non-default source filtering is enabled. This is useful for distinguishing between “empty history” and “no matches” when there are no results at all.
     ///
     /// @author kongweiguang
     pub(super) fn has_active_filters(&self) -> bool {
         !self.query_value.trim().is_empty() || self.source.is_some()
     }
 
-    /// 只清除搜索词并保留来源筛选；先作废旧反馈并同步缓存，避免订阅重复查询。
-    /// 清空搜索同样开启新的查询身份，旧操作提示不能继续代表当前结果。
+    /// Only the search terms are removed, while the source filtering remains intact. Old feedback
+    /// is cleared, and the cache is updated accordingly, to avoid duplicate queries from
+    /// subscribers. Clearing the search also triggers a new query process. If the old prompts still
+    /// appear, it means the current results are no longer valid.
     ///
     /// @author kongweiguang
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1526,7 +1610,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 一键清除搜索词与来源筛选并重新加载当前目标的全部命令历史。
+    /// One-click deletion of search terms and source filters, along with reloading all command histories related to the current target.
     ///
     /// @author kongweiguang
     pub(super) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1546,8 +1630,10 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 分页只调整现有查询结果的本地投影，同时使旧成功提示与焦点票据失效。
-    /// 翻页属于新的用户交互，删除/清理确认不能跨页继续代表当前视图。
+    /// Pagination only adjusts the local projection of the existing query results. At the same
+    /// time, it also renders the old success messages and focuses on the current document.
+    /// Pagination involves new user interactions; deletions/clearances cannot continue across
+    /// pages, meaning the current view cannot be maintained after pagination.
     ///
     /// @author kongweiguang
     pub(super) fn set_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -1564,21 +1650,21 @@ impl LogsView {
         }
     }
 
-    /// 查询结果按 generation 和完整目标及筛选身份校验；面板是否可见不丢弃当前请求回执。
+    /// Query results are organized by generation, along with detailed information about the targets and the identities involved in the filtering process. The panel’s visibility is not affected by this process; the response status message from the current request remains intact.
     ///
     /// @author kongweiguang
     fn response_is_current(&self, generation: u64, request: &HistoryReadKey) -> bool {
         response_matches_request(self.generation, generation, self.read_key.as_ref(), request)
     }
 
-    /// 写操作按已确认的原 scope 完成；同一 pane 搜索变化不能吞掉结果后的刷新。
+    /// The writing operation is completed according to the confirmed scope. Any changes in the results during the same search process should not cause issues during refresh operations.
     ///
     /// @author kongweiguang
     fn operation_target_is_current(&self, target: &LogsTarget) -> bool {
         operation_matches_target(self.active, self.target.as_ref(), target)
     }
 
-    /// 目标或筛选身份变化时取消协作式查询；已确认写操作使用独立的捕获范围。
+    /// Cancel collaborative queries when the target or filter identity changes; confirmed write operations use separate capture ranges.
     ///
     /// @author kongweiguang
     fn cancel_read(&mut self) {
@@ -1589,7 +1675,7 @@ impl LogsView {
     }
 }
 
-/// 迟到结果只有同时匹配请求代次、目标与筛选才可更新视图；隐藏状态不改变请求有效性。
+/// The update of the view is only possible when the request generation, target, and filters are matched simultaneously. The hidden state does not affect the validity of the requests.
 ///
 /// @author kongweiguang
 fn response_matches_request(
@@ -1601,7 +1687,7 @@ fn response_matches_request(
     current_generation == request_generation && current_request == Some(request)
 }
 
-/// 已确认的历史写操作只看 pane binding；同一 pane 的搜索代次变化不改变其写入范围。
+/// Confirmed historical write operations only consider pane binding; changes in the search generation within the same pane do not affect the write range.
 ///
 /// @author kongweiguang
 fn operation_matches_target(
@@ -1612,7 +1698,7 @@ fn operation_matches_target(
     active && current_target == Some(request_target)
 }
 
-/// 粘贴遵循片段填入的单行约束，避免历史中的换行在终端隐式执行前一行。
+/// Pasting follows the single-line constraints specified in the segments, ensuring that any line breaks from previous operations are not implicitly executed at the end of the text.
 ///
 /// @author kongweiguang
 pub(super) fn history_fill_command_is_valid(command: &str) -> bool {
@@ -1620,7 +1706,7 @@ pub(super) fn history_fill_command_is_valid(command: &str) -> bool {
     !command.is_empty() && !command.contains(['\r', '\n'])
 }
 
-/// 写入完成不等于焦点授权；视图、目标和代次均未变化且结果已收敛才可归还焦点。
+/// The completion of writing does not equal the focus authorization. Only when the view, target, and generation have not changed and the results have converged can the focus be returned.
 ///
 /// @author kongweiguang
 fn history_fill_completion_matches(

@@ -1,7 +1,10 @@
-//! 统一工作台工具栏渲染内核：六区条目投影、分区按钮样式、直接拖拽换位、新建/导入菜单与 `···` 溢出菜单。
+//! Unified workbench toolbar render kernel: six-zone item projection, zone button styling, direct drag-and-drop repositioning, new/import menu, and `···` overflow menu.
 //!
-//! 顶栏左右、主机栏底栏左右与右工具轨共享同一套展示元数据、直接拖拽重排与交互路由，确保用户将动作或工具
-//! 移动到任意锚点分区后仍保持一致的选中态、焦点恢复、模态门禁与溢出降级体验。
+//! The left and right sides of the top bar, as well as the left and right sides of the bottom bar
+//! of the main panel, share the same set of display metadata. Actions or tools can be directly
+//! dragged and rearranged, along with interactive routing. This ensures that users maintain
+//! consistent selection states, focus restoration, and a smooth experience when moving actions or
+//! tools to any anchor point partition.
 //!
 //! @author kongweiguang
 
@@ -37,20 +40,20 @@ use crate::{
 
 use super::RootView;
 
-/// 顶栏左右分区按钮的紧凑尺寸（逻辑像素），与 36px 窗口标题栏保持视觉留白。
+/// The compact size of the buttons located on the left and right sides of the top bar (in logical pixels) ensures that there is sufficient visual space around the 36px window title bar.
 pub(super) const TOP_BAR_TOOLBAR_BUTTON_SIZE: f32 = 26.0;
-/// 顶栏按需更新按钮右上角状态圆点含 1px 表面描边的外径尺寸（逻辑像素），内芯维持 5px 语义色。
+/// In the top bar, the status dot in the upper right corner updates accordingly. The outer diameter is indicated in logical pixels, with a 1px border around it. The inner core remains at 5px, representing the semantic color.
 const TITLEBAR_UPDATE_DOT_SIZE: f32 = 7.0;
-/// 顶栏按需更新按钮右上角状态圆点内缩边距（逻辑像素）。
+/// The margin around the status dot in the upper right corner of the top bar updates dynamically, based on actual needs. The value is measured in logical pixels.
 const TITLEBAR_UPDATE_DOT_INSET: f32 = 2.0;
-/// 新建/导入下拉菜单在 14px 正文字号下的基准最小宽度。
+/// The minimum width for the “Create/Import” dropdown menu is 14px.
 const CREATE_HOST_MENU_BASE_WIDTH: f32 = 184.0;
-/// 溢出菜单在 14px 正文字号下的基准最小宽度，兼顾中英文工具标题与右侧勾选列。
+/// The overflow menu should have a minimum width of 14px, sufficient to accommodate both Chinese and English tool titles, as well as the checkbox column on the right side.
 const OVERFLOW_MENU_BASE_WIDTH: f32 = 200.0;
-/// 菜单宽度随正文字号同比缩放时使用的基准字号。
+/// The base font size used when the menu width is scaled according to the font size of the text.
 const MENU_FONT_BASE_SIZE: f32 = 14.0;
 
-/// 工作台实景工具栏拖拽载荷；独立于设置页行拖拽类型，避免两套拖放上下文互相干扰。
+/// The workbench’s real-world toolbar allows for dragging of loads. This functionality is independent of the drag-and-drop types defined in the settings page, ensuring that both systems do not interfere with each other.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +61,7 @@ pub(super) struct ToolbarChromeDrag {
     pub(super) item: ToolbarItemId,
 }
 
-/// 六个工具栏锚点分区的可见条目投影；按用户全局顺序分组，不回写持久化设置。
+/// Projections of the visible items for six toolbar anchor points. Items are grouped according to user-defined order, with no need to write any persistent settings back to the system.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -72,7 +75,7 @@ pub(super) struct ToolbarZoneEntries {
 }
 
 impl ToolbarZoneEntries {
-    /// 判断右侧工具轨是否已无任何可见条目；为空时工作台隐藏右轨并将 44px 宽度归还中央工作区。
+    /// Determine whether there are any visible entries on the right-hand tool rail. If none exist, hide the right rail and restore the width of 44px to the central workspace.
     ///
     /// @author kongweiguang
     pub(super) fn right_rail_is_empty(&self) -> bool {
@@ -80,7 +83,7 @@ impl ToolbarZoneEntries {
     }
 }
 
-/// 渲染各分区工具栏按钮与溢出菜单时共享的帧内只读上下文，避免每个分区重复计算状态。
+/// When rendering the toolbar buttons and overflow menu for each partition, the in-frame read-only context is shared to avoid redundant state calculations for each partition.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -98,12 +101,17 @@ pub(super) struct ToolbarRenderContext {
     pub(super) theme: ThemeTokens,
 }
 
-/// 严格按 `settings.order` 顺序与 `settings.effective_zone` 将工具栏项投影到六个分区。
+/// The toolbar items are projected onto the six partitions in strict order, following the sequence `settings.order` to `settings.effective_zone`.
 ///
-/// 自动过滤用户显式隐藏项、历史退役的 `Context` 工具以及调用方判定当前不可见（如未启用协议或未注册插件）的项；
-/// 同时保留既有产品不变量：对于当前已打开的工具（`is_open_tool(tool)` 为真），即使已被隐藏也临时在其
-/// `effective_zone` 中投影显示，保证五向停靠面板随时可点击关闭；关闭后立刻消失，空右栏自动收起至 `0px`。
-/// 对输入顺序去重，防止未归一化配置导致同一按钮在单帧内重复挂载。
+/// Automatically filter out items that are explicitly hidden by users, `Context` tools that have
+/// been retired in the past, as well as items that are not visible due to the caller's decision
+/// (e.g., if the protocol is not enabled or the plugin is not registered). At the same time, retain
+/// the invariants of existing products: for tools that are currently open (when
+/// `is_open_tool(tool)` is true), they will still be temporarily displayed in their
+/// `effective_zone` even if they are hidden, ensuring that the five-way docking panel can be closed
+/// at any time. Once closed, the empty right rail will automatically collapse to `0px`. Remove
+/// duplicates from the input order to prevent the same button from being mounted repeatedly in the
+/// same frame due to non-normalized configurations.
 ///
 /// @author kongweiguang
 pub(super) fn project_toolbar_zones(
@@ -136,7 +144,7 @@ pub(super) fn project_toolbar_zones(
     entries
 }
 
-/// 返回五个工作台内置动作的统一标题、说明与 Lucide 图标，供工具栏、溢出菜单与自定义器共用。
+/// Returns a unified title, description, and Lucide icon for the five built-in actions of the workspace. This information can be used by the toolbar, overflow menu, and customizers.
 ///
 /// @author kongweiguang
 pub(crate) fn builtin_action_presentation(action: WorkbenchActionItemId) -> ToolPresentation {
@@ -184,7 +192,7 @@ pub(crate) fn builtin_action_presentation(action: WorkbenchActionItemId) -> Tool
     }
 }
 
-/// 统一读取工具栏条目（内置动作、内置工具或外部插件工具）的界面描述；退役或未注册工具返回 `None`。
+/// Unifies the interface descriptions for toolbar items (including built-in actions, tools, or external plugins). Tools that have been retired or not registered will return `None`.
 ///
 /// @author kongweiguang
 #[allow(dead_code)]
@@ -198,7 +206,7 @@ pub(super) fn toolbar_item_presentation(
     }
 }
 
-/// 按分区槽位预算渲染完整的一组工具栏元素；超出预算的条目自动收纳进末尾的 `···` 溢出菜单。
+/// Render a complete set of toolbar elements according to the budget allocated for each partition slot. Items that exceed the budget will be automatically included in the `···` overflow menu at the end.
 ///
 /// @author kongweiguang
 pub(super) fn render_toolbar_zone_elements(
@@ -224,11 +232,13 @@ pub(super) fn render_toolbar_zone_elements(
     elements
 }
 
-/// 按所在分区尺寸与变体渲染单个可拖拽工具栏按钮；工具缺少有效描述时返回 `None`。
+/// Render a single draggable toolbar button according to the size of the partition where it is located and its variants; return `None` if the tool lacks a valid description.
 ///
-/// 所有按钮外层统一附加实景拖拽与目标投放监听，允许在同区直接换位或跨六区移动；
-/// `CreateHost` 使用基于原生 `Popup` 的受控弹层，避免按下拖动时误弹菜单；
-/// `Settings` 与 `SftpWorkbench` 以 `selected` 反映对应标签页是否激活；`Tool` 复用统一抽屉/停靠激活路由。
+/// All buttons have a common layer for real-world dragging and target placement monitoring. They
+/// can be moved directly within the same area or across six different areas. `CreateHost` uses a
+/// controlled popover based on native `Popup`, to avoid accidentally popping up menus when
+/// dragging. `Settings` and `SftpWorkbench` use `selected` to indicate whether the corresponding
+/// tab is active. `Tool` utilizes a unified drawer/dock mechanism to activate routes.
 ///
 /// @author kongweiguang
 pub(super) fn render_toolbar_item_button(
@@ -386,7 +396,7 @@ pub(super) fn render_toolbar_item_button(
     ))
 }
 
-/// 为工作台实景工具栏项附加拖拽源与单目标投放容器；使用轻背景高亮而非变宽边框，避免拖拽悬停抖动。
+/// Attach a drag source and single target placement container to the real-world toolbar items on the workbench. Use a light background with highlighting instead of a widening border, to avoid jitter during dragging and hovering.
 ///
 /// @author kongweiguang
 fn wrap_draggable_toolbar_item(
@@ -414,7 +424,7 @@ fn wrap_draggable_toolbar_item(
         .justify_center()
         .rounded(theme.control_radius)
         .when(is_create_host, |slot| {
-            // 在捕获阶段先记录菜单是否已打开，避免按下按钮时 PopupMenu 外部点击先关闭、抬起 click 又瞬间重开。
+            // During the capture phase, it’s necessary to record whether the menu is already open. This helps prevent situations where the PopupMenu is closed due to external interactions, and then reopens immediately after the user releases the button.
             slot.capture_any_mouse_down(cx.listener(|root, _, _, _| {
                 root.suppress_next_create_host_click = root.create_host_menu_open;
             }))
@@ -455,7 +465,7 @@ fn wrap_draggable_toolbar_item(
         .into_any_element()
 }
 
-/// 为工作台六个工具栏分区容器绑定空白/末尾投放目标，支持把图标直接拖入空区或排至分区末尾。
+/// Blank/end placement targets have been assigned to the six toolbar areas on the workbench. It’s possible to drag icons directly into empty spaces or place them at the end of each area.
 ///
 /// @author kongweiguang
 pub(super) fn attach_toolbar_zone_drop_target(
@@ -488,10 +498,12 @@ pub(super) fn attach_toolbar_zone_drop_target(
         )
 }
 
-/// 渲染 IDEA 风格的 `···` 溢出按钮，按顺序收纳当前分区超限的工具与内置动作。
+/// Render an `···` overflow button in IDEA style, and organize the tools and built-in actions that exceed the limit of the current partition in order.
 ///
-/// 若溢出项中存在当前已激活/打开的工具或标签页，按钮本身呈现 `selected(true)` 状态以便用户感知；
-/// 遇到 `CreateHost` 时使用嵌套子菜单完整展开新建主机、本地主机、分组及 SSH Config 导入入口。
+/// If there are currently activated/turned on tools or tabs in the overflow section, the button
+/// will display in `selected(true)` state to make it easier for users to identify them. When
+/// encountering `CreateHost`, a nested submenu will be displayed, providing access to options such
+/// as creating new hosts, local hosts, grouping, and importing SSH Config settings.
 ///
 /// @author kongweiguang
 pub(super) fn render_toolbar_overflow_button(
@@ -538,7 +550,7 @@ pub(super) fn render_toolbar_overflow_button(
         .into_any_element()
 }
 
-/// 将单个溢出条目追加到溢出菜单中；普通动作与工具呈现勾选状态，新建/导入以子菜单完整展开。
+/// Add individual overflow items to the overflow menu. Normal actions and tools are selected for display; new/imported items are presented in a sub-menu.
 ///
 /// @author kongweiguang
 fn append_overflow_menu_item(
@@ -683,7 +695,7 @@ fn append_overflow_menu_item(
     }
 }
 
-/// 按工具栏分区应用统一的按钮尺寸、变体与选中态样式，避免各区域散落不同硬编码尺寸。
+/// The toolbar buttons are designed with uniform sizes and styles, whether they are active or not. This prevents different, hard-coded sizes from being used in various regions.
 ///
 /// @author kongweiguang
 fn apply_zone_button_style(
@@ -719,7 +731,7 @@ fn apply_zone_button_style(
     }
 }
 
-/// 按工具栏分区确定弹出菜单首选锚点，配合 `auto_flip()` 避免贴边时被窗口边界裁切。
+/// Click on the drop-down menu option corresponding to the toolbar section. Use `auto_flip()` to prevent the element from being cut off by the window boundaries when it is positioned along the edges of the window.
 ///
 /// @author kongweiguang
 fn toolbar_menu_anchor(zone: ToolbarZone) -> Anchor {
@@ -731,7 +743,7 @@ fn toolbar_menu_anchor(zone: ToolbarZone) -> Anchor {
     }
 }
 
-/// 为每个工具栏分区的溢出按钮生成稳定且互斥的元素标识。
+/// Generate stable and mutually exclusive identifiers for the overflow buttons within each toolbar section.
 ///
 /// @author kongweiguang
 fn toolbar_overflow_button_id(zone: ToolbarZone) -> &'static str {
@@ -745,7 +757,7 @@ fn toolbar_overflow_button_id(zone: ToolbarZone) -> &'static str {
     }
 }
 
-/// 判断工具栏项在当前帧是否处于激活/打开态，供按钮高亮与溢出指示器共用。
+/// Determine whether the toolbar items are active/open in the current frame. This information is used for both highlighting buttons and displaying overflow indicators.
 ///
 /// @author kongweiguang
 fn toolbar_item_is_active(
@@ -771,7 +783,7 @@ fn toolbar_item_is_active(
     }
 }
 
-/// 打开设置标签页前先收起可能覆盖正文的紧凑主机抽屉与新建菜单，保持窄窗导航焦点的单一归属。
+/// Before opening the Settings tab, close the compact host drawer that may cover the main content and create a new menu. This will ensure that the focus of navigation remains on a single entity within the narrow window.
 ///
 /// @author kongweiguang
 fn open_preferences_from_toolbar(
@@ -786,10 +798,11 @@ fn open_preferences_from_toolbar(
     root.open_preferences_tab(window, cx);
 }
 
-/// 响应顶栏按需更新图标点击：打开/激活单例设置标签并直达「关于」分区（保留离开确认门禁与未保存草稿）。
+/// Respond to updates in the top bar as needed. Click to open/activate the singleton settings tab and directly access the "About" section (keep the confirmation dialog for leaving the gate and the unsaved drafts).
 ///
-/// 必须先通过 `open_preferences_tab` 完成首次打开时的会话初始化（其默认定位到外观页），
-/// 再将目标分区切换到「关于」，避免初始化重置目标分类。
+/// It is necessary to complete the session initialization during the first opening through
+/// `open_preferences_tab` (default is to navigate to the appearance page). Then, switch the target
+/// partition to “About” to prevent the initialization from resetting the target category.
 ///
 /// @author kongweiguang
 pub(super) fn open_preferences_about_from_toolbar(
@@ -812,8 +825,10 @@ pub(super) fn open_preferences_about_from_toolbar(
     });
 }
 
-/// 渲染顶栏右侧功能区最左侧的按需「更新」提醒按钮（带状态语义圆点，不参与工具栏自定义拖拽），
-/// 避免按需显示或隐藏时挤动紧邻窗口控制区的既有右侧工具图标。
+/// On the right side of the top bar, at the very left corner of the ribbon, there is a "Update"
+/// reminder button that can be activated as needed (with a status semantic dot; does not
+/// participate in toolbar custom dragging). This prevents interference with the existing right-side
+/// tool icons when they need to be displayed or hidden.
 ///
 /// @author kongweiguang
 pub(super) fn render_titlebar_update_button(
@@ -871,7 +886,7 @@ pub(super) fn render_titlebar_update_button(
         .into_any_element()
 }
 
-/// 统一执行命令面板打开门禁：存在模态弹框、退出流程或系统确认框时静默忽略。
+/// Unified execution of the command panel to open the gate: Silently ignores cases where there is a modal dialog box, exit process, or system confirmation box.
 ///
 /// @author kongweiguang
 fn trigger_command_palette(root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>) {
@@ -890,10 +905,13 @@ fn trigger_command_palette(root: &mut RootView, window: &mut Window, cx: &mut Co
     );
 }
 
-/// 渲染新建/导入 `+` 工具栏按钮；使用基于原生 `Popup` 的点击触发受控弹层兼容实景拖拽与下拉菜单。
+/// Render and create/import `+` toolbar buttons; use click-triggered controlled popover functions compatible with real-world dragging and drop menus, based on native `Popup`.
 ///
-/// 只读恢复或连接服务不可用时直接禁用触发器避免展示空菜单；可用时交由按钮 `on_click` 受控开关，
-/// 确保按下并拖动 `+` 按钮时平滑进入图标重排而不误弹菜单，单击则稳定切换新建/导入菜单。
+/// If the read-only recovery or connection service is unavailable, the trigger should be disabled
+/// to prevent the display of an empty menu. When the service is available, the button `on_click`
+/// acts as the control switch. Ensure that when the `+` button is pressed and dragged, the menu
+/// will smoothly switch without causing any accidental menu displays. Clicking on the button will
+/// reliably toggle between creating a new menu and importing an existing one.
 ///
 /// @author kongweiguang
 fn render_create_host_button(
@@ -1012,7 +1030,7 @@ fn render_create_host_button(
         .into_any_element()
 }
 
-/// 填充新建主机、本地主机、分组与条件性 SSH Config 导入菜单项；独立下拉与溢出子菜单共用。
+/// Fill in options for creating new hosts, local hosts, groups, and conditional SSH Config imports. Independent drop-down menus and overflow sub-menus are used together.
 ///
 /// @author kongweiguang
 fn populate_create_host_menu(
@@ -1100,7 +1118,7 @@ fn populate_create_host_menu(
     menu
 }
 
-/// 延迟在 `RootView` 上执行菜单点击动作：等待弹出菜单先关闭并归还前置焦点后再路由。
+/// The menu selection action is delayed until `RootView`. It waits for the pop-up menu to close and regain focus before proceeding.
 ///
 /// @author kongweiguang
 fn defer_root_action(
@@ -1114,7 +1132,7 @@ fn defer_root_action(
     });
 }
 
-/// 延迟派发新建/导入导航事件：等待下拉菜单先关闭并恢复前置焦点后再进入统一路由。
+/// Delayed distribution of newly created/imported navigation events: Wait until the dropdown menu is closed and the focus has been restored before proceeding to the unified routing process.
 ///
 /// @author kongweiguang
 fn dispatch_create_host_navigation_event(
@@ -1128,14 +1146,14 @@ fn dispatch_create_host_navigation_event(
     });
 }
 
-/// 按当前正文字号同比缩放下拉菜单最小宽度，确保放大字号后菜单文案不被意外截断。
+/// The width of the drop-down menu is adjusted proportionally to the current text size. This ensures that the menu text remains visible even when the font size is increased significantly.
 ///
 /// @author kongweiguang
 fn scaled_menu_width(base_width: f32, theme: ThemeTokens) -> gpui_kit::Pixels {
     px(base_width * theme.text_body.as_f32() / MENU_FONT_BASE_SIZE)
 }
 
-/// 工作台实景拖拽工具栏图标时跟随指针的紧凑浮层预览，仅使用主题语义令牌。
+/// When the toolbar icons on the workbench are dragged by the pointer, a compact floating preview appears to follow the pointer. This preview uses only theme-related semantic tokens for representation.
 ///
 /// @author kongweiguang
 pub(super) struct ToolbarChromeDragPreview {
@@ -1145,7 +1163,7 @@ pub(super) struct ToolbarChromeDragPreview {
 }
 
 impl ToolbarChromeDragPreview {
-    /// 构造工具栏图标拖拽预览视图，供实景拖拽与生命周期回归测试共用。
+    /// Create a toolbar icon for drag-and-drop preview views, which can be used for real-world dragging and regression testing during the lifecycle.
     ///
     /// @author kongweiguang
     pub(super) fn new(icon: ToolIcon, label: SharedString, theme: ThemeTokens) -> Self {
@@ -1154,7 +1172,7 @@ impl ToolbarChromeDragPreview {
 }
 
 impl Render for ToolbarChromeDragPreview {
-    /// 展示被拖拽按钮的图标与简称，避免在密集工具栏区域遮挡目标投放位。
+    /// Displays the icon and abbreviation of the button being dragged, afin to avoid obstructing the target placement area due to the crowded toolbar.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

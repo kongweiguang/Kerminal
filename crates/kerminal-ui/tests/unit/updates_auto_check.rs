@@ -1,4 +1,4 @@
-//! 后台静默自动检查调度、离线候选保护、同版本通知去重与顶栏状态投影的回归测试。
+//! Regression testing involves automated checks for scheduling, offline candidate protection, duplicate elimination due to notifications of the same version, and projection of top column status in the background.
 //!
 //! @author kongweiguang
 
@@ -40,7 +40,7 @@ struct RecordingNotifications {
 }
 
 impl NotificationPort for RecordingNotifications {
-    /// 在内存记录通知投递次数，不触发宿主系统真实桌面弹窗。
+    /// Records the number of notifications delivered in memory, without triggering real desktop pop-ups on the host system.
     fn send<'port, 'async_trait>(
         &'port self,
         payload: NotificationPayload,
@@ -68,7 +68,7 @@ struct ScriptedUpdatePort {
 }
 
 impl ScriptedUpdatePort {
-    /// 构造返回预设检查序列的隔离端口，方便复现同版本复检、离线失败与新版本升级。
+    /// It creates an isolated port that returns a predefined set of checks, facilitating the reproduction of issues related to version checks, offline failures, and upgrades to new versions.
     fn configured(outcomes: Vec<AppResult<Option<UpdateCandidate>>>) -> Self {
         Self {
             availability: UpdateAvailability::Configured,
@@ -78,7 +78,7 @@ impl ScriptedUpdatePort {
         }
     }
 
-    /// 构造可人工阻塞在途检查的端口，验证后台静默复检在途期间不干扰前台 UI 与安装按钮。
+    /// The system is configured to block the ports used for in-process checking, ensuring that background processes do not interfere with the front-end UI or installation buttons during the processing phase.
     fn gated(outcomes: Vec<AppResult<Option<UpdateCandidate>>>, gate: Arc<Notify>) -> Self {
         Self {
             availability: UpdateAvailability::Configured,
@@ -88,7 +88,7 @@ impl ScriptedUpdatePort {
         }
     }
 
-    /// 构造未配置更新源的端口，验证开发版或系统包构建绝不启动后台轮询。
+    /// The ports used for construction do not have update sources configured. It is ensured that neither the development version nor the system package construction processes trigger any background polling operations.
     fn unavailable() -> Self {
         Self {
             availability: UpdateAvailability::Unavailable {
@@ -149,7 +149,7 @@ fn candidate(version: &str) -> UpdateCandidate {
     }
 }
 
-/// 顶栏更新图标仅在可操作状态按需出现，区分强调色与错误色，并在 24 小时后台刷新期间保持不闪烁。
+/// The update icons in the top bar appear only when they are available for operation. They are distinguished by different colors to indicate whether there are any issues or not. These icons will remain unblinking during the 24-hour downtime period.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -223,7 +223,7 @@ fn titlebar_indicator_is_on_demand_and_maps_all_lifecycle_tones(app: &mut TestAp
     });
 }
 
-/// 验证启动延迟首检与 24 小时周期复检：同版本不重复弹系统通知、离线复检失败静默保留原候选、更高版本重新通知。
+/// Verified that the initial verification and the 24-hour periodic recheck are carried out properly: For systems of the same version, no duplicate notifications should be sent. If the offline recheck fails, the original candidate should be retained silently. For versions higher than this one, additional notifications will be sent.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -275,12 +275,12 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
         });
     });
 
-    // 启动延迟尚未到达前不发起任何后台网络请求。
+    // No background network requests will be initiated until the startup delay has been resolved.
     app.executor().advance_clock(Duration::from_millis(10));
     pump(app);
     assert_eq!(port.checks.load(Ordering::SeqCst), 0);
 
-    // 1. 到达启动延迟：发现 0.4.18，点亮顶栏更新图标并发送 1 次系统通知。
+    // 1. Arrival delay: Version 0.4.18 is detected. The update icon in the top bar is illuminated, and a system notification is sent once.
     app.executor().advance_clock(Duration::from_millis(15));
     pump(app);
     assert_eq!(port.checks.load(Ordering::SeqCst), 1);
@@ -293,7 +293,7 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
         assert!(indicator.tooltip.contains("v0.4.18"));
     });
 
-    // 2. 第一个复检周期：远端仍为 0.4.18，保持顶栏图标但不重复发送系统通知。
+    // 2. In the first review cycle, the version remains at 0.4.18. The icon in the top bar will remain visible, but no system notifications will be sent again.
     app.executor().advance_clock(Duration::from_millis(55));
     pump(app);
     assert_eq!(port.checks.load(Ordering::SeqCst), 2);
@@ -303,7 +303,7 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
         "相同版本周期复检不得重复弹出系统通知"
     );
 
-    // 3. 第二个复检周期：遭遇离线网络故障，静默保留已发现的 0.4.18 且不展示错误状态。
+    // 3. Second review cycle: Encountered an offline network failure. The detected issues related to version 0.4.18 were kept silent, and no error messages were displayed.
     app.executor().advance_clock(Duration::from_millis(55));
     pump(app);
     assert_eq!(port.checks.load(Ordering::SeqCst), 3);
@@ -318,7 +318,7 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
         assert!(indicator.tooltip.contains("v0.4.18"));
     });
 
-    // 4. 第三个复检周期：远端发布更高版本 0.4.19，更新顶栏提示并再次发送 1 次通知。
+    // 4. Third review cycle: Release version 0.4.19 from the remote side. Update the top bar notifications, and send another notification once.
     app.executor().advance_clock(Duration::from_millis(55));
     pump(app);
     assert_eq!(port.checks.load(Ordering::SeqCst), 4);
@@ -332,7 +332,7 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
     });
 }
 
-/// 关闭自动检查开关后不再触发定时请求，且未配置更新源的构建绝不发起检查。
+/// After the automatic check function is disabled, scheduled requests will no longer be triggered. Additionally, builds that do not have a configured update source will never trigger any checks at all.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -383,11 +383,11 @@ fn disabling_auto_check_or_unconfigured_updater_suppresses_background_checks(
     assert_eq!(unavailable_port.checks.load(Ordering::SeqCst), 0);
 }
 
-/// 验证后台静默探测与前台状态机完全解耦：
-/// 1. 后台复检在途期间，关于页已发现的候选版本绝不翻转为「检查中」，「安装」按钮保持可点、顶栏图标零闪烁；
-/// 2. 手动检查失败后，后台静默探测遭遇离线绝不抹掉用户的手动错误提示；
-/// 3. 后台静默探测在途时用户点击手动「检查」，直接原地接管同一在途请求而不发重复请求；
-/// 4. 界面语言在中英文间切换时，更新状态详情、不可用提示与终态恢复动作实时响应无旧语言残留。
+/// It has been verified that the background silent detection is completely decoupled from the foreground state machine.
+/// 1. During the background review process, any candidate versions that are found on the page will not be switched to the “Under Review” status. The “Install” button remains accessible, and the icon in the top bar does not flash at all.
+/// 2. After the manual inspection fails, the system will still attempt a silent detection process in the background. If the user is offline during this process, the manual error messages will still be retained.
+/// 3. When the background silent detection is in progress, if the user clicks on “Check” manually, the system will directly take over the ongoing request without sending any duplicate requests.
+/// 4. When switching between Chinese and English as the interface language, the status details, unavailable notifications, and final state restoration actions are updated in real time, with no remnants of the previous language remaining.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -421,7 +421,7 @@ fn silent_auto_check_never_hijacks_foreground_ui_and_locales_switch_dynamically(
         app.executor().run_until_parked();
     };
 
-    // 场景 1：已有 v0.4.18 候选时触发后台复检，请求挂起在途期间前台仍保持可更新/可安装，不翻转 Checking。
+    // Scenario 1: When the candidate version is v0.4.18, a background review is triggered. During the waiting period for the request to be processed, the application remains updatable and installable. The status of “Checking” does not change.
     app.update(|cx| {
         panel.update(cx, |panel, cx| {
             panel.auto_check_enabled = true;
@@ -456,7 +456,7 @@ fn silent_auto_check_never_hijacks_foreground_ui_and_locales_switch_dynamically(
         );
     });
 
-    // 场景 2：用户手动检查遇到离线错误后，后台静默复检再次离线失败，不得抹掉手动错误提示。
+    // Scenario 2: When the user manually checks the status and encounters an offline error, the system attempts a silent recheck. However, this recheck also fails, and the manual error message must remain intact.
     app.update(|cx| {
         panel.update(cx, |panel, cx| {
             panel.state = UpdatePanelState::Idle;
@@ -485,7 +485,7 @@ fn silent_auto_check_never_hijacks_foreground_ui_and_locales_switch_dynamically(
         );
     });
 
-    // 场景 3：后台静默探测在途时用户点击手动「检查」，应原地接管为前台 Checking 且不重复发起第 4 次请求。
+    // Scenario 3: When the backend performs a silent detection process, if the user clicks on “Check” manually, the system should immediately take over and proceed with the checking process, without re-emitting the fourth request.
     app.update(|cx| {
         panel.update(cx, |panel, cx| {
             panel.trigger_automatic_check(cx);
@@ -520,7 +520,7 @@ fn silent_auto_check_never_hijacks_foreground_ui_and_locales_switch_dynamically(
         );
     });
 
-    // 场景 4：切换界面语言（zh-CN ↔ en-US）与安装终态恢复动作闭环。
+    // Scenario 4: Switching the interface language (zh-CN ↔ en-US) and implementing the end-to-end recovery action.
     let unavailable_panel = app.new(|_| {
         UpdatesPanel::new(
             Some(UpdateService::new(Arc::new(

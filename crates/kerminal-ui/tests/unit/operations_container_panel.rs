@@ -1,4 +1,4 @@
-//! 固定容器面板只读范围与异步回执目标测试。
+//! Testing the read-only range of the fixed container panel, as well as the asynchronous notification functionality.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// 固定一致的 UI owner，使读请求范围测试能分别改变运行边沿、target 和 binding。
+/// A fixed and consistent UI owner is required, enabling the read request range testing to dynamically change the execution boundary, target, and binding parameters.
 fn binding() -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::new(),
@@ -29,12 +29,12 @@ fn binding() -> UiSessionBinding {
     }
 }
 
-/// 文件 Tab 的宿主上下文只带稳定 workspace 身份，不需要会话绑定。
+/// The host context of the File Tab only includes a stable workspace identity, and does not require session binding.
 fn workspace_host_context(tab_id: TabId, host_id: HostId) -> ContainerPanelContext {
     ContainerPanelContext::WorkspaceHost { tab_id, host_id }
 }
 
-/// 不可用状态文案保持与 main 一致，不暗示额外的切换或重连操作。
+/// The wording for the unavailable state should remain consistent with that of the main state, without implying any additional switching or reconnection operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -69,7 +69,7 @@ fn unavailable_reason_labels_describe_state_without_extra_actions() {
     );
 }
 
-/// 终端 running 状态改变只刷新提示，同一容器在途读仍应完成且保留快照。
+/// When the running status of a terminal changes, only the prompt is refreshed. The read operations for the same container during transit should still be completed, and snapshots should be retained.
 #[test]
 fn terminal_running_edge_keeps_same_read_scope() {
     let target = ContainerTarget {
@@ -96,7 +96,7 @@ fn terminal_running_edge_keeps_same_read_scope() {
     assert!(!same_read_context_scope(Some(&running), None));
 }
 
-/// Runtime 与 host 必须同时命中当前宿主上下文，避免旧行被投到新运行时。
+/// The Runtime and the host must both hit the current host context simultaneously, to prevent old rows from being sent to a new runtime.
 #[test]
 fn host_context_matches_only_bound_host_and_runtime() {
     let host_id = HostId::new();
@@ -130,7 +130,7 @@ fn host_context_matches_only_bound_host_and_runtime() {
     ));
 }
 
-/// 同宿主跨文件 Tab 或终端/文件边界可复用只读结果，但不同宿主不能共享回执。
+/// The read-only results can be reused across files of the same host, either through the Tab key or at the boundary between terminals and files. However, results from different hosts cannot be shared with each other.
 #[test]
 fn workspace_host_reuses_reads_by_host_without_weakening_write_identity() {
     let host_id = HostId::new();
@@ -148,7 +148,7 @@ fn workspace_host_reuses_reads_by_host_without_weakening_write_identity() {
     assert_ne!(first, second);
 }
 
-/// WorkspaceHost 只接受同宿主且同 runtime 的容器目标，tab 精确性由操作票据另行校验。
+/// The WorkspaceHost only accepts container targets that belong to the same host and have the same runtime. The accuracy of the tab is verified separately by the operation ticket.
 #[test]
 fn workspace_host_matches_only_its_host_and_runtime() {
     let host_id = HostId::new();
@@ -179,7 +179,7 @@ fn workspace_host_matches_only_its_host_and_runtime() {
     ));
 }
 
-/// 为分组投影构造完整 Compose 身份，确保测试不依赖项目展示名推导目标。
+/// Create a complete Compose identity for the group projection, ensuring that tests do not rely on project-specific display names to determine targets.
 ///
 /// @author kongweiguang
 fn compose_target(
@@ -196,7 +196,7 @@ fn compose_target(
     }
 }
 
-/// 新面板与 main 保持 Compose 分组及包含停止容器默认值，详情初始为空。
+/// The new panel maintains the same Compose group as the main panel, and also includes the default values for the stop containers. Please note that all fields are initially empty.
 ///
 /// @author kongweiguang
 #[test]
@@ -208,7 +208,7 @@ fn host_presentation_starts_with_main_defaults() {
     assert_eq!(presentation.page(), &ContainerHostPage::List);
 }
 
-/// 每次从列表选择 Compose 项目都回到 Overview，与主版项目导航状态一致。
+/// Every time you select the “Compose” item from the list, you are redirected back to the Overview page. This behavior is consistent with the navigation structure of the main project page.
 ///
 /// @author kongweiguang
 #[test]
@@ -243,7 +243,7 @@ fn selecting_a_project_resets_its_tab_to_overview() {
     assert_eq!(presentation.project_tab(), ComposeProjectTab::Overview);
 }
 
-/// 普通容器入口不覆盖当前 tab，旧目标的详情数据由请求 target 单独隔离。
+/// The entry for the regular container does not cover the current tab. The detailed information of the old target is stored separately, within the request-target section.
 ///
 /// @author kongweiguang
 #[test]
@@ -277,7 +277,7 @@ fn container_navigation_keeps_tab_without_an_override() {
     assert_eq!(presentation.container_tab(), HostContainerTab::Stats);
 }
 
-/// 从容器列表进入 inspector 默认显示 Details，Stats 由 inspector 页签切换。
+/// When entering the Inspector from the container list, “Details” is displayed by default. You can switch between “Details” and “Stats” using the corresponding tabs in the Inspector interface.
 ///
 /// @author kongweiguang
 #[test]
@@ -303,7 +303,7 @@ fn container_inspection_starts_on_details_and_switches_to_stats_in_place() {
     assert_eq!(presentation.container_tab(), HostContainerTab::Stats);
 }
 
-/// 日志、固定和生命周期等行菜单动作只更新选择，不替换当前列表页。
+/// Menu options such as logging, setting, and lifecycle operations only update the selected items; they do not replace the current list page.
 ///
 /// @author kongweiguang
 #[test]
@@ -321,7 +321,7 @@ fn row_action_selection_does_not_leave_the_current_list_page() {
     assert!(presentation.is_container_selected(&target));
 }
 
-/// 宿主或 runtime 改变只清详情与展开组，筛选偏好按 main 的 useState 生命周期保留。
+/// If the host or runtime changes, only details and expanded groups will be cleared. Filtering preferences is retained according to the useState lifecycle of the main component.
 ///
 /// @author kongweiguang
 #[test]
@@ -365,7 +365,7 @@ fn target_reset_clears_navigation_but_preserves_list_preferences() {
     assert_eq!(presentation.group_mode(), ContainerHostGroupMode::Status);
 }
 
-/// 分组展开通过完整 target 区分同名项目，并支持可逆折叠。
+/// Grouping allows for the distinction of projects with the same name based on their full targets. It also supports reversible folding of groups.
 ///
 /// @author kongweiguang
 #[test]
@@ -382,7 +382,7 @@ fn expanded_projects_use_complete_target_identity() {
     assert!(!presentation.is_project_expanded(&first));
 }
 
-/// 项目容器页签进入容器后，返回必须恢复项目容器页签、项目选择和容器行高亮。
+/// After navigating to the Container tab, it is necessary to restore the highlighting of the Container tab, the selected project, and the container row.
 ///
 /// @author kongweiguang
 #[test]
@@ -432,7 +432,7 @@ fn project_container_back_restores_project_tab_and_selection() {
     assert_eq!(presentation.container_origin(), None);
 }
 
-/// 列表进入容器不继承项目来源，返回列表而不是跳回最后打开的项目。
+/// When entering a container via a list, the source of the item is not inherited. Instead, the system returns to the list instead of navigating back to the last opened item.
 ///
 /// @author kongweiguang
 #[test]
@@ -461,7 +461,7 @@ fn list_container_entry_clears_project_origin() {
     assert_eq!(presentation.container_tab(), HostContainerTab::Stats);
 }
 
-/// 项目页内行操作保留项目选择，避免日志/终端入口把项目高亮清掉。
+/// The operations on the project page still retain the selected project, to prevent the project from being highlighted incorrectly due to log/terminal interfaces.
 ///
 /// @author kongweiguang
 #[test]

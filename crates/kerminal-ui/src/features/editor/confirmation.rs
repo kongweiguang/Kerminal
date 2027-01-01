@@ -1,4 +1,4 @@
-//! 脏文件关闭、冲突覆盖和重载确认视图。
+//! Cleanup of dirty files, conflict resolution through overwriting, and confirmation of reload operations.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::theme::ThemeTokens;
 use super::workspace::{EditorConfirmation, FileEditorWorkspace, endpoint_title};
 
 impl FileEditorWorkspace {
-    /// 仅把原 Entity 持有的确认内容交给根遮罩；不重新解析活动标签或复制保存状态机。
+    /// Only the confirmation data held by the original entity is passed to the root mask. No re-analysis of activity tags or replication of the state machine is required.
     /// @author kongweiguang
     pub(crate) fn render_root_confirmation(
         &mut self,
@@ -28,7 +28,7 @@ impl FileEditorWorkspace {
         )
     }
 
-    /// 确认动作始终绑定原文件，按取消、丢弃、保存排序；未知结果读回不冒充可重试写入。
+    /// The confirmation action is always associated with the original file. The operations are sorted in the order of cancel, discard, and save. For unknown results, they can be read back and retried for writing.
     /// @author kongweiguang
     pub(super) fn render_confirmation(
         &mut self,
@@ -228,7 +228,7 @@ impl FileEditorWorkspace {
     }
 }
 
-/// 四个编辑器确认弹框共用同一外框、说明文字容器和动作区排布，避免布局与内边距各自漂移。
+/// The four editors confirm that the pop-ups share the same outer frame, description text container, and action area layout, to avoid discrepancies in layout and padding.
 ///
 /// @author kongweiguang
 fn confirm_shell(
@@ -254,7 +254,7 @@ fn confirm_shell(
         )
 }
 
-/// 统一确认主按钮的紧凑尺寸、不折行与语义色，避免危险和主提交样式在多处手写。
+/// It’s important to ensure that the main button has a compact size, doesn’t break into multiple lines, and uses semantic colors. This helps prevent errors and ensures that the main submission button looks consistent across all interfaces.
 ///
 /// @author kongweiguang
 fn confirm_button(
@@ -272,7 +272,7 @@ fn confirm_button(
         .label(label)
 }
 
-/// 给所有确认框使用一致的取消按钮，避免隐藏确认后继续执行旧选择。
+/// Use a consistent cancel button for all confirmation boxes, to avoid continuing with the old selection after confirmation is hidden.
 /// @author kongweiguang
 fn cancel_button(cx: &mut Context<FileEditorWorkspace>) -> Button {
     Button::new("file-editor-confirm-cancel")

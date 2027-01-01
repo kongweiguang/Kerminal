@@ -1,11 +1,11 @@
-//! 内置内容与扩展内容的绘制组合；只消费宿主已准备好的视图。
+//! The combination of the built-in content and extended content; only consumes the views that have been prepared by the host.
 //!
 //! @author kongweiguang
 
 use super::*;
 use crate::plugins::builtin_content::{self, BuiltinContentInput};
 
-/// 贡献工厂输入不匹配属于可见接线错误，不能用空白正文伪装成成功。
+/// The input from the contributing factory does not match the expected values. This indicates a visible wiring error. It cannot be disguised as a successful operation using empty text.
 ///
 /// @author kongweiguang
 fn render_builtin(id: &str, input: BuiltinContentInput) -> AnyElement {
@@ -22,8 +22,11 @@ fn render_builtin(id: &str, input: BuiltinContentInput) -> AnyElement {
 }
 
 impl RootView {
-    /// 只消费已建立的视图实例；从窗口外壳分离正文分派，避免插件工厂获得整个 Root。
-    /// 导航、焦点交接和异步激活在各自事件路径完成，绘制阶段不建立新的业务资源。
+    /// Only those view instances that have already been established are used for consumption. The
+    /// distribution of text is separated from the window shell, preventing the plugin factory from
+    /// gaining access to the entire root structure. Navigation, focus switching, and asynchronous
+    /// activation all occur along their respective paths. No new business resources are created
+    /// during the rendering phase.
     ///
     /// @author kongweiguang
     pub(super) fn render_center_content(
@@ -33,7 +36,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = ThemeTokens::current(window, cx);
-        // 文件工作区标签的活动身份优先于残留的文件面板选择，避免同一标签下显示双端 SFTP 工作台。
+        // The active identity of the file workspace tag takes precedence over the remaining file panel selection, to avoid displaying dual SFTP workstations under the same tag.
         if let Some(tab @ WorkspaceSessionTab::FileWorkspace { .. }) = active_workspace_tab
             && (self.center_panel == CenterPanel::Editor
                 || (self.center_panel == CenterPanel::Files

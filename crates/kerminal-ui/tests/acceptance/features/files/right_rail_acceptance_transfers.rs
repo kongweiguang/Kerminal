@@ -271,7 +271,7 @@ impl FilesPane {
         Ok(Some(self.transfer_rows.clone()))
     }
 
-    /// 仅在两个 fixture 目录仍匹配时读取展开状态，避免把其他面板的操作误记为验收结果。
+    /// The expanded state is only read when both fixture directories match. This prevents the operations performed on other panels from being incorrectly recorded as acceptance results.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_transfer_history_expanded(
@@ -408,7 +408,7 @@ fn validate_remote_target_state(
     }
 }
 
-/// 只接受原代次中唯一的真实冲突和精确夹具请求，防止驱动误确认其他未提交批次。
+/// Only accepts the unique real conflicts and precise fixture requests from the current generation, to prevent the driver from mistakenly confirming other unsubmitted batches.
 ///
 /// @author kongweiguang
 fn acceptance_transfer_conflict_matches(

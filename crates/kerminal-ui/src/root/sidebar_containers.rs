@@ -1,4 +1,4 @@
-//! 左栏容器请求只追踪显式主机和固定项，不借用后来活动的终端目标。
+//! The container requests in the left column only track explicit hosts and fixed items; they do not borrow later-activating terminal targets.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     workspace_runtime::RuntimePanePhase,
 };
 
-/// 异步请求保留最初点击的对象，后续只能由同一 pane 和导航代次完成。
+/// Asynchronous requests retain the object that was initially selected. Subsequent operations can only be performed by the same pane and within the same generation.
 /// @author kongweiguang
 #[derive(Clone)]
 pub(super) struct SidebarContainerRequest {
@@ -31,7 +31,7 @@ pub(super) struct SidebarContainerRequest {
     tool_opened: bool,
 }
 
-/// 面板的失败和取消通知立即回收尚未创建 pane 的意图；错误回投当前工作台，连接确认不设用户决策超时。
+/// The failure and cancel notifications on the panel immediately reclaims the intention of not creating a pane yet; the error returns to the current workbench, and the connection confirmation does not set a user decision timeout.
 /// @author kongweiguang
 pub(super) fn sync_preflight(
     root: &mut RootView,
@@ -60,7 +60,7 @@ pub(super) fn sync_preflight(
     false
 }
 
-/// 从当前快照解析固定对象；不能按名字、选中项或另一个主机推断容器身份。
+/// Parse fixed objects from the current snapshot; it is not possible to infer the container identity based on the name, selected items, or another host.
 /// @author kongweiguang
 fn pinned_target(root: &RootView, stable_id: &str) -> Option<ContainerTarget> {
     root.workspace_controller
@@ -72,7 +72,7 @@ fn pinned_target(root: &RootView, stable_id: &str) -> Option<ContainerTarget> {
         .map(|pin| pin.target.clone())
 }
 
-/// 只有目录中仍为 SSH 的明确主机才可以进入容器或文件操作。
+/// Only those hosts listed in the directory that are explicitly marked as SSH-compatible can be used to access containers or perform file operations.
 /// @author kongweiguang
 fn host_is_available(root: &RootView, host_id: &HostId, cx: &Context<RootView>) -> bool {
     root.host_navigation
@@ -80,11 +80,14 @@ fn host_is_available(root: &RootView, host_id: &HostId, cx: &Context<RootView>) 
         .is_some_and(|navigation| navigation.read(cx).ssh_host_group_id(host_id).is_some())
 }
 
-/// 文件入口直接使用固定项的完整 host/runtime/container 端点，绝不回退到宿主 SFTP。
+/// For file access, directly use the complete host/runtime/container endpoints of the fixed items; never fall back to the host SFTP.
 ///
-/// 固定项菜单可能由禁用前的旧帧触发，因此进入共享容器文件入口前先复核 containers
-/// 单元；禁用时只写状态，不创建 pane 或远端 I/O。空 registry 是测试/离线装配未注入
-/// 声明，按启用处理，与工作区恢复语义一致。
+/// The fixed-item menu may be triggered by old frames before the disabling process. Therefore, it
+/// is necessary to review the containers unit before accessing the shared container file entry.
+/// During disabling, only the status is updated, and no panes or remote I/O operations are
+/// performed. An empty registry indicates that the test/offline assembly has not been injected with
+/// any declarations; it is treated as enabled, and its semantics are consistent with those of the
+/// workspace.
 ///
 /// @author kongweiguang
 pub(super) fn open_pinned_files(
@@ -127,7 +130,7 @@ pub(super) fn open_pinned_files(
     super::operations::open_container_files(root, &target, "/", window, cx);
 }
 
-/// 解析固定项后复用宿主请求，等待期间仍按完整固定项身份复核。
+/// After parsing the fixed items, reuse the host request. During the waiting period, continue to verify the identity based on the complete fixed items.
 /// @author kongweiguang
 pub(super) fn open_pinned_details(
     root: &mut RootView,
@@ -160,7 +163,7 @@ pub(super) fn open_pinned_details(
     );
 }
 
-/// 优先复用当前或唯一同 host 的真实 SSH pane；无可用 pane 时经连接面板执行连接准备。
+/// Prioritize the reuse of the current or only available SSH connection with the same host. If no suitable connection is available, connection preparation will be performed through the connection panel.
 /// @author kongweiguang
 pub(super) fn open_host(
     root: &mut RootView,
@@ -236,7 +239,7 @@ pub(super) fn open_host(
     }
 }
 
-/// 将经过连接准备的原请求绑定到实际新建 pane；过期回执不得打开终端或容器面板。
+/// Bind the prepared original request to the newly created pane. Expired receipts cannot be used to open terminals or container panels.
 /// @author kongweiguang
 pub(super) fn accept_connection(
     root: &mut RootView,
@@ -288,7 +291,7 @@ pub(super) fn accept_connection(
     watch_request(root, intent_id.to_owned(), cx);
 }
 
-/// 同主机的普通连接不是容器请求；精确 ID、导航代次和交互式 SSH 目标必须全部一致。
+/// Regular connections to the same host are not container requests; the precise ID, navigation generation, and interactive SSH targets must all be consistent.
 /// @author kongweiguang
 fn preflight_matches(
     request: &SidebarContainerRequest,
@@ -303,7 +306,7 @@ fn preflight_matches(
         && matches!(target, SessionTarget::Ssh(ssh) if &ssh.host_id == host_id && ssh.command.is_none())
 }
 
-/// 优先活动 pane，否则只在唯一候选时复用；多候选必须交由用户明确选定。
+/// The priority activity panel is used only when there is a single candidate. For multiple candidates, the user must manually select one of them.
 /// @author kongweiguang
 fn existing_ssh_pane(root: &RootView, host_id: &HostId) -> ExistingSshPane {
     let Some(controller) = root.workspace_controller.as_ref() else {
@@ -324,7 +327,7 @@ fn existing_ssh_pane(root: &RootView, host_id: &HostId) -> ExistingSshPane {
     )
 }
 
-/// 多个 pane 时仅当前焦点具有明确意图，不能按列表顺序替用户选择。
+/// When there are multiple panes, only the current focus has a clear purpose. Users cannot choose elements based on their order in the list.
 /// @author kongweiguang
 fn select_ssh_pane(
     candidates: Vec<(TabId, PaneId)>,
@@ -357,7 +360,7 @@ enum ExistingSshPane {
     Multiple,
 }
 
-/// 固定对象在等待期间被删除或替换时不能再打开其旧详情。
+/// When a fixed object is deleted or replaced during its waiting period, any previous details related to that object cannot be opened again.
 /// @author kongweiguang
 fn request_pin_is_current(root: &RootView, request: &SidebarContainerRequest) -> bool {
     request
@@ -366,7 +369,7 @@ fn request_pin_is_current(root: &RootView, request: &SidebarContainerRequest) ->
         .is_none_or(|(id, target)| pinned_target(root, id).as_ref() == Some(target))
 }
 
-/// 有界等待 live binding 与容器列表；任何导航或请求替换都会停止续接，不抢回后续焦点。
+/// Finite waiting time. Live binding and container list are involved; any navigation or request replacement will stop the continuation of the process, without reacquiring the focus of the subsequent operation.
 /// @author kongweiguang
 fn watch_request(root: &mut RootView, id: String, cx: &mut Context<RootView>) {
     let window_handle = root.window_handle;
@@ -400,7 +403,7 @@ fn watch_request(root: &mut RootView, id: String, cx: &mut Context<RootView>) {
     .detach();
 }
 
-/// 每次推进都复核 pane、session、窗口与 pin；只有验证通过的面板可以读取固定容器。
+/// Every time the process is initiated, it’s necessary to recheck the pane, session, window, and pin settings. Only those panels that pass the verification can be used to access the fixed container.
 /// @author kongweiguang
 fn advance_request(
     root: &mut RootView,
@@ -517,7 +520,7 @@ fn advance_request(
     }
 }
 
-/// 用户关闭或替换容器工具后结束等待，避免列表迟到时重新切回详情。
+/// After closing or replacing the container tool, the user can end the waiting process. This prevents the system from having to revert back to the previous state when the list is delayed.
 /// @author kongweiguang
 fn container_tool_is_visible(root: &mut RootView) -> bool {
     if root.tool_rail_rendered_compact.0 {
@@ -530,7 +533,7 @@ fn container_tool_is_visible(root: &mut RootView) -> bool {
         || (slots.attached == Some(ToolRailToolId::Containers) && !root.right_dock_collapsed)
 }
 
-/// 幂等显示现有工具，保留宽窄布局与用户设置决定的宿主位置。
+/// The existing tools are displayed idempotently, maintaining the layout and host position determined by user settings.
 /// @author kongweiguang
 fn show_container_tool(root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>) {
     if root.tool_rail_rendered_compact.0 {

@@ -1,4 +1,4 @@
-//! 外部片段文件变更必须保留来源、脏稿和根级编辑器可见状态。
+//! For changes to external fragment files, it is necessary to maintain the files in a state that can be viewed by the source editor, draft editor, and root editor.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use crate::features::commands::configuration_watch::{
     snippet_configuration_refresh_action, snippet_context_bindings_match_draft,
 };
 
-/// 同 ID 内置片段不随用户文件变更漂移；干净用户片段精确重载且不重新打开 modal。
+/// The same ID will remain consistent, regardless of changes in the user’s files. Clean user segments can be reloaded accurately, without the need to reopen any modal windows.
 ///
 /// @author kongweiguang
 #[test]
@@ -34,7 +34,7 @@ fn clean_user_refresh_keeps_exact_origin_and_does_not_reopen_editor() {
     );
 }
 
-/// dirty 草稿在外部重扫期间保持原样；不因标题相同而换成其它来源定义。
+/// The “dirty” draft remains unchanged during external re-scans; it does not replace other sources based on the same title.
 ///
 /// @author kongweiguang
 #[test]
@@ -64,7 +64,7 @@ fn dirty_user_refresh_preserves_draft_and_unrelated_path_is_ignored() {
     );
 }
 
-/// 空列表与编辑器自动插入的默认 Global 项仅表示全局范围，不得造成虚假的未保存状态。
+/// The empty list and the default Global items automatically inserted by the editor only represent a global scope. They should not create an illusion of an unsaved state.
 ///
 /// @author kongweiguang
 #[test]

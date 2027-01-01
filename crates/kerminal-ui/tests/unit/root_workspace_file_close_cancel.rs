@@ -1,4 +1,4 @@
-//! 文件关闭取消必须保留原工作区，并且只释放匹配的资源候选。
+//! When canceling the file close, it is necessary to retain the original workspace and only release the matching resource candidates.
 //!
 //! @author kongweiguang
 
@@ -11,12 +11,12 @@ use kerminal_application::workspace::{
 
 use super::*;
 
-/// 固定标签身份让测试能够区分取消目标、其他文件和非文件资源。
+/// Fixing the label identity allows testing to distinguish between canceled targets, other files, and non-file resources.
 fn tab_id(raw: &str) -> TabId {
     TabId::parse(raw).expect("valid tab ID")
 }
 
-/// 文件描述符使用真实持久化类型，避免测试绕过 controller 的快照校验。
+/// The file descriptor uses a real persistent type, preventing tests from bypassing the snapshot verification performed by the controller.
 fn file_tab(id: &str, path: &str) -> WorkspaceSessionTab {
     WorkspaceSessionTab::WorkspaceFile {
         id: tab_id(id),
@@ -31,7 +31,7 @@ fn file_tab(id: &str, path: &str) -> WorkspaceSessionTab {
     }
 }
 
-/// 保留非文件标签以证明迟到回执不会释放其他类型的资源操作。
+/// Retaining non-file tags ensures that the delayed receipt does not release any other types of resources.
 fn transfer_tab() -> WorkspaceSessionTab {
     WorkspaceSessionTab::SftpTransfer {
         id: tab_id("transfer"),
@@ -48,7 +48,7 @@ fn transfer_tab() -> WorkspaceSessionTab {
     }
 }
 
-/// 从已持久化的有效快照构造 controller，取消前后的比较因此包含标签顺序和活动身份。
+/// Construct the controller from the persisted effective snapshot. The comparison before and after canceling includes the tag order and active identities.
 fn controller() -> WorkspaceController {
     let snapshot = WorkspaceSessionSnapshot {
         pinned_containers: Vec::new(),
@@ -72,7 +72,7 @@ fn controller() -> WorkspaceController {
         .expect("load workspace fixture")
 }
 
-/// 关闭事件必须进入资源门禁，后续断言才能验证原操作是否仍被正确持有。
+/// To close an event, one must enter the resource gate. Only then can subsequent assertions verify whether the original operation is still correctly recorded.
 fn begin_close(controller: &mut WorkspaceController, id: &TabId) -> WorkspaceResourceOperation {
     let WorkspaceControllerEffect::ResourceOperation(operation) = controller
         .apply_tab_event(WorkspaceTabEvent::Close(id.clone()))
@@ -83,7 +83,7 @@ fn begin_close(controller: &mut WorkspaceController, id: &TabId) -> WorkspaceRes
     operation
 }
 
-/// 取消文件关闭后不提交候选，导航和其他文件关闭可以立即继续。
+/// After canceling the file, it will not be submitted as a candidate. Navigating and closing other files can continue immediately.
 #[test]
 fn cancelled_file_close_keeps_original_snapshot_and_releases_navigation() {
     let mut controller = controller();
@@ -119,7 +119,7 @@ fn cancelled_file_close_keeps_original_snapshot_and_releases_navigation() {
     );
 }
 
-/// 过期操作、错误标签和非文件关闭都不能清除当前资源 owner。
+/// Expired operations, incorrect tags, and failed file closures cannot be used to remove the current resource owner.
 #[test]
 fn stale_or_non_file_cancellation_preserves_the_pending_operation() {
     let mut controller = controller();
@@ -159,7 +159,7 @@ fn stale_or_non_file_cancellation_preserves_the_pending_operation() {
         .expect("the retained non-file operation can still complete");
 }
 
-/// 批次中途取消保留已完成结果，停止剩余目标并解除后续导航门禁。
+/// Cancel the batch midway to retain the completed results, stop the remaining targets, and release the subsequent navigation gate.
 #[test]
 fn cancelled_file_close_stops_the_remaining_batch() {
     let mut controller = controller();

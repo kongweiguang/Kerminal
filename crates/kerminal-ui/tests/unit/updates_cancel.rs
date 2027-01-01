@@ -1,4 +1,4 @@
-//! 更新取消与迟到回执的隔离 GPUI 状态回归。
+//! Regress the isolation GPUI status of cancel and late receipt notifications.
 //!
 //! @author kongweiguang
 
@@ -26,12 +26,12 @@ struct DiscardProbe {
 
 #[async_trait]
 impl UpdatePort for DiscardProbe {
-    /// 本回归只处理已产生的下载回执，禁止额外检查掩盖意外调用。
+    /// This regression only processes the download receipts that have already been generated. Additional checks are prohibited to avoid unexpected calls.
     async fn check(&self, _: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         Err(AppError::unsupported("测试禁止检查"))
     }
 
-    /// 下载结果由测试精确注入以复现回执排队时取消的竞争。
+    /// The download results are based on precise testing to replicate the competition that occurs when the cancellation occurs during the receipt queueing process.
     async fn download(
         &self,
         _: UpdateCandidateId,
@@ -41,12 +41,12 @@ impl UpdatePort for DiscardProbe {
         Err(AppError::unsupported("测试禁止下载"))
     }
 
-    /// 本测试不得执行安装，错误可暴露自动安装意外发生。
+    /// This test should not be used for installation purposes. Any errors that occur during the process may reveal issues with automatic installation processes.
     async fn install(&self, _: DownloadedUpdateId) -> UpdateInstallResult {
         UpdateInstallResult::NotStarted(AppError::unsupported("测试禁止安装"))
     }
 
-    /// 首次清理故障、第二次成功，验证句柄保留及用户可重试。
+    /// The first attempt to resolve the issue was successful, and the second attempt also succeeded. This confirms that the handle is retained, and the user can try again.
     async fn discard(&self, _: DownloadedUpdateId) -> AppResult<()> {
         if self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
             Err(AppError::infrastructure("模拟清理失败"))
@@ -56,7 +56,7 @@ impl UpdatePort for DiscardProbe {
     }
 }
 
-/// 已发送取消后收到成功下载时只清理句柄；失败可见且再次取消可完成收尾。
+/// After the cancelation, only the handle is cleaned up when a successful download is received. If it fails, the cleanup can be completed by canceling again.
 #[gpui_kit::test]
 fn cancelled_download_success_is_discarded_and_cleanup_can_retry(app: &mut TestAppContext) {
     app.update(crate::init);

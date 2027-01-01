@@ -1,4 +1,4 @@
-//! Root 侧主机导航与已保存连接事件的轻量协调。
+//! Leverages lightweight coordination for navigating the Root-side host and managing saved connection events.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use super::workspace_runtime::RuntimePanePhase;
 use super::{CenterPanel, RootView, TerminalTargetRequest, WorkspaceTerminalOpenKind};
 
 impl RootView {
-    /// 窗口状态桥只获取现有导航实体，避免重新创建实体导致展开状态丢失。
+    /// The Window State Bridge only retrieves existing navigation entities, preventing the loss of expanded states due to the recreation of entities.
     /// @author kongweiguang
     pub(crate) fn host_navigation_entity(
         &self,
@@ -46,14 +46,14 @@ impl RootView {
     }
 }
 
-/// SFTP 预检可跨越外部连接确认模态，但不能跨越用户后来的中央页面或标签导航。
+/// SFTP pre-checking allows for cross-outermost connection confirmation, but does not allow for cross-user central pages or tab navigation.
 pub(super) struct SftpNavigationRequest {
     pub(super) request_id: String,
     pub(super) navigation_generation: u64,
 }
 
 impl SftpNavigationRequest {
-    /// 同时比较操作身份与中央导航代次；主机相同也不能接收上一轮请求的迟到结果。
+    /// At the same time, compare the identity of the operation with that of the central navigation generation; even if the host is the same, it cannot receive the late results from the previous round of requests.
     ///
     /// @author kongweiguang
     pub(super) fn accepts(&self, request_id: &str, navigation_generation: u64) -> bool {
@@ -61,7 +61,7 @@ impl SftpNavigationRequest {
     }
 }
 
-/// 预检结果的消费状态；被新请求替代的回执必须静默丢弃，避免覆盖更新状态。
+/// Regarding the consumption status of pre-check results: Invoices that have been replaced by new requests must be silently discarded, to prevent any potential overwriting of the update status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SftpNavigationReceiptDisposition {
     Accepted,
@@ -70,7 +70,7 @@ pub(super) enum SftpNavigationReceiptDisposition {
     Missing,
 }
 
-/// 单一连接面板的新建主机回执只可回投发起时的文件面板和侧别。
+/// For the new host creation in the Single Connection Panel, only the file panel and the side used at the time of initiation can be reused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingSftpHostCreation {
     pub(super) request_id: String,
@@ -80,7 +80,7 @@ pub(super) struct PendingSftpHostCreation {
     pub(super) origin: Option<FileSftpOrigin>,
 }
 
-/// 仅保存面板稳定身份和选择代次，不用全局活动主机代替实际发起者。
+/// Only the stable identity of the panel and the selected generation are saved. The actual initiator is not replaced by a global active host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct FileSftpOrigin {
     pub(super) source: FilesWorkspaceSelection,
@@ -90,7 +90,7 @@ pub(super) struct FileSftpOrigin {
     pub(super) navigation_generation: u64,
 }
 
-/// 文件选择提示同一时间只有一个 owner，但左右各自的请求可以独立排队。
+/// Only one owner can be selected at a time, but the requests from both sides can be queued independently.
 #[derive(Clone, Debug)]
 pub(super) struct FileSftpSelectionRequest {
     pub(super) request_id: String,
@@ -98,7 +98,7 @@ pub(super) struct FileSftpSelectionRequest {
     pub(super) origin: FileSftpOrigin,
 }
 
-/// 请求身份优先于导航校验；先到的旧回执不能消费新预检或覆盖其可见状态。
+/// The request priority is higher than the navigation validation process. Old acknowledgments that were processed earlier cannot be used for new pre-verifications, nor can their visibility status be changed.
 ///
 /// @author kongweiguang
 pub(super) fn consume_sftp_navigation_receipt(
@@ -124,7 +124,7 @@ pub(super) fn consume_sftp_navigation_receipt(
     }
 }
 
-/// 持久传输标签请求成功后，切页只影响是否激活，不应丢弃用户明确创建的结果。
+/// After the persistent transfer request is successful, the page redirection only affects whether the results are activated or not. The results created by users should not be discarded.
 ///
 /// @author kongweiguang
 pub(super) fn sftp_transfer_tab_activation(
@@ -138,7 +138,7 @@ pub(super) fn sftp_transfer_tab_activation(
     }
 }
 
-/// 新建主机只在原标签身份和导航代次均有效时启动自动预检。
+/// The creation of a new host only starts the automatic pre-check when both the original tag identity and the navigation generation are valid.
 ///
 /// @author kongweiguang
 fn sftp_host_creation_source_is_current(
@@ -155,7 +155,7 @@ fn sftp_host_creation_source_is_current(
 }
 
 impl RootView {
-    /// 按原工作区身份找回面板，不能让已关闭标签或新建面板继承旧选择请求。
+    /// Retrieve the panel by its original workspace identity. It is not allowed for closed tabs or newly created panels to inherit the previous selection requests.
     ///
     /// @author kongweiguang
     fn file_sftp_origin_pane(&self, origin: &FileSftpOrigin) -> Option<Entity<FilesPane>> {
@@ -166,7 +166,7 @@ impl RootView {
         (pane.entity_id().as_u64() == origin.pane_id).then_some(pane)
     }
 
-    /// 回执必须同时属于当前可见工作区、原侧和原选择代次，单独打开的标签也不能互相回投。
+    /// The reply must belong to the current visible workspace, the original side, and the originally selected generation. Tags opened separately cannot communicate with each other.
     ///
     /// @author kongweiguang
     fn file_sftp_origin_is_current(&self, origin: &FileSftpOrigin, cx: &mut Context<Self>) -> bool {
@@ -185,7 +185,7 @@ impl RootView {
             })
     }
 
-    /// 只接受当前中央视图发起的选择，不从活动终端或左栏所选主机推断来源。
+    /// Only accepts selections initiated from the current central view. Sources of selections are not determined based on active terminals or hosts selected in the left sidebar.
     ///
     /// @author kongweiguang
     fn capture_file_sftp_origin(
@@ -206,7 +206,7 @@ impl RootView {
             .then_some(origin)
     }
 
-    /// 保留两侧独立意图；同侧新代次只替换对应排队或正在预检的旧目标。
+    /// Retain the independent intentions of both generations; new generations on the same side only replace the old targets that are currently in queue or under pre-check.
     ///
     /// @author kongweiguang
     pub(super) fn request_file_sftp_host(
@@ -223,7 +223,7 @@ impl RootView {
         self.enqueue_file_sftp_host(origin, host_id, cx);
     }
 
-    /// 连接面板当前只保留外部用户名/密码等确认层；顺序执行预检而不取消另一侧的待处理请求。
+    /// The connection panel currently only retains the confirmation layer related to external usernames/passwords. Pre-checks are executed in sequence, without canceling any pending requests on the other side.
     ///
     /// @author kongweiguang
     fn enqueue_file_sftp_host(
@@ -272,7 +272,7 @@ impl RootView {
         self.advance_file_sftp_selections(cx);
     }
 
-    /// 已消失的面板和过期代次在出队时跳过，避免把连接确认对话框投到后来打开的页面。
+    /// The disappeared panels and expired generations will be skipped during team removal, to avoid displaying the connection confirmation dialog box on pages that are opened later.
     ///
     /// @author kongweiguang
     pub(super) fn advance_file_sftp_selections(&mut self, cx: &mut Context<Self>) {
@@ -320,7 +320,7 @@ impl RootView {
         }
     }
 
-    /// 页面离开时立即解除每侧等待；连接准备若已开始仍由连接面板等待回执后释放队列。
+    /// The waiting time on both sides is immediately terminated when the page is closed. If the connection process has already begun, the system will still wait for a response from the connection panel before releasing the queue.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_file_sftp_selections(&mut self, cx: &mut Context<Self>) {
@@ -348,7 +348,7 @@ impl RootView {
         }
     }
 
-    /// 切换或关闭一个主机标签只撤销该侧原代次，不打断另一侧排队的连接意图。
+    /// Switching or disabling a host tag only cancels the original generation on that side, without interrupting the connection intentions of the other side.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_file_sftp_selection(
@@ -376,7 +376,7 @@ impl RootView {
         }
     }
 
-    /// 只清理已确认关闭的传输标签所属请求，后台标签关闭不打断其他面板与侧别。
+    /// Only those transfer requests that have been confirmed to be disabled are removed. Disabling tags does not interrupt the operation of other panels or functions.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_file_sftp_selections_for_tab(
@@ -418,8 +418,10 @@ impl RootView {
         }
     }
 
-    /// 快速打开与上下文主机链接只更新左栏选择和运维目标，保留当前中央工作区。
-    /// 目标失效时不打开空连接页；展开侧栏让真实选择或错误反馈可见。
+    /// Quickly open the connection with the context host, only updating the left-side selection and
+    /// operational targets. Keep the current central workspace intact. If the target becomes
+    /// invalid, do not open an empty connection page; expand the sidebar to make any real
+    /// selections or error feedback visible.
     ///
     /// @author kongweiguang
     pub(super) fn reveal_host_in_navigation(
@@ -451,8 +453,11 @@ impl RootView {
         selected
     }
 
-    /// 新建表单冻结当前文件面板与侧别；保存和模态关闭后仍需校验原工作区身份。
-    /// SFTP 被禁用时在捕获来源与打开模态前拒绝，保留面板和原选择，不写入 pending。
+    /// When creating a new form, the current file panel and side panel are frozen. Even after
+    /// saving and closing the modal window, it is still necessary to verify the identity of the
+    /// original workspace. When SFTP is disabled, capturing the source and opening the modal window
+    /// is rejected. The panel and the originally selected items are retained, and no entries are
+    /// added to the pending list.
     ///
     /// @author kongweiguang
     pub(super) fn begin_create_sftp_host_from_workbench(
@@ -520,7 +525,7 @@ impl RootView {
             return false;
         }
 
-        // 表单只替代该侧未提交的选择；另侧请求可保留，待模态关闭后继续。
+        // The form only replaces those options that have not been submitted on this side. Requests on the other side can be retained and processed after the modal window closes.
         self.pending_file_sftp_selections.retain(|request| {
             request.origin.pane_id != origin.pane_id || request.origin.side != origin.side
         });
@@ -574,9 +579,13 @@ impl RootView {
         started
     }
 
-    /// 端点所属 SSH 主机的 SSH 单元禁用时，SFTP 打开/传输仍依赖该连接能力，必须一并拒绝。
-    /// 导航快照缺失时保持原有 SFTP 单检查：事件身份可能来自上一代目录，不能把尚未同步
-    /// 的刷新误判成协议变化；与 MCP files_tools 的“SSH 端点额外要求 ssh”保持一致。
+    /// When the SSH unit of the SSH host to which the endpoint belongs is disabled, the SFTP
+    /// connection remains active, and both SFTP access and transmission must be denied. If the
+    /// snapshot navigation is missing, the original SFTP check should still be performed: event
+    /// identities may originate from previous versions of the directory, so it is important not to
+    /// mistake unsynchronized refreshes for changes in the protocol. This requirement should be
+    /// consistent with the "Additional SSH Requirements for SSH Endpoints" setting in MCP
+    /// filesTools.
     ///
     /// @author kongweiguang
     fn sftp_endpoint_ssh_disabled(&self, endpoint: &FileEndpoint, cx: &mut Context<Self>) -> bool {
@@ -598,7 +607,7 @@ impl RootView {
                 .is_some_and(|hosts| !hosts.protocol_enabled(RemoteProtocol::Ssh))
     }
 
-    /// 保存回执和模态观察器共享同一恢复入口；模态关闭前保留资格，关闭后最多消费一次。
+    /// The receipt and modal observer share the same recovery entry point. The qualification is retained until the modal state is exited; after exiting the modal state, the qualification can be consumed only once.
     ///
     /// @author kongweiguang
     pub(super) fn resume_sftp_host_creation(
@@ -678,9 +687,9 @@ impl RootView {
     }
 }
 
-/// Root 统一处理连接动作、配置导航和文件选择；选择器回执仍受编辑器代次约束。
+/// The Root module handles connection actions, configuration navigation, and file selection. The selector's feedback is still subject to the constraints of the editor’s generation.
 ///
-/// 返回值供 Root 事件桥维持既有分发契约；迟到共享打开会被拒绝，独立传输成功可在后台落 Tab。
+/// The return value is used by the Root event bridge to maintain the existing distribution contract. Late sharing attempts will be rejected, while successful independent transmissions can be recorded in the background.
 ///
 /// @author kongweiguang
 pub(super) fn handle_connections_event(
@@ -807,7 +816,7 @@ pub(super) fn handle_connections_event(
             target,
             intent_id,
         } => {
-            // 导航和面板都可能在目录刷新前捕获旧目标；创建会话前按冻结启用视图再拒绝一次。
+            // Both the navigation and panel may capture old targets before the directory is refreshed. Enable the view by pressing “Freeze” before creating a session, and then reject it once more.
             if let Some(protocol) = connect_target_protocol(target)
                 && root
                     .services
@@ -841,7 +850,7 @@ pub(super) fn handle_connections_event(
             true
         }
         ConnectionsEvent::ConnectLocalProfileRequested { profile_id } => {
-            // 历史字段名继续携带本地主机 ID；模板只供无显式 ID 的默认终端使用。
+            // The historical field names still carry the value of the local host ID. These templates are intended for use by terminals that do not have an explicit ID.
             root.selected_host_id = None;
             root.selected_plugin_host_id = None;
             root.refresh_operations_panel_targets(cx);
@@ -854,8 +863,9 @@ pub(super) fn handle_connections_event(
             initial_local_directory,
             title,
         } => {
-            // 独立传输标签同样需要 SFTP 能力；SSH 端点还依赖 SSH 单元。禁用时保留原导航材料，
-            // 不创建后台资源。
+            // Independent transfer of tags also requires SFTP capabilities; the SSH endpoint relies
+            // on the SSH module. If this option is disabled, the original navigation materials will
+            // remain intact, and no backend resources will be created.
             let sftp_disabled = root
                 .services
                 .hosts
@@ -997,16 +1007,19 @@ pub(super) fn handle_connections_event(
             {
                 return true;
             }
-            // 面板预检与导航快照可能来自不同刷新时点；真正提交文件目标前再核对一次
-            // 冻结启用视图，防止等待中的回执在 SFTP/SSH 被禁用后继续读取远端目录。
+            // The snapshot of the panel pre-check and navigation may come from different refresh
+            // points. It’s advisable to recheck the files before actually submitting them. Also,
+            // enable the frozen view to prevent the pending receipts from continuing to read the
+            // remote directory after SFTP/SSH is disabled.
             let sftp_disabled = root
                 .services
                 .hosts
                 .as_ref()
                 .is_some_and(|hosts| !hosts.protocol_enabled(RemoteProtocol::Sftp));
-            // 导航快照缺失时 `sftp_endpoint_ssh_disabled` 返回 false：事件身份可能来自
-            // 上一代未刷新的目录，不能把尚未同步的更新误判成协议变化，因此保留 SFTP
-            // 单检查语义。
+            // When the navigation snapshot is missing, `sftp_endpoint_ssh_disabled` returns false:
+            // The event identity may come from directories that were not refreshed in the previous
+            // generation. It is important to avoid misinterpreting unsynchronized updates as
+            // protocol changes. Therefore, the SFTP single-check semantics are retained.
             let ssh_disabled = root.sftp_endpoint_ssh_disabled(endpoint, cx);
             if sftp_disabled || ssh_disabled {
                 let Some(request) = root.active_file_sftp_selection.take() else {
@@ -1108,8 +1121,9 @@ pub(super) fn handle_connections_event(
             endpoint,
             initial_local_directory,
         } => {
-            // 面板列表和导航可能来自不同刷新时点；文件工作区打开前再按启用视图拒绝禁用
-            // SFTP，SSH 端点还须同时确认 SSH 单元仍启用。
+            // The panel list and navigation may be updated at different times. Before the file
+            // workspace is opened, make sure to enable the view and prevent the disabling of SFTP.
+            // Additionally, it is necessary to confirm that the SSH unit is still enabled.
             let sftp_disabled = root
                 .services
                 .hosts
@@ -1143,7 +1157,7 @@ pub(super) fn handle_connections_event(
                     SftpNavigationReceiptDisposition::Superseded
                         | SftpNavigationReceiptDisposition::Missing
                 ) {
-                    // 预检未创建文件浏览资源，迟到结果可安全拒绝，无需重绑或取消其它工作台任务。
+                    // Since the pre-check did not create any files for browsing resources, the late results can be safely rejected. There is no need to rebind or cancel any other tasks in the workbench.
                     root.status = Some(crate::locale::text(
                         "已离开原 SFTP 打开流程，当前页面保持不变；可重新选择主机。",
                         "Navigation changed while SFTP was preparing. Select the host again to open it.",
@@ -1230,7 +1244,7 @@ pub(super) fn handle_connections_event(
     }
 }
 
-/// 按用途限制原生选择器类型，包括 RDP 共享目录，避免将可执行文件误选为目录。
+/// Limit the types of native selectors based on their usage. This includes avoiding selecting executable files as directories, as this could lead to unintended consequences. For example, use RDP sharing directories instead.
 ///
 /// @author kongweiguang
 fn host_file_picker_options(target: HostFilePickerTarget) -> PathPromptOptions {
@@ -1269,7 +1283,7 @@ fn host_file_picker_options(target: HostFilePickerTarget) -> PathPromptOptions {
     }
 }
 
-/// 按外部请求的明确意图分流；SFTP 和 SSH terminal 分别交给各自 lease owner 接管。
+/// Traffic is directed according to the explicit requirements of external requests. SFTP and SSH terminals are handled by their respective lease owners.
 fn handle_external_target(
     root: &mut RootView,
     target: &ExternalRoutedTarget,
@@ -1287,9 +1301,9 @@ fn handle_external_target(
     }
 }
 
-/// 把经过密码认证与连接准备就绪的 SFTP 目标交给文件面板，并让面板先独立 retain lease。
+/// Pass the SFTP target that has undergone password authentication and connection preparation to the file panel. Also, allow the panel to retain the lease independently.
 ///
-/// 连接事件携带的 lease 只在本次交接期间借用；面板返回成功前不会假设它已经接管运行时目标，成功后显式激活共享工作台 Tab。
+/// The lease carried by the connection event is only valid during this transfer period. It will not be assumed that it has taken over the target device until the panel returns a successful response. After successful completion, the shared workspace tab will be explicitly activated.
 ///
 /// @author kongweiguang
 fn handle_external_sftp(
@@ -1335,7 +1349,7 @@ fn handle_external_sftp(
     true
 }
 
-/// 展示已脱敏的外部路由失败原因；失败前没有消费者接管 lease，可由事件生命周期正常释放。
+/// The attempt to display the reasons for the failed external routing process was unsuccessful. Before the failure, no consumer was responsible for managing the lease; therefore, the lease can be released normally during the event’s lifecycle.
 fn show_external_route_error(
     root: &mut RootView,
     message: &'static str,
@@ -1349,7 +1363,7 @@ fn show_external_route_error(
     true
 }
 
-/// 保留外部 SSH 命令的 argv 边界，避免把不可信参数拼成远端 shell 字符串。
+/// Reserve the argv boundaries for external SSH commands, to prevent untrusted parameters from being combined with the remote shell string.
 fn external_ssh_session_target(
     host_id: &HostId,
     remote_command: &[String],
@@ -1370,10 +1384,12 @@ fn external_ssh_session_target(
     }))
 }
 
-/// 预留 transient workspace pane 并把独立 lease 交给 Root session owner。
+/// Reserve a temporary working space, and assign the independent lease to the Root Session Owner.
 ///
-/// 外部命令只进运行态 `SshSessionTarget`；持久 pane 仅存外部 HostId 且由 save projection 剔除，
-/// 因而命令 argv 与临时凭据不会进入 workspace v3 文件。
+/// External commands are only executed in the running state (`SshSessionTarget`). The persistent
+/// pane only contains external HostIds, and these IDs are excluded by the save projection
+/// mechanism. As a result, the command’s arguments and temporary credentials do not get stored in
+/// the workspace v3 file.
 fn handle_external_ssh_terminal(
     root: &mut RootView,
     target: &ExternalRoutedTarget,
@@ -1510,10 +1526,12 @@ fn handle_external_ssh_terminal(
     true
 }
 
-/// 首次 Ready ACK 后先消费外部请求的一次性 SFTP 意图，再尝试独立打开文件工作区。
+/// After the first Ready ACK, consume the one-time SFTP intent from external requests, and then attempt to open the file in the workspace independently.
 ///
-/// 一旦开始 follow-up 就不因缺服务、失效 lease 或 SFTP 错误在重连时自动重放；
-/// 外部文件面板保留自己的 lease，失败只显示可见错误，不影响已就绪 SSH pane。
+/// Once the follow-up process starts, it will not automatically replay due to service failures,
+/// expired leases, or SFTP errors during reconnection. The external file panel retains its own
+/// lease, and only visible errors are displayed in case of failures, without affecting the already
+/// functional SSH panel.
 ///
 /// @author kongweiguang
 pub(super) fn open_external_sftp_after_connect(
@@ -1602,7 +1620,7 @@ pub(super) fn open_external_sftp_after_connect(
     }
     cx.notify();
 }
-/// 在连接面板展示外部终端的用户可识别名称；无别名时使用规范化 endpoint 主机名。
+/// The connection panel displays the recognizable name of the external terminal. If there is no alias, then the standardized endpoint hostname will be used.
 fn external_terminal_title(target: &ExternalRoutedTarget) -> String {
     target
         .display_name
@@ -1612,7 +1630,7 @@ fn external_terminal_title(target: &ExternalRoutedTarget) -> String {
         .unwrap_or_else(|| target.identity.endpoint.host.clone())
 }
 
-/// 建立不含凭据、argv 或工作目录的持久化 pane 意图；这些内容只留在运行态目标中。
+/// It creates a persistent pane that does not contain credentials, argv, or the working directory. These elements are only retained in the running target.
 fn external_ssh_workspace_pane(host_id: &HostId, title: &str) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id: PaneId::new(),
@@ -1640,7 +1658,7 @@ fn external_ssh_workspace_pane(host_id: &HostId, title: &str) -> WorkspaceSessio
     }
 }
 
-/// 只有创建会话尚未交给 session owner 时才取消代次并移除空运行态占位。
+/// The generation will be canceled and the placeholder in the empty runtime state will be removed only when the session has been created but not yet assigned to the session owner.
 fn discard_external_reservation(
     root: &mut RootView,
     pane_id: &PaneId,
@@ -1653,7 +1671,7 @@ fn discard_external_reservation(
     root.refresh_workspace_views(cx);
 }
 
-/// 新建标签保存精确远端身份和左右起始目录；本地路径不可序列化时不写入不完整快照。
+/// Create a new tag to save the precise remote identity and the starting directories on both sides. If the local path cannot be serialized, incomplete snapshots will not be written.
 ///
 /// @author kongweiguang
 fn create_sftp_transfer_workspace_tab(
@@ -1787,7 +1805,7 @@ fn create_sftp_transfer_workspace_tab(
     root.persist_workspace_snapshot(cx);
     true
 }
-/// 仅当连接页仍是当前中心页时恢复重名前的工作区，保留显式导航优先级。
+/// The workspace with the same name will only be restored when the connection page is still the current central page, while the explicit navigation priority will be retained.
 ///
 /// @author kongweiguang
 fn group_rename_return_target(
@@ -1801,8 +1819,10 @@ fn group_rename_return_target(
     }
 }
 
-/// 消费保存/取消的分组编辑完成结果；迟到回执不会覆盖随后切换的工作区。
-/// 返回属于临时导航恢复，保留原文件展示来源，不将独立传输页当成重新打开共享工作台。
+/// The results of the group editing after saving/canceling are completed. The late receipt will not
+/// overwrite the workspace that is switched later. This is a temporary navigation restoration; the
+/// original files remain displayed as the source, and the individual transfer pages are not
+/// considered as reopening the shared workbench.
 ///
 /// @author kongweiguang
 fn finish_group_rename_return(
@@ -1823,7 +1843,7 @@ fn finish_group_rename_return(
     }
 }
 
-/// Root 只允许固定当前 SSH pane 或文件 Tab 宿主下、且摘要与事件目标完全一致的容器。
+/// The Root function only allows the creation of containers that are identical to the current SSH pane or file tab host, and whose summaries match those of the event targets.
 /// @author kongweiguang
 pub(super) fn pin_container_from_operations(
     root: &mut RootView,
@@ -1911,7 +1931,7 @@ pub(super) fn pin_container_from_operations(
     synchronize_sidebar_snapshot(root, snapshot, cx);
 }
 
-/// 重复固定更新同一个稳定身份，并把选中状态一并写入快照。
+/// Repeatedly update the same stable identity, and write the selected status into the snapshot at the same time.
 /// @author kongweiguang
 fn upsert_pinned_container_snapshot(
     snapshot: &mut WorkspaceSessionSnapshot,
@@ -1942,7 +1962,7 @@ fn upsert_pinned_container_snapshot(
     changed_pin || changed_selection
 }
 
-/// 选择只更新 selectedMachineId，不触碰活动标签、焦点 pane 或任何终端资源。
+/// Choose to update only selectedMachineId, without affecting the active tags, focus pane, or any other terminal resources.
 /// @author kongweiguang
 fn select_pinned_container_snapshot(
     snapshot: &mut WorkspaceSessionSnapshot,
@@ -1960,7 +1980,7 @@ fn select_pinned_container_snapshot(
     true
 }
 
-/// 移除选中的容器时清空侧栏选择，pin 差集由 codec 生成兼容移除标记。
+/// When the selected containers are removed, the sidebar selections will be cleared. The difference between pins is calculated by the codec, and this value is used to generate compatible removal markers.
 /// @author kongweiguang
 fn remove_pinned_container_snapshot(
     snapshot: &mut WorkspaceSessionSnapshot,
@@ -1980,7 +2000,7 @@ fn remove_pinned_container_snapshot(
     true
 }
 
-/// 导航选择和容器 pin 复用同一 workspace snapshot CAS 保存路径。
+/// The navigation options and container pins share the same workspace snapshot storage path.
 /// @author kongweiguang
 fn synchronize_sidebar_snapshot(
     root: &mut RootView,
@@ -2018,7 +2038,7 @@ fn synchronize_sidebar_snapshot(
     }
 }
 
-/// 只复用目标完全相同的 Ready/Opening 容器会话，多个候选时要求用户自行选择。
+/// Only the sessions of containers that have exactly the same target are reused. For multiple candidates, users need to make their own choices.
 /// @author kongweiguang
 fn existing_container_session_target(
     root: &RootView,
@@ -2095,7 +2115,7 @@ fn workspace_container_runtime(
     }
 }
 
-/// 只有同 HostId、运行时和完整容器 ID 的运行态容器会话可被重复打开时复用。
+/// Only the session of running containers with the same HostId, runtime, and complete container ID can be reused when they are opened again.
 /// @author kongweiguang
 fn runtime_container_target_matches(requested: &ContainerTarget, target: &SessionTarget) -> bool {
     matches!(target, SessionTarget::Container(target)
@@ -2104,7 +2124,7 @@ fn runtime_container_target_matches(requested: &ContainerTarget, target: &Sessio
             && target.container_id == requested.container_id)
 }
 
-/// 选择或移除固定容器时只改 sidebar projection，并经同一 CAS 保存入口闭环。
+/// When selecting or removing a fixed container, only the sidebar projection is modified, and the end-to-end connection is saved through the same CAS.
 /// @author kongweiguang
 fn handle_pinned_container_selection(
     root: &mut RootView,
@@ -2123,7 +2143,7 @@ fn handle_pinned_container_selection(
     }
 }
 
-/// Pin 在 workspace 中消失时同步清空选中态；codec 会据此记录旧主机侧栏移除标记。
+/// When a pin disappears from the workspace, the selected items are also cleared. The codec will then record the markers indicating the removal of those items from the old host sidebar.
 /// @author kongweiguang
 fn handle_pinned_container_removal(
     root: &mut RootView,
@@ -2142,9 +2162,11 @@ fn handle_pinned_container_removal(
     }
 }
 
-/// 双击复用唯一同目标容器会话，否则创建默认容器 shell；所有入口都绑定原 SSH HostId。
-/// 已有会话直接复用，不因插件新近禁用而截断正在运行的目标；新建/重开则必须在派生
-/// 终端前同时确认 SSH 与 containers 单元仍启用。
+/// Double-click to reuse the same session with the target container. Otherwise, create a default
+/// container shell. All entries are bound to the original SSH HostId. Existing sessions can be
+/// directly reused, without interruption of ongoing operations due to recent plugin disables. For
+/// new or reopening sessions, it is necessary to ensure that both the SSH and containers units are
+/// still enabled before proceeding to the derived terminal.
 /// @author kongweiguang
 fn open_pinned_container(
     root: &mut RootView,
@@ -2177,16 +2199,20 @@ fn open_pinned_container(
         return;
     };
     let existing = existing_container_session_target(root, &container.target);
-    // 已有容器会话直接复用，不因插件新近禁用而截断正在运行的目标；只有新建/重开
-    // 必须在创建终端前同时核对 SSH 与 containers 单元，避免继续派生远端资源。
+    // Existing container sessions can be directly reused, and ongoing tasks will not be interrupted
+    // due to the recent disabling of plugins. Only when creating or reopening sessions, it is
+    // necessary to verify both SSH and container units before initiating the process, to avoid
+    // further derivation of remote resources.
     if matches!(&existing, ExistingContainerSessionTarget::Missing) {
         let ssh_disabled = root
             .services
             .hosts
             .as_ref()
             .is_some_and(|hosts| !hosts.protocol_enabled(RemoteProtocol::Ssh));
-        // 空工具目录表示测试或离线装配未注入插件声明，按启用处理；与冻结视图和工作区
-        // 恢复保持一致，避免禁用判定只覆盖已声明内置工具而误伤轻量装配。
+        // An empty tool directory indicates that no plugins have been injected for testing or
+        // offline assemblies. It is treated as enabled. This consistency with freezing views and
+        // workspace restoration helps to avoid disabling tools that are already declared as
+        // built-in, thereby potentially damaging lightweight assemblies.
         let containers_disabled = !(root.services.plugins.tools().is_empty()
             || root.services.plugins.tool_enabled("containers"));
         if ssh_disabled || containers_disabled {
@@ -2255,15 +2281,20 @@ fn open_pinned_container(
     );
 }
 
-/// 路由主机与本地 Profile 意图；容器目标由活动终端绑定，不从左栏选择或覆盖。
+/// Routing host and local profile settings are specified explicitly. The container target is bound to the active terminal; no selection or override from the left column is required.
 ///
-/// 主机单击只更新导航选择，不打开中央详情；配置操作由明确的编辑、复制或删除动作进入。
-/// 创建/重命名共享原工作区返回点，中心不再打开重复连接目录。
-/// 本地主机表单复用 ConnectionsPanel 的编辑器模态；连接与传输继续使用原有会话路径。
-/// 每次显式终端连接意图都会交给连接面板预检并创建独立会话，不因同主机已有 pane 而改为激活旧标签。
-/// 顶部工作台和折叠直接路由现有 Root 状态，不要求选中主机或先创建终端。
-/// 新建事件保留可空分组，背景/未分组与已保存分组复用同一编辑器门禁。
-/// 扩展主机通过冻结提供方打开，不转入只理解内置协议的编辑面板。
+/// For the host, only the navigation options are updated, without opening the central details;
+/// configuration operations involve explicit actions such as editing, copying, or deleting. When
+/// creating/renam ing a shared original workspace, the center no longer opens duplicate connection
+/// directories. The local host form uses the editor modal of the ConnectionsPanel; connections and
+/// transfers continue to use the existing session path. Each explicit terminal connection intent is
+/// prechecked by the connection panel, and an independent session is created. No attempt is made to
+/// activate an old tab due to the existence of a pane on the same host. The top workbench and
+/// folding routes directly to the existing Root state, without requiring the selection of a host or
+/// the creation of terminals first. Newly created events retain an empty group option;
+/// backgrounds/ungrouped items reuse the same editor for gate management as grouped items.
+/// Expanding the host allows access through freezing the provider, without transitioning to the
+/// editor panel that only understands built-in protocols.
 /// @author kongweiguang
 pub(super) fn handle_host_navigation_event(
     root: &mut RootView,
@@ -2271,7 +2302,7 @@ pub(super) fn handle_host_navigation_event(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
-    // 后来的侧栏操作优先；连接准备或终端就绪的迟到结果不能重开容器工具。
+    // Later operations will be given priority; containers that are still waiting for connections or those that are not ready yet cannot be re-opened.
     root.pending_sidebar_container = None;
     root.cancel_plugin_host_open();
     match event {
@@ -2315,13 +2346,15 @@ pub(super) fn handle_host_navigation_event(
         None
     };
     if group_editor_return_panel.is_some() && root.group_rename_return_surface.is_some() {
-        // 忽略编辑中重复触发，避免重置分组草稿或覆盖原工作区返回点。
+        // Ignore repeated triggers during editing to avoid resetting the group draft or overwriting the original workspace return point.
         return;
     }
     match event {
         HostNavigationEvent::OpenSftpWorkbenchRequested => {
-            // 导航按钮在同一刷新帧会隐藏，但快捷键、旧帧点击或迟到事件仍可能到达；
-            // 在打开文件资源前复查冻结启用视图，禁用时只写状态，不切换中央工作区。
+            // The navigation buttons will be hidden during the same refresh frame, but shortcut
+            // keys, clicks on old frames, or delayed events may still be triggered. Before opening
+            // the file resources, check whether the frozen view is enabled. When it is disabled,
+            // only the write state is updated, and the central workspace does not switch.
             if root
                 .services
                 .hosts
@@ -2343,7 +2376,7 @@ pub(super) fn handle_host_navigation_event(
             return;
         }
         HostNavigationEvent::LocalProfileSelected { .. } => {
-            // 目录选择不启动隐藏详情读取，也不改变终端布局或 Agent 的冻结目标。
+            // The directory selection does not trigger the hiding of details, nor does it change the terminal layout or the freezing target of the Agent.
             root.selected_host_id = None;
             root.selected_plugin_host_id = None;
             root.refresh_operations_panel_targets(cx);
@@ -2358,7 +2391,7 @@ pub(super) fn handle_host_navigation_event(
             return;
         }
         HostNavigationEvent::PluginHostSelected { host_id } => {
-            // 扩展选择不能沿用上一个 SSH 主机作为运维目标，也不重绑正在运行的任务。
+            // The extended selection cannot use the same SSH host as the target for operation and maintenance. Additionally, it cannot reassign existing tasks to this host.
             root.selected_host_id = None;
             root.selected_plugin_host_id = Some(host_id.clone());
             root.refresh_operations_panel_targets(cx);
@@ -2378,7 +2411,7 @@ pub(super) fn handle_host_navigation_event(
         | HostNavigationEvent::CreateLocalProfileRequested { .. }
         | HostNavigationEvent::EditLocalProfileRequested { .. }
         | HostNavigationEvent::CopyLocalProfileRequested { .. } => {
-            // 编辑草稿只覆盖 Root 当前工作区；缺服务时继续落到下方可见错误分支。
+            // Editing the draft only affects the Root workspace. If there are any errors, they will be displayed in the error branch below.
             if root.connections_panel.is_some() && !root.prepare_connection_editor_modal(window, cx)
             {
                 return;
@@ -2387,12 +2420,17 @@ pub(super) fn handle_host_navigation_event(
         HostNavigationEvent::DeleteHostRequested { .. }
         | HostNavigationEvent::DeleteLocalProfileRequested { .. }
         | HostNavigationEvent::DeleteGroupRequested { .. } => {
-            // 远端主机、本地主机与分组删除确认均由 Root 全工作区模态层直接承载，
-            // 保持当前活动中央工作区（如终端/文件标签）不被切到空白连接页。
+            // The confirmation of deleting remote hosts, local hosts, and groups is all handled
+            // directly by the Root in the full workspace mode. This ensures that the currently
+            // active central workspace (such as terminals/files tabs) remains intact, without being
+            // switched to a blank connection page.
         }
         HostNavigationEvent::ImportSshConfigRequested => {
-            // 空白处右键与底栏 `+` 共用同一导入入口；存在任一更高优先级模态或无法拉起导入框时
-            // 保留紧凑主机抽屉不丢失原位置，确认可打开后再收起抽屉并归还前置焦点。
+            // Right-clicking on the blank space will share the same import interface with the
+            // bottom bar `+`. If there are any higher-priority modal windows or if it’s not
+            // possible to activate the import dialog box, the compact host drawer will remain
+            // intact, without losing its original position. Once it can be opened successfully, the
+            // drawer can be closed again, and focus can be returned to the previous object.
             if root.connections_modal_is_active()
                 || root.connection_prompt_modal_open
                 || root.root_confirmation_owner.is_some()
@@ -2541,8 +2579,10 @@ pub(super) fn handle_host_navigation_event(
     }
 }
 
-/// 对照连接面板最新目录快照清理 Root 已失效的主机选中态并刷新运维面板目标；
-/// 供删除完成回执与异步目录重读（如未知回执或外部磁盘删除）共用，避免悬空 HostId 残留。
+/// Compare the latest directory snapshot in the connection panel. Clean up the Root instance that
+/// has become invalid, and refresh the target in the operation panel. This is used to share the
+/// deletion confirmation and asynchronous directory rereading (such as unknown confirmation or
+/// external disk deletion), to avoid leaving any HostId residues.
 ///
 /// @author kongweiguang
 pub(super) fn reconcile_selected_host_with_catalog(
@@ -2575,7 +2615,7 @@ pub(super) fn reconcile_selected_host_with_catalog(
     selection_cleared
 }
 
-/// 将本地主机连接意图保留为 Profile 目标，防止统一列表导航时重解释其身份。
+/// Keep the connection intent from the local host as a “Profile Target” to avoid reinterpreting its identity during unified list navigation.
 ///
 /// @author kongweiguang
 pub(super) fn local_profile_target_request(profile_id: &str) -> TerminalTargetRequest {
@@ -2584,7 +2624,7 @@ pub(super) fn local_profile_target_request(profile_id: &str) -> TerminalTargetRe
     }
 }
 
-/// 固定容器的多个活动 pane 不自动猜选，需由用户在工作区明确确定目标。
+/// The multiple active panes of the fixed container are not automatically selected. Users need to explicitly determine the target in the workspace.
 /// @author kongweiguang
 fn select_existing_container_session_target(
     candidates: Vec<(TabId, PaneId)>,
@@ -2599,7 +2639,7 @@ fn select_existing_container_session_target(
     }
 }
 
-/// 固定容器只有一个完全匹配的活动 pane 时复用原标签，避免切换到同主机的其他容器会话。
+/// When there is only one fully matching active pane in the fixed container, the original tag is reused to avoid switching to other container sessions on the same host.
 /// @author kongweiguang
 fn activate_container_session_target(
     root: &mut RootView,
@@ -2619,7 +2659,7 @@ enum ExistingContainerSessionTarget {
     Multiple,
 }
 
-/// 从真实 workspace pane 汇总主机行状态，不用活动焦点或网络探测推断连接状态。
+/// The status of hosts is summarized from the real workspace pane, eliminating the need for active focus or network probing to determine connection status.
 /// @author kongweiguang
 pub(super) fn refresh_host_session_projection(root: &mut RootView, cx: &mut Context<RootView>) {
     let Some(navigation) = root.host_navigation.clone() else {
@@ -2658,7 +2698,7 @@ pub(super) fn refresh_host_session_projection(root: &mut RootView, cx: &mut Cont
     });
 }
 
-/// 仅把持久目标中显式的远程主机身份用于导航，不从 machine 名称猜 HostId。
+/// Only the explicit remote host identities specified in the persistent targets are used for navigation. The HostId is not determined based on the machine name.
 /// @author kongweiguang
 fn persisted_remote_host(target: &Option<WorkspaceTargetRef>) -> Option<(HostId, RemoteProtocol)> {
     match target.as_ref()? {
@@ -2672,7 +2712,7 @@ fn persisted_remote_host(target: &Option<WorkspaceTargetRef>) -> Option<(HostId,
     }
 }
 
-/// 运行目标若存在必须与持久 pane 的协议/主机一致；串口 target 不含 HostId，只核对协议类型。
+/// If the running target exists, its protocol/host must be consistent with those of the persistent pane. The serial port target does not contain a HostId; only the protocol type needs to be verified.
 /// @author kongweiguang
 fn runtime_target_matches(
     host_id: &HostId,
@@ -2681,17 +2721,19 @@ fn runtime_target_matches(
 ) -> bool {
     match (protocol, target) {
         (RemoteProtocol::Ssh, SessionTarget::Ssh(target)) => &target.host_id == host_id,
-        // Telnet 和 Serial 的 transport target 不携带 HostId；关联身份由同 pane 的持久目标确定。
+        // Telnet and Serial protocols do not carry the HostId in their transport targets. The associated identity is determined by the persistent targets within the same pane.
         (RemoteProtocol::Telnet, SessionTarget::Telnet(_)) => true,
         (RemoteProtocol::Serial, SessionTarget::Serial(_)) => true,
         _ => false,
     }
 }
 
-/// 把终端目标映射到可禁用的连接协议；本地与容器不参与协议插件启停。
+/// Map the terminal targets to connection protocols that can be disabled. Local devices and containers do not participate in the activation or deactivation of protocol plugins.
 ///
-/// 连接事件同时携带具体目标，不能仅凭 HostId 推断协议；容器记录仍沿用原来的
-/// 生命周期门禁，避免把 SFTP 文件会话的启停语义误套到容器执行。
+/// The connection event carries specific targets, and the protocol cannot be inferred solely based
+/// on the HostId. The container logging still uses the original lifecycle gate, to avoid
+/// misinterpreting the semantics of SFTP file sessions' start and stop operations in relation to
+/// container execution.
 ///
 /// @author kongweiguang
 fn connect_target_protocol(target: &SessionTarget) -> Option<RemoteProtocol> {
@@ -2703,7 +2745,7 @@ fn connect_target_protocol(target: &SessionTarget) -> Option<RemoteProtocol> {
     }
 }
 
-/// 折叠运行阶段为可见状态；Closing 不再显示为已连接，失败关闭保留错误标记。
+/// During the folding operation phase, the device remains visible. After the closing process is completed, it no longer appears to be connected. Any failures during the closing process will be marked as errors.
 /// @author kongweiguang
 fn session_status_for_phase(phase: RuntimePanePhase) -> Option<HostSessionStatus> {
     match phase {

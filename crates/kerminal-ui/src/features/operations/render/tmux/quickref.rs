@@ -1,4 +1,4 @@
-//! tmux 快捷命令与快捷键速查区；无外框紧凑列表排布，统一可读复制文本，模板命令禁止一键回车误执行。
+//! tmux quick reference for commands and shortcuts: a borderless compact list layout with uniform human-readable copy text; template commands must never be executed accidentally by one-click send.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use super::super::super::{
 use crate::theme::ThemeTokens;
 
 impl OperationsView {
-    /// 速查区沿用列表分隔层级，整行可展开；发送仍只看当前 pane binding 与忙碌状态。
+    /// The quick reference keeps the list separation hierarchy and whole rows are expandable; sending still only depends on the current pane binding and busy state.
     ///
     /// @author kongweiguang
     pub(super) fn render_tmux_tool_rail_quickref(
@@ -95,7 +95,7 @@ impl OperationsView {
         panel
     }
 
-    /// 完整运维页的 20 项固定速查同样采用无外框紧凑列表，默认折叠以把空间留给当前主机状态。
+    /// The full operations page reuses the same 20 fixed quick-reference entries in the borderless compact list, collapsed by default to leave room for the current host state.
     ///
     /// @author kongweiguang
     pub(super) fn render_tmux_quickref(
@@ -175,8 +175,8 @@ impl OperationsView {
         panel
     }
 
-    /// 渲染清爽无外框紧凑速查列表：细分隔线 + 中性 hover；复制统一写入人类可读文本，
-    /// 含示例占位名的模板命令禁止一键回车发送，防止误在远端执行报错或创建垃圾会话。
+    /// Render a clean borderless compact quick-reference list: hairline separators plus neutral hover; copy always writes human-readable text,
+    /// and template commands containing example placeholder names are forbidden from one-click send-to-execute, preventing remote errors or garbage sessions.
     ///
     /// @author kongweiguang
     fn render_tmux_quickref_list(
@@ -309,7 +309,7 @@ impl OperationsView {
     }
 }
 
-/// 速查分组小标题，保持轻量次级层级而不引入额外边框。
+/// Quick reference group subtitle, keeping a light secondary hierarchy without extra borders.
 ///
 /// @author kongweiguang
 fn quickref_group_heading(label: gpui_kit::SharedString, theme: ThemeTokens) -> impl IntoElement {
@@ -322,8 +322,8 @@ fn quickref_group_heading(label: gpui_kit::SharedString, theme: ThemeTokens) -> 
         .child(label)
 }
 
-/// 标题、计数与箭头属于同一个全宽按钮，密度变化不改变键盘与指针的命中范围。
-/// 图标使用语义清晰的 `IconName::Keyboard`，并保留验收选择器 `rr-tmux-quickref-toggle`。
+/// Title, count, and arrow belong to the same full-width button; density changes never alter the keyboard or pointer hit area.
+/// The icon uses the semantically clear `IconName::Keyboard` and keeps the acceptance selector `rr-tmux-quickref-toggle`.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) fn tmux_tool_rail_quickref_toggle(
@@ -340,7 +340,7 @@ pub(in crate::features::operations::render) fn tmux_tool_rail_quickref_toggle(
     )
 }
 
-/// 固定右栏与完整页共享同一折叠触发按钮结构与无障碍语义。
+/// The fixed sidebar and the full page share the same collapse-trigger button structure and accessibility semantics.
 ///
 /// @author kongweiguang
 fn tmux_quickref_toggle_button(
@@ -399,7 +399,7 @@ fn tmux_quickref_toggle_button(
     }
 }
 
-/// 速查复制使用人类可读的显示形式；发送仍使用可能包含 tmux 前缀控制字节的 payload。
+/// Quick-reference copy uses the human-readable display form; sending still uses the payload that may contain tmux prefix control bytes.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) fn tmux_quickref_copy_text(
@@ -408,7 +408,7 @@ pub(in crate::features::operations::render) fn tmux_quickref_copy_text(
     item.display
 }
 
-/// 含占位名的模板命令只允许复制后修改，不得一键回车发送至远端终端。
+/// Template commands containing placeholder names may only be copied for editing and must never be one-click sent to the remote terminal.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) const fn tmux_quickref_can_direct_send(

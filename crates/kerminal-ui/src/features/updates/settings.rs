@@ -1,4 +1,4 @@
-//! 设置弹框内关于页所需的更新状态投影与受限动作入口。
+//! Update state projections and restricted action entries needed by the About page in the settings dialog.
 //!
 //! @author kongweiguang
 
@@ -11,14 +11,14 @@ use super::{
 };
 use kerminal_application::updates::UpdateAvailability;
 
-/// 顶栏更新图标的状态语义色分类，由工作台映射为 `ThemeTokens` 令牌，避免跨模块传递裸色值。
+/// Semantic color classification of the top-bar update icon, mapped by the workbench to `ThemeTokens` tokens, avoiding bare color values crossing modules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TitlebarUpdateTone {
     Accent,
     Error,
 }
 
-/// 顶栏右上角按需更新图标的只读视图投影；无需提示时返回 `None` 以保持顶栏零常驻噪点。
+/// Read-only view projection of the on-demand update icon at the top-right of the top bar; returns `None` when no hint is needed to keep the top bar free of resident noise.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TitlebarUpdateIndicator {
     pub(crate) tooltip: String,
@@ -26,7 +26,7 @@ pub(crate) struct TitlebarUpdateIndicator {
     pub(crate) tone: TitlebarUpdateTone,
 }
 
-/// About 页只消费可见文案和可用动作，不复制更新事务或下载句柄。
+/// The About page only consumes visible copy and available actions, never copying update transactions or download handles.
 #[derive(Clone, Debug)]
 pub(crate) struct AboutUpdateState {
     pub(crate) status: String,
@@ -44,7 +44,7 @@ pub(crate) struct AboutUpdateState {
     pub(crate) can_exit_app: bool,
 }
 
-/// 关于页仅请求更新面板已经支持的事务；重启与收尾失败恢复均交由既有宿主安装流程负责。
+/// The About page only requests transactions the update panel already supports; restart and terminal-state recovery are delegated to the existing host install flow.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AboutUpdateAction {
     Check,
@@ -55,11 +55,11 @@ pub(crate) enum AboutUpdateAction {
 }
 
 impl UpdatesPanel {
-    /// 生成顶栏右上角按需更新按钮的状态投影。
+    /// Generates the state projection of the on-demand update button at the top-right of the top bar.
     ///
-    /// 仅在存在可用更新、正在下载/准备/安装、或存在需要处理的更新异常时返回 `Some`；
-    /// 空闲、前台手动检查中、已是最新或未配置更新源时一律隐藏，避免顶栏常驻噪点。
-    /// 24 小时后台静默复检在独立在途槽位运行，不篡改已发现的 `Available` 状态，天然零闪烁。
+    /// Returns `Some` only when an update is available, a download/preparation/install is in progress, or an update exception needs handling;
+    /// hidden in idle, foreground manual check, up-to-date, or unconfigured update source states, avoiding resident noise in the top bar.
+    /// The 24-hour background silent recheck runs in an independent in-flight slot without tampering with an already discovered `Available` state, naturally flicker-free.
     ///
     /// @author kongweiguang
     pub(crate) fn titlebar_indicator(&self) -> Option<TitlebarUpdateIndicator> {
@@ -148,7 +148,7 @@ impl UpdatesPanel {
         }
     }
 
-    /// 在关于页保留版本、进度与可操作的失败信息，详情不重复状态标签。
+    /// The About page keeps version, progress, and actionable failure information; details never repeat the status label.
     pub(crate) fn settings_projection(&self) -> AboutUpdateState {
         let idle_detail = if self.auto_check_enabled {
             localized(
@@ -306,7 +306,7 @@ impl UpdatesPanel {
         projection
     }
 
-    /// 单击安装沿用原流程；取消只影响检查、下载或尚未交接的验签包；终态恢复直连安全重试与退出入口。
+    /// Single-click install follows the original flow; cancel only affects checks, downloads, or signed packages not yet handed over; terminal-state recovery directly offers safe retry and exit entries.
     pub(crate) fn settings_action(&mut self, action: AboutUpdateAction, cx: &mut Context<Self>) {
         match action {
             AboutUpdateAction::Check => self.check_for_updates(cx),
@@ -336,7 +336,7 @@ impl UpdatesPanel {
     }
 }
 
-/// 版本号统一补 v 前缀，避免候选与当前 Cargo 版本呈现格式不同。
+/// Version numbers are uniformly prefixed with v, avoiding different presentation formats between candidate and current Cargo versions.
 fn version_label(version: &str) -> String {
     if version.starts_with('v') {
         version.to_owned()
@@ -345,7 +345,7 @@ fn version_label(version: &str) -> String {
     }
 }
 
-/// 状态标签已经标明下载阶段，详情只补充目标版本和当前进度。
+/// The status label already names the download phase; details only add the target version and current progress.
 fn download_detail(
     progress: kerminal_application::updates::UpdateProgress,
     version: &str,
@@ -365,12 +365,12 @@ fn download_detail(
     format!("{} · {progress_text}", version_label(version))
 }
 
-/// 文案在调用时按当前界面语言生成，切换语言后不保留旧语言缓存。
+/// Copy is generated in the current UI language at call time, with no stale-language cache surviving a language switch.
 fn localized(zh: &str, en: &str) -> String {
     crate::locale::text(zh, en).to_string()
 }
 
-/// 已配置更新源时区分检查失败与可重试状态，不能把网络错误显示成能力不可用。
+/// With a configured update source, check failure and retryable states are distinguished; network errors must never display as capability unavailable.
 pub(super) fn idle_update_status_label(updater_configured: bool, failed: bool) -> String {
     match (updater_configured, failed) {
         (false, _) => localized("不可用", "Unavailable"),
@@ -379,17 +379,17 @@ pub(super) fn idle_update_status_label(updater_configured: bool, failed: bool) -
     }
 }
 
-/// 仅供 About 行显示真实运行版本与 SPDX 标识，不把截图中的版本固化为配置。
+/// Only for the About row to display the real running version and SPDX identifier, never freezing screenshot versions into configuration.
 pub(crate) fn about_identity() -> (String, String) {
     (version_label(APP_VERSION), LICENSE_SPDX.to_owned())
 }
 
-/// About 页沿用更新面板校验过的 HTTPS 仓库地址，不信任任意 package metadata URI。
+/// The About page reuses the HTTPS repository URL already validated by the update panel, never trusting arbitrary package metadata URIs.
 pub(crate) fn about_repository_url() -> Option<&'static str> {
     super::about::repository_url()
 }
 
-/// 检查按钮只在不会丢弃已验签包或覆盖终态的空闲状态出现。
+/// The check button only appears in idle states where no signed package would be discarded and no terminal state overwritten.
 pub(super) fn settings_check_allowed(
     state: &UpdatePanelState,
     updater_configured: bool,

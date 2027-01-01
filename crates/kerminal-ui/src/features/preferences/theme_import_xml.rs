@@ -1,4 +1,4 @@
-//! 不访问外部 DTD 的有界 iTerm2 XML plist 解析。
+//! Bounded iTerm2 XML plist parsing that never accesses external DTDs.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ struct XmlNode {
     children: Vec<XmlNode>,
 }
 
-/// 只解析 plist 的 XML 数据，不解析外部 DTD 或实体，防止导入文件读取本机或访问网络。
+/// Only parse the plist XML data, never external DTDs or entities, preventing imported files from reading the local machine or accessing the network.
 /// @author kongweiguang
 pub(super) fn parse_itermcolors(source: &str, fallback_name: &str) -> AppResult<ParsedTheme> {
     if !source.chars().all(valid_xml_character) {
@@ -44,7 +44,7 @@ pub(super) fn parse_itermcolors(source: &str, fallback_name: &str) -> AppResult<
             let node = components
                 .get(key)
                 .ok_or_else(|| AppError::invalid(INVALID_COLORS))?;
-            // Apple plist 允许纯 0/1 等整数 RGB 分量以 <integer> 序列化。
+            // Apple plists allow plain integer RGB components like 0/1 to be serialized as <integer>.
             if !matches!(node.tag.as_str(), "real" | "integer") || !node.children.is_empty() {
                 return Err(AppError::invalid(INVALID_COLORS));
             }
@@ -80,7 +80,7 @@ pub(super) fn parse_itermcolors(source: &str, fallback_name: &str) -> AppResult<
     })
 }
 
-/// plist 字典必须严格交替 key/value，重复键无法无歧义决定最终色值。
+/// A plist dictionary must strictly alternate key/value pairs; duplicate keys cannot decide the final color unambiguously.
 /// @author kongweiguang
 fn xml_dict(node: &XmlNode) -> AppResult<BTreeMap<&str, &XmlNode>> {
     if node.tag != "dict" || !node.text.trim().is_empty() || !node.children.len().is_multiple_of(2)
@@ -107,13 +107,13 @@ struct XmlReader<'a> {
 }
 
 impl XmlReader<'_> {
-    /// 标点匹配只消费已验证的 UTF-8 边界，剩余文本借用原输入而不复制。
+    /// Punctuation matching only consumes validated UTF-8 boundaries; remaining text borrows the original input without copying.
     /// @author kongweiguang
     fn rest(&self) -> &str {
         &self.source[self.pos..]
     }
 
-    /// XML 属性和元素之间仅允许标准 ASCII 空白。
+    /// Only standard ASCII whitespace is allowed between XML attributes and elements.
     /// @author kongweiguang
     fn whitespace(&mut self) {
         while self
@@ -126,7 +126,7 @@ impl XmlReader<'_> {
         }
     }
 
-    /// 跳过声明、注释及不含内部子集的 plist DOCTYPE，不访问外部 DTD。
+    /// Skip declarations, comments, and plist DOCTYPEs without internal subsets, never accessing external DTDs.
     /// @author kongweiguang
     fn misc(&mut self, allow_doctype: bool) -> AppResult<()> {
         let mut doctype_seen = false;
@@ -169,7 +169,7 @@ impl XmlReader<'_> {
         }
     }
 
-    /// 外部标识只做语法校验，不读取 DTD；内部子集和实体声明一律拒绝。
+    /// External identifiers only get syntax validation without reading the DTD; internal subsets and entity declarations are rejected outright.
     /// @author kongweiguang
     fn doctype(&mut self) -> AppResult<()> {
         self.pos += "<!DOCTYPE".len();
@@ -227,7 +227,7 @@ impl XmlReader<'_> {
         Ok(())
     }
 
-    /// XML 注释不能包含双连字符，以免伪造结束边界。
+    /// XML comments cannot contain double hyphens, preventing forged end boundaries.
     /// @author kongweiguang
     fn comment(&mut self) -> AppResult<()> {
         let end = self
@@ -241,7 +241,7 @@ impl XmlReader<'_> {
         Ok(())
     }
 
-    /// 名称只接受 plist 所需的 XML 名称字符，避免把标点当成标签边界。
+    /// Names only accept the XML name characters needed by plists, avoiding treating punctuation as tag boundaries.
     /// @author kongweiguang
     fn name(&mut self) -> AppResult<String> {
         let start = self.pos;
@@ -257,7 +257,7 @@ impl XmlReader<'_> {
         Ok(name.to_owned())
     }
 
-    /// 每个元素和属性严格闭合；递归深度及节点数同时有界，损坏输入不能耗尽栈或内存。
+    /// Every element and attribute must close strictly; recursion depth and node count are both bounded so corrupt input cannot exhaust stack or memory.
     /// @author kongweiguang
     fn node(&mut self, depth: usize) -> AppResult<XmlNode> {
         if depth >= MAX_XML_DEPTH || self.nodes >= MAX_XML_NODES || !self.rest().starts_with('<') {
@@ -360,7 +360,7 @@ impl XmlReader<'_> {
     }
 }
 
-/// XML 声明只接受 UTF-8 的标准版本和可选 standalone，不能把不受支持的编码误当作 UTF-8。
+/// The XML declaration only accepts the standard UTF-8 version and optional standalone, never misreading unsupported encodings as UTF-8.
 /// @author kongweiguang
 fn xml_declaration(source: &str) -> AppResult<()> {
     let mut parser = XmlReader {
@@ -428,13 +428,13 @@ fn xml_declaration(source: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// XML 1.0 只允许规定的字符范围，数值实体也必须遵守同一边界。
+/// XML 1.0 only permits the specified character ranges, and numeric entities must obey the same boundary.
 /// @author kongweiguang
 fn valid_xml_character(ch: char) -> bool {
     matches!(u32::from(ch), 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
-/// 只解码 XML 内建实体和数值实体；禁止未声明或无效字符进入键和值。
+/// Only decode XML built-in entities and numeric entities; undeclared or invalid characters must not enter keys or values.
 /// @author kongweiguang
 fn decode_xml(source: &str) -> AppResult<String> {
     let mut result = String::new();

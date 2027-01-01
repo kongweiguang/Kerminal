@@ -1,5 +1,5 @@
 #![cfg(feature = "acceptance-metrics")]
-//! GPUI 帧时序适配器的独立验收测试。
+//! Standalone acceptance tests for the GPUI frame-timing adapter.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_ui::acceptance_metrics::{
 
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
-/// 验证可选会话总数只接受明确的 1/10/50 workload 矩阵，缺省保持旧采样行为。
+/// Verify the optional session total accepts only the explicit 1/10/50 workload matrix; absence keeps the legacy sampling behavior.
 ///
 /// @author kongweiguang
 #[test]
@@ -40,7 +40,7 @@ fn terminal_echo_expected_total_accepts_only_supported_session_counts() {
     }
 }
 
-/// 验证 Canvas wheel 计数记录原始 phase/delta，并在 reset/take 边界清零且不推断滚动成功。
+/// Verify Canvas wheel counting records raw phase/delta, clears at reset/take boundaries, and never infers scroll success.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn terminal_wheel_diagnostics_count_canvas_callback_phases_and_raw_delta() {
     );
 }
 
-/// 创建独立 profiler，避免测试依赖原生窗口或合成器。
+/// Create a standalone profiler so tests do not depend on a native window or compositor.
 ///
 /// @author kongweiguang
 fn new_profiler() -> WindowProfiler {
@@ -94,7 +94,7 @@ fn new_profiler() -> WindowProfiler {
     WindowProfiler::new(id).expect("GPUI window profiler should initialize")
 }
 
-/// 通过真实 GPUI profiler 的绘制入口记录样本，不模拟直方图实现。
+/// Record samples through the real GPUI profiler's paint entry point instead of simulating histogram internals.
 ///
 /// @author kongweiguang
 fn record_draws(profiler: &mut WindowProfiler, count: usize) {
@@ -104,7 +104,7 @@ fn record_draws(profiler: &mut WindowProfiler, count: usize) {
     }
 }
 
-/// 验证预热基线差分、空样本语义和不兼容基线失败路径。
+/// Verify warm-up baseline diffing, empty-sample semantics, and the incompatible-baseline failure path.
 ///
 /// @author kongweiguang
 #[test]
@@ -162,7 +162,7 @@ fn reports_delta_and_rejects_an_incompatible_baseline() {
     );
 }
 
-/// 验证原始报告结构统一序列化为 camelCase，便于不同平台和脚本稳定读取。
+/// Verify the raw report structure serializes uniformly to camelCase so different platforms and scripts read it stably.
 ///
 /// @author kongweiguang
 #[test]
@@ -185,7 +185,7 @@ fn report_fields_use_camel_case() {
     assert!(serialized["environment"].get("environmentId").is_some());
 }
 
-/// 验证窗口级输入分布差分保留独立单位，并在零样本时保持未测状态。
+/// Verify window-level input distribution diffing keeps independent units and stays in the untested state on zero samples.
 ///
 /// @author kongweiguang
 #[test]
@@ -232,7 +232,7 @@ fn reports_generic_window_input_separately_from_terminal_echo() {
     assert_eq!(empty_metrics.gpui_input_events_per_frame.sample_count, 0);
 }
 
-/// 验证输入快照回退时返回差分错误，避免生成看似成功的窗口级指标。
+/// Verify input-snapshot fallback returns a diff error, avoiding generating seemingly successful window-level metrics.
 ///
 /// @author kongweiguang
 #[test]
@@ -251,7 +251,7 @@ fn rejects_input_baseline_that_exceeds_current_snapshot() {
     );
 }
 
-/// 构造无正文的版本票据，让回归只验证 CAS 代次，不依赖 shell 或会话服务。
+/// Build a bodyless version ticket so the regression verifies only CAS generations without depending on shell or session services.
 ///
 /// @author kongweiguang
 fn echo_context(
@@ -266,7 +266,7 @@ fn echo_context(
     }
 }
 
-/// 固定目标 cell 供 registry 状态测试共享，避免把字符内容存入探针对象。
+/// Fix a target cell shared by registry-state tests, avoiding storing character content in probe objects.
 ///
 /// @author kongweiguang
 fn echo_target() -> TerminalEchoTarget {
@@ -276,7 +276,7 @@ fn echo_target() -> TerminalEchoTarget {
     }
 }
 
-/// 构造成功单 cell paint 的几何与活动状态证据；失败和非活动变体在调用点显式覆盖。
+/// Build geometry and activity-state evidence for a successful single-cell paint; failure and inactive variants are explicitly overridden at call sites.
 ///
 /// @author kongweiguang
 fn painted_character() -> TerminalEchoPaintObservation {
@@ -291,7 +291,7 @@ fn painted_character() -> TerminalEchoPaintObservation {
     }
 }
 
-/// 验证样本必须关联同一 session/generation、精确 cell、新 revision、writer ACK 与成功 paint。
+/// Verify a sample must correlate the same session/generation, exact cell, new revision, writer ACK and successful paint.
 ///
 /// @author kongweiguang
 #[test]
@@ -349,7 +349,7 @@ fn terminal_echo_requires_exact_writer_and_canvas_evidence() {
     assert!(!registry.record_writer_ack(&probe, echo_context(7, 2, 10), true, true, paint_time,));
     assert!(!registry.record_writer_ack(&probe, echo_context(7, 2, 12), true, true, paint_time,));
 
-    // Paint 先到也只能存其 revision/time；只有同一 writer 的精确 ACK 到达后才产样本。
+    // Even if Paint arrives first it can only store its revision/time; a sample is produced only after the exact ACK from the same writer arrives.
     let mut correct_paint = painted_character();
     correct_paint.painted_run_covers_target = false;
     registry.record_canvas_character_paint(
@@ -390,7 +390,7 @@ fn terminal_echo_requires_exact_writer_and_canvas_evidence() {
     assert!(!measurement.samples[0].window_active_at_paint);
 }
 
-/// 验证清理只能在字符 writer ACK 和精确投影后排队；样本与调试输出不保存输入字符。
+/// Verify cleanup can only be queued after the character writer ACK and exact projection; samples and debug output never store input characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -427,9 +427,9 @@ fn terminal_echo_cleanup_requires_exact_character_ack_and_empty_backspace_ack() 
     assert!(registry.take_samples().is_empty());
 }
 
-/// 验证测量区分拒绝、入队、writer ACK、Canvas paint 与清理；超时仍可安全闭环。
+/// Verify measurement distinguishes rejection, enqueue, writer ACK, Canvas paint and cleanup; timeout still closes the loop safely.
 ///
-/// 显式 reset 让拒绝计入 admission_rejections；reset 前发生的拒绝会保留在启动期计数。
+/// In the case of an explicit reset, the rejected requests will be recorded in the admission_rejections column. Those rejects that occurred before the reset will remain in the startup period count.
 ///
 /// @author kongweiguang
 #[test]
@@ -502,7 +502,7 @@ fn terminal_echo_diagnostics_distinguish_admission_enqueue_paint_and_timeout() {
     );
 }
 
-/// 验证被 Root FIFO 明确拒绝的探针单独计数，且不会被后续标记绘制误认成回显样本。
+/// Verify probes explicitly rejected by the Root FIFO are counted separately and never misread as echo samples by later marker paints.
 ///
 /// @author kongweiguang
 #[test]
@@ -527,7 +527,7 @@ fn terminal_echo_queue_rejection_cannot_become_a_paint_match() {
     assert_eq!(measurement.diagnostics.paint_matched, 0);
 }
 
-/// 验证 warmup 前到达的 fresh hook 与拒绝计数在 desktop measurement reset 后仍可诊断。
+/// Verify fresh hooks arriving before warm-up and rejection counts remain diagnosable after the desktop measurement reset.
 ///
 /// @author kongweiguang
 #[test]

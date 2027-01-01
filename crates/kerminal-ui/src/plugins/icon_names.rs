@@ -1,4 +1,4 @@
-//! 内置 Lucide 图标名的唯一查找入口；插件清单、工具图标和扩展页共用。
+//! Sole lookup entry for built-in Lucide icon names; shared by plugin manifests, tool icons and extension pages.
 //!
 //! @author kongweiguang
 
@@ -6,11 +6,11 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use gpui_kit::assets::IconName;
 
-/// 同时接受 kebab-case 文件名和 Rust 变体名，兼容插件清单与协议示例的两种写法。
+/// Accepts both kebab-case file names and Rust variant names, compatible with both spellings in plugin manifests and protocol examples.
 ///
-/// 只按精确名称匹配，不做大小写折叠或模糊搜索：插件清单是外部输入，宽松映射
-/// 会让 `arrow-left` 与 `ArrowLeft` 在不同宿主版本出现不同解析结果。未知名称
-/// 返回 `None`，由调用方统一回退占位图标，而不是猜测相邻图标。
+/// Matches exact names only: no case folding or fuzzy search. Plugin manifests are external input, and lenient mapping
+/// would make `arrow-left` and `ArrowLeft` resolve differently across host versions. Unknown names
+/// return `None`; the caller uniformly falls back to a placeholder icon instead of guessing adjacent icons.
 ///
 /// @author kongweiguang
 pub(crate) fn builtin_icon_name(name: &str) -> Option<IconName> {

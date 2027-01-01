@@ -1,4 +1,4 @@
-//! 运维独立区块加载生命周期与过期回执测试。
+//! Testing the loading lifecycle of independent operation and maintenance blocks, as well as the expiration notifications.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use kerminal_domain::{
 };
 use std::collections::VecDeque;
 
-/// 刷新可更新活动信息，但不能把退出、重建、改名或其它 socket 的会话当作旧确认对象。
+/// Refreshing can update active information, but it cannot consider sessions that have been exited, recreated, renamed, or other socket-related changes as old confirmation objects.
 /// @author kongweiguang
 #[test]
 fn tmux_confirmation_rejects_replaced_sessions_but_keeps_activity_updates() {
@@ -93,8 +93,11 @@ fn tmux_confirmation_rejects_replaced_sessions_but_keeps_activity_updates() {
     }
 }
 
-/// kill 成功但换 pane 抑制状态回执时，只有冻结的目标/代次和稳定会话身份仍一致才清理旧详情。
-/// 该测试验证生产清理门禁；完整异步回执由 operations_tmux_binding 的内存命令端口覆盖。
+/// When the kill operation is successful but the pane is suppressed during the state notification,
+/// only the frozen target/generation and the stable session identity remain consistent, and then
+/// the old details are cleared. This test verifies that the production gate is cleared; the
+/// complete asynchronous notification is covered by the memory command port of
+/// operations_tmux_binding.
 ///
 /// @author kongweiguang
 #[test]
@@ -131,14 +134,17 @@ fn confirmed_kill_detail_cleanup_requires_frozen_identity_and_success() {
         ..session.clone()
     };
 
-    // 列表刷新只更新 attached/clients 等描述，不重载窗口/pane 详情，也不推进详情代次；
-    // 即使 tmux server 在同一秒内重启并用尽身份字段，此处清理的仍只可能是提交时的旧详情。
-    // 新会话的详情只有经重新选择或窗口/分屏重新载入才会出现，而那些路径都会递增详情代次
-    // 并被清理门禁挡下；单独的 capture 读取不递增代次，但清理后旧回执仍会被拒绝。
+    // The list refresh only updates descriptions such as attached/clients, does not reload the
+    // details of windows/panes, nor advances the generation of details. Even if the tmux server
+    // restarts within the same second and uses up the identity fields, what is cleared here can
+    // only be the old details from the time of submission. The details of new sessions only appear
+    // after re-selection or reloading of windows/spill pane. All such actions increment the
+    // generation of details and are blocked by the gate. Individual capture reads do not increment
+    // the generation, but old receipts will still be rejected after being cleared.
     assert!(guard.can_clear(true, &target, 5, &details, std::slice::from_ref(&listed)));
     assert!(!guard.can_clear(false, &target, 5, &details, std::slice::from_ref(&listed)));
 
-    // 切到其它 profile 或目标代次前进后，旧详情已不属于当前查询。
+    // After switching to another profile or advancing to another generation, the old details no longer apply to the current query.
     let other_target = TmuxTarget {
         profile_id: Some("beta".to_owned()),
         ..target.clone()
@@ -152,7 +158,7 @@ fn confirmed_kill_detail_cleanup_requires_frozen_identity_and_success() {
     ));
     assert!(!guard.can_clear(true, &target, 6, &details, std::slice::from_ref(&listed)));
 
-    // 用户快速重选任意会话都会递增详情代次；即使仍选同一 ID，也必须保守保留。
+    // When a user quickly selects any session, the relevant generation will be incremented. Even if the same ID is selected, it must still be retained.
     let reselected_same_id = TmuxDetailState {
         session_id: Some("$1".to_owned()),
         generation: 8,
@@ -178,7 +184,7 @@ fn confirmed_kill_detail_cleanup_requires_frozen_identity_and_success() {
         std::slice::from_ref(&listed)
     ));
 
-    // 列表已无该会话，或同 ID 会话已重建时都不能再清理。
+    // If the session no longer exists in the list, or if a session with the same ID has been recreated, then it cannot be cleared anymore.
     assert!(!guard.can_clear(true, &target, 5, &details, &[]));
     let rebuilt = TmuxSession {
         created_at: Some(101),
@@ -186,7 +192,7 @@ fn confirmed_kill_detail_cleanup_requires_frozen_identity_and_success() {
     };
     assert!(!guard.can_clear(true, &target, 5, &details, &[rebuilt]));
 
-    // 缺少创建时间时无法跨刷新证明身份，冻结阶段就放弃清理。
+    // When the creation time is missing, it becomes impossible to cross-refresh and verify identity. During the freezing phase, any attempts at cleanup will be abandoned.
     let unknown_identity = TmuxSession {
         created_at: None,
         ..session
@@ -198,8 +204,10 @@ fn confirmed_kill_detail_cleanup_requires_frozen_identity_and_success() {
     );
 }
 
-/// 只有真实 `list_sessions` 成功（含空列表）才清除写后 dirty；probe-only 不可用快照保留核对机会。
-/// 该测试验证 `load_tmux` 的生产判定谓词和 dirty 转换，不冒充完整异步读取测试。
+/// Only when the real `list_sessions` is successful (including an empty list) will the dirty state
+/// after writing be cleared. Probe-only snapshots cannot be used to reserve verification
+/// opportunities. This test verifies the production judgment predicate of `load_tmux` and the dirty
+/// state transition, without pretending to be a complete asynchronous read test.
 ///
 /// @author kongweiguang
 #[test]
@@ -235,7 +243,7 @@ fn tmux_dirty_is_consumed_only_by_an_actual_session_list() {
     assert!(!dirty.tmux_is_dirty(&target));
 }
 
-/// Compose 拆除后没有容器行仍保留完整目标，不会与同名但不同目录的项目合并。
+/// After the Compose operation is completed, if there are no container rows remaining, the target will still be preserved intact. It will not be merged with projects that have the same name but are located in different directories.
 #[test]
 fn retained_compose_project_stays_visible_without_live_containers() {
     let first = ComposeProjectTarget {
@@ -261,7 +269,7 @@ fn retained_compose_project_stays_visible_without_live_containers() {
     );
 }
 
-/// ToolRail 面板固定自身分区，另一个面板的导航变化不能改写其活动内容。
+/// The ToolRail panel fixes its own layout; changes in the navigation of other panels cannot alter its content.
 #[test]
 fn fixed_panel_sections_are_independent_from_each_other_and_dashboard() {
     let mut tmux_panel = SectionSelection::fixed(OperationsSection::Tmux);
@@ -287,7 +295,7 @@ fn fixed_panel_sections_are_independent_from_each_other_and_dashboard() {
     assert_eq!(ports_panel.active(), OperationsSection::PortForwards);
 }
 
-/// 失败不能伪装为空列表，且重试失败时仍能保留并标注旧的成功快照。
+/// If the attempt fails, it cannot be disguised as an empty list. Moreover, when the retry fails, the old successful snapshot should still be retained and marked accordingly.
 #[test]
 fn section_failure_preserves_last_success_without_claiming_ready() {
     let mut section = SectionState::new();
@@ -307,7 +315,7 @@ fn section_failure_preserves_last_success_without_claiming_ready() {
     assert_eq!(section.data(), Some(&vec!["container-1"]));
 }
 
-/// 同一 section 的旧请求即使晚于新请求返回，也不能覆盖最新成功快照。
+/// Even if old requests for the same section are returned later than new requests, they cannot overwrite the latest successful snapshots.
 #[test]
 fn older_request_result_is_ignored_after_a_retry() {
     let mut section = SectionState::new();
@@ -320,7 +328,7 @@ fn older_request_result_is_ignored_after_a_retry() {
     assert_eq!(section.data(), Some(&"fresh"));
 }
 
-/// 新的详情查询会取消旧请求，只允许最后一次选择修改共享输出面板。
+/// The new details query will cancel the old request, and only the last selection will be allowed to modify the shared output panel.
 #[test]
 fn latest_request_cancels_older_ticket_and_accepts_only_current_receipt() {
     let mut requests = LatestRequestState::default();
@@ -335,7 +343,7 @@ fn latest_request_cancels_older_ticket_and_accepts_only_current_receipt() {
     assert!(!requests.is_current(&latest));
 }
 
-/// 执行器取消当前查询后区块退出 loading，并保留已成功读取的数据。
+/// After the executor cancels the current query, the block exits the loading process, and the data that has been successfully read is retained.
 #[test]
 fn cancelling_current_section_request_preserves_snapshot_and_leaves_loading() {
     let mut section = SectionState::new();
@@ -349,7 +357,7 @@ fn cancelling_current_section_request_preserves_snapshot_and_leaves_loading() {
     assert!(!section.is_current(&pending));
 }
 
-/// 目标切换会取消未完成请求、清空旧目标快照，并拒绝旧目标的迟到回执。
+/// The target switch will cancel any unfinished requests, clear the old target snapshots, and reject any late acknowledgments from the old targets.
 #[test]
 fn target_reset_cancels_pending_request_and_rejects_late_result() {
     let mut section = SectionState::new();
@@ -364,7 +372,7 @@ fn target_reset_cancels_pending_request_and_rejects_late_result() {
     assert!(!section.complete(&old, Ok("old target")));
 }
 
-/// 只有无 pane 时借用选择主机；Local、SSH 和不可用 pane 都保持自己的 target 语义。
+/// Only when there is no pane, can the host be selected for borrowing; Local, SSH, and unavailable panes all maintain their own target semantics.
 ///
 /// @author kongweiguang
 #[test]
@@ -407,7 +415,7 @@ fn selected_host_fallback_requires_absent_pane_context() {
     );
 }
 
-/// Add 只在无固定工具目标的完整页使用所选 SSH；固定 Local/Unavailable 不借主机回退。
+/// The "Add" option is only used for complete pages without fixed tool targets. The "Fixed Local/Unavailable" option does not fall back on hosts.
 ///
 /// @author kongweiguang
 #[test]
@@ -436,7 +444,7 @@ fn forward_add_target_requires_an_explicit_ssh_target() {
     );
 }
 
-/// 容器 pane 即使带有 SSH 宿主也只显示专用说明，不能借侧栏选择主机创建隧道。
+/// Even if the container pane has an SSH host, it only displays dedicated instructions. You cannot use the sidebar to select the host and create a tunnel.
 ///
 /// @author kongweiguang
 #[test]
@@ -466,7 +474,7 @@ fn container_forwarding_context_shows_hint_without_host_fallback() {
     );
 }
 
-/// Add 保存持续使用打开时冻结的 HostId，编辑优先绑定原定义且无快照时保持无目标。
+/// Add the HostId that remains frozen when the application is opened for continuous use. Edit to prioritize binding the original definition, and keep no target if there is no snapshot available.
 ///
 /// @author kongweiguang
 #[test]
@@ -484,7 +492,7 @@ fn forward_form_uses_frozen_add_host_and_original_edit_host() {
     assert_eq!(resolve_forward_form_host(None, None), None);
 }
 
-/// 没有冻结主机或表单已关闭时禁用提交，不会用新选中目标补齐缺失快照。
+/// If the host is not frozen or the form is closed, submission will be disabled. The missing snapshots will not be compensated by the newly selected targets.
 ///
 /// @author kongweiguang
 #[test]
@@ -496,7 +504,7 @@ fn forward_form_save_requires_open_form_and_frozen_host() {
     assert!(!forward_form_can_save(false, Some(&host)));
 }
 
-/// 同一代次策略拒绝所选主机切换前发出的迟到 section 回执。
+/// The same-generation strategy rejects late receipt notices sent before the switch of the selected host.
 ///
 /// @author kongweiguang
 #[test]
@@ -513,7 +521,7 @@ fn selected_host_switch_rejects_late_server_result() {
     assert_eq!(server.data(), Some(&"host B snapshot"));
 }
 
-/// 所选 SSH 主机只允许 tmux 查询；attach 要求存在且匹配精确的 pane target binding。
+/// The selected SSH host only allows queries using tmux; the attach operation requires that there exists a valid pane target binding match.
 ///
 /// @author kongweiguang
 #[test]
@@ -539,10 +547,12 @@ fn selected_host_tmux_query_does_not_enable_unbound_attach() {
     ));
 }
 
-/// 构造可区分 pane owner 与 tmux host/profile 身份的固定栏绑定，供切换边界回归使用。
+/// Construct a fixed panel that can distinguish between the pane owner and the tmux host/profile identity, for use in switching between boundaries during regression.
 ///
-/// TabId 由调用方提供，使同一场景的 A/B 只改变 pane、session 与 owner generation，
-/// 避免把“换 Tab”误当成“同 Tab 换 pane”而放松 owner 断言。
+/// The TabId is provided by the caller. This ensures that in the same scenario, only the pane,
+/// session, and owner generation are changed between A and B. This prevents the misinterpretation
+/// of “switching tabs” as “switching panes within the same tab”, thereby avoiding relaxation of the
+/// owner assertion.
 ///
 /// @author kongweiguang
 fn tmux_attach_binding_fixture(
@@ -568,7 +578,7 @@ fn tmux_attach_binding_fixture(
     }
 }
 
-/// 给纯身份比较测试构造真实 UI owner，使 pane 与重连 generation 都参与完全相等校验。
+/// Create a real UI owner for the pure identity comparison test, ensuring that both the pane and the reconnection generation participate in the full equality verification.
 ///
 /// @author kongweiguang
 fn tmux_detach_intent_fixture() -> (TmuxDetachIntent, TmuxTarget, TmuxAttachTerminalBinding) {
@@ -601,7 +611,7 @@ fn tmux_detach_intent_fixture() -> (TmuxDetachIntent, TmuxTarget, TmuxAttachTerm
     (intent, target, terminal)
 }
 
-/// Header detach 不依赖先前 attach 或 session 快照，但仍绑定 tmux target 与 pane owner/generation。
+/// The Header Detach process does not depend on previous Attach or Session Snapshots. However, it still binds the tmux target to the pane owner/generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -655,7 +665,7 @@ fn tmux_detach_intent_rejects_stale_target_and_terminal_binding() {
     ));
 }
 
-/// 同 host 不同 pane 只更换 attach owner，tmux 查询目标和已加载数据仍可复用。
+/// For the same host, changing only the pane that contains the attachment owner allows the use of the same data queried by tmux and already loaded into memory.
 ///
 /// @author kongweiguang
 #[test]
@@ -679,13 +689,15 @@ fn tmux_attach_owner_switch_on_same_ssh_host_keeps_query_data() {
         true,
     );
     assert!(transition.owner_changed);
-    // owner_changed 在 setter 中驱动视图代次递增、冻结确认清理和 detach 撤销；
-    // 这里要求 reset_reads/load_sessions 为假，固定 setter 应采用的复用决策；
-    // 列表和详情的实际保留由 operations_tmux_binding 的真实 setter 回归覆盖。
+    // The `owner_changed` event drives the increment of the view generation in the setter, freezes
+    // the confirmation process for cleanup, and cancels the `detach` operation. Here, it is
+    // required that `reset_reads/load_sessions` be set to false, ensuring that the setter makes
+    // consistent reuse decisions. The actual retention of the list and details is handled by the
+    // real setter in the `operations_tmux_binding`.
     assert!(!transition.reset_reads);
     assert!(!transition.load_sessions);
 
-    // SSH 查询目标仍有效且刚刚获得 attach binding 时，不应丢弃宿主级列表或重读。
+    // When the SSH query indicates that the target is still valid and the attach binding has just been obtained, there should be no need to discard the host-level list or reread it.
     let transition = plan_tmux_attach_transition(
         None,
         Some(&next),
@@ -699,7 +711,7 @@ fn tmux_attach_owner_switch_on_same_ssh_host_keeps_query_data() {
     assert!(!transition.reset_reads);
     assert!(!transition.load_sessions);
 
-    // 工作目录只影响 attach 输入，不是 tmux 查询身份；同一 owner 的 cwd 变化不应触发重读。
+    // The working directory only affects the input during the “attach” operation, and has no impact on the tmux identity query. Changes to the working directory belonging to the same owner should not trigger a reread of the session.
     let mut changed_working_directory = next.clone();
     changed_working_directory.working_directory = Some("/srv/other".to_owned());
     let transition = plan_tmux_attach_transition(
@@ -716,7 +728,7 @@ fn tmux_attach_owner_switch_on_same_ssh_host_keeps_query_data() {
     assert!(!transition.load_sessions);
 }
 
-/// host/profile 身份变化才重置 tmux 列表与详情，并在可见时读取新目标。
+/// The tmux list and details are reset only when there is a change in the host/profile identity. Once the new target is available, it will be displayed accordingly.
 ///
 /// @author kongweiguang
 #[test]
@@ -762,7 +774,7 @@ fn tmux_attach_target_change_resets_and_reads_current_target() {
     assert!(transition.load_sessions);
 }
 
-/// 目标失效时先丢弃旧查询和详情；不能为复用列表继续展示失效目标的数据。
+/// When a target becomes invalid, the old queries and related details should be discarded. The data of these invalid targets cannot be reused for future queries.
 ///
 /// @author kongweiguang
 #[test]
@@ -784,7 +796,7 @@ fn tmux_attach_invalid_target_resets_without_refetch() {
     assert!(!transition.load_sessions);
 }
 
-/// 面板隐藏或尚未初始化时只登记重置；同目标首次可见时仍允许补读。
+/// When the panel is hidden or not initialized yet, only the reset operation needs to be performed. Once it becomes visible again, reading from the beginning is still allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -832,7 +844,7 @@ fn tmux_attach_target_change_waits_for_activation_and_initial_load() {
     assert!(same_target_not_loaded.load_sessions);
 }
 
-/// 同目标正在读取、成功、失败或取消时换 pane 不重复请求，保留快照供用户操作。
+/// When the target is reading, successful, failing, or canceling, do not request the same pane again. Keep the snapshot for user operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -845,8 +857,10 @@ fn tmux_attach_same_target_keeps_inflight_and_retryable_reads() {
     let target = previous.target.to_tmux_target();
     assert_eq!(target, next.target.to_tmux_target());
 
-    // Failed/Cancelled 也保持现状：切 pane 不自动重试，避免在用户未确认时重复远端读取；
-    // 需要恢复时由用户显式刷新触发重新读取。
+    // For failed/cancelled operations, the current state remains unchanged. Panels are not
+    // automatically retried to avoid repeated remote reads when the user has not given any
+    // confirmation. If a recovery is necessary, it can only be done by explicitly refreshing the
+    // data.
     for phase in [
         SectionPhase::Loading,
         SectionPhase::Ready,
@@ -868,7 +882,7 @@ fn tmux_attach_same_target_keeps_inflight_and_retryable_reads() {
     }
 }
 
-/// 面板被关闭时 section 会撤销尚未结束的读取任务。
+/// When the panel is turned off, the section will cancel any ongoing reading tasks.
 #[test]
 fn dropping_section_cancels_pending_request() {
     let mut section = SectionState::<()>::new();
@@ -880,7 +894,7 @@ fn dropping_section_cancels_pending_request() {
     assert!(cancellation.is_cancelled());
 }
 
-/// 并排 ToolRail 实例各持自己的刷新票据，关闭一个面板不取消另一个面板的读取。
+/// Each ToolRail instance holds its own refresh tickets. Closing one panel does not cancel the reading of another panel.
 #[test]
 fn panel_refresh_cancellation_is_scoped_to_its_own_section_state() {
     let mut left_panel = SectionState::<u8>::new();
@@ -896,7 +910,7 @@ fn panel_refresh_cancellation_is_scoped_to_its_own_section_state() {
     assert_eq!(bottom_panel.data(), Some(&7));
 }
 
-/// 旧目标的迟到容器回执只标记原 host/runtime；切回后的成功权威读取才清脏。
+/// For old targets, the delayed container receipts only indicate the original host/runtime situation. Only after a successful read operation after the switchback can any residual issues be cleared.
 #[test]
 fn stale_container_mutation_marks_original_target_until_authoritative_refresh() {
     let old_host = Some(HostId::new());
@@ -939,9 +953,9 @@ fn stale_container_mutation_marks_original_target_until_authoritative_refresh() 
     );
 }
 
-/// tmux 回执按完整查询目标刷新；dirty 只保留当前目标的未确认状态，由目标重置重新置位。
+/// The tmux reply is refreshed whenever the target is queried completely. The “dirty” state only keeps track of the unconfirmed status of the current target; it will be reset to the correct state by the target itself.
 ///
-/// 同目标 pane 变化只阻止状态改写；旧目标迟到写回不缓存，切回时依赖重置先产生 dirty。
+/// Changes to the same target pane only affect state rewriting; old data written to the old target is not cached. Reverting to the previous state requires resetting the system, otherwise it will result in dirty states.
 ///
 /// @author kongweiguang
 #[test]
@@ -960,7 +974,7 @@ fn tmux_mutation_decision_scopes_refresh_and_dirty_to_full_target() {
     dirty.tmux_refreshed(&ssh_target);
     assert!(!dirty.tmux_is_dirty(&ssh_target));
 
-    // 同 query 目标只换 pane：列表仍可刷新，但旧 pane 的确认/状态不得写回新焦点。
+    // When switching between queries, the list can still be refreshed. However, the confirmation/status information from the old panel cannot be written back to the new panel.
     let changed_pane = dirty.tmux_mutation_completed(ssh_target.clone(), &ssh_target, 3, 4);
     assert!(changed_pane.refresh_current_target);
     assert!(!changed_pane.update_current_view);
@@ -976,30 +990,32 @@ fn tmux_mutation_decision_scopes_refresh_and_dirty_to_full_target() {
     };
     assert_ne!(alpha, beta);
 
-    // Local profile alpha 的迟到回执到达 beta 时不能触发 beta 刷新或改写 beta 视图；
-    // 有界状态不为已离开的 alpha 保留历史 dirty，切回时由目标重置重新置为未确认。
+    // When the delayed receipt for the local profile “alpha” reaches “beta”, it cannot trigger any
+    // refresh or modification of the “beta” view. In the bounded state, the “alpha” profile does
+    // not retain any historical data regarding “dirty” states. When returning to the previous
+    // state, this information is reset to unconfirmed by the target profile.
     let late_alpha = dirty.tmux_mutation_completed(alpha.clone(), &beta, 3, 3);
     assert!(!late_alpha.refresh_current_target);
     assert!(!late_alpha.update_current_view);
     assert!(!dirty.tmux_is_dirty(&alpha));
     assert!(!dirty.tmux_is_dirty(&beta));
 
-    // beta 成功读取只清 beta 的 dirty，不能代办 alpha 的未核对变更。
+    // The beta version was successfully read. Only the dirty states related to the beta version have been cleared. Unchecked changes related to the alpha version cannot be processed yet.
     dirty.tmux_refreshed(&beta);
     assert!(!dirty.tmux_is_dirty(&alpha));
     assert!(!dirty.tmux_is_dirty(&beta));
 
-    // 切回 alpha 属于一次新的目标重置：先标未确认，失败或不可用时保留激活重试机会。
+    // Returning to the alpha state represents a new reset of objectives. All unconfirmed actions are retained, and opportunities for retrying can be preserved if they are unsuccessful or unavailable.
     dirty.mark_tmux_dirty(alpha.clone());
     let returned = dirty.tmux_mutation_completed(alpha.clone(), &alpha, 3, 7);
     assert!(returned.refresh_current_target);
     assert!(!returned.update_current_view);
-    // 失败重试不会调用 tmux_refreshed；dirty 保留到同一目标成功读取，避免失败被当成已核对。
+    // In case of failure, retrying will not trigger the tmux_refreshed function; the “dirty” status is retained until the same target is successfully accessed, thereby preventing failures from being considered as already resolved.
     assert!(dirty.tmux_is_dirty(&alpha));
     dirty.tmux_refreshed(&alpha);
     assert!(!dirty.tmux_is_dirty(&alpha));
 
-    // 同 host/profile 但 socket 不同仍是不同查询目标，不能互相刷新或清 dirty。
+    // Although they share the same host and profile, their sockets are different. Therefore, they still represent separate query targets. They cannot be refreshed together, nor can any of them be used to clean up dirty data.
     let socket_a = TmuxTarget {
         host_id: Some(host.clone()),
         socket_name: Some("a".to_owned()),
@@ -1018,7 +1034,7 @@ fn tmux_mutation_decision_scopes_refresh_and_dirty_to_full_target() {
     dirty.tmux_refreshed(&socket_b);
     assert!(!dirty.tmux_is_dirty(&socket_a));
 
-    // 当前目标重复写回只保留一个未确认目标；切换目标后旧标记被新目标覆盖，状态有固定上界。
+    // The current target is overwritten only once, with only one unconfirmed target being retained. After switching targets, the old markers are covered by the new target. The state has a fixed upper limit.
     for _ in 0..100 {
         dirty.mark_tmux_dirty(socket_a.clone());
     }
@@ -1028,7 +1044,7 @@ fn tmux_mutation_decision_scopes_refresh_and_dirty_to_full_target() {
     assert!(!dirty.tmux_is_dirty(&socket_a));
 }
 
-/// 在状态模块内核对私有目标，保留迟到成功不能绑定历史或追加样本的回归，避免为测试暴露 getter。
+/// In the state module, it retains the regression of private targets, allowing for late successes without binding historical data or additional samples. This prevents exposing the getter mechanism during testing.
 ///
 /// @author kongweiguang
 #[test]
@@ -1046,7 +1062,7 @@ fn stale_server_success_does_not_pollute_history() {
     assert_eq!(section.phase(), SectionPhase::Loading);
 }
 
-/// 监控历史按真实 Fast 时间去重，并在超过有界容量时淘汰最旧点。
+/// Historical monitoring data is re-sorted based on actual time intervals. The oldest records are eliminated when the bounded capacity is exceeded.
 #[test]
 fn server_history_deduplicates_and_bounds_fast_samples() {
     let mut history = ServerInfoHistory::default();
@@ -1059,7 +1075,7 @@ fn server_history_deduplicates_and_bounds_fast_samples() {
     assert_eq!(history.samples().back().unwrap().sampled_at_unix_ms, 65);
 }
 
-/// 主版先按有效速率排名再筛选，且相同流量保留采集顺序。
+/// The main version is first ranked based on its effective rate, and then the results are filtered. For devices with the same traffic consumption, they will still be included in the list of collected results.
 ///
 /// @author kongweiguang
 #[test]
@@ -1100,7 +1116,7 @@ fn network_interfaces_rank_sampled_rates_before_filtering() {
     );
 }
 
-/// 首次速率样本缺失时按当前收发计数排名，再从非回环接口选择 Primary 回退目标。
+/// When the first rate sample is missing, the ranking is based on the current sending and receiving counts. Then, a Primary fallback target is selected from the non-loop interfaces.
 ///
 /// @author kongweiguang
 #[test]
@@ -1151,7 +1167,7 @@ fn network_interfaces_rank_counters_before_primary_fallback() {
     );
 }
 
-/// 概览历史只汇总 Primary 接口；缺测方向保留断点，无物理接口时按 main 选择流量最高的非回环接口。
+/// The overview of historical data only includes information related to the Primary interface. For directions where data is missing, breakpoints are retained. In cases where no physical interface exists, the interface with the highest traffic among all interfaces will be used instead of the loopback interface.
 ///
 /// @author kongweiguang
 #[test]
@@ -1192,7 +1208,7 @@ fn server_history_keeps_primary_network_rate_gaps_without_cross_role_fallback() 
     assert_eq!(sample.transmit_bytes_per_second, Some(50.0));
 }
 
-/// 目标切换时不把旧主机曲线展示给新容器，缺失 Fast 时间也不会制造样本点。
+/// When switching targets, the old host’s curve is not displayed to the new container. As a result, there will be no sample points during periods when the service is not available.
 #[test]
 fn server_history_resets_on_target_change_and_requires_fast_sample_time() {
     let mut history = ServerInfoHistory::default();
@@ -1218,7 +1234,7 @@ fn server_history_resets_on_target_change_and_requires_fast_sample_time() {
     assert_eq!(history.samples().len(), 1);
 }
 
-/// 搜索同时覆盖容器身份和 Compose 名称，状态筛选只看领域枚举。
+/// The search function takes into account both the container’s identity and the Compose name. For status filtering, only those containers belonging to a specific domain are considered.
 #[test]
 fn container_search_and_status_filters_use_real_summary_fields() {
     let mut api = container_summary("api", "a1", ContainerStatus::Running, Some("shop"));
@@ -1281,7 +1297,7 @@ fn container_search_and_status_filters_use_real_summary_fields() {
     }
 }
 
-/// Compose 容器按项目分组，独立容器仍保留在单独组且顺序稳定。
+/// Containers are grouped by project. Individual containers remain in separate groups, and their order remains stable.
 #[test]
 fn container_projects_group_without_merging_standalone_entries() {
     let groups = group_container_projects(vec![
@@ -1299,7 +1315,7 @@ fn container_projects_group_without_merging_standalone_entries() {
     assert_eq!(groups[2].project.as_deref(), Some("warehouse"));
 }
 
-/// Compose 分组键逐字段匹配执行目标；相同项目的不同 host、runtime、目录或配置顺序不合并。
+/// The compose group keys are matched field by field to determine the execution target. Different hosts, runtimes, directories, or configuration orders for the same item will not be merged together.
 ///
 /// @author kongweiguang
 #[test]
@@ -1373,7 +1389,7 @@ fn compose_groups_preserve_the_exact_ordered_execution_target() {
     );
 }
 
-/// Compose 元数据缺少配置文件身份时分开显示，不把无法证明相同的目标拼成一次操作。
+/// When the Compose metadata lacks information about the configuration file identity, it should be displayed separately. Objectives that cannot be proven to be identical should not be attempted to combine into one operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -1391,7 +1407,7 @@ fn compose_rows_without_complete_targets_are_not_merged() {
     assert!(groups.iter().all(|group| group.containers.len() == 1));
 }
 
-/// 时间按真实毫秒间距映射，百分比固定在 0–100 而不按窗口极值缩放。
+/// Time is represented in real millisecond intervals. The percentage values range from 0 to 100, without any scaling based on window extremes.
 ///
 /// @author kongweiguang
 #[test]
@@ -1409,7 +1425,7 @@ fn metric_plot_uses_real_time_and_absolute_percentage_scale() {
     assert_eq!(time_series_position(150, 101.0, 100, 200, 0.0, 100.0), None);
 }
 
-/// 网络速率沿用 main 的 KB/MB 标签，未建立差分基线时显示采样中。
+/// The network bandwidth is displayed using the same KB/MB unit as used for the main data. If no differential baseline has been established, it will be indicated as “Sampling”.
 ///
 /// @author kongweiguang
 #[test]
@@ -1426,8 +1442,9 @@ fn network_rate_labels_keep_units_and_unknown_state() {
     assert_eq!(network_rate_label(Some(f64::NAN)), "—");
 }
 
-/// 慢速曲线只追加新层级回执，并在探针不可用时保留真实断点。
-/// 测试直接读取子模块可见的私有状态，避免只供测试的访问器进入生产 API。
+/// The slow curve only adds new level of acknowledgments and retains the actual breakpoints when
+/// the probe is unavailable. The test directly accesses the private states that are visible to
+/// sub-modules, preventing accessors used for testing from accessing the production API.
 #[test]
 fn server_history_keeps_slow_tiers_independent_and_gaps_missing_reads() {
     let mut history = ServerInfoHistory::default();
@@ -1470,8 +1487,10 @@ fn server_history_keeps_slow_tiers_independent_and_gaps_missing_reads() {
     assert_eq!(history.gpu_samples.back().unwrap().value, None);
 }
 
-/// 越界百分比不被夹为 0 或 100，趋势中的该点应保留为缺口。
-/// 测试直接读取子模块可见的私有状态，避免只供测试的访问器进入生产 API。
+/// The percentage of out-of-bounds situations should not be set to 0 or 100. Such points in the
+/// trend graph should be represented as gaps. The test will directly access the private states that
+/// are visible to the submodules, thereby preventing any accessors used in testing from having
+/// direct access to production APIs.
 ///
 /// @author kongweiguang
 #[test]
@@ -1498,7 +1517,7 @@ fn server_history_rejects_out_of_range_percentage_samples() {
     assert_eq!(history.gpu_samples.back().unwrap().value, None);
 }
 
-/// 为监控历史提供包含真实层级时间的最小数据样本。
+/// Provide minimal data samples that include actual hierarchical timestamps, thereby facilitating the monitoring of historical data.
 ///
 /// @author kongweiguang
 fn server_snapshot(target: ServerInfoTarget, sampled_at_unix_ms: u64) -> ServerInfoSnapshot {
@@ -1539,7 +1558,7 @@ fn server_snapshot(target: ServerInfoTarget, sampled_at_unix_ms: u64) -> ServerI
     }
 }
 
-/// 构造具有真实利用率读数的设备样本，供历史聚合测试使用。
+/// Create device samples with realistic utilization rates for use in historical aggregation tests.
 fn gpu_snapshot(id: &str, utilization_percent: Option<f64>) -> GpuSnapshot {
     GpuSnapshot {
         id: id.to_owned(),
@@ -1554,7 +1573,7 @@ fn gpu_snapshot(id: &str, utilization_percent: Option<f64>) -> GpuSnapshot {
     }
 }
 
-/// 为网络历史回归构造单个接口读数，并允许独立模拟收发缺测。
+/// Construct individual interface readings for the network history regression, and allow independent simulation of missing transmissions.
 ///
 /// @author kongweiguang
 fn network_rate(
@@ -1570,7 +1589,7 @@ fn network_rate(
     }
 }
 
-/// 为筛选和分组测试构造含完整 Compose 目标字段的摘要，使分组身份可被真实断言。
+/// Construct summaries that include all required target fields for filtering and grouping tests, ensuring that the group identities can be accurately asserted.
 ///
 /// @author kongweiguang
 fn container_summary(
@@ -1606,7 +1625,7 @@ fn container_summary(
     }
 }
 
-/// 同目标详情读取取消后保留成功快照，并能在用户显式重试时回到 loading。
+/// After the read of target details is canceled, the successfully saved snapshot will be retained, and the user can return to the loading state when they explicitly retry.
 ///
 /// @author kongweiguang
 #[test]
@@ -1632,7 +1651,7 @@ fn detail_read_cancel_preserves_snapshot_and_same_target_retry() {
     assert_eq!(detail.phase(), DetailReadPhase::Failed);
     assert_eq!(detail.data(), Some(&"last success"));
 }
-/// 日志和 stats 是不同读取目标，同一容器切换查询类型后不展示错误快照。
+/// Logs and stats are different reading targets. When the query type is switched within the same container, error snapshots will not be displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1661,7 +1680,7 @@ fn container_output_kind_change_clears_previous_snapshot() {
     assert!(detail.complete(&stats, Ok("stats snapshot".to_owned())));
     assert_eq!(detail.data().map(String::as_str), Some("stats snapshot"));
 }
-/// 详情目标切换后立即丢弃旧投影，旧回执不能填充新目标的显示区域。
+/// After the target details are switched, any old projections should be discarded. The old receipts cannot be used to fill in the display area of the new target.
 ///
 /// @author kongweiguang
 #[test]
@@ -1679,7 +1698,7 @@ fn detail_read_target_change_clears_snapshot_and_rejects_stale_receipt() {
     assert_eq!(detail.feedback(), Some("read failed"));
 }
 
-/// 隐藏面板时撤销实际 tmux 详情任务、结束 loading 并保留已有结果供重入查看。
+/// When the panel is hidden, the actual tmux tasks are canceled, the loading process ends, and any existing results are retained for future reentrancy viewing.
 ///
 /// @author kongweiguang
 #[test]
@@ -1722,7 +1741,7 @@ fn tmux_detail_hide_cancels_only_pending_reads_and_preserves_snapshots() {
     );
 }
 
-/// 对已结束的 tmux 详情读取再次隐藏不改写完成快照或制造取消提示。
+/// When reading the details of a completed tmux session, it should be hidden without any changes. This includes completing the snapshot creation or generating a cancel prompt.
 ///
 /// @author kongweiguang
 #[test]
@@ -1758,8 +1777,10 @@ fn tmux_detail_hide_leaves_completed_snapshot_unchanged() {
     );
 }
 
-/// 写回执暂存按完整目标和操作身份去重，同目标重试覆盖旧提示，容量固定且不累积历史。
-/// 消费只取走目标匹配的提示一次，其它目标的失败或未知结果不会被串走。
+/// The retainer is temporarily stored based on the complete target and operation identity. If the
+/// same target is attempted again, any old notifications will be overwritten. The capacity is
+/// fixed, and historical data is not accumulated. Only those notifications related to the matching
+/// targets are processed; failures or unknown results of other targets will not be affected.
 ///
 /// @author kongweiguang
 #[test]
@@ -1786,8 +1807,9 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
             message: "first".to_owned(),
         },
     );
-    // 同目标同操作的迟到重试覆盖旧文案，不累积两条冲突提示；被覆盖的旧结果
-    // 尚未展示，必须计入显式丢失，不能静默消失。
+    // The retries for the same targets and operations will overwrite the old messages. No
+    // conflicting notifications will be displayed. The old results that are overwritten still need
+    // to be counted as explicitly lost; they cannot disappear silently.
     defer_tmux_feedback(
         &mut queue,
         &mut losses,
@@ -1814,7 +1836,7 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
     assert_eq!(losses, 1);
     assert_eq!(queue.len(), 2);
 
-    // 消费只取走 A 的提示，B 的失败留给 B 返回时显示。
+    // The consumption only affects A. The failure of B will be handled when B returns.
     assert_eq!(
         take_deferred_tmux_feedback(&mut queue, &target_a).as_deref(),
         Some("retry")
@@ -1822,9 +1844,12 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
     assert_eq!(queue.len(), 1);
     assert!(take_deferred_tmux_feedback(&mut queue, &target_a).is_none());
 
-    // 不同操作身份各自保留；容量上限按 FIFO 淘汰最早条目，被淘汰条目计入显式丢失。
-    // 循环开始前队列里仍有 B 的一条 Detach，它会先于本轮新增条目被淘汰；只按“本轮
-    // 溢出数”断言会漏掉这条从未展示的既有结果，因此丢失增量必须包含它。
+    // Different operation identities retain their own data; the capacity limit is determined by
+    // removing the oldest entry in the FIFO. The removed entries are considered explicitly lost.
+    // Before the cycle starts, there is still one Detach entry in the queue that will be removed
+    // before any new entries are added. Only by considering the “overflow count for this round”
+    // would this never-before-seen result be overlooked. Therefore, the lost increments must
+    // include it.
     let before = losses;
     let queued_before = queue.len();
     assert_eq!(queued_before, 1, "target B entry must still be queued");
@@ -1843,7 +1868,7 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
         );
     }
     assert_eq!(queue.len(), TMUX_DEFERRED_FEEDBACK_CAPACITY);
-    // 既有 B 条目 + 本轮插入条目超出容量的部分都要计入丢失。
+    // Both the existing entries marked as “B” and the additional entries inserted in this round will be counted as lost.
     let evicted = queued_before + inserted - TMUX_DEFERRED_FEEDBACK_CAPACITY;
     assert_eq!(
         losses - before,
@@ -1855,7 +1880,7 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
         "oldest entry (target B) is evicted first once capacity is exceeded"
     );
     let consumed = take_deferred_tmux_feedback(&mut queue, &target_a).expect("queued renames");
-    // 被淘汰的既有条目不属于本轮 rename，因此本轮 rename 的起点是“被淘汰数 - 既有条数”。
+    // The eliminated entries are not part of this round of renaming. Therefore, the starting point for this round of renaming is “Number of Eliminated Entries – Total Number of Entries”.
     let first_kept = evicted - queued_before;
     let expected = (first_kept..inserted)
         .map(|index| format!("rename {index}"))
@@ -1867,8 +1892,10 @@ fn deferred_tmux_feedback_is_bounded_identity_scoped_and_consumed_once() {
     );
     assert!(queue.is_empty());
 
-    // 丢失只累计条数，不保存被丢文案；提示只报数量与原因，不伪造结果归属，
-    // 断言同时接受双语文案，不预设应用 locale。
+    // The number of lost messages is only counted, and the lost messages themselves are not saved.
+    // The system only reports the number and reasons for the loss, without fabricating the source
+    // of the loss. The assertion can handle both Chinese and English texts, and no locale settings
+    // are required.
     let notice = super::tmux_feedback_loss_notice(3);
     assert!(notice.contains('3'));
     assert!(notice.contains("未展示") || notice.contains("were not shown"));

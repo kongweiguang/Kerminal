@@ -1,11 +1,11 @@
-//! 固定 tmux 速查内容保持安全 payload 与旧工具栏覆盖范围。
+//! Keep the tmux shortcut settings secure, and ensure that the payload and old toolbar functions remain intact.
 //!
 //! @author kongweiguang
 
 use super::{commands, shortcuts};
 use crate::features::operations::TmuxQuickrefKind;
 
-/// 命令速查覆盖常用旧版入口，且复制内容是可读命令文本而非任意脚本输入。
+/// This command reference covers commonly used older versions of commands. The copied content consists of readable command texts, rather than arbitrary script inputs.
 ///
 /// @author kongweiguang
 #[test]
@@ -27,7 +27,7 @@ fn quickref_commands_are_fixed_and_readable() {
     );
 }
 
-/// tmux 快捷键发送 payload 保留 prefix 控制字节，展示标签仍是人类可读按键。
+/// For tmux, keyboard shortcuts are used to send payloads. The prefix and control bytes remain intact, while the labels are still human-readable.
 #[test]
 fn quickref_shortcuts_preserve_tmux_prefix_bytes() {
     let items = shortcuts();
@@ -46,7 +46,7 @@ fn quickref_shortcuts_preserve_tmux_prefix_bytes() {
     );
 }
 
-/// 固定速查项的中文说明和顺序与 main 工具栏相同，防止两套面板文案逐渐漂移。
+/// The Chinese descriptions and order of these fixed-speed items are the same as those in the main toolbar. This ensures that both sets of panel descriptions remain consistent over time.
 ///
 /// @author kongweiguang
 #[test]
@@ -89,7 +89,7 @@ fn quickref_labels_match_main_tool_panel_order() {
     );
 }
 
-/// 含 `work`/`logs` 示例占位名的命令标记为模板，禁止一键回车在远端直接执行。
+/// Commands containing placeholder names such as `work`/`logs` are marked as templates and cannot be executed directly from the remote side with a single click.
 ///
 /// @author kongweiguang
 #[test]

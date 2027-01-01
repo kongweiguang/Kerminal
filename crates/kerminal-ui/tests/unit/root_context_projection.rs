@@ -1,4 +1,4 @@
-//! 文件宿主的只读上下文投影，不依赖窗口、终端或真实用户目录。
+//! The read-only context projection of the file host, which does not depend on windows, terminals, or the actual user directory.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use crate::features::context::{
     ContextConnectionKind, ContextLocationConfidence, ContextLocationSource,
 };
 
-/// 同一 owner 内保留目录与文档，确保位置投影不会误用其它终端或第一个文档。
+/// Keep directories and documents within the same owner, to ensure that location projections are not misused by other terminals or the first document.
 /// @author kongweiguang
 fn workspace() -> WorkspaceSessionTab {
     WorkspaceSessionTab::FileWorkspace {
@@ -45,7 +45,7 @@ fn workspace() -> WorkspaceSessionTab {
     }
 }
 
-/// 文档路径来自显式活动项；取消选择后只允许首目录兜底，不激活后台文档。
+/// The document path comes from explicit active items; after selection is canceled, only the root directory can be used as a fallback, and the backend documents will not be activated.
 /// @author kongweiguang
 #[test]
 fn file_workspace_location_uses_active_item_then_first_directory() {
@@ -75,7 +75,7 @@ fn file_workspace_location_uses_active_item_then_first_directory() {
     assert_eq!(location.source, ContextLocationSource::Unavailable);
 }
 
-/// 宿主分类与来源不受内部活动项影响，也不产生终端 target 或 pane。
+/// The classification and origin of hosts are not affected by internal activities, nor do they generate any terminal targets or panes.
 /// @author kongweiguang
 #[test]
 fn file_workspace_context_retains_owner_machine_and_explicit_host() {

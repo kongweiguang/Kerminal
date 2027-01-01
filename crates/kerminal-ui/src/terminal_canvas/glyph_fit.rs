@@ -1,8 +1,9 @@
-//! 单列非 ASCII/私用区图符的溢出裁剪与实际墨迹等比缩放定位。
+//! Overflow clipping and ink-proportional scaling/positioning for single-column non-ASCII / private-use icons.
 //!
-//! 仅当右邻确认为显式单列 ASCII 空格时借用一格裁剪；否则按字形实际墨迹框
-//! 最小比例缩放并居中到原单元格内。Linux 额外复测最终字号的栅格墨迹框并对齐
-//! 设备像素基线，以防 fractional DPI 下 hint 取整导致贴边裁切。
+//! Borrowing one extra column of clipping is allowed only when the right neighbor is confirmed to be an explicit single-column ASCII space;
+//! otherwise the glyph is scaled by the minimum ratio of its actual ink bounding box and centered inside its original cell.
+//! On Linux the rasterized ink box is additionally re-measured at the final font size and the baseline is aligned to device pixels,
+//! preventing hint rounding under fractional DPI from causing edge-touching clipping.
 //!
 //! @author kongweiguang
 
@@ -15,10 +16,11 @@ use kerminal_terminal::snapshot::TerminalRow;
 
 use super::paint::{TerminalPaintGrid, shape_cached_line};
 
-/// 单列非 ASCII 字形（含基字符携带组合符的单列簇）只在右邻确认为显式单列 ASCII 空格时
-/// 向右放宽一格裁剪；无空格可借的单列私用区图符由 `fit_private_use_glyph` 在原格内等比缩小。
-/// 宽字、右邻带组合符、部分可见和视口末列保持原裁剪；不改逻辑列宽、背景、选区、光标占位或
-/// 命中几何，避免按字体名、图标或固定像素打补丁。
+/// Single-column non-ASCII glyphs (including single-column clusters whose base character carries combining marks) only relax
+/// clipping one column to the right when the right neighbor is confirmed as an explicit single-column ASCII space;
+/// single-column private-use icons with no space to borrow are proportionally shrunk in place by `fit_private_use_glyph`.
+/// Wide glyphs, neighbors carrying combining marks, partially visible cells and the viewport's last column keep their original clipping;
+/// logical column widths, backgrounds, selections, cursor occupancy and hit geometry are never modified — no patching by font name, icon or fixed pixels.
 ///
 /// @author kongweiguang
 pub(crate) fn glyph_clip_columns(
@@ -44,9 +46,10 @@ pub(crate) fn glyph_clip_columns(
             .min(viewport_columns)
 }
 
-/// 真实快照由 `push_cell_run` 生成按列有序且不重叠的 run/span；空白只认右邻精确覆盖单列且
-/// 字节恰为 ASCII 空格的 span。组合字符沿用基字符列宽，带组合符的空格字节不等于单空格，
-/// 宽字尾列和缺失 span 均按占用处理，防止相邻图标、中文或组合簇被覆盖。
+/// Real snapshots produce column-ordered, non-overlapping runs/spans via `push_cell_run`; whitespace only counts when the right neighbor's span
+/// covers exactly one column and its bytes are exactly an ASCII space. Combining characters inherit the base character's column width,
+/// a space carrying combining marks does not equal a plain space, and both wide-glyph trailing columns and missing spans are treated as occupied,
+/// preventing adjacent icons, CJK characters or combining clusters from being overwritten.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_cell_is_blank(row: &TerminalRow, column: u16) -> bool {
@@ -68,8 +71,8 @@ pub(crate) fn terminal_cell_is_blank(row: &TerminalRow, column: u16) -> bool {
         && run.text.as_bytes().get(span.byte_range.clone()) == Some(b" ")
 }
 
-/// 仅通用 Unicode 私用区单码位图符参与额外墨迹测量，覆盖 BMP 与第 15/16 补充平面；
-/// Powerline 分隔符段按终端约定跨格拼接，排除在外以保护接缝。
+/// Only single-codepoint icons in the general Unicode private use areas join the extra ink measurement, covering the BMP and supplementary planes 15/16;
+/// Powerline separators are excluded because terminals conventionally splice them across cells and their seams must be protected.
 ///
 /// @author kongweiguang
 pub(crate) fn is_private_use_icon(glyph: &str) -> bool {
@@ -87,8 +90,9 @@ pub(crate) fn is_private_use_icon(glyph: &str) -> bool {
     in_private_use && !(0xE0B0..=0xE0D7).contains(&code)
 }
 
-/// 以单元格左上为原点的实际墨迹框计算最小必要等比缩放；完整落在格内或尺寸无效时返回 None。
-/// 只决定字形绘制比例，不改逻辑列宽、背景、选区、光标占位或命中几何。
+/// Computes the minimum necessary uniform scale from the actual ink bounding box relative to the cell's top-left origin;
+/// returns None when the glyph fully fits inside the cell or the dimensions are invalid.
+/// Only decides the glyph paint ratio — logical column width, background, selection, cursor occupancy and hit geometry are untouched.
 ///
 /// @author kongweiguang
 pub(crate) fn fit_icon_scale(
@@ -123,9 +127,9 @@ pub(crate) fn fit_icon_scale(
     (scale.is_finite() && scale > 0.0).then_some(scale)
 }
 
-/// 保留缩放前墨迹中心并夹紧到单元格内，返回缩放后墨迹相对单元格左上角的目标位置。
-/// 仅贴边时平移最小必要距离，避免缩放后图标偏离原视觉重心；Linux 走设备像素定位，
-/// 该函数仍用于其他平台与跨平台单测。
+/// Preserves the pre-scale ink center clamped inside the cell and returns the target position of the scaled ink relative to the cell's top-left corner.
+/// Only translates the minimum necessary distance when touching an edge, so the scaled icon does not drift from its visual center of gravity;
+/// Linux positions in device pixels instead, while this function still serves other platforms and cross-platform unit tests.
 ///
 /// @author kongweiguang
 #[cfg(any(not(target_os = "linux"), test))]
@@ -148,7 +152,7 @@ pub(crate) fn fitted_icon_target(
     point(px(left), px(top))
 }
 
-/// 读取已塑形的单字形信息；多 run、多 glyph 或 emoji 不参与图标适配。
+/// Reads shaped single-glyph information; multi-run, multi-glyph or emoji content never joins icon fitting.
 ///
 /// @author kongweiguang
 fn single_shaped_glyph(line: &ShapedLine) -> Option<(FontId, GlyphId, Pixels, Point<Pixels>)> {
@@ -161,8 +165,8 @@ fn single_shaped_glyph(line: &ShapedLine) -> Option<(FontId, GlyphId, Pixels, Po
     (!glyph.is_emoji).then_some((run.font_id, glyph.id, line.font_size, glyph.position))
 }
 
-/// 返回已塑形单字形的实际墨迹框（逻辑像素，与 typographic_bounds 同坐标约定）。
-/// Linux 复用 GPUI 栅格缓存按真实 glyph_id 度量；其他平台保持 typographic_bounds。
+/// Returns the actual ink bounding box of a shaped single glyph (logical pixels, same coordinate convention as typographic_bounds).
+/// Linux reuses the GPUI raster cache to measure by the real glyph_id; other platforms keep typographic_bounds.
 ///
 /// @author kongweiguang
 fn measure_glyph_ink_bounds(
@@ -197,7 +201,7 @@ fn measure_glyph_ink_bounds(
     (finite && bounds.size.width > px(0.0) && bounds.size.height > px(0.0)).then_some(bounds)
 }
 
-/// 把墨迹框换算为相对单元格左上角的屏幕坐标框，并返回基线相对 origin 的纵向偏移。
+/// Converts the ink box into screen coordinates relative to the cell's top-left corner and returns the baseline's vertical offset from the origin.
 ///
 /// @author kongweiguang
 fn shaped_glyph_ink_rect(
@@ -217,9 +221,9 @@ fn shaped_glyph_ink_rect(
     Some((ink, baseline))
 }
 
-/// 在单元格安全设备像素区间内定位 Linux 缩放字形：返回整数基线绝对设备坐标与墨迹像素宽高；
-/// 放不下时返回下一次收缩比例，无效输入返回 0。左/上取 ceil、右/下取 floor 保留设备像素
-/// 量化余量；整数基线可消除子像素变体带来的宽度偏移；其他平台保留该纯函数供单测覆盖。
+/// Positions a Linux scaled glyph within the cell's safe device-pixel interval: returns the integer baseline absolute device coordinate plus ink pixel width/height;
+/// returns the next shrink ratio when it cannot fit, and 0 on invalid input. Ceil on left/top and floor on right/bottom preserve device-pixel
+/// quantization margins; an integer baseline eliminates width offsets caused by subpixel variants; other platforms keep this pure function for unit-test coverage.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "linux", test))]
@@ -296,9 +300,9 @@ pub(crate) fn place_linux_scaled_ink(
     ))
 }
 
-/// Linux 缩放后复测最终字号的实际栅格墨迹框；因 hint 像素取整仍超出时最多再修正两次，
-/// 最终把基线对齐到设备像素栅格并按单元格内像素范围夹紧，避免无界循环、过度缩小或
-/// 子像素变体导致贴边裁切。
+/// On Linux the actual rasterized ink box is re-measured at the final font size after scaling; if hint pixel rounding still overflows, up to two more corrections are applied,
+/// then the baseline is aligned to the device-pixel grid and clamped to the cell's pixel range — avoiding unbounded loops, over-shrinking,
+/// or edge-touching clipping caused by subpixel variants.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -369,11 +373,11 @@ fn fit_linux_scaled_glyph(
     None
 }
 
-/// 无空格可借的单列私用区图符按已塑形字形的实际墨迹范围等比缩小并居中到自身单元格；
-/// 普通绘制与块光标反色调用同一函数，保证字号与位置一致。Linux 缩放后复测最终字号的实际
-/// 墨迹框再做像素栅格定位；任何平台/塑形异常时安全回落原字号与原位置。
+/// Single-column private-use icons with no space to borrow are uniformly shrunk by the shaped glyph's actual ink extent and centered inside their own cell;
+/// normal painting and block-cursor inversion call the same function, guaranteeing consistent size and position. On Linux the final size's actual ink box
+/// is re-measured after scaling for pixel-grid positioning; any platform/shaping anomaly safely falls back to the original size and position.
 ///
-/// 返回 `(origin, line, did_fit)` 供行缓存判断是否需要跟踪原点相位。
+/// Returns `(origin, line, did_fit)` so the row cache can decide whether it needs to track the origin phase.
 ///
 /// @author kongweiguang
 pub(crate) fn fit_private_use_glyph(
@@ -442,7 +446,7 @@ pub(crate) fn fit_private_use_glyph(
     }
 }
 
-/// 用该帧唯一网格将绘制范围夹在 inset、可见 cell 列和 Canvas 边界内，保持宽字与半列的原裁剪坐标。
+/// Uses the frame's single authoritative grid to clamp the paint range within the inset, visible cell columns and Canvas bounds, keeping the original clipping coordinates of wide glyphs and half columns.
 ///
 /// @author kongweiguang
 pub(crate) fn cell_clip(

@@ -1,8 +1,10 @@
-//! 终端画布持久 `RowLayoutCache`、scratch 复用与零分配覆盖层回归测试。
+//! Regression testing for terminal canvas persistence `RowLayoutCache`, scratch reuse, and zero-allocation overlay layers.
 //!
-//! 覆盖：稳态 100% 命中、单行变更精确失效、滚动 `Arc` 指针重定位、字体/调色板/选区/覆盖层
-//! 失效、容量有界淘汰、Linux 原点相位校验、`*_into` 缓冲与旧 API 等价性以及 `TerminalPaneView`
-//! 稳定身份与状态去重。
+//! Overwriting: 100% accuracy in maintaining steady states; precise invalidation of single-row
+//! changes; reorientation of `Arc` pointers during scrolling; invalidation of fonts, color
+//! palettes, selection areas, and overlay layers; elimination of objects with limited capacity;
+//! Linux-based origin phase verification; equivalence of `*_into` buffering mechanisms with older
+//! APIs; and elimination of duplicate identities and states for `TerminalPaneView`.
 //!
 //! @author kongweiguang
 
@@ -28,7 +30,7 @@ use super::selection_geometry::SelectionRowSpan;
 use crate::terminal_metrics::TerminalMetrics;
 use crate::theme::{terminal_palette_for_mode, terminal_selection_style};
 
-/// 构造包含指定 ASCII 文本的单行快照，保留完整 `cell_spans` 以匹配真实引擎契约。
+/// Create a single snapshot containing the specified ASCII text, retaining the complete `cell_spans` to match the actual engine contract.
 ///
 /// @author kongweiguang
 fn make_row(viewport_row: u16, absolute_line: i64, text: &str) -> TerminalRow {
@@ -60,7 +62,7 @@ fn make_row(viewport_row: u16, absolute_line: i64, text: &str) -> TerminalRow {
     }
 }
 
-/// 构造测试用缓存条目，无需原生字体系统即可验证查找、失效、滚动复用与淘汰边界。
+/// Create cache entries for testing purposes. It’s possible to verify search functionality, expiration mechanisms, scrolling capabilities, and elimination criteria without relying on native font systems.
 ///
 /// @author kongweiguang
 fn make_cached_entry(
@@ -96,7 +98,7 @@ fn make_cached_entry(
     }
 }
 
-/// 生成稳定基准 `RowCacheEpoch`，供多场景复用并只替换单一失效维度。
+/// A stable reference `RowCacheEpoch` has been generated, which can be reused in various scenarios, with only the faulty dimension needing to be replaced.
 ///
 /// @author kongweiguang
 fn base_epoch(columns: u16, palette: TerminalPalette) -> RowCacheEpoch {
@@ -124,7 +126,7 @@ fn base_epoch(columns: u16, palette: TerminalPalette) -> RowCacheEpoch {
     }
 }
 
-/// 稳态帧下所有未变行通过 `viewport_row -> Arc::ptr_eq` 100% 命中，零未命中零重置。
+/// All unchanged rows under the steady-state frame are hit with a rate of `viewport_row -> Arc::ptr_eq`%; zero misses result in resetting the counter.
 ///
 /// @author kongweiguang
 #[test]
@@ -158,7 +160,7 @@ fn row_cache_hits_steady_state_and_invalidates_only_dirty_row() {
     assert_eq!(cache.stats.row_misses, 40);
     assert_eq!(cache.stats.row_ptr_hits, 0);
 
-    // 稳态帧：全部 40 行零未命中直接指针命中。
+    // Steady-state frame: All 40 rows have zero misses, with only pointer hits.
     cache.begin_frame(&epoch);
     for row in &rows {
         assert!(cache.lookup_row(row, &[], (0, 0)).is_some());
@@ -166,7 +168,7 @@ fn row_cache_hits_steady_state_and_invalidates_only_dirty_row() {
     assert_eq!(cache.stats.row_ptr_hits, 40);
     assert_eq!(cache.stats.row_misses, 40);
 
-    // 模拟单字符输入：只有第 17 行替换为新 Arc，其余 39 行继续指针命中。
+    // Simulated single-character input: Only line 17 is replaced with the new Arc; the remaining 39 lines continue to have pointer hits.
     let mut next_rows = rows.clone();
     next_rows[17] = make_row(17, 17, "line-17-typed-character!");
     cache.begin_frame(&epoch);
@@ -185,7 +187,7 @@ fn row_cache_hits_steady_state_and_invalidates_only_dirty_row() {
     assert_eq!(cache.stats.row_ptr_hits, 79);
 }
 
-/// 垂直滚动一行后，上移的 39 行通过 `Arc::as_ptr` 索引直接命中，仅新底行需要重建。
+/// After scrolling down one row, the 39 rows that were moved up are directly accessible via the `Arc::as_ptr` index. Only the bottom new row requires reloading.
 ///
 /// @author kongweiguang
 #[test]
@@ -211,7 +213,7 @@ fn row_cache_reuses_scrolled_rows_by_arc_pointer() {
         );
     }
 
-    // 整体上滚 1 行并保留原 `runs` Arc，仅底部出现新行。
+    // Scroll down 1 line in total, while keeping the original `runs` Arc intact. Only the bottom line will be replaced with the new content.
     let mut scrolled: Vec<TerminalRow> = initial
         .iter()
         .skip(1)
@@ -241,7 +243,7 @@ fn row_cache_reuses_scrolled_rows_by_arc_pointer() {
     assert_eq!(cache.stats.row_ptr_hits, 9);
 }
 
-/// 字体度量、调色板或列数变化会立即重置 epoch；覆盖区间变化只失效对应单行。
+/// Changes in font size, color palette, or number of columns will immediately reset the epoch value. Changes within the overlapping range only affect the corresponding row(s).
 ///
 /// @author kongweiguang
 #[test]
@@ -263,7 +265,7 @@ fn row_cache_respects_epoch_overlay_and_content_fallback_invalidation() {
     cache.begin_frame(&epoch);
     cache.insert_row(0, 24, make_cached_entry(&row, Vec::new(), false, None));
 
-    // 不同 Arc 但内容字节一致：触发内容回退命中并升级强引用指针。
+    // Different Arcs, but consistent content bytes: This triggers a fallback hit and upgrades the strong reference pointer.
     let cloned_arc_row = make_row(0, 0, "hello world");
     cache.begin_frame(&epoch);
     assert!(cache.lookup_row(&cloned_arc_row, &[], (0, 0)).is_some());
@@ -275,7 +277,7 @@ fn row_cache_respects_epoch_overlay_and_content_fallback_invalidation() {
         "回退命中后应升级为下一帧 O(1) 指针命中"
     );
 
-    // 同一行覆盖层改变必须失效。
+    // Any changes to the overlay layer within the same row must be ineffective.
     let overlay_span = vec![CellOverlaySpan {
         start_column: 0,
         end_column: 5,
@@ -289,13 +291,13 @@ fn row_cache_respects_epoch_overlay_and_content_fallback_invalidation() {
             .is_none()
     );
 
-    // 调色板改变必须重置整个行缓存 epoch。
+    // The change in the palette must reset the entire line cache epoch.
     let light_epoch = base_epoch(80, light_palette);
     cache.begin_frame(&light_epoch);
     assert_eq!(cache.live_entry_count(), 0);
     assert_eq!(cache.stats.epoch_resets, 2);
 
-    // 含缩放 PUA 图标的行在原点相位变更时失效，普通行不受位移影响。
+    // Rows containing the zoomable PUA icons become ineffective when the origin phase changes. Regular rows, however, are not affected by such displacements.
     let plain_row = make_row(1, 1, "plain");
     let icon_row = make_row(2, 2, "\u{f114}");
     cache.insert_row(
@@ -314,7 +316,7 @@ fn row_cache_respects_epoch_overlay_and_content_fallback_invalidation() {
     assert!(cache.lookup_row(&icon_row, &[], (101, 200)).is_none());
 }
 
-/// 连续大量新行流入时缓存规模严格受上限约束，不会随 scrollback 无界增长。
+/// When a large number of new rows are inserted continuously, the size of the cache is strictly limited by certain upper limits. It cannot grow indefinitely due to scrollbacks.
 ///
 /// @author kongweiguang
 #[test]
@@ -345,7 +347,7 @@ fn row_cache_eviction_keeps_entry_count_bounded() {
     );
 }
 
-/// `spans_for_row_into` 与 `text_overlay_segments_into` 复用缓冲后结果与原分配 API 完全一致。
+/// After the `spans_for_row_into` and `text_overlay_segments_into` are reused in the buffer, the result is exactly the same as that obtained through the original allocation method.
 ///
 /// @author kongweiguang
 #[test]
@@ -394,7 +396,7 @@ fn reusable_overlay_helpers_match_allocating_api_and_keep_capacity() {
     assert_eq!(scratch.row_spans.capacity(), cap_before);
 }
 
-/// 连续选区路径缓存命中判断覆盖区间、画布尺寸、字宽行高与颜色。
+/// The decision regarding whether the continuous selection path cache is valid takes into account factors such as the area covered by the cache, the size of the canvas, the width and height of the text elements, as well as the color of the text.
 ///
 /// @author kongweiguang
 #[test]
@@ -427,7 +429,7 @@ fn selection_path_cache_matches_only_exact_geometry_and_spans() {
     assert!(!cached.matches(&spans, style));
 }
 
-/// `TerminalPaneView` 稳定元素 ID、会话身份与度量判等回归（无需实例化完整 `RootView`）。
+/// `TerminalPaneView` Stable element ID, session identity, and metric evaluation for regression purposes (no need to instantiate the complete `RootView`).
 ///
 /// @author kongweiguang
 #[test]

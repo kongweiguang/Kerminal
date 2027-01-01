@@ -1,4 +1,4 @@
-//! GPUI 设置导航与 main 搜索目录的投影回归。
+//! GPUI sets the projection of navigation and the main search directory for regression.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use super::{
     resolve_navigation_search_selection,
 };
 
-/// 关键词搜索同时匹配中文、英文标签和多词设置名称，空白查询不改变页面。
+/// Key word searches can match Chinese and English tags as well as multi-word configurations. Empty queries will not affect the page's appearance.
 /// @author kongweiguang
 #[test]
 fn navigation_search_matches_bilingual_and_multiword_queries() {
@@ -19,7 +19,7 @@ fn navigation_search_matches_bilingual_and_multiword_queries() {
     assert!(!matches_navigation_query(keywords, "vault"));
 }
 
-/// 默认导航保留原有页面顺序并加入唯一的 Profile 管理入口。
+/// By default, the navigation order remains unchanged, but a unique profile management entry is added to the system.
 /// @author kongweiguang
 #[test]
 fn navigation_exposes_profile_and_existing_pages_in_order() {
@@ -50,7 +50,7 @@ fn navigation_exposes_profile_and_existing_pages_in_order() {
     );
 }
 
-/// 搜索目录跟随现有设置面板；不再暴露已移除的渲染选项，基础外观与工具栏设置仍可定位。
+/// The search directory follows the existing settings panel; the removed rendering options are no longer exposed, and the basic appearance and toolbar settings can still be located.
 /// @author kongweiguang
 #[test]
 fn main_search_targets_cover_each_settings_page() {
@@ -120,7 +120,7 @@ fn main_search_targets_cover_each_settings_page() {
     }
 }
 
-/// 具体字段搜索最多展示八项；精确结果不被空查询时的分类条目抢占。
+/// For specific field searches, up to eight items can be displayed. However, precise results will not be prioritized over those that result from empty queries.
 /// @author kongweiguang
 #[test]
 fn search_filters_pages_and_caps_results_at_eight() {
@@ -136,7 +136,7 @@ fn search_filters_pages_and_caps_results_at_eight() {
     assert_eq!(sftp[0].section, PreferencesSection::Sftp);
 }
 
-/// 应用配色和终端配色是两个可独立定位的设置入口。
+/// Application-specific color settings and terminal-level color configurations are two separate sections where settings can be configured independently.
 ///
 /// @author kongweiguang
 #[test]
@@ -160,7 +160,7 @@ fn app_palette_search_finds_the_application_appearance() {
     }
 }
 
-/// MCP 和关于均作为设置页始终可搜索；服务缺失只影响状态，不替换为跳往其它工作区。
+/// Both MCP and related settings can always be searched from the settings page. The absence of a service only affects the status, and it does not result in a redirection to another workspace.
 /// @author kongweiguang
 #[test]
 fn mcp_and_about_search_stay_inside_the_settings_pages() {
@@ -197,7 +197,7 @@ fn mcp_and_about_search_stay_inside_the_settings_pages() {
     }
 }
 
-/// 搜索关闭终端确认相关中英文关键词应直达终端“操作与连接”区块，避免用户找不到已有开关。
+/// If the search function is turned off, make sure that the relevant Chinese and English keywords are directly located in the “Operations and Connections” section. This will help users easily find the appropriate switches without any confusion.
 ///
 /// @author kongweiguang
 #[test]
@@ -232,7 +232,7 @@ fn terminal_close_confirmation_search_locates_interaction_panel() {
     }
 }
 
-/// 扩展分类收回设置弹框后，常用中英文关键词都应定位到同一内嵌页面。
+/// After the extension classification and retrieval settings are configured, both common Chinese and English keywords should be redirected to the same embedded page.
 /// @author kongweiguang
 #[test]
 fn extension_search_locates_the_settings_page() {
@@ -266,7 +266,7 @@ fn extension_search_locates_the_settings_page() {
     }
 }
 
-/// 页面搜索返回可定位卡片索引，搜索框清空后由 UI 负责执行切页和滚动。
+/// The page search returns a list of accessible cards. After the search results are cleared, the UI is responsible for handling pagination and scrolling operations.
 /// @author kongweiguang
 #[test]
 fn field_search_projects_the_selected_page_and_scroll_target() {
@@ -287,7 +287,7 @@ fn field_search_projects_the_selected_page_and_scroll_target() {
     assert_eq!(selection.scroll_index, Some(1));
 }
 
-/// 清空搜索后恢复包含 Profile 的页面导航。
+/// After clearing the search results, the page navigation that includes the “Profile” option will be restored.
 /// @author kongweiguang
 #[test]
 fn clearing_search_restores_page_navigation_with_profiles() {
@@ -323,7 +323,7 @@ fn clearing_search_restores_page_navigation_with_profiles() {
     assert_eq!(cleared.selected_target, None);
 }
 
-/// 工具栏独立设置页可由中英文关键词准确检索并定位。
+/// The toolbar configuration page can be easily found using keywords in both Chinese and English.
 ///
 /// @author kongweiguang
 #[test]

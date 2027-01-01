@@ -1,4 +1,4 @@
-//! 多级终端分屏投影与 GPUI Kit 原生比例拖拽组件。
+//! Multi-level terminal split pane projection and GPUI Kit native scaling drag-and-drop components.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ use crate::{
     theme::ThemeTokens,
 };
 
-/// 分屏叶子由 Root 注入真实终端画布；此组件不创建或销毁任何会话。
+/// The split pane is populated with the real terminal canvas by Root; this component does not create or terminate any sessions.
 pub(crate) type PaneRenderer = dyn for<'a> Fn(
         &PaneId,
         Option<SplitCandidateProbeContext>,
@@ -52,10 +52,10 @@ pub(crate) type PaneRenderer = dyn for<'a> Fn(
     ) -> gpui_kit::AnyElement
     + 'static;
 
-/// Pane 标题与会话操作目标由 Root 统一投影，不在组件中猜测终端来源。
+/// The title of the session and the target of the session operations are projected by Root together, without having to guess the terminal source within the component.
 pub(crate) type PaneTitleRenderer = dyn Fn(&PaneId) -> PaneHeaderProjection + 'static;
 
-/// 标题栏录制按钮的只读投影；活动态、忙碌态与格式均来自 Root 持有的真实日志服务状态。
+/// The recording button in the title bar is set to read-only mode. Its status, whether active or not, as well as its format, are all derived from the real log service status held by Root.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -66,7 +66,7 @@ pub(crate) struct PaneRecordingProjection {
     pub(crate) format: Option<SessionLogFormat>,
 }
 
-/// 标题栏仅展示稳定标题和来自 Root 的精确会话操作，不自行推导会话身份。
+/// The title bar only displays the stable title and precise session operations from Root. It does not derive the session identity on its own.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -77,16 +77,18 @@ pub(crate) struct PaneHeaderProjection {
     pub(crate) host_picker: Option<HostPickerPopoverProjection>,
     pub(crate) broadcast: PaneBroadcastProjection,
     pub(crate) recording: PaneRecordingProjection,
-    /// 会话已断开时标题栏显示固定状态标记；正文不插入状态条，连接后自动消失。
+    /// When the session is disconnected, a fixed status indicator is displayed in the title bar. The text does not include a status bar, and it disappears automatically after reconnection.
     pub(crate) session_disconnected: bool,
-    /// 候选分屏已进入失败态；标题徽标必须如实提示，不能继续宣称正在准备。
+    /// The candidate split pane has entered a failed state; the title badge must be displayed accurately, and no further claims that it is still in preparation should be made.
     pub(crate) candidate_failed: bool,
 }
 
-/// 标题栏会话操作来自当前服务观察；同一槽位切换重新连接或取消重新连接。
+/// The session operation in the title bar comes from the current service observation; switching to the same slot may result in reconnection or cancellation of reconnection.
 ///
-/// 断开状态不再占用一整行，避免终端正文被状态条挤压；无可用操作时仍保留
-/// 按钮槽位，使工具栏在会话生命周期切换时不发生横向跳动。
+/// The disconnected state no longer occupies an entire line, preventing the terminal text from
+/// being squeezed by the status bar. Even when there are no available operations, the button slot
+/// is still retained, ensuring that the toolbar does not shift horizontally during the session
+/// lifecycle.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -94,21 +96,21 @@ pub(crate) struct PaneSessionActionProjection {
     pub(crate) binding: UiSessionBinding,
     pub(crate) kind: PaneSessionActionKind,
     pub(crate) enabled: bool,
-    /// 仅用于区分“忙碌中”与“稳定可用”，不承载会话身份。
+    /// Used solely to distinguish between “busy” and “stably available”. It does not carry the identity of the session.
     pub(crate) busy: bool,
-    /// 取消重连必须回传发起时的 attempt，避免迟到点击取消新尝试。
+    /// To cancel a reconnection, it is necessary to return the attempt made at the beginning, to avoid canceling a new attempt due to lateness.
     pub(crate) attempt_id: Option<u64>,
-    /// 后台自动重连是否活跃（含退避等待与建连阶段）。
+    /// Whether the automatic reconnection in the background is active (including the stages of avoidance and establishment).
     pub(crate) auto_reconnecting: bool,
-    /// 自动重连当前尝试序号（从 1 开始；未开始为 0）。
+    /// Automatically reconnect to the current attempt number (starting from 1; 0 if no attempt has been made).
     pub(crate) attempt: u8,
-    /// 自动重连最大尝试次数。
+    /// The maximum number of attempts to reconnect automatically.
     pub(crate) max_attempts: u8,
-    /// 最近一次断线或重连失败的脱敏原因，用于悬停说明。
+    /// The reason for the deactivation due to the most recent disconnection or reconnection failure, used for hover description.
     pub(crate) last_error: Option<String>,
 }
 
-/// 标题栏唯一会话操作槽位的动作种类；运行和断开状态都表达“重新连接”。
+/// The action type of the unique session operation slot in the title bar; both running and disconnected states indicate "reconnecting".
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -117,7 +119,7 @@ pub(crate) enum PaneSessionActionKind {
     CancelReconnect,
 }
 
-/// Root 对未提交 CreatePane 的只读身份投影；candidate 只改变画面，不取得 session owner。
+/// The Root represents a read-only identity for those who have not yet submitted the CreatePane request. Candidates only modify the interface without becoming the session owner.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SplitCandidatePreview {
     pub(crate) operation_id: String,
@@ -126,7 +128,7 @@ pub(crate) struct SplitCandidatePreview {
     pub(crate) pane_id: PaneId,
 }
 
-/// Canvas 发回 Root 的精确同代测量回执；Root 仍需重验 controller 与运行态 owner。
+/// Canvas sends back precise measurement reports from the Root; the Root still needs to recheck the status of the controller and the running owner.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SplitCandidateMeasurement {
     pub(crate) preview: SplitCandidatePreview,
@@ -134,7 +136,7 @@ pub(crate) struct SplitCandidateMeasurement {
     pub(crate) size: TerminalSize,
 }
 
-/// Candidate Canvas 用从根到目标 split 的同帧几何路径确认可启动网格。
+/// The Candidate Canvas uses the geometric path from the root to the target node to determine which grids are ready to be activated.
 #[derive(Clone)]
 pub(crate) struct SplitCandidateProbeContext {
     pub(crate) preview: SplitCandidatePreview,
@@ -142,7 +144,7 @@ pub(crate) struct SplitCandidateProbeContext {
     pub(crate) ancestors: Vec<SplitResizerAncestorProbe>,
 }
 
-/// 每层 split 都携带 resizer 状态和全部直系 slot，供 Canvas defer 后统一核验同一帧。
+/// Each layer of splits carries information about the resizer and all associated slots. This allows Canvas to verify the same frame after deferment occurs.
 #[derive(Clone)]
 pub(crate) struct SplitResizerAncestorProbe {
     pub(crate) split_id: String,
@@ -155,13 +157,13 @@ pub(crate) struct SplitResizerAncestorProbe {
 
 type PaneBoundsCache = Rc<RefCell<HashMap<PaneId, (u64, Bounds<Pixels>)>>>;
 
-/// 仅保留 candidate 分支各层 split 的同帧几何快照；不持有布局或终端资源。
+/// Only the geometric snapshots of the splits at each level of the candidate branch are retained; no layout or terminal resources are held.
 struct CandidateMeasureFrame {
     group_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     child_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
 }
 
-/// 纯用户交互意图由 Root 校验后交给 WorkspaceService 处理。
+/// The pure user interaction intentions are verified by the Root module and then processed by the WorkspaceService.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspacePaneEvent {
     Activate(PaneId),
@@ -181,16 +183,16 @@ pub enum WorkspacePaneEvent {
         before: bool,
         request_generation: u64,
     },
-    /// 目标选择由 Root 的当前 Tab 运行态维护，不写入持久分屏布局。
+    /// The target selection is maintained by the current running state of the Root tab, and no persistent split pane layout is written.
     ToggleBroadcastTarget {
         pane_id: PaneId,
     },
-    /// 群发栏关闭后保留同一槽位的重新打开入口，避免窄分屏增加一组工具按钮。
+    /// After the group posting section is closed, keep the entry point for reopening in the same slot to avoid adding additional tool buttons in the narrow split pane.
     ShowBroadcast {
         pane_id: PaneId,
     },
     Close(PaneId),
-    /// 只由关闭按钮自己的原生键盘 click 生成；瞬时焦点来源由 Root 核对后归一为 Close，不进入资源或持久模型。
+    /// It is generated solely by the click event of the close button itself. The focus is immediately set to “Close” after being processed by the Root component. It does not enter any resources or persistent models.
     CloseFromKeyboard {
         pane_id: PaneId,
         close_focus: FocusHandle,
@@ -205,7 +207,7 @@ pub enum WorkspacePaneEvent {
     },
 }
 
-/// 顶栏会话动作冻结渲染时的 session 身份与 attempt，避免迟到点击作用于同 PaneId 的新会话。
+/// During the render process, freeze the session identity and attempt of the top-bar session actions. This prevents late-clicking effects from affecting new sessions with the same PaneId.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -216,7 +218,7 @@ pub(crate) struct WorkspacePaneSessionActionEvent {
     pub(crate) attempt_id: Option<u64>,
 }
 
-/// 页头“更多终端操作”菜单的强类型动作；既复用统一快捷键分发，也承载导出和录制入口，不污染持久快捷键表。
+/// The "More Terminal Operations" menu item in the page header allows for the execution of strongly typed actions. It utilizes the same unified shortcut keys, and also provides interfaces for exporting and recording data. This approach prevents any contamination of the persistent shortcut key table.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -227,8 +229,9 @@ pub(crate) enum PaneMoreAction {
     OpenRecordings,
 }
 
-/// 页头“更多终端操作”下拉菜单发出的类型化动作意图；固定触发时的 pane 身份，
-/// 经 `WorkspaceRender` 直达 Root 统一分发，不侵入持久化布局 reducer。
+/// The typed actions intended by the "More Terminal Operations" dropdown menu at the page header;
+/// the pane identity is fixed during triggering, and is directly distributed to the Root through
+/// `WorkspaceRender` without interfering with the persistent layout reducer.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -237,7 +240,7 @@ pub(crate) struct WorkspacePaneTerminalActionEvent {
     pub(crate) action: PaneMoreAction,
 }
 
-/// 页头录制按钮支持左键一键启停与右键选格式/管理记录，所有动作都绑定当前 pane 身份。
+/// The record button at the top of the page allows users to start or stop recording with left-click, and to select recording formats or manage existing recordings using right-click. All actions are tied to the current user identity.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,7 +252,7 @@ pub(crate) enum PaneRecordingAction {
     OpenDirectory,
 }
 
-/// 页头录制按钮发出的类型化事件；由 Root 验证同代 session 绑定后调用日志与目录服务。
+/// A standardized event is emitted by the "Record at Header" button. This event is called upon to update logs and directory services after the Root verifies the binding between sessions of the same generation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -258,18 +261,18 @@ pub(crate) struct WorkspacePaneRecordingEvent {
     pub(crate) action: PaneRecordingAction,
 }
 
-/// 多级布局组件只保留 Root 发布的结构、焦点投影与 terminal canvas renderer。
+/// The multi-level layout component only retains the structure published by the Root component, as well as the focus projection and terminal canvas renderer.
 pub struct WorkspacePanes {
     layout: TerminalLayoutNode,
     layout_generation: u64,
     active_pane: PaneId,
-    /// 放大只属于当前标签的运行态，绝不改变布局树或其它 pane 的会话。
+    /// The zoom function only affects the running state of the current tab, and never changes the layout tree or the session of other panes.
     zoomed_pane: Option<PaneId>,
     resizable_states: HashMap<String, Entity<ResizableState>>,
     candidate_preview: Option<SplitCandidatePreview>,
     candidate_split_id: Option<String>,
     candidate_seed_extent: Option<Pixels>,
-    /// 只在候选尚未测量完成时抑制分隔线拖拽；它不再屏蔽标题栏或取消入口，避免卡住后无法收尾。
+    /// The separator line can only be dragged when the candidate has not been measured yet. It no longer blocks the title bar or cancels the entry, preventing any delays in completing the task.
     candidate_interaction_locked: bool,
     pane_bounds: PaneBoundsCache,
     pane_renderer: Box<PaneRenderer>,
@@ -281,14 +284,16 @@ impl EventEmitter<WorkspacePaneSessionActionEvent> for WorkspacePanes {}
 impl EventEmitter<WorkspacePaneTerminalActionEvent> for WorkspacePanes {}
 impl EventEmitter<WorkspacePaneRecordingEvent> for WorkspacePanes {}
 
-/// 分屏叶子表面样式集中解析，避免激活态在透明或壁纸窗口下重新铺出整块面板蒙版。
+/// The styles on the split pane surface are analyzed in detail to prevent the activation state from reappearing as a full panel mask under transparent or wallpaper windows.
 ///
-/// 所有分屏共用工作区材质，焦点只通过一圈低透明度强调色外框表达；
-/// 外框在 render_pane 中固定为 1px，切换激活 pane 时终端网格与分屏比例不重排；
-/// 拖拽落点反馈仍沿用既有的 2px 强调边框，不并入常态表面。
+/// All split panes share the same workspace material, with the focus only indicated by a
+/// low-transparency accent border. The border is fixed at 1px in the render_pane, and when
+/// switching between active panes, the terminal grid and split pane proportions do not rearrange.
+/// The drag drop feedback still uses the existing 2px accent border, without being incorporated
+/// into the normal surface.
 ///
 /// @author kongweiguang
-/// 分屏描边样式由主色板投影；底色交由页头和终端正文各自绘制，避免透明窗口下重复累加。
+/// The split pane stroke style is projected from the main color palette; the background color is drawn separately by the page header and the terminal text, to avoid duplicate accumulation under a transparent window.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -297,7 +302,7 @@ struct PaneSurfaceStyle {
 }
 
 impl PaneSurfaceStyle {
-    /// 激活态只改变描边颜色而不是底色，避免 selected 实色在浅色板上过重、深色板上发灰。
+    /// In the activated state, only the color of the outline is changed, while the background color remains unchanged. This prevents bright colors from appearing too prominent on light-colored backgrounds, or from becoming dull when used on dark-colored surfaces.
     ///
     /// @author kongweiguang
     fn resolve(theme: ThemeTokens, active: bool) -> Self {
@@ -312,7 +317,7 @@ impl PaneSurfaceStyle {
 }
 
 impl WorkspacePanes {
-    /// 注入已校验布局、真实标题和画布 renderer；持久结构仍由 WorkspaceService 管理。
+    /// The verified layout, actual title, and canvas renderer have been injected; the persistent structure is still managed by WorkspaceService.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -343,9 +348,9 @@ impl WorkspacePanes {
         }
     }
 
-    /// 切换 committed 或 view-only candidate 投影；锁只抑制 pending 期分隔线拖拽，不参与 candidate 身份判断。
+    /// Switch between committed or view-only projection modes. The lock mechanism only prevents the dragging of pending separator lines; it does not participate in the determination of which projection mode to use.
     ///
-    /// source_bounds 必须来自切换前同一 layout generation 的实际 pane prepaint。
+    /// The sourceBounds must come from the actual pane prepaint during the same layout generation before the switch occurred.
     ///
     /// @author kongweiguang
     pub(crate) fn set_projection(
@@ -360,7 +365,7 @@ impl WorkspacePanes {
         let previous_generation = self.layout_generation;
         let structure_changed = !same_layout_structure(&self.layout, &layout);
         if structure_changed {
-            // ResizableState 由 GPUI 按 element ID 缓存；拓扑变更时换 key，防止复用其他 Tab 的拖拽状态。
+            // The ResizableState is cached by GPUI based on the element ID. When the topology changes, the key is updated to prevent the reuse of the dragging state from other tabs.
             self.layout_generation = self.layout_generation.wrapping_add(1);
             self.resizable_states.clear();
             self.pane_bounds.borrow_mut().clear();
@@ -402,14 +407,14 @@ impl WorkspacePanes {
         cx.notify();
     }
 
-    /// 光标、临时字号或键盘覆盖层改变时只重绘 pane 内容，不重建布局或会话。
+    /// When the cursor, temporary font size, or keyboard overlay changes, only the content of the pane is redrawn, without reconfiguring the layout or session.
     ///
     /// @author kongweiguang
     pub(crate) fn invalidate_pane_contents(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }
 
-    /// 只改变视图投影；候选分屏尚未提交时不能隐藏其测量与取消入口。
+    /// Only the view projection is changed; the candidate split pane cannot hide its measurement and cancel entries when it has not been submitted yet.
     ///
     /// @author kongweiguang
     pub(crate) fn toggle_pane_zoom(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) -> bool {
@@ -429,7 +434,7 @@ impl WorkspacePanes {
         true
     }
 
-    /// 键盘按领域比例提交后重建 Kit 的尺寸缓存，避免控件继续沿用旧拖拽像素。
+    /// After the keyboard is submitted in proportional dimensions for each area, the size cache of the Kit is recreated. This prevents the controls from continuing to use the old drag-and-drop pixels.
     ///
     /// @author kongweiguang
     pub(crate) fn reset_resizable_after_keyboard(&mut self, cx: &mut Context<Self>) {
@@ -439,12 +444,12 @@ impl WorkspacePanes {
         cx.notify();
     }
 
-    /// 读取最后一次真实 pane card prepaint，Root 用于把 candidate seed 绑定到来源视口。
+    /// Read the last valid pane card prepaint. The Root component is used to associate the candidate seed with the source viewport.
     pub(crate) fn measured_pane_bounds(&self, pane_id: &PaneId) -> Option<(u64, Bounds<Pixels>)> {
         self.pane_bounds.borrow().get(pane_id).copied()
     }
 
-    /// 确认预览身份与拓扑代次仍一致，防止 pane ID 重用或迟到测量启动旧布局。
+    /// Confirm that the preview identity is still consistent with the topology generation, to prevent the reuse of pane IDs or the initiation of outdated layouts due to delayed measurements.
     pub(crate) fn candidate_matches(
         &self,
         preview: &SplitCandidatePreview,
@@ -455,8 +460,10 @@ impl WorkspacePanes {
             && self.candidate_split_id.is_some()
     }
 
-    /// 递归绘制 split 树并在候选分支逐层累加同帧探针；只测实际祖先路径，避免猜测 Kit 几何。
-    /// 相邻分屏各留 2px 合成紧凑分隔带；嵌套布局不叠加外边距，确保与上方工具栏对齐。
+    /// Recursively draw the split tree and accumulate probe data at each level for candidate
+    /// branches. Only measure the actual ancestor paths to avoid guessing the geometry of the Kit.
+    /// Leave a 2px gap between adjacent split panes to create a compact separation zone. Nested
+    /// layouts do not overlap with outer margins, ensuring proper alignment with the toolbar above.
     ///
     /// @author kongweiguang
     fn render_node(
@@ -523,7 +530,7 @@ impl WorkspacePanes {
                     SplitDirection::Vertical => v_resizable(resizer_key),
                 }
                 .with_state(&state);
-                // Candidate resize 只允许临时改 Kit 视图；不能把 view-only preview 写回已提交布局。
+                // The candidate resize only allows temporary changes to the Kit view; it is not possible to write the view-only preview back into the submitted layout.
                 if !candidate_split
                     && self.candidate_preview.is_none()
                     && !self.candidate_interaction_locked
@@ -580,8 +587,10 @@ impl WorkspacePanes {
                         });
                     let before = if index == 0 { 0. } else { 2. };
                     let after = if index + 1 == children.len() { 0. } else { 2. };
-                    // 分屏之间 4px 间隔改用与终端卡片互不重叠的单层工作区边带填充，
-                    // 避免透明窗口下露出无底色的空洞竖条/横条，同时保持 `measure_frame` 外框与子区域几何完全一致。
+                    // For the split pane boundaries, use a 4px gap that does not overlap with the
+                    // terminal cards. This ensures that there are no empty vertical or horizontal
+                    // bars visible under transparent windows. At the same time, maintain the
+                    // geometric consistency between the `measure_frame` border and the sub-area.
                     let mut panel_slot = match direction {
                         SplitDirection::Horizontal => div()
                             .size_full()
@@ -673,12 +682,19 @@ impl WorkspacePanes {
         }
     }
 
-    /// 每个叶子提供圆角终端卡片；标题只占剩余宽度并截断，避免窄分屏把控制区和正文挤变形。
-    /// 关闭与目标勾选不冒泡激活 pane；群发勾选与重新打开入口共用固定槽位，保持窄分屏控制区可达。
-    /// 键盘关闭只从按钮原生回调带回真实焦点来源，供 Root 在 ACK 后做受限交接。
-    /// 重连和目录换代只禁用固定分屏槽位，不插入占位文字或改变终端几何。
-    /// 候选创建期间同样保留整套标题按钮：只有分屏按钮临时禁用，启动状态用固定徽标表达，
-    /// 这样工具栏不横跳，且关闭/取消分屏的入口始终可达，不会出现测量卡住后无法收尾的情况。
+    /// Each leaf provides rounded-ended cards; the title occupies only the remaining width and is
+    /// truncated to avoid squeezing the control area and text in narrow split panes. Uncheck the
+    /// “no bubbling activation” option for the target; uncheck “group sending” and “reopen
+    /// entrance” to share a fixed slot, ensuring the control area in narrow split panes remains
+    /// accessible. When the keyboard is turned off, only the native callback from the button
+    /// provides the actual focus source, allowing the Root to perform limited transitions after
+    /// ACK. Reconnect and directory replacement only disable the fixed split pane slots, without
+    /// inserting placeholder text or changing the geometry of the terminals. During candidate
+    /// creation, the entire set of title buttons is retained: only the split pane buttons are
+    /// temporarily disabled, and the startup state is indicated by a fixed logo. This ensures that
+    /// the toolbar does not jump horizontally, and the entry for turning off/canceling the split
+    /// pane is always accessible, preventing any situations where measurements get stuck and
+    /// prevent proper cleanup.
     ///
     /// @author kongweiguang
     fn render_pane(
@@ -705,8 +721,11 @@ impl WorkspacePanes {
         let active = *pane_id == self.active_pane;
         let surface = PaneSurfaceStyle::resolve(theme, active);
 
-        // 候选创建期间分屏入口只禁用、不消失：保持槽位不变可避免窄分屏横向跳动，
-        // 同时关闭按钮继续可用，用户在测量或连接迟迟不收敛时始终能取消这次分屏。
+        // During the candidate creation period, the split pane entry is only disabled and does not
+        // disappear. Keeping the slot unchanged can prevent the narrow split pane from shifting
+        // horizontally. At the same time, the cancel button remains available. Users can always
+        // cancel the split pane when the measurement or connection process fails to progress
+        // smoothly.
         let split_enabled = header_projection.split_enabled && !preview_locked;
         let split_disabled_reason = if preview_locked {
             crate::locale::text(
@@ -737,7 +756,7 @@ impl WorkspacePanes {
                     theme.muted
                 })
                 .text_size(px(12.))
-                // 群发勾选属于已有会话的目标选择；候选 pane 尚无会话，只让其它 pane 的槽位保持不动。
+                // Sending selections for targets that are already part of a session is allowed; the candidate pane does not have any sessions yet, so only the slots in other panes remain unchanged.
                 .children((pane_count >= 2 && !candidate_pane).then(|| {
                     pane_broadcast_control(pane_id.clone(), header_projection.broadcast, cx)
                 }))
@@ -769,8 +788,11 @@ impl WorkspacePanes {
         }
 
         if candidate_pane {
-            // 用固定宽度的短徽标代替整句占位，避免提示语挤走右侧操作按钮。
-            // 失败态继续显示“准备中”会误导用户等待，因此按真实运行阶段切换文案与颜色。
+            // Replace the entire sentence with a short logo of fixed width, to avoid the prompt
+            // text crowding out the operation buttons on the right side. Continuing to display
+            // "Preparing" in the failed state can mislead users into waiting for the process to
+            // complete. Therefore, the text and colors should be switched according to the actual
+            // running stage.
             let (badge_label, badge_color) = if header_projection.candidate_failed {
                 (
                     crate::locale::text("启动失败", "Start failed"),
@@ -888,7 +910,7 @@ impl WorkspacePanes {
             );
         }
 
-        // 候选 pane 的关闭就是撤销这次未提交的分屏；Root 会先取消创建再回收占位。
+        // Closing the candidate pane means canceling the unsent split pane; The Root will first cancel the creation and then reclaim the placeholder.
         let close_label = if candidate_pane {
             crate::locale::text("取消分屏", "Cancel split")
         } else if pane_count > 1 {
@@ -903,7 +925,7 @@ impl WorkspacePanes {
                 .icon(IconName::Close)
                 .w(px(22.))
                 .h(px(22.))
-                // 窄分屏先压缩标题而不是按钮，保证关闭/取消入口始终留在标题栏内。
+                // In the narrow split pane, the title is compressed first, rather than the buttons. This ensures that the close/cancel icons always remain within the title bar.
                 .flex_none()
                 .accessibility_label(close_label.clone())
                 .tooltip(close_label)
@@ -911,7 +933,7 @@ impl WorkspacePanes {
                 .on_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     if event.is_keyboard() {
-                        // GPUI 已核对按钮的按下/释放焦点代次；只在这个关闭回调读取来源，不接受 Root 对任意按钮的猜测。
+                        // GPUI has checked whether the focus has been moved between buttons when buttons are pressed/released. Only this closed callback is used to read the source, and Root cannot guess any buttons at will.
                         if let Some(close_focus) = window.focused(cx) {
                             cx.emit(WorkspacePaneEvent::CloseFromKeyboard {
                                 pane_id: pane_for_close.clone(),
@@ -981,7 +1003,7 @@ impl WorkspacePanes {
     }
 }
 
-/// 页头“更多终端操作”菜单项描述，用于渲染与单元测试共享同一份分组定义。
+/// Description of the "More Terminal Operations" menu item at the top of the page, used for rendering a group definition that is shared with unit tests.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -992,8 +1014,10 @@ struct PaneMoreMenuEntry {
     enabled: bool,
 }
 
-/// 按“会话与查找 / 分屏与视图 / 保存与清理”三组生成精简且全闭环的分屏页头菜单项；
-/// 单分屏或候选测量期仅禁用多分屏项而不增减菜单条目，保持菜单肌肉记忆稳定。
+/// Generate streamlined and end-to-end split pane header menu items based on three groups: "Session
+/// and Search / Split Pane and View / Save and Cleanup". For single split pane or candidate
+/// measurement periods, only multi-split pane options are disabled, without adding or removing menu
+/// entries, maintaining a stable menu muscle memory.
 ///
 /// @author kongweiguang
 fn pane_more_menu_groups(
@@ -1073,8 +1097,11 @@ fn pane_more_menu_groups(
     ]
 }
 
-/// 分屏页头右侧的独立录制控制位：未录制时为安静 22×22 图标按钮，左键一键开始 `.log` 录制；
-/// 录制中切换为醒目红点胶囊，左键一键停止；右键始终提供格式选择、录制记录与目录入口。
+/// The independent recording control button on the right side of the split pane header: When not in
+/// recording mode, it displays a 22×22 icon button with a quiet state. Clicking the button once
+/// starts `.log` recording. During recording, it transforms into a prominent red dot capsule;
+/// clicking the button once stops the recording. The right-click option always provides options for
+/// format selection, recording records, and access to the directory.
 ///
 /// @author kongweiguang
 fn pane_recording_button(
@@ -1124,8 +1151,10 @@ fn pane_recording_button(
     if recording.pending {
         trigger = trigger.w(px(22.)).icon(Spinner::new());
     } else if recording.active {
-        // 录制中胶囊通过 ButtonCustomVariant 声明 hover/active 颜色，避免在 Kit Button
-        // 上直接调用 InteractiveElement::hover 占满 GPUI hover 槽，导致渲染期二次设置 panic。
+        // During the recording process, the capsule declares hover/active colors through
+        // ButtonCustomVariant. This prevents the direct invocation of InteractiveElement::hover on
+        // the Kit Button, which could cause panics due to repeated setting during the rendering
+        // phase.
         let recording_variant = ButtonCustomVariant::new(cx)
             .color(theme.error.opacity(0.38))
             .foreground(theme.error)
@@ -1275,7 +1304,7 @@ fn pane_recording_button(
         })
 }
 
-/// 分屏页头“更多终端操作”菜单的状态快照，消除 `pane_more_actions_button` 多参抑制。
+/// The status snapshot of the "More Terminal Operations" menu on the split pane page, eliminating `pane_more_actions_button` multi-parameter suppression.
 ///
 /// @author kongweiguang
 struct PaneMoreMenuState {
@@ -1286,8 +1315,10 @@ struct PaneMoreMenuState {
     recording_available: bool,
 }
 
-/// 分屏页头右侧唯一 22×22 `···` 渐进展开菜单，不新增工具栏行也不挤占标题空间；
-/// 点击项发射固定 `PaneId` 的类型化动作事件，由宿主先聚焦确认再复用统一分发入口。
+/// On the right side of the split pane header, there is a unique 22×22 `···` progressive expansion
+/// menu. It does not add any new toolbar rows nor occupies any space for the title. Clicking on the
+/// items triggers a typed action event of type `PaneId`. The host first focuses on it before
+/// reusing the unified distribution entry point.
 ///
 /// @author kongweiguang
 fn pane_more_actions_button(
@@ -1349,7 +1380,7 @@ fn pane_more_actions_button(
         })
         .auto_flip();
 
-    // 阻止点击冒泡到外层 pane 卡片，避免展开菜单时误触普通卡片 Activate。
+    // Prevent clicks from being routed to the outer panel cards. This helps avoid accidentally clicking on regular cards when the menu is displayed. Enable this feature if needed.
     div()
         .id(format!("pane-more-actions-slot-{}", pane_id.as_str()))
         .flex_none()
@@ -1357,7 +1388,7 @@ fn pane_more_actions_button(
         .child(trigger)
 }
 
-/// 勾选和重新打开共用 22px 命中区；回调只提交意图，阻止冒泡以保留“当前目标”的原焦点语义。
+/// Check and re-enable the shared 22px hit area. The callback function will only submit intentions, while bubbling is prevented to maintain the original focus semantics of “current target”.
 ///
 /// @author kongweiguang
 fn pane_broadcast_control(
@@ -1412,7 +1443,7 @@ fn pane_broadcast_control(
 }
 
 impl Render for WorkspacePanes {
-    /// 无效恢复布局展示可见错误；候选期不再覆盖整块透明盾，配色与工作台共享 main 投影。
+    /// The ineffective recovery layout causes visible errors; the candidate period no longer covers the entire transparent shield, and the color scheme shares the main projection with the workbench.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1434,8 +1465,11 @@ impl Render for WorkspacePanes {
                 .into_any_element();
         }
         let pane_count = self.layout.pane_ids().len();
-        // 候选测量期的输入隔离由分隔线与 pane 交互的按元素禁用来完成；覆盖整块工作区的盾会连
-        // 取消分屏和标题栏关闭一起吞掉，正是卡住后无法收尾的原因，因此不再使用。
+        // The input isolation for the candidate measurement period is achieved by prohibiting
+        // elements that interact with the pane using separators. The shield that covers the entire
+        // workspace will be canceled along with the split pane and title bar closure. This is
+        // precisely why cleanup cannot be carried out after the issue occurs, so this method is no
+        // longer used.
         if let Some(pane_id) = self.zoomed_pane.clone() {
             return self
                 .render_pane(&pane_id, pane_count, theme, None, window, cx)
@@ -1446,7 +1480,7 @@ impl Render for WorkspacePanes {
     }
 }
 
-/// 关闭放大 pane、退化为单 pane 或进入候选测量时解除放大；焦点导航跟随真实目标。
+/// The zoom effect is disabled when the enlarged panel is closed, or when the interface reverts to a single panel configuration. The focus also follows the actual target during navigation.
 ///
 /// @author kongweiguang
 fn zoom_for_projection(
@@ -1466,7 +1500,7 @@ fn zoom_for_projection(
 #[path = "../../tests/unit/workspace_pane_zoom_wp3b.rs"]
 mod zoom_tests;
 
-/// 以相邻 child 的稳定 ID 归一化 UI 实际尺寸，忽略 0、无穷与尚未布局完成的快照。
+/// Normalize the actual UI size using the stable ID of adjacent children, ignoring snapshots with IDs of 0, infinity, or those that have not been laid out yet.
 pub fn normalize_child_sizes(child_ids: &[String], pixels: &[Pixels]) -> Option<SplitLayoutSizes> {
     if child_ids.len() < 2 || child_ids.len() != pixels.len() {
         return None;
@@ -1495,7 +1529,7 @@ pub fn normalize_child_sizes(child_ids: &[String], pixels: &[Pixels]) -> Option<
     )
 }
 
-/// 从已校验的权重映射建立稳定初始比例，错误或缺失权重回退为均分显示。
+/// Establish a stable initial ratio based on the verified weight mappings. If there are errors or missing weights, they will be reverted to a uniform distribution.
 fn normalized_initial_sizes(child_ids: &[String], stored: Option<&SplitLayoutSizes>) -> Vec<f64> {
     let values = child_ids
         .iter()
@@ -1519,7 +1553,7 @@ fn normalized_initial_sizes(child_ids: &[String], stored: Option<&SplitLayoutSiz
     values.into_iter().map(|value| value / total).collect()
 }
 
-/// 使用既有 workspace v3 键规则关联比例和布局 child，不依赖绘制顺序生成身份。
+/// Use the existing workspace v3 key rules to associate proportions and layouts with children, without relying on the drawing order to generate identities.
 fn layout_child_id(node: &TerminalLayoutNode) -> String {
     match node {
         TerminalLayoutNode::Pane { pane_id } => pane_id.as_str().to_owned(),
@@ -1527,7 +1561,7 @@ fn layout_child_id(node: &TerminalLayoutNode) -> String {
     }
 }
 
-/// 找到包含 candidate pane 的直系 child，保持 Resizable slot 顺序与递归探针路径一致。
+/// Find a direct child node that contains the candidate pane, and maintain the order of the Resizable slot consistent with the recursive probe path.
 ///
 /// @author kongweiguang
 fn candidate_path_child_index(
@@ -1539,7 +1573,7 @@ fn candidate_path_child_index(
         .position(|child| child.contains_pane(candidate_pane_id))
 }
 
-/// 比较 split 拓扑但忽略 resize 比例，只有 pane/tree 结构变化才重建控件库的缓存状态。
+/// The split topology is compared, but the resizing ratios are ignored. Only when there are changes to the pane/tree structure will the cache status of the control library be recreated.
 fn same_layout_structure(first: &TerminalLayoutNode, second: &TerminalLayoutNode) -> bool {
     match (first, second) {
         (
@@ -1572,7 +1606,7 @@ fn same_layout_structure(first: &TerminalLayoutNode, second: &TerminalLayoutNode
     }
 }
 
-/// 找到直接将候选新 pane 与其来源分开的最深 resizable 节点，避免在祖先组上误测。
+/// Find the deepest resizable node that effectively separates the candidate new pane from its source, thereby avoiding incorrect measurements on ancestor groups.
 ///
 /// @author kongweiguang
 fn find_candidate_split_id(
@@ -1598,7 +1632,7 @@ fn find_candidate_split_id(
         .then(|| id.clone())
 }
 
-/// 确认候选 split 方向，供来源 slot 的真实逻辑尺寸选择相同轴向。
+/// Confirm the candidate split direction. It is necessary to ensure that the actual logical dimensions of the source slots match those of the target slot.
 ///
 /// @author kongweiguang
 fn candidate_split_direction(
@@ -1621,7 +1655,7 @@ fn candidate_split_direction(
     }
 }
 
-/// 将来源 pane 的同代真实逻辑 Bounds 投影到候选 split 轴，供 Kit 首帧按像素初始化。
+/// The source pane’s corresponding real-world logic boundaries are projected onto the candidate split axes, allowing for pixel-based initialization during the first frame of the game.
 ///
 /// @author kongweiguang
 fn axis_extent(bounds: Bounds<Pixels>, direction: SplitDirection) -> Pixels {
@@ -1631,7 +1665,7 @@ fn axis_extent(bounds: Bounds<Pixels>, direction: SplitDirection) -> Pixels {
     }
 }
 
-/// 用真实来源 slot 和候选比例避免 Kit 的默认大面板 basis；100px 下限沿用 Kit 面板约束。
+/// Use the real source slots and candidate ratios to avoid using Kit’s default large panel basis; the 100px minimum size is still subject to Kit’s panel constraints.
 ///
 /// @author kongweiguang
 fn initial_panel_sizes(extent: Pixels, ratios: &[f64]) -> Vec<Pixels> {
@@ -1645,7 +1679,7 @@ fn initial_panel_sizes(extent: Pixels, ratios: &[f64]) -> Vec<Pixels> {
         .collect()
 }
 
-/// 分屏方向只需携带领域方向和前后位置，供主按钮与右键菜单共用。
+/// The split pane only requires carrying the direction of the area and the front-back position, so that the main button and the right-click menu can share this information.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -1654,7 +1688,7 @@ struct SplitDirectionIntent {
     before: bool,
 }
 
-/// 按钮、焦点目标与反向菜单意图应来自同一 pane 快照。
+/// The button, the focused target, and the reverse menu intention should all come from the same snapshot.
 ///
 /// @author kongweiguang
 struct SplitButtonSpec {
@@ -1664,13 +1698,15 @@ struct SplitButtonSpec {
     tooltip: SharedString,
     pane_id: PaneId,
     enabled: bool,
-    /// 禁用原因由调用方给出：目录同步和分屏准备共用同一槽位，但不能互相冒充对方的提示。
+    /// The reason for disabling is provided by the caller: Directory synchronization and split pane preparation share the same slot, but they cannot impersonate each other.
     disabled_reason: SharedString,
     primary: SplitDirectionIntent,
 }
 
-/// 两个固定按钮各自确定分屏方向；右键只锚定主机列表，并冻结原 pane 与请求代次。
-/// 禁用状态同时阻止左键和弹层请求，避免外层 Popover 绕过 Button 的不可用状态。
+/// Two fixed buttons each determine the split pane direction; the right-click button only anchors
+/// the host list and freezes the original pane as well as the requesting generation. In disabled
+/// state, both left-click and popover requests are prevented, ensuring that the outer popover does
+/// not bypass the unavailable state of the button.
 ///
 /// @author kongweiguang
 fn split_button(
@@ -1751,11 +1787,15 @@ fn split_button(
     })
 }
 
-/// 重新连接与取消重连共用固定图标槽位，避免断开状态增加整行控件。
-/// 点击继续使用渲染时冻结的 binding/attempt，避免图标化改变会话身份校验；
-/// 手动重连与后台自动重连均可取消，取消收尾禁用操作并说明当前状态。
-/// 运行中与断开后使用同一入口；断开时按钮改用警示样式并配套标题栏标记，且仅断开或忙碌时进入 Tab 焦点环，
-/// 避免健康运行的终端误触重启按钮。
+/// Reconnect and canceling reconnection share the same icon slot to avoid adding additional
+/// controls during disconnection. Clicking to continue using a rendering-bound/attempt that is
+/// frozen prevents changes in session identity verification through icons. Both manual reconnection
+/// and automatic reconnection by the backend can be canceled. Canceling cleanup disables the
+/// operation and indicates the current status. The same interface is used for both running and
+/// disconnected states; when disconnected, the button changes to a warning style with a
+/// corresponding title bar indicator. Only when disconnected or busy does the Tab focus ring
+/// appear, preventing accidentally clicking the restart button on terminals that are still running
+/// smoothly.
 ///
 /// @author kongweiguang
 fn pane_session_action_button(
@@ -1819,7 +1859,7 @@ fn pane_session_action_button(
         ),
         None => crate::locale::text("当前没有可执行的会话操作", "No session action available"),
     };
-    // 只强调可执行的重新连接；取消重连沿用普通图标，避免把中断操作渲染成告警。
+    // Only the executable reconnection is emphasized; the cancel reconnection uses the same icon as normal, to avoid rendering interrupted operations as alarms.
     let emphasize =
         disconnected && enabled && matches!(kind, Some(PaneSessionActionKind::Reconnect));
     let mut button = Button::new(format!("pane-session-action-{}", pane_id.as_str())).compact();
@@ -1828,8 +1868,10 @@ fn pane_session_action_button(
     } else {
         button.ghost()
     };
-    // 忙碌态直接挂载 Spinner 而非静态 LoaderCircle：手动与自动重连期间按钮既保持旋转动效，
-    // 又不被 Button::loading 阻塞点击，从而稳定支持点击取消。
+    // In the busy state, it directly mounts Spinner instead of the static LoaderCircle. During
+    // manual and automatic reconnection, the button continues to have a rotating animation, and it
+    // is not blocked by Button::loading when clicked, thus providing stable support for canceling
+    // clicks.
     button = if busy {
         button.icon(Spinner::new())
     } else {
@@ -1857,8 +1899,11 @@ fn pane_session_action_button(
     button
 }
 
-/// 连接状态标记固定占用标题栏同一窄槽：重连中用中性色，断开用警示色，中文同为三字不致横向跳动；
-/// 详细重连进度与断线原因放在悬停提示中，不破坏标题栏布局。
+/// The status markers for connections occupy the same narrow space in the title bar. During
+/// reconnection, they use a neutral color, while during disconnection, they use a warning color.
+/// The Chinese characters are also arranged so that there is no horizontal overlap between them.
+/// Detailed information about the reconnection progress and the reasons for the disconnection are
+/// displayed in the hover prompts, without disrupting the layout of the title bar.
 ///
 /// @author kongweiguang
 fn pane_connection_badge(
@@ -1897,7 +1942,7 @@ fn pane_connection_badge(
     badge
 }
 
-/// 为标题栏连接状态标记生成悬停说明；仅使用后端已脱敏的进度与失败文案。
+/// Generate hover descriptions for the status indicators in the title bar; only use progress and failure messages that have been masked by the backend.
 ///
 /// @author kongweiguang
 fn pane_connection_badge_tooltip(
@@ -1937,7 +1982,7 @@ fn pane_connection_badge_tooltip(
     })
 }
 
-/// 分屏方向映射到不会暗示抽屉开合的固定图标，避免重绘后图形视觉反转。
+/// The split pane direction should be mapped to fixed icons that do not suggest the opening or closing of drawers, to avoid visual inversion of graphics after repainting.
 ///
 /// @author kongweiguang
 fn split_button_icon(direction: SplitDirection) -> IconName {
@@ -1947,7 +1992,7 @@ fn split_button_icon(direction: SplitDirection) -> IconName {
     }
 }
 
-/// 将主按钮或右键方向转换为相同类型化事件，始终保留菜单打开时的 PaneId。
+/// Convert the main button click or right-click action into a similar type of event. It’s important to keep the PaneId intact when the menu is open.
 ///
 /// @author kongweiguang
 fn split_event(pane_id: PaneId, intent: SplitDirectionIntent) -> WorkspacePaneEvent {
@@ -1958,7 +2003,7 @@ fn split_event(pane_id: PaneId, intent: SplitDirectionIntent) -> WorkspacePaneEv
     }
 }
 
-/// 显式目标选择保留触发按钮的方向与来源，不在菜单打开或选择行时激活终端 pane。
+/// The explicit target selection retains the direction and source of the trigger button. The terminal panel will not be activated when the menu is opened or items are selected.
 ///
 /// @author kongweiguang
 fn split_target_request_event(pane_id: PaneId, intent: SplitDirectionIntent) -> WorkspacePaneEvent {
@@ -1969,13 +2014,13 @@ fn split_target_request_event(pane_id: PaneId, intent: SplitDirectionIntent) -> 
     }
 }
 
-/// 分屏拖动预览只展示 Pane 标识，不克隆终端 Entity 或运行态资源。
+/// The split pane drag-and-drop preview only displays the Pane icon, without cloning terminal entities or running resources.
 struct PaneDragPreview {
     title: SharedString,
 }
 
 impl Render for PaneDragPreview {
-    /// 拖动卡片同步主窗口主题，拖拽不会闪烁到组件库默认配色。
+    /// Drag the card to synchronize the theme of the main window. The dragging process will not cause any flickering during the process of selecting the default color scheme for components.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx).for_workbench();
         div()

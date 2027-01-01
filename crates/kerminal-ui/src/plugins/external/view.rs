@@ -1,4 +1,4 @@
-//! 已校验原生视图的窗口线程投影，动态值只读取宿主持有的数据快照。
+//! Window-thread projection of validated native views; dynamic values only read host-held data snapshots.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::state::{BindingPath, ViewState, ViewStateError};
 
-/// 静态节点和每个实例的动态数据分离，避免远端更新替换正在编辑的草稿。
+/// Static nodes and per-instance dynamic data are separated, so remote updates never replace drafts being edited.
 pub struct NativeViewProjection {
     view: Arc<NativeView>,
     state: ViewState,
@@ -18,7 +18,7 @@ pub struct NativeViewProjection {
 }
 
 impl NativeViewProjection {
-    /// 视图结构必须预先校验；打开新实例时每个实例拥有独立草稿与分页缓存。
+    /// View structure must be validated upfront; each opened instance owns independent draft and pagination caches.
     pub fn new(view: Arc<NativeView>, generation: u64) -> Self {
         let state = ViewState::new(Value::Object(view.data.clone()), generation);
         Self {
@@ -29,7 +29,7 @@ impl NativeViewProjection {
         }
     }
 
-    /// 目录在后台冻结后再注入；切换语言时继续复用视图和用户草稿。
+    /// Assets are injected only after being frozen in the background; language switches keep reusing the view and user drafts.
     pub fn with_translations(
         mut self,
         translations: Arc<BTreeMap<String, BTreeMap<String, String>>>,
@@ -40,7 +40,7 @@ impl NativeViewProjection {
         self
     }
 
-    /// 开发重载只替换校验后的静态树，实例草稿与远端数据仍由原状态持有。
+    /// Dev reload only replaces the validated static tree; instance drafts and remote data remain held by the original state.
     pub fn replace_view(
         &mut self,
         view: Arc<NativeView>,
@@ -50,27 +50,27 @@ impl NativeViewProjection {
         self.translations = translations;
     }
 
-    /// 语言变化只更换文案查找顺序，不重新创建实体或输入状态。
+    /// Language changes only alter copy lookup order without recreating entities or input state.
     pub fn set_locale(&mut self, locale: impl Into<String>) {
         self.locale = locale.into();
     }
 
-    /// 只借用冻结的结构，渲染期间不读取插件目录或运行时进程。
+    /// Only borrows the frozen structure; the plugin asset directory and runtime process are never read during rendering.
     pub fn view(&self) -> &NativeView {
         &self.view
     }
 
-    /// 输入、动作和分页共同使用一个实例状态，避免视图与提交数据分叉。
+    /// Input, actions and pagination share one instance state, avoiding divergence between the view and submitted data.
     pub fn state(&self) -> &ViewState {
         &self.state
     }
 
-    /// 修改仅限窗口线程；后台结果须先核验实例及进程代次。
+    /// Mutations are window-thread only; background results must first be verified against instance and process generation.
     pub fn state_mut(&mut self) -> &mut ViewState {
         &mut self.state
     }
 
-    /// 可见性只接受布尔值；缺失或错误类型都隐藏节点，避免意外暴露内容。
+    /// Visibility only accepts booleans; missing or wrongly typed values hide the node to avoid accidental exposure.
     pub fn is_visible(&self, node: &NativeNode) -> bool {
         node.visible.as_deref().is_none_or(|binding| {
             BindingPath::parse(binding)
@@ -81,7 +81,7 @@ impl NativeViewProjection {
         })
     }
 
-    /// 文本绑定只解析对象键，不执行表达式，也不把不存在的字段显示成 JSON null。
+    /// Text bindings resolve object keys only, never evaluate expressions, and never render missing fields as JSON null.
     pub fn text(&self, text: &str) -> String {
         if let Some(binding) = text.strip_prefix('$') {
             return BindingPath::parse(binding)
@@ -108,14 +108,14 @@ impl NativeViewProjection {
             .unwrap_or_else(|| text.to_owned())
     }
 
-    /// 局部更新复用状态层的 RFC 7386 合并规则，保留发生冲突的用户草稿。
+    /// Partial updates reuse the state layer's RFC 7386 merge rules, preserving conflicting user drafts.
     pub fn apply_patch(&mut self, patch: &Value) -> Result<(), ViewStateError> {
         self.state.apply_patch(patch)
     }
 }
 
-/// 插件启用后不限制打开链接能力；仍只接受无用户凭据的 HTTPS 目标，
-/// 避免把自定义协议、本机文件或带凭据的地址交给系统浏览器。
+/// Once the plugin is enabled, the open-link capability is unrestricted; still only HTTPS targets without user credentials are accepted,
+/// avoiding handing custom protocols, local files or credentialed URLs to the system browser.
 pub fn allowed_external_url(url: &str) -> Option<url::Url> {
     let url = url::Url::parse(url).ok()?;
     (url.scheme() == "https"
@@ -125,7 +125,7 @@ pub fn allowed_external_url(url: &str) -> Option<url::Url> {
     .then_some(url)
 }
 
-/// 界面以自然标量文本展示值，复合结构保持合法 JSON 而不执行插件内容。
+/// The UI presents values as natural scalar text; compound structures stay valid JSON without executing plugin content.
 pub fn display_value(value: &Value) -> String {
     match value {
         Value::Null => String::new(),

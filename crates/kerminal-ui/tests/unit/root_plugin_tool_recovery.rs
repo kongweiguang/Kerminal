@@ -1,4 +1,4 @@
-//! 恢复中的工具创建失败只能由新的用户意图重试，普通绘制不重复建立资源。
+//! The failure to create the tool during the recovery process can only be attempted by a new user. Regular drawing processes do not require the creation of resources again.
 //!
 //! @author kongweiguang
 
@@ -18,12 +18,12 @@ struct FixtureFactory {
 }
 
 impl ToolFactory for FixtureFactory {
-    /// 固定工具身份，使布局恢复与显式打开命中同一工厂。
+    /// Fix the tool identity so that the layout reverts to the same factory as when it was explicitly opened.
     fn tool_id(&self) -> &str {
         "fixture.retry-tool"
     }
 
-    /// 使用真实 Kit 图标及名称，与普通插件工具进入同一栏位。
+    /// Use the actual icon and name of the kit. It will be displayed in the same section as regular plugin tools.
     fn presentation(&self) -> ToolPresentation {
         ToolPresentation::new(
             "Retry fixture",
@@ -32,12 +32,12 @@ impl ToolFactory for FixtureFactory {
         )
     }
 
-    /// 窗口作用域排除活动终端变化，保证普通重绘没有新建实例的理由。
+    /// The window’s scope excludes changes caused by active terminals, ensuring that regular repaints occur without the need for creating new instances.
     fn scope(&self) -> ToolScope {
         ToolScope::Window
     }
 
-    /// 计数反映真实创建调用，模拟暂时无法初始化的插件资源。
+    /// The count reflects the actual number of calls made to create resources. It also indicates that some plugin resources cannot be initialized for the time being.
     fn create(
         &self,
         _: &ToolContext,
@@ -55,7 +55,7 @@ impl ToolFactory for FixtureFactory {
 struct FixtureView;
 
 impl Render for FixtureView {
-    /// 成功重试后提供实际正文，避免只登记一个没有视图的成功实例。
+    /// After successful retrying, the actual content will be provided. This prevents the situation where only a successfully registered instance without any views is reported.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().child("tool restored")
     }
@@ -64,18 +64,18 @@ impl Render for FixtureView {
 struct FixtureInstance(Entity<FixtureView>);
 
 impl ToolInstance for FixtureInstance {
-    /// 窗口作用域始终复用同一个实体。
+    /// The window scope always uses the same entity throughout.
     fn view(&self) -> AnyView {
         self.0.clone().into()
     }
 
-    /// 内存实例仍返回真实关闭回执供宿主释放。
+    /// The memory instance still returns the actual closure receipt for the host to release.
     fn begin_close(&mut self, _: std::time::Instant, _: &mut App) -> AppResult<ToolCloseFuture> {
         Ok(Box::pin(async { Ok(()) }))
     }
 }
 
-/// 首帧恢复失败后反复绘制不再次调用工厂，用户重新打开时才重试并可挂载成功。
+/// After the first frame recovery fails, if the drawing is repeated without calling the factory again, the user needs to reopen it to retry and successfully mount it.
 #[gpui_kit::test]
 fn redraw_does_not_retry_failed_tool_creation(app: &mut TestAppContext) {
     let provider = PluginId::new("fixture.retry-provider").unwrap();
@@ -113,7 +113,7 @@ fn redraw_does_not_retry_failed_tool_creation(app: &mut TestAppContext) {
         kerminal_application::preferences::ToolRailToolId::from_id("fixture.retry-tool").unwrap();
     visual.update(|window, app| {
         root.update(app, |root, cx| {
-            // 模拟恢复了已打开槽位但尚未创建实例，不绕过随后生产投影的创建入口。
+            // The simulation restores the opened slots, but no instances are created yet. The process does not bypass the usual creation process for these slots.
             let settings = root.current_tool_rail_settings();
             root.tool_rail_state.toggle(&settings, tool);
             cx.notify();

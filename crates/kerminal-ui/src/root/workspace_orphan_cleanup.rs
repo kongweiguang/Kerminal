@@ -1,6 +1,6 @@
-//! 脱离工作区布局但仍由 SessionService 持有的终端清理入口。
+//! Cleanup entry for terminals that have left the workspace layout but are still held by the SessionService.
 //!
-//! 面板只投影 WorkspaceRuntime 的唯一 owner；关闭意图和回执始终使用原 SessionId。
+//! The panel only projects the WorkspaceRuntime's single authoritative owner; close intents and receipts always use the original SessionId.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use crate::theme::ThemeTokens;
 
 const ORPHAN_CLEANUP_PAGE_SIZE: usize = 8;
 
-/// Orphan 列表行从 Runtime owner 生成，不保存 target 凭据或第二份清理状态。
+/// Orphan list rows are generated from the Runtime owner and store neither target credentials nor a second copy of cleanup state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct WorkspaceOrphanCleanupItem {
     pub session_id: SessionId,
@@ -35,14 +35,14 @@ pub(super) struct WorkspaceOrphanCleanupItem {
     pub cleanup_in_flight: bool,
 }
 
-/// 面板只表达按原 SessionId 重试；批量事件由 Root 用同一个绝对 deadline 顺序执行。
+/// The panel only expresses retrying by the original SessionId; batch events are executed by Root in sequence under one absolute deadline.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WorkspaceOrphanCleanupEvent {
     Retry(SessionId),
     RetryAll,
 }
 
-/// 清理面板不保留资源 owner；列表滚动状态由 Kit 的 Scrollable 元素按身份持有。
+/// The cleanup panel holds no resource owner; list scroll state is held per identity by the Kit's Scrollable element.
 pub(super) struct WorkspaceOrphanCleanupPanel {
     items: Vec<WorkspaceOrphanCleanupItem>,
     page: usize,
@@ -51,7 +51,7 @@ pub(super) struct WorkspaceOrphanCleanupPanel {
 impl EventEmitter<WorkspaceOrphanCleanupEvent> for WorkspaceOrphanCleanupPanel {}
 
 impl WorkspaceOrphanCleanupPanel {
-    /// 创建无业务状态的面板；真实清理记录只由 Root 从 WorkspaceRuntime 注入。
+    /// Creates the panel without business state; real cleanup records are only injected by Root from the WorkspaceRuntime.
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
@@ -59,7 +59,7 @@ impl WorkspaceOrphanCleanupPanel {
         }
     }
 
-    /// 替换 Runtime 投影并保留滚动位置，避免显示层成为第二份孤立资源注册表。
+    /// Replaces the Runtime projection while preserving scroll position, so the display layer never becomes a second orphan-resource registry.
     pub fn set_items(
         &mut self,
         mut items: Vec<WorkspaceOrphanCleanupItem>,
@@ -72,12 +72,12 @@ impl WorkspaceOrphanCleanupPanel {
         cx.notify();
     }
 
-    /// 告知 Root 面板是否应占据全局清理区域，空状态不留下无意义横幅。
+    /// Tells Root whether the panel should occupy the global cleanup area, so an empty state leaves no meaningless banner.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
-    /// 按真实 owner projection 绘制有界滚动列表，清理失败项一直保留可重试身份。
+    /// Paints a bounded scrolling list from the real owner projection; failed cleanup items keep their retryable identity throughout.
     fn render_items(
         &self,
         theme: ThemeTokens,
@@ -158,14 +158,14 @@ impl WorkspaceOrphanCleanupPanel {
 }
 
 impl Default for WorkspaceOrphanCleanupPanel {
-    /// 让 GPUI entity 装配保持轻量，初始投影为空且不推断旧资源状态。
+    /// Keeps GPUI entity assembly lightweight, with an initially empty projection and no inference of old resource state.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Render for WorkspaceOrphanCleanupPanel {
-    /// 清理面板跟随 Kit 全局浅深主题，列表高度与可见行数受控。
+    /// The cleanup panel follows the Kit global light/dark theme, with controlled list height and visible row count.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
         let count = self.items.len();
@@ -266,8 +266,8 @@ pub(super) enum OrphanCleanupCompletion {
     Stale,
 }
 
-/// 只把匹配在途代次的明确 close ACK 应用到 owner；失败与取消都保留原 owner。
-/// 返回原 owner 供唯一收尾入口释放附属资源，迟到或重复 ACK 不产生释放凭据。
+/// Only applies an explicit close ACK matching the in-flight generation to the owner; both failure and cancellation keep the original owner.
+/// Returns the original owner so the single teardown entry can release attached resources — late or duplicate ACKs never produce release credentials.
 ///
 /// @author kongweiguang
 fn apply_orphan_cleanup_result(
@@ -294,7 +294,7 @@ fn apply_orphan_cleanup_result(
     }
 }
 
-/// 序列化执行批量 close；单并发和同一绝对 deadline 限制退出前清理占用。
+/// Executes batch closes serially; single concurrency and one shared absolute deadline bound the pre-exit cleanup occupation.
 async fn close_orphan_cleanup_batch<F, Fut>(
     tickets: Vec<OrphanCleanupTicket>,
     deadline: SessionDeadline,
@@ -312,7 +312,7 @@ where
     results
 }
 
-/// 根视图通过此 helper 同步孤立 owner 投影，业务事实仍全部来自 Runtime。
+/// The root view synchronizes orphan owner projections through this helper, while all business facts still come from the Runtime.
 pub(super) fn orphan_cleanup_items(runtime: &WorkspaceRuntime) -> Vec<WorkspaceOrphanCleanupItem> {
     runtime
         .orphan_cleanup_sessions()
@@ -327,8 +327,8 @@ pub(super) fn orphan_cleanup_items(runtime: &WorkspaceRuntime) -> Vec<WorkspaceO
 }
 
 impl RootView {
-    /// 三种关闭回执共用 owner 退役门禁；只有当前代次成功才清理工具并刷新原容器目标。
-    /// 先从 Runtime 取回原 owner，避免以当前 pane 或布局操作代次误清理新资源。
+    /// All three close receipts share the owner retirement gate; only success of the current generation cleans tools and refreshes the original container target.
+    /// The original owner is first retrieved from the Runtime, so a current pane or layout operation generation cannot wrongly clean up new resources.
     ///
     /// @author kongweiguang
     pub(super) fn apply_workspace_orphan_cleanup_result(
@@ -385,8 +385,8 @@ impl RootView {
         completion
     }
 
-    /// 面板订阅收到的重试事件只用明确 session ID 查找唯一 Runtime owner。
-    /// 回执与布局关闭共用退役入口，失败或过期结果均保留 owner 及附属资源。
+    /// Retry events received through the panel subscription look up the unique Runtime owner by explicit session ID only.
+    /// Receipts and layout closes share the retirement entry, and failed or expired results always keep the owner and its attached resources.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_orphan_cleanup_event(
@@ -478,7 +478,7 @@ impl RootView {
         .detach();
     }
 
-    /// 只刷新真实 orphan projection，Root 决定是否把空面板从全局位置隐藏。
+    /// Only refreshes the real orphan projection; Root decides whether the empty panel is hidden from the global position.
     pub(super) fn refresh_workspace_orphan_cleanup(&mut self, cx: &mut Context<RootView>) {
         let items = orphan_cleanup_items(&self.workspace_runtime);
         if let Some(panel) = self.workspace_orphan_cleanup_panel.as_ref() {

@@ -1,10 +1,10 @@
-//! 内置 RDP 画布、认证与状态卡的窗口交互回归。
+//! Window-interaction regression for the built-in RDP canvas, authentication, and status cards.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 远端已关闭的事件必须立即移除旧句柄，使重试无需再次等待关闭。
+/// A remote-closed event must drop the old handle immediately so retrying does not wait for close again.
 #[gpui_kit::test]
 fn rdp_closed_event_releases_session_before_retry(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -32,7 +32,7 @@ fn rdp_closed_event_releases_session_before_retry(app: &mut TestAppContext) {
     });
 }
 
-/// 已连接画布不依赖快捷键捕获即可接收中文输入法的最终提交。
+/// A connected canvas receives final Chinese-IME commits without depending on shortcut capture.
 #[gpui_kit::test]
 fn rdp_ime_commit_works_without_shortcut_capture(app: &mut TestAppContext) {
     use gpui_kit::EntityInputHandler as _;
@@ -73,7 +73,7 @@ fn rdp_ime_commit_works_without_shortcut_capture(app: &mut TestAppContext) {
     );
 }
 
-/// 固定尺寸不受画布 DPI 影响，自适应尺寸使用物理像素且保留协议限制。
+/// Fixed size ignores canvas DPI; adaptive size uses physical pixels while preserving protocol limits.
 #[test]
 fn rdp_display_options_choose_fixed_or_scaled_canvas_dimensions() {
     use gpui_kit::{point, px, size};
@@ -96,7 +96,7 @@ fn rdp_display_options_choose_fixed_or_scaled_canvas_dimensions() {
     );
 }
 
-/// 窗口调整按尺寸模式防抖；自适应与本地 1:1 缩放互不影响。
+/// Window resizing debounces by size mode; adaptive and local 1:1 scaling do not affect each other.
 #[gpui_kit::test]
 fn rdp_resize_debounces_and_respects_fixed_mode(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
@@ -178,7 +178,7 @@ fn rdp_resize_debounces_and_respects_fixed_mode(app: &mut TestAppContext) {
     );
 }
 
-/// 真实焦点路径无需快捷键捕获即可发按键，退出捕获后仍能继续输入并同步剪贴板。
+/// Real focus paths send keystrokes without shortcut capture, and input continues with clipboard sync after capture exits.
 #[gpui_kit::test]
 fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
     use gpui_kit::{ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton};
@@ -293,7 +293,7 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
     );
 }
 
-/// 认证失败输入框的 Enter 必须触发与按钮相同的立即重试流程。
+/// Enter in the authentication-failure input must trigger the same immediate-retry flow as the button.
 #[gpui_kit::test]
 fn rdp_password_enter_retries_connection(app: &mut TestAppContext) {
     use gpui_kit::ElementId;
@@ -325,7 +325,7 @@ fn rdp_password_enter_retries_connection(app: &mut TestAppContext) {
     });
 }
 
-/// 本地 Alt 滚轮平移不会进入远端；后续鼠标命中必须使用相同的滚动偏移。
+/// Local Alt-wheel panning never enters the remote; subsequent mouse hits must use the same scroll offset.
 #[gpui_kit::test]
 fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, point};
@@ -413,7 +413,7 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
     });
 }
 
-/// 三种主题下错误卡片保持在画布内，长错误换行且密码输入完整可见。
+/// In all three themes the error card stays inside the canvas, long errors wrap, and the password input remains fully visible.
 #[gpui_kit::test]
 fn rdp_status_card_wraps_errors_across_themes(app: &mut TestAppContext) {
     use gpui_kit::{ElementId, WindowAppearance, px, size};

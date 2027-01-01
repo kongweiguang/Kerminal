@@ -1,4 +1,4 @@
-//! 传输历史清理的面板 busy 与取消状态回归。
+//! The busy status and cancel status of the panel for clearing transmission history have returned.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
     identity::TransferId,
 };
 
-/// 恢复样本只携带非秘密证据，不创建目标文件或真实队列 worker。
+/// The recovery samples only carry non-secretive evidence, without creating any target files or actual queue workers.
 /// @author kongweiguang
 fn recovery_record() -> TransferRecoveryRecord {
     TransferRecoveryRecord {
@@ -40,7 +40,7 @@ fn recovery_record() -> TransferRecoveryRecord {
     }
 }
 
-/// 活队列与恢复列表共用读取代次，迟到结果不能重新插入已被新快照替换的记录。
+/// The active queue and the recovery list share the same read generation. Records that are delayed cannot be reinserted into records that have been replaced by new snapshots.
 /// @author kongweiguang
 #[test]
 fn shared_transfer_refresh_generation_rejects_stale_results() {
@@ -65,7 +65,7 @@ fn shared_transfer_refresh_generation_rejects_stale_results() {
     assert!(queue.accepts_transfer_refresh(after_archive));
 }
 
-/// 删除补偿不属于单次读取代次；旧快照失效后，新快照仍须接管且只能消费一次。
+/// Deletion compensation does not belong to a single generation. After the old snapshot becomes invalid, the new snapshot must take over and can only be consumed once.
 ///
 /// @author kongweiguang
 #[test]
@@ -81,7 +81,7 @@ fn uncertain_transfer_refresh_survives_stale_generation() {
     assert!(!queue.take_uncertain_transfer_change());
 }
 
-/// 读取锁竞争保留在恢复列表状态；迟到失败不覆盖重试，只有当前成功回执清除错误。
+/// The read lock contention is retained in the recovery list state. Late failures are not retried; only the current successful acknowledgments clear any errors.
 /// @author kongweiguang
 #[test]
 fn recovery_list_error_survives_until_current_retry_succeeds() {
@@ -108,7 +108,7 @@ fn recovery_list_error_survives_until_current_retry_succeeds() {
     assert!(queue.recovery_list_error.is_none());
 }
 
-/// 一次只允许一个 clear 用例；取消后在服务返回前仍保持 busy，结束后可以重试。
+/// Only one cancel operation is allowed at a time. After cancellation, the service remains busy until it returns a response. You can try again after the process is completed.
 ///
 /// @author kongweiguang
 #[test]
@@ -133,7 +133,7 @@ fn clear_history_state_guards_reentry_until_completion() {
     );
 }
 
-/// 两种操作可能移除同一原任务，互斥直到真实回执；取消请求不能提前放行重试。
+/// Both operations may remove the same original task, and they are mutually exclusive until the actual confirmation is received. Cancel requests cannot be released and retried in advance.
 ///
 /// @author kongweiguang
 #[test]
@@ -151,7 +151,7 @@ fn history_cleanup_and_retry_are_mutually_exclusive() {
     assert!(queue.begin_transfer_retry(id));
 }
 
-/// 卸载队列视图时通知在途请求取消，避免无 UI 观察者时继续删除历史。
+/// When the unmount queue view is canceled, in-transit requests are also canceled to prevent historical data from being deleted without proper UI notifications.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +166,7 @@ fn dropping_queue_view_cancels_in_flight_history_cleanup() {
     assert!(cancellation.is_cancelled());
 }
 
-/// 取消和放弃暂停项均须防重入；在途放弃还必须与清理历史和续传互斥，避免并发操作同一断点。
+/// Both canceling and abandoning paused items require a reentrancy guard; abandoning while in transit must be mutually exclusive with clearing history and resuming transmission, to avoid concurrent operations at the same breakpoint.
 ///
 /// @author kongweiguang
 #[test]

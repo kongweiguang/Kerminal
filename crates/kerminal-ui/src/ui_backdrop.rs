@@ -1,4 +1,4 @@
-//! main 的背景滤镜只装饰现有元素；布局、命中、焦点和生命周期仍由原元素管理。
+//! The background filter of the main element only serves to decorate the existing elements; the layout, hit count, focus, and lifecycle are still managed by the original elements.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ struct BackdropFilterElement {
     saturation: f32,
 }
 
-/// 全窗模态滤镜先于原遮罩绘制，避免把遮罩颜色混入背景采样或增加第二个交互层。
+/// The Full Window mode filter is drawn before the original mask, thereby preventing the color of the mask from mixing into the background sampling or creating an additional interactive layer.
 ///
 /// @author kongweiguang
 pub(crate) fn modal_backdrop(content: impl IntoElement, theme: ThemeTokens) -> AnyElement {
@@ -29,7 +29,7 @@ pub(crate) fn modal_backdrop(content: impl IntoElement, theme: ThemeTokens) -> A
     .into_any_element()
 }
 
-/// 紧凑工具抽屉使用 main 的轻量 2px 遮罩滤镜，不能误用决策弹框的 12px 强度。
+/// The compact tool drawer uses a lightweight 2px mask filter. Please avoid using the 12px intensity of the dialog box for this purpose.
 ///
 /// @author kongweiguang
 pub(crate) fn compact_backdrop(content: impl IntoElement, theme: ThemeTokens) -> AnyElement {
@@ -42,7 +42,7 @@ pub(crate) fn compact_backdrop(content: impl IntoElement, theme: ThemeTokens) ->
     .into_any_element()
 }
 
-/// 浮动表面的滤镜使用真实布局边界，并在表面自身背景、边框和子内容之前采样。
+/// The filter for floating surfaces uses the actual layout boundaries, and samples before the surface's own background, borders, and sub-content.
 ///
 /// @author kongweiguang
 pub(crate) fn floating_surface(
@@ -59,7 +59,7 @@ pub(crate) fn floating_surface(
     .into_any_element()
 }
 
-/// 菜单和其它浮层使用同一轻量材质，原 PopupMenu 保持唯一布局和交互树。
+/// The menu and other floating layers use the same lightweight material. The original PopupMenu retains its unique layout and interaction tree.
 ///
 /// @author kongweiguang
 pub(crate) fn context_menu_surface(content: impl IntoElement, theme: ThemeTokens) -> AnyElement {
@@ -76,17 +76,17 @@ impl Element for BackdropFilterElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
-    /// 无状态装饰器不引入 ID，原控件的持久身份与焦点路径因此保持稳定。
+    /// Stateless decorators do not introduce any IDs, ensuring that the original control’s persistent identity and focus path remain stable.
     fn id(&self) -> Option<ElementId> {
         None
     }
 
-    /// 调试源仍由被装饰的真实控件提供，避免形成虚假的可交互节点。
+    /// The debugging source is still provided by the actually decorated control elements, thereby avoiding the creation of fake interactive nodes.
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
 
-    /// 复用子元素唯一的布局节点，防止绝对定位或受限表单被额外容器改变尺寸。
+    /// Reuse the unique layout node for sub-elements to prevent the size of absolutely positioned or restricted forms from being changed by additional containers.
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -97,7 +97,7 @@ impl Element for BackdropFilterElement {
         (self.content.request_layout(window, cx), ())
     }
 
-    /// 命中、可访问性和焦点仍由原树预绘制，不为材质注册鼠标监听器。
+    /// Hit rate, accessibility, and focus are still pre-painted based on the original tree structure. No mouse listeners are registered for the materials.
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -110,7 +110,7 @@ impl Element for BackdropFilterElement {
         self.content.prepaint(window, cx);
     }
 
-    /// GPU 采样必须发生在被装饰表面之前；不支持的平台沿用 Window 的无滤镜回退。
+    /// GPU sampling must occur before the decorated surface; platforms that do not support this feature will follow Windows' fallback behavior without any filters.
     fn paint(
         &mut self,
         _: Option<&GlobalElementId>,

@@ -1,4 +1,4 @@
-//! 在同一应用会话内统一旧终端浅深主题的首次归并结果。
+//! Unify the first-time merge result of the legacy terminal light/dark themes within one application session.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ pub(super) struct LegacyThemeResolution {
     selected: TerminalColorScheme,
 }
 
-/// 缓存只包含当前旧字段来源，不持久化且不影响配置 revision。
+/// The cache only holds the current legacy field source; it is not persisted and does not affect the configuration revision.
 #[derive(Clone, Copy, Default)]
 struct LegacyTerminalThemeCache {
     resolution: Option<LegacyThemeResolution>,
@@ -26,7 +26,7 @@ struct LegacyTerminalThemeCache {
 impl Global for LegacyTerminalThemeCache {}
 
 impl LegacyTerminalThemeCache {
-    /// 同一旧来源在后台重读时保持首次身份；来源变化才重新根据外观选择。
+    /// The same legacy source keeps its first-chosen identity during background re-reads; only a source change re-selects based on appearance.
     ///
     /// @author kongweiguang
     fn resolve(&mut self, source: LegacyThemeSource, dark: bool) -> TerminalColorScheme {
@@ -41,7 +41,7 @@ impl LegacyTerminalThemeCache {
     }
 }
 
-/// 先在缓存副本上计算候选快照，未采纳的回读不能改变全局主题身份。
+/// Compute the candidate snapshot on a cache copy first, so a rejected read-back cannot change the global theme identity.
 ///
 /// @author kongweiguang
 pub(super) fn preview_legacy_terminal_theme(
@@ -75,7 +75,7 @@ pub(super) fn preview_legacy_terminal_theme(
     cache.resolution
 }
 
-/// 仅在调用方确认采纳快照后更新共享缓存，避免丢弃的回读影响后续窗口。
+/// Only update the shared cache after the caller confirms snapshot adoption, avoiding discarded read-backs affecting later windows.
 ///
 /// @author kongweiguang
 pub(super) fn commit_legacy_terminal_theme(
@@ -94,7 +94,7 @@ pub(super) fn commit_legacy_terminal_theme(
     }
 }
 
-/// Root 与设置面板只对已接纳快照共用一次内存归并，旧字段变化仍可触发新选择。
+/// Root and the settings panel share a single in-memory merge for an already-adopted snapshot; legacy field changes can still trigger a new selection.
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_legacy_terminal_theme(

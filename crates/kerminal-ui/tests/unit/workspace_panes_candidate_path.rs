@@ -1,4 +1,4 @@
-//! 外置纯单测候选：可移入 workspace_panes.rs 的测试模块后验证递归 slot 路径。
+//! External pure single-test candidates: These can be imported into the workspace_panes.rs test module for verification of recursive slot paths.
 //!
 //! @author kongweiguang
 
@@ -8,8 +8,10 @@ use kerminal_domain::{
     workspace::{SplitDirection, TerminalLayoutNode},
 };
 
-/// 每层只选包含 candidate 的直系 slot，并按 root 到目标的顺序累积索引。
-/// 这个纯布局检查固定递归路由契约；实际 bounds 与 ResizableState 仍由同帧 Canvas 门禁验证。
+/// For each layer, only the direct slots containing the candidate should be selected, and the
+/// indices should be accumulated in the order from the root to the target. This pure layout check
+/// ensures the recursive routing contract is fixed; the actual bounds and ResizableState are still
+/// verified by the same frame’s gate.
 #[test]
 fn nested_candidate_path_keeps_each_split_slot_index() {
     let source = PaneId::parse("pane-source").expect("valid source pane id");

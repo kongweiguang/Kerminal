@@ -1,4 +1,4 @@
-//! 串口分屏工具条发出类型化操作意图，由 Root 核对会话代次并回填设备状态。
+//! The serial pane toolbar emits typed operation intents; Root verifies the session generation and writes back device state.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::sessions::{SerialDisplayOptions, SerialLineControl, SerialL
 
 use crate::theme::ThemeTokens;
 
-/// 挂载方必须将事件绑定到创建组件时的串口 transport，不能按当前标签推断目标。
+/// The mounting side must bind events to the serial transport the component was created with, never inferring the target from the current tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SerialToolbarEvent {
     UpdateDisplayOptions(SerialDisplayOptions),
@@ -28,7 +28,7 @@ pub(crate) enum SerialToolbarEvent {
     ToggleLineControl(SerialLineControl),
 }
 
-/// 只展示设备确认过的状态；未知线路的首次点击明确请求开启，不预先显示为已开启。
+/// Only device-confirmed state is displayed; the first click of an unknown line explicitly requests enabling and is never pre-shown as enabled.
 pub(crate) struct SerialDebugToolbar {
     options: SerialDisplayOptions,
     dtr: Option<bool>,
@@ -42,7 +42,7 @@ pub(crate) struct SerialDebugToolbar {
 impl EventEmitter<SerialToolbarEvent> for SerialDebugToolbar {}
 
 impl SerialDebugToolbar {
-    /// 控件输入独立于串口服务，编辑时清除旧校验反馈，但不会发送或修改设备。
+    /// Control input is independent of the serial service; editing clears old validation feedback but never sends or modifies the device.
     /// @author kongweiguang
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("00 FF"));
@@ -63,7 +63,7 @@ impl SerialDebugToolbar {
         }
     }
 
-    /// 挂载方仅在核对原会话代次并取得真实回执后更新投影；忙或断开时统一禁用操作。
+    /// The mounting side only updates the projection after verifying the original session generation and receiving a real acknowledgement; operations are uniformly disabled while busy or disconnected.
     /// @author kongweiguang
     pub(crate) fn set_snapshot(
         &mut self,
@@ -80,7 +80,7 @@ impl SerialDebugToolbar {
         cx.notify();
     }
 
-    /// 先验证整个输入，再提交原字符串供设备服务复核容量和写入结果。
+    /// Validates the entire input first, then submits the original string for the device service to re-verify capacity and write result.
     /// @author kongweiguang
     fn send_hex(&mut self, cx: &mut Context<Self>) {
         if self.disabled {
@@ -100,7 +100,7 @@ impl SerialDebugToolbar {
     }
 }
 
-/// 校验规则与串口服务一致，拒绝空输入、奇数半字节与非 ASCII 字符。
+/// Validation rules match the serial service: empty input, odd nibble counts, and non-ASCII characters are rejected.
 /// @author kongweiguang
 fn valid_hex_payload(input: &str) -> bool {
     let mut any = false;
@@ -126,7 +126,7 @@ fn valid_hex_payload(input: &str) -> bool {
     any
 }
 
-/// 行尾标签直接来自领域枚举，不通过翻译文本反向解析。
+/// Line-ending labels come directly from the domain enum, never reverse-parsed through translated text.
 /// @author kongweiguang
 fn line_ending_label(value: SerialLineEnding) -> &'static str {
     match value {
@@ -136,7 +136,7 @@ fn line_ending_label(value: SerialLineEnding) -> &'static str {
     }
 }
 
-/// 已确认线路按状态反转；未知线路首次显式设为开启，待设备回执后才显示选中态。
+/// Confirmed lines toggle by state; unknown lines are first explicitly set to enabled and only show selected after the device acknowledgement.
 /// @author kongweiguang
 fn line_control_request(is_dtr: bool, current: Option<bool>) -> SerialLineControl {
     let next = !current.unwrap_or(false);
@@ -154,7 +154,7 @@ fn line_control_request(is_dtr: bool, current: Option<bool>) -> SerialLineContro
 }
 
 impl Render for SerialDebugToolbar {
-    /// 单行控件只发布所选值，活动态由确认后的快照驱动，避免异步失败产生假状态。
+    /// Single-line controls only publish the selected value; the active state is driven by the confirmed snapshot, avoiding fake states from async failures.
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);

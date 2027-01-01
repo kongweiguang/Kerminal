@@ -1,4 +1,4 @@
-//! 片段直发状态保留目标身份，并阻止未知结果被无意重放。
+//! In the direct sharing mode, the target’s identity is preserved, and any unexpected results are prevented from being reproduced accidentally.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::snippet_fill::{
     render_snippet_preview_command, validate_snippet_variable_value,
 };
 
-/// 测试记录独立调用线程、service future 构造及执行阶段的 Tokio runtime 边界。
+/// The test records the behavior of Tokio runtime during the independent invocation of threads, as well as the construction and execution phases of service futures.
 #[derive(Clone, Default)]
 struct SnippetUsageRuntimeEvidence {
     service_builder_has_tokio_runtime: bool,
@@ -32,7 +32,7 @@ struct SnippetUsageRuntimeEvidence {
     blocking_result: Option<u8>,
 }
 
-/// 来源展示信息不能伪装为派生身份，否则保存或发送会错误改变片段的来源语义。
+/// The source information cannot be disguised as a derived identity. Otherwise, when the fragment is saved or sent, the source semantics of the fragment will be incorrectly modified.
 ///
 /// @author kongweiguang
 #[test]
@@ -78,7 +78,7 @@ fn catalog_projection_preserves_derived_identity_independently_of_source_metadat
     }
 }
 
-/// Unknown 回执必须绑定到发送时的原目标，并在用户确认检查前阻止重复发送。
+/// The “Unknown” type of receipts must be associated with the original recipient at the time of sending. Additionally, duplicate sending should be prevented until the user has confirmed the receipt.
 ///
 /// @author kongweiguang
 #[test]
@@ -105,8 +105,10 @@ fn unknown_send_result_keeps_original_target_and_blocks_replay_until_review() {
     assert!(!state.should_show_feedback_bar());
 }
 
-/// 活跃发送的取消令牌仍占有唯一请求槽，避免同时提交两份命令；
-/// 旧代次迟到回执不得清空新代次的在途锁，常规瞬时写入也不提前展开取消条避免布局抖动。
+/// The cancel tokens generated during active transmission still occupy unique request slots,
+/// preventing the submission of two commands at the same time. The late receipts from the old
+/// generation should not clear the pending locks of the new generation. Conventional instant writes
+/// should also avoid delaying the cancellation process to prevent layout jitter.
 ///
 /// @author kongweiguang
 #[test]
@@ -118,12 +120,12 @@ fn active_send_blocks_a_second_submission_and_guards_generation_release() {
     assert!(!state.is_in_flight_action(TerminalFillAction::Run));
     assert!(!state.should_show_feedback_bar());
 
-    // 超过慢操作阈值后才展示取消条，旧代次调用 mark_slow 无效。
+    // The cancel button is only displayed after exceeding the slow operation threshold. Calling `mark_slow` in older generations is ineffective.
     assert!(!state.mark_slow(99));
     assert!(state.mark_slow(1));
     assert!(state.should_show_feedback_bar());
 
-    // 启动下一代次 Run 请求后，第 1 代次迟到 finish 不得释放第 2 代次的锁。
+    // After the Run request for the next generation is initiated, the lock of the 1st generation cannot be released until the completion of the 2nd generation.
     first_token.cancel();
     let _second_token = state.begin(2, TerminalFillAction::Run);
     assert!(!state.finish(1));
@@ -131,13 +133,13 @@ fn active_send_blocks_a_second_submission_and_guards_generation_release() {
     assert!(state.is_in_flight_action(TerminalFillAction::Run));
     assert!(!state.should_show_feedback_bar());
 
-    // 只有当前活跃代次 2 才能释放锁。
+    // The lock can only be released in the current active generation 2.
     assert!(state.finish(2));
     assert!(!state.blocks_new_send());
     assert!(!state.is_in_flight_action(TerminalFillAction::Run));
 }
 
-/// 运行时变量校验必须拦截空白必填项、类型越界、非枚举候选和正则不匹配，阻止发送坏命令。
+/// During runtime, variable validation must catch situations such as empty required fields, invalid types, non-enumerable values, and mismatches in regular expressions. This helps prevent the sending of invalid commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -192,7 +194,7 @@ fn snippet_variable_validation_blocks_missing_required_and_invalid_values() {
     assert!(validate_snippet_variable_value(&regex_var, "v1.2").is_none());
 }
 
-/// 实时预览展开非敏感值、掩码非空敏感值为 `••••••`，并保留未填写变量的占位符。
+/// The real-time preview shows that the non-sensitive values are expanded, the mask is not empty for sensitive values, which are `••••••`, and the placeholders for variables that were not filled in remain unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -262,7 +264,7 @@ fn snippet_preview_renders_values_masks_secrets_and_keeps_missing_placeholders()
     assert!(!preview.contains("super-secret-value"));
 }
 
-/// 无 Tokio 的调用线程等待 helper，由应用 runtime 构造并执行 service future；回写失败不影响调用方完成。
+/// Any thread that calls Tokyo and waits for the helper function will be handled by the application’s runtime, which will construct and execute the corresponding service future. If the write operation fails, it does not affect the ability of the caller to complete the process.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-/// 配置脚本保留实际 SOCKS URL，并将任意会话 ID 约束到安全路径字符集。
+/// The configuration script retains the actual SOCKS URL and restricts any session IDs to a safe set of characters.
 #[test]
 fn setup_script_uses_proxy_url_and_safe_session_id() {
     let script = super::user_proxy_setup_script("session/with spaces", "socks5h://127.0.0.1:1080");
@@ -16,7 +16,7 @@ fn setup_script_uses_proxy_url_and_safe_session_id() {
     assert!(script.contains("printf \"git %s %s\\\\n\""));
 }
 
-/// 撤销脚本只以安全 ID 恢复已记录的第三方代理；缺失状态文件或未记录键时保持幂等，不误删用户原有代理。
+/// The revocation script can only restore the recorded third-party agents using the security ID. It remains idempotent in cases where the state file is missing or the key is not recorded, ensuring that users' original agents are not accidentally deleted.
 ///
 /// @author kongweiguang
 #[test]

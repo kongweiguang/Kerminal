@@ -1,4 +1,4 @@
-//! Root 快捷键上下文投影；按焦点边界复用统一 GPUI keymap resolver。
+//! Root shortcut keys are associated with context-based behavior; focus boundaries are reused to ensure consistent use of the GPUI keymap resolver.
 //!
 //! @author kongweiguang
 
@@ -19,40 +19,41 @@ use crate::keybindings::{
 
 const KEY_SEQUENCE_TIMEOUT: Duration = Duration::from_millis(1_000);
 
-/// Root 当前焦点的快捷键作用范围；编辑器和弹层由自己的控件处理按键。
+/// The range of action for the shortcut key that focuses on the Root element; the editor and popover are handled by their own controls when pressing the button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeybindingFocusScope {
-    /// 应用级面板或导航焦点。
+    /// Application-level panels or navigation targets.
     App,
-    /// 工作区焦点，可执行工作区级快捷键。
+    /// Workspace focus, allows for execution of workspace-specific shortcuts.
     Workspace,
-    /// 终端画布焦点，可执行终端及上层快捷键。
+    /// Focus on the terminal canvas, allowing access to terminal commands and higher-level shortcuts.
     Terminal,
-    /// RDP 已捕获输入时，所有按键均交给远端处理。
-    #[allow(dead_code)] // Stage 3B 接入远端画布焦点后构造。
+    /// When RDP has captured the input, all keystrokes are sent to the remote side for processing.
+    #[allow(dead_code)]
+    // In Stage 3B, the focus of the remote canvas is captured, and then the structure is created.
     RdpCaptured,
-    /// 原生编辑器焦点，避免应用快捷键截获编辑和输入法按键。
+    /// Focus the native editor, to avoid interference from application shortcuts during editing and input methods.
     Editor,
-    /// 编辑器内仅解析退出和打开设置动作，其他全局动作不进入该作用域。
+    /// The editor only processes actions related to exiting and opening files. Other global actions do not affect this scope.
     EditorGlobal,
-    /// 模态弹层焦点，完全交由弹层自身的键位语义处理。
+    /// The popover focus is entirely handled by the key semantics of the popover itself.
     Modal,
 }
 
-/// 一次 Root 快捷键解析结果；只有 Action 和 Pending 会拦截当前按键。
+/// Results of the root shortcut key analysis once; only “Action” and “Pending” categories will intercept the current key press.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum KeybindingDispatch {
-    /// 当前按键不属于快捷键，必须继续交给终端或焦点控件。
+    /// The current key is not a shortcut key. It must be passed on to the terminal or the control with the focus.
     Unhandled,
-    /// 当前按键是有效 chord 前缀，或已消费按键的重复事件。
+    /// The current key pressed has a valid chord prefix, or it represents a duplicate event of a previously consumed key.
     Pending,
-    /// 找到已知的业务动作，由 Root 调用对应的原生用例入口。
+    /// Find the known business actions, and the Root will call the corresponding native use case entries.
     Action(KeybindingAction),
-    /// 插件动作仍由 Root 捕获触发时的目标，不在 keymap 中保存可变工作区状态。
+    /// The plugin actions are still captured by the Root when triggered, and the variable workspace state is not saved in the keymap.
     Plugin(PluginCommandId),
 }
 
-/// 保存当前设置编译出的不可变 keymap 与短暂 chord 前缀。
+/// Save the immutable keymap and temporary chord prefixes generated from the current settings.
 pub(super) struct RootKeybindingRuntime {
     compiled: CompiledKeybindings,
     editor_global_runtime: Option<Box<RootKeybindingRuntime>>,
@@ -69,7 +70,7 @@ enum TerminalShortcutKind {
 }
 
 impl Default for RootKeybindingRuntime {
-    /// 启动时先安装空 keymap，等待 PreferencesService 的首份快照后再启用用户绑定。
+    /// When starting up, first install an empty keymap. Wait for the first snapshot of PreferencesService before enabling user binding.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -85,7 +86,7 @@ impl Default for RootKeybindingRuntime {
 }
 
 impl RootKeybindingRuntime {
-    /// 与当前内置绑定一起检查冲突，再安装到同一表；文本编辑专用表始终不接收插件动作。
+    /// Check for conflicts with existing built-in bindings before installing plugins into the same tables. Tables specifically designed for text editing never receive any plugin actions.
     pub(super) fn install_plugin_commands(
         &mut self,
         commands: &[PluginCommand],
@@ -103,7 +104,7 @@ impl RootKeybindingRuntime {
         issues
     }
 
-    /// 同一 GPUI keymap 已应用 context predicate；此处只提取插件身份，调用方共享既有输入门禁。
+    /// The same GPUI keymap has applied the context predicate; only the plugin identity is extracted here. The caller shares the existing input gate.
     fn plugin_command_for_sequence(
         &self,
         sequence: &[Keystroke],
@@ -121,7 +122,7 @@ impl RootKeybindingRuntime {
             .map(|action| action.id.clone())
     }
 
-    /// Settings 变化时整体替换解析快照，并为文本编辑焦点单独编译最小全局动作白名单。
+    /// When the settings change, the entire parsing snapshot is replaced, and a minimal global action allowlist is compiled specifically for the text editing focus.
     ///
     /// @author kongweiguang
     pub(super) fn update(&mut self, preferences: &[KeybindingPreference]) {
@@ -150,8 +151,10 @@ impl RootKeybindingRuntime {
         self.clear_pending();
     }
 
-    /// 用 GPUI keymap 解析焦点明确的按键；IME 组合状态始终由真实预编辑状态门禁处理。
-    /// Tab/Enter 的原生事件没有可打印字符，交由 GPUI 的非打印键分类处理，不伪造文本标记。
+    /// The keys with a clear focus are processed using the GPUI keymap. The IME combination state
+    /// is always handled by the gate system based on the actual pre-edited state. The native events
+    /// of Tab/Enter do not contain printable characters, so they are processed by the non-printable
+    /// key categories in GPUI, without creating any text markers.
     /// @author kongweiguang
     pub(super) fn dispatch(
         &mut self,
@@ -207,7 +210,7 @@ impl RootKeybindingRuntime {
             return KeybindingDispatch::Pending;
         }
 
-        // 上一 stroke 已作为 chord 前缀被消费；失败的当前 stroke 仍可独立匹配或进入终端。
+        // The previous stroke has already been consumed as a prefix for chords. The currently failed stroke can still be matched independently or terminated.
         if !self.pending_strokes.is_empty() {
             self.clear_pending();
             let resolution = self.compiled.resolve(
@@ -237,7 +240,7 @@ impl RootKeybindingRuntime {
         KeybindingDispatch::Unhandled
     }
 
-    /// 在文本编辑焦点中只解析允许的两个全局动作，并沿用统一 chord、IME、字符输入和重复键门禁。
+    /// In the text editing focus, only two global actions are allowed to be parsed. The unified chord, IME, character input, and repeated key gate functions are also used.
     ///
     /// @author kongweiguang
     pub(super) fn dispatch_editor_shortcut(
@@ -263,7 +266,7 @@ impl RootKeybindingRuntime {
         )
     }
 
-    /// 焦点或设置上下文改变时清除两份解析器的 chord，避免跨焦点拼接按键。
+    /// When the focus changes, both versions of the parser’s “chord” data should be cleared to prevent any issues during cross-focus navigation.
     ///
     /// @author kongweiguang
     pub(super) fn clear_pending(&mut self) {
@@ -275,7 +278,7 @@ impl RootKeybindingRuntime {
         }
     }
 
-    /// 仅记录已经被终端快捷键真正消费的物理主键，重复事件不能再次执行动作或泄漏到 PTY。
+    /// Only those physical primary keys that have actually been consumed by terminal shortcut keys will be recorded. Duplicate events will not be processed again, and will not be logged in the PTY database.
     ///
     /// @author kongweiguang
     pub(super) fn remember_terminal_shortcut_key(&mut self, keystroke: &Keystroke) {
@@ -287,7 +290,7 @@ impl RootKeybindingRuntime {
         }
     }
 
-    /// 单独保留滚动归属，避免已改绑的 Shift+PageUp 长按后又执行默认滚动动作。
+    /// Keep the scroll behavior separate, to avoid triggering the default scrolling action after pressing Shift+PageUp multiple times, even if the binding has been changed.
     ///
     /// @author kongweiguang
     pub(super) fn remember_terminal_scroll_key(&mut self, keystroke: &Keystroke) {
@@ -297,7 +300,7 @@ impl RootKeybindingRuntime {
         );
     }
 
-    /// 只有按下时确实归属视口的键才允许在重复时继续滚动。
+    /// Only when the key corresponding to the viewport is pressed, does scrolling continue during repetitions.
     ///
     /// @author kongweiguang
     pub(super) fn is_terminal_scroll_key(&self, keystroke: &Keystroke) -> bool {
@@ -306,7 +309,7 @@ impl RootKeybindingRuntime {
             == Some(&TerminalShortcutKind::ViewportScroll)
     }
 
-    /// 比较物理主键而非修饰键快照，处理用户先松开 Ctrl/Shift 后主键仍在重复的情况。
+    /// Compare snapshots of physical primary keys rather than modifier keys. Handle cases where the user releases the Ctrl/Shift key first, but the primary key still remains active.
     ///
     /// @author kongweiguang
     pub(super) fn is_terminal_shortcut_repeat(&self, keystroke: &Keystroke) -> bool {
@@ -314,7 +317,7 @@ impl RootKeybindingRuntime {
             .contains_key(&keystroke.key.to_ascii_lowercase())
     }
 
-    /// keyup 清除对应身份并告诉调用方吞掉该释放事件，避免 Kitty 接收没有 press 的 release。
+    /// When keyup is triggered, the corresponding identity will be cleared, and the caller will be informed to ignore that release event. This prevents Kitty from receiving a release event for which no press was performed.
     ///
     /// @author kongweiguang
     pub(super) fn release_terminal_shortcut_key(&mut self, keystroke: &Keystroke) -> bool {
@@ -323,14 +326,14 @@ impl RootKeybindingRuntime {
             .is_some()
     }
 
-    /// 焦点、输入法与配置变化后不能把旧 pane 的按键身份用于新目标。
+    /// After changes to focus, input methods, or configuration settings, the button identities from the old panel cannot be used in the new target.
     ///
     /// @author kongweiguang
     pub(super) fn clear_terminal_shortcut_keys(&mut self) {
         self.terminal_shortcut_keys.clear();
     }
 
-    /// 读取指定动作在当前平台的单键 GPUI 快捷键表达，供 macOS 原生菜单栏同步绑定。
+    /// Reads the single-key GPUI shortcut corresponding to the specified action on this platform, ready for synchronization and binding with the macOS native menu bar.
     ///
     /// @author kongweiguang
     pub(super) fn single_stroke_binding(&self, action: KeybindingAction) -> Option<String> {
@@ -339,7 +342,7 @@ impl RootKeybindingRuntime {
     }
 }
 
-/// 纯 Shift 仍会产生文本，因此不能让单字符快捷键截获大小写输入或启动不可见 chord。
+/// Pure Shift still generates text, so it’s not possible to use single-character shortcuts to handle case-sensitive input or activate invisible chords.
 fn is_plain_text_stroke(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     !modifiers.control
@@ -349,11 +352,13 @@ fn is_plain_text_stroke(keystroke: &Keystroke) -> bool {
         && keystroke.key.chars().count() == 1
 }
 
-/// 将 Root 识别出的焦点映射为与已编译快捷键 predicate 一致的 GPUI context stack。
+/// Map the focus identified by Root to a GPUI context stack that matches the compiled shortcut predicate.
 ///
-/// `None` 表示当前按键必须留给模态控件或已捕获输入的远端桌面；编辑器则保留上下文供观察，同时以
-/// `KerminalTextInput` 明确屏蔽 Kerminal 全局快捷键。实际 IME、重复按键与 Keystroke
-/// 解析仍由 `CompiledKeybindings::resolve` 统一判断，避免出现第二套解析规则。
+/// `None` indicates that the current key must be reserved for modal controls or for remote desktops
+/// where input has been captured. The editor retains the context for further processing, while
+/// `KerminalTextInput` explicitly disables the Kerminal global shortcuts. Actual IME operations,
+/// repeated key presses, and keystroke parsing are still handled by `CompiledKeybindings::resolve`,
+/// to avoid the need for multiple parsing rules.
 ///
 /// @author kongweiguang
 pub(super) fn context_stack(scope: KeybindingFocusScope) -> Option<Vec<KeyContext>> {

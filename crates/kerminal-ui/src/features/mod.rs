@@ -1,4 +1,4 @@
-//! 按业务能力组织的原生工作台页面。
+//! The native workbench pages are organized based on business capabilities.
 //!
 //! @author kongweiguang
 

@@ -1,4 +1,4 @@
-//! 设置 watcher 读回与草稿 revision 的状态决策回归。
+//! Set the decision-making criteria for reading back the status of watchers and draft revisions during regression.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
 use kerminal_application::preferences::SettingsSnapshot;
 use kerminal_domain::preferences::ConfigRevision;
 
-/// 同 revision 自通知不覆盖后续编辑；新 revision 则保留草稿并进入显式冲突。
+/// Changes made in the same revision will not overwrite subsequent edits. New revisions, on the other hand, will keep the draft status and enter an explicit conflict state.
 ///
 /// @author kongweiguang
 #[test]
@@ -49,7 +49,7 @@ fn settings_watcher_echo_preserves_later_draft_and_external_revision_conflicts()
     assert!(draft.is_dirty());
 }
 
-/// Saving、未知回执与只读状态不能由 watcher 当作 Ready/可覆盖草稿。
+/// Saving, unknown acknowledgments, and read-only states cannot be considered as “Ready” or “Coverable” by the watcher.
 ///
 /// @author kongweiguang
 #[test]
@@ -95,7 +95,7 @@ fn settings_watcher_preserves_inflight_unknown_and_read_only_snapshots() {
     assert_eq!(readonly, SettingsRevisionAction::ReadOnlyChanged);
 }
 
-/// 三方合并吸收未编辑远端字段，保留本地字段以及双方并发修改的数组字段。
+/// The three parties merge together, retaining all unedited remote fields, as well as those array fields that have been modified concurrently by both parties.
 #[test]
 fn settings_three_way_merge_rebases_remote_fields_and_keeps_local_conflicts() {
     let baseline = serde_json::json!({
@@ -124,7 +124,7 @@ fn settings_three_way_merge_rebases_remote_fields_and_keeps_local_conflicts() {
     );
 }
 
-/// 只有远端变化的数组字段整体刷新，不误保留本地基线内容。
+/// Only the entire array field that changes remotely will be refreshed, ensuring that the local baseline content is not lost.
 #[test]
 fn settings_three_way_merge_takes_remote_for_untouched_arrays() {
     let baseline = serde_json::json!({"rules": ["old"]});
@@ -134,7 +134,7 @@ fn settings_three_way_merge_takes_remote_for_untouched_arrays() {
     assert_eq!(merge_json_value(&baseline, &local, &remote), remote);
 }
 
-/// typed SettingsSnapshot 经 serde 三方合并后保留字段类型与默认完整结构。
+/// After being merged with serde, the `SettingsSnapshot` object retains its field types and full structure.
 #[test]
 fn settings_snapshot_three_way_merge_preserves_independent_typed_edits() {
     let baseline = SettingsSnapshot::default();
@@ -149,7 +149,7 @@ fn settings_snapshot_three_way_merge_preserves_independent_typed_edits() {
     assert_eq!(merged.terminal.font_family, local.terminal.font_family);
 }
 
-/// 未知提交只接受完整快照相等的读回，远端多字段变化不能被当作成功回执。
+/// Unknown submissions only accept readbacks that are equal to the snapshot. Changes in multiple fields on the remote side cannot be considered as successful acknowledgments.
 #[test]
 fn unknown_settings_readback_requires_full_snapshot_equality() {
     let submitted = SettingsSnapshot::default();
@@ -163,7 +163,7 @@ fn unknown_settings_readback_requires_full_snapshot_equality() {
     assert!(!unknown_settings_readback_matches(&submitted, &changed));
 }
 
-/// 外部更新可合并终端与明暗字段，本地配色编辑及同字段冲突始终保留在草稿中。
+/// External updates can combine terminal and brightness fields. Local color editing, as well as conflicts within the same fields, will always remain in the draft state.
 ///
 /// @author kongweiguang
 #[test]
@@ -190,7 +190,7 @@ fn app_color_scheme_rebase_preserves_local_and_external_independent_changes() {
     assert_eq!(unedited.app_color_scheme, AppColorScheme::Claude);
 }
 
-/// 未知保存结果必须核对应用色板本身，不能把同明暗或同终端色盘当成已保存。
+/// The results of the saving process are uncertain. It’s necessary to verify the application’s color palette itself. Do not assume that colors with similar lightness or saturation have already been saved.
 ///
 /// @author kongweiguang
 #[test]
@@ -239,19 +239,19 @@ mod profile_watcher {
     };
     use tokio::runtime::{Builder, Runtime};
 
-    /// 仓储只保留隔离快照，测试直接控制 watcher 回执的 revision 和到达次序。
+    /// The storage only retains the isolated snapshot. For testing purposes, the watcher directly controls the revision and arrival order of the receipts.
     struct Repository(Mutex<Vec<VersionedProfile>>);
 
     #[async_trait]
     impl SettingsRepository for Repository {
-        /// 不读取用户配置，提供可渲染的 typed 默认设置。
+        /// Do not read the user's configuration, and provide default typed settings that can be rendered.
         async fn load_settings(&self) -> AppResult<VersionedSettings> {
             Ok(VersionedSettings {
                 settings: SettingsSnapshot::default(),
                 revision: None,
             })
         }
-        /// 本回归不提交设置。
+        /// This regression does not require submission of settings.
         async fn save_settings(
             &self,
             _: SettingsSnapshot,
@@ -263,18 +263,18 @@ mod profile_watcher {
 
     #[async_trait]
     impl ConfigurationRepository for Repository {
-        /// 将隔离 fixture 视为可写配置。
+        /// Consider the isolated fixtures as writable configurations.
         fn recovery_state(&self) -> ConfigurationRecoveryState {
             ConfigurationRecoveryState {
                 mode: ConfigurationMode::ReadWrite,
                 issues: Vec::new(),
             }
         }
-        /// 此测试不使用原始配置文档。
+        /// This test does not use the original configuration document.
         async fn read(&self, _: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
             Err(AppError::unsupported("test does not read documents"))
         }
-        /// 此测试不写入原始配置文档。
+        /// This test does not overwrite the original configuration file.
         async fn write(
             &self,
             _: ConfigDocumentPath,
@@ -287,7 +287,7 @@ mod profile_watcher {
 
     #[async_trait]
     impl ProfileRepository for Repository {
-        /// 两个读取入口共享同一组带 revision 的隔离 Profile。
+        /// Both read entries share the same set of isolated Profiles with revision information.
         async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
             Ok(self
                 .0
@@ -297,11 +297,11 @@ mod profile_watcher {
                 .map(|row| row.profile.clone())
                 .collect())
         }
-        /// watcher 与显式重读均从同一测试仓储获取列表。
+        /// Both the watcher and the explicit reread mechanisms retrieve lists from the same test repository.
         async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
             Ok(self.0.lock().unwrap().clone())
         }
-        /// 按 ID 返回同一快照而不读取用户文件。
+        /// Return the same snapshot by ID without reading the user's files.
         async fn get_profile(&self, id: &str) -> AppResult<Option<VersionedProfile>> {
             Ok(self
                 .0
@@ -311,7 +311,7 @@ mod profile_watcher {
                 .find(|row| row.profile.id == id)
                 .cloned())
         }
-        /// watcher 回归不发起保存。
+        /// The watcher does not initiate any save operations during regression.
         async fn save_profile(
             &self,
             _: ProfileDraft,
@@ -319,11 +319,11 @@ mod profile_watcher {
         ) -> AppResult<VersionedProfile> {
             Err(AppError::unsupported("test does not save profiles"))
         }
-        /// watcher 回归不删除记录。
+        /// The watcher will not delete records during regression.
         async fn delete_profile(&self, _: &str, _: ConfigRevision) -> AppResult<bool> {
             Err(AppError::unsupported("test does not delete profiles"))
         }
-        /// watcher 回归不修改默认项。
+        /// The watcher does not modify default items during regression.
         async fn set_default_profile(
             &self,
             _: &str,
@@ -335,7 +335,7 @@ mod profile_watcher {
 
     struct DefaultShell;
     impl DefaultLocalShellProvider for DefaultShell {
-        /// 固定虚构 shell，避免探测用户机器环境。
+        /// Fixed a malicious shell mechanism, preventing detection of the user’s machine environment.
         fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
             Ok(LocalSessionTarget {
                 program: OsString::from("test-shell"),
@@ -346,7 +346,7 @@ mod profile_watcher {
         }
     }
 
-    /// 为不同文件提供稳定 ID 与不透明 revision，其他字段仅用于验证表单保留。
+    /// Stable IDs and opaque revisions are provided for different files. Other fields are used only for verifying the form’s integrity.
     fn profile(id: &str, revision: &str, is_default: bool) -> VersionedProfile {
         VersionedProfile {
             profile: TerminalProfile {
@@ -366,7 +366,7 @@ mod profile_watcher {
         }
     }
 
-    /// 挂载生产设置面板，测试只手动交付 watcher 回执，不重写面板的状态转换逻辑。
+    /// Mount the production settings panel. Test manually delivering watcher receipts without rewriting the panel's state transition logic.
     fn fixture(
         app: &mut TestAppContext,
     ) -> (
@@ -413,7 +413,7 @@ mod profile_watcher {
         (runtime, repository, panel, visual)
     }
 
-    /// 推进真实 GPUI 帧及异步仓储回执，确保断言读取已呈现状态。
+    /// Promote the processing of real GPUI frames and asynchronous storage receipts, ensuring that assertion reads reflect the actual state.
     fn pump(runtime: &Runtime, visual: &mut VisualTestContext) {
         for _ in 0..4 {
             visual.run_until_parked();
@@ -422,7 +422,7 @@ mod profile_watcher {
         }
     }
 
-    /// 保存中、未知结果和只读恢复丢弃的旧主题回读不能污染缓存；成功安装后才能切换来源。
+    /// The read-back of old topics that have been saved, with unknown results, and those that are read-back only cannot contaminate the cache. Only after successful installation can the source be switched.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]
@@ -567,8 +567,10 @@ mod profile_watcher {
         });
     }
 
-    /// watcher 回执期间允许继续输入；相同 revision 和其他 Profile 变更不得覆盖输入或丢失焦点。
-    /// 同一 Profile 确有不同 revision 时才保留草稿并进入外部冲突。
+    /// During the backoff period, the watcher is allowed to continue inputting data. Changes made
+    /// with the same revision or for different profiles must not overwrite or lose focus of the
+    /// input data. Only when there are different revisions for the same profile should the draft be
+    /// retained and an external conflict be triggered.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]
@@ -636,7 +638,7 @@ mod profile_watcher {
         });
     }
 
-    /// 未保存新建草稿没有已选 revision，watcher 更新列表时不得选择首项并丢弃草稿。
+    /// The newly created draft has not been saved, and no selected revisions exist. When the watcher updates the list, it is not allowed to select the first item in the list, nor can the draft be discarded.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]
@@ -673,7 +675,7 @@ mod profile_watcher {
         });
     }
 
-    /// 显式重载期间发生的监听变更会在重载完成后再读一次，旧监听回执不能取代显式结果。
+    /// The changes to listeners that occur during explicit overloading will be rechecked after the overloading is completed. Old listener notifications cannot replace the explicit results.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]

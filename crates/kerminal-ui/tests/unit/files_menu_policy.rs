@@ -1,4 +1,4 @@
-//! 列表、树与空白区的菜单能力及快照失效回归。
+//! The menu capabilities of lists, trees, and blank areas, as well as the regression of snapshot functionality.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{files::FileEntryKind, identity::HostId};
 use super::*;
 use crate::features::files::action_test_support as support;
 
-/// 构造两种行布局的同一操作快照，验证能力不依赖具体展示组件。
+/// Construct two snapshot instances with different row layouts, to verify that the functionality does not depend on the specific display components.
 fn row_snapshots(
     directory: &FileEndpoint,
     entry: FileEntry,
@@ -37,7 +37,7 @@ fn row_snapshots(
     (common, tree)
 }
 
-/// 目录、文件和多选在列表与树中必须提供相同命令，中央区域只追加对侧复制。
+/// For directories, files, and multi-selection operations in both lists and trees, the same commands must be available. In the central area, only additional options for copying will be displayed.
 #[test]
 fn shared_row_policy_matches_across_tree_list_and_workbench() {
     let directory = support::remote_endpoint(&HostId::new(), "/srv");
@@ -95,7 +95,7 @@ fn shared_row_policy_matches_across_tree_list_and_workbench() {
     );
 }
 
-/// 未就绪、提交中和不支持的条目都不显示可执行的传输命令。
+/// Executable transfer commands are not displayed for entries that are not ready, pending, or not supported.
 #[test]
 fn copy_and_download_follow_ready_busy_and_entry_kind() {
     let directory = support::remote_endpoint(&HostId::new(), "/srv");
@@ -154,7 +154,7 @@ fn copy_and_download_follow_ready_busy_and_entry_kind() {
     }
 }
 
-/// 禁用原因必须对应真实门禁，避免提示选择主机却实际被忙状态或不支持的类型阻挡。
+/// The reason for disabling must correspond to the actual gate. This helps prevent situations where the user is prompted to select a host, but in reality, the selection is blocked due to the host being busy or not supporting the requested type.
 #[gpui_kit::test]
 fn copy_disabled_reason_matches_panel_state(app: &mut TestAppContext) {
     let source = support::remote_endpoint(&HostId::new(), "/source");
@@ -206,7 +206,7 @@ fn copy_disabled_reason_matches_panel_state(app: &mut TestAppContext) {
     });
 }
 
-/// 同目录菜单应解释不可复制的原因；含安全项的混合选择仍可提交。
+/// Menus in the same directory should indicate why they cannot be copied; mixed selections that include security-related items can still be submitted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -253,7 +253,7 @@ fn copy_menu_rejects_same_target_but_allows_a_safe_mixed_selection(app: &mut Tes
     });
 }
 
-/// 空白菜单共用当前目录范围，并提供显式工作区打开意图而不隐式改变普通双击。
+/// The blank menu shares the current directory range and provides an explicit intention to open the workspace, without implicitly changing the behavior of normal double-clicking.
 ///
 /// @author kongweiguang
 #[test]
@@ -282,7 +282,7 @@ fn background_menu_has_same_scope_in_both_surfaces() {
     );
 }
 
-/// 单行右键允许从空选区建立目标，但菜单打开后选区变化不得操作另一个项目。
+/// Right-clicking on a single object allows creating a target from an empty selection area. However, once the menu is opened, any changes to the selection area cannot be applied to another item.
 #[gpui_kit::test]
 fn single_row_action_rejects_changed_selection(app: &mut TestAppContext) {
     let directory = support::remote_endpoint(&HostId::new(), "/srv");
@@ -323,7 +323,7 @@ fn single_row_action_rejects_changed_selection(app: &mut TestAppContext) {
     });
 }
 
-/// 对侧目录在菜单打开后变化时，不得把旧菜单的复制动作投向新目录。
+/// When the contents of the opposite directory change after the menu is opened, it is necessary to avoid copying the old menu into the new directory.
 #[gpui_kit::test]
 fn copy_action_rejects_a_changed_destination(app: &mut TestAppContext) {
     let source_directory = support::remote_endpoint(&HostId::new(), "/source");
@@ -373,7 +373,7 @@ fn copy_action_rejects_a_changed_destination(app: &mut TestAppContext) {
     });
 }
 
-/// 已打开的旧菜单重复提交时保留正在处理的批次、用户选择与既有反馈。
+/// When an already opened old menu is submitted again, the currently processing batches, user selections, and existing feedback will be retained.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -421,7 +421,7 @@ fn busy_copy_action_preserves_feedback_and_selection(app: &mut TestAppContext) {
     assert!(runtime.block_on(transfers.list()).is_empty());
 }
 
-/// 来源目录换代后不执行旧菜单，并明确提示用户重新打开菜单。
+/// After the source directory is updated, the old menu settings are no longer applied. Users are explicitly prompted to reopen the menu settings.
 #[gpui_kit::test]
 fn stale_source_action_explains_how_to_retry(app: &mut TestAppContext) {
     let source = support::remote_endpoint(&HostId::new(), "/source");
@@ -453,7 +453,7 @@ fn stale_source_action_explains_how_to_retry(app: &mut TestAppContext) {
     });
 }
 
-/// 通过实际鼠标事件打开菜单，避免只测试内部选择辅助函数而漏掉绑定错误。
+/// Open the menu through actual mouse events, to avoid testing only the internal selection functions while overlooking any errors in the bindings.
 fn right_click_row(visual: &mut VisualTestContext, selector: &'static str) {
     let position = visual
         .debug_bounds(selector)
@@ -465,7 +465,7 @@ fn right_click_row(visual: &mut VisualTestContext, selector: &'static str) {
     support::draw(visual);
 }
 
-/// 同一鼠标操作契约适用于列表和树：已选行保留多选，未选行立即变为单选。
+/// The same mouse-clicking mechanism applies to both lists and trees: Selected rows retain multiple selections, while unselected rows become single-selection mode immediately.
 fn verify_pointer_context_selection(app: &mut TestAppContext, tree: bool) {
     let directory = support::remote_endpoint(&HostId::new(), "/srv");
     let first = support::remote_entry(&directory, "first", FileEntryKind::Directory);
@@ -510,7 +510,7 @@ fn verify_pointer_context_selection(app: &mut TestAppContext, tree: bool) {
     });
     visual.simulate_resize(size(px(1180.), px(700.)));
     support::draw(visual);
-    // GPUI 的测试查询接收静态 selector，夹具用固定行名避免泄漏动态字符串。
+    // The test queries conducted using GPUI receive static selectors. The fixtures use fixed row names to prevent the exposure of dynamic strings.
     let selector = |first| match (tree, first) {
         (true, true) => "files-tree-entry-1-/srv/first",
         (true, false) => "files-tree-entry-1-/srv/third",
@@ -543,13 +543,13 @@ fn verify_pointer_context_selection(app: &mut TestAppContext, tree: bool) {
     });
 }
 
-/// 列表右键必须在菜单出现时更新选择，而不是等到执行动作才更新。
+/// The list’s right-click menu should update the selected option immediately, rather than waiting until the action is performed.
 #[gpui_kit::test]
 fn list_pointer_context_selection_is_immediate(app: &mut TestAppContext) {
     verify_pointer_context_selection(app, false);
 }
 
-/// 树右键与列表保持一致，子路径使用完整 endpoint 选择身份。
+/// Right-clicking on a tree node will bring up a menu similar to that in the list. To select an identity for a specific sub-path, use the full endpoint notation.
 #[gpui_kit::test]
 fn tree_pointer_context_selection_is_immediate(app: &mut TestAppContext) {
     verify_pointer_context_selection(app, true);

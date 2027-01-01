@@ -1,4 +1,4 @@
-//! 仅供隔离验收调用的生产 Logs 入口。
+//! This is a dedicated entry for accessing production logs, intended only for use in isolation acceptance processes.
 //!
 //! @author kongweiguang
 
@@ -63,77 +63,77 @@ pub struct RightRailAcceptanceLogsEntry {
 }
 
 impl RightRailAcceptanceLogsSnapshot {
-    /// 供外部验收驱动器校验读回归属，避免把上一次 run 的快照误认为当前结果。
+    /// Provide external acceptance for driver verification and regression, to avoid mistaking the snapshot from the previous run as the current result.
     ///
     /// @author kongweiguang
     pub fn run_id(&self) -> &str {
         &self.run_id
     }
 
-    /// 供验收驱动器保持搜索、删除和清理范围一致，避免触及无关历史记录。
+    /// Ensure that the drives being inspected maintain consistent search, deletion, and cleanup policies, thereby avoiding the need to deal with irrelevant historical data.
     ///
     /// @author kongweiguang
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
 
-    /// 供验收驱动器确认输入与已完成查询使用同一条件，避免只验证数据库结果而漏掉界面状态。
+    /// The driver used for acceptance checks should apply the same conditions as those used for completed queries. This ensures that not only the database results are verified, but also the interface status is taken into consideration.
     ///
     /// @author kongweiguang
     pub fn query(&self) -> &str {
         &self.query
     }
 
-    /// 供验收驱动器区分来源筛选状态与查询文本，验证来源筛选确实作用于生产列表。
+    /// Provide a way for the acceptance process to distinguish between source filtering settings and query texts. Ensure that source filtering actually takes effect on the production list.
     ///
     /// @author kongweiguang
     pub fn source(&self) -> Option<CommandHistorySource> {
         self.source
     }
 
-    /// 使用生产界面的 1-based 页码，方便验收确认分页操作后的实际选择。
+    /// Use the 1-based page numbers provided in the production interface to easily verify the actual selections made after pagination operations.
     ///
     /// @author kongweiguang
     pub fn page(&self) -> usize {
         self.page
     }
 
-    /// 按当前搜索与来源筛选计算边界，供验收验证页码和页数随结果变化。
+    /// Based on the current search criteria and source filtering, the calculation boundary is determined. This ensures that the number of pages and their distribution change accordingly with the results.
     ///
     /// @author kongweiguang
     pub fn page_count(&self) -> usize {
         self.page_count
     }
 
-    /// 回读实际布局容量，验收不能继续把八条硬编码为所有窗口的分页契约。
+    /// Read-back the actual layout capacity. Acceptance cannot continue to hardcode the eight pagination contracts for all windows.
     ///
     /// @author kongweiguang
     pub fn page_size(&self) -> usize {
         self.page_size
     }
 
-    /// 统计所有分页中的筛选结果，不把当前页行数误当成总量。
+    /// Count the number of results for each page, avoiding misinterpreting the number of rows on the current page as the total number of results.
     ///
     /// @author kongweiguang
     pub fn total_entries(&self) -> usize {
         self.total_entries
     }
 
-    /// 回读历史服务确认数，防止将被策略跳过或部分失败的种子当成写入成功。
+    /// Read-back the number of successful history service confirmations to prevent misidentifying seeds that are skipped by the policy or partially failed as successfully written.
     ///
     /// @author kongweiguang
     pub fn seeded_entries(&self) -> usize {
         self.seeded_entries
     }
 
-    /// 回读生产反馈，确认被动容量重排不会吞掉填入成功提示。
+    /// Read-back the production feedback to ensure that passive capacity rebalancing does not result in the loss of successful fill notifications.
     ///
     /// @author kongweiguang
     pub fn fill_confirmed(&self) -> bool {
         self.fill_confirmed
     }
 
-    /// 只暴露当前页的验收字段，使驱动器能检查实际列表并将删除限制到可见记录。
+    /// Only the acceptance fields of the current page are exposed, allowing the driver to verify the actual list and limit deletions to only those records that are visible.
     ///
     /// @author kongweiguang
     pub fn entries(&self) -> &[RightRailAcceptanceLogsEntry] {
@@ -142,21 +142,21 @@ impl RightRailAcceptanceLogsSnapshot {
 }
 
 impl RightRailAcceptanceLogsEntry {
-    /// 仅用于将删除动作绑定到当前可见记录，避免用列表索引或旧目标 ID 操作。
+    /// It is used solely to associate the deletion operation with the currently visible records. This prevents unnecessary operations using list indices or old target IDs.
     ///
     /// @author kongweiguang
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// 用于验证前缀搜索和来源分页，限制验收读回只暴露所需命令文本。
+    /// It is used to verify prefix-based searches and source-based pagination mechanisms. It ensures that only the necessary command texts are exposed during read operations.
     ///
     /// @author kongweiguang
     pub fn command(&self) -> &str {
         &self.command
     }
 
-    /// 用于核对 User/Tool 样本和过滤结果，不要求驱动器读取完整历史实体。
+    /// Used to compare User/Tool samples with filter results. It is not required for the drive to read all historical data.
     ///
     /// @author kongweiguang
     pub fn source(&self) -> CommandHistorySource {
@@ -165,7 +165,7 @@ impl RightRailAcceptanceLogsEntry {
 }
 
 impl LogsAcceptanceState {
-    /// 目标变化或隐藏右栏时作废待写入种子，因为写入回执绑定于单一 pane。
+    /// When the target changes or the right rail is hidden, any pending writes to the seed will be invalidated, as the writeback process is tied to a single pane.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pending(&mut self, reason: &str) -> bool {
@@ -185,7 +185,7 @@ impl LogsAcceptanceState {
 }
 
 impl LogsView {
-    /// 通过 CommandsService 写入唯一 fixture 前缀，并将每条记录绑定到已验证的可见 SSH pane。
+    /// Write the unique fixture prefix using CommandsService, and associate each record with a verified, accessible SSH panel.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_seed_history(
@@ -291,7 +291,7 @@ impl LogsView {
         Ok(true)
     }
 
-    /// 分别报告种子写入和查询完成，空结果仍可与未完成区分，并保留部分写入错误。
+    /// Reports indicate that both seed writing and querying operations are complete. However, empty results can still be distinguished from incomplete operations. Additionally, some write errors are retained in the reports.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_seed_ready(
@@ -318,7 +318,7 @@ impl LogsView {
         }
     }
 
-    /// 只返回本次 run 前缀下的记录，避免验收代码读取无关命令历史。
+    /// Only records under the current run prefix are returned, to avoid the acceptance code accessing irrelevant command history.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_snapshot(
@@ -368,7 +368,7 @@ impl LogsView {
         })
     }
 
-    /// 同步保留的 Input 后走生产搜索变更入口，不能绕过成功反馈与焦点票据的失效规则。
+    /// After synchronizing and retaining the input data, proceed to the production search modification interface. It is not possible to bypass the rules related to successful feedback and the expiration of focus tickets.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_set_query(
@@ -394,7 +394,7 @@ impl LogsView {
         Ok(())
     }
 
-    /// 通过 Logs 的常规分页复位和可取消重载路径修改来源筛选。
+    /// By resetting the regular pagination of Logs and modifying the source filtering through the cancelable reloading path.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_set_source(
@@ -410,7 +410,7 @@ impl LogsView {
         Ok(())
     }
 
-    /// 先按实际布局容量验证目标页存在，再通过生产分页边界逻辑切换页面。
+    /// First, verify that the target page exists based on the actual layout capacity. Then, switch pages by following the logic for generating pagination boundaries.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_set_page(
@@ -430,7 +430,7 @@ impl LogsView {
         Ok(())
     }
 
-    /// 只通过生产删除路径删除当前可见且属于本次 run 前缀的记录。
+    /// Only the records that are currently visible and belong to this run prefix will be deleted by removing the corresponding paths.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_delete_entry(
@@ -452,7 +452,7 @@ impl LogsView {
         Ok(())
     }
 
-    /// 仅在唯一 run 前缀是唯一筛选条件时调用生产 pane 清空动作。
+    /// The production pane is used to clear the list only when “unique run” is the only filtering condition.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_clear_history(
@@ -470,7 +470,7 @@ impl LogsView {
         Ok(())
     }
 
-    /// 只接受当前 generation、pane 和活动状态的异步回执，避免旧写入覆盖新目标。
+    /// Only asynchronous receipts from the current generation, pane, and activity state are accepted. This ensures that old writes do not overwrite new targets.
     ///
     /// @author kongweiguang
     fn finish_acceptance_seed(
@@ -526,7 +526,7 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 只允许写入当前活动且 scope 与可见 SSH pane 一致的 Logs target。
+    /// Only writing to logs that are currently active and have the same scope as the visible SSH pane is allowed.
     ///
     /// @author kongweiguang
     fn acceptance_target(&self, binding: &UiSessionBinding) -> Result<&LogsTarget, String> {
@@ -558,7 +558,7 @@ impl LogsView {
         Ok(target)
     }
 
-    /// 将后续读写绑定到同一 run、binding 和 target，拒绝过期或串 pane 的验收请求。
+    /// Bind subsequent read and write operations to the same run, binding, and target. Requests that fail due to expiration or incorrect parameters will be rejected.
     ///
     /// @author kongweiguang
     fn acceptance_seed(
@@ -586,7 +586,7 @@ impl LogsView {
         Ok(seed)
     }
 
-    /// 返回本次唯一命令前缀，确保所有验收筛选和写操作留在隔离记录范围内。
+    /// Return the unique command prefix used in this operation. This ensures that all acceptance filtering and write operations remain within the isolated record range.
     ///
     /// @author kongweiguang
     fn acceptance_mutation_prefix(
@@ -607,7 +607,7 @@ impl LogsView {
         Ok(seed.prefix.clone())
     }
 
-    /// 串行化验收动作，防止未完成查询、删除或清理与下一步状态检查交错。
+    /// Serialize the acceptance actions to prevent incomplete queries, deletions, or clean-ups from overlapping with the next state check.
     ///
     /// @author kongweiguang
     fn ensure_acceptance_idle(&self) -> Result<(), String> {
@@ -621,7 +621,7 @@ impl LogsView {
     }
 }
 
-/// 使用生产 Logs 查询和清理采用的同一 pane scope 构造验收历史记录。
+/// Use the same pane scope used for querying and cleaning production logs to construct acceptance records.
 ///
 /// @author kongweiguang
 fn acceptance_seed_requests(
@@ -683,7 +683,7 @@ fn acceptance_seed_requests(
     Ok(requests)
 }
 
-/// 构造一条非敏感命令历史记录，不在远端会话中执行命令。
+/// Construct a non-sensitive command history record, and do not execute any commands in the remote session.
 ///
 /// @author kongweiguang
 fn seed_request(
@@ -710,7 +710,7 @@ fn seed_request(
     }
 }
 
-/// 限制 run ID 字符集，使前缀稳定且可用于历史查询。
+/// Limit the character set of the run ID, ensuring that the prefix remains stable and can be used for historical queries.
 ///
 /// @author kongweiguang
 fn validate_run_id(run_id: &str) -> Result<(), String> {

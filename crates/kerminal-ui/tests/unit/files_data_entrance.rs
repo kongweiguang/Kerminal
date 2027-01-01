@@ -1,4 +1,4 @@
-//! 右栏 SFTP 目录数据的局部入场与目标身份回归。
+//! In the right rail, it shows the local entry of SFTP directory data and the regression of the target identity.
 //!
 //! @author kongweiguang
 
@@ -31,15 +31,16 @@ use tokio_util::sync::CancellationToken;
 use super::{FilesPane, action_test_support as support};
 
 impl FilesPane {
-    /// Root 可见性回归只读取真实 activity，不暴露可变状态或新增生产入口。
-    /// 方法放在外置测试模块，`src` 不再保留测试专属方法。
+    /// The visibility of the regression only reads real activities, without exposing variable
+    /// states or creating new production entries. The method is placed in an external testing
+    /// module, and `src` no longer retains methods exclusive to testing.
     ///
     /// @author kongweiguang
     pub(crate) fn is_active_for_test(&self) -> bool {
         self.active
     }
 
-    /// 真实右栏回归需要确定性的“系统允许动效”前提，避免测试依赖运行机器的桌面设置。
+    /// For a real right rail regression, it is necessary to ensure that there is a deterministic "system-allowed animation effect" as a prerequisite. This helps to avoid testing based on the desktop settings of the running machine.
     ///
     /// @author kongweiguang
     fn set_motion_allowed_for_test(&mut self, allowed: bool) {
@@ -47,7 +48,7 @@ impl FilesPane {
     }
 }
 
-/// 可门控的目录读取 provider：指定端点挂起直到显式放行，让手动刷新真正在途。
+/// Gate-controlled directory reading provider: Specifies that endpoints should be suspended until explicitly allowed to operate, ensuring that manual refreshes only occur when necessary.
 struct GatedListingProvider {
     gated_endpoint: FileEndpoint,
     listing: MutexOptionListing,
@@ -58,7 +59,7 @@ struct GatedListingProvider {
 type MutexOptionListing = std::sync::Mutex<Option<DirectoryListing>>;
 
 impl GatedListingProvider {
-    /// 以目标端点与放行闸门构造 provider；读取命中门控端点时挂起等待放行。
+    /// Construct the provider using the target endpoint and the release gate. When a matching gate endpoint is found, suspend the process and wait for permission to proceed.
     fn new(
         gated_endpoint: FileEndpoint,
         listing: Option<DirectoryListing>,
@@ -75,7 +76,7 @@ impl GatedListingProvider {
         )
     }
 
-    /// 读取启动次数，断言跳过重读时不产生新 provider 调用。
+    /// The number of read attempts. The assertion ensures that no new provider calls are generated during repeated reads.
     fn start_count(&self) -> usize {
         self.started.load(Ordering::Acquire)
     }
@@ -83,12 +84,12 @@ impl GatedListingProvider {
 
 #[async_trait]
 impl FileAccessProvider for GatedListingProvider {
-    /// 接受全部端点，保证 FilesPane 构造与初始化不被拒。
+    /// Accept all endpoints. Ensure that the construction and initialization of FilesPane do not encounter any issues.
     fn supports(&self, _: &FileEndpoint) -> bool {
         true
     }
 
-    /// 命中门控端点时挂起到放行；其它端点无内容直接失败，不产生真实 IO。
+    /// When the request hits the gated endpoint, the request is temporarily suspended until it can be processed again. For other endpoints, if there is no content to process, the request fails, and no actual I/O operations occur.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -111,7 +112,7 @@ impl FileAccessProvider for GatedListingProvider {
             .ok_or_else(|| AppError::unsupported("gated provider: no listing"))
     }
 
-    /// 测试不读取预览数据。
+    /// The test does not read any preview data.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -121,7 +122,7 @@ impl FileAccessProvider for GatedListingProvider {
         Err(AppError::unsupported("gated provider: no preview"))
     }
 
-    /// 测试不读取可编辑文本。
+    /// The test does not read the editable text.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -131,7 +132,7 @@ impl FileAccessProvider for GatedListingProvider {
         Err(AppError::unsupported("gated provider: no text"))
     }
 
-    /// 测试不提交文本写入。
+    /// The test does not involve submitting any text for writing.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -140,12 +141,12 @@ impl FileAccessProvider for GatedListingProvider {
         Err(AppError::unsupported("gated provider: no write"))
     }
 
-    /// 测试不创建目录。
+    /// The test does not create any directories.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("gated provider: no create"))
     }
 
-    /// 测试不重命名。
+    /// The test will not have its name changed.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -155,12 +156,12 @@ impl FileAccessProvider for GatedListingProvider {
         Err(AppError::unsupported("gated provider: no rename"))
     }
 
-    /// 测试不改权限。
+    /// The test does not involve changing permissions.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("gated provider: no chmod"))
     }
 
-    /// 测试不删除。
+    /// The test does not involve deletion of any data.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -171,12 +172,12 @@ impl FileAccessProvider for GatedListingProvider {
     }
 }
 
-/// 延迟 provider 专用书签仓储，保持 FileService 装配约束且不产生持久副作用。
+/// Delay the storage of bookmarks for providers, maintaining the constraints of FileService while avoiding any potentially harmful effects.
 struct NoBookmarks;
 
 #[async_trait]
 impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
-    /// 测试不读取书签。
+    /// The test does not read any bookmarks.
     async fn list(
         &self,
         _: CancellationToken,
@@ -185,7 +186,7 @@ impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
         Ok(Vec::new())
     }
 
-    /// 测试不写入书签。
+    /// The test results are not saved as bookmarks.
     async fn set(
         &self,
         _: CancellationToken,
@@ -196,17 +197,17 @@ impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
     }
 }
 
-/// 延迟 provider 专用传输后端，声明不可执行以防 UI 生命周期测试误触队列。
+/// Delay the execution of the provider-specific transmission backend. Declare it as “unexecutable” to prevent issues during UI lifecycle testing that might lead to incorrect queue operations.
 struct NoTransfers;
 
 #[async_trait]
 impl kerminal_application::transfers::TransferBackend for NoTransfers {
-    /// 测试不入队传输任务。
+    /// The test task does not involve joining the queue for transmission.
     fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
         false
     }
 
-    /// 任何意外调用都 panic，测试应先在可观察 UI 状态中发现它。
+    /// Any unexpected calls will cause a panic. Therefore, it’s important to detect such situations through the observable UI status during testing.
     async fn execute(
         &self,
         _: kerminal_application::transfers::TransferExecutionContext,
@@ -218,7 +219,7 @@ impl kerminal_application::transfers::TransferBackend for NoTransfers {
     }
 }
 
-/// 用门控 provider 组装真实 FilesPane：先建立内存 listing 基线，再由用例控制读取节奏。
+/// Using the gatekeeper provider to assemble real FilesPane: First, create a memory-based baseline, then control the reading pace through use cases.
 ///
 /// @author kongweiguang
 fn gated_pane_fixture(
@@ -265,7 +266,7 @@ fn gated_pane_fixture(
     (runtime, pane, provider, gate)
 }
 
-/// 绑定样本只需稳定身份；目标动画判断不使用会话名称，因此每秒可独立构造。
+/// Binding samples only requires a stable identity; the target animation does not use session names, so it can be constructed independently every second.
 ///
 /// @author kongweiguang
 fn binding() -> UiSessionBinding {
@@ -279,8 +280,9 @@ fn binding() -> UiSessionBinding {
     }
 }
 
-/// 同一 Tab 下的不同分屏绑定：复用 TabId，只改变 pane 与 session 身份，
-/// 避免把“标签切换”误当成真实的同 Tab 分屏切换。
+/// Different split pane bindings under the same tab: Reuse the TabId, only change the pane and
+/// session identities, to avoid mistaking "tab switching" for actual split pane switching within
+/// the same tab.
 ///
 /// @author kongweiguang
 fn pane_binding(tab_id: &TabId, session: &str, pane: &str) -> UiSessionBinding {
@@ -294,7 +296,7 @@ fn pane_binding(tab_id: &TabId, session: &str, pane: &str) -> UiSessionBinding {
     }
 }
 
-/// 分屏测试的夹具前置条件：共享 TabId、不同 PaneId 和 SessionId 才符合生产分屏切换。
+/// Prerequisites for split pane testing: Sharing TabId, different PaneId, and SessionId are required to achieve production-level split pane switching.
 ///
 /// @author kongweiguang
 fn assert_same_tab_different_panes(a: &UiSessionBinding, b: &UiSessionBinding) {
@@ -319,7 +321,7 @@ fn assert_same_tab_different_panes(a: &UiSessionBinding, b: &UiSessionBinding) {
     );
 }
 
-/// 只把内存 listing 交给真实 FilesPane 读取链，不引入磁盘、网络或 SFTP 租约。
+/// Only the memory listings are passed to the actual FilesPane for processing. There is no need to use disk, network, or SFTP services in this process.
 ///
 /// @author kongweiguang
 fn seed_listing(
@@ -337,7 +339,7 @@ fn seed_listing(
     });
 }
 
-/// 与生产同一条异步完成链：交替推进 GPUI 和独立 Tokio runtime，直到 listing 发布。
+/// It belongs to the same asynchronous completion chain as the production environment. GPUI and the independent Tokio runtime will be used alternately, until the listing is released.
 ///
 /// @author kongweiguang
 fn wait_for_listing(
@@ -363,7 +365,7 @@ fn wait_for_listing(
     panic!("directory listing was not published: {endpoint:?}");
 }
 
-/// 失败必须停在真实错误态，便于断言等待中的入场没有被失败结果消费。
+/// Failures must be halted in the state of actual errors, so that the entry during the assertion wait period is not consumed by the failure result.
 ///
 /// @author kongweiguang
 fn wait_for_error(app: &mut TestAppContext, runtime: &Runtime, pane: &Entity<FilesPane>) {
@@ -380,8 +382,10 @@ fn wait_for_error(app: &mut TestAppContext, runtime: &Runtime, pane: &Entity<Fil
     panic!("directory error was not published");
 }
 
-/// 首次读取只建立基线；真正切换宿主后的首个成功结果消费一次入场，普通刷新和同主机跟随不重放。
-/// 系统减少动效是否允许播放由既有 `TargetDataEntrance` 契约覆盖，本测试不绑定本机视觉偏好。
+/// The first read only establishes a baseline; the first successful result after switching to a new
+/// host is consumed once, and normal refreshes and following the same host are not replayed.
+/// Whether the system reduces animation effects is determined by the existing `TargetDataEntrance`
+/// contract. This test does not depend on local visual preferences.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -455,7 +459,7 @@ fn new_host_first_success_consumes_entrance_without_refresh_or_follow_replay(
         })
     });
 
-    // 同一目录普通刷新只替换结果，不重新武装或重播入场。
+    // For regular refreshes within the same directory, only the results are updated. The system does not reinstall the weapons or restart the game process.
     app.update(|cx| {
         pane.update(cx, |pane, cx| pane.load_panel(1, cx));
     });
@@ -466,7 +470,7 @@ fn new_host_first_success_consumes_entrance_without_refresh_or_follow_replay(
         })
     });
 
-    // 同一 pane 上报新 cwd 但关闭目录跟随时保留手动路径，不重读也不触发入场。
+    // The same panel reports new CWD values. However, the directory is disabled, while manual paths are retained. No rereading occurs, and no entry is triggered either.
     let reads_before_preserve = fixture
         .mutations
         .list_directory
@@ -490,7 +494,7 @@ fn new_host_first_success_consumes_entrance_without_refresh_or_follow_replay(
         "preserving a manual path must not issue another directory read"
     );
 
-    // 显式跟随目录会读取同一 pane 的新 cwd，但 binding 未变，仍不重播。
+    // When explicitly following the directory, the new current working directory of the same pane will be read. However, the binding remains unchanged, and no replay occurs.
     seed_listing(&fixture, &b_follow, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -506,8 +510,10 @@ fn new_host_first_success_consumes_entrance_without_refresh_or_follow_replay(
     });
 }
 
-/// 同一 SSH 宿主内切换分屏时，binding 与终端目录同时变化才会登记一次新目录入场；
-/// 切到同一 cwd 的另一个分屏仍不播放，避免把仅身份变化误当成数据变化。
+/// When switching between split panes within the same SSH host, the binding and terminal directory
+/// must change simultaneously for the new directory to be registered as available. If you switch to
+/// another split pane within the same cwd without any playback, it may lead to the mistaken
+/// assumption that only the identity has changed, rather than data changes.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -541,7 +547,7 @@ fn pane_switch_changed_directory_arms_once_without_same_path_replay(app: &mut Te
     wait_for_listing(app, runtime, &pane, &a);
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(true, cx)));
 
-    // 切到同宿主不同 cwd 的另一个分屏：真实发起新目录读取，登记并消费一次入场。
+    // Switch to another split pane of the same host but different cwd: Actually initiate a new directory read, register, and consume an entry once.
     seed_listing(&fixture, &b, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -562,7 +568,7 @@ fn pane_switch_changed_directory_arms_once_without_same_path_replay(app: &mut Te
         })
     });
 
-    // 切回原分屏也是真实目录变化，重新登记一次；迟到的旧结果不能借用新代次。
+    // Returning to the original split pane also results in an actual change in the directory, requiring a re-registration. Old results that are delayed cannot be borrowed from the new generation.
     seed_listing(&fixture, &a, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -577,7 +583,7 @@ fn pane_switch_changed_directory_arms_once_without_same_path_replay(app: &mut Te
         })
     });
 
-    // 切到同一 cwd 的另一个分屏只改变身份，目录数据未变，不登记入场。
+    // Switching to another split pane within the same CWD only changes the identity; the directory data remains unchanged, and no entry is registered.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(a.clone()), None, Some(binding_b), cx);
@@ -590,8 +596,9 @@ fn pane_switch_changed_directory_arms_once_without_same_path_replay(app: &mut Te
     wait_for_listing(app, runtime, &pane, &a);
 }
 
-/// 分屏切换登记入场后，同一 pane 的普通 cwd 跟随会撤销这份等待；
-/// 否则普通跟随结果会借用旧目标代次播放，违反“普通跟随不动画”的边界。
+/// After switching to a split pane and registering for entry, the normal follow-up of the same pane
+/// will be canceled; otherwise, the normal follow-up result will borrow the old target generation
+/// to play, violating the principle of "normal follow-up does not change the target".
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -626,7 +633,7 @@ fn same_pane_follow_cancels_pending_pane_switch_entrance(app: &mut TestAppContex
     wait_for_listing(app, runtime, &pane, &a);
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(true, cx)));
 
-    // 切到另一个分屏并进入等待，但先不推进它的读取。
+    // Switch to another split pane and enter the waiting state. However, we will not proceed with the reading process for now.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(b.clone()), None, Some(binding_b.clone()), cx);
@@ -634,7 +641,7 @@ fn same_pane_follow_cancels_pending_pane_switch_entrance(app: &mut TestAppContex
         })
     });
 
-    // 同一分屏的 cwd 跟随是普通读取，必须撤销上一分屏留下的等待。
+    // The cwd in the same split pane follows the normal reading process; it is necessary to cancel the waiting state left by the previous split pane.
     seed_listing(&fixture, &c, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -654,7 +661,7 @@ fn same_pane_follow_cancels_pending_pane_switch_entrance(app: &mut TestAppContex
     });
 }
 
-/// 隐藏期间完成的当前目标结果静默消费入场；重显后的普通刷新不能补播。
+/// The results of the current goal completed during the hiding period will be consumed silently upon reappearance. Normal refreshes after the goal is redisplayed will not include any replaying of those results.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -724,7 +731,7 @@ fn hidden_success_consumes_entrance_without_replay_on_reshow(app: &mut TestAppCo
     });
 }
 
-/// 失败不消费等待；只有重试后的真实成功才开始入场，并保持同一目标身份。
+/// If the attempt fails, no consumption will occur until a successful outcome is achieved after retrying. The user remains under the same target identity throughout the process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -785,7 +792,7 @@ fn failure_keeps_entrance_armed_for_retry_success(app: &mut TestAppContext) {
     });
 }
 
-/// 旧代次结果和无目标状态都不能借用新目标的入场机会。
+/// Both the results of the old generation and the state without a goal cannot borrow the opportunity to enter with a new goal.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -845,8 +852,10 @@ fn stale_epoch_and_unavailable_target_do_not_start_entrance(app: &mut TestAppCon
     });
 }
 
-/// 分屏切到右栏已显示的同一目录时不重读也不入场：数据没有变化，重复读取
-/// 和一次无意义的淡化都违背“只有真实新目录数据才播放”的契约。
+/// When the split pane is switched to the same directory already displayed on the right rail,
+/// neither rereading nor entering the new directory occurs: there is no change in the data.
+/// Repeated reading and meaningless fading are both contrary to the contract that "only real, new
+/// directory data should be played."
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -882,7 +891,7 @@ fn pane_switch_to_displayed_directory_skips_reread_and_entrance(app: &mut TestAp
         .list_directory
         .load(std::sync::atomic::Ordering::Acquire);
 
-    // 另一个 pane 的 cwd 与右栏已显示目录一致：身份切换成立，但数据未变。
+    // The CWD in the other pane is consistent with the directories displayed on the right rail: identity switching has been successful, but the data remains unchanged.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_follow_terminal_directory(true, cx);
@@ -908,8 +917,9 @@ fn pane_switch_to_displayed_directory_skips_reread_and_entrance(app: &mut TestAp
     );
 }
 
-/// 手动下钻不消费分屏切换留下的等待：武装只属于它自己那次目标读取，
-/// 其它读取要么等价延续，要么立即撤销，任何无关成功结果都不能开始动画。
+/// Manual drill-down does not consume the wait time left after split pane switching. The target
+/// reading is exclusive to that operation; other readings either continue as before or are
+/// immediately canceled. No unrelated successful results can initiate any animations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -945,7 +955,7 @@ fn manual_drill_cancels_armed_entrance_before_its_own_success(app: &mut TestAppC
     wait_for_listing(app, runtime, &pane, &a);
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(true, cx)));
 
-    // 切到 B 的 cwd 并武装，但先不推进它的读取；用户此时手动下钻到别的目录。
+    // Cut to the CWD of B, and equip it with necessary weapons. But for now, we won’t proceed with reading its contents. The user manually moves down to another directory at this point.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(b.clone()), None, Some(binding_b.clone()), cx);
@@ -973,7 +983,7 @@ fn manual_drill_cancels_armed_entrance_before_its_own_success(app: &mut TestAppC
         })
     });
 
-    // 之后再手动导航回原分屏目标 B：这只是普通读取，成功也不得开始动画。
+    // After that, manually navigate back to the original split pane target B. This is just a regular read operation; no animation should start upon success.
     seed_listing(&fixture, &b, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -989,8 +999,10 @@ fn manual_drill_cancels_armed_entrance_before_its_own_success(app: &mut TestAppC
     });
 }
 
-/// 分屏切换武装的读取失败后，关闭跟随必须立即撤销等待：取消资格已被失败回执清空，
-/// 取消函数不能因此跳过 disarm，让之后的普通刷新借用旧目标武装补播。
+/// After the attempt to switch to the armed state via split pane failed, canceling the follow-up
+/// action must be done immediately. The cancellation status has been cleared by the failure
+/// notification. The cancellation function cannot skip the disarm step, so subsequent normal
+/// operations need to refresh the borrowed weapons and targets.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1025,7 +1037,7 @@ fn follow_failure_then_disable_disarms_before_plain_refresh(app: &mut TestAppCon
     wait_for_listing(app, runtime, &pane, &a);
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(true, cx)));
 
-    // 分屏切换武装，读取真实失败；失败回执会清空跟随取消资格。
+    // Failed to switch weapons in the split pane; the failure notification will be cleared, and the qualification for canceling will also be cancelled.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(b.clone()), None, Some(binding_b), cx);
@@ -1043,7 +1055,7 @@ fn follow_failure_then_disable_disarms_before_plain_refresh(app: &mut TestAppCon
         })
     });
 
-    // 关闭跟随走不到取消分支，但等待必须仍然被撤销。
+    // Closing the follow-up path will not cancel the branch, but the waiting process must still be canceled.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_follow_terminal_directory(false, cx);
@@ -1054,7 +1066,7 @@ fn follow_failure_then_disable_disarms_before_plain_refresh(app: &mut TestAppCon
         })
     });
 
-    // 之后的普通刷新成功只能呈现数据，不得播放入场。
+    // After the normal refresh operation is successful, only data will be displayed; no broadcast or playback actions are allowed.
     seed_listing(&fixture, &b, Vec::new());
     app.update(|cx| pane.update(cx, |pane, cx| pane.retry_panel_load(1, cx)));
     wait_for_listing(app, runtime, &pane, &b);
@@ -1069,8 +1081,9 @@ fn follow_failure_then_disable_disarms_before_plain_refresh(app: &mut TestAppCon
     });
 }
 
-/// 树形视图与列表共用同一数据入场：目标切换的首次成功在树模式同样收敛透明度，
-/// 而不是动画照跑、屏幕无变化的空转帧。
+/// Both tree view and list use the same data source. When the target is successfully switched, the
+/// transparency will also be adjusted in the tree mode, rather than having an empty frame where
+/// nothing happens on the screen.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1103,8 +1116,9 @@ fn tree_mode_entrance_fades_data_layer_too(app: &mut TestAppContext) {
     wait_for_listing(app, runtime, &pane, &a);
     app.update(|cx| pane.update(cx, |pane, cx| pane.toggle_tree_view(cx)));
 
-    // 切换宿主并武装；树模式的首次成功同样消费入场并真正启动一次动画，
-    // 而不是动画照跑、屏幕无变化的空转帧。
+    // Switching to a new host and getting armed; the first successful transition in tree mode also
+    // consumes an entry and actually triggers an animation, rather than just running an animation
+    // without any visual changes on the screen.
     seed_listing(&fixture, &b, Vec::new());
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -1124,7 +1138,7 @@ fn tree_mode_entrance_fades_data_layer_too(app: &mut TestAppContext) {
     });
 }
 
-/// 门控 provider 的有界放行推进：交替泵 GPUI 与 Tokio，直到谓词成立或超时。
+/// The bounded release mechanism of the gating provider: Alternately pump GPUI and Tokio until the predicate is satisfied or the timeout occurs.
 ///
 /// @author kongweiguang
 fn pump_until(
@@ -1144,9 +1158,12 @@ fn pump_until(
     panic!("timed out waiting for: {what}");
 }
 
-/// 已显示目录的手动刷新在途时，切到目标仍为该目录的另一 pane，再关闭跟随：
-/// 关闭只取消自动跟随，绝不能取消用户手动发起的刷新；放行后手动请求正常完成。
-/// 跟随取消资格只属于 follow_terminal_directory_to 发起的读取，不得凭空登记。
+/// When the manually refreshed directory is still in progress, switch to the target directory in
+/// another pane. Then, disable the automatic follow-up: Disabling only cancels the automatic
+/// follow-up, but never cancels the manually initiated refresh operations by the user. After
+/// allowing access, the manual request will be completed normally. The disqualification for
+/// follow-up applies only to reads initiated through follow_terminal_directory_to, and cannot be
+/// arbitrarily revoked.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1174,7 +1191,7 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
             pane.set_active(true, cx);
         })
     });
-    // 首绑建立 /shared 基线；provider 放行后 listing 发布。
+    // The first build has been completed. The /shared baseline has been established; after the provider is approved, the listing can be published.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(dir.clone()), None, Some(binding_a), cx);
@@ -1196,7 +1213,7 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
     );
     let reads_after_baseline = provider.start_count();
 
-    // 用户手动发起同目录刷新并让它真正在途（挂起在 provider）。
+    // The user manually initiates the refresh of the same directory, ensuring that the operation is actually carried out (i.e., the process is suspended in the provider).
     app.update(|cx| pane.update(cx, |pane, cx| pane.load_panel(1, cx)));
     pump_until(
         app,
@@ -1211,7 +1228,7 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
         "the manual refresh must issue exactly one new read"
     );
 
-    // 切到另一 pane，目标仍是已显示的 /shared：跳过重读，不产生新读取。
+    // Switch to another pane. The target remains /shared:— no new readings are performed, existing data is not overwritten.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_follow_terminal_directory(true, cx);
@@ -1228,7 +1245,7 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
         "the displayed directory must not be read again on a same-path pane switch"
     );
 
-    // 关闭跟随不得取消用户的手动刷新：在途请求保持，token 未取消。
+    // Closing the follow-up does not cancel the user's manual refresh: The pending request remains active, and the token has not been canceled.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_follow_terminal_directory(false, cx);
@@ -1244,7 +1261,7 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
         })
     });
 
-    // 放行后手动刷新真实完成，listing 发布；入场全程未武装，无动画。
+    // After approval, the system will manually update the status to “fully completed”, and the listing will be released. The entire process involves no animation or additional visual effects.
     gate.notify_one();
     pump_until(
         app,
@@ -1268,8 +1285,10 @@ fn disabling_follow_never_cancels_in_flight_manual_same_directory_refresh(
     });
 }
 
-/// 同目录读取由跟随发起时，关闭跟随仍按原规则取消它：登记归属不被同目录
-/// 手动分支破坏，关闭后的迟到回执不能改变目录或错误状态。
+/// When reading from the same directory, if follow-up is disabled, it will still be canceled
+/// according to the original rules. Registration ownership cannot be affected by manual branch
+/// destruction in the same directory. The late receipts after disabling follow-up cannot change the
+/// directory or become incorrect.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1296,7 +1315,7 @@ fn disabling_follow_still_cancels_follow_initiated_same_directory_read(app: &mut
             pane.set_active(true, cx);
         })
     });
-    // 首绑 /a 基线（真实 BindTarget 读取，放行后完成）。
+    // First binding of the baseline. The actual BindTarget will be read after the binding is completed.
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
             pane.set_current_terminal_target(Some(a.clone()), None, Some(binding_a), cx);
@@ -1317,7 +1336,7 @@ fn disabling_follow_still_cancels_follow_initiated_same_directory_read(app: &mut
         "initial /a listing",
     );
 
-    // 开启跟随（候选目录即已提交目录，不重读），切到 cwd=/b 的分屏并让跟随读取在途。
+    // Enable following (the candidate directory is already the committed directory, no rereading needed). Switch to the split pane with cwd=/b, and let the following read the ongoing tasks.
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(true, cx)));
     app.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -1342,7 +1361,7 @@ fn disabling_follow_still_cancels_follow_initiated_same_directory_read(app: &mut
     });
     assert!(!token.is_cancelled());
 
-    // 关闭跟随取消该读取；token 真实到达 provider，请求身份被清除。
+    // Canceling the follow-up will cancel the reading; the token will be sent to the provider, and the request identity will be cleared.
     app.update(|cx| pane.update(cx, |pane, cx| pane.set_follow_terminal_directory(false, cx)));
     assert!(
         token.is_cancelled(),
@@ -1380,7 +1399,7 @@ fn disabling_follow_still_cancels_follow_initiated_same_directory_read(app: &mut
     });
 }
 
-/// 中央文件工作区不播放右栏入场，即使发生了真实目录切换和成功读取。
+/// The central workspace does not play the right rail content, even when there is a real directory switch and successful reading occurs.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

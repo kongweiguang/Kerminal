@@ -1,4 +1,4 @@
-//! 标签组和标签的原生操作菜单。
+//! Native operation menus for tab groups and tabs.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::theme::ThemeTokens;
 
 const GROUP_COLOR_DOT_SIZE: f32 = 10.;
 
-/// 菜单项捕获稳定 View Entity 与完整事件，弹层关闭后仍只向原视图发布意图。
+/// Menu items capture a stable View Entity and the complete event, so intents are still delivered only to the original view after the popup closes.
 pub(super) fn event_item(
     entity: Entity<WorkspaceTabs>,
     label: impl Into<SharedString>,
@@ -32,7 +32,7 @@ pub(super) fn event_item(
     })
 }
 
-/// 生成统一尺寸的颜色圆点；“默认”采用中性描边圆环与“灰”区分，实际色值附带细边保证浅深主题清晰可辨。
+/// Generates uniformly sized color dots; "default" uses a neutral outlined ring to distinguish it from "gray", while actual color values carry a thin border for clarity in both light and dark themes.
 ///
 /// @author kongweiguang
 fn group_color_dot(color: Option<&WorkspaceTabGroupColor>, theme: ThemeTokens) -> gpui_kit::Div {
@@ -52,7 +52,7 @@ fn group_color_dot(color: Option<&WorkspaceTabGroupColor>, theme: ThemeTokens) -
     }
 }
 
-/// 生成“自定义颜色…”菜单项的前置圆点：已设自定义色时直接预览该色，否则显示多色渐变色点表达可自由取色。
+/// Generates the leading dot for the "Custom Color..." item: previews the configured color when set, otherwise shows a multicolor gradient dot to indicate free color picking.
 ///
 /// @author kongweiguang
 fn custom_color_dot(
@@ -76,8 +76,8 @@ fn custom_color_dot(
     }
 }
 
-/// 组操作菜单同时服务右键和标题下拉，统一复用共享右键表面样式；
-/// 颜色子菜单带真实颜色圆点、当前勾选与“自定义颜色…”入口，移动项沿用横向顶层块语义。
+/// The group action menu serves both right-click and header dropdown, uniformly reusing the shared right-click surface style;
+/// the color submenu carries real color dots, the current checkmark, and the "Custom Color..." entry, while move items follow the horizontal top-level block semantics.
 ///
 /// @author kongweiguang
 pub(super) fn group_action_menu(
@@ -256,7 +256,7 @@ pub(super) fn group_action_menu(
 
         menu = menu.separator();
 
-        // 解散分组保留标签，属于可逆整理；删除空分组才真正移除对象，按危险命令着色。
+        /// Dissolving a group keeps its tabs and is a reversible tidy action; deleting an empty group truly removes the object, so it is styled as a dangerous command.
         let ungroup = event_item(
             entity.clone(),
             if has_members {
@@ -311,7 +311,7 @@ pub(super) fn group_action_menu(
     }
 }
 
-/// 标签右键菜单统一采用共享右键样式并按动作语义分组；移入既有分组收拢为带色点子菜单，避免顶层菜单过长。
+/// The tab right-click menu uniformly uses shared right-click styling and groups items by action semantics; moving into an existing group collapses into a submenu with a color dot to avoid an overly long top-level menu.
 ///
 /// @author kongweiguang
 pub(super) fn tab_action_menu(
@@ -618,7 +618,7 @@ pub(super) fn tab_action_menu(
     }
 }
 
-/// 插件标签和不可用类型分别标识，避免把已注册内容误称为不支持。
+/// Plugin tabs and unavailable types are labeled separately, avoiding misreporting registered content as unsupported.
 ///
 /// @author kongweiguang
 pub(super) fn tab_kind_label(kind: &WorkspaceTabKind) -> SharedString {

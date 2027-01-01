@@ -1,4 +1,4 @@
-//! 合并远端指针移动并维护鼠标事件顺序。
+//! Coalesces remote pointer moves and preserves mouse event ordering.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::connections::rdp_session::RdpInputCommand;
 
 use super::view::RdpSessionView;
 
-/// 远端指针只保留最新待发位置；代次使失焦或会话关闭后的定时器失效。
+/// The remote pointer keeps only the latest pending position; the generation invalidates timers after focus loss or session close.
 #[derive(Default)]
 pub(super) struct PointerThrottle {
     last_sent: Option<(u16, u16)>,
@@ -20,7 +20,7 @@ pub(super) struct PointerThrottle {
 }
 
 impl PointerThrottle {
-    /// 清空跨焦点或跨会话的坐标并撤销旧定时器，调用方可先处理最后一个待发位置。
+    /// Clears cross-focus or cross-session coordinates and revokes the old timer; the caller may flush the last pending position first.
     pub(super) fn reset(&mut self) -> Option<(u16, u16)> {
         let pending = self.pending.take();
         self.last_sent = None;
@@ -33,7 +33,7 @@ impl PointerThrottle {
 
 const POINTER_INTERVAL: Duration = Duration::from_millis(8);
 
-/// 发出最新位置并撤销旧定时器，避免点击后的迟到移动回退远端指针。
+/// Emits the latest position and revokes the old timer, so a late move after a click never rewinds the remote pointer.
 fn send_pointer(view: &mut RdpSessionView, position: (u16, u16), cx: &mut Context<RdpSessionView>) {
     view.pointer_throttle.pending = None;
     view.pointer_throttle.timer_scheduled = false;
@@ -49,7 +49,7 @@ fn send_pointer(view: &mut RdpSessionView, position: (u16, u16), cx: &mut Contex
     );
 }
 
-/// 合并短间隔移动并安排一次尾随发送，使停止移动时远端指针仍到达最新位置。
+/// Coalesces short-interval moves and schedules one trailing send, so the remote pointer still reaches the latest position when movement stops.
 pub(super) fn move_pointer(
     view: &mut RdpSessionView,
     position: (u16, u16),
@@ -98,7 +98,7 @@ pub(super) fn move_pointer(
     .detach();
 }
 
-/// 鼠标按键和滚轮优先发送当前命中坐标，避免节流或事件坐标差异造成点击错位。
+/// Mouse buttons and the wheel prefer the current hit-test coordinates, avoiding click misalignment from throttling or event coordinate differences.
 pub(super) fn flush_pointer(
     view: &mut RdpSessionView,
     position: Option<(u16, u16)>,

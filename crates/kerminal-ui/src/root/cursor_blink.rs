@@ -1,4 +1,4 @@
-//! 窗口级光标时钟；终端协议是否允许闪烁仍由 Canvas 判定。
+//! Window-level cursor display; whether the terminal protocol allows flashing is still determined by Canvas.
 //!
 //! @author kongweiguang
 
@@ -9,8 +9,10 @@ use gpui_kit::{Context, Window};
 use super::RootView;
 
 impl RootView {
-    /// 时钟只持有弱实体且由 Root 保存任务所有权，窗口销毁或宿主收尾即可结束。
-    /// 失焦和禁用只恢复可见相位，不持续重绘后台窗口；焦点回到任一真实 pane 后再推进相位。
+    /// The clock only holds weak entities, and the task ownership is managed by Root. The process
+    /// can be completed by destroying the window or performing cleanup. Blur and disabling only
+    /// restore visibility; they do not cause the background window to be redrawn continuously. The
+    /// focus returns to any visible pane, after which the phase is advanced.
     ///
     /// @author kongweiguang
     pub(super) fn start_cursor_blink_clock(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-//! 一个打开请求的可重复等待结果，供界面回执和关闭流程共同持有。
+//! A repeatable awaitable result for one open request, shared by the UI acknowledgement and the close flow.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use super::OpenResult;
 #[path = "../../../tests/unit/rdp_pending.rs"]
 mod tests;
 
-/// 结果只完成一次；多个等待者共享同一会话句柄，不产生第二次连接。
+/// The result completes only once; multiple waiters share the same session handle without triggering a second connection.
 #[derive(Clone)]
 pub(super) struct PendingOpen(Arc<Mutex<OpenState>>);
 
@@ -25,12 +25,12 @@ enum OpenState {
 }
 
 impl PendingOpen {
-    /// 初始结果尚未可用；调用方负责启动唯一打开任务。
+    /// The initial result is not yet available; the caller is responsible for starting the single open task.
     pub(super) fn new() -> Self {
         Self(Arc::new(Mutex::new(OpenState::Pending(Vec::new()))))
     }
 
-    /// 先保存结果再唤醒所有观察者，避免关闭与连接回执竞争丢失迟到资源。
+    /// Store the result before waking all observers, so the close flow and the connection acknowledgement do not race and lose late resources.
     pub(super) fn finish(&self, result: OpenResult) {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         let previous = std::mem::replace(&mut *state, OpenState::Ready(result));
@@ -46,7 +46,8 @@ impl PendingOpen {
 impl Future for PendingOpen {
     type Output = OpenResult;
 
-    /// 注册与结果读取由同一短锁保护，解决结果完成和等待注册之间的竞态。
+    /// Registration and result reads are guarded by the same short lock, resolving the race between result completion and waiter registration.
+
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         match &mut *state {

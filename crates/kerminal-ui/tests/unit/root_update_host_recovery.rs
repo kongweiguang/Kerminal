@@ -1,4 +1,4 @@
-//! 更新后单实例 listener 恢复回执的身份匹配契约测试。
+//! After the update, the identity matching of single-instance listeners is tested again.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::super::updates::UpdateInstallRequest;
 use super::pending_install_matches;
 
 #[test]
-/// 只有同一 update ID 与版本的 pending 安装请求可接收 listener 恢复失败回执。
+/// Only those pending installation requests for the same update ID and version can receive notifications after the listener recovery fails.
 fn recovery_failure_matches_exact_pending_update() {
     let update_id = DownloadedUpdateId::new();
     let other_id = DownloadedUpdateId::new();

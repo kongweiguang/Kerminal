@@ -1,4 +1,4 @@
-//! Quick Open 与 GPUI Kit Command/InputState 调度边界的真实交互回归。
+//! The real interaction with the scheduling boundaries of Quick Open and GPUI Kit Command/InputState is restored.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ struct QuickOpenOwnerHarness {
 impl EventEmitter<QuickOpenEvent> for QuickOpenOwnerHarness {}
 
 impl QuickOpenOwnerHarness {
-    /// 复用同一个 owner 与 CommandState，验证面板重开时输入焦点仍指向真实查询控件。
+    /// By using the same `owner` and `CommandState`, it can be ensured that when the panel is reopened, the focus still remains on the actual query control.
     ///
     /// @author kongweiguang
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -46,7 +46,7 @@ impl QuickOpenOwnerHarness {
         cx.notify();
     }
 
-    /// 先完成关闭和输入清理再发事件，使 Root 订阅者只观察稳定状态。
+    /// First, complete the process of closing and cleaning up the data, then send out the event. This way, the Root subscribers will only be able to observe a stable state.
     ///
     /// @author kongweiguang
     fn close(
@@ -92,7 +92,7 @@ struct QuickOpenInteractionHarness {
 }
 
 impl QuickOpenInteractionHarness {
-    /// 让独立 Root-like 实体订阅 owner，验证 GPUI 事件排队后才跨实体投递。
+    /// Ask the independent Root-like entities to subscribe to the owner. Only after verifying that the GPUI events are queued properly should they be delivered across entities.
     ///
     /// @author kongweiguang
     fn new(owner: Entity<QuickOpenOwnerHarness>, window: &Window, cx: &mut Context<Self>) -> Self {
@@ -115,7 +115,7 @@ impl QuickOpenInteractionHarness {
 }
 
 impl Render for QuickOpenInteractionHarness {
-    /// 使用真实 Kit Command/InputState 与当前主题，复刻 owner 更新边界而不固定遮罩配色。
+    /// Using the actual Kit Command/InputState along with the current theme, this approach replicates the owner’s updates to the boundaries, without fixing the mask color scheme.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -226,7 +226,7 @@ impl Render for QuickOpenInteractionHarness {
     }
 }
 
-/// 创建 headless GPUI 窗口，并在 Command 首帧渲染前调用真实 CommandState 焦点路径。
+/// Create a headless GPUI window and call the real CommandState focus path before rendering the first frame of the Command.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -274,7 +274,7 @@ fn fixture(
     (root, owner, visual)
 }
 
-/// 清空当前交互产生的 GPUI effect 队列，再绘制以读取稳定状态。
+/// Clear the GPUI effect queue generated during the current interaction. Then, proceed with rendering to obtain a stable state.
 ///
 /// @author kongweiguang
 fn settle(visual: &mut VisualTestContext) {
@@ -283,7 +283,7 @@ fn settle(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 刷新 hitbox 后再继续派发输入，复用测试平台按真实帧边界处理指针事件的顺序。
+/// After refreshing the hitbox, continue distributing inputs. Use the test platform to simulate the order in which pointer events are processed based on actual frame boundaries.
 ///
 /// @author kongweiguang
 fn render_visual_frame(visual: &mut VisualTestContext) {
@@ -293,7 +293,7 @@ fn render_visual_frame(visual: &mut VisualTestContext) {
     });
 }
 
-/// 鼠标事件按移动、按下、抬起逐帧分发，避免不同事件共用陈旧 hitbox。
+/// Mouse events are distributed frame by frame: when the mouse moves, presses, or releases, these actions are handled separately. This prevents multiple events from using the same outdated hitboxes.
 ///
 /// @author kongweiguang
 fn simulate_click_at(visual: &mut VisualTestContext, position: gpui_kit::Point<gpui_kit::Pixels>) {
@@ -305,7 +305,7 @@ fn simulate_click_at(visual: &mut VisualTestContext, position: gpui_kit::Point<g
     render_visual_frame(visual);
 }
 
-/// 点击真实查询文本区；左侧搜索图标属于装饰区域，不能用它代替输入控件的聚焦验收。
+/// Click on the actual query text area; the search icon on the left is a decorative element and cannot be used to replace the focus acceptance of the input control.
 ///
 /// @author kongweiguang
 fn click_query_area(visual: &mut VisualTestContext) {
@@ -316,7 +316,7 @@ fn click_query_area(visual: &mut VisualTestContext) {
     simulate_click_at(visual, position);
 }
 
-/// 在遮罩空白角落实际分发指针和滚轮，覆盖底层 Canvas 常用的交互通道。
+/// The pointer and scroll wheel are actually distributed in the blank areas of the mask, covering the interaction channels commonly used in the underlying Canvas.
 ///
 /// @author kongweiguang
 fn scroll_empty_overlay(visual: &mut VisualTestContext) {
@@ -334,7 +334,7 @@ fn scroll_empty_overlay(visual: &mut VisualTestContext) {
     render_visual_frame(visual);
 }
 
-/// 在窗口控制区的底层 hitbox 发送点击，确保模态遮罩也覆盖 Root 标题栏区域。
+/// Send a click event to the hitbox located at the bottom of the window control area. Make sure that the modal overlay also covers the root title bar area.
 ///
 /// @author kongweiguang
 fn click_nc_close_area(visual: &mut VisualTestContext) {
@@ -348,7 +348,7 @@ fn click_nc_close_area(visual: &mut VisualTestContext) {
     simulate_click_at(visual, position);
 }
 
-/// 经真实文本命中验证查询、遮挡及延后确认；关闭后复点底层，证明零命中断言使用有效探针。
+/// The query is validated through real-text hits, with occlusion and delayed confirmation processes. After disabling this feature, the underlying mechanisms are re-enabled, proving that the assertion using effective probes is valid.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -446,7 +446,7 @@ fn focused_input_query_and_enter_confirmation_follow_kit_effect_order(app: &mut 
     );
 }
 
-/// 验证 Escape 先清查询再延后关闭，并在同一 owner 重开后继续向真实输入框键入。
+/// Verify that the “Escape” function clears the query list before disabling it. After reopening under the same owner, continue typing into the actual input field.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -509,8 +509,11 @@ fn escape_clears_then_defers_close_and_reopen_has_no_old_event(app: &mut TestApp
     assert_eq!(event_count, 1);
 }
 
-/// 点击遮罩空白区和标题栏覆盖区都应关闭面板且不把按下/抬起泄漏给底层；
-/// 框内点击或框内拖选到外部松手、外部按下拖入框内松手都不应误关。
+/// Clicking on the blank areas of the mask or the areas covered by the title bar should cause the
+/// panel to close without any leakage of pressure to the underlying layers. Similarly, clicking
+/// within the box or dragging the cursor outside the box before releasing it, as well as dragging
+/// something from outside the box into the box before releasing the drag operation, should not
+/// result in the panel being closed incorrectly.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -529,7 +532,7 @@ fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
     let blank_position = root_bounds.origin + point(px(8.), px(8.));
     let query_position = command_bounds.origin + point(px(180.), px(18.));
 
-    // 1. 框内点击并输入，再从输入框拖拽到遮罩外部松手，不应误关面板。
+    // 1. Click within the box and enter the desired text. Then, drag the text from the input field to outside the mask. Make sure not to close the panel accidentally.
     simulate_click_at(visual, query_position);
     visual.simulate_input("MCP");
     settle(visual);
@@ -544,7 +547,7 @@ fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
         "从搜索框内拖选到遮罩外松手不得误关面板"
     );
 
-    // 2. 遮罩外按下再拖入框内松手，同样不应关闭面板。
+    // 2. If you press the button outside of the mask and then drag it into the frame, don’t release your hand yet. The panel should still remain open.
     visual.simulate_mouse_move(blank_position, None, Default::default());
     render_visual_frame(visual);
     visual.simulate_mouse_down(blank_position, MouseButton::Left, Default::default());
@@ -558,7 +561,7 @@ fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
         "遮罩按下后移入面板松手不得关闭面板"
     );
 
-    // 3. 在遮罩空白处完成点击，应关闭面板、清空查询并发出 Dismissed，且底层收不到按下或抬起。
+    // 3. After clicking on the empty area of the mask, the panel should be closed, the query should be cleared, and a “Dismissed” signal should be sent. Additionally, no touch events should be received at the underlying level.
     simulate_click_at(visual, blank_position);
     settle(visual);
     let (is_open, query, events, open_at_delivery, downs, ups) = visual.update(|_, app| {
@@ -583,7 +586,7 @@ fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
     assert_eq!(downs, 0, "关闭前的遮罩点击不得穿透按下到底层 Canvas");
     assert_eq!(ups, 0, "关闭前的遮罩点击不得把松手事件漏到底层 Canvas");
 
-    // 4. 重开后点击右上角窗口控制区覆盖位，同样只关闭面板而不命中底层关闭按钮。
+    // 4. After reopening the window, click on the overlay button in the upper-right corner of the window control area. Again, only the panel will be closed, not the underlying shutdown button.
     visual.update(|window, app| {
         owner.update(app, |owner, cx| owner.open(window, cx));
     });
@@ -601,7 +604,7 @@ fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
     assert_eq!(nc_hits, 0, "遮罩关闭点击不得穿透到底层窗口控制区");
     assert_eq!(event_count, 2);
 
-    // 5. 关闭后再点击同一位置，底层探针正常收到事件，确认探针有效。
+    // 5. After closing it and clicking on the same location again, the underlying probe successfully receives the event, confirming that the probe is functional.
     simulate_click_at(visual, blank_position);
     assert_eq!(visual.update(|_, app| root.read(app).canvas_mouse_downs), 1);
 }

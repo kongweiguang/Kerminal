@@ -1,4 +1,4 @@
-//! SSH 端口转发的紧凑列表与根模态表单。
+//! A compact list of SSH port forwarding settings, along with the root modal form.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use std::net::IpAddr;
 #[path = "forwarding_proxy_scripts.rs"]
 mod proxy_scripts;
 
-/// 隧道动作统一复用 `ui_button::icon_button` 与共享控件尺寸，避免展开或状态切换时改变命中区。
+/// The actions within the tunnel are uniformly executed using `ui_button::icon_button`; additionally, the dimensions of the shared controls are utilized to prevent changes in the hit area during expansion or state transitions.
 ///
 /// @author kongweiguang
 fn forward_action_button(
@@ -54,7 +54,7 @@ fn forward_action_button(
         .tooltip(label)
 }
 
-/// 剪贴板结果由回读确认；成功不打断操作，失败统一交给工作区短暂提示。
+/// The clipboard results are confirmed through read-back. If successful, the operation is not interrupted; if failed, it is temporarily reported to the workspace for notification.
 ///
 /// @author kongweiguang
 fn copy_forward_text(value: &str, cx: &mut Context<OperationsView>) {
@@ -83,7 +83,7 @@ enum ForwardProxyAction {
     Reconcile,
 }
 
-/// 使用同一动作词汇投影行菜单与独立恢复入口，避免当前状态对应不同操作文案。
+/// Use the same action vocabulary for both projection menus and independent recovery options. This ensures that different operations are represented by similar wording, avoiding confusion between different states.
 ///
 /// @author kongweiguang
 fn forward_proxy_action_label(action: ForwardProxyAction) -> SharedString {
@@ -100,7 +100,7 @@ fn forward_proxy_action_label(action: ForwardProxyAction) -> SharedString {
     }
 }
 
-/// 代理动作菜单图标与动作语义一一对应，帮助在窄菜单中快速区分应用、恢复与核对。
+/// The icons in the proxy action menu correspond one-to-one with the respective actions. This allows for quick identification of applications, restores, and verifications within the narrow menu structure.
 ///
 /// @author kongweiguang
 fn forward_proxy_action_icon(action: ForwardProxyAction) -> IconName {
@@ -111,7 +111,7 @@ fn forward_proxy_action_icon(action: ForwardProxyAction) -> IconName {
     }
 }
 
-/// 统一构建“按 Shell 方言查看脚本”菜单项，消除远端/本地 SOCKS 两处重复构建。
+/// The menu item “View scripts based on the shell’s locale” has been unified. This eliminates the need for duplicate definitions of SOCKS settings for remote/local environments.
 ///
 /// @author kongweiguang
 fn forward_profile_script_menu_item(
@@ -140,7 +140,7 @@ fn forward_profile_script_menu_item(
     })
 }
 
-/// 统一构建“取消进行中代理”菜单项，保证远端/本地 SOCKS 取消文案与禁用态同源。
+/// Unify the "Cancel in Progress Proxy" menu item, ensuring that remote/local SOCKS cancel messages are consistent with the disabled state.
 ///
 /// @author kongweiguang
 fn forward_cancel_proxy_menu_item(
@@ -163,7 +163,7 @@ fn forward_cancel_proxy_menu_item(
     })
 }
 
-/// 菜单可在终端或代理状态变化期间保持打开，点击时重核原绑定与动作资格，避免改投其它事务。
+/// The menu can remain open during changes in the status of the terminal or proxy. When clicked, it will reassign the original bindings and actions, preventing any interference with other processes.
 ///
 /// @author kongweiguang
 fn execute_forward_proxy_action(
@@ -229,7 +229,7 @@ fn execute_forward_proxy_action(
     });
 }
 
-/// 原转发行消失时仍提供唯一已核实事务的操作；已有行时只保留该行菜单入口。
+/// Even when the original distribution channels disappear, these operations that have been verified will still be available. If a row already exists in the menu, only that row will remain available for selection.
 ///
 /// @author kongweiguang
 fn missing_forward_recovery_action(
@@ -249,7 +249,7 @@ fn missing_forward_recovery_action(
     }
 }
 
-/// 菜单可能跨异步刷新存活；只允许原目标代次中仍存在的同一转发执行写操作。
+/// The menu may be refreshed asynchronously across generations; only write operations that still exist in the original target generation are allowed.
 ///
 /// @author kongweiguang
 fn forward_menu_target_is_current(
@@ -269,14 +269,14 @@ fn forward_menu_target_is_current(
         })
 }
 
-/// 运行时清单供全局代理使用；右栏必须单独按固定 SSH 主机过滤，不能显示其它主机的会话。
+/// The runtime manifest is used by global proxies; the right rail must filter by a fixed SSH host separately, and sessions of other hosts cannot be displayed.
 ///
 /// @author kongweiguang
 fn forward_matches_host(forward: &ManagedPortForwardSnapshot, host_id: Option<&HostId>) -> bool {
     host_id.is_some_and(|host_id| forward.forward.config.host_id == *host_id)
 }
 
-/// 表单顶层四张均分场景卡，与四种领域转发类型保持一一映射，避免将 SOCKS 藏进二级切换。
+/// The four top-level cards in the form are evenly distributed among the four types of domain forwarding methods. This ensures that each type of forwarding method is represented by a separate card, thereby avoiding any confusion regarding the use of SOCKS proxies during secondary switching processes.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,7 +287,7 @@ enum ForwardScenarioCard {
     RemoteSocks,
 }
 
-/// 把四种领域类型一一投影到四张顶层场景卡。
+/// Project each of the four domain types onto the four top-level scenario cards.
 ///
 /// @author kongweiguang
 fn forward_scenario_card(kind: ForwardKind) -> ForwardScenarioCard {
@@ -299,7 +299,7 @@ fn forward_scenario_card(kind: ForwardKind) -> ForwardScenarioCard {
     }
 }
 
-/// 四张场景卡直接对应具体 SSH 转发类型，不再依赖额外二级子方向切换。
+/// The four scenario cards directly correspond to specific SSH forwarding methods, eliminating the need for additional secondary direction switches.
 ///
 /// @author kongweiguang
 fn forward_kind_for_scenario(scenario: ForwardScenarioCard) -> ForwardKind {
@@ -311,7 +311,7 @@ fn forward_kind_for_scenario(scenario: ForwardScenarioCard) -> ForwardKind {
     }
 }
 
-/// 左本机、右主机拓扑下的方向箭头：`-L`/`-D` 自然向右（窄窗向下），`-R`/远端 SOCKS 向左（窄窗向上）。
+/// Directional arrows in the left-local and right-host topologies: `-L`/`-D` indicate movement to the right (down for narrow windows); `-R`/remote SOCKS indicates movement to the left (up for narrow windows).
 ///
 /// @author kongweiguang
 fn forward_topology_arrow(kind: ForwardKind, compact_layout: bool) -> IconName {
@@ -324,7 +324,7 @@ fn forward_topology_arrow(kind: ForwardKind, compact_layout: bool) -> IconName {
     }
 }
 
-/// 将四种领域方向投影成流向说明与 OpenSSH 参数两行文案。
+/// Project the four directional indicators into flow directions, and present this information along with two lines of text describing the OpenSSH parameters.
 ///
 /// @author kongweiguang
 fn forward_direction_labels(kind: ForwardKind) -> (SharedString, SharedString) {
@@ -345,7 +345,7 @@ fn forward_direction_labels(kind: ForwardKind) -> (SharedString, SharedString) {
     )
 }
 
-/// 隧道行标题左侧的紧凑类型短标，替代歧义图标并保持固定视觉对齐。
+/// The compact type icon located on the left side of the tunnel heading serves as an alternative to the ambiguous icon, maintaining consistent visual alignment.
 ///
 /// @author kongweiguang
 fn forward_kind_badge(kind: ForwardKind) -> &'static str {
@@ -357,7 +357,7 @@ fn forward_kind_badge(kind: ForwardKind) -> &'static str {
     }
 }
 
-/// 列表排序权重：运行中、过渡中与异常隧道优先置顶，已停止项靠后，保留同类稳定顺序。
+/// List sorting weights: Running, transitional, and abnormal tunnels are given priority for placement at the top of the list. Stopped items are placed at the bottom, while items of the same category are arranged in a stable order.
 ///
 /// @author kongweiguang
 fn forward_state_sort_rank(state: ForwardState) -> u8 {
@@ -369,7 +369,7 @@ fn forward_state_sort_rank(state: ForwardState) -> u8 {
     }
 }
 
-/// 将领域状态映射为语义色与统一中文/英文标签，`Stopped` 统一表述为「已停止」。
+/// The domain status is represented using semantic colors and standardized Chinese/English labels. The value `Stopped` is uniformly denoted as “Stopped”.
 ///
 /// @author kongweiguang
 fn forward_state_presentation(state: ForwardState, theme: ThemeTokens) -> (Hsla, SharedString) {
@@ -382,7 +382,7 @@ fn forward_state_presentation(state: ForwardState, theme: ThemeTokens) -> (Hsla,
     }
 }
 
-/// 把底层公共错误码映射为面向用户的可读原因，不向界面暴露原始机器码。
+/// The underlying error codes are mapped into human-readable descriptions, while the original machine-specific codes are not exposed to the user interface.
 ///
 /// @author kongweiguang
 fn forward_failure_reason(code: PublicErrorCode) -> SharedString {
@@ -437,7 +437,7 @@ fn forward_failure_reason(code: PublicErrorCode) -> SharedString {
     }
 }
 
-/// 区分首次加载、首载失败、已确认空态与有数据列表，避免首次加载失败陷入空白。
+/// It is necessary to distinguish between cases where the data is loaded for the first time, failures during the first load, and scenarios where there is data available. This helps prevent situations where the interface appears blank due to failed initial loading.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,7 +448,7 @@ enum ForwardListViewState {
     Populated,
 }
 
-/// 根据已有快照和读取阶段决定正文投影；已有快照时绝不用错误态或占位顶掉列表。
+/// Determine the text projection based on existing snapshots and the reading phase; never use error states or placeholder to replace lists when there are existing snapshots.
 ///
 /// @author kongweiguang
 fn forward_list_view_state(
@@ -471,7 +471,7 @@ fn forward_list_view_state(
     }
 }
 
-/// 在窄右栏中省略常见回环主机前缀（如 `127.0.0.1:15432` → `:15432`），完整地址保留在详情和 Tooltip 中。
+/// In the right rail, common loopback host prefixes should be omitted (e.g., `127.0.0.1:15432` → `:15432`). The full addresses should remain in the details and Tooltips.
 ///
 /// @author kongweiguang
 fn compact_endpoint_label(endpoint: &str) -> String {
@@ -483,7 +483,7 @@ fn compact_endpoint_label(endpoint: &str) -> String {
     endpoint.to_owned()
 }
 
-/// 生成带明确角色前缀的紧凑路线与完整 Tooltip 路线，不向用户暴露内部 UUID。
+/// Generate compact route descriptions with clear role prefixes, along with complete Tooltip information. Internal UUIDs are not exposed to users.
 ///
 /// @author kongweiguang
 fn forward_route_summary(forward: &ManagedPortForwardSnapshot) -> (SharedString, SharedString) {
@@ -534,7 +534,7 @@ fn forward_route_summary(forward: &ManagedPortForwardSnapshot) -> (SharedString,
     }
 }
 
-/// 构建路线行 Tooltip：只呈现完整端点路线与失败原因，不泄露内部主机 UUID。
+/// Tooltip for route construction: Only displays the complete endpoint route and reasons for failures. The UUID of the internal host is not disclosed.
 ///
 /// @author kongweiguang
 fn forward_route_tooltip(full_route: &str, failure_code: Option<PublicErrorCode>) -> SharedString {
@@ -550,7 +550,7 @@ fn forward_route_tooltip(full_route: &str, failure_code: Option<PublicErrorCode>
     }
 }
 
-/// 渲染紧凑轻量语义标签，供 `临时`、`当前终端`、`新终端自动` 等次级身份共享样式。
+/// Renders a compact lightweight semantic badge shared by secondary identities such as temporary, current terminal, and auto-new-terminal.
 ///
 /// @author kongweiguang
 fn forward_inline_tag(label: SharedString, color: Hsla, theme: ThemeTokens) -> impl IntoElement {
@@ -567,9 +567,11 @@ fn forward_inline_tag(label: SharedString, color: Hsla, theme: ThemeTokens) -> i
 }
 
 impl OperationsView {
-    /// 列表只展示隧道状态和动作；刷新保留最近成功布局，只旋转原按钮内的刷新图标。
-    /// 首次加载失败提供结构化错误空态与重试入口，避免页面陷入空白。
-    /// 卡片头部支持点击展开详情，详情固定渲染在操作栏下方以消除按钮位置漂移。
+    /// The list only displays the status and actions of the tunnel. When refreshed, only the
+    /// refresh icon within the original button is retained. In case of a first-time loading
+    /// failure, a structured error message and a retry option are provided to prevent the page from
+    /// becoming blank. The details can be expanded by clicking on the card header. The details are
+    /// fixed at the bottom of the operation bar to eliminate any drifting of the button position.
     ///
     /// @author kongweiguang
     pub(super) fn render_forwards(
@@ -987,7 +989,7 @@ impl OperationsView {
         )
     }
 
-    /// 渲染单条隧道卡片：标题右对齐状态徽标、点击头部展开详情、操作栏固定在详情上方消除漂移。
+    /// Render individual tunnel cards: The logo is aligned to the right of the title; clicking on the header will reveal more details; the operation bar remains fixed above the details to eliminate drift.
     ///
     /// @author kongweiguang
     fn render_forward_card(
@@ -1191,7 +1193,7 @@ impl OperationsView {
                 },
             );
 
-        // 高频顺序：[启/停 或 Failed 重试] [复制地址] [展开详情] [更多 ...]
+        // High-frequency sequence: [Start/Stop or Retry if failed] [Copy address] [Expand details] [More...]
         let mut actions = div().w_full().flex().flex_wrap().items_center().gap_1();
         match state {
             ForwardState::Stopped if forward.persistent => {
@@ -1599,7 +1601,7 @@ impl OperationsView {
             .child(header)
             .child(actions);
 
-        // 详情固定渲染在操作栏下方，点击展开/收起绝不挤动按钮位置。
+        // Details will be fixed at the bottom of the operation bar. Click the expand/collapse button to adjust their position without causing any crowding.
         if details_open {
             let (direction, _) = forward_direction_labels(kind);
             let origin = if forward.persistent {
@@ -1731,7 +1733,7 @@ impl OperationsView {
         card
     }
 
-    /// 展示按 Shell 方言生成的只读代理配置脚本，支持一键复制与关闭。
+    /// It displays the read-only proxy configuration scripts generated using Shell dialects. Users can easily copy and disable these scripts with one click.
     ///
     /// @author kongweiguang
     fn render_proxy_review_script_card(
@@ -1816,9 +1818,13 @@ impl OperationsView {
             )
     }
 
-    /// Root 提供单一玻璃表面、遮罩与焦点；正文保持透明，避免遮住背景采样并在圆角外漏出矩形底色。
-    /// 表单采用左本机、右主机直觉拓扑与四张顶层场景卡；失败保留弹窗并在底栏上方固定槽展示原因。
-    /// 进行中的写操作可通过底栏取消按钮协作取消，等待真实用例回执。
+    /// Root provides a single glass surface, masks, and focus points; the text remains transparent
+    /// to avoid covering up the background sampling and allowing the rectangular background color
+    /// to show through the rounded edges. The form uses an intuitive left-host-right-host topology
+    /// and four top-level scenario cards; failure notifications are displayed in pop-ups, with the
+    /// reasons listed in a fixed slot above the bottom bar. In-progress write operations can be
+    /// canceled using the cancel button at the bottom bar, while waiting for the real use case
+    /// response.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn render_forward_form_modal(
@@ -2259,7 +2265,7 @@ impl OperationsView {
                     .child(div().font_family(mono_font).child(openssh_label)),
             );
 
-        // 左 = 本机（Local），右 = SSH 主机（Remote），与列表方向完全一致。
+        // Left = Local machine; Right = Remote SSH host. The direction of selection is exactly the same as that of the list.
         let mut endpoints = div().w_full().gap(theme.metrics.gap);
         endpoints = if compact_layout {
             endpoints.flex().flex_col()
@@ -2413,7 +2419,7 @@ impl OperationsView {
                     })),
                 );
         } else if default_start {
-            // 新建或编辑运行中隧道：默认主动作「保存并启动」，并提供「仅保存」次动作。
+            // Create or edit an existing tunnel: By default, the action is “Save and Start”. Additionally, there is also a “Save Only” option available.
             footer_actions = footer_actions
                 .child(
                     forward_dialog_button(
@@ -2446,7 +2452,7 @@ impl OperationsView {
                     })),
                 );
         } else {
-            // 编辑已停止或异常隧道：默认主动作「保存修改」不强启，次动作提供「保存并启动」。
+            // The editing of tunnels has been stopped or encountered errors: By default, the default action is to “save changes” without reopening the tunnel. The second action provides an option to “save and restart” the tunnel.
             footer_actions = footer_actions
                 .child(
                     forward_dialog_button(
@@ -2514,13 +2520,13 @@ impl OperationsView {
     }
 }
 
-/// 转发菜单与表单的命名布局常量，统一收束单一定义源。
+/// Forward the naming layout constants for menus and forms, and unify the definition of single items.
 const FORWARD_MENU_WIDTH: Pixels = px(280.);
 const FORWARD_MENU_MAX_HEIGHT: Pixels = px(400.);
 const FORWARD_DIRECTION_ARROW_MIN_WIDTH: Pixels = px(56.);
 const FORWARD_REVIEW_SCRIPT_MAX_HEIGHT: Pixels = px(140.);
 
-/// 统一构建“标签 + 控件”垂直字段单元，减少端面板表单重复包装。
+/// We have standardized the design of “tag + control” vertical field units, thereby reducing the need for redundant packaging of forms on various interfaces.
 ///
 /// @author kongweiguang
 fn forward_labeled_field(
@@ -2537,7 +2543,7 @@ fn forward_labeled_field(
         .child(control)
 }
 
-/// 单次映射四种转发类型的端面板标题与说明文案，避免表单内散落多组重复 `match kind`。
+/// End-user interface titles and descriptions for the four types of forwarding methods, with each title corresponding to one of the methods. This prevents duplicate entries within the form, such as multiple entries with the same `match kind` value.
 ///
 /// @author kongweiguang
 fn forward_endpoint_panel_copy(
@@ -2593,7 +2599,7 @@ fn forward_endpoint_panel_copy(
     )
 }
 
-/// 统一构建转发表单弹框底部按钮样式，收束高度、圆角与字号避免各分支漂移。
+/// Updated the style of the button at the bottom of the dialog box used to construct the translation table. The button’s height has been adjusted, rounded corners added, and font size modified to prevent any drift in the layout across different branches.
 ///
 /// @author kongweiguang
 fn forward_dialog_button(id: &'static str, label: SharedString, theme: ThemeTokens) -> Button {
@@ -2605,7 +2611,7 @@ fn forward_dialog_button(id: &'static str, label: SharedString, theme: ThemeToke
         .label(label)
 }
 
-/// 审阅脚本单项：标题紧邻一键复制按钮，代码区限制高度并独立滚动。
+/// Reviewing script items: The title is located next to the one-click copy button. The code area has a limited height, and it scrolls independently.
 ///
 /// @author kongweiguang
 fn render_review_script_block(
@@ -2666,7 +2672,7 @@ fn render_review_script_block(
         )
 }
 
-/// 单行输入统一采用共享控件高度、圆角与字号，与 `Select` 保持完全一致的视觉基准。
+/// For single-line input, a common control height, rounded corners, and font size are used. These aspects follow the same visual standards as used in `Select`.
 ///
 /// @author kongweiguang
 fn forward_form_input(
@@ -2692,7 +2698,7 @@ fn forward_form_input(
     .into_any_element()
 }
 
-/// 服务地址和端口固定上下全宽，避免宽屏并排挤压字段并保持表单阅读顺序。
+/// The service address and port are fixed in both horizontal and vertical positions, ensuring that the fields are not squeezed together when displayed in wide format. This also helps maintain the order in which the form elements appear when read.
 ///
 /// @author kongweiguang
 fn endpoint_fields(
@@ -2722,7 +2728,7 @@ fn endpoint_fields(
         ))
 }
 
-/// 同一监听端点的字段状态与动作门禁作为一个参数传递，避免调用处错配；只有自定义模式显示地址。
+/// The field status and action of the same listening endpoint are passed as a parameter to avoid mismatches during calls; only the custom mode displays the address.
 ///
 /// @author kongweiguang
 struct BindAddressFieldSpec<'a> {
@@ -2736,7 +2742,7 @@ struct BindAddressFieldSpec<'a> {
     disabled: bool,
 }
 
-/// 同一监听端点由一个规格驱动，确保 `Select` 与 `Input` 共享高度、圆角和字号令牌。
+/// The same listening endpoint is controlled by a single driver, ensuring that `Select` and `Input` share the same height, rounded corners, and font size properties.
 ///
 /// @author kongweiguang
 fn bind_address_fields(fields: BindAddressFieldSpec<'_>, theme: ThemeTokens) -> AnyElement {
@@ -2799,7 +2805,7 @@ fn bind_address_fields(fields: BindAddressFieldSpec<'_>, theme: ThemeTokens) -> 
         .into_any_element()
 }
 
-/// 将本机侧/主机侧说明包装为同一张轻量端点面板，方向切换只改变端点角色与流向。
+/// The local/local-side instructions are packaged together in one lightweight endpoint panel. The direction switch simply changes the role of the endpoints and the flow direction.
 ///
 /// @author kongweiguang
 fn endpoint_panel(
@@ -2860,7 +2866,7 @@ fn endpoint_panel(
         .child(div().w_full().child(content))
 }
 
-/// 渲染只读 SOCKS 说明或远端命令预览，可选附带一键复制按钮。
+/// Render read-only SOCKS descriptions or remote command previews, with the option to include a one-click copy button.
 ///
 /// @author kongweiguang
 fn endpoint_value_preview(
@@ -2905,7 +2911,7 @@ fn endpoint_value_preview(
         .into_any_element()
 }
 
-/// 严格按非零 16 位无符号端口解析，杜绝小数、负数、溢出或 `Infinity` 进入命令预览。
+/// It is strictly resolved as a non-zero 16-bit unsigned port. Decimal numbers, negative numbers, overflow conditions, and `Infinity` values are not allowed during command previewing.
 ///
 /// @author kongweiguang
 fn forward_socks_preview_port(bind_port: &str) -> Option<u16> {
@@ -2916,7 +2922,7 @@ fn forward_socks_preview_port(bind_port: &str) -> Option<u16> {
         .filter(|port| *port > 0)
 }
 
-/// 预览归一化远端可达地址并做 POSIX 单引号转义；无效端口以 `<port>` 占位，不改变隧道配置。
+/// Preview the normalized remote accessible address and apply POSIX single quote escape characters; invalid ports are replaced with `<port>`, without changing the tunnel configuration.
 ///
 /// @author kongweiguang
 fn forward_socks_proxy_preview(bind_host: &str, bind_port: &str) -> String {
@@ -2937,7 +2943,7 @@ fn forward_socks_proxy_preview(bind_host: &str, bind_port: &str) -> String {
     format!("export ALL_PROXY={quoted_proxy_url}")
 }
 
-/// 表单字段标签统一使用 `theme.text_xs` 与语义次要文字色。
+/// Form field labels are uniformly styled using `theme.text_xs`, along with semantic secondary text colors.
 ///
 /// @author kongweiguang
 fn field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoElement {
@@ -2949,14 +2955,14 @@ fn field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoElement 
         .child(label)
 }
 
-/// 主机导航的 SSH 副标题已带协议后缀；隧道 UI 只显示连接端点。
+/// The SSH subtitle in the host navigation interface includes the protocol suffix; the tunnel UI only displays the connection endpoints.
 ///
 /// @author kongweiguang
 fn forward_host_endpoint_label(subtitle: &str) -> &str {
     subtitle.strip_suffix(" · SSH").unwrap_or(subtitle)
 }
 
-/// 非回环或无法判定的绑定地址默认提示风险；不会替用户改写监听目标。
+/// For binding addresses that are not loopbacks or cannot be determined, a risk notification is displayed by default. The system will not attempt to automatically rewrite the listening target for the user.
 ///
 /// @author kongweiguang
 fn is_exposed_bind(host: &str) -> bool {
@@ -2970,14 +2976,14 @@ fn is_exposed_bind(host: &str) -> bool {
     }
 }
 
-/// 从实际输入推导范围选择态，避免范围标签与提交给 SSH 的监听地址发生漂移。
+/// Derive the state based on the actual input range, to avoid any discrepancies between the specified range and the listening address submitted to SSH.
 ///
 /// @author kongweiguang
 fn bind_scope_mode(host: &str) -> ForwardBindScope {
     ForwardBindScope::from_host(host)
 }
 
-/// 展开详情键值项：窄右栏采用紧凑单行对齐避免空间浪费，宽视图采用两列网格对齐。
+/// Expand details key-value items: The narrow right rail uses compact single-line alignment to avoid wasted space, while the wide view uses two-column grid alignment.
 ///
 /// @author kongweiguang
 fn forward_detail_fact(
@@ -3039,8 +3045,8 @@ fn forward_detail_fact(
     }
 }
 
-/// 按端点语义投影主机侧和本机侧端点；SOCKS 的动态目的地使用固定说明文案。
-/// 返回 `(host_endpoint, local_endpoint)`。
+/// Project the host-side and local endpoints according to their semantics. SOCKS dynamic
+/// destinations use fixed descriptions. Returns `(host_endpoint, local_endpoint)`.
 ///
 /// @author kongweiguang
 fn forward_session_endpoints(
@@ -3074,7 +3080,7 @@ fn forward_session_endpoints(
     }
 }
 
-/// 本机与远端 SOCKS 隧道统一提供 `socks5h://` URL；优先取运行态值，停止态按监听地址安全回退。
+/// This machine and the remote SOCKS tunnel both provide the `socks5h://` URL. The value in operation mode will be prioritized, while in stop mode, the safe fallback will be based on the listening address.
 ///
 /// @author kongweiguang
 fn forward_proxy_url(
@@ -3108,7 +3114,7 @@ fn forward_proxy_url(
         .map(|endpoint| format!("socks5h://{endpoint}"))
 }
 
-/// 复制语义统一：SOCKS（`-D` / 远端 SOCKS）统一复制 `socks5h://` URL，普通转发取入口监听端点。
+/// Uniform replication semantics: SOCKS (`-D` / remote SOCKS) allows for uniform replication of `socks5h://` URLs. For ordinary forwarding, the entry point listening endpoint is used as the destination.
 ///
 /// @author kongweiguang
 fn forward_copy_address(

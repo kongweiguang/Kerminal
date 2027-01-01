@@ -1,4 +1,4 @@
-//! 通过真实 SFTP 表单和探测弹窗验证指纹策略、首次信任和拒绝路径。
+//! The fingerprint policy, as well as initial trust and rejection procedures, are verified through real SFTP forms and detection pop-ups.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use super::{
     connections_editor_dirty_tests::{fixture, update_panel},
 };
 
-/// 已保存配置带有 SFTP 表单隐藏的终端选项，以便发现修改密钥策略时误清其它值的回归。
+/// The saved configuration includes a terminal option with SFTP form hiding, to prevent accidental clearing of other values when the key policy is modified.
 /// @author kongweiguang
 fn saved_sftp() -> ManagedHost {
     ManagedHost {
@@ -70,7 +70,7 @@ fn saved_sftp() -> ManagedHost {
     }
 }
 
-/// 点击实际单选控件，同时核对 SFTP 无转发开关，以及隐藏选项在保存草稿中逐项保留。
+/// Click on the actual radio button control. Also, ensure that the “SFTP Forwarding” option is not checked, and all hidden options are retained during the saving of the draft.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn saved_sftp_policy_is_editable_without_replacing_terminal_options(app: &mut TestAppContext) {
@@ -111,7 +111,7 @@ fn saved_sftp_policy_is_editable_without_replacing_terminal_options(app: &mut Te
     });
 }
 
-/// 新建协议的默认值独立，往返后必须从 SFTP 自己的缓存投影严格策略及默认终端字段。
+/// The default settings for creating a new protocol are independent. After setting up a connection, it’s necessary to apply the server’s caching policies and default terminal settings.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn new_sftp_draft_keeps_its_policy_across_protocol_switches(app: &mut TestAppContext) {
@@ -138,7 +138,7 @@ fn new_sftp_draft_keeps_its_policy_across_protocol_switches(app: &mut TestAppCon
     });
 }
 
-/// 挑战刻意来自另一个端点，确保确认写入的是握手密钥，包含跳板时也不会误用表单地址。
+/// The challenge comes from another endpoint. Make sure that what is written is indeed the handshake key. This ensures that the form address isn’t used incorrectly, even when using a proxy server.
 /// @author kongweiguang
 fn peer_key() -> UnknownHostKey {
     UnknownHostKey {
@@ -155,7 +155,7 @@ fn peer_key() -> UnknownHostKey {
     }
 }
 
-/// 公开消息刻意不含指纹关键词，面板只能从类型化来源取得挑战。
+/// According to public information, the text deliberately avoids using any words related to fingerprints. Therefore, it’s impossible to obtain this information from any structured sources.
 /// @author kongweiguang
 fn unknown_error() -> AppError {
     AppError::infrastructure_with_source("fixture handshake failed", peer_key())
@@ -171,7 +171,7 @@ struct ProbePorts {
 
 #[async_trait]
 impl ConnectionProbeBackend for ProbePorts {
-    /// 固定响应队列限制实际探测次数，并验证重试也收到了原草稿的严格策略。
+    /// The fixed response queue limits the number of retries. It is also verified that retries still follow the same strict policies as before.
     /// @author kongweiguang
     async fn probe(
         &self,
@@ -186,13 +186,13 @@ impl ConnectionProbeBackend for ProbePorts {
 
 #[async_trait]
 impl KnownHostsRepository for ProbePorts {
-    /// 只允许走严格回读路径，避免测试把宽松检查误认为已确认。
+    /// Only strict read-back paths are allowed to avoid misinterpreting relaxed checks as confirmed.
     /// @author kongweiguang
     async fn inspect(&self, _: &HostEndpoint, _: &HostKeyIdentity) -> AppResult<HostKeyStatus> {
         panic!("严格回读不得使用宽松检查")
     }
 
-    /// 检查端点和完整公钥，并按测试场景返回写入后的可观察状态。
+    /// Check the endpoints and the entire public key, and verify that the state after the modifications has been successfully applied, as per the test scenarios.
     /// @author kongweiguang
     async fn inspect_strict(
         &self,
@@ -205,13 +205,13 @@ impl KnownHostsRepository for ProbePorts {
         Ok(self.readback.clone().unwrap_or(HostKeyStatus::Known))
     }
 
-    /// 自动覆盖路径会破坏变化密钥的拒绝语义，触达即判为失败。
+    /// Automatic overwriting of paths will undermine the mechanism for rejecting changes to keys. Any attempt to access such paths will result in a failure.
     /// @author kongweiguang
     async fn record(&self, _: &HostEndpoint, _: &HostKeyIdentity) -> AppResult<()> {
         panic!("严格策略不得覆盖公钥")
     }
 
-    /// 确认只记录握手提供的原公钥，对写入失败的场景保留可见错误原因。
+    /// Confirm that only the original public key provided during the handshake is recorded. For scenarios where writing the data fails, the reason for the failure should be retained as an error message.
     /// @author kongweiguang
     async fn record_unknown(
         &self,
@@ -225,7 +225,7 @@ impl KnownHostsRepository for ProbePorts {
     }
 }
 
-/// 交替排空测试 UI 与单线程应用执行器，使探测、写入和重试均经过真实回调。
+/// Alternating between the UI for testing evacuation processes and the single-thread application executor ensures that all operations—detection, writing, and retries—go through real-time callbacks.
 /// @author kongweiguang
 fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -237,7 +237,7 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 发送完整按下与释放序列；gpui-component 1.2.0 聚焦的 AlertDialog 默认按钮在按键释放时激活。
+/// Send the complete press and release sequence; in gpui-component 1.2.0, the focused AlertDialog’s default button is activated when the key is released.
 /// @author kongweiguang
 fn press_key(visual: &mut VisualTestContext, key: &'static str) {
     let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
@@ -249,7 +249,7 @@ fn press_key(visual: &mut VisualTestContext, key: &'static str) {
     visual.simulate_event(gpui_kit::KeyUpEvent { keystroke });
 }
 
-/// 复用只读主机目录与生产测试入口，可按场景省略信任仓储并检查真实弹窗。
+/// Reuse the read-only host directory as the production testing entry point. You can skip the trusted storage mechanism in certain scenarios, and directly check the actual pop-ups.
 /// @author kongweiguang
 fn start_probe<'a>(
     app: &'a mut TestAppContext,
@@ -275,7 +275,7 @@ fn start_probe<'a>(
     (runtime, panel, visual)
 }
 
-/// 用户确认和严格回读成功后才可再次握手，第二次遇到未知密钥也必须停在错误终态。
+/// The user can only perform the read-back again after confirming and successfully completing the read-back process. If an unknown key is encountered during the second attempt, it will also result in an error state.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn unknown_key_confirmation_verifies_before_a_single_retry(app: &mut TestAppContext) {
@@ -304,7 +304,7 @@ fn unknown_key_confirmation_verifies_before_a_single_retry(app: &mut TestAppCont
     }
 }
 
-/// Escape、拒绝已变化的指纹和缺少仓储都应留下可见原因，且不会触发写入或重试。
+/// If there are issues with invalid fingerprints, rejected requests due to insufficient storage space, etc., these issues should be clearly indicated as reasons for the failure. This will prevent any attempts at rewriting data or retrying the request.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn cancelled_changed_and_unrecordable_challenges_stop_the_probe(app: &mut TestAppContext) {
@@ -344,7 +344,7 @@ fn cancelled_changed_and_unrecordable_challenges_stop_the_probe(app: &mut TestAp
     }
 }
 
-/// 写入失败与回读不匹配都可能发生在用户已确认之后，不能据确认动作宣称成功。
+/// Both write failure and mismatch with the read-back can occur after the user has confirmed the operation. Therefore, it is not possible to claim success based solely on the confirmation action.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn unverified_host_key_write_reports_failure_without_retry(app: &mut TestAppContext) {
@@ -382,7 +382,7 @@ fn unverified_host_key_write_reports_failure_without_retry(app: &mut TestAppCont
     }
 }
 
-/// 表单在确认前修改时不能写入，在写入后修改时不能重试或把旧回执写回新草稿。
+/// When the form is modified before confirmation, no changes can be made. Similarly, if the form is modified after confirmation, no retries are allowed, and the old feedback cannot be written back into the new draft.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn editing_invalidates_pending_dialog_and_verified_receipt(app: &mut TestAppContext) {

@@ -1,4 +1,4 @@
-//! 工作流定义编辑与多行脚本往返。
+//! Editing workflow definitions and handling multiple lines of script content.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_domain::commands::{
 use super::{CommandsView, EditorTransition, PanelReload, WorkflowStepEditor};
 
 impl CommandsView {
-    /// 紧凑面板先进入同一编辑草稿的详情层；同一新稿重复点击不制造隐式切换。
+    /// The compact panel first enters the details section of the same editing draft. Repeated clicks on the same new draft do not trigger any implicit transitions between elements.
     ///
     /// @author kongweiguang
     pub(super) fn new_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -26,8 +26,11 @@ impl CommandsView {
         self.request_workflow_transition(EditorTransition::New, window, cx);
     }
 
-    /// 工作流草稿与运行共用一个面板，先通过统一锁和保存决策再切换编辑对象。
-    /// 新建说明由编辑器内联呈现，不写跨 section 的共享状态，以免串页或清除真实结果。
+    /// Both the workflow draft and the actual running process use the same panel. Users need to
+    /// approve the decisions through a unified lock mechanism before switching to edit the specific
+    /// object. Newly created notes are displayed directly within the editor. There’s no need to
+    /// maintain shared state across different sections, to avoid causing issues or wiping out
+    /// actual results.
     ///
     /// @author kongweiguang
     fn install_new_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -65,7 +68,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 判断当前运行是否仍持有待确认或执行中的步骤，避免确认窗口被编辑动作覆盖。
+    /// Determine whether there are any steps that need to be confirmed or executed during the current operation. This helps ensure that the confirmation window isn’t overwritten by any editing actions.
     pub(super) fn workflow_run_blocks_editor(&self) -> bool {
         self.workflow_running
             || self.workflow_run.as_ref().is_some_and(|run| {
@@ -76,7 +79,7 @@ impl CommandsView {
             })
     }
 
-    /// 只有启动时捕获的同一 owner 与 generation 仍是活动目标时才可继续待确认运行。
+    /// It can continue to be considered for execution only if the same owner and generation as those captured during startup are still active targets.
     pub(super) fn workflow_binding_is_current(&self) -> bool {
         self.workflow_binding.as_ref().is_some_and(|binding| {
             self.session_id.as_ref() == Some(&binding.session_id)
@@ -84,7 +87,7 @@ impl CommandsView {
         })
     }
 
-    /// 统一计算表单锁；待确认、异步读写、删除和脏稿决策期间都不能变更执行快照。
+    /// The execution snapshot cannot be changed during the process of unified calculation form locking, pending confirmation, asynchronous reading/writing, deletion, or during the decision-making phase for dirty drafts.
     pub(super) fn workflow_editor_locked(&self) -> bool {
         self.workflow_run_blocks_editor()
             || self.workflow_saving
@@ -94,7 +97,7 @@ impl CommandsView {
             || self.confirm_workflow_delete
     }
 
-    /// 脏稿切换统一保存、丢弃或取消，避免新建、打开与删除走出不同保护路径。
+    /// Cancel the unified saving, discarding, or cancellation of dirty manuscripts, to avoid creating, opening, and deleting files that follow different protection paths.
     pub(super) fn request_workflow_transition(
         &mut self,
         transition: EditorTransition,
@@ -148,7 +151,7 @@ impl CommandsView {
         self.apply_workflow_transition(transition, window, cx);
     }
 
-    /// 只在显式丢弃或保存完成后应用编辑意图；片段导航不转成工作流 ID，删除仍需二次确认。
+    /// The editing intent is only applied after the fragment has been explicitly discarded or saved. Fragment navigation does not convert into a workflow ID; deletions still require double confirmation.
     ///
     /// @author kongweiguang
     fn apply_workflow_transition(
@@ -163,7 +166,7 @@ impl CommandsView {
             EditorTransition::NewFromCommand(_)
             | EditorTransition::OpenKey(_)
             | EditorTransition::PreviewKey(_) => {
-                // 片段的来源 key 不属于工作流导航，防止共享 intent 被错误转成工作流 ID 查找。
+                // The source of the fragment cannot be accessed through the workflow navigation mechanism. This helps prevent errors in converting shared intents into workflow IDs for searching.
                 self.status = Some(super::command_message(
                     "片段导航不能应用于工作流",
                     "A snippet navigation request cannot be applied to a workflow",
@@ -181,7 +184,7 @@ impl CommandsView {
         }
     }
 
-    /// 丢弃只移除当前编辑草稿，随后继续已暂存的 typed 导航意图。
+    /// Discarding only removes the currently edited drafts, allowing for continued processing of the already saved typed navigation intentions.
     pub(super) fn discard_workflow_transition(
         &mut self,
         window: &mut Window,
@@ -198,7 +201,7 @@ impl CommandsView {
         self.apply_workflow_transition(transition, window, cx);
     }
 
-    /// 取消导航保留当前字段和 revision，用户可以继续编辑而不丢失输入。
+    /// Cancel the navigation and retain the current fields and revisions. Users can continue editing without losing their input.
     pub(super) fn cancel_workflow_transition(&mut self, cx: &mut Context<Self>) {
         self.pending_workflow_transition = None;
         self.pending_workflow_quick_run = None;
@@ -206,7 +209,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 列表行快捷运行入口：保留脏稿保护与未知核对门禁，进入详情后立即运行对应已保存工作流。
+    /// List row quick execution entry: Keep the protection against dirty drafts and unknown checks for the gate. Once you enter the details, immediately run the corresponding saved workflow.
     ///
     /// @author kongweiguang
     pub(super) fn quick_run_workflow(
@@ -237,7 +240,7 @@ impl CommandsView {
         self.request_workflow_transition(EditorTransition::Open(id), window, cx);
     }
 
-    /// 已保存项按唯一 ID 异步读取；请求代次保证较早响应不会覆盖后来编辑器。
+    /// Saved items are read asynchronously based on unique IDs. Requests from earlier generations will be processed before those from later editors.
     fn load_workflow(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.workflow_editor_generation = self.workflow_editor_generation.wrapping_add(1).max(1);
         let generation = self.workflow_editor_generation;
@@ -291,7 +294,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 追加步骤时沿用领域 ID，并限制工作流聚合的最大步骤数。
+    /// When adding additional steps, use the same domain ID. Also, limit the maximum number of steps in a workflow.
     pub(super) fn add_workflow_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workflow_editor_locked() || self.workflow_steps.len() >= 40 {
             return;
@@ -316,7 +319,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 删除步骤时保留至少一个空步骤，避免 UI 创建无法修复的空工作流。
+    /// It is necessary to keep at least one empty step during the deletion process, to avoid creating invalid workflows due to insufficient steps in the UI configuration.
     pub(super) fn remove_workflow_step(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.workflow_editor_locked()
             || self.workflow_steps.len() <= 1
@@ -329,7 +332,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 调整步骤顺序只移动编辑实体，用户正在输入的多行脚本不会被重新解析。
+    /// Adjusting the order of steps only involves moving the edited entities. The multiple lines of script that the user is currently typing will not be re-parsed at all.
     pub(super) fn move_workflow_step(
         &mut self,
         index: usize,
@@ -348,7 +351,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 采用控件请求的明确值更新步骤，避免重绘或重复事件反转用户已经选择的状态。
+    /// Use the explicit values requested by the controls to update the state, thereby avoiding unnecessary repaints or duplicate operations that could alter the state that the user has already selected.
     ///
     /// @author kongweiguang
     pub(super) fn set_workflow_step_confirmation(
@@ -369,7 +372,7 @@ impl CommandsView {
         }
     }
 
-    /// 按 ID 请求打开工作流并切入详情层；异步读取仍由编辑器代次保护。
+    /// Request to open the workflow by ID and access the detailed layer; asynchronous reading is still protected by the editor generation.
     ///
     /// @author kongweiguang
     pub(super) fn open_workflow(
@@ -390,7 +393,7 @@ impl CommandsView {
         self.request_workflow_transition(EditorTransition::Open(id), window, cx);
     }
 
-    /// 收集独立标题和多行输入，保留脚本字节及步骤元数据并统一校验大小边界。
+    /// Collect independent titles and multi-line inputs. Keep track of the script’s bytes and step metadata, and ensure that all values adhere to proper size constraints.
     pub(super) fn collect_workflow_steps(
         &self,
         cx: &mut Context<Self>,
@@ -452,7 +455,7 @@ impl CommandsView {
             .collect()
     }
 
-    /// 运行按钮只允许执行已保存快照，防止编辑中的内容与用户确认的定义不一致。
+    /// The run button only allows execution of already saved snapshots, to prevent inconsistencies between the content being edited and the definitions confirmed by users.
     pub(super) fn workflow_draft_matches_saved(&self, cx: &mut Context<Self>) -> bool {
         let Some(saved) = self.selected_workflow.as_ref() else {
             return false;
@@ -471,7 +474,7 @@ impl CommandsView {
                 .all(|(draft, stored)| same_workflow_step_content(draft, stored))
     }
 
-    /// 判断已保存稿或新建空白模板是否被改动，供打开、新建和删除共用确认语义。
+    /// Determine whether the saved template has been modified, or if a new blank template has been created. This information is used for confirmation purposes when opening, creating, or deleting shared templates.
     pub(super) fn workflow_draft_is_dirty(&self, cx: &mut Context<Self>) -> bool {
         if self.selected_workflow.is_some() {
             return !self.workflow_draft_matches_saved(cx);
@@ -493,12 +496,12 @@ impl CommandsView {
             || step.definition.requires_confirmation
     }
 
-    /// 删除先复用脏稿过渡，再要求第二次明确确认，避免误删或绕过版本检查。
+    /// Delete the dirty drafts first, then obtain explicit confirmation for the second time. This helps prevent accidental deletion or bypassing of version checks.
     pub(super) fn request_workflow_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.request_workflow_transition(EditorTransition::Delete, window, cx);
     }
 
-    /// 用户在第二次确认后按打开时的 revision 做 CAS 删除，异步回执只更新原编辑器代次。
+    /// After the second confirmation, the user performs a CAS deletion using the revision at the time of opening. The asynchronous acknowledgment only updates the original editor generation.
     pub(super) fn confirm_delete_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.confirm_workflow_delete
             || self.workflow_run_blocks_editor()
@@ -588,14 +591,14 @@ impl CommandsView {
         .detach();
     }
 
-    /// 关闭删除确认条只取消该意图，不改动选择、草稿或 CAS revision。
+    /// Canceling the deletion confirmation only cancels the intention, without changing the selection, draft, or CAS revision.
     pub(super) fn cancel_workflow_delete(&mut self, cx: &mut Context<Self>) {
         self.confirm_workflow_delete = false;
         self.status = None;
         cx.notify();
     }
 
-    /// 保存时通过 revision CAS 更新定义；命令正文原样写入，不拆行、不转义 heredoc。
+    /// The definition is updated using the revision CAS during saving process. The command text is written as it is, without any line breaking or heredoc escaping required.
     pub(super) fn save_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workflow_run_blocks_editor()
             || self.workflow_saving
@@ -692,7 +695,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 保存回执只更新匹配代次的 CAS 基线；成功后再执行暂存导航，失败保留草稿。
+    /// The saved receipt only updates the CAS baseline of the matching generation. If it is successful, the navigation will be temporarily stored; if it fails, the draft remains intact.
     fn finish_workflow_save(
         &mut self,
         generation: u64,
@@ -724,7 +727,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 用已保存步骤重建独立编辑器，保证每条脚本在加载、保存间保持原文。
+    /// Rebuild the standalone editor using the saved steps. This ensures that the original text of each script remains intact during loading and saving processes.
     pub(super) fn install_workflow(
         &mut self,
         saved: VersionedCommandDefinition<CommandWorkflow>,
@@ -769,7 +772,7 @@ impl CommandsView {
     }
 }
 
-/// 每个步骤使用 GPUI Kit 的多行状态实体，避免绘制时丢失编辑内容。
+/// Each step utilizes the multi-line state entities provided by the GPUI Kit, ensuring that any edited content is not lost during the rendering process.
 fn new_step_editor(
     definition: CommandWorkflowStep,
     window: &mut Window,
@@ -781,8 +784,10 @@ fn new_step_editor(
         definition,
         title: cx.new(|cx| InputState::new(window, cx).default_value(title_value)),
         command: cx.new(|cx| {
-            // 渲染层通过 `.h(px(120.))` 固定步骤脚本高度，去掉 `auto_grow` 防止内容撑破边框遮挡后续字段，
-            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
+            // The render layer fixes the height of the step script using `.h(px(120.))`, removes
+            // `auto_grow` to prevent the content from overflowing and covering subsequent fields,
+            // and turns off `tab_indent` to maintain the focus navigation of form elements `Tab` /
+            // `Shift-Tab`.
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "完整 shell 脚本；保留换行、引号和 heredoc",
@@ -794,14 +799,14 @@ fn new_step_editor(
     }
 }
 
-/// 删除或移动步骤后立即同步 sort_order，持久化顺序与界面顺序保持一致。
+/// After deleting or moving a step, the sort_order is immediately synchronized so that the persistent order matches the order displayed on the interface.
 fn refresh_step_order(steps: &mut [WorkflowStepEditor]) {
     for (index, step) in steps.iter_mut().enumerate() {
         step.definition.sort_order = index as i64;
     }
 }
 
-/// 比较可编辑脚本与定义元数据，不把持久化排序号或更新时间误判成用户改稿。
+/// It’s important to distinguish between editable scripts and defined metadata. Avoid mistakenly assuming that persistent sorting numbers or update times represent actual user modifications to the data.
 fn same_workflow_step_content(left: &CommandWorkflowStep, right: &CommandWorkflowStep) -> bool {
     left.id == right.id
         && left.title == right.title

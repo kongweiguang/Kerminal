@@ -1,4 +1,4 @@
-//! 隔离的 Agent 面板服务，使界面测试不访问真实配置、CLI 或用户工作区。
+//! The isolated Agent panel service ensures that interface testing does not access real configurations, CLI, or user workpaces.
 //!
 //! @author kongweiguang
 
@@ -39,12 +39,12 @@ use kerminal_domain::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-/// 默认设置由真实解析器消费，避免手工伪造不完整的启动器目录。
+/// The default settings are handled by the real parser, thereby avoiding any need for manual manipulation of incomplete launcher directories.
 struct ReadOnlySettings;
 
 #[async_trait]
 impl SettingsRepository for ReadOnlySettings {
-    /// 默认配置是隔离内存快照，不从用户工作区读取。
+    /// The default configuration isolates the memory snapshot and does not read from the user's workspace.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         Ok(VersionedSettings {
             settings: SettingsSnapshot::default(),
@@ -52,7 +52,7 @@ impl SettingsRepository for ReadOnlySettings {
         })
     }
 
-    /// 界面测试只读取目录，不允许将配置保存伪装成成功。
+    /// Interface testing only reads the directory contents; it does not allow saving the configurations as if they were successfully processed.
     async fn save_settings(
         &self,
         _: SettingsSnapshot,
@@ -66,7 +66,7 @@ impl SettingsRepository for ReadOnlySettings {
 
 #[async_trait]
 impl ConfigurationRepository for ReadOnlySettings {
-    /// 测试配置在内存中保持可读写恢复态，但任何实际写入都被拒绝。
+    /// The test configuration remains in a readable/writable state in memory. However, any actual writes are rejected.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -74,14 +74,14 @@ impl ConfigurationRepository for ReadOnlySettings {
         }
     }
 
-    /// 启动器目录不依赖配置文档读取。
+    /// The launcher directory does not rely on configuration files for its operation.
     async fn read(&self, _: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         Err(AppError::unsupported(
             "Agent visual fixture does not read documents",
         ))
     }
 
-    /// 不修改真实配置，意外写入必须显式失败。
+    /// Without modifying the actual configuration, accidental writes must fail explicitly.
     async fn write(
         &self,
         _: ConfigDocumentPath,
@@ -94,7 +94,7 @@ impl ConfigurationRepository for ReadOnlySettings {
     }
 }
 
-/// 历史请求可暂时阻塞，使测试观察真实刷新中状态，而不依赖计时竞争。
+/// Historical requests can be temporarily blocked, allowing tests to observe the actual state of updates without relying on timing competitions.
 pub(crate) struct FixtureAgentService {
     view: AgentSessionView,
     catalog: AgentLauncherCatalog,
@@ -102,12 +102,12 @@ pub(crate) struct FixtureAgentService {
     fail_history: AtomicBool,
     history_gate: Semaphore,
     history_loads: AtomicUsize,
-    /// 记录测试期间被触发的未实现操作，用真实调用路径区分“没有启动”和“尝试启动后失败”。
+    /// Record any unimplemented operations that are triggered during the testing process. Distinguish between cases where the operation fails to start, and those where the attempt to start fails.
     unsupported_operations: Mutex<Vec<&'static str>>,
 }
 
 impl FixtureAgentService {
-    /// 使用默认设置解析真实 Launcher 目录；测试会话独立于任何本地路径。
+    /// Use the default settings to parse the actual Launcher directory; the test session is independent of any local paths.
     pub(crate) async fn new(view: AgentSessionView) -> Self {
         let preferences = Arc::new(PreferencesService::new(Arc::new(ReadOnlySettings)));
         let resolver = AgentLaunchResolver::new(preferences);
@@ -126,7 +126,7 @@ impl FixtureAgentService {
         }
     }
 
-    /// 统计某条未实现操作被真实调用路径触发的次数；0 表示界面没有发起该动作。
+    /// Count the number of times an unimplemented operation is actually called as a result of certain triggers. 0 indicates that the interface never initiates such actions at all.
     pub(crate) fn unsupported_operation_count(&self, name: &str) -> usize {
         self.unsupported_operations
             .lock()
@@ -136,29 +136,29 @@ impl FixtureAgentService {
             .count()
     }
 
-    /// 暴露真实历史查询次数，供回归测试区分“只更新候选”和“重新读取历史”。
+    /// Expose the actual number of historical queries, so that regression testing can distinguish between “only updating candidates” and “rereading history”.
     pub(crate) fn history_loads(&self) -> usize {
         self.history_loads.load(Ordering::SeqCst)
     }
 
-    /// 阻塞下一次历史查询，使测试可以检查已确认记录在刷新期间的真实布局。
+    /// This will block the next historical query, allowing the test to check the actual layout during the refresh period.
     pub(crate) fn hold_history(&self) {
         self.hold_history.store(true, Ordering::SeqCst);
     }
 
-    /// 释放阻塞中的查询后允许普通查询继续完成。
+    /// After freeing up the blocked queries, normal queries can continue to be processed.
     pub(crate) fn release_history(&self) {
         self.hold_history.store(false, Ordering::SeqCst);
         self.history_gate.add_permits(1);
     }
 
-    /// 通过真实查询回执模拟故障和恢复，不直接篡改面板的已核验状态。
+    /// Simulate failures and recover operations through actual query results. Do not directly alter the verified status of the panels.
     pub(crate) fn set_history_failure(&self, fail: bool) {
         self.fail_history.store(fail, Ordering::SeqCst);
     }
 }
 
-/// 构造一个带 Running Agent-owned PTY 的隔离会话，供入口与内置 AgentLauncher 首帧测试复用。
+/// Create a isolated session with the Running Agent-owned PTY for reuse in the first frame of testing with the built-in AgentLauncher.
 ///
 /// @author kongweiguang
 pub(crate) fn fixture_agent_view() -> AgentSessionView {
@@ -168,7 +168,7 @@ pub(crate) fn fixture_agent_view() -> AgentSessionView {
         AgentProvider::Codex,
         None,
         "Codex".to_owned(),
-        // 持久化格式是 Unix epoch 秒字符串；fixture 与生产读取路径一致，避免掩盖解析错误。
+        // The persistence format is a string representing the Unix epoch in seconds. The value of this parameter should be the same as that used in the production environment’s file paths, to avoid any potential issues related to parsing errors.
         "1792368000".to_owned(),
         "workspace".to_owned(),
         "workspace/agents/session".to_owned(),
@@ -209,8 +209,10 @@ macro_rules! impl_fixture_service {
         #[async_trait]
         impl AgentService for FixtureAgentService {
     $(
-        /// 仅实现本测试需观察的查询，未覆盖的操作不能制造虚假成功；记录调用名供断言区分
-        /// “界面没有发起动作”和“动作已发起但服务失败”。
+        /// Only the queries required for this test are implemented. Operations that are not covered
+        /// cannot create false successes. The invocation names are recorded for differentiation
+        /// between "no actions initiated on the interface" and "actions initiated but service
+        /// failed".
         async fn $name(&self, $($arg: $ty),*) -> AppResult<$result> {
             $(let _ = $arg;)*
             self.unsupported_operations
@@ -221,13 +223,15 @@ macro_rules! impl_fixture_service {
         }
     )*
 
-    /// 使用已解析的目录，确保菜单行与实际产品目录相同。
+    /// Use the parsed directory to ensure that the menu entries match exactly with the actual product catalog.
     async fn launcher_catalog(&self, _: CancellationToken) -> AppResult<AgentLauncherCatalog> {
         Ok(self.catalog.clone())
     }
 
-    /// 受控回执始终保留同一个运行中会话，等待期间接受取消避免遗留任务；进入真实查询时计数，
-    /// 使回归测试能确认候选变化没有隐式重读历史。
+    /// A controlled receipt always retains the same running session, and accepts cancellations
+    /// during the waiting period to avoid leaving tasks unresolved. When a real query is initiated,
+    /// the count is reset, allowing regression testing to ensure that any proposed changes do not
+    /// inadvertently overwrite existing history.
     async fn history(&self, _: AgentHistoryRequest, cancellation: CancellationToken) -> AppResult<AgentHistoryProjection> {
         self.history_loads.fetch_add(1, Ordering::SeqCst);
         if self.hold_history.load(Ordering::SeqCst) {

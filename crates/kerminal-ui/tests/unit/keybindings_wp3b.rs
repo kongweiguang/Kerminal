@@ -1,4 +1,4 @@
-//! 新增快捷键必须能在三个平台编译且不能占用普通 Ctrl+C 和 Tab。
+//! The new shortcut keys must be compatible with all three platforms, and they should not interfere with the usual functions of Ctrl+C and Tab.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
 use gpui_kit::{KeyContext, Keystroke};
 use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
-/// 构造包含完整终端层级的 GPUI context stack，供合并后快捷键解析验证复用。
+/// Construct a GPUI context stack that includes all necessary terminal levels. This allows for efficient reuse during the merging process, enabling accurate validation of shortcut key assignments.
 ///
 /// @author kongweiguang
 fn terminal_context_stack() -> Vec<KeyContext> {
@@ -24,7 +24,7 @@ fn terminal_context_stack() -> Vec<KeyContext> {
     vec![app, workspace, terminal]
 }
 
-/// 模拟仅保留旧版 18 条快捷键的历史 settings.toml，缺少后续新增的命令面板、录制与清空历史动作。
+/// The simulation only preserves the history of 18 shortcut keys from earlier versions. It does not include any newly added commands, recording functions, or methods for clearing historical data.
 ///
 /// @author kongweiguang
 fn legacy_18_keybindings() -> Vec<KeybindingPreference> {
@@ -55,7 +55,7 @@ fn legacy_18_keybindings() -> Vec<KeybindingPreference> {
         .collect()
 }
 
-/// 编译真实默认配置而非自造键表，能捕获新增动作与既有不同作用域的冲突。
+/// Compiling the actual default configurations instead of creating custom key tables helps to detect conflicts between new actions and those with different scopes.
 ///
 /// @author kongweiguang
 #[test]
@@ -90,7 +90,7 @@ fn default_shortcuts_are_valid_and_do_not_shadow_terminal_input() {
     }
 }
 
-/// 模拟仅含旧版 18 条快捷键的升级配置，验证运行期自动补齐缺失内置动作且无冲突。
+/// The simulation includes only those key shortcuts that are still available in the older version. This configuration is used to verify that missing built-in actions are automatically added during operation, and that there are no conflicts arising from this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -175,7 +175,7 @@ fn merge_runtime_defaults_fills_missing_builtin_shortcuts_for_legacy_settings() 
     }
 }
 
-/// 用户显式清空禁用某内置动作时，运行期合并必须尊重该禁用状态，不能重新启用默认键位。
+/// When a user explicitly disables a certain built-in action, the merging process during runtime must take into account this disabling status. The default key configuration cannot be re-enabled under such circumstances.
 ///
 /// @author kongweiguang
 #[test]
@@ -230,7 +230,7 @@ fn merge_runtime_defaults_never_revives_explicitly_disabled_action() {
     }
 }
 
-/// 用户将某默认键位改绑给其他动作（或构成组合键前缀）时，缺失默认项必须自动跳过且不引入冲突。
+/// When a user assigns a default key to another action (or uses it as a prefix for combined keys), the missing default options should be automatically skipped, ensuring no conflicts occur.
 ///
 /// @author kongweiguang
 #[test]
@@ -244,7 +244,7 @@ fn merge_runtime_defaults_skips_conflicting_defaults_in_favor_of_user_bindings()
     settings_open.windows_binding = "Ctrl+Shift+P".to_owned();
     settings_open.mac_binding = "Cmd+Shift+P".to_owned();
 
-    // 再用一个多段组合键占住 Ctrl+Shift+R 前缀，验证前缀重叠也会跳过默认录制快捷键。
+    // Use another combination of keys to occupy the space occupied by Ctrl+Shift+R. This will ensure that the default recording shortcut key is not activated when using this combination.
     let new_tab = configured
         .iter_mut()
         .find(|binding| binding.action == "terminal.newTab")
@@ -301,8 +301,9 @@ fn merge_runtime_defaults_skips_conflicting_defaults_in_favor_of_user_bindings()
     }
 }
 
-/// Linux 上 `linux_binding: Some("")` 属于显式禁用；即使 `binding` 与 `windows_binding` 非空，
-/// 运行期合并与展示辅助也不能将其重新复活。
+/// In Linux, `linux_binding: Some("")` is explicitly disabled. Even if `binding` and
+/// `windows_binding` are not empty, the ability to merge and display these values during runtime
+/// cannot restore `linux_binding: Some("")` to its normal state.
 ///
 /// @author kongweiguang
 #[test]
@@ -355,8 +356,9 @@ fn merge_runtime_defaults_respects_linux_explicit_empty_override() {
     );
 }
 
-/// Linux 缺失 `linux_binding: None` 时沿用 `windows_binding` 回退规则；若用户改绑了 `windows_binding`，
-/// Linux 运行期合并必须据此识别冲突并跳过缺失的默认动作。
+/// When `linux_binding: None` is missing in Linux, `windows_binding` will be used as the fallback
+/// rule. If the user changes the default setting to `windows_binding`, Linux must identify any
+/// conflicts during operation and skip the missing default actions accordingly.
 ///
 /// @author kongweiguang
 #[test]
@@ -410,7 +412,7 @@ fn merge_runtime_defaults_linux_none_inherits_rebound_windows_binding_and_suppre
     );
 }
 
-/// 运行态展示辅助对旧配置补齐默认值、尊重显式禁用并反映用户改绑，确保与实际分发同源。
+/// In the running state, the system will supplement default values for old configurations, respect explicit disables, and reflect user changes to bindings. This ensures that the results are consistent with actual distribution practices.
 ///
 /// @author kongweiguang
 #[test]
@@ -473,7 +475,7 @@ fn effective_runtime_shortcuts_matches_merged_defaults_disables_and_rebinds() {
     assert_eq!(mac.get(&KeybindingAction::TerminalToggleSessionLog), None);
 }
 
-/// 命令面板终端目标门禁必须覆盖清屏、录制、快速选择、复制模式与分屏等动作，且不误伤全局或工具入口。
+/// The command panel terminal’s target gate must support actions such as clearing the screen, recording, quick selection, copying, and splitting pane functions. It must not interfere with global operations or tool access points.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 快速选择的最后一次按键须核对引擎与当前界面两端。
+//! The last key pressed during the quick selection process must be confirmed by both the engine and the current interface.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use crate::root::copy_test_frames::frame;
 use kerminal_application::AppError;
 use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
 
-/// 即便 UI 仍展示旧帧，只要引擎复核失败就不能复制；回调期间改变视口或重连也一样。
+/// Even if the UI still displays the old frame, the copy operation cannot be performed if the engine fails to recheck it. Similarly, changes to the viewport or reconnection during the callback process also prevent the copy operation from happening.
 #[test]
 fn delayed_engine_or_projection_change_rejects_quick_copy() {
     let captured = frame(SessionId::new(), Default::default());

@@ -1,4 +1,4 @@
-//! 本地终端 Profile 列表与编辑表单的原生交互。
+//! Native interaction for the local terminal profile list and editing form.
 //!
 //! @author kongweiguang
 
@@ -33,20 +33,20 @@ use super::{
 #[path = "render_profiles/review.rs"]
 mod review;
 
-/// 内层本地 Profile 列表栏宽度（随 `rem` 缩放）。
+/// Width of the inner local profile list column (scales with `rem`).
 const PROFILE_LIST_WIDTH_REMS: f32 = 14.5;
-/// 窄窗口下 Profile 列表与编辑区切换为上下堆叠的可用宽度阈值（随 `rem` 缩放）。
+/// Usable-width threshold at which the profile list and editing area switch to vertical stacking in narrow windows (scales with `rem`).
 const PROFILE_STACKED_BREAKPOINT_REMS: f32 = 38.0;
-/// 堆叠模式下顶部 Profile 列表最大高度（随 `rem` 缩放），避免长列表挤占下方编辑区。
+/// Maximum height of the top profile list in stacked mode (scales with `rem`), preventing long lists from crowding the editing area below.
 const PROFILE_STACKED_LIST_MAX_HEIGHT_REMS: f32 = 13.5;
-/// 基础字段（名称 + Shell）切换为两列网格的表单内部宽度阈值（随 `rem` 缩放）。
+/// Inner form width threshold at which the basic fields (name + shell) switch to a two-column grid (scales with `rem`).
 const PROFILE_TWO_COL_BREAKPOINT_REMS: f32 = 30.0;
-/// Profile 详情表单最大可读宽度，避免超宽显示器将输入框拉成稀疏长条。
+/// Maximum readable width of the profile detail form, preventing ultra-wide monitors from stretching inputs into sparse long bars.
 const PROFILE_DETAIL_MAX_WIDTH_REMS: f32 = 46.0;
 
 impl PreferencesPanel {
-    /// 响应式主从布局：宽窗保持左右分栏，窄窗自动切换为上下堆叠并按真实视口宽度决策列数，
-    /// 避免依赖过期的滚动区旧测量值或挤扁编辑表单；同时保留既有控件身份、观察选择器与读写事务门禁。
+    /// Responsive master-detail layout: wide windows keep a left-right split, narrow windows automatically switch to vertical stacking and decide columns by the real viewport width,
+    /// avoiding reliance on stale measurements of the scroll area or squeezing the editing form; existing control identities, observation selectors, and read/write transaction gates are preserved.
     ///
     /// @author kongweiguang
     pub(super) fn render_profiles(
@@ -498,7 +498,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 列表项与左侧设置导航保持同一轻量化视觉层级，选中态使用柔和整行填充并保留焦点语义。
+/// List items share the same lightweight visual hierarchy as the left settings navigation; the selected state uses a soft full-row fill while keeping focus semantics.
 ///
 /// @author kongweiguang
 fn profile_list_item(
@@ -565,7 +565,7 @@ fn profile_list_item(
         )
 }
 
-/// 默认状态使用中性文字标记，与选中态或保存主操作区分。
+/// The default state uses neutral text marking, distinct from the selected state or the primary save action.
 ///
 /// @author kongweiguang
 fn profile_default_tag(theme: ThemeTokens) -> impl IntoElement {
@@ -582,7 +582,7 @@ fn profile_default_tag(theme: ThemeTokens) -> impl IntoElement {
         .child(crate::locale::text("默认", "Default"))
 }
 
-/// 标题区分未选择和未命名的草稿，长名称省略不挤掉右侧操作集群。
+/// The title distinguishes unselected and unnamed drafts; long names are ellipsized without crowding out the action cluster on the right.
 ///
 /// @author kongweiguang
 fn profile_heading(
@@ -615,7 +615,7 @@ fn profile_heading(
         })
 }
 
-/// 为高级选项折叠条生成紧凑摘要，未展开时也能一眼看出是否配置了参数或环境变量。
+/// Generate a compact summary for the advanced-options collapse bar, so it is obvious at a glance whether arguments or environment variables are configured even when collapsed.
 ///
 /// @author kongweiguang
 fn profile_advanced_summary(draft: &ProfileDraft) -> SharedString {
@@ -631,7 +631,7 @@ fn profile_advanced_summary(draft: &ProfileDraft) -> SharedString {
     }
 }
 
-/// 聚合本地 Profile 表单控件、响应列数与禁用状态，避免调用处错配字段或只读约束。
+/// Aggregate local profile form controls, responsive columns, and disabled state, avoiding mismatched fields or read-only constraints at call sites.
 ///
 /// @author kongweiguang
 struct ProfileFieldSet<'a> {
@@ -643,7 +643,7 @@ struct ProfileFieldSet<'a> {
     theme: ThemeTokens,
 }
 
-/// 本地 Profile 基础字段采用统一设置输入框与响应式两列网格；外层观察标记保留供原生验收点击填写。
+/// Local profile basic fields use the unified settings input box and responsive two-column grid; outer observation markers remain for native acceptance click-to-fill.
 ///
 /// @author kongweiguang
 fn profile_fields(fields: ProfileFieldSet<'_>) -> impl IntoElement {
@@ -713,7 +713,7 @@ fn profile_fields(fields: ProfileFieldSet<'_>) -> impl IntoElement {
         ))
 }
 
-/// 高级启动参数仅在展开后呈现，复用原控件和同一草稿并统一输入表面与边框。
+/// Advanced startup arguments only render when expanded, reusing the original controls and the same draft with a unified input surface and border.
 ///
 /// @author kongweiguang
 fn profile_advanced_fields(
@@ -758,7 +758,7 @@ fn profile_advanced_fields(
         ))
 }
 
-/// 分组读取提示使用 muted 主题文字，不伪装成已保存状态或表单错误。
+/// Grouped read hints use muted theme text, never masquerading as saved state or form errors.
 ///
 /// @author kongweiguang
 fn issue_hint(message: &str, theme: ThemeTokens) -> impl IntoElement {

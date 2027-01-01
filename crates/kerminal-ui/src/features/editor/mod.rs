@@ -1,4 +1,4 @@
-//! 基于 GPUI Kit 编辑组件的本机与远端文本编辑工作区。
+//! Edit local and remote text editing workspaces using the GPUI Kit-based components.
 //!
 //! @author kongweiguang
 

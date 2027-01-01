@@ -1,4 +1,4 @@
-//! OSC 133 命令块查询与显式用户动作的 Root 协调器。
+//! OSC 133: The root coordinator responsible for querying command blocks and handling explicit user actions.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ pub(super) mod agent_pending;
 use super::RootView;
 use super::terminal_tools_runtime::{TerminalToolsOwner, owner_is_current, resolve_owner};
 
-/// 每个视图操作保留自己的取消令牌和 GPUI task，迟到回执不能覆盖新操作。
+/// Each view operation retains its own cancel token and GPUI task. Late receipts cannot overwrite the new operations.
 #[derive(Default)]
 pub(super) struct CommandBlockRuntime {
     next_generation: u64,
@@ -75,7 +75,7 @@ struct RequestTicket {
 }
 
 impl CommandBlockRuntime {
-    /// 新请求取代同一视图/区块的旧任务，并取消应用用例与 GPUI 等待双方。
+    /// The new request replaces the old tasks for the same view/block, and cancels the application of the use case along with the GPUI waiting on both parties.
     fn begin(&mut self, owner: TerminalToolsOwner, operation: RequestOperation) -> RequestTicket {
         let key = RequestKey {
             source_id: owner.source_id,
@@ -106,7 +106,7 @@ impl CommandBlockRuntime {
         }
     }
 
-    /// Agent Paste+Enter 不是幂等操作；同一操作仍在运行时拒绝第二次提交。
+    /// Agent Paste+Enter is not an idempotent operation; a second submission will still be rejected while the same operation is in progress.
     fn begin_exclusive(
         &mut self,
         owner: TerminalToolsOwner,
@@ -122,7 +122,7 @@ impl CommandBlockRuntime {
         Some(self.begin(owner, operation))
     }
 
-    /// 输入 ACK 未知时按来源会话、命令块和目标 Agent 留存风险，不把源输出变化当作回执。
+    /// When the ACK is unknown, the risk remains for the source session, command block, and target agent. Changes in the source output are not considered as acknowledgments.
     fn mark_agent_submission_uncertain(
         &mut self,
         session_id: &SessionId,
@@ -137,7 +137,7 @@ impl CommandBlockRuntime {
             });
     }
 
-    /// 精确查询本来源区块发往某个 Agent 的历史未知结果，与后续 transcript revision 无关。
+    /// It allows for precise querying of historical results sent by this source block to certain Agents, regardless of any subsequent transcript revisions.
     fn agent_submission_is_uncertain(
         &self,
         session_id: &SessionId,
@@ -152,7 +152,7 @@ impl CommandBlockRuntime {
             })
     }
 
-    /// 提交尚在进行时不再创建新预览，避免重复确认框竞争同一非幂等操作。
+    /// When submission is in progress, no new preview will be created to avoid duplicate confirmation boxes for the same non-idempotent operations.
     fn agent_submission_is_active(
         &self,
         owner: &TerminalToolsOwner,
@@ -164,35 +164,35 @@ impl CommandBlockRuntime {
         })
     }
 
-    /// 完成一次非幂等写入后释放 in-flight 标记，不清理未知结果的独立锁。
+    /// After completing an idempotent write operation, the in-flight marker is released, and the independent locks with unknown results are not cleared.
     fn finish(&mut self, ticket: &RequestTicket) {
         if self.is_current(ticket) {
             self.active.remove(&ticket.key);
         }
     }
 
-    /// 保存 task 所有权；ticket 已被替换时立即释放失效任务。
+    /// Saves ownership of tasks; releases invalid tasks immediately when tickets are replaced.
     fn install_task(&mut self, ticket: &RequestTicket, task: Task<()>) {
         if let Some(active) = self.current_mut(ticket) {
             active._task = Some(task);
         }
     }
 
-    /// 比较 owner 与单调请求代次，阻断旧实体、旧 pane 和旧 block 的回执。
+    /// Compare the owner with the generation of monotonous requests, and block the acknowledgments of old entities, old panes, and old blocks.
     fn is_current(&self, ticket: &RequestTicket) -> bool {
         self.active.get(&ticket.key).is_some_and(|active| {
             active.generation == ticket.generation && active.owner == ticket.owner
         })
     }
 
-    /// 关闭来源时取消同会话查询；非幂等 Agent 提交保留 ticket 直到收到最终回执。
+    /// Cancel queries in the same session when the source is closed; non-idempotent Agents will retain tickets until they receive a final confirmation.
     fn cancel_source_session(&mut self, source_id: EntityId, session_id: &SessionId) {
         self.active.retain(|key, active| {
             let keep = key.source_id != source_id || &key.session_id != session_id;
             if !keep {
                 active.cancellation.cancel();
             }
-            // Agent 提交即使收到取消也必须等用例返回真实 ACK/未知结果，不能丢弃非幂等写入。
+            // Even if the agent receives a cancel request, it must wait for the use case to return an actual ACK/unknown result. Non-idempotent writes cannot be discarded.
             keep || matches!(
                 key.operation,
                 RequestOperation::AgentSend(_) | RequestOperation::SnippetPrefill(_)
@@ -200,14 +200,14 @@ impl CommandBlockRuntime {
         });
     }
 
-    /// 视图重绑定到另一个会话时，取消原会话的读取，避免同一 Entity 留下旧任务。
+    /// When the view is re-bound to another session, the reading of the original session is canceled to prevent the same entity from retaining old tasks.
     fn cancel_other_sessions(&mut self, source_id: EntityId, session_id: &SessionId) {
         self.active.retain(|key, active| {
             let keep = key.source_id != source_id || &key.session_id == session_id;
             if !keep {
                 active.cancellation.cancel();
             }
-            // 被复用的工具实体不再拥有旧操作，但保留提交 ticket 以接收其最终结果。
+            // The reused tool entities no longer have access to the old operations, but they still retain the ability to submit tickets to receive their final results.
             keep || matches!(
                 key.operation,
                 RequestOperation::AgentSend(_) | RequestOperation::SnippetPrefill(_)
@@ -215,7 +215,7 @@ impl CommandBlockRuntime {
         });
     }
 
-    /// 新权威快照收缩卡片集合后，释放不再可见命令块的查询与操作任务。
+    /// After the new authoritative snapshot shrinks the card collection, the queries and operations involving command blocks that are no longer visible will be released.
     fn retain_live_blocks(
         &mut self,
         source_id: EntityId,
@@ -237,7 +237,7 @@ impl CommandBlockRuntime {
             if !keep {
                 active.cancellation.cancel();
             }
-            // block 从快照移除时也不能丢失正在途中的 Paste+Enter 回执。
+            // The Paste+Enter receipt that is in progress will not be lost even when the block is removed from the snapshot.
             keep || matches!(
                 key.operation,
                 RequestOperation::AgentSend(_) | RequestOperation::SnippetPrefill(_)
@@ -248,7 +248,7 @@ impl CommandBlockRuntime {
         });
     }
 
-    /// 修改活跃请求前再次按 generation 和 owner 定位，防止清理新一轮同键任务。
+    /// Before modifying active requests, please use the “generation” and “owner” fields to locate the appropriate tasks, afin preventing the cleanup of new tasks with the same key values.
     fn current_mut(&mut self, ticket: &RequestTicket) -> Option<&mut ActiveRequest> {
         self.active
             .get_mut(&ticket.key)
@@ -256,7 +256,7 @@ impl CommandBlockRuntime {
     }
 }
 
-/// 读取明示 session 的权威 bounded 命令块快照；Root 重绘也负责刷新 Commands 的当前块投影。
+/// Read the authoritative bounded command block snapshot of the explicit session; The Root repaint also responsible for refreshing the current block projection of commands.
 pub(super) fn refresh_from_event(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -360,7 +360,7 @@ pub(super) fn refresh_from_event(
     root.command_block_runtime.install_task(&ticket, task);
 }
 
-/// 只处理命令块事件并返回是否消费，Root 其余工具事件仍交给原 dispatcher。
+/// Only command block events are processed, and a response indicating whether the events were consumed is returned. All other events related to Root tools remain handled by the original dispatcher.
 pub(super) fn handle_event_from(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -387,7 +387,7 @@ pub(super) fn handle_event_from(
     true
 }
 
-/// 先验证视图 owner 与 block generation，再在 UI 线程只执行轻量剪贴板/状态操作。
+/// First, verify the `owner` and `block generation` properties of the view. Only after that should any UI-related operations be performed via the UI thread. This approach ensures efficient processing while maintaining low overhead.
 fn handle_action(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
@@ -520,7 +520,7 @@ fn handle_action(
     }
 }
 
-/// 读取点击时冻结的活动 pane 命令块全文；目标、block 身份和 Commands 请求代次共同拒绝迟到结果。
+/// Frozen the entire command block in the active pane when the click occurred; the target, block identity, and Commands all rejected the late result.
 ///
 /// @author kongweiguang
 pub(super) fn request_snippet_current_command(
@@ -741,7 +741,7 @@ pub(super) fn request_snippet_current_command(
     root.command_block_runtime.install_task(&ticket, task);
 }
 
-/// 读取命令块输出必须匹配冻结的 session、block 与重连代次；不完整采集仍按 main 预填当前文本。
+/// The output of the read command block must match the frozen session, block, and reconnect generation. Incomplete collection will still be filled in with the current text as pre-filled by the main system.
 ///
 /// @author kongweiguang
 fn snippet_command_block_text(
@@ -806,7 +806,7 @@ fn snippet_command_block_text(
     Ok(main_command_block_text(command, output.as_str()))
 }
 
-/// 采用 main 的命令块正文形状、128k 字符输出尾窗与每行末端空白清理规则。
+/// Uses the standard command block format for output; ensures that the output consists of 128k characters. Also applies rules for clearing blank spaces at the end of each line.
 ///
 /// @author kongweiguang
 fn main_command_block_text(command: &str, output: &str) -> String {
@@ -833,7 +833,7 @@ fn main_command_block_text(command: &str, output: &str) -> String {
     cleaned.trim_end().to_owned()
 }
 
-/// 只为当前展开的命令块读取有界 transcript，任务同时受 session owner 与 UI 请求代次约束。
+/// Only the bounded transcript of the currently expanded command block is read. The task is also constrained by both the session owner and the UI request generation.
 fn request_transcript(
     root: &mut RootView,
     owner: TerminalToolsOwner,
@@ -948,7 +948,7 @@ fn request_transcript(
     root.command_block_runtime.install_task(&ticket, task);
 }
 
-/// 将应用层 transcript 状态映射到卡片状态，并拒绝跨 session、block 或重连代次的回执。
+/// Map the transcript status at the application layer to the card status, and reject acknowledgments for reconnects across sessions, blocks, or generations.
 fn project_command_block_output(
     snapshot: CommandBlockOutputSnapshot,
     session_id: &SessionId,
@@ -1006,7 +1006,7 @@ fn project_command_block_output(
     })
 }
 
-/// 保留真实采集终止原因，断线、关闭和重连不会被显示成完整结果。
+/// The actual reasons for termination, such as disconnection, shutdown, and reconnection, will not be displayed as part of the complete result.
 fn incomplete_output_label(reason: CommandBlockOutputIncompleteReason) -> String {
     match reason {
         CommandBlockOutputIncompleteReason::Superseded => {
@@ -1025,7 +1025,7 @@ fn incomplete_output_label(reason: CommandBlockOutputIncompleteReason) -> String
     }
 }
 
-/// 在 GPUI 后台 executor 做有限 PNG 栅格化；失败时将同一 bounded 文本交给剪贴板。
+/// The GPUI background executor is used for limited PNG rasterization operations. If there are any failures, the same bounded text will be sent to the clipboard for further processing.
 fn request_image_export(
     root: &mut RootView,
     owner: TerminalToolsOwner,
@@ -1112,7 +1112,7 @@ fn request_image_export(
     root.command_block_runtime.install_task(&ticket, task);
 }
 
-/// 只在当前 generation 的工具卡片写入操作回执，旧 block 或 session 已被替换时静默丢弃。
+/// Only the transaction records for tool cards in the current generation are kept. Old blocks or sessions are discarded silently when they are replaced.
 fn set_notice(
     source: &Entity<TerminalToolsView>,
     event: &CommandBlockEvent,
@@ -1125,7 +1125,7 @@ fn set_notice(
     });
 }
 
-/// 将领域快照转换为 UI 状态；终端正文必须通过单独 transcript 内容端口读取。
+/// Convert the domain snapshot into a UI state; the terminal text must be read through a separate transcript content port.
 fn project_blocks(snapshot: CommandBlockSnapshot) -> Vec<CommandBlockProjection> {
     snapshot
         .blocks
@@ -1139,7 +1139,7 @@ fn project_blocks(snapshot: CommandBlockSnapshot) -> Vec<CommandBlockProjection>
         .collect()
 }
 
-/// 把显式外部工具事件映射为当前 source/session 的查询边界，测试不需要 GPUI 窗口。
+/// Map explicit external tool events to the query boundaries of the current source/session. It is not required to use GPUI windows during testing.
 fn snapshot_matches_session(snapshot: &CommandBlockSnapshot, session_id: &SessionId) -> bool {
     if &snapshot.session_id != session_id {
         return false;

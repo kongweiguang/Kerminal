@@ -1,4 +1,4 @@
-//! Root 分屏渲染适配器的纯状态与身份映射测试。
+//! Testing the pure state and identity mapping of the Root split pane render adapter.
 //!
 //! @author kongweiguang
 
@@ -20,12 +20,12 @@ use super::{
     workspace_pane_status_banner,
 };
 
-/// 测试 ID 使用领域构造器，避免测试 fixture 引入第二套身份格式。
+/// Use domain constructors for test IDs to avoid introducing another set of identity formats through test fixtures.
 fn pane_id() -> PaneId {
     PaneId::new()
 }
 
-/// CloseFailed 同时保留原错误/重试文案，只有仍进行中的 Closing 才显示覆盖提示。
+/// “CloseFailed” – The original error message or retry instructions are retained. Only those cases where the closing process is still ongoing will display a notification indicating that the operation has been overwritten.
 ///
 /// @author kongweiguang
 #[test]
@@ -43,7 +43,7 @@ fn close_failed_keeps_failure_banner_and_retry_status() {
     assert!(workspace_pane_is_closing(Some(RuntimePanePhase::Closing)));
 }
 
-/// 构造包含两个稳定叶子的布局，专门验证投影顺序与布局顺序相互独立。
+/// The layout consists of two stable leaves, specifically to verify that the projection order is independent of the layout order.
 fn two_pane_layout(first: PaneId, second: PaneId) -> TerminalLayoutNode {
     TerminalLayoutNode::Split {
         id: "test-root-split".to_owned(),
@@ -56,7 +56,7 @@ fn two_pane_layout(first: PaneId, second: PaneId) -> TerminalLayoutNode {
     }
 }
 
-/// 身份测试显式允许分屏但默认隐藏群发，避免映射校验依赖目录或广播运行态。
+/// The identity test explicitly allows split pane, but hides the group broadcast by default. This prevents mapping verification from relying on directories or broadcasting during operation.
 ///
 /// @author kongweiguang
 fn projection(pane_id: PaneId, session_id: SessionId) -> WorkspacePaneProjection {
@@ -79,7 +79,7 @@ fn projection(pane_id: PaneId, session_id: SessionId) -> WorkspacePaneProjection
     }
 }
 
-/// 首显前没有 session、解析后 target 或快照是正常状态；Root 真实投影路径不能把 Pending 信息变成 Failed。
+/// Before the first display, there is no session; after parsing, the target or snapshot is in a normal state. The real projection path of the Root should not turn Pending information into Failed.
 ///
 /// @author kongweiguang
 #[test]
@@ -94,7 +94,7 @@ fn unadmitted_persisted_pending_projection_reaches_restoring_probe_surface() {
     assert_eq!(pane_surface_state(&pending), PaneSurfaceState::Restoring);
 }
 
-/// 仅移除 Pending 的信息兜底；真正的失败仍显示可见错误，不误入首显恢复循环。
+/// Only the information for Pending cases is removed; actual failures still display visible errors, preventing false recovery cycles.
 ///
 /// @author kongweiguang
 #[test]
@@ -114,7 +114,7 @@ fn failed_restore_projection_keeps_error_surface_and_recorded_message() {
     assert_eq!(pane_surface_state(&failed), PaneSurfaceState::Failed);
 }
 
-/// 本地候选尚无 target binding 时，启动失败仍必须保留精确 pane 的显式重试动作。
+/// When no target binding exists for the local candidate, the startup still requires an explicit retry mechanism to be implemented.
 ///
 /// @author kongweiguang
 #[test]
@@ -140,7 +140,7 @@ fn failed_candidate_has_retry_target_without_a_session_target() {
     assert_eq!(candidate_retry_pane(&failed, &candidate_pane), None);
 }
 
-/// 同一关闭投影在普通失败面板与候选测量路径都必须拦截，避免两个分支各自暴露重试/探针。
+/// The same probe must be intercepted on both the normal failure panel and the candidate measurement path, to avoid exposing retry/probe mechanisms in both branches.
 ///
 /// @author kongweiguang
 #[test]
@@ -165,7 +165,7 @@ fn close_owned_failure_blocks_both_retry_and_candidate_measurement_paths() {
     );
 }
 
-/// Pane 关闭和批量 Tab 关闭都屏蔽恢复重试，但不影响其它 pane 的入口。
+/// Both “Pane Close” and “Batch Tab Close” functions disable retry mechanisms, but this does not affect the access points of other panes.
 ///
 /// @author kongweiguang
 #[test]
@@ -216,7 +216,7 @@ fn pending_close_projection_matches_only_its_resource_targets() {
     ));
 }
 
-/// 乱序投影仍按 PaneId 精确映射，缺少时不会把其他 pane 的会话作为默认值。
+/// The disordered projection still maps accurately based on PaneId. If necessary, the sessions of other panes will not be used as default values.
 ///
 /// @author kongweiguang
 #[test]
@@ -246,7 +246,7 @@ fn projection_lookup_uses_stable_pane_identity_not_list_order() {
     assert!(!index.has_issues());
 }
 
-/// 重复 pane 投影被整体拒绝，避免任选其中一个 session 造成终端串线。
+/// The projection of the duplicate pane was completely rejected. It is recommended to avoid using either of these sessions, to prevent potential issues with terminal wiring.
 ///
 /// @author kongweiguang
 #[test]
@@ -272,7 +272,7 @@ fn duplicate_projection_is_not_rendered_as_either_session() {
     assert!(index.has_issues());
 }
 
-/// 缺失、重复、额外投影或焦点越界都能被标记，不以静默默认值覆盖 Root 状态。
+/// Missing, duplicate, extra projections, or out-of-bounds focal points can all be marked. The root state will not be overwritten with the default silent value.
 ///
 /// @author kongweiguang
 #[test]
@@ -299,7 +299,7 @@ fn projection_index_reports_incomplete_and_unexpected_state() {
     ));
 }
 
-/// 快照必须与该 pane 的 session 一致；迟到的其他会话数据始终保持隐藏。
+/// The snapshot must be consistent with the session of that pane; data from other sessions that arrive later will always remain hidden.
 #[test]
 fn surface_state_requires_matching_session_snapshot() {
     let session = SessionId::new();
@@ -331,7 +331,7 @@ fn surface_state_requires_matching_session_snapshot() {
     );
 }
 
-/// 自动连接不可点击，手动连接可取消，所有状态共用标题栏槽位。
+/// Automatic connections cannot be clicked; manual connections can be canceled. All states share the same title bar slots.
 ///
 /// @author kongweiguang
 #[test]
@@ -428,7 +428,7 @@ fn session_actions_share_one_header_slot() {
     assert!(!cancelling.enabled);
 }
 
-/// 顶栏回执必须匹配当前动作与 attempt，旧连接或旧取消不能穿透到新会话状态。
+/// The top-bar receipt must match the current action and attempt. Old connections or cancellations cannot affect the state of new sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -502,7 +502,7 @@ fn stale_header_session_actions_are_rejected() {
         Some(PaneSessionActionKind::CancelReconnect)
     );
 
-    // 后台自动重连期间允许无 attempt_id 的取消事件，但不接受旧手动 attempt_id。
+    // During the automatic reconnection in the background, cancels can be performed without an attempt_id, but old manual attempt_ids are not allowed.
     pane.session_action = Some(SessionActionProjection {
         binding: binding.clone(),
         busy: true,

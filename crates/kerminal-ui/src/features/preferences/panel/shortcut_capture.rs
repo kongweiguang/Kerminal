@@ -1,4 +1,4 @@
-//! 当前设置窗口独占的快捷键录制；确认前不修改持久化草稿。
+//! Shortcut recording exclusive to the current settings window; the persisted draft is not modified before confirmation.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use crate::keybindings::KeybindingAction;
 
 use super::{PreferencesPanel, ShortcutBindingField, ShortcutBindingUpdate};
 
-/// 一个专用焦点身份同时限定窗口、录制代次和拦截器生命周期。
+/// A dedicated focus identity bounds the window, the recording generation, and the interceptor lifetime at once.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) struct ShortcutCapture {
@@ -25,7 +25,7 @@ pub(in crate::features::preferences) struct ShortcutCapture {
 }
 
 impl PreferencesPanel {
-    /// 拦截器只接受当前窗口与本次焦点身份，避免录制误吞其他窗口或旧会话事件。
+    /// The interceptor only accepts the current window and this recording's focus identity, avoiding swallowing events of other windows or stale sessions.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn start_shortcut_capture(
@@ -83,7 +83,7 @@ impl PreferencesPanel {
             if !active {
                 return;
             }
-            // Tab/Shift+Tab 始终交给焦点系统；录制中也不应把它们存成绑定或吞掉键盘导航。
+            // Tab/Shift+Tab are always handed to the focus system; even during recording they must neither be stored as bindings nor swallow keyboard navigation.
             if is_focus_navigation_stroke(&event.keystroke) {
                 return;
             }
@@ -111,7 +111,7 @@ impl PreferencesPanel {
         let focus_for_blur = capture_focus.clone();
         let owner_for_blur = cx.weak_entity();
         let focus_subscription = window.on_focus_out(&capture_focus, cx, move |_, window, app| {
-            // Tab 进入录制控件内部的添加/确认/取消按钮时保持录制；只有焦点真正离开控件才取消。
+            // Keep recording when Tab moves into the capture control's own add/confirm/cancel buttons; only a focus truly leaving the control cancels.
             if focus_for_blur.contains_focused(window, app) {
                 return;
             }
@@ -128,12 +128,12 @@ impl PreferencesPanel {
         });
         self.shortcut_capture_subscription =
             Some(Subscription::join(interceptor, focus_subscription));
-        // FocusHandle 可在挂载前持有焦点；同步聚焦避免首个按键早于平台下一帧而漏录。
+        // A FocusHandle can hold focus before being mounted; synchronous focusing avoids missing the first keypress ahead of the platform's next frame.
         capture_focus.focus(window, cx);
         cx.notify();
     }
 
-    /// 取消时仅清理尚未提交的录制值，原设置与关联输入保持不变。
+    /// Cancelling only discards the uncommitted recorded value; the original setting and associated inputs remain unchanged.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_shortcut_capture(
@@ -147,7 +147,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 已有前缀继续录制时重新聚焦专用控件，避免鼠标点击按钮改变事件归属。
+    /// When continuing a recording that already has a prefix, re-focus the dedicated control so mouse clicks on buttons do not change event ownership.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn add_shortcut_stroke(
@@ -164,7 +164,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 捕获阶段消费组合键；预览阶段仅 Enter 确认、Escape 取消，Tab/Shift+Tab 始终保留焦点导航。
+    /// Capture-phase consumes the combination keys; in preview phase only Enter confirms and Escape cancels, while Tab/Shift+Tab always keep focus navigation.
     ///
     /// @author kongweiguang
     fn capture_shortcut_keystroke(
@@ -178,7 +178,7 @@ impl PreferencesPanel {
             self.finish_shortcut_capture(window, cx);
             return true;
         }
-        // 录制和预览共用同一导航规则；提前退出后由 GPUI 继续移动焦点，焦点离开会取消录制。
+        // Recording and preview share the same navigation rule; after early exit GPUI continues moving focus, and focus leaving cancels the recording.
         if is_focus_navigation_stroke(stroke) {
             return false;
         }
@@ -192,7 +192,7 @@ impl PreferencesPanel {
             return true;
         }
         match shortcut_stroke_problem(stroke, capture.field.platform()) {
-            // 纯修饰键只是组合输入的前半段，保持录制等待真正的可执行主键。
+            // Pure modifier keys are only the first half of a combination input; keep recording and wait for the real executable main key.
             Some(ShortcutProblem::ModifierOnly) => return true,
             None => {}
             Some(problem) => {
@@ -208,7 +208,7 @@ impl PreferencesPanel {
         true
     }
 
-    /// 只在候选通过目标平台编译与冲突检查后预览并提交，失败保留录制草稿。
+    /// Only preview and commit candidates that pass target-platform compilation and conflict checks; failures keep the recording draft.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_shortcut_capture(
@@ -237,7 +237,7 @@ impl PreferencesPanel {
         self.finish_shortcut_capture(window, cx);
     }
 
-    /// 退出录制后等按钮重新挂载；期间若出现离开确认，焦点交由确认层持有。
+    /// After exiting recording, wait for the buttons to remount; if a leave confirmation appears in between, focus is owned by the confirmation layer.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn finish_shortcut_capture(
@@ -264,7 +264,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 录制入口与保存校验共用同一规则；这里只做消息投影，避免两处判断漂移。
+/// Recording entry and save validation share the same rule; this is only a message projection, avoiding drift between two judgment sites.
 ///
 /// @author kongweiguang
 pub(super) fn shortcut_sequence_issue(

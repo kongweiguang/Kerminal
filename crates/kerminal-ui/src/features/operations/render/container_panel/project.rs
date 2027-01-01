@@ -1,4 +1,4 @@
-//! Compose 项目详情页（概览 / 容器 / YAML 三段页签与元数据投影）。
+//! On the Compose project details page (including three tabs: Overview, Containers, YAML, as well as a section for metadata display).
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::{
     list::render_host_container_row, segmented_tab_button,
 };
 
-/// Compose 详情采用统一三段页签（概览 / 容器 / YAML），返回按钮按进入来源一次回到原位。
+/// The compose interface uses a unified three-section layout (Overview / Container / YAML). The return button allows users to revert to the previous state after navigating through the different sections.
 ///
 /// @author kongweiguang
 pub(super) fn render_host_project(
@@ -399,7 +399,7 @@ pub(super) fn render_host_project(
     .into_any_element()
 }
 
-/// 项目展示元数据独立于完整的 Compose 执行目标，避免展示推导污染执行身份。
+/// The project display metadata is independent of the overall execution goals of Compose. This ensures that the display process does not interfere with the execution process.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ComposeProjectDisplayMetadata {
     pub(super) runtime_family: &'static str,
@@ -407,7 +407,7 @@ pub(super) struct ComposeProjectDisplayMetadata {
     pub(super) warnings: Vec<String>,
 }
 
-/// 从标签与 Compose 路径投影概览信息，不能污染用于去重和执行的 target。
+/// The information derived from tags and Compose paths should not contaminate the targets used for deduplication and execution.
 ///
 /// @author kongweiguang
 pub(super) fn compose_project_display_metadata(
@@ -562,7 +562,7 @@ pub(super) fn compose_project_display_metadata(
     }
 }
 
-/// 相对 Compose 路径按远端工作目录自身分隔符拼接。
+/// The Compose path is constructed by concatenating the directories along with the same separator used in the remote working directory.
 ///
 /// @author kongweiguang
 fn resolve_project_compose_path(path: &str, working_dir: &str) -> String {
@@ -579,7 +579,7 @@ fn resolve_project_compose_path(path: &str, working_dir: &str) -> String {
     format!("{base}{separator}{relative}")
 }
 
-/// Compose 路径可能是远端 POSIX 或 Windows 绝对路径，按词法判定绝对性。
+/// The Compose path can be a remote POSIX or Windows absolute path. The absolute nature of the path is determined based on lexical analysis.
 ///
 /// @author kongweiguang
 fn is_absolute_compose_path(path: &str) -> bool {
@@ -592,7 +592,7 @@ fn is_absolute_compose_path(path: &str) -> bool {
                 .is_some_and(|separator| matches!(separator, b'/' | b'\\'))
 }
 
-/// 保持警告顺序稳定并去重，避免多容器产生重复告警。
+/// Maintain a stable order for warnings and eliminate any duplicates, to prevent duplicate alerts from multiple containers.
 ///
 /// @author kongweiguang
 fn push_project_warning(warnings: &mut Vec<String>, warning: &str) {
@@ -601,7 +601,7 @@ fn push_project_warning(warnings: &mut Vec<String>, warning: &str) {
     }
 }
 
-/// 项目概览展示服务数、运行状态、运行时、工作目录和 YAML 路径。
+/// The project overview page displays information such as the number of services, their operating status, working directories, and YAML paths.
 ///
 /// @author kongweiguang
 fn render_project_overview(
@@ -704,7 +704,7 @@ fn render_project_overview(
     body.into_any_element()
 }
 
-/// 项目指标使用相同底色和紧凑的标签/数值顺序，保持窄栏可比较。
+/// Project metrics are presented using the same background color, with labels and values arranged in a compact format. This ensures that comparisons between different projects are easy to make.
 ///
 /// @author kongweiguang
 fn project_metric(label: impl Into<SharedString>, value: String, theme: ThemeTokens) -> AnyElement {
@@ -735,7 +735,7 @@ fn project_metric(label: impl Into<SharedString>, value: String, theme: ThemeTok
         .into_any_element()
 }
 
-/// 详情字段保持单列并插入软断点，避免长目录或配置路径挤压三列指标。
+/// The details field is arranged in a single column, with soft breakpoints inserted between entries. This prevents long directory or configuration paths from overlapping the three columns of metrics.
 ///
 /// @author kongweiguang
 fn project_field(label: impl Into<SharedString>, value: &str, theme: ThemeTokens) -> AnyElement {

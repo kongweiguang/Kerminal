@@ -1,4 +1,4 @@
-//! Selection overlay 的文字色与 run 背景回归；不依赖窗口或终端资源。
+//! The text color of Selection overlay should match the background color of run; it does not depend on window or terminal resources.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::overlay::{CellOverlayPaint, TerminalOverlayKind};
 use super::style::{apply_overlay_paint, effective_terminal_foreground, terminal_rgb};
 use crate::theme::{terminal_palette_for_mode, terminal_selection_style};
 
-/// Selection overlay 只改写文字色并清空 run 背景；背景已由连续轮廓统一填充。
+/// The Selection overlay only modifies the text color and clears the background image; the background is now filled with a continuous contour pattern.
 ///
 /// @author kongweiguang
 #[test]
@@ -53,7 +53,7 @@ fn selection_overlay_paint_clears_background_and_uses_contrast_fallback() {
     assert!(run.background_color.is_none());
     assert_eq!(run.color, terminal_rgb(selection.foreground_fallback));
 
-    // 搜索等其它覆盖层仍需要逐 run 背景，不能被 Selection 的清空逻辑误伤。
+    // Other overlay layers such as search layers still need to be processed one by one. They cannot be accidentally removed by the selection logic.
     let mut search = TextStyle::default().to_run(1);
     apply_overlay_paint(
         &mut search,

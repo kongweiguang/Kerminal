@@ -1,4 +1,4 @@
-//! 编辑器发布的是文档事实，不再与顶层工作区一对一互相驱动。
+//! The editor publishes document facts, and they no longer drive each other in a one-to-one relationship with the top-level workspace.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 
 impl RootView {
-    /// 只删除已装配且编辑器确认关闭的文档；先准备文件宿主，提交成功后才回收资源。
+    /// Only documents that are already assembled and confirmed to be closed by the editor will be deleted. First, prepare the file host, and only after the submission is successful will the resources be reclaimed.
     /// @author kongweiguang
     pub(in crate::root) fn sync_host_editor_projection(
         &mut self,
@@ -44,7 +44,7 @@ impl RootView {
             let WorkspaceSessionTab::FileWorkspace { id, state, .. } = &mut tab else {
                 continue;
             };
-            // 持久化或关闭门禁期间的导航仍保留在原目录实体；解除后回读最新已提交位置。
+            // The navigation during the persistence or closure of the gate is still retained in the original directory entity; after the process is terminated, the most recently committed positions are read-back.
             for item in &mut state.items {
                 if let FileWorkspaceItem::Directory { id: item_id, path } = item
                     && let Some((pane, _)) = self
@@ -91,7 +91,7 @@ impl RootView {
                         return None;
                     };
                     let anchor = self.workspace_files.host_workspace_anchor(id)?;
-                    // 先按路径缩小候选，最终仍交给原端点解析校验协议和宿主身份。
+                    // First, narrow down the candidates based on the path. Ultimately, it will still be sent to the original endpoint for protocol verification and host identity confirmation.
                     let candidates = runtime_state
                         .items
                         .iter()
@@ -137,7 +137,7 @@ impl RootView {
         if !changed {
             return;
         }
-        // 只有确有变化才复制完整快照；提交前不复制无关终端和扩展标签。
+        // Only complete snapshots will be copied if there are actual changes; irrelevant terminals and extended tags will not be copied before submission.
         let mut snapshot = controller.snapshot().clone();
         for (index, tab) in &updated {
             snapshot.terminal_tabs[*index] = tab.clone();
@@ -152,7 +152,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        // 一次核对所有宿主成员，未知 owner 保持原样，且不能在提交失败时释放资源。
+        // Check all host members at once. Unknown owners remain unchanged, and resources cannot be released in case of submission failures.
         let members = updated
             .iter()
             .filter_map(|(_, tab)| match tab {

@@ -1,4 +1,4 @@
-//! 双端传输原生验收的只读 Root 桥接。
+//! Read-only Root bridge for dual-end transfer native acceptance.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::features::files::FilesPane;
 use super::{CenterPanel, QuitIntent, RootView, workspace_files::FilesWorkspaceSelection};
 
 impl RootView {
-    /// 冷重启验收必须等正常退出门禁确认工作区保存，失败时保留原错误而不是提前结束事件循环。
+    /// Cold-restart acceptance must wait for the normal quit gate to confirm workspace save; on failure keep the original error instead of ending the event loop early.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_quit_ready(&self) -> Result<bool, String> {
@@ -26,7 +26,7 @@ impl RootView {
             && self.quit_ready_intent == Some(QuitIntent::Exit))
     }
 
-    /// 只查询当前真实展示的中央文件实体，不把后台标签误认为活动工作台。
+    /// Query only the file entity currently shown in the center; never mistake a background tab for the active workbench.
     ///
     /// @author kongweiguang
     fn transfer_workspace_acceptance_pane(&self) -> Option<Entity<FilesPane>> {
@@ -39,7 +39,7 @@ impl RootView {
         }
     }
 
-    /// 读取真实中央面板的目标和就绪状态，等待时不触发任何导航或连接操作。
+    /// Read the real central panel's target and readiness state; waiting must not trigger any navigation or connect action.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_endpoint(
@@ -52,7 +52,7 @@ impl RootView {
             .transfer_workspace_acceptance_endpoint(side)
     }
 
-    /// 读取生产列表当前选择，验证真实行点击确实绑定到预期项目。
+    /// Read the production list's current selection to verify a real row click binds to the expected item.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_selected_names(
@@ -67,7 +67,7 @@ impl RootView {
         )
     }
 
-    /// 查询当前中央视图的搜索词，不改变输入焦点或替自动化写入草稿。
+    /// Query the current central view's search term without changing input focus or writing drafts on behalf of automation.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_query(
@@ -80,7 +80,7 @@ impl RootView {
             .transfer_workspace_acceptance_query(side)
     }
 
-    /// 读取当前中央面板的侧内标签身份，用于验证重复主机标签的真实切换。
+    /// Read the current central panel's in-pane tab identity to verify real switching of duplicate host tabs.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_host_tabs(
@@ -95,7 +95,7 @@ impl RootView {
         )
     }
 
-    /// 读取生产传输队列以确认窗口动作形成的真实任务和终态。
+    /// Read the production transfer queue to confirm the real tasks and terminal states formed by window actions.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_rows(
@@ -109,7 +109,7 @@ impl RootView {
         )
     }
 
-    /// 仅读回当前独立传输标签的持久化描述，不能用共享临时页冒充可恢复标签。
+    /// Read back only the persisted description of the current standalone transfer tab; a shared scratch page must not impersonate a recoverable tab.
     ///
     /// @author kongweiguang
     pub fn transfer_workspace_acceptance_tab(&self) -> Option<WorkspaceSessionTab> {

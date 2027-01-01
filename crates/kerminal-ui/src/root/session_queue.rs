@@ -1,4 +1,4 @@
-//! 按终端会话隔离的有序输入与资源控制队列。
+//! Separate ordered input and resource control queues by terminal session.
 //!
 //! @author kongweiguang
 
@@ -26,12 +26,12 @@ const MAX_WHEEL_BATCH_BYTES: usize = 8 * 1024;
 const MAX_PLAIN_TEXT_BATCH: usize = 32;
 const BATCH_STOPPED: usize = MAX_PLAIN_TEXT_BATCH + 1;
 
-/// 已出队的字符仍可被关闭流程撤销。把准入游标与取消位放在同一原子值，避免检查与开始写入之间的竞态。
+/// Characters that have already been dequeued can still be revoked from the closed process. By placing the admission cursor and cancel bit in the same atomic value, we can avoid race conditions between checking and starting to write data.
 #[derive(Default)]
 pub(super) struct PlainTextDispatch(AtomicUsize);
 
 impl PlainTextDispatch {
-    /// 与撤销争用同一个原子游标。只有已经取得当前项资格的后台任务可以完成它。
+    /// It uses the same atomic cursor as for canceling conflicts. Only those background tasks that have already obtained the right to access the current item can perform this operation.
     ///
     /// @author kongweiguang
     pub(super) fn begin_next(&self) -> bool {
@@ -42,14 +42,14 @@ impl PlainTextDispatch {
             .is_ok()
     }
 
-    /// 关闭失败后原绑定可能恢复，旧批次的回执仍不能覆盖恢复后的状态。
+    /// After the closure fails, the original bindings may be restored. However, the receipts from the previous batch cannot overwrite the state after the restoration.
     ///
     /// @author kongweiguang
     pub(super) fn is_stopped(&self) -> bool {
         self.0.load(Ordering::Acquire) == BATCH_STOPPED
     }
 
-    /// 返回已经开始的项数，让关闭流程计入批次中真正尚未派发的字符。重复取消不重复计数。
+    /// Return the number of items that have already been processed, and include those characters that have not yet been dispatched in the batch. Repeated cancellations will not be counted twice.
     ///
     /// @author kongweiguang
     fn stop(&self) -> usize {
@@ -57,13 +57,13 @@ impl PlainTextDispatch {
     }
 }
 
-/// 小批沿用单个在途槽位，并把可取消边界随原始输入交给共享执行器。
+/// Small batches continue to use individual in-transit slots, and the cancelable boundaries are handed over to the shared executor along with the original input.
 pub(super) struct PlainTextBatch {
     pub(super) dispatch: Arc<PlainTextDispatch>,
     pub(super) following: Vec<UiInputWork>,
 }
 
-/// 焦点通告和释放事件不更改编辑内容，其余协议输入保守视为可能改变 Shell 行状态。
+/// Focus notifications and release events do not alter the edited content. Other protocol inputs, however, may potentially change the state of the Shell row.
 fn input_can_change_editing(event: &TerminalInputEvent) -> bool {
     use kerminal_terminal::input::KeyPhase;
 
@@ -78,7 +78,7 @@ fn input_can_change_editing(event: &TerminalInputEvent) -> bool {
     }
 }
 
-/// 同会话保序、跨会话并行，并同时限制队列内存与活跃写入数。
+/// It ensures order within the same session, allows parallel processing across sessions, and simultaneously limits the queue memory and the number of active writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct SessionQueueLimits {
     pub per_session_commands: usize,
@@ -88,7 +88,7 @@ pub(super) struct SessionQueueLimits {
 }
 
 impl Default for SessionQueueLimits {
-    /// 默认预算沿用现有全局上限，并给单个慢连接留出空间而不阻塞其它会话。
+    /// The default budget follows the existing global limit, while leaving some space for individual slow connections to avoid blocking other sessions.
     fn default() -> Self {
         Self {
             per_session_commands: 128,
@@ -99,7 +99,7 @@ impl Default for SessionQueueLimits {
     }
 }
 
-/// 键鼠输入、滚动和尺寸更新按 session 排队；关闭由 workspace reducer 单独协调。
+/// Input via keyboard and mouse, scrolling, and size updates are all queued by session. These operations are coordinated independently by the workspace reducer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SessionWork {
     Input {
@@ -116,7 +116,7 @@ pub(super) enum SessionWork {
         binding: UiSessionBinding,
         offset: usize,
     },
-    /// 拖选边缘自动滚动携带手势与请求代次，ACK 才能确认对应的新快照。
+    /// The automatic scrolling of the edge when dragging selects a gesture and a request generation is required for the ACK to confirm the corresponding new snapshot.
     SelectionScroll {
         binding: UiSessionBinding,
         offset: usize,
@@ -127,14 +127,14 @@ pub(super) enum SessionWork {
         binding: UiSessionBinding,
         size: TerminalSize,
     },
-    /// Exited/Failed 历史只调整引擎网格，不代表或确认 PTY transport resize。
+    /// The "Exited/Failed" status only affects the engine grid configuration, and does not indicate or confirm any changes in the size of PTY transports.
     HistoryResize {
         binding: UiSessionBinding,
         size: TerminalSize,
     },
 }
 
-/// 将完整 owner-bound 输入作为一个队列分配单元，让 SessionCommand 到 FIFO 只移动同一 Box。
+/// Treat the entire “owner-bound” data as a single queue allocation unit. This ensures that all data transmitted from SessionCommand to FIFO comes from the same box.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct UiInputWork {
     pub request: UiTerminalInputRequest,
@@ -142,7 +142,7 @@ pub(super) struct UiInputWork {
     pub command_line_ticket: Option<CommandLineInputTicket>,
     pub origin: InputOrigin,
     pub(super) wheel_input: bool,
-    /// 由 pane 文本入口标记，IME 提交和程序合成输入保持各自的单项派发。
+    /// The text entry marked by pane, the IME submission, and the program-generated input all maintain their separate allocation methods.
     pub(super) plain_text_origin: bool,
     /// Acceptance-metrics-only correlation; never crosses the application/session API.
     #[cfg(feature = "acceptance-metrics")]
@@ -150,7 +150,7 @@ pub(super) struct UiInputWork {
 }
 
 impl UiInputWork {
-    /// 初始化未准入的输入；准入点重算票据和来源。feature-only echo ID 只留在 UI FIFO，不进入 application DTO。
+    /// Initialize inputs that have not yet been admitted; recalculate tickets and sources at the admission point. The feature-only echo ID remains in the UI FIFO and does not enter the application DTO.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -169,7 +169,7 @@ impl UiInputWork {
         }
     }
 
-    /// 标记滚轮来源，使专属小批次保留同方向多次按键与各自鼠标坐标。
+    /// Mark the source of the scroll wheel, so that each individual batch can maintain the same direction of button presses and their respective mouse coordinates.
     ///
     /// @author kongweiguang
     pub(super) fn new_wheel(request: UiTerminalInputRequest) -> Self {
@@ -178,7 +178,7 @@ impl UiInputWork {
         work
     }
 
-    /// 仅合批一个可打印 ASCII 字符，避免跨过 Enter、IME、Kitty 事件、CAS 或诊断探针的独立回执边界。
+    /// Only one printable ASCII character per batch is allowed, to avoid crossing the boundaries of independent receipts for events such as Enter, IME, Kitty, CAS, or diagnostic probes.
     ///
     /// @author kongweiguang
     fn is_batchable_plain_text(&self) -> bool {
@@ -197,14 +197,14 @@ impl UiInputWork {
     }
 }
 
-/// 仅聚合同一 owner 下连续滚轮事件；保留每一步原始坐标、方向和修饰键。
+/// Only consecutive wheel events under the same owner are collected together. The original coordinates, directions, and modifiers for each step are retained.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct WheelInputBatch {
     pub binding: UiSessionBinding,
     pub events: Vec<TerminalInputEvent>,
 }
 
-/// 一项建议替换计划的单个 CAS 步骤；下一步只会在前一项成功 ACK 后入队。
+/// It is a proposal to replace a single CAS step in the plan. The next step will only be added to the queue after the previous step receives a successful ACK.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SuggestionAcceptanceWrite {
     pub acceptance: TerminalSuggestionAcceptance,
@@ -212,21 +212,21 @@ pub(super) struct SuggestionAcceptanceWrite {
     pub mode: SuggestionQueryMode,
 }
 
-/// 广播来源带 generation，Stop/Cancel 可只撤销尚未发送的对应输入。
+/// The broadcast source indicates “generation”. You can stop or cancel the process only for those inputs that have not yet been sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InputOrigin {
     Direct,
     Broadcast(u64),
 }
 
-/// 已从 FIFO 取出的工作；每个 SessionId 同时最多有一个该项在执行。
+/// Operations that have been retrieved from the FIFO. Each SessionId can have at most one such operation executing at the same time.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ReadySessionWork {
     pub session_id: SessionId,
     pub work: SessionWork,
 }
 
-/// 队列拒绝原因保持结构化，Root 可给出可操作状态而不暴露内部实现错误。
+/// The reasons for queue rejection should be presented in a structured format. The Root should be able to provide actionable information without revealing any errors in the internal implementation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SessionQueueError {
     SessionUnavailable,
@@ -247,19 +247,19 @@ pub(super) fn is_broadcastable_input(event: &TerminalInputEvent) -> bool {
     )
 }
 
-/// 控制操作撤销尚未发送工作时的准确计数，用于避免“已排空”这类错误提示。
+/// This function allows for accurate counting of operations that are still being processed, thereby preventing errors such as “emptied” notifications.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct QueueDropSummary {
     pub commands: usize,
     pub input_events: usize,
     pub input_bytes: usize,
     pub broadcast_events: usize,
-    /// 已从 FIFO 撤销的只读历史尺寸项；in-flight work 不计入此数。
+    /// Read-only historical data items that have been removed from the FIFO. In-flight operations are not counted towards this total.
     pub history_resize_commands: usize,
 }
 
 impl QueueDropSummary {
-    /// 汇总实际移除的普通工作项；单独记录历史 resize 供退休流程复位待处理标记。
+    /// Summarize the number of regular tasks that have been actually removed. Also, record any historical changes in size for use during the retirement process, to reset the status of pending tasks.
     fn include(&mut self, work: &SessionWork) {
         self.commands = self.commands.saturating_add(1);
         match work {
@@ -295,7 +295,7 @@ impl QueueDropSummary {
         }
     }
 
-    /// 汇总另一个会话的撤销结果，便于一次 Stop/Close 的 UI 提示精确反映全局变化。
+    /// Summarize the undo results of another session, so that the UI prompts for Stop/Close can accurately reflect global changes.
     pub fn merge(&mut self, other: Self) {
         self.commands = self.commands.saturating_add(other.commands);
         self.input_events = self.input_events.saturating_add(other.input_events);
@@ -307,7 +307,7 @@ impl QueueDropSummary {
     }
 }
 
-/// 每个 SessionId 有独立 FIFO；Root 每次只启动有限数量的不同会话任务。
+/// Each SessionId has an independent FIFO; the Root only starts a limited number of different session tasks at a time.
 pub(super) struct SessionCommandQueues {
     limits: SessionQueueLimits,
     lanes: HashMap<SessionId, SessionLane>,
@@ -335,14 +335,14 @@ struct ActiveBroadcast {
 }
 
 impl Default for SessionCommandQueues {
-    /// 创建独立会话队列调度器；Root 仍拥有 UI 生命周期和服务调用结果。
+    /// Create a separate session queue scheduler; The Root still retains control over the UI lifecycle and service invocation results.
     fn default() -> Self {
         Self::with_limits(SessionQueueLimits::default())
     }
 }
 
 impl SessionCommandQueues {
-    /// 可注入有限预算，测试可验证满载、并发和控制命令语义。
+    /// A limited budget can be allocated for testing purposes. It’s possible to verify the behavior under full load, concurrent execution conditions, as well as the semantics of various commands.
     pub fn with_limits(limits: SessionQueueLimits) -> Self {
         Self {
             limits: SessionQueueLimits {
@@ -363,7 +363,7 @@ impl SessionCommandQueues {
         }
     }
 
-    /// 将直接输入与滚动、resize 放入对应会话 FIFO，拒绝而不覆盖已接受输入。
+    /// Direct inputs and scroll/resize operations are placed in the corresponding session FIFO. Rejected inputs will not be overwritten by accepted ones.
     pub fn enqueue(
         &mut self,
         session_id: SessionId,
@@ -372,7 +372,7 @@ impl SessionCommandQueues {
         self.enqueue_with_origin(session_id, work)
     }
 
-    /// 仅接收准入点规范化后的 Direct 滚轮输入；连续同类事件才合批，逐事件保留协议语义与字节预算。
+    /// Only Direct wheel inputs that have been standardized after admission are accepted. Only when there are consecutive similar events will they be batch-processed. The protocol semantics and byte budget are retained for each individual event.
     ///
     /// @author kongweiguang
     pub fn enqueue_wheel_input(
@@ -431,7 +431,7 @@ impl SessionCommandQueues {
         Ok(())
     }
 
-    /// 接受计划的后续 CAS 事件必须排在已等待的普通输入之前，同时仍受同一 FIFO 预算约束。
+    /// Any subsequent CAS events that are part of the plan must be scheduled before the currently pending regular inputs. These events still need to adhere to the same FIFO budget constraints.
     pub fn enqueue_front(
         &mut self,
         session_id: SessionId,
@@ -458,14 +458,14 @@ impl SessionCommandQueues {
         Ok(())
     }
 
-    /// 菜单接受仅在目标 FIFO 空闲时开始，避免用过期候选覆盖已排队的用户输入。
+    /// The menu processing starts only when the target FIFO is empty, to prevent expired candidates from overwriting already queued user inputs.
     pub fn is_idle(&self, session_id: &SessionId) -> bool {
         self.lanes
             .get(session_id)
             .is_none_or(|lane| !lane.in_flight && lane.pending.is_empty())
     }
 
-    /// 当前 ACK 尚占用 lane，因此只检查其后排队的编辑输入；尺寸和只读滚动不会阻止最新查询。
+    /// The current ACK still occupies a lane. Therefore, only the edited inputs that are waiting in the back end are checked. Dimensions and read-only operations will not prevent the execution of the latest queries.
     pub fn has_pending_edit_input(&self, session_id: &SessionId) -> bool {
         self.lanes.get(session_id).is_some_and(|lane| {
             lane.pending.iter().any(|work| match work {
@@ -481,7 +481,7 @@ impl SessionCommandQueues {
         })
     }
 
-    /// 把同一输入按固定 binding 原子加入各 session FIFO，并让每个目标只分配一次工作 Box。
+    /// Add the same input to each session FIFO using a fixed binding atom. Ensure that each target is assigned only one working box at a time.
     ///
     /// @author kongweiguang
     pub fn enqueue_broadcast_event(
@@ -541,7 +541,7 @@ impl SessionCommandQueues {
         Ok(targets.len())
     }
 
-    /// 为连接检查创建单调递增 token；新 Start 同时使旧验证回执与旧广播输入失效。
+    /// Create a monotonically increasing token for connection verification purposes. This new Start operation will also render the old verification receipts and broadcast inputs ineffective.
     pub fn begin_broadcast_start(&mut self) -> (u64, QueueDropSummary) {
         self.broadcast_generation = self.broadcast_generation.wrapping_add(1);
         let generation = self.broadcast_generation;
@@ -551,7 +551,7 @@ impl SessionCommandQueues {
         (generation, dropped)
     }
 
-    /// 仅当前 token 可启用去重的 UI bindings；Agent、重复会话或迟到回执都保持关闭。
+    /// Only the current token can have session-based UI bindings enabled; agents, duplicate sessions, and delayed receipts remain disabled.
     pub fn activate_broadcast(&mut self, generation: u64, targets: Vec<UiSessionBinding>) -> bool {
         if self.pending_broadcast_generation != Some(generation)
             || self.broadcast_generation != generation
@@ -574,13 +574,13 @@ impl SessionCommandQueues {
         true
     }
 
-    /// 异步目标验证回投前确认 token 仍有效，Stop/Cancel/重复 Start 会令其失效。
+    /// Before asynchronous target verification, ensure that the token is still valid. Changing the status to “Stop/Cancel” or restarting the process will cause the token to become invalid.
     pub fn broadcast_start_is_current(&self, generation: u64) -> bool {
         self.pending_broadcast_generation == Some(generation)
             && self.broadcast_generation == generation
     }
 
-    /// 停止广播并撤销未发送的广播输入；正在执行的一次写入允许完成后停止后续项。
+    /// Stop broadcasting and cancel any unsent broadcast inputs. Once the one-write operation is completed, any subsequent actions can be terminated.
     pub fn stop_broadcast(&mut self) -> QueueDropSummary {
         self.broadcast_generation = self.broadcast_generation.wrapping_add(1);
         self.pending_broadcast_generation = None;
@@ -588,9 +588,11 @@ impl SessionCommandQueues {
         self.remove_broadcast_work()
     }
 
-    /// 只撤销尚未送出的输入、滚动和尺寸项，不把无法取消的 in-flight 伪报成已撤销。
-    /// 历史 resize 数单独返回，使退出收尾能清除被撤销目标、同时保留在途目标。
-    /// 空闲 lane 可以释放，历史视口后续仍可按精确只读 binding 重新入队。
+    /// Only the input, scroll, and size items that have not been sent are canceled. In-flight false
+    /// alarms that cannot be canceled will not be marked as canceled. The number of historical
+    /// resizes is returned separately, allowing the cleanup process to remove canceled targets
+    /// while retaining ongoing targets. Idle lanes can be released, and historical viewports can
+    /// still be re-enqueued with precise read-only bindings.
     pub fn cancel_pending(&mut self, session_id: &SessionId) -> QueueDropSummary {
         let mut dropped = QueueDropSummary::default();
         let in_flight = if let Some(lane) = self.lanes.get_mut(session_id) {
@@ -606,7 +608,7 @@ impl SessionCommandQueues {
                 let unsent = count.saturating_sub(dispatch.stop());
                 dropped.commands += unsent;
                 dropped.input_events += unsent;
-                dropped.input_bytes += unsent; // 每项准入时已限定为一个 ASCII 字节。
+                dropped.input_bytes += unsent; // Each admission is limited to one ASCII byte.
             }
             lane.in_flight
         } else {
@@ -620,7 +622,7 @@ impl SessionCommandQueues {
         dropped
     }
 
-    /// 读取真实在途的历史网格目标，供队列取消后保留其待完成标记。
+    /// Read the actual in-transit historical grid targets, so that they can be retained after the queue is canceled, with their pending completion markers.
     ///
     /// @author kongweiguang
     pub fn in_flight_history_resize_size(&self, session_id: &SessionId) -> Option<TerminalSize> {
@@ -629,7 +631,7 @@ impl SessionCommandQueues {
             .and_then(|lane| lane.in_flight_history_resize_size)
     }
 
-    /// 公平取出一个已就绪会话工作，每会话单飞且总并发不超过固定预算。
+    /// Fairly retrieve a ready session task, with each session running independently and the total concurrency not exceeding the fixed budget.
     pub fn take_ready(&mut self) -> Option<ReadySessionWork> {
         if self.in_flight.len() >= self.limits.concurrent_sessions {
             return None;
@@ -661,8 +663,11 @@ impl SessionCommandQueues {
         None
     }
 
-    /// 只从当前在途项之后取相同绑定的连续普通文本，沿用已占用的并发槽。没有积压时保留单字符快路径。
-    /// 离开队列后直接使用连续批次存储，避免继续保留队列元素的独立堆分配。
+    /// Only the contiguous ordinary text that is already bound to the current item in transit will
+    /// be retained. Any already occupied concurrency slots will be reused. If there is no backlog,
+    /// a single-character fast path will be used instead. After leaving the queue, continuous batch
+    /// storage is utilized to avoid further maintenance of independent heap allocations for queue
+    /// elements.
     ///
     /// @author kongweiguang
     pub(super) fn take_plain_text_following(
@@ -701,7 +706,7 @@ impl SessionCommandQueues {
         })
     }
 
-    /// 工作结果已处理后调度 FIFO 下一项；不让批次的旧取消状态进入下一项。
+    /// The processed work result will be scheduled to the next item in the FIFO; the old cancel status of the batch will not be allowed to proceed to the next item.
     ///
     /// @author kongweiguang
     pub fn complete(&mut self, session_id: &SessionId) -> bool {
@@ -726,7 +731,7 @@ impl SessionCommandQueues {
         true
     }
 
-    /// 只按广播 generation 清除待发送项，普通输入与另一个输入来源保持原序。
+    /// Only items related to the specified “generation” are cleared for transmission. Other inputs remain in their original order.
     fn remove_broadcast_work(&mut self) -> QueueDropSummary {
         let mut dropped = QueueDropSummary::default();
         let ids = self.lanes.keys().cloned().collect::<Vec<_>>();
@@ -781,7 +786,7 @@ impl SessionCommandQueues {
         dropped
     }
 
-    /// 带来源检查后接纳队列项，并对相邻滚动/尺寸更新做有序合并。
+    /// After checking the source, the items are accepted into the queue, and any adjacent scrolling/size updates are merged in a orderly manner.
     fn enqueue_with_origin(
         &mut self,
         session_id: SessionId,
@@ -810,7 +815,7 @@ impl SessionCommandQueues {
                         offset: next,
                     },
                 ) if *binding == *next_binding => {
-                    // 相邻绝对定位只保留最新目标；绑定变化仍必须保留为独立 FIFO 操作。
+                    // In adjacent absolute positioning, only the most recent target is retained. Any changes to the binding still need to be handled as separate FIFO operations.
                     *offset = *next;
                     return Ok(());
                 }
@@ -828,7 +833,7 @@ impl SessionCommandQueues {
                         request_id: next_request_id,
                     },
                 ) if *binding == *next_binding && *gesture_id == *next_gesture_id => {
-                    // 同一手势的边缘滚动只保留最新目标与请求号；旧请求不会收到虚假 ACK。
+                    // For the edge scrolling of the same gesture, only the latest target and request number are retained. Old requests will not receive false ACKs.
                     *offset = *next_offset;
                     *request_id = *next_request_id;
                     return Ok(());
@@ -873,7 +878,7 @@ impl SessionCommandQueues {
         Ok(())
     }
 
-    /// Ready queue 不重复登记同一 session，保持轮转公平并避免队列增长失控。
+    /// The Ready queue prevents the same session from being registered multiple times, ensuring fair rotation and preventing the queue from growing uncontrollably.
     fn schedule_if_ready(&mut self, session_id: &SessionId) {
         let Some(lane) = self.lanes.get_mut(session_id) else {
             return;
@@ -887,7 +892,7 @@ impl SessionCommandQueues {
 }
 
 impl SessionLane {
-    /// 创建空会话 FIFO；关闭状态由 workspace runtime 所有。
+    /// Create an empty session FIFO; the shutdown status is controlled by the workspace runtime.
     fn new() -> Self {
         Self {
             pending: VecDeque::new(),
@@ -899,7 +904,7 @@ impl SessionLane {
     }
 }
 
-/// 估算事件在队列中的上界成本，普通控制键用固定值，文本按 UTF-8 字节数计费。
+/// Estimate the upper bound cost of an event in the queue. Fixed values are used for ordinary control keys, while text is charged based on the number of UTF-8 bytes.
 fn input_size(event: &TerminalInputEvent) -> usize {
     match event {
         TerminalInputEvent::Text(text) | TerminalInputEvent::Paste(text) => text.len(),
@@ -911,7 +916,7 @@ fn input_size(event: &TerminalInputEvent) -> usize {
     }
 }
 
-/// 滚轮 batch 只接收滚动报告和未修饰方向键，避免把真实键盘输入误标为重复步数。
+/// The roller-based batch processing mechanism only accepts scrolling reports and unmodified direction key inputs. This prevents false counts of repeated steps due to incorrect interpretation of actual keyboard inputs.
 ///
 /// @author kongweiguang
 fn is_wheel_input(event: &TerminalInputEvent) -> bool {
@@ -942,7 +947,7 @@ fn is_wheel_input(event: &TerminalInputEvent) -> bool {
     }
 }
 
-/// 只有相同协议类别的相邻滚轮输入共享一个队列批次；具体坐标与方向仍按原顺序保留。
+/// Only adjacent wheel inputs belonging to the same protocol category share a single queue batch. The specific coordinates and directions remain unchanged, following the original order.
 ///
 /// @author kongweiguang
 fn wheel_events_are_compatible(
@@ -973,14 +978,14 @@ fn wheel_events_are_compatible(
     )
 }
 
-/// 返回 batch 中完整协议输入的预算成本，不以压缩后的队列项数代替真实事件字节。
+/// Returns the budgeted cost for the entire protocol description in the batch. The number of compressed queue items is not used to represent the actual number of bytes involved in the event.
 ///
 /// @author kongweiguang
 fn batch_input_size(events: &[TerminalInputEvent]) -> usize {
     events.iter().map(input_size).sum()
 }
 
-/// 只对输入事件计字节，scroll 与 resize 由命令数量预算约束。
+/// Only the number of bytes generated by input events is counted. Scrolling and resizing are limited by the budget allocated to related commands.
 fn work_input_size(work: &SessionWork) -> usize {
     match work {
         SessionWork::Input { event, .. } => input_size(event),
@@ -994,13 +999,13 @@ fn work_input_size(work: &SessionWork) -> usize {
     }
 }
 
-/// 每个 pane 的快照回执只带请求代次与 revision，视口位置由终端引擎独占。
+/// The snapshot receipts for each generation only include the request generation and revision numbers. The viewport position is exclusively controlled by the terminal engine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct SnapshotRequestToken {
     generation: u64,
 }
 
-/// 一个 pane 一份 tracker；显式视口操作会使旧代次失效，快照请求只读取引擎当前视口。
+/// One pane corresponds to one tracker. Explicit viewport operations will invalidate the old generation. Snapshot requests only read the current viewport of the engine.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SnapshotRequestGate {
     generation: u64,
@@ -1008,7 +1013,7 @@ pub(super) struct SnapshotRequestGate {
 }
 
 impl SnapshotRequestGate {
-    /// 建立只读当前引擎视口的请求；revision 是唯一增量读取基线，不能由 UI 回写滚动状态。
+    /// A request to establish a read-only view of the current engine. The “revision” parameter represents the unique incremental baseline for reading data; this value cannot be updated via the UI to maintain the scrolling state.
     ///
     /// @author kongweiguang
     pub fn begin(
@@ -1029,7 +1034,7 @@ impl SnapshotRequestGate {
         )
     }
 
-    /// 接受最新代次且 revision 不回退的引擎快照；SessionId 由持有 pane 的 runtime 另行核对。
+    /// Accept the snapshot of the latest generation with no revision fallback; the SessionId will be verified separately by the runtime that holds the pane.
     ///
     /// @author kongweiguang
     pub fn accept(&mut self, token: SnapshotRequestToken, revision: u64) -> bool {
@@ -1044,12 +1049,12 @@ impl SnapshotRequestGate {
         true
     }
 
-    /// Pane 切换/会话关闭时使所有未完成回执失效，但不改变最后可见快照。
+    /// When the pane is switched off or a session is closed, all unfinished receipts become invalid, but the last visible snapshot remains unchanged.
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// 会话换代还须撤销增量基线，防止新引擎较小的 revision 被旧进程快照永久拒绝。
+    /// When switching between sessions, it is necessary to revoke the incremental baseline to prevent the new engine from having its smaller revisions permanently rejected by the old session snapshot.
     ///
     /// @author kongweiguang
     pub fn reset_for_session_change(&mut self) {
@@ -1057,7 +1062,7 @@ impl SnapshotRequestGate {
         self.accepted_revision = None;
     }
 
-    /// 视口和尺寸失效仅撤销在途回执；本代首帧是否已确认独立于这些正常绘制变化。
+    /// The invalidation of the viewport and size settings only affects those pending acknowledgments. Whether the first frame of this generation has been confirmed or not remains independent of these normal rendering changes.
     ///
     /// @author kongweiguang
     pub fn has_accepted_snapshot(&self) -> bool {

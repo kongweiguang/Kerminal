@@ -1,4 +1,4 @@
-//! 中央页面与工作区标签共用的内容工厂和实例所有权。
+//! The content factory and instance ownership shared between the central page and the workspace tab.
 //!
 //! @author kongweiguang
 
@@ -9,14 +9,14 @@ use kerminal_application::{AppError, AppResult};
 use kerminal_domain::identity::TabId;
 use serde_json::Value;
 
-/// 页面与持久标签具有不同身份和生命周期，不能用同一个空标签 ID 表示。
+/// Pages and persistent tags have different identities and lifecycle characteristics; therefore, they cannot be represented using the same empty tag ID.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ContentScope {
     Page(String),
     Tab(TabId),
 }
 
-/// 同一作用域可以关闭后重新打开；代次使旧实例的通知不能影响新实例。
+/// The same scope can be closed and reopened later; generation ensures that notifications from old instances do not affect new instances.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentInstanceIdentity {
     scope: ContentScope,
@@ -24,50 +24,50 @@ pub struct ContentInstanceIdentity {
 }
 
 impl ContentInstanceIdentity {
-    /// 调用方只能读取身份所属作用域，代次由宿主分配和校验。
+    /// The caller can only read the scope to which the identity belongs. The generation is assigned and verified by the host.
     pub fn scope(&self) -> &ContentScope {
         &self.scope
     }
 }
 
-/// 可持久化的内容在状态改变后分发此动作；宿主会先核对实例代次。
+/// Durable content distributes this action when its state changes; the host will first verify the instance generation.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.content.stateChanged", no_json, no_register)]
 pub struct ContentStateChanged {
     pub identity: ContentInstanceIdentity,
 }
 
-/// 工厂必须显式声明允许的宿主类型，防止页面被当作可恢复的工作区标签。
+/// The factory must explicitly declare the allowed host types to prevent the page from being treated as a recoverable workspace tag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentKind {
     Page,
     Tab,
 }
 
-/// 提供者必须看到状态版本；未知版本由提供者拒绝并保留原文等待后续恢复。
+/// Providers must be able to view the current version of the state. Unknown versions will be rejected by the provider, and the original version will be retained for future restoration purposes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContentSavedState {
     pub version: u32,
     pub value: Value,
 }
 
-/// 关闭操作由共享执行器驱动；实例仍由 UI 宿主持有，直到收到成功回执。
+/// The shutdown operation is initiated by the shared executor. The instance remains under the control of the UI host until a successful confirmation is received.
 pub type ContentCloseFuture = Pin<Box<dyn Future<Output = AppResult<()>> + Send + 'static>>;
 
-/// 内容实现持有真实视图和资源；插件服务由工厂捕获，不把 Root 暴露给插件。
+/// The content is implemented using actual views and resources; plugin services are captured by the framework, and the Root interface is not exposed to plugins.
 pub trait ContentFactory: Send + Sync + 'static {
-    /// 返回跨重启稳定的贡献身份，宿主据此匹配注册项和保存状态。
+    /// Return a stable contribution identity across restarts. The host uses this identity to match the registration information and save the status.
     fn content_id(&self) -> &str;
 
-    /// 分别声明页面和标签能力，避免恢复时误把其他类型的贡献当成标签。
+    /// Clearly define the capabilities of both pages and tags, to avoid mistakenly treating other types of contributions as tags during recovery processes.
     fn supports(&self, kind: ContentKind) -> bool;
 
-    /// 缺省只接受首版状态；提供者显式支持其他版本后才能尝试恢复。
+    /// By default, only the first version is accepted. Only when the provider explicitly supports other versions can recovery be attempted.
     fn supports_state_version(&self, version: u32) -> bool {
         version == 1
     }
 
-    /// 新建或恢复一个实例；创建失败时工厂应自行保留或回收已申请的资源。
+    /// Create or restore an instance; if the creation fails, the factory should retain or reclaim the requested resources on its own.
     fn create(
         &self,
         scope: &ContentScope,
@@ -76,8 +76,9 @@ pub trait ContentFactory: Send + Sync + 'static {
         cx: &mut App,
     ) -> AppResult<Box<dyn ContentInstance>>;
 
-    /// 可编辑内容覆写此入口并保存身份，以便用 ContentStateChanged 通知宿主保存。
-    /// 保留旧入口供没有持久状态变化的内容使用。
+    /// Editable content can overwrite this entry and save the identity, so that the host can be
+    /// notified via ContentStateChanged to save it. The old entry should be retained for content
+    /// that does not undergo persistent state changes.
     fn create_with_identity(
         &self,
         identity: &ContentInstanceIdentity,
@@ -89,20 +90,20 @@ pub trait ContentFactory: Send + Sync + 'static {
     }
 }
 
-/// 每个标签拥有独立实体；页面可按自身稳定身份复用，不能共享标签的状态。
+/// Each tag represents a separate entity. Pages can be reused based on their stable identities, but the states of tags cannot be shared among pages.
 pub trait ContentInstance {
-    /// 返回同一 GPUI 实体的类型擦除句柄，使重绘不重建视图或丢失焦点。
+    /// Returns the type erase handle of the same GPUI entity, ensuring that repainting does not re-create the view or lose focus.
     fn view(&self) -> AnyView;
 
-    /// 只提取可持久化的插件状态；异步 I/O 和写盘由应用层统一执行。
+    /// Only those plugin states that can be persisted are extracted; asynchronous I/O and disk writing operations are handled by the application layer.
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState>;
 
-    /// 激活回调发生在导航提交后，避免在绘制过程中启动插件副作用。
+    /// The activation of the callback occurs after the navigation is submitted. This helps prevent any side effects that might occur during the rendering process due to the plugin being activated at that time.
     fn activate(&mut self, _window: &mut Window, _cx: &mut App) -> AppResult<()> {
         Ok(())
     }
 
-    /// 同时传递面板可见性与窗口激活状态，插件可暂停隐藏时不必要的刷新。
+    /// It can simultaneously transmit both the visibility of the panel and the activation status of the window. This feature allows plugins to pause unnecessary refreshes during periods when the panel is hidden or not in use.
     fn visibility_changed(
         &mut self,
         _visible: bool,
@@ -112,16 +113,16 @@ pub trait ContentInstance {
         Ok(())
     }
 
-    /// 只有显式焦点导航才调用，普通重绘不应抢走用户正在操作的控件。
+    /// It is only called when there is an explicit focus navigation. Regular repaints should not interrupt the control that the user is currently working on.
     fn focus(&mut self, _window: &mut Window, _cx: &mut App) -> AppResult<()> {
         Ok(())
     }
 
-    /// 用调用方给出的绝对截止时间创建关闭任务，失败时实例仍是资源 owner。
+    /// Create a shutdown task using the absolute deadline provided by the caller. If the creation fails, the instance will still remain under the control of the resource owner.
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ContentCloseFuture>;
 }
 
-/// 操作代次阻止过期关闭回执移除已重试或重新创建的实例。
+/// Generation-level operations can prevent expiration of receipts, and remove instances that have been retried or recreated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentCloseToken {
     scope: ContentScope,
@@ -129,7 +130,7 @@ pub struct ContentCloseToken {
     deadline: Instant,
 }
 
-/// 关闭完成和释放实例是两个步骤，确保工作区候选提交失败时不会重建已关闭资源。
+/// Closing and releasing instances are two separate steps. This ensures that the workspace candidates will not be recreated if the submission fails.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentPhase {
     Open,
@@ -147,7 +148,7 @@ struct HostedContent {
     visibility: Option<(bool, bool)>,
 }
 
-/// 工厂和实例只在所属窗口线程访问，资源关闭任务本身可交给共享执行器。
+/// Factories and instances can only be accessed within the thread of the respective window. The task of closing resources can be entrusted to a shared executor.
 #[derive(Default)]
 pub struct ContentHost {
     factories: BTreeMap<String, Arc<dyn ContentFactory>>,
@@ -157,7 +158,7 @@ pub struct ContentHost {
 }
 
 impl ContentHost {
-    /// 注册唯一内容身份；重复注册必须报错，不能悄悄覆盖已有插件。
+    /// Register a unique content identifier. Duplicate registrations must be reported as errors, and existing plugins should not be silently overwritten.
     pub fn register(&mut self, factory: Arc<dyn ContentFactory>) -> AppResult<()> {
         let content_id = factory.content_id();
         if content_id.trim().is_empty() || content_id.chars().any(char::is_control) {
@@ -170,7 +171,7 @@ impl ContentHost {
         Ok(())
     }
 
-    /// 通过注册的工厂创建作用域内唯一实例；未知内容返回不可用，调用方保留原状态。
+    /// Create a unique instance within the scope by using the registered factories. Unknown contents will be returned as unavailable. The caller retains the original state.
     pub fn open(
         &mut self,
         scope: ContentScope,
@@ -203,7 +204,7 @@ impl ContentHost {
             .next_instance_generation
             .checked_add(1)
             .ok_or_else(|| AppError::conflict("内容实例代次已耗尽"))?;
-        // 创建失败也消耗代次，防止工厂遗留的迟到通知命中下一次创建。
+        // Failure to create also consumes generation resources, preventing late notifications from being processed during subsequent creations.
         self.next_instance_generation = generation;
         let identity = ContentInstanceIdentity {
             scope: scope.clone(),
@@ -224,7 +225,7 @@ impl ContentHost {
         Ok(())
     }
 
-    /// 复用已创建的实体，关闭失败的视图继续可见并可由宿主提供重试。
+    /// Reuse the already created entities. The failed views remain visible and can be retried by the host.
     pub fn view(&self, scope: &ContentScope) -> Option<AnyView> {
         self.instances
             .get(scope)
@@ -232,8 +233,10 @@ impl ContentHost {
             .map(|entry| entry.instance.view())
     }
 
-    /// 保留实体不代表可以展示；只有对应窗口的显示通知成功后才允许挂载正文。
-    /// 原始 view 仍供快照、关闭及恢复使用，失败时不丢弃资源 owner。
+    /// Retaining the entity does not mean it can be displayed; the text can only be mounted after
+    /// the corresponding window has successfully notified the success. The original view remains
+    /// available for snapshots, closure, and restoration purposes. In case of failure, the resource
+    /// owner is not discarded.
     pub fn view_for_mount(&self, scope: &ContentScope, window_active: bool) -> Option<AnyView> {
         self.instances
             .get(scope)
@@ -244,21 +247,21 @@ impl ContentHost {
             .map(|entry| entry.instance.view())
     }
 
-    /// 按实例身份核对提供者，避免同一 TabId 的错误注册项覆盖已有视图。
+    /// Verify the provider based on the instance identity, to prevent incorrect registration of items with the same TabId from overwriting existing views.
     pub fn content_id(&self, scope: &ContentScope) -> Option<&str> {
         self.instances
             .get(scope)
             .map(|entry| entry.content_id.as_str())
     }
 
-    /// 返回当前作用域已登记的内容代次，供调用方按代次比对异步建窗归属。
+    /// Returns the generation of registered content within the current scope, allowing the caller to compare the ownership of asynchronous windows by generation.
     ///
     /// @author kongweiguang
     pub fn identity(&self, scope: &ContentScope) -> Option<&ContentInstanceIdentity> {
         self.instances.get(scope).map(|entry| &entry.identity)
     }
 
-    /// 只接受仍可编辑的原实例通知，关闭或重建后旧动作不能更新新标签状态。
+    /// Only notifications that can still be edited are accepted. Actions that have been disabled or recreated cannot update the associated tags.
     pub fn matches_identity(&self, identity: &ContentInstanceIdentity) -> bool {
         self.instances.get(identity.scope()).is_some_and(|entry| {
             entry.identity == *identity
@@ -266,17 +269,17 @@ impl ContentHost {
         })
     }
 
-    /// 返回实例身份快照供桌面退出逐项关闭；包括失败和等待提交的实例。
+    /// Return the snapshot of the instance for desktop users to close one by one; including instances that have failed or are waiting to be submitted.
     pub fn scopes(&self) -> Vec<ContentScope> {
         self.instances.keys().cloned().collect()
     }
 
-    /// 显式暴露关闭阶段，调用方可区分进行中、可重试和等待提交的资源。
+    /// The closed phase is explicitly indicated, allowing callers to distinguish between resources that are currently being processed, those that can be retried, and those that need to wait for submission before being available again.
     pub fn phase(&self, scope: &ContentScope) -> Option<ContentPhase> {
         self.instances.get(scope).map(|entry| entry.phase)
     }
 
-    /// 将明确的导航提交转发给既有实例，不在渲染回调中重复初始化。
+    /// Submit the clear navigation to existing instances, avoiding unnecessary reinitializations during the render callback process.
     pub fn activate(
         &mut self,
         scope: &ContentScope,
@@ -293,7 +296,7 @@ impl ContentHost {
         entry.instance.activate(window, cx)
     }
 
-    /// 可见性与窗口活动状态由外层统一决定；关闭中的 owner 只等待回执，不能被窗口事件重新激活。
+    /// The visibility and window’s active state are determined by the outer layer. The “closed” state indicates that the owner is only waiting for a response from the recipient; it cannot be re-activated by window events.
     pub fn visibility_changed(
         &mut self,
         scope: &ContentScope,
@@ -318,7 +321,7 @@ impl ContentHost {
         Ok(())
     }
 
-    /// 只向指定实例请求焦点，缺失时不切换到别的实例。
+    /// Only requests directed to the specified instance are processed; no switching to other instances occurs in case of any missing requests.
     pub fn focus(
         &mut self,
         scope: &ContentScope,
@@ -335,7 +338,7 @@ impl ContentHost {
         entry.instance.focus(window, cx)
     }
 
-    /// 页面不是持久化标签；只有 Tab 可以生成待交给 CAS 流程的插件状态。
+    /// The page does not support persistence of tags; only the Tab can be used to transmit plugin status information to the CAS process.
     pub fn snapshot(&self, scope: &ContentScope, cx: &App) -> AppResult<ContentSavedState> {
         if !matches!(scope, ContentScope::Tab(_)) {
             return Err(AppError::invalid("中央页面不属于持久标签"));
@@ -358,7 +361,7 @@ impl ContentHost {
         Ok(state)
     }
 
-    /// 先保留实例再启动异步关闭；同一实例在前次回执之前不能重复关闭。
+    /// First, keep the instance running, then initiate the asynchronous shutdown process. The same instance cannot be shut down again before the previous acknowledgment was received.
     pub fn begin_close(
         &mut self,
         scope: &ContentScope,
@@ -401,7 +404,7 @@ impl ContentHost {
         ))
     }
 
-    /// 仅匹配当前操作的成功回执才进入已关闭阶段；失败时继续保留资源 owner。
+    /// Only those success receipts related to the current operation will be sent to the “Closed” stage. In case of failure, the resources will continue to be managed by the resource owner.
     pub fn complete_close(
         &mut self,
         token: ContentCloseToken,
@@ -435,7 +438,7 @@ impl ContentHost {
         }
     }
 
-    /// 仅在工作区确认关闭后移除已关闭实例，防止候选提交失败时自动恢复旧资源。
+    /// Only the closed instances will be removed after confirmation in the workspace, to prevent the automatic restoration of old resources in case of failed candidate submissions.
     pub fn finalize_close(&mut self, scope: &ContentScope) -> AppResult<()> {
         match self.phase(scope) {
             Some(ContentPhase::Closed) => {

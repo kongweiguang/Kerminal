@@ -1,11 +1,11 @@
-//! 工作区分屏预览、准入、回执提交与失败回滚流程模块。
+//! Workspace split preview, admission, receipt submission and failure rollback flow module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 仅为当前可见 CreatePane 暴露未提交布局预览；焦点锁在来源 pane，持久快照保持原样。
+    /// Exposes an uncommitted layout preview only for the currently visible CreatePane; focus stays locked on the source pane and the persistent snapshot remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn pending_workspace_split_preview(
@@ -78,7 +78,7 @@ impl RootView {
         ))
     }
 
-    /// 只在候选仍由精确、未取消的操作持有且空 pane 正待启动时屏蔽鼠标，失败后立即恢复重试入口。
+    /// Mouse input is only shielded while the candidate is still held by an exact, uncancelled operation and the empty pane is pending startup; retry entries are restored immediately after failure.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_split_candidate_interaction_locked(
@@ -107,7 +107,7 @@ impl RootView {
         owned && pending && !has_orphan
     }
 
-    /// 两个 Root 投影入口共用同一布局/焦点选择，防止临时候选泄漏进持久快照或换走来源焦点。
+    /// Both Root projection entries share the same layout/focus selection, preventing transient candidates from leaking into the persistent snapshot or stealing focus from the source.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_render_layout_projection(
@@ -142,9 +142,9 @@ impl RootView {
         Some((committed_layout.clone(), focused, None))
     }
 
-    /// 为 CreatePane 资源操作注册唯一候选 pane，并沿用 workspace restore 的目标解析与 open 管线。
+    /// Registers the unique candidate pane for a CreatePane resource operation, reusing workspace restore's target resolution and open pipeline.
     ///
-    /// 候选布局由 controller 持有，在真实 session Ready ACK 前不发布到运行态布局或标签投影。
+    /// The candidate layout is held by the controller and is not published to the runtime layout or tab projection before the real session's Ready ACK.
     ///
     /// @author kongweiguang
     pub(super) fn begin_workspace_split(
@@ -272,8 +272,8 @@ impl RootView {
         self.refresh_workspace_views(cx);
     }
 
-    /// 只有 session 首帧成功后才提交 CreatePane 候选，并以 controller 的真实布局更新运行态。
-    /// Split 候选已保留用户标签元数据，ACK 后直接沿 CAS 保存该快照，不能再从 pane 标题重建标签。
+    /// The CreatePane candidate is only committed after the session's first frame succeeds, and the runtime is updated with the controller's real layout.
+    /// The split candidate already preserves the user's tab metadata, so after the ACK that snapshot is saved directly along the CAS — tabs must never be rebuilt from pane titles.
     ///
     /// @author kongweiguang
     pub(super) fn complete_workspace_split_after_open_ack(
@@ -375,13 +375,13 @@ impl RootView {
         self.refresh_workspace_views(cx);
         self.refresh_proxy_panel(cx);
         self.persist_workspace_snapshot(cx);
-        // 会话真正 Ready 后才推进批量队列，失败路径不会误把排队目标算作已打开。
+        // The batch queue only advances after the session is truly Ready, so failure paths never count queued targets as opened.
         self.note_split_batch_pane_opened(pane_id, cx);
         cx.notify();
     }
 
-    /// 准入失败没有可重试的真实资源；精确丢弃本次 pending，并只清理本次注册且无
-    /// session/orphan owner 的空候选，避免把失败项永久留在资源槽并锁死新终端。
+    /// Admission failure has no real resource to retry; precisely discard this pending entry and only clean up the empty candidate registered this time
+    /// with no session/orphan owner, so a failed item cannot stay permanently in the resource slot and lock out new terminals.
     pub(super) fn fail_workspace_split_admission(
         &mut self,
         operation_id: &str,
@@ -429,13 +429,13 @@ impl RootView {
                 .set_status(pane_id, Some(message.clone()));
         }
         self.status = Some(message.clone());
-        // 当前候选无法准入时整批停止；摘要保留已打开数量并附上本 pane 的具体原因。
+        // The whole batch stops when the current candidate cannot be admitted; the summary keeps the opened count and attaches this pane's specific reason.
         self.abort_split_batch_for_pane(pane_id, Some(message), cx);
         self.refresh_workspace_views(cx);
         cx.notify();
     }
 
-    /// 将迟到或无法匹配的成功 ACK 留作可见 pane 资源状态，禁止用虚构布局掩盖失配。
+    /// Late or unmatchable success ACKs are left as visible pane resource state; fabricating a layout to mask the mismatch is forbidden.
     pub(super) fn set_workspace_split_ack_error(
         &mut self,
         pane_id: &PaneId,

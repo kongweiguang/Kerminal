@@ -1,4 +1,4 @@
-//! 容器事件必须同时匹配来源视图、冻结意图和当前终端，防止未重绘的旧菜单转投目标。
+//! Container events must match both the source view and freezing intentions, along with the current state of the container. This ensures that old menus that have not been repainted will not be displayed as targets.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
 use super::container_context_allows_request;
 use crate::features::operations::{ContainerPanelContext, ContainerPanelUnavailableReason};
 
-/// 固定完整 UI owner，使代次、分屏和宿主切换的断言都经过同一生产比较函数。
+/// Fix the UI owner, ensuring that assertions related to generation, split pane, and host switching all pass through the same production comparison function.
 fn host_context() -> ContainerPanelContext {
     ContainerPanelContext::Host {
         binding: UiSessionBinding {
@@ -27,12 +27,12 @@ fn host_context() -> ContainerPanelContext {
     }
 }
 
-/// Workspace 文件宿主只冻结真实 tab/host，不构造终端 owner 或 SessionId。
+/// The workspace file host only freezes the actual tab/host, without creating a terminal owner or SessionId.
 fn workspace_host_context(tab_id: TabId, host_id: HostId) -> ContainerPanelContext {
     ContainerPanelContext::WorkspaceHost { tab_id, host_id }
 }
 
-/// 同一 SSH 主机的重连和不同 pane 也必须重新点击，不能只按 HostId 认定旧意图仍有效。
+/// Reconnects to the same SSH host as well as different panes must be done by clicking again. It is not possible to simply use HostId to determine the old intention that still remains valid.
 #[test]
 fn stale_menu_cannot_cross_session_generation_or_owner() {
     let original = host_context();
@@ -73,7 +73,7 @@ fn stale_menu_cannot_cross_session_generation_or_owner() {
     ));
 }
 
-/// 容器信息允许只读刷新，所有生命周期、Compose、文件和 exec 请求共用宿主门禁。
+/// Container information allows read-only refresh. All lifecycle operations, Compose activities, files, and exec requests share the host gate.
 #[test]
 fn container_info_can_read_but_cannot_execute_host_actions() {
     let ContainerPanelContext::Host { binding, host_id } = host_context() else {
@@ -112,7 +112,7 @@ fn container_info_can_read_but_cannot_execute_host_actions() {
     ));
 }
 
-/// 两份空目标或省略来源不代表授权，避免失败/断线状态被解释成本机请求。
+/// Having two empty targets, or omitting the source information, does not indicate authorization. It’s important to avoid situations where failures or disconnections occur, as this could lead to costly requests from the client side.
 #[test]
 fn absent_or_unavailable_context_never_admits_panel_requests() {
     let unavailable = ContainerPanelContext::Unavailable {
@@ -140,7 +140,7 @@ fn absent_or_unavailable_context_never_admits_panel_requests() {
     assert!(!container_context_allows_request(None, None, &host, true));
 }
 
-/// 写操作和确认必须命中打开时的文件 Tab 与宿主，不能因相同 HostId 跨 Tab 沿用。
+/// The write operation and confirmation must hit the file tab when it is opened. It cannot be carried out across tabs with the same HostId.
 #[test]
 fn workspace_host_request_gate_requires_exact_tab_and_host() {
     let tab_id = TabId::new();

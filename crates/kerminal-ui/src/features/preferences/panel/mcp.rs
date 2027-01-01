@@ -1,4 +1,4 @@
-//! MCP 监听草稿在启动时提交，不将访问令牌保存在页面状态。
+//! The MCP listening draft is submitted during startup, and no access tokens are stored in the page state.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_application::{
 use super::{PreferencesEvent, PreferencesPanel};
 use crate::McpStdioLaunchInfo;
 
-/// MCP 设置页顶部接入方式切换；默认本地 stdio（无需打开桌面），HTTP 服务保留给可见 Tab 与局域网。
+/// On the top of the MCP settings page, there is a option to switch between different access methods. By default, local STDIO is used (no need to open the desktop interface). HTTP services are reserved for the visible tabs and within the local network.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -26,7 +26,7 @@ pub(in crate::features::preferences) enum McpAccessMode {
     Http,
 }
 
-/// 本地 stdio 配置模板仅覆盖核心 AI 客户端，避免页面堆积冗余兼容项。
+/// The local stdio configuration templates only apply to the core AI clients, thereby avoiding the need for redundant settings on pages that are not necessary.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -37,8 +37,9 @@ pub(in crate::features::preferences) enum McpStdioClient {
     Pi,
 }
 
-/// 连接配置展示目标；默认局域网，使运行中的局域网 listener 直接展示网卡配置，
-/// 本机监听时渲染强制回到回环目标。
+/// The connection configuration displays the target. By default, it uses the local network. This
+/// allows the running local network listener to directly display the network card configuration.
+/// When this machine listens on the network, the render is forced to return to the loopback target.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::features::preferences) enum McpConfigTarget {
     Local,
@@ -46,7 +47,7 @@ pub(in crate::features::preferences) enum McpConfigTarget {
     Lan,
 }
 
-/// MCP 草稿只在启动时提交，编辑期间不干扰现有 listener。
+/// The MCP draft is only submitted during startup. It does not interfere with any existing listeners during the editing process.
 pub(in crate::features::preferences) struct McpSettingsState {
     pub(in crate::features::preferences) access_mode: McpAccessMode,
     pub(in crate::features::preferences) stdio_launch: Option<McpStdioLaunchInfo>,
@@ -69,15 +70,17 @@ pub(in crate::features::preferences) struct McpSettingsState {
     pub(in crate::features::preferences) addresses_generation: u64,
     pub(in crate::features::preferences) message: Option<String>,
     pub(in crate::features::preferences) is_error: bool,
-    /// runtime 手动启停单独持久化的自动启动偏好；只由权威回读更新，
-    /// 避免设置草稿因脏编辑未安装时，失败后的关闭入口读取过期值。
+    /// The runtime feature allows manual activation and deactivation of the automatic startup
+    /// preference for individual persistence. It is only updated by authoritative read-back
+    /// operations. This prevents failures when setting up a draft version due to uninstalled dirty
+    /// edits, as it avoids reading expired values from the closed entry.
     pub(in crate::features::preferences) confirmed_auto_start: bool,
     generation: u64,
     pending: Option<McpSettings>,
 }
 
 impl McpSettingsState {
-    /// 建立稳定输入实体，保留数字输入中的中间态与原生焦点。
+    /// Create stable input entities, maintaining the intermediate states and native focus during digital inputs.
     pub(super) fn new(window: &mut Window, cx: &mut Context<PreferencesPanel>) -> Self {
         let port = cx.new(|cx| InputState::new(window, cx).placeholder("37657"));
         let subscription = cx.subscribe(&port, |panel, _, event: &InputEvent, cx| {
@@ -114,7 +117,7 @@ impl McpSettingsState {
         }
     }
 
-    /// 输入中间态留在表单内；提交与渲染共用校验，避免按钮可用却提交失败。
+    /// The intermediate state remains within the form; both submission and rendering share the same validation process, ensuring that buttons are not available when submission fails.
     pub(in crate::features::preferences) fn valid_port(&self, cx: &gpui_kit::App) -> Option<u16> {
         let value = self.port.read(cx).value();
         let value = value.trim();
@@ -124,7 +127,7 @@ impl McpSettingsState {
         value.parse::<u16>().ok().filter(|port| *port != 0)
     }
 
-    /// 按实际值比较草稿，切回原范围或端口后立即恢复启动操作，不制造无效应用。
+    /// Compare the draft version with the actual values. After returning to the original range or port, the startup process can be resumed without causing any invalidations in the application.
     fn refresh_edit_state(&mut self, cx: &gpui_kit::App) {
         self.edited = self.bind_mode != self.baseline.bind_mode
             || self.valid_port(cx) != Some(self.baseline.port);
@@ -134,26 +137,32 @@ impl McpSettingsState {
         }
     }
 
-    /// 操作已返回未知结果后，成功的权威回读才能解除门禁；确认未保存时保留输入供显式重试。
-    /// 同 revision 的回读也必须处理，否则未落盘的提交会永远停留在“核对结果”。
+    /// After the operation returns an unknown result, only a successful read-back can release the
+    /// gate. If it is confirmed that no data has been saved, the input will be retained for an
+    /// explicit retry. Read-back related to the same revision must also be processed; otherwise,
+    /// submissions that have not persisted to disk will remain in the "verification results" state
+    /// indefinitely.
     ///
-    /// 只比较监听字段：手动启停会同时改写 auto_start，把它算进“是否保存成功”
-    /// 会让仅偏好变化被误报成监听草稿未保存。
+    /// Only the monitoring fields are compared. Manual activation or deactivation will also update
+    /// the `auto_start` parameter. If this value is considered part of the “whether the operation
+    /// was successful”, then any changes to these fields may be falsely reported as being in a
+    /// draft state, without actually being saved.
     pub(super) fn reconcile_readback(
         &mut self,
         settings: &McpSettings,
         window: &mut Window,
         cx: &mut Context<PreferencesPanel>,
     ) {
-        // 每次权威回读都更新偏好视图，即使当前脏草稿不会安装；
-        // 这样失败后的关闭入口始终依据磁盘确认值出现或消失。
+        // Each read-back updates the preference view, even if the current dirty draft is not
+        // installed. In this way, the exit point after failure always appears or disappears based
+        // on the disk confirmation value.
         self.confirmed_auto_start = settings.auto_start;
         if !self.outcome_unknown || self.busy {
             return;
         }
         self.outcome_unknown = false;
         let Some(pending) = self.pending.take() else {
-            // 手动启停只需读回偏好；保留监听草稿且不重放启停。
+            // For manual start/stop operations, simply read back the preferences stored in memory. Keep the draft messages active during processing, and avoid replaying any start/stop events.
             self.message = None;
             self.is_error = false;
             return;
@@ -178,17 +187,19 @@ impl McpSettingsState {
         }
     }
 
-    /// 外部重读不得覆盖用户正在编辑的端口；不同基线必须显式恢复后再应用。
+    /// External repetitions cannot overwrite the ports that the user is currently editing. Different baselines must be explicitly restored before applying any changes.
     ///
-    /// 冲突只看监听字段：手动启停写入的 auto_start 变化不能把正在编辑的草稿
-    /// 误判成外部冲突，但最新偏好仍需进入基线供后续手动启动沿用。
+    /// In conflicts, only the listening fields are considered. Changes to the auto_start setting
+    /// during manual activation or deactivation should not mistakenly be interpreted as external
+    /// conflicts. However, the latest preferences still need to be saved as a baseline, so that
+    /// they can be used for future manual activations.
     pub(in crate::features::preferences) fn sync(
         &mut self,
         settings: &McpSettings,
         window: &mut Window,
         cx: &mut Context<PreferencesPanel>,
     ) {
-        // 安装或重置共用同一权威快照；偏好视图不能落后于实际持久值。
+        // The installation or reset should use the same authoritative snapshot; the preferred view must not be behind the actual persistent value.
         self.confirmed_auto_start = settings.auto_start;
         if self.outcome_unknown {
             if !self
@@ -208,7 +219,7 @@ impl McpSettingsState {
         if self.edited {
             self.conflict = !same_listener(settings, &self.baseline);
             if !self.conflict {
-                // 监听字段一致时只同步 auto_start 等持久字段，不覆盖用户输入。
+                // When the monitoring fields are consistent, only persistent fields such as auto_start will be synchronized, without overwriting any values entered by the user.
                 self.baseline = settings.clone();
             }
             return;
@@ -221,7 +232,7 @@ impl McpSettingsState {
 }
 
 impl PreferencesPanel {
-    /// 注入组合根推导的本地 stdio MCP 启动路径，不改写其余偏好面板状态。
+    /// Inject the local STDIO MCP startup path derived from the combined root configuration. Do not modify the states of any other preference panels.
     ///
     /// @author kongweiguang
     pub(crate) fn with_mcp_stdio_launch(mut self, launch: Option<McpStdioLaunchInfo>) -> Self {
@@ -229,7 +240,7 @@ impl PreferencesPanel {
         self
     }
 
-    /// 切换「本地 stdio」与「HTTP 服务」视图；只改变展示模式，不启停 listener 或写配置文件。
+    /// Switched between the "Local STDIO" and "HTTP Service" views. This only changes the display mode, without actually starting or stopping any listeners, or modifying configuration files.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn select_mcp_access_mode(
@@ -253,7 +264,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 切换本地 stdio 客户端配置模板，只更新预览文本并复位上次复制提示。
+    /// Switched to the local stdio client configuration template. Only the preview text has been updated, and the previous copy settings have been reset.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn select_mcp_stdio_client(
@@ -270,7 +281,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 复制当前所选客户端的 stdio 配置文本，以系统剪贴板回读一致为准。
+    /// Copy the stdio configuration text of the currently selected client, ensuring consistency with the system clipboard contents.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn copy_mcp_stdio_config(
@@ -295,7 +306,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 复制本地 `kerminal-mcp` 可执行文件路径，同样以剪贴板回读为准。
+    /// Copy the path to the `kerminal-mcp` executable file locally, also based on the read-back from the clipboard.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn copy_mcp_stdio_command(
@@ -324,7 +335,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 手动启停写入未知时先读回偏好，避免未核实就重复尝试；同步重试没有偏好写入。
+    /// When manually starting or stopping writing, it’s necessary to read back the previous preferences to avoid repeated attempts without verification. Synchronous retries are not applicable for cases where there are no prior preferences to follow.
     pub(super) fn finish_mcp_toggle(
         &mut self,
         generation: u64,
@@ -350,9 +361,11 @@ impl PreferencesPanel {
         self.spawn_settings_revision_check(cx);
     }
 
-    /// 启动失败后仍保留自动启动时，用同一手动停止入口取消偏好；
-    /// 失败态可能没有 endpoint 或清理 owner，不能沿用常规停止门禁。
-    /// 监听草稿写入在途或结果未知时先等待核对，避免两笔设置写入互相覆盖。
+    /// Even after the startup fails, the automatic startup function should still be retained. Use
+    /// the same manual stop method to cancel the preference. In the failed state, there may be no
+    /// endpoint or no owner to clean up, so it is not possible to use the conventional method to
+    /// stop the gate. When monitoring draft writes that are in transit or the results are unknown,
+    /// wait for verification before proceeding, to avoid overlapping of two sets of settings.
     pub(in crate::features::preferences) fn disable_mcp_auto_start(
         &mut self,
         cx: &mut Context<Self>,
@@ -363,7 +376,7 @@ impl PreferencesPanel {
         self.connectivity.stop_mcp(cx);
     }
 
-    /// 显式启停保存下次启动偏好，有监听草稿时先确认参数以免绑定过时端口。
+    /// The explicit start/stop mechanism allows saving preferences for subsequent runs. When monitoring the draft state, it’s necessary to verify the parameters carefully to avoid binding to outdated ports.
     pub(in crate::features::preferences) fn toggle_mcp_settings(&mut self, cx: &mut Context<Self>) {
         if self.mcp_settings.busy
             || self.mcp_settings.outcome_unknown
@@ -379,7 +392,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 草稿的监听模式不触发文件保存或服务重启，避免鼠标误触产生网络副作用。
+    /// The draft monitoring mode does not trigger any file saves or service restarts, thereby avoiding potential network issues caused by accidental mouse clicks.
     pub(in crate::features::preferences) fn select_mcp_bind_mode(
         &mut self,
         mode: McpBindMode,
@@ -397,7 +410,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 连接配置目标只影响预览和复制内容，选择时不读取令牌或触发网络操作。
+    /// The connection configuration only affects the preview and replication of content. Tokens are not read during selection, and no network operations are triggered.
     pub(in crate::features::preferences) fn select_mcp_config_target(
         &mut self,
         target: McpConfigTarget,
@@ -413,7 +426,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 统一复制入口按当前预览目标选择本机或局域网配置，避免两个按钮产生歧义。
+    /// For unified replication, select either the local machine or the local network as the target. This helps prevent confusion between the two buttons.
     pub(in crate::features::preferences) fn copy_mcp_config(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.connectivity.current_mcp_snapshot();
         let lan = snapshot.state == McpRuntimeState::Running
@@ -427,7 +440,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 放弃本地 MCP 草稿并重新采用已确认的设置基线，不触碰正在运行的 listener。
+    /// Abandon the local MCP draft and reapply the confirmed setup baseline. Please ensure that the running listeners are not affected by this change.
     pub(in crate::features::preferences) fn reset_mcp_settings(
         &mut self,
         window: &mut Window,
@@ -449,7 +462,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 启动前用 CAS 保存当前输入；保存失败或未知结果不继续启动，避免重复监听。
+    /// Save the current settings using CAS before starting the process. If the save fails or there are unknown results, do not proceed with the startup to avoid duplicate monitoring efforts.
     fn start_mcp_with_settings(&mut self, cx: &mut Context<Self>) {
         if self.mcp_settings.busy
             || self.connectivity.mcp_operation.is_some()
@@ -503,8 +516,10 @@ impl PreferencesPanel {
             bind_mode: self.mcp_settings.bind_mode,
             port,
             token_ref: draft.value().mcp.token_ref.clone(),
-            // 本入口只保存监听参数；auto_start 由手动启停入口持久化，
-            // 这里沿用已确认值，避免回写把 runtime 刚写入的偏好改回去。
+            // This entry only stores the listening parameters. The `auto_start` parameter is
+            // persisted through manual control at the entry level. We continue to use the values
+            // that have been confirmed so as to avoid overwriting the preferences that were just
+            // written during runtime.
             auto_start: draft.value().mcp.auto_start,
         };
         let mut pending = requested.clone();
@@ -537,7 +552,7 @@ impl PreferencesPanel {
                         Self::resolve_legacy_terminal_theme(&mut saved.settings, window, cx);
                         panel.mcp_settings.edited = false;
                         panel.mcp_settings.is_error = false;
-                        // watcher 可能先收到本次写入；同一保存回声不能让已提交的启动意图失效。
+                        // The watcher may receive the write operation immediately. However, the same save operation cannot invalidate any already submitted startup intentions.
                         let can_install = panel.settings.as_ref().is_some_and(|draft| {
                             !draft.is_dirty()
                                 && (draft.revision() == &revision
@@ -578,12 +593,12 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 未知提交结果只触发只读核对，不重复执行上一次监听或文件写入。
+    /// The unknown submission result only triggers a read-only verification process, without re-performing the previous monitoring or file writing operations.
     pub(in crate::features::preferences) fn check_mcp_settings(&mut self, cx: &mut Context<Self>) {
         self.spawn_settings_revision_check(cx);
     }
 
-    /// 地址从当前运行 listener 获取，避免把 0.0.0.0 或失效网卡写进客户端配置。
+    /// The address is obtained from the currently running listener, thereby avoiding the need to specify 0.0.0.0 or invalid network interfaces in the client configuration.
     pub(in crate::features::preferences) fn refresh_mcp_addresses(
         &mut self,
         cx: &mut Context<Self>,
@@ -654,7 +669,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 只在用户点击复制后接触令牌，成功状态以系统剪贴板回读为准。
+    /// The token is only accessed after the user clicks to copy it. The success status is determined based on the system clipboard read-back.
     pub(in crate::features::preferences) fn copy_mcp_lan_config(&mut self, cx: &mut Context<Self>) {
         let Some(address) = self.mcp_settings.selected_address else {
             return;
@@ -668,7 +683,7 @@ impl PreferencesPanel {
                 .run(move |_| async move { runtime.lan_client_config(address).await })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                // 令牌读取期间目标或运行态可能已切换；剪贴板仍完成原请求，但反馈只作用于当前目标。
+                // During the token retrieval process, the target or the running state may have changed. The clipboard still carries the original request, but any feedback provided is only applicable to the current target.
                 let running_lan = panel.connectivity.runtime.as_ref().is_some_and(|runtime| {
                     let snapshot = runtime.snapshot();
                     snapshot.state == McpRuntimeState::Running
@@ -710,10 +725,11 @@ impl PreferencesPanel {
     }
 }
 
-/// 按客户端规范生成可直接粘贴的 stdio MCP 配置，路径与环境变量均经标准序列化转义。
+/// The STDIO MCP configuration is generated according to client specifications, and can be directly pasted into the system. Both the path and environment variables are escaped using standard serialization techniques.
 ///
-/// Claude 与 Pi 使用 `mcpServers` JSON；Codex 使用 `~/.codex/config.toml` 的 `[mcp_servers.kerminal]`
-/// TOML 表，确保 Windows 路径中的反斜杠、空格与非 ASCII 字符全部合法。
+/// Claude and Pi use `mcpServers` JSON for data exchange; Codex, on the other hand, uses
+/// `[mcp_servers.kerminal]` TOML tables based on `~/.codex/config.toml`. This ensures that all
+/// backslashes, spaces, and non-ASCII characters in Windows path notations are properly handled.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn render_stdio_client_config(
@@ -754,17 +770,18 @@ pub(in crate::features::preferences) fn render_stdio_client_config(
     }
 }
 
-/// 将任意 UTF-8 字符串按 TOML 基本字符串规则转义，不手写易漏字符的替换逻辑。
+/// Escape any UTF-8 string according to the basic TOML string rules. Avoid writing custom logic for handling potential character replacements manually.
 ///
 /// @author kongweiguang
 fn toml_basic_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| format!("\"{}\"", value.replace('"', "\\\"")))
 }
 
-/// 判断两份设置是否指向同一个监听目标。
+/// Determine whether the two configurations point to the same listening target.
 ///
-/// 手动启停会单独改写 auto_start，若整份比较会让 watcher 把偏好变化
-/// 误当成端口/范围的外部冲突，或把已保存的监听草稿判成未保存。
+/// Manual start/stop will overwrite the auto_start setting. If multiple comparisons are performed,
+/// it may lead the watcher to misinterpret changes in preferences as external conflicts related to
+/// ports/ranges, or mistakenly consider already saved listening drafts as not saved at all.
 fn same_listener(left: &McpSettings, right: &McpSettings) -> bool {
     left.bind_mode == right.bind_mode
         && left.port == right.port

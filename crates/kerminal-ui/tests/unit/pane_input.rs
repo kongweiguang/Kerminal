@@ -1,4 +1,4 @@
-//! 固定 pane 输入 binding、IME composition 与重连失效行为测试。
+//! Test the binding, IME composition, and reconnect failure behaviors in the fixed pane.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// 为纯状态测试构造完整 UI owner 与重连 generation。
+/// Construct a complete UI owner and reconnect mechanism for pure state testing.
 fn ui_binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse(session).expect("测试 session id 有效"),
@@ -20,7 +20,7 @@ fn ui_binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessio
     }
 }
 
-/// 构造 Agent 输入身份，确认共用类型会保留 Agent owner 与 session generation。
+/// Enter the identity of the agent. Make sure that the shared type will retain both the agent owner and session generation capabilities.
 fn agent_binding(session: &str, agent: &str, generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse(session).expect("测试 session id 有效"),
@@ -31,7 +31,7 @@ fn agent_binding(session: &str, agent: &str, generation: u64) -> UiSessionBindin
     }
 }
 
-/// 多次预编辑保留同一组合代次，commit 事件携带原 pane 与 UTF-8 文本。
+/// Multiple pre-editions retain the same generation. The commit event includes the original pane and UTF-8 text.
 #[test]
 fn composition_commit_keeps_binding_and_generation() {
     let target = ui_binding("session-a", "tab-a", "pane-a", 4);
@@ -57,7 +57,7 @@ fn composition_commit_keeps_binding_and_generation() {
     assert!(state.can_send_kitty_associated_text());
 }
 
-/// 切换或重连先 invalidate 旧实体；旧回调不得进入新 generation 的输入通道。
+/// When switching or reconnecting, the old entities must be invalidated first; the old callbacks cannot enter the input channels of the new generation.
 #[test]
 fn invalidated_old_generation_cannot_retarget_commit() {
     let old_binding = ui_binding("session-a", "tab-a", "pane-a", 4);
@@ -79,7 +79,7 @@ fn invalidated_old_generation_cannot_retarget_commit() {
     assert_eq!(new_state.binding, new_binding);
 }
 
-/// 显式取消 composition 后恢复普通文本与 Kitty 关联文本，不依赖时间窗口猜测。
+/// After explicitly canceling the composition, the normal text and the text associated with Kitty will be restored, without relying on time window predictions.
 #[test]
 fn cancelled_composition_restores_plain_input() {
     let target = ui_binding("session-a", "tab-a", "pane-a", 2);
@@ -96,7 +96,7 @@ fn cancelled_composition_restores_plain_input() {
     );
 }
 
-/// Agent owner 仍携带应用层验证所需的准确 SessionId、owner 和 generation。
+/// The agent owner still carries the accurate SessionId, owner, and generation required for application-level verification.
 #[test]
 fn agent_binding_is_preserved_without_live_focus_lookup() {
     let target = agent_binding("session-agent", "agent-a", 8);
@@ -109,7 +109,7 @@ fn agent_binding_is_preserved_without_live_focus_lookup() {
     assert_eq!(state.binding, target);
 }
 
-/// 失焦后的迟到提交不能被当作 Plain；只有重新聚焦后对应的新物理按键可开放一次提交。
+/// A late submission after a blur cannot be considered valid; only the new physical buttons that are focused again can be used for submission at that time.
 ///
 /// @author kongweiguang
 #[test]
@@ -131,7 +131,7 @@ fn blur_rejects_late_commit_until_matching_fresh_keydown() {
     assert!(!state.focus_loss_pending);
 }
 
-/// 新焦点开始新 composition 会建立新代次，失焦时的旧预编辑不会污染它。
+/// When a new focus starts a new composition, a new generation will be created. The old pre-edits from the time of the blur will not contaminate it.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn refocused_handler_can_start_a_new_composition() {
     );
 }
 
-/// 终端按键只接受完全相同的 session、owner 与重连代次，防止跨 Tab/split/Agent 路由。
+/// Terminal buttons only accept identical sessions, owners, and reconnect generations to prevent routing across tabs/splits/Agents.
 ///
 /// @author kongweiguang
 #[test]
@@ -187,7 +187,7 @@ fn focused_input_gate_requires_exact_binding_identity() {
     ));
 }
 
-/// 候选框投影拒绝旧 generation 和不匹配的快照 session，不能借用另一个 pane 光标。
+/// The candidate frame projection rejects old generations and mismatched snapshot sessions, preventing the use of another pane cursor.
 #[test]
 fn cursor_projection_requires_exact_binding_and_session() {
     let original = ui_binding("session-a", "tab-a", "pane-a", 4);
@@ -215,7 +215,7 @@ fn cursor_projection_requires_exact_binding_and_session() {
     ));
 }
 
-/// UTF-16 偏移不会切开 UTF-8 字符或 emoji surrogate pair，来回转换保持字符边界。
+/// In UTF-16 encoding, the offset does not break up UTF-8 characters or emoji surrogate pairs. Character boundaries are preserved during the conversion process.
 #[test]
 fn utf16_selection_round_trip_keeps_unicode_boundaries() {
     let text = "A😀中";
@@ -227,7 +227,7 @@ fn utf16_selection_round_trip_keeps_unicode_boundaries() {
     assert_eq!(utf16_range_to_bytes(text, 99..101), text.len()..text.len());
 }
 
-/// 失焦时若不存在未完成的 IME 组合，重新聚焦后直接提交的中文标点或死键不得被误吞。
+/// When there is a blur, if there are incomplete IME combinations present, the Chinese punctuation marks or dead keys that are submitted after re-focusing should not be misinterpreted.
 ///
 /// @author kongweiguang
 #[test]

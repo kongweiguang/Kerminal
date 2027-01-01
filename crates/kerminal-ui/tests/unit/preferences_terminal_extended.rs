@@ -1,4 +1,4 @@
-//! 扩展终端设置草稿与自定义色盘预览回归。
+//! Expand terminal settings to include draft and custom color palette preview features.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::preferences::{
     settings::{CustomTerminalColorScheme, TerminalBellMode, TerminalKeywordTriggerAction},
 };
 
-/// 真实设置快照经过草稿提交和持久格式往返后，新增字段不能被回执或默认值覆盖。
+/// After a real snapshot is submitted in draft format and then converted to the permanent format, any new fields cannot be overwritten by acknowledgments or default values.
 /// @author kongweiguang
 #[test]
 fn extended_terminal_settings_survive_draft_save_and_serialization() {
@@ -51,7 +51,7 @@ fn extended_terminal_settings_survive_draft_save_and_serialization() {
     assert_eq!(*draft.revision(), 2);
 }
 
-/// 选择内置色盘应撤销自定义引用，删除或切换后不能遗留指向错误色盘的预览。
+/// If you choose to use the built-in color palette, any custom references must be removed. After deletion or switching, no preview images that point to incorrect color palettes should remain.
 /// @author kongweiguang
 #[test]
 fn custom_palette_preview_and_builtin_selection_are_consistent() {

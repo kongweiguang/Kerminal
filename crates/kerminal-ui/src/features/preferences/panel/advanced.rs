@@ -1,7 +1,7 @@
-//! 通知、外部启动、传输与 Agent Launcher 偏好控件。
+//! Notification, external launch, transfer, and Agent Launcher preference controls.
 //!
-//! 统一复用 `crate::primitives::{SettingSection, SettingRow, FormBuilder, FormFieldSpec}` 与
-//! `layout` 限宽画布原语，消除旧版平行手写卡片、固定像素字号与重复开关/数值字段拼装。
+//! Uniformly reuse `crate::primitives::{SettingSection, SettingRow, FormBuilder, FormFieldSpec}` and the
+//! `layout` width-limited canvas primitives, eliminating the old parallel hand-written cards, fixed pixel font sizes, and repeated switch/number field assembly.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ use crate::features::preferences::{
     render_settings::{issue_row, settings_input},
 };
 
-/// 布尔开关行的声明式规格，集中管理元素 ID、双语文案与快照写入函数。
+/// Declarative spec of a boolean switch row, centralizing element IDs, bilingual copy, and snapshot write functions.
 ///
 /// @author kongweiguang
 struct ToggleSpec {
@@ -47,8 +47,8 @@ struct ToggleSpec {
 }
 
 impl PreferencesPanel {
-    /// 扩展选项只展示已有 typed 用例；设置事务错误交给共用固定区域，不随正文滚出视口。
-    /// 直接子项顺序需保持索引 4 指向 Agent Launcher，以对齐 `show_agent_launcher_settings` 跳转。
+    /// Extension options only show existing typed use cases; settings transaction errors go to the shared fixed area instead of scrolling out of view with the content.
+    /// Direct child order must keep index 4 pointing at Agent Launcher, aligning with the `show_agent_launcher_settings` jump.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn render_integrations(
@@ -531,7 +531,7 @@ impl PreferencesPanel {
             .into_any_element()
     }
 
-    /// 汇总外部协议加载、回读结果与平台支持态提示文案。
+    /// Aggregate the external protocol loading, read-back results, and platform-support hint copy.
     ///
     /// @author kongweiguang
     fn external_protocol_status_message(&self) -> SharedString {
@@ -583,7 +583,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// Agent Launcher 草稿只在普通输入框更新，直到明确添加才成为可持久化设置。
+    /// Agent Launcher drafts only update ordinary input boxes; they only become persistable settings after explicit addition.
     pub(super) fn update_custom_agent_text(
         &mut self,
         field: super::AgentLauncherTextField,
@@ -601,7 +601,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 自定义 Agent 仅通过 application 定义的身份构造器加入设置快照，不在 UI 生成 ID。
+    /// Custom Agents join the settings snapshot only through the application-defined identity constructor; no IDs are generated in the UI.
     pub(super) fn add_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_controls_locked() {
             return;
@@ -669,7 +669,7 @@ impl PreferencesPanel {
         self.settings_input_errors.remove("custom_agent");
     }
 
-    /// 删除已选中 launcher 时先回退到稳定内置项，避免保存悬空的 custom ID。
+    /// When deleting the selected launcher, first fall back to a stable built-in entry, avoiding saving a dangling custom ID.
     pub(super) fn remove_custom_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.settings_controls_locked() {
             return;
@@ -688,7 +688,7 @@ impl PreferencesPanel {
         );
     }
 
-    /// Agent 创建入口进入现有设置锚点，不重建草稿或改变其 revision。
+    /// The Agent creation entry navigates to the existing settings anchor without rebuilding the draft or changing its revision.
     ///
     /// @author kongweiguang
     pub fn show_agent_launcher_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -704,7 +704,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 将开关描述符切片批量渲染为声明式 `SettingRow` 列表，消除重复回调样板。
+/// Batch-render a slice of switch descriptors as declarative `SettingRow` lists, eliminating repeated callback boilerplate.
 ///
 /// @author kongweiguang
 fn render_toggle_rows(
@@ -732,7 +732,7 @@ fn render_toggle_rows(
         .collect()
 }
 
-/// 将数值字段批量装配为共享 `FormBuilder` 横向表单，统一标签列宽与输入框表面令牌。
+/// Batch-assemble numeric fields into the shared `FormBuilder` horizontal form, unifying label column width and input surface tokens.
 ///
 /// @author kongweiguang
 fn render_number_form<'a>(
@@ -750,7 +750,7 @@ fn render_number_form<'a>(
     )
 }
 
-/// 映射协议注册/注销按钮在空闲与进行中状态下的文案。
+/// Map the register/unregister protocol button copy in idle and in-progress states.
 ///
 /// @author kongweiguang
 fn protocol_action_label(
@@ -773,7 +773,7 @@ fn protocol_action_label(
     }
 }
 
-/// 内置启动器 key 与 application 用例共享同一 stable key 契约。
+/// Built-in launcher keys and application use cases share the same stable-key contract.
 fn builtin_agent_buttons(
     selected_agent: &str,
     locked: bool,
@@ -804,7 +804,7 @@ fn builtin_agent_buttons(
     .collect()
 }
 
-/// 以 stable enum 列出旧外部启动来源，禁用状态仅更新 settings 草稿。
+/// List legacy external-launch sources via a stable enum; disabled state only updates the settings draft.
 fn external_launch_sources() -> [(ExternalLaunchToolSetting, SharedString); 7] {
     [
         (ExternalLaunchToolSetting::Putty, "PuTTY".into()),

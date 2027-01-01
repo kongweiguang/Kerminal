@@ -1,4 +1,4 @@
-//! 提示符跳转使用当前快照中的真实 Shell 标记，视口边界与引擎规则一致。
+//! The prompt jumps to the real Shell marked in the current snapshot, with the viewport boundaries conforming to the engine rules.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_terminal::snapshot::TerminalPromptMarker;
 
 use super::adjacent_prompt_offset;
 
-/// 跳转采用最近的可滚动标记；向下没有更近标记时回到最新输出。
+/// The jump uses the nearest scrollable marker as the destination. If there are no closer markers below, then the system returns to the latest output.
 ///
 /// @author kongweiguang
 #[test]

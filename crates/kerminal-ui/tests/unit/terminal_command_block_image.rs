@@ -1,10 +1,10 @@
-//! 命令块图片导出边界测试；测试实现留在 src 之外。
+//! Tested the export boundary of command-block images; the test results show that they remain outside the src directory.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// SVG 文本必须转义 XML 分隔符，按既定规则清理控制字符，并保持可读文本。
+/// SVG text must be escaped using XML-specific delimiters. Control characters should be removed according to established rules, ensuring that the text remains readable.
 #[test]
 fn svg_text_escapes_markup_and_terminal_controls() {
     let escaped = escape_xml_text("<script a=\"&\">\0\u{1b}中文");
@@ -12,7 +12,7 @@ fn svg_text_escapes_markup_and_terminal_controls() {
     assert_eq!(escaped, "&lt;script a=&quot;&amp;&quot;&gt;� 中文");
 }
 
-/// XML 1.0 禁止的非字符不能穿过转义层进入 SVG 文档。
+/// Non-character data that is prohibited by XML 1.0 rules cannot be included in an SVG document through the escape layer.
 #[test]
 fn svg_text_replaces_xml_10_forbidden_noncharacters() {
     let escaped = escape_xml_text("a\u{fffe}\u{ffff}b");
@@ -21,7 +21,7 @@ fn svg_text_replaces_xml_10_forbidden_noncharacters() {
     assert!(escaped.chars().all(is_valid_xml_10_character));
 }
 
-/// 图片预览裁切必须落在 UTF-8 边界，并保留可见裁切标记。
+/// The image preview must be cropped to fit within the UTF-8 character range, and visible cropping markers should be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -34,7 +34,7 @@ fn svg_preview_truncates_at_utf8_boundary_and_marks_omission() {
     assert!(svg.contains("中"));
 }
 
-/// 非 ASCII 字符按终端显示列数裁切，宽字符不会使输出图像越过像素预算。
+/// Non-ASCII characters are truncated according to the number of columns displayed on the terminal. Wide characters will not cause the output image to exceed the pixel budget.
 #[test]
 fn dimensions_and_line_width_are_bounded_for_wide_text() {
     let line = truncate_line_columns(&"界🙂".repeat(200), MAX_COLUMNS);
@@ -45,7 +45,7 @@ fn dimensions_and_line_width_are_bounded_for_wide_text() {
     assert!(u64::from(width) * u64::from(height) <= MAX_PIXELS);
 }
 
-/// BGRA 到 PNG 的通道转换经真实解码验证，防止复制后红蓝反转。
+/// The channel conversion from BGR to PNG has been verified through real decoding, ensuring that the red and blue colors are not reversed after copying.
 #[test]
 fn bgra_encoder_produces_decodable_png_with_correct_channels() {
     let png = encode_bgra_png(&[0, 0, 255, 255], 1, 1).expect("one pixel encodes");
@@ -57,7 +57,7 @@ fn bgra_encoder_produces_decodable_png_with_correct_channels() {
     assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
 }
 
-/// 尺寸和源 buffer 不一致时拒绝编码，不能生成伪成功的坏图。
+/// If the dimensions do not match those of the source buffer, encoding will be rejected, and no successful output file can be generated.
 #[test]
 fn bgra_encoder_rejects_invalid_buffer_and_excessive_dimensions() {
     assert_eq!(
@@ -70,7 +70,7 @@ fn bgra_encoder_rejects_invalid_buffer_and_excessive_dimensions() {
     );
 }
 
-/// 文档只能从有限文本构造，空内容和超大原文都明确拒绝。
+/// Documents can only be constructed from limited amounts of text. Empty contents and overly long texts are clearly not allowed.
 #[test]
 fn svg_document_rejects_empty_and_oversized_input() {
     assert_eq!(

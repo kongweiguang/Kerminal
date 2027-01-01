@@ -1,4 +1,4 @@
-//! Root 终端右键菜单不会将旧 pane/generation 绑定改投当前焦点的回归测试。
+//! The right-click menu in the Root terminal does not reassign the old pane/generation to the current focus for regression testing.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::terminal_interaction::TerminalRightClickAction;
 use kerminal_domain::workspace::SplitDirection;
 use kerminal_terminal::{input::encode_input, snapshot::TerminalModes};
 
-/// 创建稳定 UI owner 样本；随机 opaque IDs 避免测试依赖生产命名约定。
+/// Created a stable UI owner sample; random opaque IDs are used to avoid any dependencies on production naming conventions during testing.
 ///
 /// @author kongweiguang
 fn binding() -> UiSessionBinding {
@@ -34,7 +34,7 @@ fn binding() -> UiSessionBinding {
     }
 }
 
-/// 同会话重连后 generation 已变化，旧 context menu action 必须被拒绝。
+/// After reconnecting to the same session, the state has changed. The old context menu actions must be rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -47,7 +47,7 @@ fn context_menu_rejects_a_binding_from_an_earlier_session_generation() {
     assert!(binding_matches_exactly(&expected, &expected));
 }
 
-/// pane identity 改变时即使 session 文本相同也不能把旧菜单操作送到新 pane。
+/// When the pane identity changes, even if the session text remains the same, the old menu operations cannot be transferred to the new pane.
 ///
 /// @author kongweiguang
 #[test]
@@ -62,7 +62,7 @@ fn context_menu_rejects_a_different_owner_for_the_same_session() {
     assert!(!binding_matches_exactly(&expected, &moved));
 }
 
-/// 清屏菜单保持旧版 Ctrl+L 输入语义，不删除本地 scrollback 或伪报视觉清屏。
+/// The screen clearing menu retains the old-style operation of pressing Ctrl+L to trigger the semantic clearing function. No local scrollbacks or visual artifacts are deleted during this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -73,7 +73,7 @@ fn clear_screen_menu_encodes_ctrl_l_for_the_captured_terminal() {
     );
 }
 
-/// 普通 Menu 右键不请求切换输入焦点；Paste 与 FocusOnly 才按设置显式改变焦点。
+/// For the regular Menu option, right-clicking doesn’t explicitly change the focus of the input element. Only when using Paste or FocusOnly does the focus actually change as intended.
 ///
 /// @author kongweiguang
 #[test]
@@ -89,7 +89,7 @@ fn menu_right_click_does_not_request_focus() {
     ));
 }
 
-/// 右键菜单的四向分屏动作都保留原 pane 和插入位置，且不再提供选主机入口。
+/// The four-way split pane actions in the right-click menu retain the original pane and insertion position, and no additional options for selecting hosts are provided.
 ///
 /// @author kongweiguang
 #[test]
@@ -121,7 +121,7 @@ fn split_menu_actions_keep_direction_and_source_pane() {
     );
 }
 
-/// 分屏动作触发异步焦点接管；其它菜单动作仍按各自已有的焦点策略执行。
+/// Split pane actions trigger asynchronous focus takeover; other menu actions continue to follow their existing focus policies.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn only_split_menu_actions_anchor_terminal_focus_before_handoff() {
     }
 }
 
-/// 清空历史动作必须锚定回原 binding 后执行，避免未聚焦分屏上的右键动作落到其它终端。
+/// Clearing historical actions must be performed after returning to the original binding, to prevent right-click actions on unfocused split panes from affecting other terminals.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,8 +169,10 @@ fn context_menu_target_anchor_covers_command_output_selection_and_scrollback_act
     }
 }
 
-/// 模态阻断必须先于焦点变更拒绝右键动作；菜单打开期间终端由运行态退入只读历史时，
-/// 只要同一 `UiSessionBinding` 的视图绑定仍有效就平滑回退到历史锚点。
+/// The modal block must occur before the right-click action is rejected due to focus change. When
+/// the terminal transitions from running state to read-only history during menu opening, it will
+/// smoothly return to the historical anchor point as long as the view binding with the same
+/// `UiSessionBinding` remains valid.
 ///
 /// @author kongweiguang
 #[test]

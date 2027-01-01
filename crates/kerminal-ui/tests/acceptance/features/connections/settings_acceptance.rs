@@ -1,11 +1,11 @@
-//! 隔离原生验收所需的只读表单裁切区域。
+//! Isolate the read-only form trimming area required for native acceptance testing.
 //!
 //! @author kongweiguang
 
 use super::ConnectionsPanel;
 
 impl ConnectionsPanel {
-    /// 读取实际滚动裁切区，确保验收只点击完整可见的生产控件。
+    /// Read the actual cut-off area of the scroll bar. Make sure that during acceptance, only those production controls that are fully visible are selected.
     ///
     /// @author kongweiguang
     pub(crate) fn settings_acceptance_local_editor_bounds(

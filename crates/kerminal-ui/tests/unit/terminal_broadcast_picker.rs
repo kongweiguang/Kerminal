@@ -1,4 +1,4 @@
-//! 广播目标选择器的真实控件、状态和取消交互回归。
+//! The real controls, states, and interaction cancellation of the broadcast target selector have regressed.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ struct BroadcastPickerHarness {
 }
 
 impl Render for BroadcastPickerHarness {
-    /// 保留生产选择器实体和键盘焦点，只替换真实终端服务的事件接收方。
+    /// Retain the production selector entity and keyboard focus, only replacing the event recipients of the actual terminal services.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -26,7 +26,7 @@ impl Render for BroadcastPickerHarness {
     }
 }
 
-/// 创建两项可用会话并记录操作意图，所有交互都经过真实 GPUI 控件。
+/// Create two available sessions and record the intentions of the operations. All interactions are conducted through real GPUI controls.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -78,7 +78,7 @@ fn fixture(
     (harness, first, second, visual)
 }
 
-/// 刷新布局和事件队列，确保下次点击命中当前帧的控件。
+/// Refresh the layout and event queue to ensure that the controls in the current frame are hit upon the next click.
 ///
 /// @author kongweiguang
 fn draw(visual: &mut VisualTestContext) {
@@ -87,7 +87,7 @@ fn draw(visual: &mut VisualTestContext) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 按真实控件边界发起鼠标点击，避免通过直接调用模拟选择结果。
+/// Trigger mouse clicks based on the actual boundaries of the controls, to avoid directly invoking simulated selection results.
 ///
 /// @author kongweiguang
 fn click(visual: &mut VisualTestContext, selector: &str) {
@@ -98,7 +98,7 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
     draw(visual);
 }
 
-/// 返回稳定的选择器实体，供断言真实交互之后的状态使用。
+/// Returns a stable selector entity for use after the assertion reflects the actual interaction.
 ///
 /// @author kongweiguang
 fn picker(
@@ -108,7 +108,7 @@ fn picker(
     visual.update(|_, app| harness.read_with(app, |harness, _| harness.picker.clone()))
 }
 
-/// 键盘可勾选目标，提交只发一次；失败保留选择，取消才清除草稿。
+/// The keyboard allows selecting targets, and submissions are only made once. If there is a failure, the selected items will be retained; only after cancellation will the draft be cleared.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -157,7 +157,7 @@ fn checkbox_keyboard_submit_failure_and_cancel_preserve_contract(cx: &mut TestAp
     });
 }
 
-/// 已选择的失效目标仍可被取消，不能因为刷新目录而改选另一会话。
+/// The selected invalid targets can still be canceled. You cannot change the selection to another session just by refreshing the directory.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -175,7 +175,7 @@ fn removed_target_remains_deselectable_after_refresh(cx: &mut TestAppContext) {
     visual.update(|_, app| assert!(picker.read(app).selected_targets().is_empty()));
 }
 
-/// 窄 pane 中提交和取消仍位于面板内；两项动作换行时不能相互遮挡。
+/// In the narrow pane, submitting and canceling actions are still within the panel; these two actions cannot overlap when they are displayed on different lines.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

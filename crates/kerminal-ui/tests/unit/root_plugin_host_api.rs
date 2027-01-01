@@ -1,11 +1,11 @@
-//! 桥接端口只接受原实例并把取消和关闭传到所属窗口。
+//! The bridging port only accepts data from the original instance and transmits cancel and close signals to the corresponding window.
 //!
 //! @author kongweiguang
 
 use super::*;
 use std::task::{Context as TaskContext, Waker};
 
-/// 只同步检查已知不会等待的结果，避免为端口测试创建额外运行时。
+/// Only those results that are known to not require waiting time are synchronized. This helps avoid creating additional runtime processes for port testing.
 fn ready<F: Future>(future: F) -> F::Output {
     let mut future = Box::pin(future);
     let mut context = TaskContext::from_waker(Waker::noop());
@@ -15,7 +15,7 @@ fn ready<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// 测试身份显式包含实例代次，以便重开后不会继承旧请求。
+/// The test identity explicitly includes the instance generation, so that when reopening, it will not inherit the old requests.
 fn identity(plugin: &PluginId, generation: u64) -> PluginViewIdentity {
     PluginViewIdentity {
         plugin: plugin.clone(),
@@ -25,7 +25,7 @@ fn identity(plugin: &PluginId, generation: u64) -> PluginViewIdentity {
     }
 }
 
-/// 一个桥接器的主窗口接收权只可被取走一次，避免窗口互相抢占。
+/// The “bridge” tool’s main window can only be acquired once, to prevent multiple windows from overlapping each other.
 #[test]
 fn main_window_receiver_can_be_taken_only_once() {
     let bridge = PluginUiBridge::new().unwrap();
@@ -33,7 +33,7 @@ fn main_window_receiver_can_be_taken_only_once() {
     assert!(bridge.take_receiver().is_err());
 }
 
-/// 应用传来的插件身份与实例不一致时立即拒绝，不得进入其他插件的窗口队列。
+/// If the plugin identifier sent by the application does not match that of the instance, the request should be immediately rejected. No other plugins should be allowed to access the window queue.
 #[test]
 fn mismatched_plugin_and_instance_are_rejected_before_enqueue() {
     let bridge = PluginUiBridge::new().unwrap();
@@ -51,7 +51,7 @@ fn mismatched_plugin_and_instance_are_rejected_before_enqueue() {
     assert_eq!(result.unwrap_err().code, error_code::INVALID_PARAMS);
 }
 
-/// 实例关闭会唤醒调用方并使旧请求失效，不能转发给新代次。
+/// When an instance is closed, the caller will be awakened, and the old requests will become invalid and cannot be forwarded to the new generation.
 #[test]
 fn closing_an_instance_cancels_its_pending_request() {
     let bridge = PluginUiBridge::new().unwrap();
@@ -85,7 +85,7 @@ fn closing_an_instance_cancels_its_pending_request() {
     assert_eq!(old.unwrap_err().code, error_code::STALE);
 }
 
-/// 调用方取消后，窗口持有的请求也会失效，避免迟到提交。
+/// After the caller cancels the request, the requests held by the window will also become invalid, preventing late submissions.
 #[test]
 fn token_cancellation_reaches_the_window_request() {
     let bridge = PluginUiBridge::new().unwrap();
@@ -108,7 +108,7 @@ fn token_cancellation_reaches_the_window_request() {
     assert!(!request.complete_with(|| Ok(json!({}))));
 }
 
-/// 无视图调用不能把需要用户交互的能力隐式绑定到当前窗口。
+/// Implicit binding of functionality that requires user interaction cannot be implemented using non-visual calls. This means that such functionalities cannot be seamlessly integrated into the current window without requiring additional user interaction.
 #[test]
 fn interactive_methods_require_an_explicit_instance() {
     let bridge = PluginUiBridge::new().unwrap();
@@ -120,7 +120,7 @@ fn interactive_methods_require_an_explicit_instance() {
     }
 }
 
-/// 剪贴板文本必须保留空字符串和多条文本的顺序，空内容不能被当作无文本。
+/// The clipboard text must maintain the order of empty strings and multiple pieces of text. Empty sections cannot be treated as having no text at all.
 #[test]
 fn clipboard_read_preserves_empty_and_multiple_text_entries() {
     assert_eq!(clipboard_text(None), None);
@@ -137,7 +137,7 @@ fn clipboard_read_preserves_empty_and_multiple_text_entries() {
     assert_eq!(clipboard_text(Some(item)), Some("a中".to_owned()));
 }
 
-/// 文件列表不属于文本，避免把本地文件路径隐式暴露为剪贴板字符串。
+/// File lists are not considered to be text data. Therefore, it’s important to avoid exposing local file paths as clipboard strings implicitly.
 #[test]
 fn clipboard_read_does_not_project_file_paths_as_text() {
     let item = ClipboardItem {

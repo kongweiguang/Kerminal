@@ -1,4 +1,4 @@
-//! 自定义终端色盘必须同时服务绘制和 OSC 命名色查询。
+//! The custom terminal color palette must support both color rendering capabilities and OSC color name querying functions.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_terminal::snapshot::{TerminalColor, TerminalRgb};
 
 use crate::theme::{terminal_palette_for_mode, terminal_palette_for_settings};
 
-/// 自定义色盘在浅色、深色和跟随系统时使用同一份语义色与 ANSI 色。
+/// The custom color palette uses the same set of semantic colors as well as ANSI colors, whether in light or dark tones, or when following the system’s settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,7 +58,7 @@ fn custom_palette_drives_rendering_and_osc_named_colors() {
     }
 }
 
-/// 自定义引用无效时整体回退预置色盘，避免渲染和查询混用不同主题。
+/// When the custom reference is invalid, the default color palette is used instead, to avoid mixing different themes during render and query processes.
 ///
 /// @author kongweiguang
 #[test]

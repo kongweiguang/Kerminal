@@ -1,4 +1,4 @@
-//! 文件传输完成投影必须尊重浏览中的 requested endpoint 和 panel generation。
+//! File transfer is complete. The projection must adhere to the specified endpoints and panel configurations during the browsing process.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_domain::{
 };
 use std::path::PathBuf;
 
-/// 固定 Local endpoint 表达，让导航竞态用例不依赖进程当前目录。
+/// Fix the expression of the Local endpoint, so that the race condition in navigation use cases does not depend on the current directory of the process.
 ///
 /// @author kongweiguang
 fn local(path: &str) -> FileEndpoint {
@@ -26,14 +26,14 @@ fn local(path: &str) -> FileEndpoint {
     }
 }
 
-/// 不同 HostId 即使展示相同路径，也必须保持独立的刷新范围。
+/// Even if different HostIds represent the same path, they must still maintain separate refresh ranges.
 ///
 /// @author kongweiguang
 fn remote(host_id: &HostId, path: &str) -> FileEndpoint {
     FileEndpoint::remote(host_id.clone(), path).expect("test remote path must be valid")
 }
 
-/// 构造领域摘要的实际公开字段形状，回执数只由测试显式指定。
+/// The actual number of fields for the summary in the construction domain is determined explicitly during testing.
 ///
 /// @author kongweiguang
 fn summary(
@@ -66,7 +66,7 @@ fn summary(
     summary
 }
 
-/// A→B 在途时 A 完成不能覆盖 B；B 后续完成必须命中 B 并重新读取 B。
+/// When the message is in transit from A to B, the completion of task A cannot cover task B. Therefore, once task B is completed, it is necessary to hit condition B and read the message again.
 ///
 /// @author kongweiguang
 #[test]
@@ -194,7 +194,7 @@ fn earlier_completion_does_not_regress_navigation_and_requested_completion_refre
     assert_eq!(committed_endpoint, local("A"));
 }
 
-/// 同一队列快照合并多个成功回执时只刷新当前 requested endpoint，重复快照不重复刷新。
+/// When multiple successful acknowledgments for the same snapshot are merged, only the current requested endpoint is refreshed. Repeated snapshots are not refreshed repeatedly.
 ///
 /// @author kongweiguang
 #[test]
@@ -290,7 +290,7 @@ fn merged_successes_refresh_requested_endpoint_once() {
     assert_eq!(pending_endpoint, Some(target));
 }
 
-/// 刷新同一 B endpoint 后旧代次回执仍不得清 pending；同代次错误 endpoint 也不能结束新请求。
+/// Even after refreshing the same B endpoint, the old generation receipts still remain pending; similarly, incorrect endpoints for the same generation cannot terminate new requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -324,7 +324,7 @@ fn stale_load_result_cannot_clear_new_pending_endpoint() {
     assert!(pending.is_none());
 }
 
-/// 失败中的明确提交回执只触发只读刷新，不改变提交未知状态或授权重试。
+/// A clear confirmation of the submission during a failed attempt only triggers a read-only refresh operation. It does not change the state of the submission, nor allows for retrying with unknown permissions.
 ///
 /// @author kongweiguang
 #[test]
@@ -391,7 +391,7 @@ fn confirmed_terminal_receipts_refresh_without_reinterpreting_outcome() {
     assert!(completed_transfer_refresh_directories(&current, &current).is_empty());
 }
 
-/// 队列尚无明确实际目标或提交回执时不能凭请求路径猜测刷新位置。
+/// The queue currently does not have a clear target or specific location for refresh operations. Therefore, it’s not possible to determine the refresh position based on the request path when submitting a request.
 ///
 /// @author kongweiguang
 #[test]
@@ -468,7 +468,7 @@ fn refresh_requires_terminal_status_actual_destination_and_receipt() {
     );
 }
 
-/// 同名远端路径必须绑定 HostId 和 POSIX 组件边界，目录后代按当前浏览目标回读。
+/// The remote path with the same name must be bound to HostId and POSIX component boundaries. Directory descendants are read-back according to the current browsing target.
 ///
 /// @author kongweiguang
 #[test]
@@ -521,7 +521,7 @@ fn directory_scope_refreshes_only_matching_host_and_descendants() {
     ));
 }
 
-/// 本机路径使用组件而非字符串前缀，并拒绝通过父目录段误判为目标树后代。
+/// The local path uses components rather than string prefixes. It also prevents misidentification of certain paths as being descendants of the parent directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -554,7 +554,7 @@ fn local_directory_scope_matches_component_boundaries() {
     ));
 }
 
-/// 文件只影响实际目标父目录，不能因相近名称或子目录而触发无关读取。
+/// The file only affects the actual parent directory of the target object. It cannot trigger unrelated reads due to similar names or sub-directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -584,7 +584,7 @@ fn file_scope_does_not_refresh_child_directories() {
     ));
 }
 
-/// 清理或丢帧后无法确定影响路径，已缓存和在途目录都必须重新读取。
+/// After cleaning or discarding frames, it becomes impossible to determine the affected path. Both cached and ongoing directories must be reloaded.
 ///
 /// @author kongweiguang
 #[test]
@@ -628,7 +628,7 @@ mod subscription_regressions {
     use super::super::action_test_support as support;
     use super::*;
 
-    /// 后端使用可靠提交屏障；可选的逐帧握手确保进度确实进入生产广播而非被 watch 合并。
+    /// The backend uses a reliable commit mechanism to ensure that progress is truly sent to the production broadcast, rather than being merged with other updates. Optional frame-by-frame handshakes can also be used to verify this.
     struct TestTransferBackend {
         flood: bool,
         observed_events: Arc<AtomicUsize>,
@@ -638,14 +638,14 @@ mod subscription_regressions {
 
     #[async_trait]
     impl TransferBackend for TestTransferBackend {
-        /// 测试只使用隔离端点，所有请求都由该唯一内存后端处理。
+        /// The test uses isolated endpoints exclusively; all requests are processed by this unique memory-based backend.
         ///
         /// @author kongweiguang
         fn supports(&self, _: &TransferRequest) -> bool {
             true
         }
 
-        /// 先逐帧确认校验唤醒，再等待测试释放真实提交，便于观察读目录次数。
+        /// First, verify the validity of each frame individually. Then, wait for the test to complete and allow the actual submission to take place. This makes it easier to observe the number of times the directory was read.
         ///
         /// @author kongweiguang
         async fn execute(
@@ -700,7 +700,7 @@ mod subscription_regressions {
         }
     }
 
-    /// 让 GPUI 和其独立 Tokio runtime 交替推进，直到真实文件端口看到指定回读次数。
+    /// Let the GPUI and its independent Tokio runtime proceed alternately, until the actual file port reaches the specified number of read-back operations.
     ///
     /// @author kongweiguang
     fn pump_until_reads(
@@ -719,7 +719,7 @@ mod subscription_regressions {
         assert_eq!(reads.load(Ordering::Acquire), expected);
     }
 
-    /// 活 worker 的退出与终态发布分离，等待完整收尾后才允许测试历史容量裁剪。
+    /// The exit of active workers is separated from the release of final states. Testing the clipping of historical capacity is only allowed after a complete cleanup is completed.
     ///
     /// @author kongweiguang
     async fn wait_settled(service: &TransferService, id: &TransferId) {
@@ -743,7 +743,7 @@ mod subscription_regressions {
         .expect("transfer settles");
     }
 
-    /// 多千次已确认广播经过 FilesPane 订阅时不读取目录，随后真正提交只读取一次。
+    /// After multiple thousand-time confirmed broadcasts, the data is not read from the directory during the subscription phase of the FilesPane. Only once during the actual submission process is the data read.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]
@@ -837,7 +837,7 @@ mod subscription_regressions {
             .expect("queue shutdown");
     }
 
-    /// 容量裁剪与新提交在同一快照被观察时，只发起一次保守目录回读。
+    /// When capacity clipping and newly submitted data are observed in the same snapshot, only one read-back of the conservative directory is performed.
     ///
     /// @author kongweiguang
     #[gpui_kit::test]

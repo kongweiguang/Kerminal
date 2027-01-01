@@ -1,4 +1,4 @@
-//! 片段目录查询与弹层生命周期；所有读写仍由 CommandsService 和其应用用例完成。
+//! Query of segment directory and popover lifecycle; all read and write operations are still handled by CommandsService and its application use cases.
 //!
 //! @author kongweiguang
 
@@ -30,8 +30,11 @@ use super::{
 
 const SNIPPET_PAGE_SIZE: usize = 100;
 
-/// 收藏回执只受精确来源和 ID 的写入门禁约束，不受异步目录查询或筛选代次影响。
-/// 成功时先更新当前仍可见的行，避免新目录页返回前用户根据旧星标再次提交错误的目标值。
+/// The collection of receipts is only subject to the constraints of precise source and ID entry in
+/// the gate. It is not affected by asynchronous directory queries or filtering of generations. In
+/// case of success, the currently visible rows are updated first, to prevent users from submitting
+/// incorrect target values based on the old starred status before the new directory page is
+/// returned.
 ///
 /// @author kongweiguang
 fn finish_snippet_favorite_request(
@@ -61,7 +64,7 @@ fn finish_snippet_favorite_request(
     }))
 }
 
-/// 重试只撤下原片段的收藏错误，且仅在状态条仍显示收藏错误时替换它，避免清除其他操作反馈。
+/// Retries only corrects the error related to the deletion of the original segment. Retry operations are performed only when the status bar still displays an error message, thereby avoiding the removal of other relevant feedback messages.
 ///
 /// @author kongweiguang
 fn clear_snippet_favorite_error(
@@ -86,7 +89,7 @@ fn clear_snippet_favorite_error(
     }
 }
 
-/// 并发收藏失败需要同时可见；同一条目的新错误覆盖旧错误，避免重复堆积。
+/// Failed to add items to favorites simultaneously. It is necessary for these items to be visible at the same time. Any new errors related to the same item should overwrite the old errors, preventing duplicate entries from being created.
 ///
 /// @author kongweiguang
 fn record_snippet_favorite_error(
@@ -109,14 +112,14 @@ fn record_snippet_favorite_error(
     );
 }
 
-/// 敏感命令只允许预览或填入终端，不进入系统剪贴板；按钮和处理函数共用此门禁。
+/// Sensitive commands can only be previewed or entered in the terminal, and cannot be copied to the system clipboard. The button and processing functions share this feature of the gate.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_preview_copy_is_allowed(sensitive: bool) -> bool {
     !sensitive
 }
 
-/// 只接管目录局部的 `/` 与 Ctrl/Cmd+F；修饰键组合不会被误当成普通搜索入口。
+/// Only the `/` section of the directory is accessed. The Ctrl/Cmd+F key combination is not used as a regular search entry. This prevents any confusion between this function and standard search mechanisms.
 ///
 /// @author kongweiguang
 pub(super) fn is_snippet_search_shortcut(
@@ -133,7 +136,7 @@ pub(super) fn is_snippet_search_shortcut(
     (key == "/" && !command_modifier) || (key.eq_ignore_ascii_case("f") && command_modifier)
 }
 
-/// 复制后台读回前同时核对目录 revision 与展示定义，避免把更新后的命令伪装成旧行内容。
+/// Before copying the content back to the background, it’s necessary to verify the revision numbers of the directories and ensure that the displayed content matches the actual state of the files. This helps prevent updating incorrect commands, thereby avoiding the risk of misplacing updated commands as part of the old content.
 ///
 /// @author kongweiguang
 fn snippet_copy_snapshot_matches(
@@ -154,7 +157,7 @@ fn snippet_copy_snapshot_matches(
     }
 }
 
-/// 保存结果未知时固定来源身份和新定义正文，后续只能核对该候选。
+/// When the saved results are unknown, it is necessary to retain the original source identity and the newly defined text. Only then can the candidates be verified later on.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -163,7 +166,7 @@ pub(super) struct PendingBuiltinSnippetCopy {
     expected_definition: SnippetDefinition,
 }
 
-/// 列表展开只记录精确来源与加载反馈；定义、变量输入和运行计划继续由 CommandsView 唯一持有。
+/// The list only records precise sources and loading feedback. Definitions, variable inputs, and execution plans are still exclusively managed by CommandsView.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -178,7 +181,7 @@ pub(super) enum SnippetInlinePreview {
     },
 }
 
-/// 标题动作只切换内联投影、复用当前详情，或精确读取另一个目录项。
+/// The title action can only switch between inline projection, reuse current details, or precisely retrieve information from another directory entry.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,7 +192,7 @@ enum SnippetPreviewToggleAction {
 }
 
 impl SnippetInlinePreview {
-    /// 查询切换或加载失败后，旧条目仍不能借用新条目的详情数据。
+    /// After the query or loading fails, the old entry still cannot borrow the detailed data of the new entry.
     pub(super) fn matches_key(&self, key: &SnippetPreferenceKey) -> bool {
         match self {
             Self::Collapsed => false,
@@ -198,7 +201,7 @@ impl SnippetInlinePreview {
         }
     }
 
-    /// 同一片段只改展开状态；运行时变量和定义草稿仍属于当前实体，不进入离开门禁。
+    /// The same segment can only be changed in its expanded state; during runtime, variables and definitions still belong to the current entity, and do not exit the gate.
     ///
     /// @author kongweiguang
     fn toggle_action(
@@ -215,14 +218,14 @@ impl SnippetInlinePreview {
         }
     }
 
-    /// 异步预览只在仍等待同一来源键时接收；收起或切走后旧回执不能安装旧详情。
+    /// Asynchronous preview is only available when there are still messages waiting to be processed from the same source. After the preview is dismissed or replaced, any old notifications cannot be restored.
     ///
     /// @author kongweiguang
     pub(super) fn is_loading_key(&self, key: &SnippetPreferenceKey) -> bool {
         matches!(self, Self::Loading(current) if current == key)
     }
 
-    /// 成功加载必须来自当前精确键，折叠或切换后的迟到回执不重新展开预览。
+    /// The successful loading requires the data to come from the current exact key. Postponed receipts that have been folded or switched will not be re-rendered in preview mode.
     ///
     /// @author kongweiguang
     fn finish_loading(&mut self, key: &SnippetPreferenceKey, result: Result<(), String>) -> bool {
@@ -239,7 +242,7 @@ impl SnippetInlinePreview {
         true
     }
 
-    /// 成功的精确读取更新选中详情；若当前展开项已切换，则隐藏不匹配的表单投影。
+    /// Successfully read the details of the selected updates. If the current item has been switched, then the forms that do not match the criteria will be hidden.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_loaded_key(&mut self, loaded_key: &SnippetPreferenceKey) {
@@ -256,7 +259,7 @@ impl SnippetInlinePreview {
     }
 }
 
-/// 一次目录请求的不可变票据；旧回执必须同时匹配查询与页面代次。
+/// An immutable ticket for a single directory request; the old receipt must match both the query and the page generation.
 #[derive(Clone)]
 struct SnippetPageRequestTicket {
     page_generation: u64,
@@ -264,7 +267,7 @@ struct SnippetPageRequestTicket {
     cancellation: CancellationToken,
 }
 
-/// 为替换查询或 continuation 建立请求票据；替换会取消旧请求，加载更多则拒绝并发。
+/// Create a request ticket for replacing queries or continuations; replacement will cancel the old request, while loading more will reject concurrency.
 ///
 /// @author kongweiguang
 fn begin_snippet_page_request(
@@ -292,7 +295,7 @@ fn begin_snippet_page_request(
     })
 }
 
-/// 旧页回执不能清除新请求的 loading 或替换其结果。
+/// Old page receipts cannot be cleared, nor can new requests’ loading processes be replaced.
 ///
 /// @author kongweiguang
 fn is_current_snippet_page_request(
@@ -305,7 +308,7 @@ fn is_current_snippet_page_request(
         && !ticket.cancellation.is_cancelled()
 }
 
-/// 完成回执仅释放与自身代次匹配的请求槽。
+/// The completed receipt only releases the request slots that match the current generation.
 ///
 /// @author kongweiguang
 fn finish_snippet_page_request(
@@ -323,7 +326,7 @@ fn finish_snippet_page_request(
     true
 }
 
-/// 只有当前筛选与最近成功页一致时，才允许继续分页或复用旧游标。
+/// Pagination can only be continued or the previous cursor can be reused, if the current filter matches the most recent successful results.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_page_matches_filter(
@@ -335,7 +338,7 @@ pub(super) fn snippet_page_matches_filter(
     loaded_section == Some(section) && loaded_query == Some(query)
 }
 
-/// 查询未成功覆盖当前筛选时，保留的旧行必须标成不可操作的过期投影。
+/// If the query fails to successfully overwrite the currently filtered rows, those rows that remain should be marked as “invalid” or “no longer usable”.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_page_is_stale(
@@ -350,7 +353,7 @@ pub(super) fn snippet_page_is_stale(
         || (has_error && !retrying_continuation)
 }
 
-/// 仅成功查询后的空页能显示“无匹配”；请求中或失败时必须展示加载/错误状态。
+/// Only for empty pages after successful queries will the message “No matches found” be displayed. In case of a failed request, it’s necessary to display an indication of loading or error status.
 ///
 /// @author kongweiguang
 pub(super) fn should_show_snippet_empty_state(
@@ -362,10 +365,10 @@ pub(super) fn should_show_snippet_empty_state(
     item_count == 0 && !loading && !has_error && loaded_filter_matches
 }
 
-/// 新成功页整体替换或追加，并一次性更新游标、筛选身份与错误投影。
+/// The new success page has been completely replaced or added to the system. Additionally, all cursors, filtering conditions, and error messages have been updated in one go.
 ///
 /// @author kongweiguang
-/// 一次成功页回执需要更新的列表投影；把同一视图状态放在一起避免长参数链。
+/// The list of pages that require updating for successful notifications needs to be organized properly. It’s important to group similar views together to avoid long chains of parameters.
 ///
 /// @author kongweiguang
 struct SnippetPageSuccessState<'a, T> {
@@ -378,7 +381,7 @@ struct SnippetPageSuccessState<'a, T> {
     retry_cursor: &'a mut Option<SnippetCatalogCursor>,
 }
 
-/// 页面值与发起请求时的过滤身份一起保存，迟到页面不会借用当前筛选条件。
+/// The page values are saved together with the filtering identities when a request is initiated. Late pages will not borrow the current filtering conditions.
 ///
 /// @author kongweiguang
 struct SnippetPageSuccess<T> {
@@ -390,7 +393,7 @@ struct SnippetPageSuccess<T> {
     append: bool,
 }
 
-/// 根据原请求身份应用成功页，续页追加、第一页替换，并只清理该页反馈状态。
+/// According to the information from the original request page, additional pages should be added, and the first page should be replaced. Only the feedback status of that page needs to be cleared.
 ///
 /// @author kongweiguang
 fn apply_snippet_page_success<T>(
@@ -410,7 +413,7 @@ fn apply_snippet_page_success<T>(
     *state.retry_cursor = None;
 }
 
-/// 失败只更新错误与精确重试位置，已成功展示的目录页继续保留。
+/// Falls only update error messages and precise retry locations. The directory pages that have been successfully displayed will continue to be retained.
 ///
 /// @author kongweiguang
 fn record_snippet_page_failure(
@@ -423,10 +426,13 @@ fn record_snippet_page_failure(
     *retry_cursor = failed_cursor;
 }
 
-/// 收藏由 origin+id 定位，避免同名内置与用户片段产生跨来源写入。
+/// Caches are organized based on the `origin+id` identifier, to prevent conflicts between built-in segments with the same name and user-generated content. This ensures consistent data management across different sources.
 impl CommandsView {
-    /// 配置变更、导入、片段保存/删除与内置副本确认等写入完成后统一重置游标并替换当前查询，
-    /// 防止旧页回调覆盖新目录；普通切换终端不经过这里，避免重读与 session 无关的目录。
+    /// After various operations such as configuration changes, data imports, segment
+    /// saving/deletion, and confirmation of built-in copies are completed, the cursor is reset
+    /// uniformly, and the current query is replaced. This prevents old pages from overwriting new
+    /// directories. For regular terminal switches, this process is skipped to avoid rereading
+    /// directories that have nothing to do with the current session.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_snippet_page(&mut self, cx: &mut Context<Self>) {
@@ -439,7 +445,7 @@ impl CommandsView {
         self.load_snippet_page(None, cx);
     }
 
-    /// 输入变化会取消在途页请求并从新过滤条件的第一页开始，迟到结果由代次丢弃。
+    /// The input change will cancel the ongoing page requests and start filtering from the first page again. Late results will be discarded by the generation.
     ///
     /// @author kongweiguang
     pub(super) fn schedule_snippet_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -456,8 +462,9 @@ impl CommandsView {
         self.load_snippet_page(None, cx);
     }
 
-    /// 程序赋值不产生 InputEvent::Change，因此值变化后显式复用查询代次与取消路径。
-    /// 相同值直接返回，避免清空或外部同步重复重启同一个请求。
+    /// Program assignment does not generate InputEvent::Change, so after the value changes, the
+    /// generation and cancel paths are explicitly reused. The same value is returned directly to
+    /// avoid clearing or external synchronization causing the same request to restart repeatedly.
     ///
     /// @author kongweiguang
     pub fn set_snippet_query(
@@ -474,7 +481,7 @@ impl CommandsView {
         self.schedule_snippet_query(query, cx);
     }
 
-    /// 切换目录区段时清除 continuation 并撤销尚未完成的新建意图；应用层会对非空 query 使用全目录搜索。
+    /// When switching between directory sections, any ongoing operations are canceled, and any unfinished creation efforts are also aborted. The application layer will perform a full search across all directories for queries that still have data to be processed.
     ///
     /// @author kongweiguang
     pub fn select_snippet_catalog_section(
@@ -497,7 +504,7 @@ impl CommandsView {
         self.load_snippet_page(None, cx);
     }
 
-    /// 请求边界核对代次并串行续读右栏目录；读取错误只在目录内呈现一次，不占用全局状态条。
+    /// Request the generation to verify the right rail directory; errors encountered during reading are only reported once within the directory, and do not occupy the global status bar.
     ///
     /// @author kongweiguang
     pub(super) fn load_snippet_page(
@@ -506,7 +513,7 @@ impl CommandsView {
         cx: &mut Context<Self>,
     ) {
         let append = cursor.is_some();
-        // continuation 只能串行加载；第一页则必须替换旧过滤请求，不能被 loading 锁吞掉。
+        // Continuation can only be loaded serially. The first page must replace the old filter requests, and cannot be blocked by the loading lock.
         let Some(ticket) = begin_snippet_page_request(
             &mut self.snippet_page_generation,
             self.snippet_query_generation,
@@ -579,7 +586,7 @@ impl CommandsView {
                                 append,
                             },
                         );
-                        // main 的右栏展示完整目录；使用既有分页串行续读，不从 render 发起 I/O。
+                        // The right rail displays the complete directory; pagination is used for sequential reading, and no I/O is initiated from the render process.
                         if view.compact_layout
                             && let Some(next) = view.snippet_next_cursor.clone()
                             && Some(&next) != failed_cursor.as_ref()
@@ -621,7 +628,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 仅在当前页仍有 continuation 时追加；重复点击不会并行读取同一页。
+    /// It will only be added if there is still content continuing on the current page. Repeated clicks will not cause the same page to be read concurrently.
     ///
     /// @author kongweiguang
     pub fn load_more_snippets(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -643,7 +650,7 @@ impl CommandsView {
         self.load_snippet_page(Some(cursor), cx);
     }
 
-    /// 只接受当前 pane binding 下成功覆盖当前筛选的真实目录页；成功空页也是有效结果。
+    /// Only those true directory pages that successfully override the current filters under the current pane binding will be accepted as valid results. Even empty pages that meet the criteria are considered valid results.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -664,7 +671,7 @@ impl CommandsView {
             )
     }
 
-    /// 重试失败查询；若失败的是 continuation，只重试该游标，不清除已成功的前页。
+    /// Retries failed queries. If the failure occurs during the execution of a continuation, only that particular cursor will be retried, without canceling any successfully processed pages.
     ///
     /// @author kongweiguang
     pub fn retry_snippet_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -691,8 +698,10 @@ impl CommandsView {
         self.load_snippet_page(retry_cursor, cx);
     }
 
-    /// 复制已显示的精确定义模板；读回时复核 revision，避免把后台新版本当成当前行内容。
-    /// 常规成功保持安静，不再向底部状态条写常驻提示。
+    /// Copies the displayed detailed template definitions. During read-back operations, revisions
+    /// are verified to ensure that the new version from the backend is not mistakenly used as the
+    /// current content of the row. For normal operations, no additional notifications will be
+    /// displayed in the bottom status bar.
     ///
     /// @author kongweiguang
     pub(super) fn copy_snippet(&mut self, key: SnippetPreferenceKey, cx: &mut Context<Self>) {
@@ -771,7 +780,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 复制操作保留模板语义，不为剪贴板生成或缓存一次运行预览。
+    /// The copy operation preserves the semantics of the template. No preview is generated or cached for future use.
     ///
     /// @author kongweiguang
     pub(super) fn copy_snippet_inline_preview(
@@ -782,8 +791,10 @@ impl CommandsView {
         self.copy_snippet(key, cx);
     }
 
-    /// 复制只展开当前表单中的非敏感命令；处理函数复核变量校验与敏感状态，避免绕过限制。
-    /// 常规成功保持安静，错误仅写当前可见表面。
+    /// The replication only expands those commands in the current form that are not sensitive. The
+    /// processing function checks variables and identifies sensitive states to prevent any attempts
+    /// to bypass these restrictions. For normal operations, there is no need for additional
+    /// notifications; errors are only reported on the surface level that is currently visible.
     ///
     /// @author kongweiguang
     pub(super) fn copy_snippet_preview(
@@ -838,7 +849,7 @@ impl CommandsView {
         cx.write_to_clipboard(ClipboardItem::new_string(rendered.command));
         cx.notify();
     }
-    /// 将当前只读内置定义另存为新的用户定义；创建 CAS 与精确读回避免覆盖或盲目重试。
+    /// Save the current read-only built-in definitions as new user-defined definitions. Create CAS structures and ensure precise readbacks to avoid overwriting or unnecessary retries.
     ///
     /// @author kongweiguang
     pub(super) fn save_builtin_snippet_as_user(
@@ -934,7 +945,7 @@ impl CommandsView {
                     service.save_snippet_versioned(save_definition, None).await
                 })
                 .await;
-            // executor 收到任务 panic 或端口返回未知时也只能读回固定 ID，不能重发创建。
+            // When the executor receives a panic from the task or receives unknown responses from the port, it can only retrieve the fixed ID. It cannot reissue the creation request.
             let result = if let Err(error) = save_result {
                 if error.public_code() == PublicErrorCode::OutcomeUnknown {
                     let readback_expected = expected_definition.clone();
@@ -982,7 +993,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只读取保存回执未知时预留的 ID；该分支永不再次调用创建端口。
+    /// Only the ID of the reserved resource is read, as well as the information related to the receipt of the request. This branch will never be used again to create new ports.
     ///
     /// @author kongweiguang
     fn reconcile_builtin_snippet_copy(
@@ -1036,15 +1047,15 @@ impl CommandsView {
                                 cx,
                             );
                             view.reload_panel(PanelReload::Session, cx);
-                            // 用户副本已确认，目录条目发生变化；整页重读不再覆盖片段页。
+                            // The user copy has been confirmed, and the directory entries have changed. The entire page is read again, and no more fragments are overwritten.
                             view.refresh_snippet_page(cx);
                         }
                         Err(error) => {
                             if builtin_copy_failure_may_have_created_item(error.public_code()) {
-                                // 副本可能已创建但暂未读到，目录需显示真实状态；取消/确定性失败不重读。
+                                // The copy may have been created, but it has not yet been read. The directory needs to display the actual status. Cancellations/deterministic failures will not be retried.
                                 view.refresh_snippet_page(cx);
                             }
-                            // 读回失败或暂未出现都不能证明原提交失败，因此继续保留 ID。
+                            // Whether the read operation fails or not doesn’t necessarily mean that the original submission was unsuccessful. Therefore, the ID should be kept for future reference.
                             view.set_snippet_feedback(error.public_message().to_owned(), cx);
                         }
                     }
@@ -1056,7 +1067,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 创建结果必须是同 ID、同正文且带用户文件 revision，才可解除未知状态。
+    /// The created result must have the same ID, identical text content, and include the user’s file revision. Only in this case can it be removed from the unknown state list.
     ///
     /// @author kongweiguang
     fn finish_builtin_snippet_copy(
@@ -1087,7 +1098,7 @@ impl CommandsView {
                     ),
                     cx,
                 );
-                // 回执表明已存在一个副本，目录以真实状态为准。
+                // The receipt indicates that there is already one copy available. The directory status is based on the actual situation.
                 self.refresh_snippet_page(cx);
             }
             Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
@@ -1099,7 +1110,7 @@ impl CommandsView {
                     ),
                     cx,
                 );
-                // 结果未知时副本可能已写入，目录需回读真实状态。
+                // When the result is unknown, the copy may have been written to. The actual state of the directory needs to be determined by reading-back the data.
                 self.refresh_snippet_page(cx);
             }
             Err(error) => {
@@ -1107,29 +1118,32 @@ impl CommandsView {
                 self.snippet_saving = false;
                 self.set_snippet_feedback(error.public_message().to_owned(), cx);
                 if builtin_copy_failure_may_have_created_item(error.public_code()) {
-                    // 基础设施/超时同样可能已写入副本；只回读目录，不重放创建。
+                    // The infrastructure/timeout may also have been written to the replica; only the directory is read-back, and the creation is not replayed.
                     self.refresh_snippet_page(cx);
                 }
             }
         }
     }
 
-    /// 供渲染层把未知回执动作标成“核对”，避免用户误以为会创建第二个副本。
+    /// It is recommended that the render layer mark the unknown acknowledgment actions as "verified" to prevent users from mistakenly thinking that a second copy will be created.
     ///
     /// @author kongweiguang
     pub(super) fn builtin_copy_requires_reconciliation(&self) -> bool {
         self.pending_builtin_copy.is_some()
     }
 
-    /// 替换复制请求时取消旧任务，防止迟到结果覆盖更近的用户选择。
+    /// Cancel the old task when replacing the copy request, to prevent late results from overwriting more recent user choices.
     ///
     /// @author kongweiguang
     fn begin_snippet_copy(&mut self) -> crate::primitives::RequestTicket {
         self.snippet_copy_request.begin()
     }
 
-    /// 收藏写入按 origin+ID 独立排重，完成后刷新当前筛选，不因查询切换丢弃真实回执。
-    /// 成功回执先更新行内星标；失败只清除对应请求并保留可见反馈，不伪造收藏成功。
+    /// For saved items, duplicates are identified based on the combination of “origin” and “ID”.
+    /// After the process is completed, the current filter settings will be refreshed. No real
+    /// receipts will be discarded due to changes in query conditions. Successful receipts will be
+    /// marked with a special icon within the row; failed requests will only be cleared, with any
+    /// available feedback remaining intact. No fake success notifications will be generated.
     ///
     /// @author kongweiguang
     pub fn set_snippet_favorite(
@@ -1196,7 +1210,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 精确按来源打开详情；脏稿门禁保留完整 key 并重新显示编辑器，让关闭弹层后的决策仍可见。
+    /// Open the details precisely based on the source; keep the complete key of the dirty draft gate and re-display the editor, so that the decisions made after closing the popover can still be seen.
     ///
     /// @author kongweiguang
     pub fn open_snippet_key(
@@ -1239,7 +1253,7 @@ impl CommandsView {
         self.load_snippet_key(key, true, false, window, cx);
     }
 
-    /// 标题用于展开列表内预览；编辑表单仍是显式动作，脏草稿沿用原有保存/放弃/取消门禁。
+    /// The title is used to preview the list; editing the form still involves explicit actions. The dirty drafts continue to follow the original save/cancel gate rules.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_snippet_preview(
@@ -1292,7 +1306,7 @@ impl CommandsView {
         self.load_snippet_key(key, false, true, window, cx);
     }
 
-    /// 失败反馈只重试原来的精确来源键，不把当前选中项或其它来源当作替代结果。
+    /// In case of failure, only the original source key will be retried. The currently selected item or other sources will not be considered as alternative results.
     ///
     /// @author kongweiguang
     pub(super) fn retry_snippet_preview(
@@ -1321,7 +1335,7 @@ impl CommandsView {
         self.load_snippet_key(key, false, true, window, cx);
     }
 
-    /// Inline action 必须仍指向同一 origin+id，不能因目录同名或加载结果改变选中目标。
+    /// The Inline action must still point to the same origin+id. The selected target cannot be changed due to identical names in the directory or changes in the loading results.
     ///
     /// @author kongweiguang
     pub(super) fn selected_snippet_matches_key(&self, key: &SnippetPreferenceKey) -> bool {
@@ -1331,9 +1345,12 @@ impl CommandsView {
         })
     }
 
-    /// 加载 exact catalog identity；内联预览只在仍为该键的 Loading 时接收回执，避免折叠后迟到内容覆盖选择。
-    /// 用户项继续用文件 revision，内置项保持只读。
-    /// 读取进度交给行尾图标；预览失败由原行提供重试，避免同一错误又挤出底部状态条。
+    /// The loading of exact catalog identities is performed automatically. Inline previews only
+    /// receive notifications during the loading process, ensuring that late-generated content does
+    /// not overwrite selected items. User-defined items continue to use file revisions, while
+    /// built-in items remain read-only. Reading progress is indicated by icons at the end of each
+    /// line. If the preview fails, the original line will be used for retrying, preventing the same
+    /// error from appearing multiple times in the status bar.
     ///
     /// @author kongweiguang
     pub(super) fn load_snippet_key(
@@ -1442,15 +1459,16 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 根级弹层只报告可见性变化；关闭时同时撤销未完成的命令预填，阻止迟到结果重开编辑器。
-    /// 草稿、revision 与输入实体始终留在同一个 CommandsView 中。
+    /// The root-level popover only reports changes in visibility. When it is turned off, unfinished
+    /// command previews are also canceled, preventing late results from reopening the editor.
+    /// Draft, revision, and input entities always remain in the same CommandsView.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_editor_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.set_snippet_editor_open_with_focus(open, false, cx);
     }
 
-    /// 可见性事件携带 Fill 专用焦点意图，避免模态关闭后焦点仍停在隐藏的变量输入框。
+    /// Visibility events carry instructions related to focusing on specific elements, thereby preventing the focus from remaining fixed on hidden variable input fields after the modal window is closed.
     ///
     /// @author kongweiguang
     fn set_snippet_editor_open_with_focus(
@@ -1477,14 +1495,14 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 读取同一实体中的弹层开关，不从 Root 保存第二份编辑状态。
+    /// Read the popover switch in the same entity, and do not save the second edit state from the Root.
     ///
     /// @author kongweiguang
     pub fn snippet_editor_open(&self) -> bool {
         self.snippet_editor_open
     }
 
-    /// 根工作台只挂这一份已存在的编辑表单，不另建输入实体或 modal 草稿。
+    /// The root workspace only displays this existing editing form; no additional input forms or modal versions are created.
     ///
     /// @author kongweiguang
     pub(crate) fn render_snippet_editor_modal(
@@ -1496,7 +1514,7 @@ impl CommandsView {
         self.render_snippet_dialog_content(theme, window, cx)
     }
 
-    /// 弹层打开后一次性聚焦标题输入；不在每次重绘时抢回终端焦点。
+    /// After the popover opens, the title can be focused on in one go; the terminal focus is not reclaimed every time it is redrawn.
     ///
     /// @author kongweiguang
     pub fn focus_snippet_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1518,7 +1536,7 @@ impl CommandsView {
         }
     }
 
-    /// Fill 后只在历史区已选中且编辑器已关闭时聚焦现有命令输入实体。
+    /// After filling, the focus will only be on the selected items in the history area when the editor is closed.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_command_draft(
@@ -1534,7 +1552,7 @@ impl CommandsView {
         true
     }
 
-    /// Escape 分派实际最上层弹框，导入的提交门禁不能被编辑器关闭路径绕过。
+    /// The Escape function is used to dispatch the top-level pop-up window. The imported submission gate cannot be bypassed by the editor.
     ///
     /// @author kongweiguang
     pub fn handle_snippet_editor_escape(&mut self, cx: &mut Context<Self>) {
@@ -1547,21 +1565,21 @@ impl CommandsView {
         }
     }
 
-    /// 只隐藏编辑器；保存、删除确认和切换决策未完成时不允许绕过既有状态机。
+    /// Only the editor is hidden; it is not possible to bypass the existing state machine when saving, deleting, confirming decisions, or switching between them.
     ///
     /// @author kongweiguang
     pub fn close_snippet_editor(&mut self, cx: &mut Context<Self>) {
         self.close_snippet_editor_with_focus(false, cx);
     }
 
-    /// Fill 关闭弹层沿用同一保存/删除/切换门禁，但把焦点返回意图交给历史命令输入框。
+    /// When the gate is closed, the same save/delete/switch gate mechanism is used, but the focus is transferred back to the history command input box.
     ///
     /// @author kongweiguang
     pub(super) fn close_snippet_editor_for_fill(&mut self, cx: &mut Context<Self>) {
         self.close_snippet_editor_with_focus(true, cx);
     }
 
-    /// 普通关闭恢复原焦点，只有 Fill 请求才把焦点意图改投到命令草稿。
+    /// When the focus is normally set back to its original state, only in cases where a Fill request is made does the focus intention change to the command draft.
     ///
     /// @author kongweiguang
     fn close_snippet_editor_with_focus(
@@ -1584,7 +1602,7 @@ impl CommandsView {
         self.set_snippet_editor_open_with_focus(false, focus_command_draft, cx);
     }
 
-    /// 键盘上下移动目录列表选中行；列表为空时清除聚焦索引。
+    /// Move the cursor up and down on the keyboard to select a row in the directory list; clear the focus when the list is empty.
     ///
     /// @author kongweiguang
     pub(super) fn move_snippet_list_focus(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1612,7 +1630,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 键盘 Enter 激活当前聚焦列表行：切换行内预览，不跳过过期筛选检查。
+    /// Press the Enter key to activate the currently focused list row: Switch between preview rows without skipping expired filter checks.
     ///
     /// @author kongweiguang
     pub(super) fn activate_focused_snippet(
@@ -1645,7 +1663,7 @@ impl CommandsView {
         true
     }
 
-    /// 按当前打开表面归属写入片段反馈，避免编辑弹层错误污染主面板底栏。
+    /// Write feedback for the segments associated with the currently opened surface, to avoid errors in editing popovers contaminating the main panel footer.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_feedback(&mut self, message: String, cx: &mut Context<Self>) {
@@ -1657,7 +1675,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// modal 子视图仅委托 C 的同一表单 renderer，避免工具栏槽与根弹层双挂输入实体。
+    /// The modal sub-view only delegates to the same form renderer as C, preventing the toolbar slots from being tied to both the root popover and the input entities.
     ///
     /// @author kongweiguang
     pub fn handle_snippet_editor_modal_escape(&mut self, cx: &mut Context<Self>) {
@@ -1665,7 +1683,7 @@ impl CommandsView {
     }
 }
 
-/// 编辑器关闭门禁与顶部关闭按钮共享同一判定，确保紧凑态与宽态不会因隐藏确认条形成死锁。
+/// The editor's gate and the top button share the same determination mechanism. This ensures that neither the compact nor the wide mode will experience a deadlock due to the hidden confirmation bar.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_editor_close_blocked(
@@ -1680,7 +1698,7 @@ pub(super) fn snippet_editor_close_blocked(
 #[path = "../../../tests/unit/commands_snippet_browser.rs"]
 mod tests;
 
-/// 生成用户副本时沿用当前完整定义和草稿元数据，但绝不持久化敏感变量默认值。
+/// When generating user copies, the currently defined complete definitions and draft metadata are used. However, any default values of sensitive variables will not be persisted.
 ///
 /// @author kongweiguang
 fn copy_builtin_definition_to_user(
@@ -1717,7 +1735,7 @@ fn copy_builtin_definition_to_user(
     definition
 }
 
-/// 未知回执只能由原 builtin 来源触发核对，不能把待确认 ID 套到其它条目。
+/// Unknown reply emails can only be verified by the original built-in system. It is not possible to assign IDs that need confirmation to other entries.
 ///
 /// @author kongweiguang
 fn pending_builtin_copy_matches_source(
@@ -1727,7 +1745,7 @@ fn pending_builtin_copy_matches_source(
     &pending.source_key == source_key
 }
 
-/// 只把带用户文件 revision 的精确正文读回视为确认成功。
+/// Only when the exact text including the user’s file revision is read back, can the confirmation be considered successful.
 ///
 /// @author kongweiguang
 fn is_exact_user_snippet_copy(
@@ -1737,8 +1755,10 @@ fn is_exact_user_snippet_copy(
     saved.revision.is_some() && &saved.definition == expected
 }
 
-/// 只有可能已写入远端副本的失败才需要回读目录；取消和确定性拒绝不会产生条目，
-/// 未知、基础设施与超时都可能在请求中断前留下副本，目录应以真实状态为准。
+/// Only failures that have potentially been written to the remote copy require read-back of the
+/// directory. Canceling and deterministic rejections do not generate entries. Unknown,
+/// infrastructure-related, and timeout issues may still leave copies before the request is
+/// interrupted. The directory should reflect the actual state.
 ///
 /// @author kongweiguang
 fn builtin_copy_failure_may_have_created_item(code: PublicErrorCode) -> bool {
@@ -1750,14 +1770,14 @@ fn builtin_copy_failure_may_have_created_item(code: PublicErrorCode) -> bool {
     )
 }
 
-/// 面板释放时协作取消唯一目录页请求；应用 executor 仍负责跟踪后台任务直到完成。
+/// When the panel is released, the request for the unique directory page is canceled. The application executor continues to track the background tasks until they are completed.
 pub(super) fn cancel_snippet_page_request(cancellation: &mut Option<CancellationToken>) {
     if let Some(cancellation) = cancellation.take() {
         cancellation.cancel();
     }
 }
 
-/// 取消已启动的复制，并推进代次，使已排队的剪贴板写入失效。
+/// Cancel the already started replication and advance the generation, causing the queued clipboard operations to become ineffective.
 ///
 /// @author kongweiguang
 pub(super) fn cancel_snippet_copy(view: &mut CommandsView) {
@@ -1767,7 +1787,7 @@ pub(super) fn cancel_snippet_copy(view: &mut CommandsView) {
 impl gpui_kit::EventEmitter<SnippetEditorVisibilityChanged> for CommandsView {}
 
 impl CommandsView {
-    /// 通过显式选项设置用户定义字段，避免 Tab/Dropdown 的选择状态与循环按钮耦合。
+    /// By using explicit options to define user-defined fields, it’s possible to avoid coupling the selection state in dropdowns with the cycling buttons.
     ///
     /// @author kongweiguang
     pub fn set_snippet_scope(&mut self, scope: SnippetScope, cx: &mut Context<Self>) {
@@ -1777,7 +1797,7 @@ impl CommandsView {
         }
     }
 
-    /// 风险等级直接反映用户选择；未知等级仍可保存并要求 Run 用例确认。
+    /// The risk level directly reflects the user's choice; cases with unknown levels can still be saved and require running the use case for confirmation.
     ///
     /// @author kongweiguang
     pub fn set_snippet_risk(&mut self, risk: SnippetRisk, cx: &mut Context<Self>) {
@@ -1787,7 +1807,7 @@ impl CommandsView {
         }
     }
 
-    /// 默认动作是保存的定义元数据，更新它不会自动执行片段。
+    /// The default action is to save the defined metadata. Updates to this metadata do not automatically trigger the execution of any segments.
     ///
     /// @author kongweiguang
     pub fn set_snippet_default_action(

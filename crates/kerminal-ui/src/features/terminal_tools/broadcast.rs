@@ -1,4 +1,4 @@
-//! 终端输入广播目标选择器；只有用户明确开始后才把所选 SessionId 交给 Root。
+//! Terminal input broadcast target selector; only after the user explicitly starts are the selected SessionIds handed to Root.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use crate::theme::ThemeTokens;
 
 const MAX_BROADCAST_TARGETS: usize = 64;
 
-/// 每个目标的可用状态来自当前会话投影；选择器不自行列会话或迁移目标。
+/// Each target's availability comes from the current session projection; the selector neither lists sessions nor migrates targets on its own.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BroadcastTargetProjection {
     pub session_id: SessionId,
@@ -29,7 +29,7 @@ pub struct BroadcastTargetProjection {
     pub available: bool,
 }
 
-/// 广播启动和取消都有显式事件，Root 仍需重新校验完整 SessionId 集合。
+/// Both broadcast start and cancel are explicit events, and Root still re-validates the complete SessionId set.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BroadcastEvent {
     Start { session_ids: Vec<SessionId> },
@@ -37,7 +37,7 @@ pub enum BroadcastEvent {
     Cancel,
 }
 
-/// 目标勾选属于一次明确的用户交互草稿，启动后输入路由由应用根统一执行。
+/// Target ticking is one explicit user interaction draft; after starting, input routing is executed uniformly by the application root.
 pub struct BroadcastTargetPicker {
     targets: Vec<BroadcastTargetProjection>,
     selected: BTreeSet<SessionId>,
@@ -49,7 +49,7 @@ pub struct BroadcastTargetPicker {
 impl EventEmitter<BroadcastEvent> for BroadcastTargetPicker {}
 
 impl BroadcastTargetPicker {
-    /// 注入显式目标投影，广播面板不会通过活动 Tab 猜测其它会话。
+    /// Explicit target projections are injected; the broadcast panel never guesses other sessions through the active tab.
     pub fn new(targets: Vec<BroadcastTargetProjection>) -> Self {
         Self {
             targets,
@@ -60,7 +60,7 @@ impl BroadcastTargetPicker {
         }
     }
 
-    /// 更新会话清单时保留失效目标的身份并标记不可用，避免替换成其它活跃 Session。
+    /// When updating the session list, invalidated targets keep their identity and are marked unavailable instead of being replaced by other active sessions.
     pub fn set_targets(
         &mut self,
         mut targets: Vec<BroadcastTargetProjection>,
@@ -83,7 +83,7 @@ impl BroadcastTargetPicker {
         cx.notify();
     }
 
-    /// 宿主确认广播模式变化后回投当前状态，停止时清空草稿避免下次误选旧目标。
+    /// After the host confirms a broadcast mode change it feeds the current state back; on stop the draft is cleared so old targets are never mistakenly selected next time.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.active = active;
         self.pending = false;
@@ -94,7 +94,7 @@ impl BroadcastTargetPicker {
         cx.notify();
     }
 
-    /// Root 在广播用例运行期间锁住启动和停止，成功或失败回投后再解除。
+    /// Root locks start and stop while the broadcast use case runs, releasing them after the success or failure is fed back.
     pub fn set_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
         self.pending = pending;
         if pending {
@@ -103,35 +103,35 @@ impl BroadcastTargetPicker {
         cx.notify();
     }
 
-    /// 广播用例失败时解除 pending 并保留仍然有效的广播状态。
+    /// When the broadcast use case fails, pending is released and still-valid broadcast state is preserved.
     pub fn set_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.pending = false;
         self.error = Some(message.into());
         cx.notify();
     }
 
-    /// 返回稳定选择快照供宿主建立会话绑定，不从标签显示顺序重建身份。
+    /// Returns a stable selection snapshot for the host to establish session bindings, never rebuilding identity from tab display order.
     pub fn selected_targets(&self) -> Vec<SessionId> {
         self.selected.iter().cloned().collect()
     }
 
-    /// 让 Root 查询已由应用用例确认的当前广播状态，而不读取本地勾选草稿。
+    /// Lets Root query the current broadcast state already confirmed by the application use case instead of reading the local tick draft.
     pub fn is_active(&self) -> bool {
         self.active
     }
 
-    /// 展示正在执行的广播请求时，右栏折叠按钮不能隐藏尚未完成的状态。
+    /// While an in-flight broadcast request is displayed, the right-panel collapse button must not hide unfinished state.
     pub fn is_pending(&self) -> bool {
         self.pending
     }
 
-    /// 取消未启动的目标草稿并发布显式取消事件；活动广播必须先由 Root 停止。
+    /// Cancels unstarted target drafts and publishes an explicit cancel event; an active broadcast must first be stopped by Root.
     pub fn cancel_selection(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
     }
 
-    /// 接受复选控件请求的目标值而非盲目翻转，避免重复事件或迟到事件改变已提交的选择。
-    /// 失效目标仍可取消选择，新增目标必须通过当前会话投影和数量上限检查。
+    /// Accepts the target value requested by the checkbox control instead of blindly toggling, so duplicate or late events never alter the committed selection.
+    /// Invalidated targets can still be deselected; newly added targets must pass the current session projection and count-limit checks.
     ///
     /// @author kongweiguang
     fn set_target_selected(
@@ -159,7 +159,7 @@ impl BroadcastTargetPicker {
         }
     }
 
-    /// 开始前再次确认所有身份仍在当前可用投影中，防止打开面板期间静默换目标。
+    /// Before starting, re-confirm that all identities are still in the current availability projection, preventing silent target swaps while the panel is open.
     fn start(&mut self, cx: &mut Context<Self>) {
         if self.active
             || self.pending
@@ -183,7 +183,7 @@ impl BroadcastTargetPicker {
         }
     }
 
-    /// 取消时清空本地选择并发出关闭意图，已经活跃的广播必须走 Stop 显式退出。
+    /// Cancel clears the local selection and emits the close intent; an already active broadcast must exit explicitly through Stop.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.active || self.pending {
             return;
@@ -196,7 +196,7 @@ impl BroadcastTargetPicker {
 }
 
 impl Render for BroadcastTargetPicker {
-    /// 复用受控复选框的键盘和无障碍语义，目标变多时只滚动列表并保留固定的提交操作。
+    /// Reuses the controlled checkbox's keyboard and accessibility semantics; when targets grow numerous only the list scrolls while the submit action stays fixed.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

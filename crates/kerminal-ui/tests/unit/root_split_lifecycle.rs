@@ -1,9 +1,10 @@
-//! 同 SessionId 重连后目录与输出订阅的 Root 回归；所有服务和终端引擎均隔离在内存。
+//! After reconnecting with the same SessionId, the directory and output subscriptions' Root will regression; all services and terminal engines are isolated in memory.
 //!
 //! @author kongweiguang
 
-/// 失败标签关闭提供“保留标签”出口：只释放 controller/entry 门禁，保留 session 和布局；
-/// 保存恢复可用，用户之后仍可再次普通关闭并成功。
+/// To close the failed tag, a "retain tag" option is provided: only the controller/entry gate is
+/// released, while the session and layout are retained. Saving this configuration will restore its
+/// functionality, allowing users to close it again later without failure.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -35,7 +36,7 @@ fn failed_tab_close_can_keep_session_and_reclose_later(app: &mut TestAppContext)
         })
     });
     let tab_id = tab_id.expect("opened terminal tab");
-    // 默认 close 服务返回失败，模拟持续无法回收的真实 session。
+    // By default, the close service returns an error, simulating a situation where the session cannot be reclaimed continuously.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.handle_workspace_tab_event(&WorkspaceTabEvent::Close(tab_id.clone()), window, cx);
@@ -115,8 +116,10 @@ fn failed_tab_close_can_keep_session_and_reclose_later(app: &mut TestAppContext)
             cx.notify();
         });
     });
-    // Keep 后订阅与输入不能被关闭尝试提前拆掉：同一 fake session 还要继续驱动
-    // lifecycle 代次更新和输出快照，否则界面会显示终端存活但内容永远不再刷新。
+    // After subscription and input, it cannot be disabled. Try to remove it in advance: The same
+    // fake session still needs to continue driving the lifecycle generation updates and generating
+    // snapshots. Otherwise, the interface will show that the terminal is alive, but the content
+    // will never be refreshed again.
     visual.update(|_, app| {
         root.update(app, |root, _| {
             assert!(
@@ -217,8 +220,9 @@ fn failed_tab_close_can_keep_session_and_reclose_later(app: &mut TestAppContext)
     assert!(!sessions.closed.lock().unwrap().is_empty());
 }
 
-/// 两 pane 终端标签：第二个 pane 持有可关闭内存 session，第一个 pane 只占布局。
-/// 关闭失败/重放回归共用这一装配，避免复制控制器与运行态投影。
+/// Two-pane terminal layout: The second pane contains a memory session that can be closed, while
+/// the first pane only occupies part of the layout. If the closure fails, the regression process
+/// shares this layout to avoid duplicating the controller and running state projections.
 fn two_pane_terminal_with_live_second(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -292,8 +296,9 @@ fn two_pane_terminal_with_live_second(
                         .unwrap(),
                 )
                 .unwrap();
-            // 余下 pane 只承担布局占位；RestoreFailed 让重放关闭按无资源空 pane 收尾，
-            // 避免测试必须伪造一次真实恢复准入。
+            // The remaining pane only serves as a placeholder for the layout. RestoreFailed causes
+            // the replay to end, and the empty pane is used for cleanup, avoiding the need to
+            // simulate the actual admission process during testing.
             root.workspace_runtime.mark_restore_failed(&pane_a).unwrap();
             root.workspace_runtime
                 .register_tab_layout(tab_id.clone(), layout);
@@ -304,8 +309,10 @@ fn two_pane_terminal_with_live_second(
     (tab_id, pane_a, pane_b, session_id)
 }
 
-/// 多 pane 标签内已有失败 ClosePane 时，标签关闭只重试该 pane 并保留 Tab 意图；
-/// 成功后按既有 replay 关闭余下 pane，再次失败仍保留意图可继续重试。
+/// When there are already failed ClosePanes in multiple panes, the tab will only attempt to close
+/// those panes again, while retaining the previous tab intentions. If successful, the remaining
+/// panes will be closed according to the previous actions. If there are still failures, the
+/// previous intentions will be retained, allowing for further attempts.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -345,7 +352,7 @@ fn tab_close_retries_failed_pane_and_replays_remaining_panes(app: &mut TestAppCo
             RuntimePanePhase::CloseFailed
         );
     });
-    // 第一次标签关闭重试仍失败：Tab 意图必须保留在同一 pane entry 上。
+    // First attempt to close the tab failed again: The tab must remain attached to the same pane entry.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.handle_workspace_tab_event(&WorkspaceTabEvent::Close(tab_id.clone()), window, cx);
@@ -425,8 +432,9 @@ fn tab_close_retries_failed_pane_and_replays_remaining_panes(app: &mut TestAppCo
     assert!(!sessions.closed.lock().unwrap().is_empty());
 }
 
-/// 失败 ClosePane 的“保留终端”只释放该关闭门禁，保留同一 session 与另一 pane；
-/// 保存恢复可用，之后仍可再次普通关闭。
+/// The "reserved terminal" feature of the ClosePane function only releases the closed gate. It
+/// retains the same session with another pane. The saved state can be restored, and it can be
+/// closed again later.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -510,8 +518,10 @@ fn failed_pane_close_can_keep_terminal(app: &mut TestAppContext) {
     );
 }
 
-/// 失败关闭重试已派发但回执未返回时，占位必须切换为等待态、隐藏 Retry/Keep；
-/// 此时尝试 Keep 会被拒绝，不能丢掉在途回执把 pane 永久留在 Closing。
+/// When a failure occurs and the retry has been sent but no reply is received, the placeholder must
+/// switch to the waiting state and hide the Retry/Keep options. At this point, attempts to use Keep
+/// will be rejected, and the pending reply cannot be discarded, leaving the pane permanently in the
+/// Closing state.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -647,8 +657,9 @@ fn retry_in_flight_hides_keep_actions_and_rejects_keep(app: &mut TestAppContext)
     assert!(sessions.closed.lock().unwrap().contains(&session_id));
 }
 
-/// pane 占位的“重试关闭”命中 failed CloseTab 时必须回到标签关闭重试，
-/// 不能只提示“仍待核对”而让按钮成为死入口。
+/// When the "retry closing" for the placeholder fails, it is necessary to return to the tab closure
+/// retry process. It cannot just display a message indicating that it is still being verified,
+/// allowing the button to become an ineffective entry point.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -739,7 +750,7 @@ fn retry_pane_retries_failed_tab_close(app: &mut TestAppContext) {
 
 use super::*;
 
-// 复用同一内存终端及 Root，检查布局变化期间的右栏绑定与文件读取次数。
+// Reuse the same memory terminal and Root, and check the number of times the right rail is bound and files are read during layout changes.
 #[path = "root_sidebar_context.rs"]
 mod sidebar_context;
 
@@ -769,7 +780,7 @@ use crate::{
     },
 };
 
-/// 测试仅显式启用单个可订阅会话；认证失败样本使用 None 保持原有封闭服务边界。
+/// The test only explicitly enables a single subscribable session; samples with authentication failures use None to maintain the original closed service boundaries.
 pub(super) struct LiveSession {
     pub(super) info: SessionInfo,
     pub(super) generation: u64,
@@ -779,7 +790,7 @@ pub(super) struct LiveSession {
 }
 
 impl LiveSession {
-    /// 保持 session 身份不变替换内存引擎，模拟真实 transport 重连和较小的新 revision。
+    /// Maintain the session identity unchanged, replace the memory engine, simulate real-time reconnection and a smaller new revision.
     ///
     /// @author kongweiguang
     fn new(target: SessionTarget) -> Self {
@@ -809,7 +820,7 @@ impl LiveSession {
         }
     }
 
-    /// 只提供可信 owner/generation；不伪造 shell 提示符或开启建议请求。
+    /// Only valid owner/generation information is provided; no fake shell prompt or suggested actions are allowed.
     ///
     /// @author kongweiguang
     pub(super) fn command_context(&self) -> TerminalCommandContext {
@@ -831,7 +842,7 @@ impl LiveSession {
     }
 }
 
-/// 所有恢复回归共用生产打开入口，避免手动装配 Ready 状态绕过 watcher 与首帧身份核验。
+/// All recoveries should use the same production-based entry points to avoid manual assembly of the Ready state, thereby preventing bypassing the watcher and the initial frame identity verification.
 ///
 /// @author kongweiguang
 fn open_live_terminal(
@@ -882,7 +893,7 @@ fn open_live_terminal(
     })
 }
 
-/// 真实生产打开路径安装 watcher；Lifecycle 后继续 Output 才能刷新目录，避免只测条件表达式。
+/// It is necessary to install the watcher using the actual production path. Only after completing the Lifecycle process can the output be updated, thereby avoiding testing only the conditional expressions.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -984,8 +995,11 @@ fn lifecycle_keeps_subscription_and_later_output_updates_directory(app: &mut Tes
     settle(&runtime, visual);
 }
 
-/// 重连失败和取消走真实 Root 结算与补读，验证门禁恢复且不会偷偷创建替代 session。
-/// 取消必须等 mock 已进入端口后再请求，确保覆盖在途取消而非执行前取消的巧合。
+/// If the reconnection fails or the cancel operation is performed, the real Root will be used for
+/// settlement and rereading. The gate will be verified to have been restored, and no alternative
+/// session will be created secretly. The cancel operation must wait until the mock has entered the
+/// port before requesting it, ensuring that the cancel operation covers those in transit rather
+/// than those canceled before execution.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1099,8 +1113,9 @@ fn failed_and_cancelled_reconnect_rebind_original_session_directory(app: &mut Te
     settle(&runtime, visual);
 }
 
-/// 用真实打开路径安装一个 Ready 本地 pane，返回稳定 tab/pane/session 身份；
-/// 分屏与预检回归共用这一装配，避免各自伪造运行态。
+/// Install a Ready local pane using the actual path, and return to the stable tab/pane/session
+/// identity. The split pane and pre-check regression share this setup to avoid separate simulation
+/// of the running state.
 fn open_ready_local_pane(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -1134,8 +1149,9 @@ fn open_ready_local_pane(
     })
 }
 
-/// 用真实打开路径安装一个 Ready 本地 pane，再让 Root 产生未准入的分屏候选；
-/// 后续失败/关闭测试只操作这个精确候选，不依赖网络或用户配置。
+/// Install a Ready local pane using the actual path, and then let the Root generate an unadmitted
+/// split pane candidate. For subsequent failed/closed tests, only this precise candidate needs to
+/// be operated on, without relying on network or user configurations.
 fn ready_split_candidate(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -1168,8 +1184,9 @@ fn ready_split_candidate(
     })
 }
 
-/// 已结束失败的空白候选不会再有清理回执；关闭它必须立即收尾并释放资源槽，
-/// 而不是让 deferred close 永久等待。原 pane 与其它资源保持不变。
+/// Cleanup of empty candidates that have been marked as failed will no longer be performed; it must
+/// be completed immediately to release the resource slot, rather than allowing deferred closes to
+/// wait indefinitely. The original pane and other resources remain unchanged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1226,8 +1243,9 @@ fn completed_split_failure_closes_without_waiting_for_receipt(app: &mut TestAppC
     });
 }
 
-/// 右键“另选分屏目标”必须与左键分屏一样先丢弃无资源的失败候选，
-/// 否则残留失败项会继续挡住新的分屏入口。
+/// Right-clicking "Select Another SplitPane Target" should first discard any failed candidates
+/// without resources, just like left-clicking on a split pane. Otherwise, the remaining failed
+/// items will continue to block new split pane entries.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1288,7 +1306,7 @@ fn choose_split_target_discards_unresourced_failed_candidate(app: &mut TestAppCo
     });
 }
 
-/// 仍在途的候选即使已经测量，也必须等待真实清理回执；不能仅凭关闭意图移除资源或候选。
+/// Even those candidates that are still in transit can only wait for the actual confirmation of cleanup to occur. It’s not enough to simply close the resource or candidate based on intentions alone.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1331,7 +1349,7 @@ fn in_flight_split_close_still_waits_for_receipt(app: &mut TestAppContext) {
     });
 }
 
-/// Ready 收尾失败必须写回 failed CreatePane：候选仍可重试、标签切换不被锁死。
+/// Cleanup failed. It is necessary to write back the “CreatePane” state to “failed”. The candidate can still be retried, and tag switching should not be blocked.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn ready_writeback_failure_stays_retryable_and_activation_is_allowed(app: &mut TestAppContext) {
@@ -1383,7 +1401,7 @@ fn ready_writeback_failure_stays_retryable_and_activation_is_allowed(app: &mut T
     });
 }
 
-/// 带 retained session 的失败候选关闭时必须走 CloseSession，而不是等待创建回执。
+/// When closing a candidate that fails due to retained sessions, it is necessary to use the CloseSession method instead of waiting for a confirmation message to be generated.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn closing_failed_split_with_session_launches_close_session(app: &mut TestAppContext) {
@@ -1458,9 +1476,11 @@ fn closing_failed_split_with_session_launches_close_session(app: &mut TestAppCon
     );
 }
 
-/// Ready 收尾失败的候选被替换为 ClosePane 后不在任何已提交布局；关闭再失败时不能留下
-/// 不可见的 pending/entry 永久占用保存、新建终端和退出门禁，必须把 session 交给 orphan
-/// 清理面板，并由该面板完成真实重试。
+/// Candidates that failed the cleanup are replaced by ClosePane and no longer exist in any
+/// submitted layouts. If the closure fails again, no visible pending/entry remains. This situation
+/// permanently occupies resources for saving, creating new terminals, and exiting the gate. The
+/// session must be handed over to the orphan cleanup panel, which will handle the actual retry
+/// process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1508,7 +1528,7 @@ fn invisible_failed_close_transfers_session_to_orphan_cleanup(app: &mut TestAppC
                 .get_mut(&candidate)
                 .expect("split resource entry")
                 .try_admit_split_measurement(operation_id, 1);
-            // 无关资源记录不能被本次 orphan 移交顺手清掉。
+            // Irrelated resource records cannot be easily cleared during this orphaned transfer process.
             root.workspace_resource_operations.insert(
                 source_pane.clone(),
                 WorkspaceResourceOperationEntry::new("unrelated-operation".into()),
@@ -1634,7 +1654,7 @@ fn invisible_failed_close_transfers_session_to_orphan_cleanup(app: &mut TestAppC
     );
 }
 
-/// 无 session/orphan 的失败候选在新建终端前被精确丢弃，不删除其它资源记录。
+/// Candidates for failure due to lack of sessions/orphans are precisely eliminated before any new terminals are created. No other resource records are deleted as a result.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn reserve_new_terminal_discards_failed_empty_split(app: &mut TestAppContext) {
@@ -1695,7 +1715,7 @@ fn reserve_new_terminal_discards_failed_empty_split(app: &mut TestAppContext) {
     });
 }
 
-/// 失败候选的准入失败仍会精确清理，且不影响其它资源 owner。
+/// The admission of failed candidates will still be accurately cleared, and it will not affect the ownership of other resources.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1742,8 +1762,9 @@ fn split_admission_failure_discards_exact_pending_and_empty_candidate(app: &mut 
     });
 }
 
-/// 失败候选仍被另一资源操作持有时，准入失败只能丢弃本次 pending，
-/// 不能删除别人的 pane 或操作记录。
+/// If a failed candidate is still under the control of another resource, the admission failure will
+/// only discard the pending state. It is not possible to delete other people's panes or operation
+/// records.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1788,8 +1809,9 @@ fn split_admission_failure_preserves_other_resource_owner(app: &mut TestAppConte
     });
 }
 
-/// 批量分屏中止后 cleanup 回投仍必须登记 orphan owner；只有摘要不被普通清理文案覆盖，
-/// 两次登记都失败时则把“关闭不会提交”的关键状态追加到摘要。
+/// After the batch split pane termination, the cleanup re-insertion still requires registering the
+/// orphan owner. Only when the summary is not overwritten by the general cleanup message, and both
+/// attempts fail, will the "Closed and Not Submitted" status be added to the summary.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1807,7 +1829,7 @@ fn aborted_split_batch_still_retains_orphan_cleanup_owner(app: &mut TestAppConte
             root.split_batch_abort_status = Some(batch.clone());
             root.status = Some(batch.clone());
 
-            // runtime 中没有目标 pane，retain_cleanup_session 会失败；orphan 必须兜底成功。
+            // If there is no target pane in the runtime, the retain_cleanup_session operation will fail; the orphan operation must succeed as a fallback.
             let orphan_pane = PaneId::new();
             root.retain_failed_terminal_open_cleanup(
                 crate::root::terminal_open::FailedOpenCleanup {
@@ -1834,7 +1856,7 @@ fn aborted_split_batch_still_retains_orphan_cleanup_owner(app: &mut TestAppConte
             assert_eq!(root.status.as_ref(), Some(&batch));
             assert_eq!(root.split_batch_abort_status.as_ref(), Some(&batch));
 
-            // 预先占用同一 session 让 orphan 兜底也失败；关键失败必须并入摘要而不是被吞掉。
+            // Pre-occupying the same session also fails to make the fallback work; critical failures must be included in the summary instead of being ignored.
             let duplicate_session = SessionId::new();
             root.workspace_runtime
                 .retain_orphan_cleanup(crate::root::workspace_runtime::OrphanCleanupInput {

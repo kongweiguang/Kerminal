@@ -1,4 +1,4 @@
-//! RDP 折叠、跨窗口展示与内容宿主关闭的真实 GPUI 回归。
+//! RDP allows for folding, cross-window display, and the true regression of GPUI with its content host being shut down.
 //!
 //! @author kongweiguang
 
@@ -13,12 +13,12 @@ struct QuitWorkspace;
 
 #[async_trait]
 impl WorkspaceSessionRepository for QuitWorkspace {
-    /// 使用纯内存回执，避免退出验收访问用户真实工作区。
+    /// Use pure memory-based notifications to avoid allowing users to access the actual workspace during the acceptance process.
     async fn load(&self, _: CancellationToken) -> AppResult<WorkspaceSessionLoad> {
         Ok(WorkspaceSessionLoad::Missing)
     }
 
-    /// 确认工作区保存后才能进入真实内容关闭流程。
+    /// Please confirm that the workspace is saved before proceeding with the process of disabling the actual content.
     async fn save(
         &self,
         _: CancellationToken,
@@ -29,7 +29,7 @@ impl WorkspaceSessionRepository for QuitWorkspace {
     }
 }
 
-/// 从宿主读取独立窗口的原始实例，避免测试另建一个会话假装迁移成功。
+/// Read the original instance of the independent window from the host, to avoid testing by creating a new session and pretending that the migration was successful.
 fn detached_state(
     root: &Entity<RootView>,
     visual: &mut VisualTestContext,
@@ -41,7 +41,7 @@ fn detached_state(
     })
 }
 
-/// 旧快照默认显示工具栏，新字段经过内容宿主保存并在还原时继续使用。
+/// The old snapshot defaults to displaying the toolbar. The new fields are saved by the content host and will continue to be used during restoration.
 #[gpui_kit::test]
 fn rdp_hidden_toolbar_persists_and_restores_canvas(app: &mut TestAppContext) {
     let legacy: crate::features::rdp::content::RdpSavedState =
@@ -90,7 +90,7 @@ fn rdp_hidden_toolbar_persists_and_restores_canvas(app: &mut TestAppContext) {
     );
 }
 
-/// 拆出和按钮嵌回沿用同一实体与事件订阅，主标签只显示可操作的占位卡。
+/// The placeholder and button are embedded using the same entity and event subscription. The main label only displays the operable placeholder cards.
 #[gpui_kit::test]
 fn rdp_detach_and_reattach_preserve_the_live_session(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -162,7 +162,7 @@ fn rdp_detach_and_reattach_preserve_the_live_session(app: &mut TestAppContext) {
     assert_eq!(handle.closes.load(Ordering::SeqCst), 0);
 }
 
-/// 从工作台全屏拆出后，新窗口的全屏操作只改变新窗口。
+/// After removing it from the full screen of the workbench, any full-screen operations performed in the new window will only affect that new window.
 #[gpui_kit::test]
 fn rdp_detach_from_fullscreen_keeps_independent_fullscreen_control(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -184,7 +184,7 @@ fn rdp_detach_from_fullscreen_keeps_independent_fullscreen_control(app: &mut Tes
     assert_eq!(handle.closes.load(Ordering::SeqCst), 0);
 }
 
-/// 迟到的主窗口全屏回执不能关闭已拆出窗口的独占悬浮栏。
+/// The full-screen confirmation message from the delayed main window cannot be dismissed, as it includes exclusive floating bars for the windows that have been opened.
 #[gpui_kit::test]
 fn rdp_detached_fullscreen_survives_late_main_window_confirmation(app: &mut TestAppContext) {
     let (runtime, root, visual, _, first, _) = fixture(app);
@@ -214,7 +214,7 @@ fn rdp_detached_fullscreen_survives_late_main_window_confirmation(app: &mut Test
     });
 }
 
-/// 系统关闭独立窗口也必须回到原标签，而不是断开或重新创建连接。
+/// Even when the system closes independent windows, users must still return to the original tab, rather than disconnecting or re-establishing connections.
 #[gpui_kit::test]
 fn rdp_window_close_reattaches_the_same_session(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -240,7 +240,7 @@ fn rdp_window_close_reattaches_the_same_session(app: &mut TestAppContext) {
     assert_eq!(handle.closes.load(Ordering::SeqCst), 0);
 }
 
-/// 切换主标签不隐藏独立画布；嵌回时先经过工作区的真实激活门禁。
+/// Switching the main tag does not hide the independent canvas; when embedding back, it first goes through the actual activation process of the workspace's gate.
 #[gpui_kit::test]
 fn rdp_detached_survives_main_tab_switch(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, second_tab) = fixture(app);
@@ -300,7 +300,7 @@ fn rdp_detached_survives_main_tab_switch(app: &mut TestAppContext) {
     assert_eq!(handle.closes.load(Ordering::SeqCst), 0);
 }
 
-/// 原标签关闭必须先销毁独立窗口，并等待原连接的关闭回执。
+/// To close the original tab, it is necessary to terminate the associated window and wait for the closing acknowledgment from the original connection.
 #[gpui_kit::test]
 fn rdp_tab_close_reclaims_detached_window_and_session(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -322,7 +322,7 @@ fn rdp_tab_close_reclaims_detached_window_and_session(app: &mut TestAppContext) 
     assert_eq!(handle.subscriptions.load(Ordering::SeqCst), 1);
 }
 
-/// 关闭失败时原会话仍归内容宿主；重新拆出必须先恢复主窗口归属。
+/// When the closure fails, the original session still belongs to the content host. To re-extract it, it is necessary to restore the ownership of the main window first.
 #[gpui_kit::test]
 fn rdp_failed_tab_close_rebinds_the_preserved_session(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -352,7 +352,7 @@ fn rdp_failed_tab_close_rebinds_the_preserved_session(app: &mut TestAppContext) 
     assert_eq!(handle.subscriptions.load(Ordering::SeqCst), 1);
 }
 
-/// 正常应用退出通过内容宿主关闭独立窗口和原会话，不留下额外窗口。
+/// When a normal application exits, the independent window and the original session are closed through the content host, without leaving any additional windows.
 #[gpui_kit::test]
 fn rdp_application_quit_reclaims_detached_window(app: &mut TestAppContext) {
     let (runtime, root, visual, handle, first, _) = fixture(app);
@@ -371,7 +371,7 @@ fn rdp_application_quit_reclaims_detached_window(app: &mut TestAppContext) {
     assert_eq!(handle.subscriptions.load(Ordering::SeqCst), 1);
 }
 
-/// 异步拆出记录按内容代次匹配移除，避免过期建窗失败清除较新代次的并发保护。
+/// Asynchronous extraction of records is performed based on generation. This ensures that only the oldest records are removed, thereby avoiding failures in window creation due to expiration. This also eliminates the need for concurrent protection for newer generations of records.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

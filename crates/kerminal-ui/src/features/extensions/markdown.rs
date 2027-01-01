@@ -1,4 +1,4 @@
-//! 扩展详情中的 README 是不可信文本，禁止加载内嵌资源。
+//! The README file in the expansion details is considered unreliable, and any embedded resources should not be loaded from this file.
 //! @author kongweiguang
 
 use gpui_kit::{
@@ -14,15 +14,15 @@ struct StripUnsafe {
 }
 
 impl MarkdownPlugin for StripUnsafe {
-    /// 块级与行内分别拦截，以免 HTML 或图片落回默认资源加载器。
+    /// Block-level elements and inline elements are intercepted separately, so that HTML or images do not fall back into the default resource loader.
     fn is_block(&self) -> bool {
         self.block
     }
-    /// 明确插件名称供 Markdown 解析器区分节点处理器。
+    /// Specify the name of the plugin so that the Markdown parser can distinguish between different node processors.
     fn name(&self) -> &str {
         "kerminal-extension-readme-disabled-markup"
     }
-    /// 禁止不可信 HTML 与图片，同时保留正文中的其他 Markdown 结构。
+    /// It is prohibited to use unreliable HTML or images. Additionally, all other Markdown formatting elements in the text should be retained.
     fn parse(
         &self,
         node: &markdown_ast::Node,
@@ -37,7 +37,7 @@ impl MarkdownPlugin for StripUnsafe {
     }
 }
 
-/// README 外链交由系统浏览器打开，并复用已有 HTTPS URL 校验。
+/// README: The external links should be opened using the system browser. Additionally, the existing HTTPS URLs should be reused for verification purposes.
 pub(super) fn render_readme(id: String, text: String) -> AnyElement {
     TextView::markdown(id, text)
         .markdown_extensions(

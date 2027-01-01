@@ -1,10 +1,10 @@
-//! 连接面板配置变更订阅的路径筛选回归测试。
+//! Change the path for subscription configuration in the connection panel, and perform regression testing.
 //!
 //! @author kongweiguang
 
 use super::host_configuration_changed;
 
-/// 主机文档变化与全量重扫必须刷新连接目录。
+/// The connection directory must be updated whenever there are changes to the host documentation or when a full re-scans are performed.
 #[test]
 fn host_documents_and_full_rescan_refresh_the_catalog() {
     assert!(host_configuration_changed(
@@ -18,7 +18,7 @@ fn host_documents_and_full_rescan_refresh_the_catalog() {
     assert!(host_configuration_changed(&[], true));
 }
 
-/// 无关配置不触发 host 文件读取，同时 Windows 分隔符仍识别为 host 文档。
+/// Irrelated configurations do not trigger the reading of the host file. Additionally, Windows separators are still recognized as part of the host document structure.
 #[test]
 fn unrelated_documents_are_ignored_and_windows_paths_are_normalized() {
     assert!(!host_configuration_changed(

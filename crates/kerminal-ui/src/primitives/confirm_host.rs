@@ -1,9 +1,9 @@
-//! 统一危险操作确认协调器，复用原生 `AlertDialog` 并强制代次防重入与对象明确文案。
+//! Unify the reentrancy guard, reuse the native `AlertDialog` mechanism, and enforce generation-level reentrancy guards along with clear object descriptions.
 //!
-//! 遵循 `design.md`：
-//! - 确认按钮须写清具体对象与结果（如“删除主机”“覆盖工作区”），禁止模糊“确定/是”；
-//! - 同一时刻防止连击叠加多个重复确认框；
-//! - 回调通过单调令牌 CAS 与 `WeakEntity` 守卫避免旧确认框误关或误操作新对象。
+//! Follow `design.md`:
+//! - The confirmation button must clearly specify the target and result, such as "Delete Host" or "Overwrite Workspace". Use clear terms like "OK/Yes" instead of vague expressions.
+//! - At the same time, multiple confirmation boxes are displayed to prevent consecutive attacks from occurring.
+//! - The callback uses the monotonic token CAS and `WeakEntity` guard to prevent old confirmation boxes from being closed prematurely, or new objects from being accidentally deleted.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use gpui_kit::{
 type ConfirmSlotAccessor<T> = Rc<dyn Fn(&mut T) -> &mut ConfirmHost>;
 type ConfirmActionCallback<T> = Rc<dyn Fn(&mut T, &mut Window, &mut App)>;
 
-/// 确认弹框的弱引用回调集合，收敛参数数量并支持省略取消回调。
+/// Confirm the weak reference callback collection in the pop-up window. Reduce the number of parameters and support omitting the cancel callback.
 ///
 /// @author kongweiguang
 pub(crate) struct ConfirmCallbacks<T: 'static> {
@@ -28,7 +28,7 @@ pub(crate) struct ConfirmCallbacks<T: 'static> {
 }
 
 impl<T: 'static> ConfirmCallbacks<T> {
-    /// 绑定宿主 `WeakEntity`、状态槽访问器与主确认回调。
+    /// Bind the host `WeakEntity`, status slot accessor with the main confirmation callback.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -44,7 +44,7 @@ impl<T: 'static> ConfirmCallbacks<T> {
         }
     }
 
-    /// 可选注册用户取消时的业务清理回调。
+    /// Optional business cleanup callback for canceling registered users.
     ///
     /// @author kongweiguang
     pub(crate) fn on_cancel(
@@ -56,9 +56,9 @@ impl<T: 'static> ConfirmCallbacks<T> {
     }
 }
 
-/// 危险或需显式决策操作的确认请求描述符。
+/// Descriptions of requests that require explicit decision-making or handling of risks.
 ///
-/// 字段保持私有并通过链式构造器装配，避免跨模块直接依赖内部字段布局。
+/// The fields are kept private and assembled using a chain constructor, to avoid direct dependencies on the internal field layout across modules.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -73,7 +73,7 @@ pub(crate) struct ConfirmRequest {
 }
 
 impl ConfirmRequest {
-    /// 创建一个默认危险样式（`ButtonVariant::Danger`）的确认请求。
+    /// Create a confirmation request with the default dangerous style (`ButtonVariant::Danger`).
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -92,7 +92,7 @@ impl ConfirmRequest {
         }
     }
 
-    /// 绑定目标对象身份键，用于去重与排查重复触发。
+    /// The identity key of the target object is bound to this value, which is used for deduplication and troubleshooting duplicate triggers.
     ///
     /// @author kongweiguang
     pub(crate) fn object_key(mut self, key: impl Into<SharedString>) -> Self {
@@ -100,7 +100,7 @@ impl ConfirmRequest {
         self
     }
 
-    /// 覆盖取消按钮文案。
+    /// Cancel the text for the cancel button.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -108,7 +108,7 @@ impl ConfirmRequest {
         self
     }
 
-    /// 控制主确认按钮是否使用危险语义色（默认 `true`）。
+    /// Determine whether the main control confirmation button should use dangerous semantic colors. The default value is `true`.
     ///
     /// @author kongweiguang
     pub(crate) fn destructive(mut self, destructive: bool) -> Self {
@@ -116,7 +116,7 @@ impl ConfirmRequest {
         self
     }
 
-    /// 绑定业务侧数据代次，方便调用方在确认回调中再次核验快照未陈旧。
+    /// Bind the data generation of the business side, making it easier for the caller to verify that the snapshot is not outdated during the callback process.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(mut self, generation: u64) -> Self {
@@ -124,21 +124,21 @@ impl ConfirmRequest {
         self
     }
 
-    /// 读取目标对象身份键。
+    /// Read the identity key of the target object.
     ///
     /// @author kongweiguang
     pub(crate) fn key(&self) -> &SharedString {
         &self.object_key
     }
 
-    /// 读取绑定的业务代次。
+    /// Read the associated business generation.
     ///
     /// @author kongweiguang
     pub(crate) fn request_generation(&self) -> u64 {
         self.generation
     }
 
-    /// 根据危险语义解析主确认按钮变体。
+    /// Based on the semantic analysis of risks, the confirmation button has been modified accordingly.
     ///
     /// @author kongweiguang
     pub(crate) fn ok_variant(&self) -> ButtonVariant {
@@ -157,7 +157,7 @@ struct ActiveConfirm {
     object_key: SharedString,
 }
 
-/// 单窗口内唯一的危险操作确认协调器，杜绝多弹层堆积与过期回调串扰。
+/// The unique risk operation confirmation coordinator within a single window prevents the accumulation of multiple popovers and interference from expired callback messages.
 ///
 /// @author kongweiguang
 #[derive(Debug, Default)]
@@ -167,35 +167,35 @@ pub(crate) struct ConfirmHost {
 }
 
 impl ConfirmHost {
-    /// 创建空闲的确认协调器。
+    /// Create an idle coordinator for coordination purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// 是否已有未关闭的确认弹框。
+    /// Is there any confirmation dialog box that hasn’t been closed yet?
     ///
     /// @author kongweiguang
     pub(crate) fn is_open(&self) -> bool {
         self.active.is_some()
     }
 
-    /// 读取当前确认框绑定的对象键。
+    /// Read the object key associated with the current confirmation box.
     ///
     /// @author kongweiguang
     pub(crate) fn active_key(&self) -> Option<&SharedString> {
         self.active.as_ref().map(|entry| &entry.object_key)
     }
 
-    /// 读取当前确认框的内部单调令牌。
+    /// Read the monotonous token contained within the current confirmation box.
     ///
     /// @author kongweiguang
     pub(crate) fn active_token(&self) -> Option<u64> {
         self.active.as_ref().map(|entry| entry.token)
     }
 
-    /// 登记一次新的确认请求；若当前已有活跃确认框则拒绝重入并返回 `None`。
+    /// Register a new reentrancy request; if there is already an active confirmation box, reject the reentrancy and return `None`.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_request(&mut self, object_key: SharedString) -> Option<u64> {
@@ -213,7 +213,7 @@ impl ConfirmHost {
         Some(token)
     }
 
-    /// 关联已打开的原生 `DialogId`（仅当令牌仍匹配当前活跃框时写入）。
+    /// Associated with the already opened native `DialogId` instance (only written when the token still matches the current active context).
     ///
     /// @author kongweiguang
     fn attach_dialog_id(&mut self, token: u64, dialog_id: DialogId) {
@@ -224,7 +224,7 @@ impl ConfirmHost {
         }
     }
 
-    /// 按令牌 CAS 释放活跃状态；过期或重复关闭返回 `false`。
+    /// Release the device from active state based on the token’s CAS value. If the token expires or the device is closed multiple times, `false` will be returned as the error code.
     ///
     /// @author kongweiguang
     pub(crate) fn complete_token(&mut self, token: u64) -> bool {
@@ -238,7 +238,7 @@ impl ConfirmHost {
         matches
     }
 
-    /// 判断给定令牌是否仍对应当前活跃确认框。
+    /// Determine whether the given token is still valid for the current active confirmation box.
     ///
     /// @author kongweiguang
     pub(crate) fn matches_token(&self, token: u64) -> bool {
@@ -247,9 +247,9 @@ impl ConfirmHost {
             .is_some_and(|entry| entry.token == token)
     }
 
-    /// 打开原生 `AlertDialog` 并绑定宿主 `WeakEntity` 守卫，保证宿主销毁后回调安全退出。
+    /// Open the native `AlertDialog` and bind it to the host `WeakEntity` guard. Ensure that a callback is triggered for safe exit after the host is terminated.
     ///
-    /// 若已有打开中的确认框则返回 `None`（防连击堆叠）。
+    /// If there is already a confirmation dialog box open, then `None` will be returned (indicating prevention of consecutive attacks).
     ///
     /// @author kongweiguang
     pub(crate) fn present<T: 'static>(
@@ -321,10 +321,12 @@ impl ConfirmHost {
         Some(token)
     }
 
-    /// 主动关闭当前由本协调器打开的确认弹框（仅按保存的 `DialogId` 关闭，不误关上层其他弹窗）。
+    /// Actively close the confirmation dialog box currently opened by this coordinator. Only close it when there’s no other dialog boxes open above it.
     ///
-    /// 调用方应统一通过本方法关闭由 `ConfirmHost` 托管的确认框；直接调用 `window.close_dialog`
-    /// 不会触发 `AlertDialog::on_close`，若外部强关则需配合 [`Self::reset_active`] 复位状态。
+    /// The caller should use this method to close the confirmation dialog box managed by
+    /// `ConfirmHost`. Direct invocation of `window.close_dialog` will not trigger
+    /// `AlertDialog::on_close`. If the dialog box needs to be closed manually, it must be reset
+    /// using [`Self::reset_active`].
     ///
     /// @author kongweiguang
     pub(crate) fn dismiss_if_active(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -337,9 +339,9 @@ impl ConfirmHost {
         true
     }
 
-    /// 复位本地活跃记录以恢复外部强关（绕过 `dismiss_if_active`/`on_close`）导致的锁定状态。
+    /// Reset the local active records to restore the system from a locked state caused by forced shutdown of external devices (by bypassing `dismiss_if_active`/`on_close`).
     ///
-    /// 仅当宿主已确认底层对话框不再存在时调用；返回的旧令牌可用于日志或审计排查。
+    /// It is called only when the host confirms that the underlying dialog box no longer exists. The returned old token can be used for logging or audit troubleshooting purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn reset_active(&mut self) -> Option<u64> {

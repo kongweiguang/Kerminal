@@ -1,6 +1,6 @@
 #![cfg(feature = "right-rail-acceptance")]
 
-//! 固定右栏四类 SSH 隧道验收桥；每次动作都按完整 fixture 配置和稳定 ID 复核。
+//! Fixed the four types of SSH tunnel acceptance bridges on the right rail; each action is reviewed according to the complete fixture configuration and stable IDs.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
 };
 
 impl OperationsView {
-    /// 回读刷新期间的同一恢复动作和忙碌门禁，原隧道被删除后仍不更换绑定。
+    /// The same recovery action and busy gate during the read-back period still apply, and the original tunnel is not replaced after being deleted.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_proxy_action(
@@ -49,7 +49,7 @@ impl OperationsView {
         Ok((action.busy, action.restore_current))
     }
 
-    /// 制造唯一的无效监听端口以执行正式校验，同时保持 fixture 表单及主机身份不变。
+    /// Create a unique, invalid listening port for the purpose of performing formal verification. Ensure that both the fixture form and the host identity remain unchanged during this process.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_invalid_forward_port(
@@ -71,15 +71,17 @@ impl OperationsView {
         Ok(("input", port.entity_id()).into())
     }
 
-    /// 验收同时观察真实列表 Loading 阶段和稳定请求序号，避免空白帧被当成刷新效果。
+    /// During the acceptance process, it is necessary to observe both the loading phase of the actual list and the stable sequence numbers of the requests. This helps to prevent blank frames from being mistaken for refresh effects.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_forward_loading(&self) -> bool {
         self.forwards.phase() == super::state::SectionPhase::Loading
     }
 
-    /// 仅读取当前 fixture 的代理投影，停止或删除原转发后仍须保留原恢复记录。
-    /// 只读实体使用 App 上下文，使 Root 核验无需构造 Operations 的可变上下文。
+    /// Only the proxy projections of the current fixture are read. It is necessary to keep the
+    /// original recovery records even after stopping or deleting the original forwarding
+    /// mechanisms. Read-only entities use the app context, allowing the Root verifier to avoid
+    /// constructing variable contexts for operations.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_proxy_session(
@@ -116,7 +118,7 @@ impl OperationsView {
         )))
     }
 
-    /// 只通过生产 Add 表单保存唯一 rr-ui 定义，并严格比较全部方向和端点字段。
+    /// Only the unique rr-ui definitions are saved by generating the Add form, and all direction and endpoint fields are strictly compared.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_create_forward(
@@ -193,7 +195,7 @@ impl OperationsView {
         }
     }
 
-    /// 从目标 host 的真实生产清单回读保存后的停止定义，并返回其稳定 ID。
+    /// Read-back the saved stop definitions from the actual production list of the target host, and return its stable ID.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_forward_id(
@@ -225,7 +227,7 @@ impl OperationsView {
         Ok(Some(row.forward.id.clone()))
     }
 
-    /// 启动前再次核对同一停止定义，随后复用产品按稳定 ID 启动的正式动作。
+    /// Before starting the process, ensure that the same stop definition is used again. Then, proceed with the official activation process using the stable ID of the product.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_start_forward(
@@ -245,7 +247,7 @@ impl OperationsView {
         self.mutation_started("生产隧道启动")
     }
 
-    /// 回读同一 ID 的实际状态，允许 driver 区分失败启动、活动和停止，而不是只看受理结果。
+    /// Read-back the actual status of the same ID, allowing the driver to distinguish between failed startup, active, and stopped states, rather than just looking at the acceptance results.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_forward_state(
@@ -268,7 +270,7 @@ impl OperationsView {
         Ok(Some(row.forward.state))
     }
 
-    /// 活动态、失败态或关闭中的同一 fixture ID 才可停止；结果未知时由 driver 先回读状态。
+    /// Only the same fixture ID that is in active, failed, or closed state can be stopped; when the result is unknown, the driver should first read-back the status.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_stop_forward(
@@ -291,7 +293,7 @@ impl OperationsView {
         self.mutation_started("生产隧道停止")
     }
 
-    /// 冻结同一 fixture 的删除确认，避免验收绕过生产确认入口或改投其他定义。
+    /// Confirm the deletion of the same fixture. This prevents any situations where acceptance processes bypass the necessary production verifications, or where other definitions are used instead.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_forward_delete_confirmation(
@@ -312,7 +314,7 @@ impl OperationsView {
         }
     }
 
-    /// 只接受完整配置、稳定 ID 和目标代次均匹配的删除确认。
+    /// Only deletion confirmations that match the complete configuration, stable ID, and target generation are accepted.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_forward_delete_confirmation_ready(
@@ -333,7 +335,7 @@ impl OperationsView {
         Ok(true)
     }
 
-    /// 取消仅撤销确认草稿，并重新核对原定义仍在当前目标清单中。
+    /// Cancel will only revoke the confirmation of the draft, and re-check the original definitions, which still remain in the current target list.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_cancel_forward_delete_confirmation(
@@ -353,7 +355,7 @@ impl OperationsView {
         Ok(true)
     }
 
-    /// 确认同一 ID 的停止定义后才删除，结果仍由生产 repository 和清单回读确认。
+    /// Only delete after confirming that the stop definition with the same ID is correct. The final confirmation still depends on the production repository and the inventory read-back.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_delete_forward(
@@ -376,7 +378,7 @@ impl OperationsView {
         self.mutation_started("生产隧道删除")
     }
 
-    /// 仅当目标 host 的 Ready 清单不再含本轮 ID 和唯一名称时确认删除完成。
+    /// Deletion is only completed when the target host’s “Ready” list no longer includes this ID and unique name.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_forward_deleted(
@@ -400,7 +402,7 @@ impl OperationsView {
         Ok(true)
     }
 
-    /// 读写均限于当前 fixture host 的 Ports 视图；不从全局清单切换到其它目标。
+    /// Both reading and writing are limited to the Ports view of the current fixture host. No switching between global lists and other targets is allowed.
     ///
     /// @author kongweiguang
     fn acceptance_forward_rows(
@@ -413,7 +415,7 @@ impl OperationsView {
         Ok(self.forwards.data().map(Vec::as_slice))
     }
 
-    /// 精确绑定配置、host、持久性与 ID，拒绝验收名称被复用到另一个转发对象。
+    /// The configuration should be precise in terms of binding, host, durability, and ID. It is unacceptable for the acceptance name to be reused with another forwarding object.
     ///
     /// @author kongweiguang
     fn require_acceptance_forward(
@@ -433,7 +435,7 @@ impl OperationsView {
         Ok(row)
     }
 
-    /// 生产动作应同步进入 busy；否则把校验失败或未接线视为显式错误。
+    /// Production actions should be marked as “busy” simultaneously. Otherwise, any verification failures or issues related to incorrect wiring should be treated as explicit errors.
     ///
     /// @author kongweiguang
     fn mutation_started(&self, action: &str) -> Result<bool, String> {
@@ -447,7 +449,7 @@ impl OperationsView {
         }
     }
 
-    /// 失败的正式写入保留生产错误消息，避免验收 driver 盲目重放请求。
+    /// In cases of successful write operations, error messages are retained as records of the process. This helps prevent the driver from blindly repeating requests, which could lead to further problems.
     ///
     /// @author kongweiguang
     fn acceptance_operation_error(&self) -> Option<String> {
@@ -455,7 +457,7 @@ impl OperationsView {
     }
 }
 
-/// 严格限制到 loopback 四类模式及不应用代理的单次验收定义。
+/// Strict restrictions are imposed on the four types of loopback modes, as well as on those scenarios where proxies are not used during acceptance processes.
 ///
 /// @author kongweiguang
 fn validate_acceptance_forward(expected: &PortForwardConfig) -> Result<(), String> {
@@ -489,7 +491,7 @@ fn validate_acceptance_forward(expected: &PortForwardConfig) -> Result<(), Strin
     Ok(())
 }
 
-/// 行动前逐字段复核配置，避免相同名称或伪造前缀将操作指向用户的隧道。
+/// Review the configuration field by field before proceeding with any actions. This helps prevent operations that might lead to tunnels being created for users with the same name or using fake prefixes.
 ///
 /// @author kongweiguang
 fn validate_fixture_forward_row(
@@ -503,7 +505,7 @@ fn validate_fixture_forward_row(
     Ok(())
 }
 
-/// 只允许本轮唯一 `rr-ui-<suffix>` 命名空间，防止验收写入用户的普通隧道。
+/// Only the unique `rr-ui-<suffix>` namespace in this round is allowed. This prevents any attempts to write data to the ordinary tunnel by unauthorized users.
 ///
 /// @author kongweiguang
 fn validate_acceptance_forward_name(name: &str) -> Result<(), String> {
@@ -521,7 +523,7 @@ fn validate_acceptance_forward_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 从真实 UI 使用的端点解析器构造唯一验收配置，复用产品对四种模式的字段规范。
+/// Unique acceptance configurations are created based on the endpoint resolvers used in the actual UI. The product reuses the field specifications for all four modes.
 ///
 /// @author kongweiguang
 fn acceptance_forward_config(expected: &PortForwardConfig) -> Result<PortForwardConfig, String> {

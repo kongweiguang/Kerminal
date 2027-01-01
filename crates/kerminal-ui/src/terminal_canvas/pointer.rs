@@ -1,7 +1,9 @@
-//! 终端画布指针事件、滚动条命中与拖选自动滚动状态机。
+//! Terminal canvas pointer events, scroll bar hits, and automatic scrolling based on drag-and-drop operations.
 //!
-//! 几何 bounds 通过单线程 `Rc<Cell<Option<Bounds<Pixels>>>>` 共享，彻底消除旧实现每帧分配
-//! `Arc<Mutex<None>>` 与高频鼠标事件的原子锁开销。
+//! The geometric bounds are shared across multiple threads using
+//! `Rc<Cell<Option<Bounds<Pixels>>>>`. This completely eliminates the overhead associated with
+//! atomic locks, which were present in older implementations, especially when dealing with
+//! high-frequency mouse events.
 //!
 //! @author kongweiguang
 
@@ -35,7 +37,7 @@ use crate::root::{RootView, pane_input::PaneTerminalInputHandler};
 use crate::terminal_interaction::TerminalRightClickAction;
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 指针事件借用构造时的同一快照、几何和输入 Entity，保持旧 Canvas 的固定目标校验。
+/// The same snapshot, geometry, and input entities used in the pointer event borrowing construction are retained, ensuring that the old Canvas’s fixed target verification remains intact.
 pub(crate) struct TerminalPointerContext<'a> {
     pub view_binding: Option<&'a UiSessionBinding>,
     pub snapshot: Option<&'a RenderSnapshot>,
@@ -44,7 +46,7 @@ pub(crate) struct TerminalPointerContext<'a> {
     pub input_handler: Option<&'a Entity<PaneTerminalInputHandler>>,
 }
 
-/// 指针交互使用同一渲染几何，滚动条比例、点击区和拖动位移不能在事件闭包里各自重算。
+/// The pointer interaction uses the same rendering geometry. The scroll bar ratio, click area, and drag displacement cannot be recalculated separately within the event closure.
 #[derive(Clone, Copy)]
 pub(crate) struct TerminalScrollControlLayout {
     pub track: Bounds<Pixels>,
@@ -61,7 +63,7 @@ enum TerminalScrollControlHit {
     ReturnToBottom,
 }
 
-/// 从右键偏好生成 Canvas 本地动作；Agent 操作菜单当前没有可用项，不启用 Shift 覆盖。
+/// Generate local actions for Canvas based on right-click preferences. Currently, there are no available items in the Agent operation menu; therefore, Shift-overlay functionality is not enabled.
 ///
 /// @author kongweiguang
 pub(crate) fn right_click_action(behavior: TerminalRightClickBehavior) -> TerminalRightClickAction {
@@ -72,7 +74,7 @@ pub(crate) fn right_click_action(behavior: TerminalRightClickBehavior) -> Termin
     }
 }
 
-/// 终端左键和 TUI 鼠标事件必须在发送 press 前激活同一 pane；普通菜单右键不切换焦点。
+/// The left-click event on the terminal and TUI mouse events must activate the same panel before sending the “press” command. Right-clicking on regular menus does not change the focus of the panel.
 ///
 /// @author kongweiguang
 pub(crate) fn mouse_down_should_focus_target(
@@ -90,7 +92,7 @@ pub(crate) fn mouse_down_should_focus_target(
     }
 }
 
-/// 只接受与渲染 view 同 owner/generation 的绑定；已退出 pane 可只读命中，但 handler 不能替换它。
+/// Only bindings with the same owner/generation as the render view are accepted. Exited panes can only be read-only, and their handlers cannot be replaced.
 ///
 /// @author kongweiguang
 pub(crate) fn pointer_binding(
@@ -111,7 +113,7 @@ pub(crate) fn pointer_binding(
     }
 }
 
-/// 只在快照可用且 DEC mouse tracking 关闭时装载原生菜单；只读历史 pane 也可看选择菜单。
+/// The native menu is only loaded when the snapshot is available and DEC mouse tracking is turned off. The read-only history pane also allows for the selection of menus.
 ///
 /// @author kongweiguang
 pub(crate) fn context_menu_should_attach(
@@ -124,7 +126,7 @@ pub(crate) fn context_menu_should_attach(
         && mouse_tracking == Some(MouseTrackingMode::None)
 }
 
-/// 使用 TerminalMetrics 的 inset、行高和字体宽度，把指针夹到目标网格后再转成 cell。
+/// Use the inset, line height, and font width settings provided by TerminalMetrics. After positioning the pointer over the target grid, convert it into a cell.
 ///
 /// @author kongweiguang
 pub(crate) fn pointer_cell(
@@ -144,7 +146,7 @@ pub(crate) fn pointer_cell(
     )
 }
 
-/// 同步换算终端视口 cell 与水平半区，供文本框选把准确边界交给 Alacritty 选择模型。
+/// Synchronize the viewport cells of the synchronization terminal with the horizontal half-area. This allows text boxes to define precise boundaries, enabling Alacritty to select the appropriate model for use.
 ///
 /// @author kongweiguang
 pub(crate) fn pointer_cell_and_side(
@@ -164,7 +166,7 @@ pub(crate) fn pointer_cell_and_side(
     )
 }
 
-/// 根据同一历史比例构造绘制和事件共享的细轨、thumb 与回底按钮 hit bounds。
+/// Based on the same historical proportions, the detailed tracks, thumb buttons, and back button interactions are calculated and displayed accordingly.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_scroll_control_layout(
@@ -210,7 +212,7 @@ pub(crate) fn terminal_scroll_control_layout(
     })
 }
 
-/// 细 thumb 周围留出宽命中带，点击轨道和按钮不会落入终端文本选择。
+/// Leave a wide margin around the thumb cursor. This ensures that clicking on tracks or buttons will not result in selection of terminal text.
 ///
 /// @author kongweiguang
 fn scroll_control_hit(
@@ -255,7 +257,7 @@ pub(crate) fn point_in_bounds(bounds: Bounds<Pixels>, position: Point<Pixels>) -
         && position.y <= bounds.origin.y + bounds.size.height
 }
 
-/// 计算 pointer 是否越过终端文本内容区的顶部或底部边界以驱动拖选自动滚动。
+/// Determine whether the pointer has crossed the top or bottom boundary of the text area, thereby triggering automatic scrolling during the dragging process.
 ///
 /// @author kongweiguang
 pub(crate) fn selection_edge_direction(
@@ -277,7 +279,7 @@ pub(crate) fn selection_edge_direction(
     }
 }
 
-/// 单击字符、双击词、三击行循环切换，Alt 拖动使用矩形块选择；四连击自然回到字符模式避免失灵。
+/// Click on characters, double-click on words, or use three clicks to switch between lines. You can also use the Alt key to drag and select objects using rectangular selection tools. After four clicks, you will naturally return to the character mode, preventing any malfunctions.
 ///
 /// @author kongweiguang
 pub(crate) fn selection_kind_for_gesture(
@@ -297,7 +299,7 @@ pub(crate) fn selection_kind_for_gesture(
     }
 }
 
-/// 点击轨道时以 thumb 中心对齐指针，保持与滚动条实际比例相同的 offset 映射。
+/// When clicking on a track, align the pointer centered at the thumb’s position, maintaining an offset that corresponds to the actual ratio of the scroll bar.
 ///
 /// @author kongweiguang
 fn scrollbar_offset_for_track_click(
@@ -317,7 +319,7 @@ fn scrollbar_offset_for_track_click(
     Some(layout.max_offset.saturating_sub(bottom_distance))
 }
 
-/// 映射 GPUI 的普通按钮到终端协议按钮；导航键不伪装成终端主/次键。
+/// Map the regular buttons of GPUI to corresponding terminal protocol buttons; the navigation key will not be disguised as a main/secondary terminal key.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_mouse_button(button: MouseButton) -> Option<TerminalMouseButton> {
@@ -329,7 +331,7 @@ pub(crate) fn terminal_mouse_button(button: MouseButton) -> Option<TerminalMouse
     }
 }
 
-/// 从同一指针上下文校验快照与固定输入 Entity，再提交 DEC 鼠标报告，避免旧 Canvas 按新会话路由。
+/// Verify the snapshot and fixed input entity from the same pointer context, then submit the DEC mouse report to avoid the old Canvas being routed through a new session.
 ///
 /// @author kongweiguang
 pub(crate) fn emit_bound_mouse_event(
@@ -364,7 +366,7 @@ pub(crate) fn emit_bound_mouse_event(
     let _ = input_handler.update(cx, |handler, cx| handler.emit_input_event(event, cx));
 }
 
-/// 对启用 DEC mouse tracking 的终端优先经固定 pane handler 转发，保留 TUI 原生右键协议。
+/// For terminals that enable DEC mouse tracking, notifications are prioritized and sent through a fixed pane handler. The native right-click mechanism of the TUI interface is still retained.
 ///
 /// @author kongweiguang
 pub(crate) fn handle_mouse_down(
@@ -521,7 +523,7 @@ pub(crate) fn handle_mouse_down(
                     )
                 })
         });
-        // 只有目标仍有效且设置为 Menu 时保留冒泡，让 GPUI Kit 打开该 pane 的 popup。
+        // Only those targets that are still valid and have been set to the “Menu” option will retain their visibility. This allows the GPUI Kit to display the corresponding pop-up window.
         if action != TerminalRightClickAction::Menu || !handled {
             cx.stop_propagation();
         }
@@ -588,7 +590,7 @@ pub(crate) fn handle_mouse_down(
     cx.stop_propagation();
 }
 
-/// release 命中在途滚动时延后到真实 ACK 对应的快照 revision 再映射端点。
+/// After the release hits the in-transit rolling latency, it is mapped back to the snapshot revision corresponding to the actual ACK before mapping to the endpoint.
 ///
 /// @author kongweiguang
 pub(crate) fn handle_mouse_up(

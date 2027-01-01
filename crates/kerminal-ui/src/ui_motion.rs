@@ -1,5 +1,6 @@
-//! 右栏数据区的局部短入场：只把已接纳的数据层从 94% 不透明度收敛到完整，
-//! 不携带业务状态、不改变布局或命中区域。
+//! Partial entry in the right rail data area: Only the accepted data layers are adjusted from a 94%
+//! opacity to full opacity. No business state is carried over, the layout does not change, and the
+//! hit area remains unchanged.
 //!
 //! @author kongweiguang
 
@@ -7,13 +8,15 @@ use std::time::Instant;
 
 use crate::theme::UI_TRANSITION_DURATION as TRANSITION_DURATION;
 
-/// 固定起点保留正文的可读轮廓，避免目标切换时数据区整体闪没。
+/// The fixed starting point helps to maintain the readable outline of the text, preventing the data area from becoming invisible during transitions between targets.
 pub(crate) const DATA_ENTRANCE_OPACITY: f32 = 0.94;
 
-/// 目标切换只登记代次、冻结当前采样并中断旧动画，首个成功结果才启动一次入场。
+/// The target switch only registers the generation, freezes the current sample, and interrupts the old animation. Only when the first successful result is achieved will the entry process be initiated.
 ///
-/// 这样普通刷新、持续更新和迟到的旧请求都不会重放动画；目标不可用时直接落位，
-/// 不持有列表内容或任何业务缓存，视觉状态也不能反向决定数据是否展示。
+/// In this case, ordinary refreshes, continuous updates, and delayed old requests will not cause
+/// the animation to be replayed. When the target is unavailable, it simply remains in that state,
+/// without holding any list contents or any business-related cache data. The visual state also
+/// cannot determine whether the data should be displayed or not.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TargetDataEntrance {
     epoch: u64,
@@ -26,7 +29,7 @@ pub(crate) struct TargetDataEntrance {
 }
 
 impl Default for TargetDataEntrance {
-    /// 未观察目标前保持完整画面；初始挂载不依赖一次额外帧才落位。
+    /// Maintain the full screen before observing the target; the initial mount does not depend on an additional frame to settle in.
     fn default() -> Self {
         Self {
             epoch: 0,
@@ -41,11 +44,13 @@ impl Default for TargetDataEntrance {
 }
 
 impl TargetDataEntrance {
-    /// 首次有效结果作为初始挂载基线，启动期间的目标重绑不产生入场闪动；
-    /// 之后只有目标身份变化才进入等待，数据未就绪时维持原有画面。
+    /// The first valid result serves as the initial mount baseline. During startup, no flashing
+    /// occurs when the target is re-bound. Only when the target identity changes does a wait occur.
+    /// If the data is not ready, the original screen remains displayed.
     ///
-    /// 目标变化会立即中断在途动画，并把当时的采样留给新目标的首次结果；
-    /// 加载占位不属于数据入场，不能继续淡入。
+    /// The change in the target will immediately interrupt the in-progress animation, and the
+    /// samples at that time will be reserved for the first results of the new target. Loading the
+    /// placeholder does not belong to data entry, and cannot continue with the fade-in process.
     pub(crate) fn target_changed(
         &mut self,
         has_target: bool,
@@ -69,15 +74,20 @@ impl TargetDataEntrance {
         self.epoch
     }
 
-    /// 只接纳当前目标代次的首个成功结果；旧请求即使迟到也不能消费新的入场机会。
+    /// Only the first successful result of the current generation will be accepted. Even if old requests are delayed, they cannot obtain new entry opportunities.
     ///
-    /// 当前代次的首个结果若尚无基线，只把它登记为初始挂载，不播放动画；
-    /// 这里刻意不把键控 transition 当作入场：它首次采用目标值而不会自动播放，
-    /// 显式的代次与 armed 才能把“数据首次就绪”与普通刷新区分开。状态只保留
-    /// 一个代次和一次采样，不复制列表内容，也不形成无界缓存。
+    /// If the first result of the current generation does not have a baseline, it is only
+    /// registered as an initial mount, without any animation being played. It is deliberately not
+    /// considered as an entry: it uses the target value for the first time without automatically
+    /// playing any animation. Only explicit generations and armed states can distinguish between
+    /// "data being ready for the first time" and regular refreshes. The state retains only one
+    /// generation and one sample, without copying the list content or creating an unbounded cache.
     ///
-    /// `animate` 由调用方按面板可见性和局部动效偏好组合；目标变化时的缓存偏好
-    /// 与就绪时的当前系统检查都通过才播放，Windows SPI 读取失败时保守落位。
+    /// `animate` is determined by the caller based on considerations such as panel visibility and
+    /// preferences for local animations. Only when both cache preferences match those required
+    /// during runtime, and when the current system checks are completed successfully, will the
+    /// animation start playing. In case of failures in reading from Windows SPI, a backup mechanism
+    /// is used to ensure smooth operation.
     pub(crate) fn ready(&mut self, epoch: u64, now: Instant, animate: bool) -> bool {
         if epoch != self.epoch {
             return false;
@@ -96,29 +106,31 @@ impl TargetDataEntrance {
         true
     }
 
-    /// 隐藏或减少动效时立即落到完整画面，但保留尚未消费的目标等待；
-    /// 面板在数据就绪前被隐藏，重新显示后的首个有效结果仍可获得一次入场。
+    /// When motion effects are hidden or reduced, the target remains visible on the full screen.
+    /// However, any unconsumed targets continue to wait for activation. The panel will be hidden
+    /// until data becomes available again. Once the panel reappears, the first valid result will
+    /// still be accessible for use.
     pub(crate) fn settle(&mut self) {
         self.from = 1.0;
         self.started_at = None;
     }
 
-    /// 请求发起时捕获的代次；目标变化后旧代次不能再触发动画。
+    /// The generation captured at the time of the request is important; after the target changes, the old generation can no longer trigger animations.
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    /// 读取目标变化时缓存的工作台动效偏好，避免逐帧访问系统设置。
+    /// Caches preferences based on changes in the target object, avoiding the need to access system settings frame by frame.
     pub(crate) fn allows_motion(&self) -> bool {
         self.allow_motion
     }
 
-    /// 是否正在等待某个新目标的首个有效结果；调用方只在这个窗口重查系统偏好。
+    /// Is it currently waiting for the first valid result from a new target? The caller only checks the system preferences in this window.
     pub(crate) fn awaiting_result(&self) -> bool {
         self.armed
     }
 
-    /// 与工作台相同的三次缓出；只改变透明度，不参与布局测量。
+    /// The same three-level slow release as the workbench; only the transparency is changed, and it does not participate in layout measurements.
     pub(crate) fn opacity(&self, now: Instant) -> f32 {
         let Some(started_at) = self.started_at else {
             return self.from;
@@ -129,20 +141,22 @@ impl TargetDataEntrance {
         self.from + (1.0 - self.from) * eased
     }
 
-    /// 完成后不再请求帧；隐藏与目标不可用也会让此条件立即为假。
+    /// After the process is completed, no more frames will be requested. Additionally, if the target becomes unavailable, this condition will immediately become false.
     pub(crate) fn is_running(&self, now: Instant) -> bool {
         self.started_at
             .is_some_and(|started| now.saturating_duration_since(started) < TRANSITION_DURATION)
     }
 }
 
-/// 右栏与工作台共用同一系统动效偏好，GPUI 的 reduce_motion 始终优先。
+/// The right rail shares the same system motion preferences with the workbench. In such cases, GPUI's reduce_motion setting is always given priority.
 pub(crate) fn motion_allowed(reduce_motion: bool) -> bool {
     !reduce_motion && system_allows_motion()
 }
 
-/// Windows 的系统动效偏好在目标变化和必要数据就绪时读取，不在逐帧刷新时查询；
-/// 读取失败保守关闭动效，避免接口异常带来不可预期的动画。
+/// Windows’ system animation preferences are retrieved when changes occur in the target environment
+/// and necessary data is available. They are not queried during frame-by-frame rendering. If the
+/// retrieval fails, animations are gracefully disabled to avoid unexpected animations caused by
+/// interface abnormalities.
 #[cfg(target_os = "windows")]
 fn system_allows_motion() -> bool {
     const SPI_GETCLIENTAREAANIMATION: u32 = 4162;
@@ -168,15 +182,17 @@ fn system_allows_motion() -> bool {
     success != 0 && enabled != 0
 }
 
-/// 非 Windows 不额外探测系统偏好，直接返回 true，由调用方继续服从 GPUI 的
-/// reduce_motion 优先门禁；gpui-base 在 macOS 启动时读取该偏好，运行期切换
-/// 系统开关可能要到重启后才更新，Linux 则可跟随 portal。
+/// For systems that are not Windows, no additional system preferences need to be checked. The value
+/// “true” is directly returned, and the caller can then follow the priority setting of GPUI’s
+/// reduce_motion for gate management. The gpui-base reads this preference during macOS startup, and
+/// switching the system settings may take time until a reboot. On Linux, the settings follow those
+/// of portal.
 #[cfg(not(target_os = "windows"))]
 fn system_allows_motion() -> bool {
     true
 }
 
-/// 测试固定起点、迟到结果、快速切换和隐藏后停止帧请求的纯状态契约。
+/// Test the pure state contract that involves fixed starting points, delayed results, rapid switching, and frame requests that stop after being hidden.
 #[cfg(test)]
 #[path = "../tests/unit/ui_motion.rs"]
 mod tests;

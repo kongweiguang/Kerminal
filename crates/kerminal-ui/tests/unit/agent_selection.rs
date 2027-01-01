@@ -1,4 +1,4 @@
-//! Agent 外部导航选择的状态准入回归。
+//! The status of the external navigation selection for agents is related to admission and regression.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_domain::{
 
 use super::{AgentSelectionError, new_terminal_focus_target, validate_existing_agent_selection};
 
-/// 使用完整业务模型构造列表项；导航测试不推断 provider 恢复能力，默认保持未核实。
+/// Use the complete business model to construct list items. Navigation tests do not consider the recovery capabilities of providers; by default, these aspects remain unverified.
 ///
 /// @author kongweiguang
 fn agent_view(id: AgentSessionId, status: AgentSessionStatus) -> AgentSessionView {
@@ -47,7 +47,7 @@ fn agent_view(id: AgentSessionId, status: AgentSessionStatus) -> AgentSessionVie
     }
 }
 
-/// 只接受最近一次成功列表中的精确 id，且不把归档记录当作可激活会话。
+/// It only accepts the exact IDs from the most recent successful list, and does not consider archived records as active sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -75,7 +75,7 @@ fn existing_selection_requires_verified_non_archived_record() {
     );
 }
 
-/// 刷新中、列表读取失败和 id 缺失都显式拒绝，调用方不会得到隐式替代会话。
+/// Explicitly rejecting sessions due to refreshing in progress, list reading failure, and missing IDs. The caller will not receive an implicit alternative session.
 ///
 /// @author kongweiguang
 #[test]
@@ -98,7 +98,7 @@ fn existing_selection_rejects_uncertain_or_missing_list_entries() {
     );
 }
 
-/// 自动焦点只接受创建回执中的同 Agent、Running PTY；Exited、错 owner、归档及普通刷新投影都不合格。
+/// The automatic focus only accepts projects created with the same agent, those in the running state, and those with valid owners. Projects that have been abandoned, archived, or require regular refreshment are not eligible for automatic focus.
 ///
 /// @author kongweiguang
 #[test]

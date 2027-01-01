@@ -1,4 +1,4 @@
-//! Quick Open 的有界检索与工作区目标投影测试。
+//! Quick Open has bounded retrieval and workspace target projection testing.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_domain::{
 use crate::features::quick_open::model::workspace_entries;
 use crate::features::quick_open::{QuickOpenEntry, QuickOpenSelection};
 
-/// 窄窗口与放大字号都必须给浮层留出边距；搜索结果不能挤掉关闭前需要阅读的反馈区域。
+/// Both narrow window options and enlarged font sizes require leaving enough margin around the overlay layer. The search results should not overlap with the feedback sections that need to be read before closing the application.
 ///
 /// @author kongweiguang
 #[test]
@@ -35,7 +35,7 @@ fn quick_open_layout_stays_in_viewport_when_text_is_enlarged() {
     }
 }
 
-/// 命令历史只能作为安全的单行草稿插入，字符数与 UTF-8 字节数均受限。
+/// Command history can only be entered as a single, secure draft. Both the number of characters and the number of UTF-8 bytes are limited.
 #[test]
 fn history_insertability_rejects_controls_and_unbounded_text() {
     assert!(QuickOpenEntry::history_command_is_insertable(
@@ -59,7 +59,7 @@ fn history_insertability_rejects_controls_and_unbounded_text() {
     ));
 }
 
-/// 工作区检索仅由真实快照生成结果，选择携带原始 TabId 而非显示行号。
+/// The workspace retrieval only generates results based on actual snapshots. It is recommended to use the original TabId instead of displaying row numbers.
 #[test]
 fn workspace_search_returns_the_exact_open_tab_identity() {
     let tab_id = TabId::new();
@@ -100,7 +100,7 @@ fn workspace_search_returns_the_exact_open_tab_identity() {
     assert_eq!(entries[0].selection, Some(QuickOpenSelection::Tab(tab_id)));
 }
 
-/// 内部连接 ID 仍可搜索，但不占据终端候选的可读副标题；空 cwd 不产生空目录细节。
+/// Internal connection IDs can still be searched, but they do not take up any space in the readable subtitles of the terminal candidates. Empty CWDs will not produce any details related to empty directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ fn workspace_subtitles_hide_machine_ids_and_omit_blank_cwd() {
     assert_eq!(id_search.len(), 2);
 }
 
-/// 内部路径命中仍返回真实 owner，避免菜单把目录和文档误生成为多个顶层标签。
+/// Even when the internal path is matched, the actual owner is still returned. This prevents the menu from mistakenly treating directories and documents as multiple top-level tags.
 /// @author kongweiguang
 #[test]
 fn file_workspace_search_resolves_internal_paths_to_the_owner() {

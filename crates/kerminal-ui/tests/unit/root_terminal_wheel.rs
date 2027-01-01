@@ -1,4 +1,4 @@
-//! 固定 pane 滚轮余量、鼠标模式与替代屏幕的路由边界。
+//! Fixed the scroll bar margin, mouse mode, and routing boundaries for the alternative screen.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use crate::root::terminal_wheel::{
     TerminalWheelRequest, TerminalWheelState, accumulate, dispatch_for_input_target,
 };
 
-/// 构造一份固定 pane owner，使滚动状态测试只改变明确的会话代次。
+/// Create a fixed pane owner so that the scrolling state test only changes at specific session generations.
 ///
 /// @author kongweiguang
 fn binding(session_id: SessionId, generation: u64) -> UiSessionBinding {
@@ -33,7 +33,7 @@ fn binding(session_id: SessionId, generation: u64) -> UiSessionBinding {
     }
 }
 
-/// 为状态测试构造有效度量和主屏默认策略，避免重复铺开无关事件字段。
+/// Create meaningful metrics and default policies for the main screen, to avoid displaying redundant information related to unrelated events.
 ///
 /// @author kongweiguang
 fn request(binding: UiSessionBinding, delta: ScrollDelta) -> TerminalWheelRequest {
@@ -58,7 +58,7 @@ fn request(binding: UiSessionBinding, delta: ScrollDelta) -> TerminalWheelReques
     }
 }
 
-/// 只组合路由测试关心的模式字段，默认关闭其余协议能力。
+/// Only the mode fields related to route testing are enabled; all other protocol capabilities are disabled by default.
 ///
 /// @author kongweiguang
 fn modes(
@@ -74,14 +74,14 @@ fn modes(
     }
 }
 
-/// 从生产路由入口调用，避免测试维护第二份 dispatch 决策。
+/// Call from the production routing entry point, to avoid testing and maintaining a second dispatch decision.
 ///
 /// @author kongweiguang
 fn route(vertical: i32, horizontal: i32, modes: TerminalModes, shift: bool) -> WheelDispatch {
     route_wheel(vertical, horizontal, modes, shift)
 }
 
-/// ConPTY 窄能力路由切换必须清掉旧余量，避免旧主屏半步与新备用屏半步合成一次错误输入。
+/// In ConPTY narrow-capacity routing switching, it is necessary to clear the old remaining capacity to prevent errors during the combination of the old primary screen with the new secondary screen.
 ///
 /// @author kongweiguang
 #[test]
@@ -109,7 +109,7 @@ fn fractional_delta_does_not_cross_conpty_recovery_behavior() {
     );
 }
 
-/// 小数触控板增量必须同 pane 累计，SessionId 复用但 generation 改变时必须重新开始。
+/// The increment of the decimal touchpad must be cumulative across panes. If the SessionId is reused but the generation number changes, it is necessary to start the process anew.
 ///
 /// @author kongweiguang
 #[test]
@@ -143,7 +143,7 @@ fn fractional_delta_does_not_cross_binding_generations() {
     );
 }
 
-/// 同一会话重新进入备用屏后不能继承上一次屏幕的触控板余量。
+/// When re-entering the standby screen during the same session, the touchpad settings from the previous session cannot be inherited.
 ///
 /// @author kongweiguang
 #[test]
@@ -157,7 +157,7 @@ fn fractional_delta_does_not_cross_screen_epochs() {
     assert_eq!(accumulate(&mut state, &second, false).vertical, 0);
 }
 
-/// 协议模式接收鼠标滚动，Shift 仍可在主屏强制回到本地 scrollback。
+/// The protocol mode supports mouse scroll events. The Shift key can still be used to force the screen back to the previous state when scrolling.
 ///
 /// @author kongweiguang
 #[test]
@@ -185,7 +185,7 @@ fn tracking_and_shift_choose_distinct_routes() {
     );
 }
 
-/// Windows 与 Linux 会把 Shift+竖向滚轮编码到 x 轴，Root 应恢复为本地 scrollback。
+/// In Windows and Linux, the Shift+vertical scroll wheel key combination is used to control the x-axis movement of the window. The root user should restore this behavior to its default state, i.e., using local scrollback mechanisms for window movement.
 ///
 /// @author kongweiguang
 #[test]
@@ -210,7 +210,7 @@ fn shifted_platform_axis_remapping_still_scrolls_terminal_history() {
     );
 }
 
-/// 退出后的只读历史 pane 忽略 VT 残留鼠标/备用屏/窄能力，竖向滚轮只请求本地 scrollback。
+/// After exiting, the read-only history panel ignores any remaining VT mouse/mouse alternative/slim-capability settings. The vertical wheel only requests local scrollbacks.
 ///
 /// @author kongweiguang
 #[test]
@@ -247,7 +247,7 @@ fn exited_history_uses_local_scrollback_despite_stale_tui_modes() {
     );
 }
 
-/// alt screen 的普通滚轮遵守 TUI 模式，Shift 则始终选择本地滚动路由。
+/// The regular scroll wheel on the alt screen follows the TUI mode. The Shift key is always used to select the local scrolling route.
 ///
 /// @author kongweiguang
 #[test]
@@ -274,7 +274,7 @@ fn alternate_screen_never_fakes_scrollback() {
     );
 }
 
-/// 单个高分辨率事件的鼠标报告数有界，避免一次滚轮占满每会话输入 FIFO。
+/// The number of mouse reports for a single high-resolution event is limited, preventing the input FIFO from being fully occupied by the scroll wheel at one time per session.
 ///
 /// @author kongweiguang
 #[test]
@@ -293,7 +293,7 @@ fn mouse_reports_are_capped_per_axis() {
     );
 }
 
-/// 不支持鼠标报告时横向滚轮不会被错误转换成纵向 scrollback。
+/// It does not support the case where the horizontal scroll wheel is used during mouse reporting, and thus the scroll wheel should not be misinterpreted as a vertical scroll operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -304,7 +304,7 @@ fn horizontal_only_input_is_not_rewritten_as_vertical_scrollback() {
     );
 }
 
-/// 普通无鼠标备用屏继续按 1007 默认/显式开关发送方向键或忽略，不被 ConPTY 恢复路径改写。
+/// For regular scenarios without a mouse, continue pressing 1007 to toggle the direction keys on/off. Ignore any defaults or explicit settings provided by ConPTY. The path will not be rewritten.
 ///
 /// @author kongweiguang
 #[test]
@@ -334,7 +334,7 @@ fn non_mouse_alternate_screen_keeps_1007_arrow_fallback() {
     );
 }
 
-/// 备用屏替代滚动保留单事件的方向和步数，方向键仍由终端统一编码器处理。
+/// The backup screen will retain the direction and number of steps taken during each event. The handling of direction keys will still be handled by the terminal’s encoder.
 ///
 /// @author kongweiguang
 #[test]
@@ -354,7 +354,7 @@ fn alternate_scroll_preserves_signed_multi_step_counts() {
     }
 }
 
-/// i32 极值不会在取绝对值时溢出，单次方向键投递不超过 FIFO 保护上限，零步不入队。
+/// The i32 maximum value does not exceed the overflow limit when taking absolute values. The number of items that can be stored in one operation does not exceed the FIFO’s maximum capacity. The queue remains empty at all times.
 ///
 /// @author kongweiguang
 #[test]
@@ -378,7 +378,7 @@ fn alternate_scroll_caps_extreme_counts_and_ignores_zero() {
     );
 }
 
-/// 备用屏的滚动按键交给统一终端编码器，故 application_cursor 决定 CSI 或 SS3。
+/// The scrolling controls for the standby screen are handled by the unified terminal encoder. Therefore, the application_cursor function determines whether to use CSI or SS3 for scrolling.
 ///
 /// @author kongweiguang
 #[test]
@@ -405,7 +405,7 @@ fn alternate_scroll_key_obeys_application_cursor_mode() {
     }
 }
 
-/// 1007 不接管横向事件；Shift 优先选择本地滚动，即使终端启用了备用屏与鼠标报告。
+/// 1007: Do not handle lateral events. Shift prioritizes local scrolling, even if the terminal has enabled alternative displays and mouse reporting capabilities.
 ///
 /// @author kongweiguang
 #[test]
@@ -425,8 +425,9 @@ fn alternate_scroll_ignores_horizontal_while_shift_forces_local_scrollback() {
     );
 }
 
-/// 窄能力恢复只在备用屏抢占 1007 方向键回退并输出有限纵向鼠标报告；
-/// 显式追踪、显式关闭能力与主屏仍保持原路由。
+/// The narrow capability recovery only occurs when the standby screen preempts key input on the
+/// 1007 direction, causing a fallback and limited vertical mouse reporting. Explicit tracking and
+/// explicit disabling capabilities remain unchanged on the main screen.
 ///
 /// @author kongweiguang
 #[test]

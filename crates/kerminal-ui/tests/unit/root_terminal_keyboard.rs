@@ -1,11 +1,11 @@
-//! 终端 keydown 与平台文本通道的分流回归；不冒充真实窗口或 PTY 验收。
+//! The flow of events when the terminal receives a keydown signal is redirected to the platform's text channel. No attempt is made to impersonate a real window or PTY for acceptance.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{KeyDownEvent, Keystroke, Modifiers};
 use kerminal_terminal::input::InputModifiers;
 
-// Ctrl+Insert 的覆盖优先级只在非 macOS 测试中断言，导入沿用同一平台条件。
+// The override priority of Ctrl+Insert is only applicable to non-MacOS testing environments. The import rules follow the same platform conditions.
 #[cfg(not(target_os = "macos"))]
 use super::ctrl_insert_override_wins;
 use super::{
@@ -17,7 +17,7 @@ use super::{
     viewport_scroll_action, viewport_scroll_action_for_keys,
 };
 
-/// 右栏终端的复制、搜索和粘贴仍归原会话，中央布局动作只有中央 pane 可承接。
+/// The copy, search, and paste functions on the right rail still belong to the original session. The actions in the central layout can only be performed through the central pane.
 #[test]
 fn agent_terminal_cannot_close_or_split_the_central_workspace() {
     use super::{KeybindingAction, SessionOwner, terminal_action_can_target_workspace};
@@ -47,7 +47,7 @@ fn agent_terminal_cannot_close_or_split_the_central_workspace() {
     }
 }
 
-/// 用户修改后只有新粘贴键在终端解析器生效，旧键不再被本地剪贴板手势抢占。
+/// After the modification, only the newly pasted key will be effective in the terminal parser. The old keys will no longer be preempted by local clipboard gestures.
 ///
 /// @author kongweiguang
 #[test]
@@ -92,7 +92,7 @@ fn configured_paste_replaces_the_previous_terminal_shortcut() {
     );
 }
 
-/// 真实平台声明字符输入优先时，AltGr 按键不会触发匹配的应用快捷键。
+/// According to the official platform guidelines, when character input is prioritized, the AltGr key will not trigger the corresponding application shortcut.
 ///
 /// @author kongweiguang
 #[test]
@@ -132,7 +132,7 @@ fn character_preference_keeps_altgr_in_the_terminal_input_path() {
     );
 }
 
-/// 已消费的 chord 每段只执行一次，长按和修饰键先松开都不得泄漏到 PTY。
+/// The consumed chords are executed only once per segment. Neither holding down the keys nor releasing them during execution is allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -187,7 +187,7 @@ fn consumed_terminal_shortcut_repeats_are_swallowed_until_key_release() {
     );
 }
 
-/// 焦点和配置变更清除旧终端的已消费按键，防止吞掉新目标的普通重复输入。
+/// The changes to focus and configuration will also clear any consumed key presses from old terminals, preventing the situation where new targets are accidentally entered multiple times.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,7 +222,7 @@ fn terminal_shortcut_repeat_tracking_is_reset_by_focus_and_configuration() {
     assert!(!runtime.release_terminal_shortcut_key(&key));
 }
 
-/// 测试直接构造协议事件，避免依赖系统键盘布局掩盖普通字符被误消费的问题。
+/// Test the direct construction of protocol events to avoid relying on the system keyboard layout to prevent ordinary characters from being misinterpreted.
 ///
 /// @author kongweiguang
 fn key(key: TerminalKey, modifiers: InputModifiers) -> TerminalKeyEvent {
@@ -233,7 +233,7 @@ fn key(key: TerminalKey, modifiers: InputModifiers) -> TerminalKeyEvent {
     }
 }
 
-/// 普通字母、数字、空格和标点必须留给 WM_CHAR/平台 commit，不能向 FIFO 投递无效 Key。
+/// Normal letters, numbers, spaces, and punctuation symbols must be reserved for use as WM_CHAR/platform commands. Invalid keys should not be sent to the FIFO.
 ///
 /// @author kongweiguang
 #[test]
@@ -265,7 +265,7 @@ fn legacy_printable_keys_remain_available_to_platform_text() {
     );
 }
 
-/// 控制键、Tab 补全与终端导航键仍须消费，防止焦点导航或平台文本造成双投。
+/// Control keys, Tab for autocompletion, and terminal navigation keys still need to be used carefully to avoid double-clicking on focus-related elements or platform text.
 ///
 /// @author kongweiguang
 #[test]
@@ -311,7 +311,7 @@ fn encoded_control_and_navigation_keys_remain_terminal_owned() {
     }
 }
 
-/// Kitty 全键模式由同一编码器接管；只有带真实关联文本的事件才登记重复 commit 抑制。
+/// The Kitty full-key mode is handled by the same encoder. Only events that are accompanied by actual associated text are considered for tracking purposes, and thus no duplicate commits will be recorded.
 ///
 /// @author kongweiguang
 #[test]
@@ -330,7 +330,7 @@ fn kitty_report_all_retains_one_bound_key_with_associated_text() {
     assert!(encode_input(&input, modes).is_some());
 }
 
-/// 普通文本只沿 commit 通道产生一次字节；模拟分流而非发送任何窗口输入。
+/// Regular text is only generated once along the commit channel; it simulates splitting rather than sending any windowed input.
 ///
 /// @author kongweiguang
 #[test]
@@ -349,7 +349,7 @@ fn legacy_key_then_plain_commit_produces_text_once() {
     assert_eq!(bytes, b"e");
 }
 
-/// 所有 Kitty flags 共用协议编码结果，不因 UI 单独判断“可打印”而丢失全键事件。
+/// All Kitty flags share the same protocol encoding results. No key events will be lost due to the UI’s determination of whether a key is “printable” or not.
 ///
 /// @author kongweiguang
 #[test]
@@ -385,7 +385,7 @@ fn key_consumption_follows_encoder_across_all_kitty_flags() {
     }
 }
 
-/// key-up 仅在编码器会产生真实协议字节时进入 FIFO，且 Kitty 事件类型报告仍可发送 release。
+/// The key-up mechanism only enters the FIFO when the encoder generates actual protocol bytes. Additionally, the Kitty event type still allows for the sending of release commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -404,7 +404,7 @@ fn key_release_is_routed_only_when_the_terminal_protocol_encodes_it() {
     assert!(encode_input(&release, kitty_modes).is_some());
 }
 
-/// Ctrl+C 有选择时复制、无选择时中断；粘贴键必须交由用户配置的 keymap 解析。
+/// Ctrl+C: Copies items when there is selection, otherwise it terminates the current operation. The paste key must be interpreted by the user-defined keymap.
 ///
 /// @author kongweiguang
 #[test]
@@ -459,7 +459,7 @@ fn clipboard_shortcuts_route_selection_and_interrupt_without_selection() {
     );
 }
 
-/// 构造单个普通 keydown；特判测试只关心 Keystroke 和平台优先级标记。
+/// Construct a single regular keydown event. The special test only concerns the KeyStroke and platform priority flags.
 ///
 /// @author kongweiguang
 fn key_down(text: &str) -> KeyDownEvent {
@@ -471,7 +471,7 @@ fn key_down(text: &str) -> KeyDownEvent {
     }
 }
 
-/// 字母 f 的按下、重复和释放必须使用同一键身份，避免 Kitty 应用收到不完整的事件。
+/// The pressing, repetition, and release of the letter “f” must occur using the same key. This ensures that the Kitty application receives complete events without any gaps.
 ///
 /// @author kongweiguang
 #[test]
@@ -504,7 +504,7 @@ fn letter_f_keeps_its_keyboard_identity_in_all_phases() {
     }
 }
 
-/// 系统键必须有明确映射，避免 Ctrl+Menu 等组合误发回车或其他控制字节。
+/// The system keys must have clear mappings, to prevent conflicts with combinations like Ctrl+Menu, which might accidentally send back carriage returns or other control characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -523,7 +523,7 @@ fn modified_named_keys_do_not_fall_back_to_their_first_character() {
     );
 }
 
-/// Windows 的兼容手势在空配置下仍可用，同时服从精确修饰键和用户组合键的优先级。
+/// The compatible gestures supported by Windows can still be used in empty configurations. At the same time, they follow the priority rules established by precise modifier keys and combination keys.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "windows")]
@@ -570,7 +570,7 @@ fn windows_ctrl_shift_v_is_an_exact_paste_fallback() {
     );
 }
 
-/// 默认粘贴键和标准手势应并存，既覆盖新设置也覆盖未保存粘贴动作的旧配置。
+/// The default paste key and the standard gesture should remain available simultaneously. This means that both the new settings and the old configurations where paste actions were not saved will be honored.
 ///
 /// @author kongweiguang
 #[test]
@@ -610,7 +610,7 @@ fn shift_insert_pastes_alongside_the_configured_default() {
     );
 }
 
-/// 额外修饰键、平台字符输入与未归属快捷键的重复事件继续走原来的输入路径。
+/// Additional modifier keys, platform-specific characters, and shortcuts that do not belong to any specific category will continue to follow the original input path.
 ///
 /// @author kongweiguang
 #[test]
@@ -661,7 +661,7 @@ fn shift_insert_paste_requires_an_exact_initial_stroke() {
     );
 }
 
-/// 自定义动作及组合序列优先，避免升级后已有 Shift+Insert 键位变成意外粘贴。
+/// It’s recommended to use custom actions and combination sequences instead, to avoid accidentally using the Shift+Insert key combination after the upgrade. This will prevent unexpected pasting of text.
 ///
 /// @author kongweiguang
 #[test]
@@ -707,7 +707,7 @@ fn configured_shortcuts_take_priority_over_shift_insert_paste() {
     }
 }
 
-/// 把粘贴动作在三套平台字段上都设为同一序列，避免测试随宿主平台漂移。
+/// Set the paste action to the same sequence across all three platform fields, to avoid testing variations due to different host platforms.
 ///
 /// @author kongweiguang
 #[cfg(not(target_os = "macos"))]
@@ -726,7 +726,7 @@ fn settings_with_terminal_paste(
     settings
 }
 
-/// 用户显式配置的 Ctrl+Insert 先经现有 keymap 解析；命中时跳过默认复制，未命中才复制。
+/// The Ctrl+Insert key combination configured by the user is first parsed using the existing keymap. If the combination matches any key in the map, the default copy operation is skipped. Only when no keys match the combination does a copy operation occur.
 ///
 /// @author kongweiguang
 #[cfg(not(target_os = "macos"))]
@@ -760,7 +760,7 @@ fn configured_ctrl_insert_precedes_the_default_copy_gesture() {
     assert!(ctrl_insert_override_wins(configured.as_ref()));
 }
 
-/// Ctrl+Insert 作为已配置多段序列的后一段或前缀时都必须压过默认复制。
+/// When Ctrl+Insert is used as the last segment of a configured multi-segment sequence, or as a prefix for such a sequence, it must override the default copy behavior.
 ///
 /// @author kongweiguang
 #[cfg(not(target_os = "macos"))]
@@ -787,7 +787,7 @@ fn ctrl_insert_keeps_configured_sequence_priority_over_local_copy() {
     );
     assert!(ctrl_insert_override_wins(second.as_ref()));
 
-    // Ctrl+Insert 也可以是前缀：此时必须保持等待下一段，不能先复制选择。
+    // Ctrl+Insert can also be used as a prefix. In this case, it’s necessary to keep waiting for the next segment to be processed; you cannot select and copy them immediately.
     let settings = settings_with_terminal_paste("Ctrl+Insert Ctrl+V");
     let mut runtime = super::keybindings::RootKeybindingRuntime::default();
     runtime.update(&settings.keybindings);
@@ -804,7 +804,7 @@ fn ctrl_insert_keeps_configured_sequence_priority_over_local_copy() {
     assert!(ctrl_insert_override_wins(prefix.as_ref()));
 }
 
-/// 只有大小写/输入法无关的精确物理 Ctrl+Insert 才进入 keymap 优先判断。
+/// Only those precise physical key combinations that are independent of case/spell input methods, such as Ctrl+Insert, will be considered for priority processing in the keymap.
 ///
 /// @author kongweiguang
 #[test]
@@ -856,7 +856,7 @@ fn ctrl_insert_override_only_accepts_exact_physical_shortcut() {
         resolve_ctrl_insert_override(&mut runtime, TerminalKey::Insert, &event, true),
         None
     );
-    // Ctrl+C 仍由原有剪贴板/中断分支处理，不进入 Ctrl+Insert 特判。
+    // Ctrl+C will still be processed by the original clipboard/interrupt handling mechanism. It will not trigger any special handling due to Ctrl+Insert.
     assert_eq!(
         resolve_ctrl_insert_override(&mut runtime, TerminalKey::Character('c'), &event, false),
         None
@@ -869,9 +869,9 @@ fn ctrl_insert_override_only_accepts_exact_physical_shortcut() {
     }
 }
 
-/// Zed/Windows Terminal 在 Windows/Linux 用 Ctrl+Insert 复制；mac 与混合修饰不得触发。
+/// In Windows/Linux, you can use Ctrl+Insert to copy items in Zed/Windows Terminal. However, this operation should not be used on macOS or in mixed environments.
 ///
-/// 无选择时仍返回复制动作，由选择工具以 None 结束，从而消费按键但不改剪贴板、不写终端。
+/// Even when there is no choice, the copy operation still occurs. The selection tool ends with “None”, resulting in the button being pressed, but without any changes to the clipboard or terminal contents.
 ///
 /// @author kongweiguang
 #[test]
@@ -923,8 +923,10 @@ fn ctrl_insert_is_a_windows_linux_copy_shortcut_only() {
     }
 }
 
-/// 剪贴板只看物理修饰键：mac Option-as-Meta 关闭后 Cmd+Option+C 仍须排除；
-/// Win+C 以及 Win/Ctrl/Shift/Fn 的混合组合不能误触发本地复制。
+/// When the clipboard only shows physical editing buttons: After disabling Mac’s “Option-as-Meta”
+/// function, Cmd+Option+C still needs to be excluded from the list of possible actions. In Windows,
+/// the combination of Win+C, as well as Win/Ctrl/Shift/Fn, should not be used to trigger local
+/// copying operations accidentally.
 ///
 /// @author kongweiguang
 #[test]
@@ -977,7 +979,7 @@ fn clipboard_uses_raw_physical_modifiers_without_mixed_shortcuts() {
     }
 }
 
-/// IME 组合或 AltGr 声明字符优先时，即使物理组合像复制也必须交还文本通道。
+/// When the IME combination or AltGr declaration character takes precedence, even if the physical combination is like copying, the text channel must be returned.
 ///
 /// @author kongweiguang
 #[test]
@@ -1018,7 +1020,7 @@ fn clipboard_shortcut_honors_character_input_and_ime_gate() {
     );
 }
 
-/// 本地复制 press 登记物理主键后，修饰键先松开的重复与 keyup 都按已消费处理。
+/// After registering the physical primary key through local replication, any modifier keys that are released before the final keyup operation will be processed as consumed.
 ///
 /// @author kongweiguang
 #[test]
@@ -1046,8 +1048,11 @@ fn local_copy_repeat_tracking_survives_modifier_release() {
     );
 }
 
-/// 已消费的复制/粘贴长按必须先于动作重算被识别：选择消失后的 Ctrl+C 不能改判成
-/// Interrupt；自定义的 Shift+Insert 在 Shift 先松开时也不能从更早的剪贴板或滚动分支漏进终端。
+/// For the “copy/paste” action where the long press occurs after the copy has been performed, the
+/// action must be recalculated before it can be recognized. For example, Ctrl+C after the selection
+/// has disappeared cannot be interpreted as an Interrupt. Similarly, the custom shortcut
+/// “Shift+Insert” cannot cause items from earlier clipboard states to be pasted into the terminal,
+/// even when the Shift key is released first.
 ///
 /// @author kongweiguang
 #[test]
@@ -1060,7 +1065,7 @@ fn consumed_copy_and_paste_repeats_cannot_recompute_into_other_actions() {
         is_held: true,
         prefer_character_input: false,
     };
-    // 选择消失后原始组合会重算为 Interrupt，但 tracking 必须仍然优先。
+    // After the selection is removed, the original combination will be recalculated as an “Interrupt”. However, tracking must still take precedence over all other considerations.
     assert_eq!(
         terminal_clipboard_action_for_platform(
             TerminalKey::Character('c'),
@@ -1110,8 +1115,10 @@ fn consumed_copy_and_paste_repeats_cannot_recompute_into_other_actions() {
     ));
 }
 
-/// 本地滚动保持连续重复：模式与修饰键仍匹配时继续滚动；Kitty/alternate 切换后
-/// 同一个 tracked 主键由更早的重复门禁吞掉，keyup 再清除记录。
+/// Local scrolling continues with continuous repetition: Scrolling continues when the mode and
+/// modifier keys remain matching. After switching between Kitty/alternate modes, the same tracked
+/// primary key will be overwritten by a previous repeated entry in the gate. The record is then
+/// cleared upon keyup.
 ///
 /// @author kongweiguang
 #[test]
@@ -1152,7 +1159,7 @@ fn tracked_scroll_repeats_keep_scrolling_and_swallow_orphans() {
     assert!(!consumed_terminal_shortcut_repeat(&runtime, &repeat));
 }
 
-/// 重复翻页使用相对步长，顶部/底部快捷键使用 Root 的明确绝对边界哨兵。
+/// Repeating page turns require the use of relative step sizes. For top/bottom shortcuts, it’s necessary to use Root’s explicit absolute boundary markers.
 ///
 /// @author kongweiguang
 #[test]
@@ -1169,7 +1176,7 @@ fn viewport_shortcuts_page_and_jump_only_on_primary_screen() {
         viewport_scroll_action(TerminalKey::PageDown, shift, TerminalModes::default(), 24),
         Some(TerminalViewportScroll::Relative(-24))
     );
-    // 保留原有键位，Shift+方向键和 Shift+Home/End 由终端程序处理。
+    // The original key positions remain unchanged. Actions like Shift+arrow keys, and Shift+Home/End will be handled by the terminal program.
     for key in [
         TerminalKey::Up,
         TerminalKey::Down,
@@ -1230,7 +1237,7 @@ fn viewport_shortcuts_page_and_jump_only_on_primary_screen() {
     );
 }
 
-/// 历史 pane 没有 live TUI 输入目标，退出前的 alternate/Kitty 模式不能阻断本地翻页和跳转。
+/// The History panel does not have a live TUI for targeting objects. Additionally, in the alternate/Kitty mode before exiting, local page navigation and jumps cannot be blocked.
 ///
 /// @author kongweiguang
 #[test]
@@ -1267,7 +1274,7 @@ fn history_viewport_shortcuts_ignore_retired_tui_modes() {
     );
 }
 
-/// 重连成功后只自动撤除断线瞬间或写入超时产生的短暂提示，不覆盖其他真实状态反馈。
+/// After the reconnection is successful, only the temporary prompts caused by line disconnection or timeout will be automatically removed. Other real-time feedback will not be overwritten.
 ///
 /// @author kongweiguang
 #[test]
@@ -1295,7 +1302,7 @@ fn transient_disconnect_status_matcher_only_clears_disconnect_notices() {
     ));
 }
 
-/// 平台发出的 `backtab` 键名应正确映射到 `TerminalKey::BackTab`，避免 Shift+Tab 失灵。
+/// The `backtab` key name sent by the platform should be correctly mapped to `TerminalKey::BackTab`. This helps prevent issues caused by Shift+Tab combinations.
 ///
 /// @author kongweiguang
 #[test]

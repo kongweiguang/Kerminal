@@ -1,4 +1,4 @@
-//! 终端剪贴板文本优先级、目标 shell 转义与路径拒绝边界。
+//! Priority of terminal clipboard text, rejection criteria for targets with invalid escape sequences or paths.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::connections::RemoteShellDialect;
 
 use super::*;
 
-/// 只要有非空 Unicode 文本，GPUI 与终端都应优先保留文本并忽略随附路径条目。
+/// As long as there is any non-empty Unicode text, GPUI and the terminal should prioritize preserving that text, while ignoring any path entries associated with it.
 #[test]
 fn nonempty_text_takes_precedence_over_external_paths() {
     let item = ClipboardItem {
@@ -28,7 +28,7 @@ fn nonempty_text_takes_precedence_over_external_paths() {
     );
 }
 
-/// GPUI 把多个字符串直接合并；维持该现有行为以免改变普通文本剪贴板契约。
+/// GPUI directly combines multiple strings together; this behavior remains unchanged to avoid altering the standard clipboard contract.
 #[test]
 fn string_entries_keep_gpui_concatenation_order() {
     let item = ClipboardItem {
@@ -44,7 +44,7 @@ fn string_entries_keep_gpui_concatenation_order() {
     );
 }
 
-/// 空文本与路径并存时沿用 GPUI 的空文本回退规则，文件路径仍会被目标 shell 引用。
+/// When empty text and path coexist, the fallback rule of GPUI for empty text is applied. The file path will still be referenced by the target shell.
 #[test]
 fn empty_text_falls_back_to_external_paths() {
     let item = ClipboardItem {
@@ -63,7 +63,7 @@ fn empty_text_falls_back_to_external_paths() {
     );
 }
 
-/// 文件路径分别按目标 shell 单参数规则编码，最终用空格分隔而不插入执行换行。
+/// The file path is encoded according to the rules of the target shell’s single-parameter syntax. The paths are separated by spaces, without any additional line breaks inserted during concatenation.
 #[test]
 fn multiple_paths_are_quoted_individually_and_space_separated() {
     let item = paths(&["/tmp/one file", "/tmp/two's file"]);
@@ -74,7 +74,7 @@ fn multiple_paths_are_quoted_individually_and_space_separated() {
     );
 }
 
-/// Shell 展开符号留在单引号参数中，不能在粘贴时变成命令替换或控制语法。
+/// The Shell expansion symbol should remain within single-quoted parameters. It cannot be converted into command substitutions or used in syntax highlighting during pasting.
 #[test]
 fn shell_metacharacters_remain_literal_path_data() {
     let item = paths(&["/tmp/$(touch marker); $HOME"]);
@@ -89,7 +89,7 @@ fn shell_metacharacters_remain_literal_path_data() {
     );
 }
 
-/// Fish 和 PowerShell 使用已有命令编码器的引号规则，不拿本机 OS 猜远端方言。
+/// Fish and PowerShell use the same quotation mark rules as existing command encoders. They don’t try to guess the local operating system’s conventions based on remote systems.
 #[test]
 fn paths_use_the_explicit_fish_or_powershell_dialect() {
     let fish = paths(&[r"/tmp/a\b'c"]);
@@ -105,7 +105,7 @@ fn paths_use_the_explicit_fish_or_powershell_dialect() {
     );
 }
 
-/// 未知 shell 只阻止结构化路径编码，普通 Unicode 文本仍可按原 bracketed-paste 通道使用。
+/// The unknown shell only prevents structured path encoding. Ordinary Unicode text can still be used through the original bracketed-paste channel.
 #[test]
 fn unknown_dialect_rejects_paths_but_not_plain_text() {
     let item = paths(&["/tmp/file"]);
@@ -121,7 +121,7 @@ fn unknown_dialect_rejects_paths_but_not_plain_text() {
     );
 }
 
-/// 不可表示的系统路径必须拒绝，不能以替代字符悄悄改变用户要粘贴的目标。
+/// Unrepresentable system paths must be rejected. They cannot be altered using alternative characters, thereby preventing users from successfully pasting those paths.
 #[cfg(unix)]
 #[test]
 fn non_unicode_paths_are_rejected_without_lossy_conversion() {
@@ -140,7 +140,7 @@ fn non_unicode_paths_are_rejected_without_lossy_conversion() {
     );
 }
 
-/// 任意控制字符都可能改变终端粘贴解释，遇到时拒绝整个多路径输入而不发送部分结果。
+/// Any control character can alter the way terminal input is interpreted. In such cases, the entire input is rejected, and no partial results are sent.
 #[test]
 fn control_characters_in_path_reject_the_whole_paste() {
     for control in ['\0', '\t', '\n', '\x03', '\x1b', '\x7f'] {
@@ -154,7 +154,7 @@ fn control_characters_in_path_reject_the_whole_paste() {
     }
 }
 
-/// 路径拒绝只约束结构化文件名，普通文本仍交给终端原有粘贴协议处理。
+/// Path-based rejection only applies to structured file names. Ordinary text files are still processed according to the original paste protocol used by the terminal.
 #[test]
 fn control_characters_in_plain_text_are_not_rejected_by_path_validation() {
     let text = ClipboardItem::new_string("line\n\x1b[201~\x03".to_owned());
@@ -164,7 +164,7 @@ fn control_characters_in_plain_text_are_not_rejected_by_path_validation() {
     );
 }
 
-/// 图片或无文本、无文件的剪贴板条目不产生空终端输入。
+/// clipboard entries that consist of only images or empty fields, without any actual text or files, will not generate any empty terminal inputs.
 #[test]
 fn empty_or_non_text_items_produce_no_paste() {
     assert_eq!(
@@ -176,7 +176,7 @@ fn empty_or_non_text_items_produce_no_paste() {
     );
 }
 
-/// 构造 GPUI 的文件路径剪贴板条目，保持输入顺序供独立编码测试使用。
+/// Create a clipboard entry for the file path used to construct GPUI. Keep the order of input for use in independent coding tests.
 fn paths(values: &[&str]) -> ClipboardItem {
     ClipboardItem {
         entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(

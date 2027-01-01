@@ -1,4 +1,4 @@
-//! 窗口转移必须保留原工作区和真实会话身份，不借用关闭成功路径。
+//! The window transfer must retain the original workspace and the actual session identity, without borrowing the path to close successfully.
 //!
 //! @author kongweiguang
 
@@ -56,7 +56,7 @@ use super::{
 };
 use crate::features::workspace_controller::WorkspaceController;
 
-/// 构造显式目标的 pane，避免测试借助默认 shell 或依赖本机配置。
+/// Create a pane for explicit targets, to avoid tests relying on the default shell or local configurations.
 ///
 /// @author kongweiguang
 fn pane(id: PaneId) -> WorkspaceSessionPane {
@@ -84,7 +84,7 @@ fn pane(id: PaneId) -> WorkspaceSessionPane {
     }
 }
 
-/// 同一标签包含两个分屏，确保测试验证整棵布局及全部会话的所有权。
+/// The same tag contains two split panes, ensuring that the layout and ownership of all sessions are tested and verified.
 ///
 /// @author kongweiguang
 fn split_workspace() -> (WorkspaceSessionSnapshot, TabId, Vec<PaneId>) {
@@ -117,7 +117,7 @@ fn split_workspace() -> (WorkspaceSessionSnapshot, TabId, Vec<PaneId>) {
     (snapshot, tab_id, panes)
 }
 
-/// 运行目标仅作为稳定身份，测试不会启动子进程或访问真实工作区。
+/// The execution target is only used for stability purposes. Testing will not initiate child processes or access the actual workspace.
 ///
 /// @author kongweiguang
 fn local_target() -> SessionTarget {
@@ -129,7 +129,7 @@ fn local_target() -> SessionTarget {
     })
 }
 
-/// 使用真实快照结构验证旧代次失效，不依赖图形窗口或外部终端服务。
+/// Use the real snapshot structure to verify that the old generation has failed, without relying on graphical windows or external terminal services.
 ///
 /// @author kongweiguang
 fn frame(session_id: SessionId, size: TerminalSize) -> RenderSnapshot {
@@ -163,7 +163,7 @@ fn frame(session_id: SessionId, size: TerminalSize) -> RenderSnapshot {
     }
 }
 
-/// 接收方接管全部原始 SessionId 和布局；原窗口失去映射，迟到快照不能覆盖新 owner。
+/// The recipient takes over all the original SessionId and layout; the original window is no longer mapped, and late snapshots cannot overwrite the new owner.
 ///
 /// @author kongweiguang
 #[test]
@@ -233,7 +233,7 @@ fn detached_split_transfers_runtime_and_rejects_old_snapshot_receipts() {
     assert!(source.finish_terminal_tab_transfer());
 }
 
-/// GPUI 广播会克隆事件；所有克隆必须竞争同一个槽位，避免出现两个会话 owner。
+/// GPUI broadcasts will clone events; all clones must compete for the same slot to avoid having two session owners.
 ///
 /// @author kongweiguang
 #[test]
@@ -260,7 +260,7 @@ fn cloned_transfer_handles_share_one_resource_owner() {
     assert!(second_handle.take().is_none());
 }
 
-/// 全局退出冻结窗口集合；取消或旧回执不能冒充所有副窗口已经安全关闭。
+/// Cancel the global exit of the frozen window collection; canceling or returning to the previous state cannot ensure that all sub-windows have been safely closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -289,7 +289,7 @@ fn global_close_waits_for_each_secondary_and_rejects_late_receipts() {
     assert!(coordinator.global_close_ready(next_round));
 }
 
-/// 用户在等待首窗时关闭另一个窗口，该身份立即失效，其余窗口仍须逐个确认。
+/// When a user closes one window while waiting for the first window to become available, that identity immediately becomes invalid. All other windows must be confirmed individually.
 ///
 /// @author kongweiguang
 #[test]
@@ -310,7 +310,7 @@ fn independently_closed_queued_window_is_skipped() {
     assert!(coordinator.global_close_ready(round));
 }
 
-/// 多个临时容器 pane 必须作为同一标签通过受控转移，不能逐个建立不完整布局。
+/// Multiple temporary container panes must be created under the same label through controlled transfer. It is not possible to create incomplete layouts one by one.
 ///
 /// @author kongweiguang
 #[test]
@@ -338,7 +338,7 @@ fn memory_workspace_accepts_complete_transient_split_without_a_save_request() {
     assert!(target.begin_save().expect("memory save gate").is_none());
 }
 
-/// 新窗口和转移动作必须在各平台默认配置中可解析且不与已有作用域冲突。
+/// The new window and transition actions must be supported by the default settings of each platform, and they should not conflict with any existing scopes.
 ///
 /// @author kongweiguang
 #[test]
@@ -396,7 +396,7 @@ fn new_window_and_detach_shortcuts_are_unique_and_resolvable() {
     }
 }
 
-/// 接收方身份冲突时载荷仍属于调用方，源窗口可恢复原布局、焦点和相同会话。
+/// When the identity of the recipient conflicts with that of the caller, the payload still belongs to the caller. The source window can return to its original layout, focus, and the same session.
 ///
 /// @author kongweiguang
 #[test]
@@ -457,7 +457,7 @@ fn failed_target_install_returns_ownership_for_source_rollback() {
     );
 }
 
-/// 测试仓储只计数，任何副窗口写入都会作为回归暴露。
+/// The testing storage only counts, any write operation in the secondary window will be exposed as a regression.
 #[derive(Default)]
 struct CountingWorkspaceRepository {
     loads: AtomicUsize,
@@ -466,7 +466,7 @@ struct CountingWorkspaceRepository {
 
 #[async_trait]
 impl WorkspaceSessionRepository for CountingWorkspaceRepository {
-    /// 不读取真实用户工作区；独立计数可发现意外进入持久化路径。
+    /// It does not read the actual user's workspace; independent counting can detect unexpected access to persistent paths.
     ///
     /// @author kongweiguang
     async fn load(&self, _: CancellationToken) -> AppResult<WorkspaceSessionLoad> {
@@ -474,7 +474,7 @@ impl WorkspaceSessionRepository for CountingWorkspaceRepository {
         Ok(WorkspaceSessionLoad::Missing)
     }
 
-    /// 用内存回执记录写入，避免测试对真实 session.json 产生副作用。
+    /// Data is written using memory receipts to avoid any side effects on the actual session.json file.
     ///
     /// @author kongweiguang
     async fn save(
@@ -488,7 +488,7 @@ impl WorkspaceSessionRepository for CountingWorkspaceRepository {
     }
 }
 
-/// 装配真实 Root 的内存控制器，所有 pane 身份都来自同一个已验证快照。
+/// The memory controller for the actual Root is assembled, and all pane identities originate from the same verified snapshot.
 ///
 /// @author kongweiguang
 fn install_root_workspace(
@@ -506,7 +506,7 @@ fn install_root_workspace(
     root.set_window_coordinator(Rc::new(RefCell::new(WindowCoordinator::default())));
 }
 
-/// 副窗口即使收到持久化服务，也不得调用 load/save 或覆盖主窗口的 session.json。
+/// Even if the sub-window receives notifications from the persistence service, it is not allowed to call methods like “load/save” or modify the session.json file of the main window.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -539,7 +539,7 @@ fn secondary_workspace_persistence_never_calls_the_repository(app: &mut TestAppC
     assert_eq!(repository.saves.load(Ordering::SeqCst), 0);
 }
 
-/// 创建窗口失败时通过真实 Root 回滚入口恢复同一 SessionId，而不是模拟关闭成功。
+/// When creating a window fails, the same SessionId can be restored through the real Root rollback entry, rather than simulating a successful closure.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -609,7 +609,7 @@ fn failed_window_creation_restores_the_original_live_session(app: &mut TestAppCo
     });
 }
 
-/// Agent 焦点不能借用当前工作区的 Tab 执行移动快捷键，避免目标悄悄切换。
+/// The Agent focus cannot borrow the Tab key from the current workspace to execute the move shortcut, so as to avoid the target accidentally switching positions.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -643,7 +643,7 @@ fn agent_terminal_focus_cannot_move_workspace_tab(app: &mut TestAppContext) {
     });
 }
 
-/// 插件主机不能进入禁用外部插件的副窗口；失败前源标签仍完整保留。
+/// The plugin host cannot access the sub-window where external plugins are disabled. The source tags remain intact before the failure occurs.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -684,7 +684,7 @@ fn plugin_host_target_is_blocked_before_detachment(app: &mut TestAppContext) {
     });
 }
 
-/// 将命令服务装配放在独立栈帧，避免 Windows 调试测试同时堆叠大尺寸 Root 构造对象。
+/// Place the command service components in separate stack frames, to avoid having large Root structures stacked together during Windows debugging processes.
 ///
 /// @author kongweiguang
 #[inline(never)]
@@ -703,8 +703,10 @@ fn commands_window_fixture(
     })
 }
 
-/// 隐藏编辑器草稿不能随终端转移丢失；文件标签和无标签状态也须阻止窗口关闭。
-/// Windows 调试构建的 Root 与命令面板组合需要独立的大栈，避免默认测试线程提前溢出。
+/// The hidden editor’s drafts cannot be lost when the window is closed; both labeled and unlabeled
+/// files must also be protected from being destroyed during window closure. The Root interface
+/// combined with the command panel in Windows Debugging mode requires a separate large stack space,
+/// to prevent the default testing thread from overflowing prematurely.
 ///
 /// @author kongweiguang
 #[test]
@@ -739,7 +741,7 @@ fn hidden_snippet_draft_blocks_tab_transfer() {
         .expect("draft test completed");
 }
 
-/// 测试使用同一个真实命令视图，验证隐藏草稿在多种工作区形态下仍可被门禁发现。
+/// Test using the same real command view to verify that hidden drafts can still be detected by the gate in various workspace configurations.
 ///
 /// @author kongweiguang
 fn exercise_hidden_snippet_draft(app: &mut TestAppContext) {
@@ -748,7 +750,7 @@ fn exercise_hidden_snippet_draft(app: &mut TestAppContext) {
     let commands = visual.update(|window, app| {
         root.update(app, |root, cx| {
             install_root_workspace(root, &snapshot, WindowRole::Primary);
-            // 夹具创建时已装配命令视图，直接绑定目标标签以避免重复构造和丢弃真实草稿。
+            // The fixture was created with the command view already assembled. The target tag is directly bound to the fixture, thereby avoiding the need for redundant construction and the discard of unnecessary drafts.
             root.tab_tool_contents_tab_id = Some(tab_id.clone());
             assert!(root.window_transfer_tool_blocker(&tab_id, cx).is_none());
             let commands = root.commands_view.clone().expect("commands panel");
@@ -824,7 +826,7 @@ fn exercise_hidden_snippet_draft(app: &mut TestAppContext) {
     });
 }
 
-/// 副窗口发起的更新必须携带相同下载句柄；任一窗口取消后主窗口释放未派发的更新门禁。
+/// The updates initiated by the secondary window must carry the same download handle. Once either window cancels, the main window will release any unissued updates from the gate.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -865,7 +867,7 @@ fn coordinated_update_retains_identity_and_cancel_releases_guard(app: &mut TestA
     });
 }
 
-/// 副窗口转交的更新失败后仍用原下载句柄重试，不能依赖主窗口面板中不存在的状态。
+/// Even after the update fails due to the secondary window transfer, the original download handle should still be used for retrying. It cannot rely on the absence of the status in the main window panel.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -905,7 +907,7 @@ fn delegated_update_failure_retries_the_original_install(app: &mut TestAppContex
     assert!(events.borrow().iter().any(|event| matches!(event, RootViewEvent::RetryInstallReady { update_id: id, version, .. } if *id == update_id && version == "0.4.9")));
 }
 
-/// 副窗口取消只撤销当前关闭轮次，原会话仍由本窗口持有并通知主窗口终止退出。
+/// The cancel function only cancels the current closing attempt. The original session is still held by this window, and the main window is notified to terminate the exit process.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -957,7 +959,7 @@ fn secondary_close_cancel_preserves_session_and_cancels_global_round(app: &mut T
     )));
 }
 
-/// 分屏群发栏隐藏或失焦后仍保存草稿；窗口转移必须读取原 Tab 的唯一状态。
+/// The split pane group posting column retains the draft even after being hidden or blurred; window transfer must read the original unique status of the tab.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1000,7 +1002,7 @@ fn unsent_broadcast_draft_blocks_window_transfer(app: &mut TestAppContext) {
     });
 }
 
-/// 即使 Agent 终端未聚焦，活动面板仍绑定原窗口，不能拆出其所属 Tab。
+/// Even if the Agent terminal is not focused, the activity panel remains bound to the original window and cannot be separated from its tab.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1080,7 +1082,7 @@ fn running_agent_panel_blocks_its_tab_transfer(app: &mut TestAppContext) {
     });
 }
 
-/// 副窗口折叠或展开左侧栏只作用于本窗口，不写入全局设置或广播给主窗口，也不被主窗口后续布局变更反向覆盖。
+/// The folding or unfolding of the left sidebar in the secondary window only affects this window itself. It does not affect the global settings, nor is it broadcast to the main window. Additionally, it will not be overwritten by any subsequent layout changes made to the main window.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1103,13 +1105,13 @@ fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_upd
             root.secondary_workbench_layout_customized = false;
             root.host_sidebar_collapsed = false;
 
-            // 首次设置加载继承保存基线。
+            // The load-in process for setting up inheritance has been completed. Now, we can proceed with saving the baseline.
             let mut initial = SettingsSnapshot::default();
             initial.workbench_layout.host_sidebar_collapsed = true;
             root.apply_settings_snapshot(initial, window, cx);
             assert!(root.host_sidebar_collapsed);
 
-            // 副窗口展开自身侧栏：仅更新本窗口状态，不写入 settings.toml，也不触发跨窗广播。
+            // The secondary window expands its own sidebar: Only the state of this window is updated. No changes are made to the settings.toml file, and no broadcasts are sent across windows.
             root.set_host_sidebar_collapsed(false, cx);
             assert!(!root.host_sidebar_collapsed);
             assert!(root.secondary_workbench_layout_customized);
@@ -1121,7 +1123,7 @@ fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_upd
                     .has_pending_workbench_layout()
             );
 
-            // 主窗口随后变更布局并推送新快照时，只推进基线不覆盖副窗口当前侧栏状态。
+            // When the main window changes its layout and a new snapshot is pushed, only the baseline is updated, without affecting the current sidebar state of the secondary window.
             let mut primary_update = SettingsSnapshot::default();
             primary_update.workbench_layout.host_sidebar_collapsed = true;
             root.apply_settings_snapshot(primary_update.clone(), window, cx);
@@ -1143,7 +1145,7 @@ fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_upd
     );
 }
 
-/// 副窗口构造时沿用主窗口快照与全局语言，既不会在首帧闪现错误侧栏/主题，也不会把已选非系统语言冲回系统默认。
+/// When creating sub-windows, the snapshot of the main window and the global language are retained. This ensures that no error panels/themes appear in the first frame, and the selected non-system languages are not reset to the system default.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1211,7 +1213,7 @@ fn secondary_window_seeds_initial_settings_without_clobbering_global_locale(
     });
 }
 
-/// 异步副窗口建窗落地前可精确查询预留身份是否仍有效，避免已撤销预留继续插入窗口表。
+/// Before the asynchronous secondary window is created and becomes active, it’s possible to accurately check whether the reserved identity still remains valid. This helps prevent the insertion of invalid windows into the window table after the reservation has been revoked.
 ///
 /// @author kongweiguang
 #[test]

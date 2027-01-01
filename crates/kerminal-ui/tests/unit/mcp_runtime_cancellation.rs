@@ -1,4 +1,4 @@
-//! MCP runtime UI 等待桥的协作取消回归。
+//! The MCP runtime UI is waiting for the collaboration from the bridge to cancel the regression.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ struct CleanupOperation {
 impl Future for CleanupOperation {
     type Output = &'static str;
 
-    /// 操作收到取消后仍需等待资源 owner 确认收尾，再向 UI 返回结果。
+    /// After canceling the operation, it is still necessary to wait for the resource owner to confirm the cleanup before returning the result to the UI.
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         if !this.cancellation.is_cancelled() {
@@ -45,19 +45,19 @@ impl Future for CleanupOperation {
 }
 
 impl Drop for CleanupOperation {
-    /// 标记原操作 future 被丢弃的时点，验证取消只发信号而不提前抛弃 owner。
+    /// Mark the point in time when the original operation “future” is discarded. Ensure that the cancel operation only signals the change but does not discard the owner prematurely.
     fn drop(&mut self) {
         self.dropped.store(true, Ordering::SeqCst);
     }
 }
 
-/// 用无运行时的手动 poll 驱动取消状态，避免测试引入第二个 Tokio runtime。
+/// Use a manual poll during non-running periods to cancel the state, avoiding introducing a second Tokio runtime during testing.
 fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     let mut context = Context::from_waker(Waker::noop());
     future.poll(&mut context)
 }
 
-/// 共享验证用户取消与 task 取消都等待同一操作的 cleanup acknowledgement。
+/// Both the shared verification user cancellation and task cancellation wait for the cleanup acknowledgment of the same operation.
 fn assert_cancel_waits_for_cleanup(cancel_user_request: bool) {
     let operation_cancellation = CancellationToken::new();
     let user_cancellation = CancellationToken::new();
@@ -103,19 +103,19 @@ fn assert_cancel_waits_for_cleanup(cancel_user_request: bool) {
     assert!(dropped.load(Ordering::SeqCst));
 }
 
-/// 用户点取消时等待真实 cleanup 完成，不把 start future 直接 drop。
+/// When the user cancels, it waits for the actual cleanup to complete before dropping the start future directly.
 #[test]
 fn user_cancellation_waits_for_cleanup_acknowledgement() {
     assert_cancel_waits_for_cleanup(true);
 }
 
-/// 应用 executor 取消等待时同样只向 operation 发协作取消信号。
+/// When the executor cancels the wait, it also sends a cancellation signal to the operation.
 #[test]
 fn task_cancellation_waits_for_cleanup_acknowledgement() {
     assert_cancel_waits_for_cleanup(false);
 }
 
-/// 若 operation 已先完成，随后可观察到的取消不应覆盖它的真实完成结果。
+/// If the operation has already been completed, the cancellation that can be observed later should not override its actual completion result.
 #[test]
 fn operation_completion_wins_before_cancellation() {
     let operation_cancellation = CancellationToken::new();

@@ -1,4 +1,4 @@
-//! 真实连接表单初始化、协议缓存与关闭保护的 GPUI 上下文回归。
+//! Initialize the real connection form, cache the protocol, and close the protected GPUI context.
 //!
 //! @author kongweiguang
 
@@ -45,14 +45,14 @@ use super::{ConnectionsEditorKind, ConnectionsPanel, HostEditorSection};
 
 type PortFuture<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
 
-/// 目录仅提供内存快照；任何写入都使测试立即失败，防止关闭回归偷偷走保存路径。
+/// The directory only provides a memory snapshot; any write operations immediately cause the test to fail, preventing the regression from secretly using the save path.
 struct ReadOnlyHostDirectory {
     rows: Vec<ManagedHost>,
     groups: Vec<HostGroup>,
 }
 
 impl HostManagementRepository for ReadOnlyHostDirectory {
-    /// 测试没有保存授权，因此写门禁被访问本身就是错误。
+    /// The test did not save the authorization, so attempting to access the gate is simply an error.
     /// @author kongweiguang
     fn ensure_host_writable<'a, 'f>(&'a self) -> PortFuture<'f, ()>
     where
@@ -62,7 +62,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         panic!("关闭表单不应请求主机写门禁")
     }
 
-    /// 生产构造器会自动 reload，返回固定内存目录以保留这条真实路径。
+    /// The production constructor will automatically reload, and return to the fixed memory directory to retain this actual path.
     /// @author kongweiguang
     fn list_hosts<'a, 'f>(&'a self) -> PortFuture<'f, std::sync::Arc<[ManagedHost]>>
     where
@@ -72,7 +72,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         Box::pin(async { Ok(std::sync::Arc::from(self.rows.clone())) })
     }
 
-    /// 编辑已有主机仍只读取测试快照，不解析真实配置根。
+    /// Even when editing an existing host, only the test snapshot is read, and the actual configuration root is not parsed.
     /// @author kongweiguang
     fn load_host<'a, 'b, 'f>(&'a self, id: &'b HostId) -> PortFuture<'f, Option<ManagedHost>>
     where
@@ -83,7 +83,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         Box::pin(async move { Ok(self.rows.iter().find(|host| &host.id == id).cloned()) })
     }
 
-    /// 禁止用保存将表单重置为干净状态，避免测试掩盖关闭判断缺陷。
+    /// It is prohibited to use this option to reset the form back to its initial state, in order to avoid situations where test results may mask underlying defects in the system’s logic.
     /// @author kongweiguang
     fn save_host<'a, 'f>(
         &'a self,
@@ -98,7 +98,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         panic!("关闭表单不应保存主机")
     }
 
-    /// 测试只丢弃未保存草稿，不允许触发主机删除。
+    /// The test will only discard unsaved drafts, and does not allow the host to be deleted.
     /// @author kongweiguang
     fn delete_host<'a, 'b, 'c, 'f>(
         &'a self,
@@ -114,7 +114,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         panic!("关闭表单不应删除主机")
     }
 
-    /// 预选分组来自同一生产 reload 快照，避免直接拼造 HostEditor 的基线。
+    /// The pre-selected groups come from the same production reload snapshot, which helps avoid creating a baseline for HostEditor directly.
     /// @author kongweiguang
     fn load_groups<'a, 'f>(&'a self) -> PortFuture<'f, HostGroupSnapshot>
     where
@@ -129,7 +129,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         })
     }
 
-    /// 分组预选不应写回 groups.toml。
+    /// The results of the group selection should not be written back into the groups.toml file.
     /// @author kongweiguang
     fn save_group<'a, 'f>(
         &'a self,
@@ -143,7 +143,7 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
         panic!("关闭表单不应保存分组")
     }
 
-    /// 关闭主机草稿不能连带执行目录事务。
+    /// Closing the host in a draft state does not automatically trigger any related directory operations.
     /// @author kongweiguang
     fn delete_group_and_reassign<'a, 'f>(
         &'a self,
@@ -160,14 +160,14 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
     }
 }
 
-/// 仅延迟默认 Profile 的读取回执，测试可控制异步填充值与用户编辑之间的先后顺序。
+/// Only the reading of the receipt for the default profile is delayed. During testing, it’s possible to control the order in which asynchronous data is populated and the user’s edits take effect.
 struct DelayedProfileDirectory {
     release_default: Arc<Semaphore>,
     selected: Option<(Arc<Mutex<VersionedProfile>>, Arc<Semaphore>)>,
 }
 
 impl ProfileRepository for DelayedProfileDirectory {
-    /// 信号量释放前保留真实请求在途，避免用手动调用 UI 回执代替生产异步链路。
+    /// Retain the actual request status during the process of releasing the semaphore. This prevents the need to manually trigger UI notifications as a substitute for asynchronous processing.
     /// @author kongweiguang
     fn list_profiles<'a, 'f>(&'a self) -> PortFuture<'f, Vec<TerminalProfile>>
     where
@@ -184,7 +184,7 @@ impl ProfileRepository for DelayedProfileDirectory {
         })
     }
 
-    /// 可选提供同一内存 Profile，列表和按 ID 读取共享真实测试仓储。
+    /// You can also choose to provide the same memory profile, or access the shared real-test repository by ID.
     /// @author kongweiguang
     fn list_versioned_profiles<'a, 'f>(&'a self) -> PortFuture<'f, Vec<VersionedProfile>>
     where
@@ -200,7 +200,7 @@ impl ProfileRepository for DelayedProfileDirectory {
         })
     }
 
-    /// 显式选择 Profile 时等待测试释放，再读取仓储最新值以验证迟到回执门禁。
+    /// When explicitly selecting the Profile, wait for the test to release before reading the latest value in the storage to verify the late receipt of the gate.
     /// @author kongweiguang
     fn get_profile<'a, 'b, 'f>(&'a self, id: &'b str) -> PortFuture<'f, Option<VersionedProfile>>
     where
@@ -218,7 +218,7 @@ impl ProfileRepository for DelayedProfileDirectory {
         })
     }
 
-    /// 回执和关闭验证均不得触发持久化，防止隐式保存掩盖脏态。
+    /// Neither the receipt generation nor the closure verification should trigger any persistence operations, to avoid implicitly saving data that could mask the dirty state.
     /// @author kongweiguang
     fn save_profile<'a, 'f>(
         &'a self,
@@ -232,7 +232,7 @@ impl ProfileRepository for DelayedProfileDirectory {
         panic!("本地表单关闭回归不得保存 Profile")
     }
 
-    /// 丢弃未保存草稿不能删除磁盘配置。
+    /// Deleting drafts without saving them will also delete the disk configuration.
     /// @author kongweiguang
     fn delete_profile<'a, 'b, 'f>(&'a self, _: &'b str, _: ConfigRevision) -> PortFuture<'f, bool>
     where
@@ -243,7 +243,7 @@ impl ProfileRepository for DelayedProfileDirectory {
         panic!("本地表单关闭回归不得删除 Profile")
     }
 
-    /// 默认值预填只读默认项，不具有切换默认配置的授权。
+    /// The default value is pre-set as a read-only option. There is no permission to change the default configuration.
     /// @author kongweiguang
     fn set_default_profile<'a, 'b, 'f>(
         &'a self,
@@ -262,14 +262,14 @@ impl ProfileRepository for DelayedProfileDirectory {
 struct NoPlatformShellFallback;
 
 impl DefaultLocalShellProvider for NoPlatformShellFallback {
-    /// 内存默认 Profile 已包含完整目标，测试不得回退读取 OS 环境。
+    /// The default Profile in memory already includes all necessary information. No fallback to the OS environment is required during testing.
     /// @author kongweiguang
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         panic!("默认 Profile 回归不得探测系统 Shell")
     }
 }
 
-/// 返回虚构路径和非秘密环境值，仅验证回显，不执行目标程序或读取目录。
+/// Returns the fictional path and values from non-secret environments. Only verification is performed during the execution phase; no actual programs are run, nor directories are read.
 /// @author kongweiguang
 fn default_profile() -> TerminalProfile {
     TerminalProfile {
@@ -287,7 +287,7 @@ fn default_profile() -> TerminalProfile {
     }
 }
 
-/// 使用完整应用服务解释默认项，信号量只替换仓储的完成时机，不模拟 UI 投影。
+/// The default settings are explained using the full application service. Semaphores only affect the timing of storage operations, without attempting to simulate UI interactions.
 /// @author kongweiguang
 fn delayed_profiles() -> (ProfileService, Arc<Semaphore>) {
     let release_default = Arc::new(Semaphore::new(0));
@@ -301,7 +301,7 @@ fn delayed_profiles() -> (ProfileService, Arc<Semaphore>) {
     (service, release_default)
 }
 
-/// 在连接模块内共享真实面板夹具，使用隔离 runtime 驱动 reload，不读用户目录。
+/// Real panel fixtures are shared within the connection module. Isolated runtime drivers are used for reload operations, and user directories are not read at all.
 /// @author kongweiguang
 pub(in crate::features::connections) fn fixture(
     app: &mut TestAppContext,
@@ -311,7 +311,7 @@ pub(in crate::features::connections) fn fixture(
     fixture_with_profiles(app, rows, groups, None)
 }
 
-/// 可选注入本地 ProfileService，远程与本地回归仍共用同一生产面板及隔离 runtime。
+/// It is optional to inject the local ProfileService. The remote and local instances still share the same production panel and isolated runtime environment.
 /// @author kongweiguang
 fn fixture_with_profiles(
     app: &mut TestAppContext,
@@ -322,8 +322,9 @@ fn fixture_with_profiles(
     fixture_with_services_and_profiles(app, rows, groups, None, None, profiles)
 }
 
-/// 需要冻结插件启用视图或 RDP 启动器时复用同一生产面板装配，避免测试另建一条
-/// 绕过构造器默认值的初始化路径。
+/// It is necessary to freeze the plugin configuration so that the same production panel assembly
+/// can be reused when enabling views or RDP clients. This avoids the need to create a separate
+/// initialization path for testing, thereby bypassing the default values set by the constructor.
 ///
 /// @author kongweiguang
 pub(in crate::features::connections) fn fixture_with_services(
@@ -336,7 +337,7 @@ pub(in crate::features::connections) fn fixture_with_services(
     fixture_with_services_and_profiles(app, rows, groups, plugins, rdp, None)
 }
 
-/// 需要测试已保存密码与私钥回显时，向同一生产面板注入只读凭据解析器。
+/// When it’s necessary to test the display of saved passwords and private keys, inject the read-only credential resolver into the same production panel.
 /// @author kongweiguang
 pub(in crate::features::connections) fn fixture_with_credential_resolver(
     app: &mut TestAppContext,
@@ -419,7 +420,7 @@ fn fixture_with_services_profiles_and_resolver(
     (runtime, panel, visual)
 }
 
-/// 交替排空 GPUI 和 Tokio 即时任务；只有测试显式调用时默认回执才有机会进入 UI。
+/// Alternately deactivating both GPUI and Tokio instant messaging services. Only when explicitly requested during testing will default notifications be displayed on the UI.
 /// @author kongweiguang
 fn pump_runtime(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..3 {
@@ -429,7 +430,7 @@ fn pump_runtime(runtime: &Runtime, visual: &mut VisualTestContext) {
     draw(visual);
 }
 
-/// 首次输入控件的默认值和订阅可能延后应用；完成两帧再判断关闭结果。
+/// The initial values entered for the controls may take some time to be applied. It is recommended to wait for two frames before deciding whether to close the results.
 /// @author kongweiguang
 fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
@@ -438,7 +439,7 @@ fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 连接模块内的测试通过生产面板实体执行动作，避免复制状态逻辑造成误判。
+/// The tests within the connection module are carried out using actions defined in the production panel. This prevents misjudgments due to copying of state logic.
 /// @author kongweiguang
 pub(in crate::features::connections) fn update_panel(
     panel: &Entity<ConnectionsPanel>,
@@ -449,7 +450,7 @@ pub(in crate::features::connections) fn update_panel(
     draw(visual);
 }
 
-/// 通过真实关闭 owner 断言整个统一编辑器已清理，而不只断言底层比较函数。
+/// By effectively disabling the owner assertion, the entire unified editor is cleared, rather than just the underlying comparison function.
 /// @author kongweiguang
 fn close_clean_editor(panel: &Entity<ConnectionsPanel>, visual: &mut VisualTestContext) {
     update_panel(panel, visual, |panel, window, cx| {
@@ -465,7 +466,7 @@ fn close_clean_editor(panel: &Entity<ConnectionsPanel>, visual: &mut VisualTestC
     });
 }
 
-/// SFTP 的 SSH 副本必须是新的干净草稿，复用 endpoint 而不修改源主机或触发保存。
+/// The SSH copy of SFTP must be a fresh, clean draft. It should be reused without modifying the source host or causing any changes to the data being saved.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn duplicate_sftp_as_ssh_preserves_endpoint_without_modifying_source(app: &mut TestAppContext) {
@@ -507,7 +508,7 @@ fn duplicate_sftp_as_ssh_preserves_endpoint_without_modifying_source(app: &mut T
     close_clean_editor(&panel, visual);
 }
 
-/// 内置 RDP 的实际表单说明应描述工作区与保存凭据，切换模式后说明同步变化。
+/// The actual form description for the built-in RDP should describe the workspace and how credentials are saved. It also should indicate any changes that occur after switching between modes.
 #[gpui_kit::test]
 fn connections_rdp_client_mode_helper_matches_selected_mode(app: &mut TestAppContext) {
     use gpui_kit::ElementId;
@@ -547,7 +548,7 @@ fn connections_rdp_client_mode_helper_matches_selected_mode(app: &mut TestAppCon
     );
 }
 
-/// RDP 副本必须保留客户端和共享目录，即使复制后不再持有源主机或凭据引用。
+/// RDP replicas must retain access to clients and shared directories, even after the source host or credentials are no longer available.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn connections_rdp_duplicate_preserves_display_options(app: &mut TestAppContext) {
@@ -579,7 +580,7 @@ fn connections_rdp_duplicate_preserves_display_options(app: &mut TestAppContext)
     });
 }
 
-/// 新草稿切换协议后保留 RDP 模式和选择的目录，目录选择取消或过期回执不能改写草稿。
+/// After switching to the new draft protocol, the RDP mode and selected directory will be retained. If the directory selection is canceled or the receipt expires, the draft cannot be overwritten.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn connections_rdp_picker_and_protocol_draft(app: &mut TestAppContext) {
@@ -641,7 +642,7 @@ fn connections_rdp_picker_and_protocol_draft(app: &mut TestAppContext) {
     });
 }
 
-/// 外部客户端保存投影不接受隐藏的非法共享项，但返回内置模式时草稿仍在。
+/// External clients only accept projects that are not hidden or illegal. However, drafts are still retained when returning to the built-in mode.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn connections_rdp_external_ignores_invalid_hidden_folder_draft(app: &mut TestAppContext) {
@@ -665,7 +666,7 @@ fn connections_rdp_external_ignores_invalid_hidden_folder_draft(app: &mut TestAp
     });
 }
 
-/// 通过控件可访问名称点击单选、只读与移除，确认受控状态和探测失效真实接线。
+/// By clicking on the control's name, users can select options such as “Single Selection”, “Read-Only”, or “Remove”. This allows them to confirm the controlled state and disable any detection mechanisms.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn connections_rdp_controls_update_draft_and_reset_probe(app: &mut TestAppContext) {
@@ -674,7 +675,7 @@ fn connections_rdp_controls_update_draft_and_reset_probe(app: &mut TestAppContex
         ConnectionProbeOutcome, ProbeVerificationLevel,
     };
 
-    /// 使用真实控件语义定位点击目标，避免根据固定像素猜测布局。
+    /// Use real control semantics to locate the target when clicking, avoiding guessing the layout based on fixed pixels.
     fn click_label(visual: &mut VisualTestContext, label: gpui_kit::SharedString) {
         let bounds = visual.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
@@ -747,7 +748,7 @@ fn connections_rdp_controls_update_draft_and_reset_probe(app: &mut TestAppContex
     });
 }
 
-/// 五种新建协议在真实输入控件完成初始化后均应可直接关闭。
+/// The five newly created protocols can be closed directly after their initialization is complete in the actual input controls.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn untouched_remote_editors_close_without_discard_after_frames(app: &mut TestAppContext) {
@@ -769,7 +770,7 @@ fn untouched_remote_editors_close_without_discard_after_frames(app: &mut TestApp
     }
 }
 
-/// 远程协议切换、分区导航与分组入口预选都属于初值或视图状态，不是用户字段修改。
+/// Remote protocol switching, partition navigation, and group entry selection all belong to initial or default settings, and do not require modification by the user.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn untouched_protocol_navigation_and_group_preselection_stay_clean(app: &mut TestAppContext) {
@@ -815,8 +816,11 @@ fn untouched_protocol_navigation_and_group_preselection_stay_clean(app: &mut Tes
     close_clean_editor(&panel, visual);
 }
 
-/// 新建主机下拉默认沿用上次显式选定的分组；从具体行（含未分组）新建则以命中目标为准，
-/// 两者都是干净初值，关闭时不应弹出丢弃确认。
+/// For the “Create New Host” option, the default grouping used is based on the group selected
+/// previously. If you create a new host from an individual row (including those that are not part
+/// of any group), the selection will be based on the desired target. Both options default to clean
+/// states; therefore, no confirmation dialog will appear when deciding whether to discard the newly
+/// created host.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn new_host_defaults_to_last_explicitly_selected_group(app: &mut TestAppContext) {
@@ -829,7 +833,7 @@ fn new_host_defaults_to_last_explicitly_selected_group(app: &mut TestAppContext)
     };
     let (_runtime, panel, visual) = fixture(app, Vec::new(), vec![group]);
 
-    // 首次新建没有任何历史选择，保持未分组；未分组目标本身仍由左栏根层呈现。
+    // The first time a new item is created, there are no previous selections, and it remains ungrouped. The ungrouped target is still displayed at the bottom level of the left column.
     update_panel(&panel, visual, |panel, window, cx| {
         panel.begin_create_host(window, cx);
     });
@@ -863,7 +867,7 @@ fn new_host_defaults_to_last_explicitly_selected_group(app: &mut TestAppContext)
     });
     close_clean_editor(&panel, visual);
 
-    // 具体行入口以命中目标为准：未分组行不能被上次选择的分组改写。
+    // The specific actions will be determined based on whether they match the target criteria. Rows that were not grouped cannot be modified by the group selected in the previous step.
     update_panel(&panel, visual, |panel, window, cx| {
         panel.begin_create_host_in_group(None, window, cx);
     });
@@ -875,7 +879,7 @@ fn new_host_defaults_to_last_explicitly_selected_group(app: &mut TestAppContext)
     });
     close_clean_editor(&panel, visual);
 
-    // 未分组也是显式选择，随后背景入口沿用未分组，而不是回到更早的分组。
+    // Not grouping also constitutes an explicit choice. In this case, the background entry will follow the same policy as without grouping, rather than returning to the earlier grouped state.
     update_panel(&panel, visual, |panel, window, cx| {
         panel.begin_create_host(window, cx);
     });
@@ -888,7 +892,7 @@ fn new_host_defaults_to_last_explicitly_selected_group(app: &mut TestAppContext)
     close_clean_editor(&panel, visual);
 }
 
-/// 名称与标签跨协议共用同一控件；恢复原值后不能留下旧协议的离开时脏标记。
+/// Names and labels can share the same controls across different protocols. After restoring the original values, any residual marks related to old protocols must be removed.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn shared_inputs_reverted_after_protocol_switch_close_without_discard(app: &mut TestAppContext) {
@@ -920,7 +924,7 @@ fn shared_inputs_reverted_after_protocol_switch_close_without_discard(app: &mut 
     }
 }
 
-/// 认证与分组恢复默认值属于可撤销编辑，比较应反映最终值而非交互次数。
+/// The default values for authentication and group restoration are reversible edits. The comparison should reflect the final result, rather than the number of interactions involved.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn reverted_authentication_and_group_close_without_discard(app: &mut TestAppContext) {
@@ -948,7 +952,7 @@ fn reverted_authentication_and_group_close_without_discard(app: &mut TestAppCont
     }
 }
 
-/// 既有配置同时含高级值与多行备注，保证回显后的基线来自真实输入而不是空表单特判。
+/// The existing configuration includes both advanced settings and multiple lines of remarks. This ensures that the displayed baseline data comes from real inputs, rather than being empty or artificially created.
 /// @author kongweiguang
 fn existing_host() -> ManagedHost {
     ManagedHost {
@@ -985,12 +989,12 @@ struct BuiltinProviderTestCodec;
 impl kerminal_application::connections::host_types::HostConfigurationCodec
     for BuiltinProviderTestCodec
 {
-    /// 本测试只核对运行分派，不转换或持久化配置。
+    /// This test only verifies the execution of tasks, without converting or persisting configurations.
     fn decode(&self, _: u32, value: &toml::Value) -> AppResult<toml::Value> {
         Ok(value.clone())
     }
 
-    /// 保持编解码对称，避免测试目录引入另一种配置语义。
+    /// Maintain encoding/decoding symmetry to avoid introducing another set of configuration semantics into the test directory.
     fn encode(&self, _: u32, value: &toml::Value) -> AppResult<toml::Value> {
         Ok(value.clone())
     }
@@ -1004,7 +1008,7 @@ struct GatedBuiltinProvider {
 
 #[async_trait::async_trait]
 impl kerminal_application::connections::host_types::HostTypeProvider for GatedBuiltinProvider {
-    /// 扩展主机不属于本次内置连接回归。
+    /// The extended host does not belong to this built-in connection regression.
     async fn test(
         &self,
         _: &kerminal_application::connections::host_types::PluginHost,
@@ -1013,7 +1017,7 @@ impl kerminal_application::connections::host_types::HostTypeProvider for GatedBu
         panic!("内置连接不应测试扩展主机")
     }
 
-    /// 扩展主机不能借测试提供方打开。
+    /// Extended hosts cannot be accessed through the testing interface.
     async fn open(
         &self,
         _: &kerminal_application::connections::host_types::PluginHost,
@@ -1022,7 +1026,7 @@ impl kerminal_application::connections::host_types::HostTypeProvider for GatedBu
         panic!("内置连接不应打开扩展主机")
     }
 
-    /// 保留真实请求在途，以验证目标切换取消和容器续接身份。
+    /// Keep the original request in progress to verify the cancellation of the target switch and the reconnection of the container.
     async fn open_builtin(
         &self,
         host: &kerminal_application::connections::host_types::BuiltinHost,
@@ -1047,7 +1051,7 @@ impl kerminal_application::connections::host_types::HostTypeProvider for GatedBu
     }
 }
 
-/// 容器入口只做同步主机校验并发出连接；通用内置连接仍经提供方并可在切换目标时取消。
+/// The container entrance only performs synchronous host verification before sending connections; the general built-in connections are still provided by the provider and can be canceled when switching targets.
 #[gpui_kit::test]
 fn container_intent_is_synchronous_and_builtin_provider_cancellation_still_works(
     app: &mut TestAppContext,
@@ -1100,7 +1104,7 @@ fn container_intent_is_synchronous_and_builtin_provider_cancellation_still_works
     assert_eq!(provider.cancellations.load(Ordering::SeqCst), 1);
 }
 
-/// 既有配置不改动和字段改回原值，都必须关闭且不显示丢弃确认。
+/// If the configuration remains unchanged, or if the fields are reset to their original values, both options must be disabled, and a confirmation message for discarding the changes should not be displayed.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn saved_host_and_reverted_input_close_without_discard(app: &mut TestAppContext) {
@@ -1130,7 +1134,7 @@ fn saved_host_and_reverted_input_close_without_discard(app: &mut TestAppContext)
     close_clean_editor(&panel, visual);
 }
 
-/// 隐藏协议的真改动仍须拦截关闭；取消确认保留实体与秘密，确认后清空全部缓存秘密。
+/// The actual changes to the hidden protocol still need to be intercepted and disabled. Canceling the confirmation will retain the entity and secrets, while confirming will clear all cached secrets.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn hidden_dirty_protocol_requires_discard_and_preserves_cancelled_draft(app: &mut TestAppContext) {
@@ -1187,7 +1191,7 @@ fn hidden_dirty_protocol_requires_discard_and_preserves_cancelled_draft(app: &mu
     });
 }
 
-/// 未填写本地草稿可立即关闭；跨 Local/Remote 导航保留同一草稿且不制造修改。
+/// If the local draft is not filled in, the process can be terminated immediately. If navigation between Local/Remote modes occurs, the same draft will be retained, and no modifications will be made.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn untouched_local_and_local_remote_roundtrip_close_without_discard(app: &mut TestAppContext) {
@@ -1228,7 +1232,7 @@ fn untouched_local_and_local_remote_roundtrip_close_without_discard(app: &mut Te
     close_clean_editor(&panel, visual);
 }
 
-/// 名称恢复打开时的文本后即恢复干净；一次 Change 事件不能永久标脏。
+/// The name will revert to its original text once it is displayed again. A single “Change” event cannot permanently corrupt the name.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn reverted_local_name_closes_without_discard(app: &mut TestAppContext) {
@@ -1264,7 +1268,7 @@ fn reverted_local_name_closes_without_discard(app: &mut TestAppContext) {
     close_clean_editor(&panel, visual);
 }
 
-/// 本地真实修改需要退出确认，取消保留环境输入，确认才清空潜在秘密并销毁草稿。
+/// Local real modifications require confirmation after exiting. Cancel the retention of the environment settings. Confirming this will clear any potential secrets and terminate the draft.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn dirty_local_discard_keeps_then_clears_environment(app: &mut TestAppContext) {
@@ -1323,7 +1327,7 @@ fn dirty_local_discard_keeps_then_clears_environment(app: &mut TestAppContext) {
     });
 }
 
-/// 默认 Profile 自动预填属于草稿初值；回执前可关闭，迟到回执失效，回执后仍保持干净。
+/// By default, the profile settings are automatically set to draft status. This option can be disabled if desired. However, if a receipt is generated after the deadline, it will become invalid. Even so, the receipt remains clean and organized after being generated.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_default_receipt_keeps_pristine_and_cannot_reopen_closed_editor(app: &mut TestAppContext) {
@@ -1383,7 +1387,7 @@ fn local_default_receipt_keeps_pristine_and_cannot_reopen_closed_editor(app: &mu
     close_clean_editor(&panel, visual);
 }
 
-/// 默认目标回执只能填充未改字段；请求期间编辑的名称、Shell、参数和环境必须保留。
+/// The default target response message can only fill in fields that have not been modified. Names, Shells, parameters, and environment variables that are edited during the request process must be retained.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn late_local_defaults_preserve_user_inputs_and_dirty_close_guard(app: &mut TestAppContext) {
@@ -1441,7 +1445,7 @@ fn late_local_defaults_preserve_user_inputs_and_dirty_close_guard(app: &mut Test
     });
 }
 
-/// 本地主机菜单只显示已保存的 Profile；点击时读回最新版本，并保护请求期间的输入。
+/// The local host menu only displays the saved profiles. When a click is made, the latest version of the profile is retrieved, and any inputs made during the process are protected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1540,7 +1544,7 @@ fn local_host_picker_applies_latest_shared_profile_without_losing_edits(app: &mu
 #[path = "connections_editor_interactions.rs"]
 mod interaction_tests;
 
-/// 容器入口在主机/协议校验通过后同步发出连接，取消会释放意图而不留下可接受的旧 ID。
+/// The container entry will send a connection after the host/protocol verification is passed. Canceling the operation will release the intended connection without leaving any unacceptable old IDs behind.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn sidebar_container_cancel_releases_intent(app: &mut TestAppContext) {

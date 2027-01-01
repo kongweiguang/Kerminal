@@ -1,4 +1,4 @@
-//! 端到端加密配置同步页的真实 GPUI 控件与状态闭环单元测试。
+//! Unit testing of the real GPUI control and status end-to-end encryption configuration synchronization page.
 //!
 //! @author kongweiguang
 
@@ -488,7 +488,7 @@ fn sample_report(outcome: SyncOutcome, summary: &str) -> SyncRunReport {
     }
 }
 
-/// 验证引导卡片内联反馈槽的 6 级严格优先级及 `OutcomeUnknown` 摘要选择规则。
+/// Verified the 6-level strict priority order for inline feedback slots in boot cards, as well as the `OutcomeUnknown` summary selection rules.
 ///
 /// @author kongweiguang
 #[test]
@@ -500,13 +500,13 @@ fn sync_setup_feedback_priority_order_is_strict() {
         "远端清单提交结果未知，请先执行状态核对再重试。",
     );
 
-    // 全部为空时不渲染任何反馈占位。
+    // If everything is empty, no feedback will be rendered. Placeholder.
     assert_eq!(
         resolve_sync_setup_feedback(false, false, None, None, false, None, None),
         None
     );
 
-    // 1. service_missing 压过其余全部状态。
+    // 1. `service_missing` overrides all other states.
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
@@ -520,7 +520,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         Some(SyncSetupFeedback::Error(sync_service_unavailable_text()))
     );
 
-    // 2. sync_error 压过 probe_error、outcome_unknown、run_result 与过期绿色 probe_result。
+    // 2. sync_error is given higher priority than probe_error, outcome_unknown, run_result, and those green probes that have expired.
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
@@ -534,7 +534,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         Some(SyncSetupFeedback::Error("sync err".into()))
     );
 
-    // 3. probe_error 压过 outcome_unknown、run_result 与 probe_result。
+    // 3. probe_error is given higher priority than outcome_unknown, run_result, and probe_result.
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
@@ -548,7 +548,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         Some(SyncSetupFeedback::Error("probe err".into()))
     );
 
-    // 4a. outcome_unknown 且本次回执为 OutcomeUnknown 时优先展示具体摘要（仍为 Warning）。
+    // 4a. When the outcome is “unknown” and the accompanying notification indicates “OutcomeUnknown”, a detailed description will be displayed first (still categorized as “Warning”).
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
@@ -562,7 +562,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         Some(SyncSetupFeedback::Warning(unknown_report.summary.into()))
     );
 
-    // 4b. 已启用态 outcome_unknown 无对应回执时回退“核对状态”引导文案。
+    // 4b. In the enabled state, when there is no corresponding receipt for outcome_unknown, the "verification status" guidance text will be fallback.
     assert_eq!(
         resolve_sync_setup_feedback(
             true,
@@ -576,7 +576,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         Some(SyncSetupFeedback::Warning(sync_outcome_unknown_text()))
     );
 
-    // 4c. 首次未配置引导态无「核对状态」按钮，应引导用户先点击「测试连接」。
+    // 4c. For the first time, there is no “Verification Status” button in the boot state. Users should be guided to click on “Test Connection” first.
     let setup_unknown = resolve_sync_setup_feedback(
         false,
         false,
@@ -597,7 +597,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
         other => panic!("expected Warning for setup outcome_unknown, got {other:?}"),
     }
 
-    // 5. sync_run_result 压过过期 probe_result。
+    // 5. sync_run_result has been processed before the expiration of probe_result.
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
@@ -614,15 +614,18 @@ fn sync_setup_feedback_priority_order_is_strict() {
         })
     );
 
-    // 6. 仅剩 probe_result 时展示绿色探测成功提示。
+    // 6. When only probe_result remains, a green indicator will be displayed to indicate successful detection.
     assert_eq!(
         resolve_sync_setup_feedback(false, false, None, None, false, None, Some(&probe)),
         Some(SyncSetupFeedback::ProbeSuccess("连接成功。".into()))
     );
 }
 
-/// 验证真实 GPUI 引导卡片中：提交失败错误紧贴按钮上方呈现、不再被卡片外吞没或被过期绿条遮蔽，
-/// 同时保留 `remote_initialized` 探测状态，且再次探测与切换后端能彻底清理陈旧状态。
+/// In the verified genuine GPUI boot card, the error message indicating submission failure should
+/// be displayed directly above the button. It should not be obscured by anything outside the card
+/// or by expired green bars. Additionally, the `remote_initialized` detection status should be
+/// retained. Repeating the detection process and switching to the backend can effectively clear any
+/// outdated states.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -674,7 +677,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
     });
     settle(&runtime, visual);
 
-    // 1. 切换至同步文件夹并测试连接成功（remote_initialized = true）。
+    // 1. Switched to the synchronized folder and tested the connection. The result is that remote_initialized equals true, indicating a successful connection.
     click(visual, "sync-kind-folder");
     settle(&runtime, visual);
     click(visual, "sync-probe-connection");
@@ -695,8 +698,11 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         );
     });
 
-    // 2. 注入过期 probe_error，并让「启用并同步」失败；确认失败错误留在卡片内操作行正上方、
-    //    probe_error 被清、probe_result 仍保留给 remote_initialized 口令提示使用。
+    // 2. The expired probe_error value was injected into the system, causing the “Enable and
+    // Synchronize” operation to fail. It can be confirmed that the failure error remains at the top
+    // of the row where the card-related operations were performed. The probe_error value has been
+    // cleared, while the probe_result value is still retained for use in the remote_initialized
+    // prompt.
     fixture.set_setup_error(Some(AppError::invalid("同步口令不正确")));
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
@@ -745,7 +751,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         );
     });
 
-    // 3. 重新探测连接时必须清掉旧的 sync_run_result，防止优先级 5 遮蔽最新绿色探测成功提示。
+    // 3. When detecting the connection again, it is necessary to clear the old sync_run_result data to prevent priority level 5 from obscuring any recent success notifications.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             panel.connectivity.sync_run_result =
@@ -763,7 +769,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         );
     });
 
-    // 4. 切换存储后端时清空全部陈旧反馈字段（probe_result / probe_error / sync_error / sync_run_result）。
+    // 4. When switching between storage backends, all outdated feedback fields (probe_result, probe_error, sync_error, sync_run_result) need to be cleared.
     visual.update(|_, cx| {
         panel.update(cx, |panel, _| {
             panel.sync_panel.probe_error = Some("旧探测错误".to_owned());
@@ -787,7 +793,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         );
     });
 
-    // 5. 切回已填写路径的同步文件夹，模拟探测连接挂起时应展示取消按钮，取消后不残留红色错误横幅。
+    // 5. Return to the synchronized folder with the specified path. When simulating a connection probe, a cancel button should be displayed. After cancellation, no red error banner will remain.
     click(visual, "sync-kind-folder");
     settle(&runtime, visual);
     fixture.set_probe_wait_for_cancel(true);
@@ -817,7 +823,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         );
     });
 
-    // 6. 未配置引导态下进入 sync_outcome_unknown 后，再次测试连接成功应自动解除保护态。
+    // 6. After entering the sync_outcome_unknown state without configuring the boot mode, the protection status should be automatically lifted upon successful connection again.
     fixture.set_probe_wait_for_cancel(false);
     visual.update(|_, cx| {
         panel.update(cx, |panel, cx| {

@@ -1,11 +1,11 @@
-//! 编辑器保存回执与取消后的关闭决策契约。
+//! The editor saves the receipt and cancels the decision-making contract after cancellation.
 //!
 //! @author kongweiguang
 
 use super::super::{EditorSaveFailureAction, EditorSaveSuccessAction};
 use super::{save_failure_decision, save_success_action};
 
-/// 提交前安全取消只保留工作区，关闭和退出意图等待真实取消回执后撤销。
+/// Before submission, if the cancel operation is performed, only the workspace will be retained. The intention to close and exit will be canceled after receiving the actual cancel confirmation.
 #[test]
 fn before_commit_cancel_preserves_the_editor_and_cancels_close_followups() {
     let decision = save_failure_decision(true, false, false, true, true, true);
@@ -15,7 +15,7 @@ fn before_commit_cancel_preserves_the_editor_and_cancels_close_followups() {
     assert!(decision.cancel_followup_intents);
 }
 
-/// 已提交写入即使先收到取消请求也采用真实成功回执，但不能自动关闭标签或应用。
+/// Even if a cancel request is received first, the submitted write will still be considered a successful transaction. However, the tag or application cannot be automatically closed in this case.
 #[test]
 fn after_commit_success_keeps_the_editor_open_after_cancel_request() {
     assert_eq!(
@@ -24,7 +24,7 @@ fn after_commit_success_keeps_the_editor_open_after_cancel_request() {
     );
 }
 
-/// 结果未知时取消不授权自动读回关闭，用户仍须在可见编辑器内主动处理结果。
+/// When the result is unknown, cancel the authorization and automatically read back the information. Users still need to take action within the visible editor to process the information.
 #[test]
 fn after_commit_unknown_does_not_reuse_cancelled_close_intent() {
     let decision = save_failure_decision(true, false, true, true, true, true);
@@ -34,7 +34,7 @@ fn after_commit_unknown_does_not_reuse_cancelled_close_intent() {
     assert!(decision.cancel_followup_intents);
 }
 
-/// 未取消的显式保存并关闭遇到未知结果时，保留 owner 并等待用户确认读回。
+/// If the explicit save and close operation is not canceled, and an unknown result occurs, the owner will be retained, and the user will be asked to confirm the read-back operation.
 #[test]
 fn uncancelled_unknown_close_requires_readback_before_removal() {
     let decision = save_failure_decision(false, false, true, true, false, false);
@@ -44,7 +44,7 @@ fn uncancelled_unknown_close_requires_readback_before_removal() {
     assert!(!decision.cancel_followup_intents);
 }
 
-/// 用户取消后即使回执报告冲突，也不能弹出覆盖确认并继续旧的关闭意图。
+/// Even if there is a conflict in the confirmation report after the user cancels, the system cannot pop up an overlay to confirm and continue with the previous closure intention.
 #[test]
 fn cancelled_conflict_does_not_continue_with_overwrite_confirmation() {
     let decision = save_failure_decision(true, true, false, true, false, false);

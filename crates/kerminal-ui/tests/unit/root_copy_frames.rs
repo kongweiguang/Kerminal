@@ -1,4 +1,4 @@
-//! 两种键盘复制共用同一帧样本，分别改变引擎与界面投影来模拟迟到输出。
+//! Both types of keyboard inputs use the same frame samples. They differ in how the engine and interface projections are rendered, thereby simulating different types of delayed outputs.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_terminal::snapshot::{
 };
 use std::sync::Arc;
 
-/// 显式建立首个可见快照，便于只改动本次测试关心的视口证据。
+/// Explicitly create the first visible snapshot, which facilitates modifying only the viewport evidence that is relevant to this test.
 pub(super) fn frame(session_id: SessionId, size: TerminalSize) -> RenderSnapshot {
     RenderSnapshot {
         session_id,

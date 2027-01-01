@@ -1,4 +1,4 @@
-//! 左键同目标分屏的实时目录传递回归；复用 Root 内存服务，不访问用户配置或真实主机。
+//! Left-click to trigger the regression with the target split pane's real-time directory; reuse the Root memory service without accessing user configurations or the actual host.
 //!
 //! @author kongweiguang
 
@@ -19,8 +19,11 @@ use crate::{
     },
 };
 
-/// 从 OSC7 到 Root 分屏事件再到真实打开目标，验证中文、空格与引号路径不退回旧启动目录。
-/// 点击非聚焦 pane 也只能复制该来源；失败重试必须冻结点击时目录，不改写来源的持久参数。
+/// From OSC7 to the Root split pane, and then to the actual target opening process. Verify that the
+/// Chinese, space, and quotation marks in the path do not revert back to the old startup directory.
+/// Clicking on the non-focused pane also allows for copying the source; if it fails, retrying
+/// requires freezing the directory when clicking, without modifying the persistent parameters of
+/// the source.
 ///
 /// @author kongweiguang
 fn assert_split_directory(
@@ -79,7 +82,7 @@ fn assert_split_directory(
             root.workspace_runtime
                 .accept_initial_snapshot(&source_id, &session_id, snapshot)
                 .unwrap();
-            // 换代时旧帧可读，但旧目录不能回退进分屏候选；新首帧才恢复操作。
+            // During the replacement process, the old frames can be read, but the old directory cannot be restored to the split pane candidates; only the new first frame will be restored.
             root.workspace_runtime
                 .invalidate_session_snapshot(&source_id, &session_id)
                 .unwrap();
@@ -142,7 +145,7 @@ fn assert_split_directory(
     assert_eq!(working_directory, Some(PathBuf::from(directory)));
 }
 
-/// 标签 DTO 与生产启动目标使用同一个 pane 身份，避免测试绕过布局归属校验。
+/// The DTO and the production startup targets use the same pane identity, to prevent tests from bypassing the layout attribution verification.
 ///
 /// @author kongweiguang
 fn workspace_terminal_tab(tab_id: &TabId, pane: &WorkspaceSessionPane) -> WorkspaceSessionTab {
@@ -155,7 +158,7 @@ fn workspace_terminal_tab(tab_id: &TabId, pane: &WorkspaceSessionPane) -> Worksp
     }
 }
 
-/// 本机 PowerShell 的 file URI 必须解码为盘符路径，并优先于启动目录和旧 current_cwd。
+/// The file URI provided by the local PowerShell must be decoded into a directory path. This path will take precedence over the startup directory and the previous current_cwd value.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -173,7 +176,7 @@ fn local_left_split_inherits_live_directory(app: &mut TestAppContext) {
     );
 }
 
-/// SSH 左键只复制原 host 的实时目录，不把 URI authority 当作另一台主机。
+/// When using SSH, the left-click function only copies the real-time directories of the original host. The URI authority is not considered as belonging to another host.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

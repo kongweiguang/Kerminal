@@ -1,4 +1,4 @@
-//! tmux 创建、重命名与结束会话弹框渲染；渲染期只读输入状态，非就绪或待核对时提供显式恢复入口。
+//! Rendering of tmux create, rename, and kill-session dialogs; rendering only reads input state, and explicit recovery entries are offered when not ready or pending verification.
 //!
 //! @author kongweiguang
 
@@ -19,16 +19,16 @@ use super::super::{OperationsView, SectionPhase};
 use super::tmux_session_name;
 use crate::theme::ThemeTokens;
 
-/// 完整运维页弹框内容区宽度预算。
+/// Width budget of dialog content on the full operations page.
 const TMUX_DIALOG_MAX_WIDTH: Pixels = px(448.);
-/// 固定右栏弹框内容区宽度预算，与根模态 `root_confirmation_max_width` 对齐。
+/// Width budget of dialog content in the fixed sidebar, aligned with the root modal `root_confirmation_max_width`.
 const TMUX_PANEL_DIALOG_MAX_WIDTH: Pixels = px(576.);
-/// 弹框动作区窄窗纵向堆叠断点。
+/// Narrow-window vertical stacking breakpoint of the dialog action area.
 const TMUX_DIALOG_STACK_BREAKPOINT: f32 = 340.;
 
 impl OperationsView {
-    /// Root 统一拥有遮罩、焦点与关闭语义；此方法只从既有 tmux 意图投影紧凑内容，
-    /// 让失败继续留在同一输入草稿中，并让结束确认使用根层冻结目标的提交门禁。
+    /// Root uniformly owns the overlay, focus, and close semantics; this method only projects compact content from the existing tmux intent,
+    /// keeping failures inside the same input draft and letting kill confirmation use the root-level frozen-target commit gate.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn render_tmux_dialog(
@@ -317,7 +317,7 @@ impl OperationsView {
         None
     }
 
-    /// 固定右栏弹框只读访问输入状态，并在快照非就绪或待核对时显式提供「重新核对」入口解除死胡同。
+    /// Fixed-sidebar dialogs only read input state, and explicitly offer a "re-verify" entry when the snapshot is not ready or pending verification, removing the dead end.
     ///
     /// @author kongweiguang
     fn render_tmux_panel_dialog(
@@ -513,7 +513,7 @@ impl OperationsView {
         None
     }
 
-    /// 弹框文案优先读取打开时冻结的会话快照，其次回退当前列表与稳定 ID。
+    /// Dialog copy first reads the session snapshot frozen at open time, then falls back to the current list and stable IDs.
     ///
     /// @author kongweiguang
     fn tmux_dialog_session_display_name(&self, session_id: &str) -> String {
@@ -534,7 +534,7 @@ impl OperationsView {
     }
 }
 
-/// 快照非就绪、存在待核对反馈或非忙碌状态下提交门禁受阻时，弹框显式展示「重新核对」按钮避免死胡同。
+/// When the snapshot is not ready, verification feedback is pending, or the commit gate is blocked in a non-busy state, the dialog explicitly shows a "re-verify" button to avoid the dead end.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations::render) fn tmux_panel_dialog_needs_recheck(
@@ -546,7 +546,7 @@ pub(in crate::features::operations::render) fn tmux_panel_dialog_needs_recheck(
     phase != SectionPhase::Ready || (!submission_enabled && !busy) || has_status
 }
 
-/// 将标题和说明作为同一文案投影传入，避免参数增长同时保持两种语言的内容配对。
+/// Pass title and description in as one copy projection, avoiding parameter growth while keeping the bilingual content paired.
 ///
 /// @author kongweiguang
 struct TmuxDialogCopy {
@@ -554,7 +554,7 @@ struct TmuxDialogCopy {
     message: SharedString,
 }
 
-/// Root 提供遮罩和窗口级焦点；内容壳只约束宽度并按短栏宽度折叠操作按钮。
+/// Root provides the overlay and window-level focus; the content shell only constrains width and collapses action buttons at narrow widths.
 ///
 /// @author kongweiguang
 fn tmux_dialog_frame(
@@ -602,7 +602,7 @@ fn tmux_dialog_frame(
     )
 }
 
-/// 创建、改名和结束共用同一内容布局；Root 承载唯一表面，避免嵌套边框和圆角。
+/// Create, rename, and kill share the same content layout; Root hosts the single surface, avoiding nested borders and corner radii.
 ///
 /// @author kongweiguang
 fn tmux_dialog_card(
@@ -631,7 +631,7 @@ fn tmux_dialog_card(
         .child(content)
 }
 
-/// 标题、正文和动作共享弹框的密度与文字尺度；Root 仍提供唯一表面和视口约束。
+/// Title, body, and actions share the dialog's density and text scale; Root still provides the single surface and viewport constraints.
 ///
 /// @author kongweiguang
 fn tmux_panel_dialog_shell(
@@ -711,7 +711,7 @@ fn tmux_panel_dialog_shell(
         )
 }
 
-/// 用较弱字号标注字段，输入仍由既有 InputState 保持 IME、焦点和校验生命周期。
+/// Fields are labeled in a weaker font size; inputs still rely on the existing InputState for IME, focus, and validation lifecycle.
 ///
 /// @author kongweiguang
 fn tmux_dialog_field_label(label: SharedString, theme: ThemeTokens) -> impl IntoElement {
@@ -721,7 +721,7 @@ fn tmux_dialog_field_label(label: SharedString, theme: ThemeTokens) -> impl Into
         .child(label)
 }
 
-/// 右栏表单标签随主题文字缩放，保留与输入框的清晰层级。
+/// Sidebar form labels scale with theme text, keeping a clear hierarchy with input boxes.
 ///
 /// @author kongweiguang
 fn tmux_panel_dialog_field_label(label: SharedString, theme: ThemeTokens) -> impl IntoElement {
@@ -733,7 +733,7 @@ fn tmux_panel_dialog_field_label(label: SharedString, theme: ThemeTokens) -> imp
         .child(label)
 }
 
-/// 单行输入使用共享控件尺度；保留 InputState/Kit 焦点行为与原字段表面。
+/// Single-line inputs use shared control metrics; InputState/Kit focus behavior and the original field surface are preserved.
 ///
 /// @author kongweiguang
 fn tmux_panel_dialog_input(
@@ -755,7 +755,7 @@ fn tmux_panel_dialog_input(
         .hover_style(gpui_kit::StyleRefinement::default().bg(theme.field_hover_surface()))
 }
 
-/// 成功后 Root 会关闭对话框；失败状态留在表单中，因此只把既有回执作为反馈呈现。
+/// On success Root closes the dialog; failure state stays in the form, so existing receipts are only presented as feedback.
 ///
 /// @author kongweiguang
 fn tmux_dialog_feedback(message: String, theme: ThemeTokens) -> impl IntoElement {
@@ -766,7 +766,7 @@ fn tmux_dialog_feedback(message: String, theme: ThemeTokens) -> impl IntoElement
         .child(message)
 }
 
-/// 忙时仅请求取消并等待真实回执，已发出取消后锁住按钮；空闲时才关闭弹层意图。
+/// When busy, only request cancellation and wait for the real receipt; once cancellation is sent, buttons lock; the overlay intent closes only when idle.
 ///
 /// @author kongweiguang
 fn tmux_dialog_cancel_button(view: &OperationsView, cx: &mut Context<OperationsView>) -> Button {
@@ -789,7 +789,7 @@ fn tmux_dialog_cancel_button(view: &OperationsView, cx: &mut Context<OperationsV
         .on_click(cx.listener(|view, _: &ClickEvent, _, cx| tmux_dialog_dismiss(view, cx)))
 }
 
-/// 标题栏关闭与底部取消共享忙碌策略，避免关闭动作绕过在途 tmux 操作的取消门禁。
+/// Title-bar close and bottom cancel share the same busy policy, avoiding close actions bypassing the cancellation gate of in-flight tmux operations.
 ///
 /// @author kongweiguang
 fn tmux_panel_dialog_close_button(
@@ -811,7 +811,7 @@ fn tmux_panel_dialog_close_button(
         .on_click(cx.listener(|view, _: &ClickEvent, _, cx| tmux_dialog_dismiss(view, cx)))
 }
 
-/// 忙时请求一次协作取消，空闲时释放根确认意图；取消回执仍由原提交流程收尾。
+/// When busy, request one cooperative cancellation; when idle, release the root confirmation intent; cancellation receipts are still finished by the original submit flow.
 ///
 /// @author kongweiguang
 fn tmux_dialog_dismiss(view: &mut OperationsView, cx: &mut Context<OperationsView>) {
@@ -822,7 +822,7 @@ fn tmux_dialog_dismiss(view: &mut OperationsView, cx: &mut Context<OperationsVie
     }
 }
 
-/// 完整页弹窗提供轻图标核对入口；复用既有刷新动作且在途忙碌时不重复排队。
+/// Full-page dialogs provide a light-icon verification entry; reuse the existing refresh action and never re-queue while busy.
 ///
 /// @author kongweiguang
 fn tmux_dialog_refresh_button(
@@ -841,7 +841,7 @@ fn tmux_dialog_refresh_button(
         .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.load_tmux(cx)))
 }
 
-/// 固定右栏弹窗在非 Ready 或待核对态显式展示带文案的「重新核对」按钮，解除提交禁用死胡同。
+/// Fixed-sidebar dialogs explicitly show a captioned "re-verify" button when not Ready or pending verification, removing the submit-disabled dead end.
 ///
 /// @author kongweiguang
 fn tmux_dialog_recheck_button(
@@ -860,7 +860,7 @@ fn tmux_dialog_recheck_button(
         .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.load_tmux(cx)))
 }
 
-/// 弹框动作使用共享密度；窄栏仍换成纵向布局并保持取消在前，按需插入重新核对动作。
+/// Dialog actions use shared density; narrow widths still switch to vertical layout keeping cancel first, inserting the re-verify action as needed.
 ///
 /// @author kongweiguang
 fn tmux_panel_dialog_actions(
@@ -897,7 +897,7 @@ fn tmux_panel_dialog_actions(
         )
 }
 
-/// 输入实体暂不可用时仍保留关闭路径，并说明可通过重新打开恢复。
+/// When input entities are temporarily unavailable, the close path is still kept and recovery by reopening is explained.
 ///
 /// @author kongweiguang
 fn tmux_panel_input_unavailable_dialog(

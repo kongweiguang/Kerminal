@@ -1,4 +1,4 @@
-//! 片段目录浏览入口；编辑草稿通过单独弹层承载，目录保持紧凑可检索。
+//! The fragment directory browsing interface; the editing draft is carried by a separate popover, ensuring that the directory remains compact and easy to retrieve.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ mod manager;
 #[path = "snippet_preview.rs"]
 mod preview;
 
-/// 片段目录提示的标识、文案和可用动作必须来自同一渲染快照。
+/// The indicators, text descriptions, and available actions in the segment directory must come from the same render snapshot.
 ///
 /// @author kongweiguang
 struct SnippetCatalogNotice {
@@ -55,10 +55,15 @@ struct SnippetCatalogNotice {
 }
 
 impl CommandsView {
-    /// 紧凑目录沿用 main 右栏的 12px 内边距和分组间距；宽工作区保持原排版。
-    /// 搜索快捷键仅在片段子树内接管且不覆盖输入控件焦点；紧凑目录延续宿主表面，避免暗色下叠深第二层面板。
-    /// 单行搜索尺寸通过 Styled 指定，避免 Input 的多行专用 h 忽略右栏规格。
-    /// 两种布局共用搜索控件尺度；查询中的旧行保持原位并按其来源筛选禁用。
+    /// The compact directory continues the 12px padding and grouping spacing used in the right rail
+    /// of the main interface; the width of the workspace remains unchanged. The search shortcut
+    /// only takes effect within the segment subtree and does not override the focus of the input
+    /// controls. The compact directory follows the host’s appearance, avoiding the need for a dark
+    /// background with a deeper second layer of panels. The size of the single-line search control
+    /// is specified through Styled, ensuring that the multi-line-specific h values of the Input
+    /// control do not override the specifications of the right rail. Both layouts share the same
+    /// search control dimensions; old lines in the query remain in their original positions and are
+    /// disabled based on their source.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippets(
@@ -350,7 +355,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 仅需用户处理的读取故障占用提示区域；重试重新走原查询用例，不复用过期行的动作。
+    /// Only the read failure area occupied by the user's processing needs to be notified. The original query use case should be retried, and the expired rows should not be reused.
     ///
     /// @author kongweiguang
     fn render_snippet_catalog_notice(
@@ -386,7 +391,7 @@ impl CommandsView {
         .into_any_element()
     }
 
-    /// Root 提供唯一模态表面；按 main 实窗的 17px 标题和紧邻两行候选排版，Unknown 只开放原批次查询。
+    /// Root provides a unique, modal interface; it includes a 17px heading at the top of the main window, along with two adjacent rows of candidate layouts. The “Unknown” option is only available for querying the original batch of items.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_import_review(
@@ -680,8 +685,11 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 顶栏瘦身为单行目标（语义状态点 + 名称）+ `+` 新建 + `...` 菜单（导入/导出/片段库管理），
-    /// 避免 4 个并排按钮在 256px 窄右栏把目标名压碎，同时去掉冗余的“当前填入目标”副标题。
+    /// Right rail is designed to be a single-line target (semantic status point + name). `+` for
+    /// creating new targets, and `...` for menu options such as import, export, and clip library
+    /// management. This prevents four parallel buttons from overlapping the target names in the
+    /// narrow 256px right rail. Additionally, the redundant subtitle “Currently entered target” is
+    /// removed.
     ///
     /// @author kongweiguang
     fn render_snippet_toolbar(
@@ -798,8 +806,10 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 紧凑栏用令牌化下划线分类标签，去掉孤立 16px 巨字号；宽目录继续复用 Kit TabBar。
-    /// 两种布局都由同一焦点句柄处理方向键和选择变化，避免切换布局后键盘路径分叉。
+    /// The compact column uses tokenized underline classification labels, and the isolated 16px
+    /// large font size is removed. The wide directory continues to use Kit TabBar. Both layouts are
+    /// processed by the same focus handle for keyboard input and selection changes, preventing
+    /// forks in the keyboard path after switching layouts.
     ///
     /// @author kongweiguang
     fn render_snippet_sections(
@@ -935,8 +945,10 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 紧凑行采用令牌化双行摘要、无变量一键快速填入与整行展开命中区；宽目录保留较舒展排版。
-    /// 选中行使用 `theme.selected_foreground`，支持上下方向键聚焦高亮。
+    /// The compact row uses tokenized double-line summaries, allowing quick filling with one click
+    /// without variables, and the entire row can be expanded for detailed viewing. The wide
+    /// directory retains a more flexible layout. The selected row uses `theme.selected_foreground`,
+    /// and the up/down arrow keys can be used to focus and highlight it.
     ///
     /// @author kongweiguang
     fn render_snippet_row(
@@ -1404,7 +1416,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 空态复用共享 `panel_empty_state`，按当前查询和分类提供单个直接恢复动作。
+    /// In the idle state, shared resources can be reused. Currently, individual recovery actions are provided based on the query results and classification information.
     ///
     /// @author kongweiguang
     fn render_snippet_empty_state(
@@ -1482,7 +1494,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 返回单行目标名称、是否已绑定终端以及 tooltip 详述；去掉多余的“当前填入目标”常驻副标题。
+    /// Return the name of the single target, indicate whether it is already bound to a terminal, and provide detailed information in the tooltip. Remove the unnecessary subtitle “Currently filled with target information”.
     ///
     /// @author kongweiguang
     fn snippet_current_target_labels(
@@ -1539,7 +1551,7 @@ impl CommandsView {
     }
 }
 
-/// 为旧页状态明确标出其上次成功的分类和搜索词，避免用户误把它当作新结果。
+/// For pages that are in the “old pages” status, it’s important to clearly indicate the last category and search terms under which those pages were successfully categorized. This helps users avoid mistakenly assuming these pages as new results.
 ///
 /// @author kongweiguang
 fn snippet_filter_description(
@@ -1562,8 +1574,10 @@ fn snippet_filter_description(
     }
 }
 
-/// 行尾标签优先展示自定义分类；在“我的”页签下无自定义分类时留空，避免满屏重复“我的”。
-/// tooltip 始终保留完整分类、来源、范围、平台和 shell 详情。
+/// Custom categories are displayed first, at the end of the line. If there are no custom categories
+/// under the “My” tab, then the field is left empty. This prevents the “My” section from occupying
+/// too much space on the screen. The tooltip always provides detailed information about the
+/// category, its source, scope, platform, and shell details.
 ///
 /// @author kongweiguang
 fn row_metadata(
@@ -1638,7 +1652,7 @@ fn row_metadata(
     )
 }
 
-/// 导入确认弹框按钮统一遵循密度控件高度与语义字号，保留 Kit 的焦点与禁用语义。
+/// The button for confirming imports should follow the same rules as those related to the density control and semantic font sizes. It’s also important to maintain the focus and disabled state of the button, as per the design requirements of the Kit.
 ///
 /// @author kongweiguang
 fn snippet_import_button(
@@ -1665,7 +1679,7 @@ fn snippet_import_button(
         )
 }
 
-/// 来源前缀用于稳定组件 ID，用户与内置模板可以共享人类可读标题。
+/// The source prefix is used to uniquely identify components. Users can share human-readable titles with built-in templates.
 ///
 /// @author kongweiguang
 fn origin_key(origin: SnippetCatalogOrigin) -> &'static str {
@@ -1675,7 +1689,7 @@ fn origin_key(origin: SnippetCatalogOrigin) -> &'static str {
     }
 }
 
-/// 分类索引只服务于本地 TabList 键盘导航，映射保持与 UI 顺序一致。
+/// The classification index is only used for the local TabList keyboard navigation mechanism. The mapping between categories and their corresponding positions remains consistent with that in the UI layout.
 ///
 /// @author kongweiguang
 fn section_index(section: SnippetCatalogSection) -> usize {
@@ -1686,7 +1700,7 @@ fn section_index(section: SnippetCatalogSection) -> usize {
     }
 }
 
-/// 键盘导航目标从固定的三个领域区段生成，不依赖列表项或分页内容。
+/// The keyboard-based navigation targets are generated from three fixed sections, and do not depend on list items or pagination content.
 ///
 /// @author kongweiguang
 fn section_at(index: usize) -> SnippetCatalogSection {

@@ -1,4 +1,4 @@
-//! 布局末意图的有界关联与 settings 草稿门禁回归；不替代 Root 或原生布局验收。
+//! The bounded relationships in the layout and the settings of the draft gate regression; they do not replace the Root or the native layout acceptance.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::{
     preferences::{SettingsSnapshot, WorkbenchLayoutSettings},
 };
 
-/// 用不同合法尺寸标记意图，测试只比较 typed 事实而不依赖窗口或像素测量。
+/// Using markers of different legal sizes, this approach allows for comparisons to be made only between typed facts, without relying on window or pixel measurements.
 ///
 /// @author kongweiguang
 fn layout(width: u16) -> WorkbenchLayoutSettings {
@@ -19,7 +19,7 @@ fn layout(width: u16) -> WorkbenchLayoutSettings {
     }
 }
 
-/// 自动写入只接受已加载且干净的 Ready，任何受保护状态都不能顺带提交其它编辑。
+/// Automatic writing only accepts files that have been loaded and are in a clean state. Any protected files cannot be modified in any way.
 ///
 /// @author kongweiguang
 #[test]
@@ -58,7 +58,7 @@ fn layout_save_requires_clean_ready_draft() {
     }
 }
 
-/// 尚未发送的值只保留最后一个；在途期间的新手势不并发写入，也不替换旧 request 关联。
+/// Only the value that has not been sent is retained. New gestures during transit are neither written concurrently nor replace the old requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -84,7 +84,7 @@ fn pending_layout_coalesces_and_old_success_preserves_newer_intent() {
     assert!(!requests.has_pending());
 }
 
-/// 保存失败即使随后读到 Ready 也不能自动重放；新显式手势仍受原草稿 Unknown 门禁约束。
+/// The save operation failed. Even if it is read as “Ready” later, it cannot be automatically replayed. The new explicit gestures are still subject to the original, unknown gate restrictions.
 ///
 /// @author kongweiguang
 #[test]
@@ -122,7 +122,7 @@ fn failure_preserves_latest_intent_and_requires_explicit_authority() {
     assert_eq!(sent.layout, layout(280));
 }
 
-/// 无更晚手势时失败值不能丢失；显式核对差异不写入，完全相等才确认已存在的配置事实。
+/// If there are no later gestures, the failure value cannot be lost. Explicit checks for differences are not written down; only when the values are completely identical will the existing configuration facts be confirmed.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn explicit_readback_confirms_only_matching_retained_layout() {
     assert!(requests.begin().is_none());
 }
 
-/// 普通设置保存的回执不能凭空领取布局收据；没有在途布局时末意图保持不变。
+/// The receipt saved through regular settings cannot be collected in vain; when there is no ongoing layout, the final intention remains unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -161,7 +161,7 @@ fn unrelated_settings_receipt_does_not_consume_queued_layout() {
     assert!(!requests.blocked_after_failure);
 }
 
-/// clean gate 不改脏稿；成功后只用确认快照推进 revision，再取出后续布局意图。
+/// Don’t modify the dirty draft; after successful completion, simply confirm the snapshot to advance the revision, and then proceed with the subsequent layout intentions.
 ///
 /// @author kongweiguang
 #[test]
@@ -222,7 +222,7 @@ fn existing_draft_owns_cas_and_keeps_unrelated_edits_out_of_layout_save() {
     assert_eq!(requests.begin().expect("queued B").request_id, b);
 }
 
-/// 布局尚未发送时，另一 settings 写入结果未知或冲突也必须保留 fence，不能靠 watcher Ready 开写。
+/// When the layout has not been sent yet, the result of any subsequent settings writes that are unknown or conflicting must also retain the fence. It cannot be written based on the watcher being ready.
 ///
 /// @author kongweiguang
 #[test]

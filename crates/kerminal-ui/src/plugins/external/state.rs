@@ -1,4 +1,4 @@
-//! 原生视图只在内存中合并插件数据；草稿和可见分页独立于异步请求。
+//! Native views merge plugin data in memory only; drafts and visible pagination are independent of async requests.
 //!
 //! @author kongweiguang
 
@@ -13,12 +13,12 @@ const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_FETCH_ROWS: usize = 500;
 const MAX_CACHED_ROWS: usize = 4096;
 
-/// 绑定只允许对象键链，避免把数组位置误认为跨更新稳定的字段身份。
+/// Bindings only allow object key chains, avoiding mistaking array positions for field identities stable across updates.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct BindingPath(Vec<String>);
 
 impl BindingPath {
-    /// 双向与只读绑定共用路径模型；可选的 `$` 不进入对象键。
+    /// Two-way and read-only bindings share the path model; the optional `$` is not part of the object keys.
     pub fn parse(path: &str) -> Result<Self, ViewStateError> {
         let path = path.strip_prefix('$').unwrap_or(path);
         let segments = path.split('.').map(str::to_owned).collect::<Vec<_>>();
@@ -35,13 +35,13 @@ impl BindingPath {
         Ok(Self(segments))
     }
 
-    /// 暴露拆分后的键用于控件和错误定位，避免各调用方重复解释路径语法。
+    /// Exposes the split keys for control and error locating, avoiding repeated path-syntax interpretation at each call site.
     pub fn segments(&self) -> &[String] {
         &self.0
     }
 }
 
-/// 状态错误不携带插件数据，调用方可映射为固定的本地化反馈。
+/// State errors carry no plugin data, so callers can map them to fixed localized feedback.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViewStateError {
     InvalidPath,
@@ -55,7 +55,7 @@ pub enum ViewStateError {
     SequenceExhausted,
 }
 
-/// 请求票据固定按钮和代次，迟到回执不能解除新请求的忙碌状态。
+/// Request tickets pin button and generation; late receipts cannot clear the busy state of newer requests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActionTicket {
     node: String,
@@ -63,7 +63,7 @@ pub struct ActionTicket {
     sequence: u64,
 }
 
-/// 页请求身份同时包含集合修订和实例代次，避免查询变化后旧行重新出现。
+/// Page request identity includes both collection revision and instance generation, preventing stale rows from reappearing after query changes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PageTicket {
     node: String,
@@ -74,23 +74,23 @@ pub struct PageTicket {
 }
 
 impl PageTicket {
-    /// 范围采用左闭右开坐标，与 RPC 中 `[start, end]` 的语义一致。
+    /// Ranges use half-open coordinates, consistent with the `[start, end]` semantics in the RPC.
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 
-    /// 集合身份来自经过校验的静态节点，不能由行序号或显示文案推断。
+    /// Collection identity comes from the validated static node and must never be inferred from row numbers or display copy.
     pub fn node(&self) -> &str {
         &self.node
     }
 
-    /// 让运行时把请求固定到发起时的进程代次。
+    /// Lets the runtime pin the request to the process generation at issuance time.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 }
 
-/// 显示行保留源坐标，刷新期间即使展示旧页也不会伪装成新位置的数据。
+/// Display rows retain source coordinates; even when showing a stale page during refresh they never masquerade as data at new positions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageRow {
     index: usize,
@@ -98,12 +98,12 @@ pub struct PageRow {
 }
 
 impl PageRow {
-    /// 列表排序和选择使用源坐标，不从当前显示顺序猜测。
+    /// List ordering and selection use source coordinates, never guessed from the current display order.
     pub fn index(&self) -> usize {
         self.index
     }
 
-    /// 返回原始行而不展开未知字段，交由静态视图声明选择展示内容。
+    /// Returns raw rows without expanding unknown fields; the static view declaration chooses what to display.
     pub fn value(&self) -> &Value {
         &self.value
     }
@@ -127,7 +127,7 @@ struct PageState {
     displayed: Vec<PageRow>,
 }
 
-/// 每个视图实体独占状态；服务端快照与展示值分开，以便保护未提交输入。
+/// Each view entity owns its state exclusively; server snapshots and display values are kept apart to protect uncommitted input.
 pub struct ViewState {
     remote: Value,
     data: Value,
@@ -141,7 +141,7 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    /// 原始数据只复制一次；实例重启保留这份展示数据及用户草稿。
+    /// Raw data is copied only once; instance restarts preserve this display data and the user drafts.
     pub fn new(data: Value, generation: u64) -> Self {
         Self {
             remote: data.clone(),
@@ -156,37 +156,37 @@ impl ViewState {
         }
     }
 
-    /// 动作快照使用用户看到的数据，但秘密字段必须由调用方排除出此模型。
+    /// Action snapshots use the data the user sees, but secret fields must be excluded from this model by the caller.
     pub fn data(&self) -> &Value {
         &self.data
     }
 
-    /// 控件只沿对象路径读取，缺失字段和中间非对象都明确返回空值。
+    /// Controls read only along object paths; missing fields and non-object intermediates explicitly return empty values.
     pub fn value(&self, path: &BindingPath) -> Option<&Value> {
         value_at(&self.data, path.segments())
     }
 
-    /// 独立读取最近的服务端值，让冲突处理不必从展示值反向推断。
+    /// Reads the latest server value independently, so conflict handling never has to reverse-infer from display values.
     pub fn remote_value(&self, path: &BindingPath) -> Option<&Value> {
         value_at(&self.remote, path.segments())
     }
 
-    /// 局部标记只属于被补丁命中的脏字段，不污染其他字段的状态。
+    /// Local markers belong only to dirty fields hit by patches and never pollute other fields' state.
     pub fn has_new_value(&self, path: &BindingPath) -> bool {
         self.new_values.contains(path)
     }
 
-    /// 未提交状态按绑定路径记录，允许父对象和子字段分别保留各自意图。
+    /// Uncommitted state is recorded per binding path, allowing parent objects and child fields to each retain their own intent.
     pub fn is_dirty(&self, path: &BindingPath) -> bool {
         self.dirty.contains(path)
     }
 
-    /// 宿主关闭页面前必须识别任何未确认绑定，避免跳过草稿确认。
+    /// Before the host closes a page it must recognize any unconfirmed binding, avoiding skipping draft confirmation.
     pub fn has_drafts(&self) -> bool {
         !self.dirty.is_empty()
     }
 
-    /// 隔离验收只读取脏绑定身份，不能借此修改用户草稿。
+    /// Acceptance isolation only reads dirty binding identities and must never use them to modify user drafts.
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn acceptance_dirty_paths(&self) -> Vec<String> {
         self.dirty
@@ -195,7 +195,7 @@ impl ViewState {
             .collect()
     }
 
-    /// 用户输入先更新展示数据；中间存在非对象时拒绝覆盖已有结构。
+    /// User input updates display data first; when a non-object exists in the middle of the path, refuse to overwrite the existing structure.
     pub fn edit(&mut self, path: &BindingPath, value: Value) -> Result<bool, ViewStateError> {
         self.ensure_open()?;
         if self.value(path) == Some(&value) {
@@ -208,7 +208,7 @@ impl ViewState {
         Ok(true)
     }
 
-    /// 接受远端值只解除目标及子字段的恢复保护，不能让无关草稿向静态默认值自动收敛。
+    /// Accepting a remote value only lifts recovery protection for the target and its child fields; unrelated drafts must not auto-converge toward static defaults.
     pub fn accept_remote(&mut self, path: &BindingPath) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         let value = self.remote_value(path).cloned();
@@ -228,7 +228,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 只有目标已提交回执才能解除对应恢复保护，无关字段仍等待自身权威基线。
+    /// Only a committed receipt for the target lifts the matching recovery protection; unrelated fields still wait for their own authoritative baseline.
     pub fn confirm(&mut self, path: &BindingPath) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         let value = self.value(path).cloned();
@@ -239,13 +239,13 @@ impl ViewState {
         Ok(())
     }
 
-    /// 标记可以在用户查看后消除，草稿本身仍保留到确认或明确接受远端值。
+    /// The marker may be cleared once the user has seen it, but the draft itself is kept until confirmed or the remote value is explicitly accepted.
     pub fn acknowledge_new_value(&mut self, path: &BindingPath) {
         self.new_values.remove(path);
     }
 
-    /// 补丁前后比对脏路径的远端快照，仅当远端值或非对象祖先结构确实变化时才标记「有新值」；
-    /// 全量补丁重复携带等值字段时不会误报冲突，与 `replace_remote` 语义保持统一。
+    /// Compares the remote snapshot of dirty paths before and after the patch, marking "new value" only when the remote value or a non-object ancestor structure actually changed;
+    /// a full patch re-carrying equal-value fields never reports false conflicts, staying consistent with `replace_remote` semantics.
     ///
     /// @author kongweiguang
     pub fn apply_patch(&mut self, patch: &Value) -> Result<(), ViewStateError> {
@@ -279,7 +279,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 完整快照建立所有路径的权威基线后才允许等值草稿收敛，同时保留与服务端不同的草稿。
+    /// A full snapshot establishes authoritative baselines for all paths before equal-value drafts may converge, while preserving drafts that differ from the server.
     ///
     /// @author kongweiguang
     pub fn replace_remote(&mut self, data: Value) -> Result<(), ViewStateError> {
@@ -307,7 +307,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 同一按钮只允许一个请求，其他按钮的动作可以独立进行。
+    /// Only one request is allowed per button; actions on other buttons proceed independently.
     pub fn begin_action(&mut self, node: &str) -> Result<ActionTicket, ViewStateError> {
         self.ensure_open()?;
         if self.actions.contains_key(node) {
@@ -322,7 +322,7 @@ impl ViewState {
         })
     }
 
-    /// 只有匹配按钮、代次和序号的回执才能解除忙碌。
+    /// Only receipts matching button, generation and sequence number can clear the busy state.
     pub fn finish_action(&mut self, ticket: &ActionTicket) -> Result<(), ViewStateError> {
         self.ensure_current(ticket.generation)?;
         if self.actions.get(&ticket.node) != Some(&ticket.sequence) {
@@ -332,12 +332,12 @@ impl ViewState {
         Ok(())
     }
 
-    /// 忙碌归属于原按钮实例，不以同名动作推断其他按钮的状态。
+    /// Busyness belongs to the originating button instance and is never inferred onto other buttons by same-named actions.
     pub fn is_action_busy(&self, node: &str) -> bool {
         self.actions.contains_key(node)
     }
 
-    /// 合并同一轮布局产生的邻接区间，并保留最后一次请求的可见范围。
+    /// Merges adjacent ranges produced by the same layout pass and remembers the last requested visible range.
     pub fn queue_page(&mut self, node: &str, range: Range<usize>) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         if node.is_empty() || range.start >= range.end || range.end - range.start > MAX_FETCH_ROWS {
@@ -351,7 +351,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 缓存和在途请求都参与去重；合并后的长区间拆为协议可接受的小请求。
+    /// Both cache and in-flight requests participate in dedup; merged long ranges are split into protocol-acceptable small requests.
     pub fn take_page_requests(&mut self, node: &str) -> Result<Vec<PageTicket>, ViewStateError> {
         self.ensure_open()?;
         let Some(page) = self.pages.get(node) else {
@@ -392,7 +392,7 @@ impl ViewState {
         Ok(tickets)
     }
 
-    /// 完整校验行数后再提交；较旧回执既不能回退总数，也不能覆盖新行。
+    /// Commit only after fully validating the row count; older receipts can neither roll back the total nor overwrite newer rows.
     pub fn finish_page(
         &mut self,
         ticket: &PageTicket,
@@ -443,7 +443,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 失败只撤销对应在途标记，先前完整显示的内容留给用户继续查看。
+    /// Failure only reverts the matching in-flight marker; previously fully displayed content stays visible for the user.
     pub fn fail_page(&mut self, ticket: &PageTicket) -> Result<(), ViewStateError> {
         self.ensure_page_ticket(ticket)?;
         let page = self
@@ -454,28 +454,28 @@ impl ViewState {
         Ok(())
     }
 
-    /// 只有新的可见区间完整返回后才替换旧行，避免滚动时出现占位闪烁。
+    /// Old rows are replaced only after the new visible range has fully arrived, avoiding placeholder flicker while scrolling.
     pub fn page_rows(&self, node: &str) -> &[PageRow] {
         self.pages
             .get(node)
             .map_or(&[], |page| page.displayed.as_slice())
     }
 
-    /// 刷新期间沿用旧总数，直到对应范围的数据能够整体切换。
+    /// The old total is kept during refresh until the data for the corresponding range can be switched over wholesale.
     pub fn page_total(&self, node: &str) -> Option<usize> {
         self.pages
             .get(node)
             .and_then(|page| page.previous_total.or(page.total))
     }
 
-    /// 失效后立即拒绝旧回执，但保留旧行与总数直到新结果完整可见。
+    /// Invalidate old receipts immediately, but keep old rows and total until the new result is fully visible.
     pub fn invalidate_page(&mut self, node: &str) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         let page = self.pages.entry(node.to_owned()).or_default();
         invalidate_page(page)
     }
 
-    /// 进程重启时作废所有在途票据，同时保留用户草稿和上次显示的数据。
+    /// On process restart, void all in-flight tickets while preserving user drafts and the last displayed data.
     pub fn advance_generation(&mut self, generation: u64) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         if generation <= self.generation {
@@ -492,7 +492,7 @@ impl ViewState {
         Ok(())
     }
 
-    /// 关闭后不再接收新工作和迟到结果，重复关闭保持幂等。
+    /// After close, no new work or late results are accepted; repeated close stays idempotent.
     pub fn close(&mut self) {
         self.closed = true;
         self.actions.clear();
@@ -502,7 +502,7 @@ impl ViewState {
         }
     }
 
-    /// 仅已确认远端基线的等值草稿可以消除，保护仍与远端存在差异的未提交输入。
+    /// Only equal-value drafts with a confirmed remote baseline may be cleared, protecting uncommitted input that still differs from the remote.
     /// @author kongweiguang
     fn clear_equal_drafts(&mut self) {
         let equal = self
@@ -519,7 +519,7 @@ impl ViewState {
         }
     }
 
-    /// 序号不允许回绕，避免极端情况下旧票据重新变成有效票据。
+    /// Sequence numbers must never wrap around, preventing old tickets from becoming valid again in extreme cases.
     fn next_sequence(&mut self) -> Result<u64, ViewStateError> {
         self.sequence = self
             .sequence
@@ -528,7 +528,7 @@ impl ViewState {
         Ok(self.sequence)
     }
 
-    /// 统一关闭检查，使所有会修改状态的异步入口遵守相同生命周期。
+    /// Unified close check so all state-mutating async entry points obey the same lifecycle.
     fn ensure_open(&self) -> Result<(), ViewStateError> {
         if self.closed {
             Err(ViewStateError::Closed)
@@ -537,7 +537,7 @@ impl ViewState {
         }
     }
 
-    /// 代次由宿主分配，进程重启后的旧结果不能写回当前实例。
+    /// Generations are assigned by the host; stale results from before a process restart must never write back into the current instance.
     fn ensure_current(&self, generation: u64) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         if self.generation == generation {
@@ -547,7 +547,7 @@ impl ViewState {
         }
     }
 
-    /// 区间和序号都必须与仍在途的请求一致，防止重复或伪造的回执生效。
+    /// Both range and sequence number must match a still in-flight request, preventing duplicate or forged receipts from taking effect.
     fn ensure_page_ticket(&self, ticket: &PageTicket) -> Result<(), ViewStateError> {
         self.ensure_current(ticket.generation)?;
         let page = self.pages.get(&ticket.node).ok_or(ViewStateError::Stale)?;
@@ -560,13 +560,13 @@ impl ViewState {
     }
 }
 
-/// 路径缺失与显式 null 分开表示，草稿恢复时才能正确执行删除。
+/// Missing paths and explicit null are represented separately so draft restoration can correctly perform deletion.
 fn value_at<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     path.iter()
         .try_fold(root, |value, segment| value.as_object()?.get(segment))
 }
 
-/// 写入前检查整个已有前缀，失败时不改变任何祖先或兄弟字段。
+/// Check the entire existing prefix before writing; on failure no ancestor or sibling field is changed.
 fn validate_write_path(root: &Value, path: &[String]) -> Result<(), ViewStateError> {
     let mut value = root;
     for segment in path.iter().take(path.len().saturating_sub(1)) {
@@ -585,12 +585,12 @@ fn validate_write_path(root: &Value, path: &[String]) -> Result<(), ViewStateErr
     }
 }
 
-/// 调用方先验证写路径；恢复操作复用相同的对象创建逻辑。
+/// The caller validates the write path first; restore operations reuse the same object creation logic.
 fn set_value(root: &mut Value, path: &[String], value: Value) {
     restore_value(root, path, Some(value));
 }
 
-/// 恢复草稿时允许重建被远端替换的祖先，但删除缺失值不会凭空创建对象。
+/// Restoring drafts may rebuild ancestors replaced by the remote, but deleting missing values never creates objects out of thin air.
 fn restore_value(root: &mut Value, path: &[String], value: Option<Value>) {
     let Some((first, remaining)) = path.split_first() else {
         if let Some(value) = value {
@@ -625,7 +625,7 @@ fn restore_value(root: &mut Value, path: &[String], value: Option<Value>) {
     }
 }
 
-/// 遵循 RFC 7386：对象递归合并，null 删除成员，其他值整体替换。
+/// Follows RFC 7386: objects merge recursively, null deletes members, other values replace wholesale.
 fn merge_patch(target: &mut Value, patch: &Value) {
     let Some(patch) = patch.as_object() else {
         *target = patch.clone();
@@ -645,10 +645,10 @@ fn merge_patch(target: &mut Value, patch: &Value) {
     }
 }
 
-/// 记录绑定路径在远端更新前的叶值与非对象祖先快照，用于精准判断远端是否发生实质变更。
+/// Records the leaf values and non-object ancestor snapshots of binding paths before the remote update, for precisely judging whether the remote changed materially.
 ///
-/// 相比只判断补丁是否触及键名，前后值比对可彻底消除全量补丁重传等值字段时误报
-/// 「有新值」，同时保留祖先在对象与非对象之间替换时的冲突提示。
+/// Compared with merely checking whether a patch touches a key, before/after value comparison completely eliminates false
+/// "new value" reports when full patches retransmit equal-value fields, while keeping conflict hints when ancestors are replaced between object and non-object.
 ///
 /// @author kongweiguang
 struct RemotePathSnapshot {
@@ -657,7 +657,7 @@ struct RemotePathSnapshot {
 }
 
 impl RemotePathSnapshot {
-    /// 采集某路径在当前远端文档中的叶值及全部非对象祖先节点。
+    /// Collects the leaf value of a path in the current remote document plus all non-object ancestor nodes.
     fn capture(remote: &Value, segments: &[String]) -> Self {
         let value = value_at(remote, segments).cloned();
         let mut non_object_ancestors = Vec::new();
@@ -674,7 +674,7 @@ impl RemotePathSnapshot {
         }
     }
 
-    /// 对比合并后的远端文档，仅在叶值变化或非对象祖先结构变化时返回 `true`。
+    /// Compares against the merged remote document, returning `true` only when the leaf value changed or a non-object ancestor structure changed.
     fn changed_in(&self, remote: &Value, segments: &[String]) -> bool {
         if self.value.as_ref() != value_at(remote, segments) {
             return true;
@@ -696,12 +696,12 @@ impl RemotePathSnapshot {
     }
 }
 
-/// 采用分段前缀比较，避免 `form.a` 误匹配 `form.ab`。
+/// Uses segmented prefix comparison, avoiding `form.a` falsely matching `form.ab`.
 fn is_prefix(prefix: &BindingPath, path: &BindingPath) -> bool {
     path.segments().starts_with(prefix.segments())
 }
 
-/// 先合并重叠和邻接区间，减少同一帧内重复的 RPC 请求。
+/// Merges overlapping and adjacent ranges first, reducing duplicate RPC requests within the same frame.
 fn merge_ranges(ranges: &mut Vec<Range<usize>>) {
     ranges.sort_unstable_by_key(|range| (range.start, range.end));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
@@ -715,7 +715,7 @@ fn merge_ranges(ranges: &mut Vec<Range<usize>>) {
     *ranges = merged;
 }
 
-/// 从待发区间减去已有缓存和在途请求，避免布局阶段反复请求同一行。
+/// Subtracts existing cache and in-flight requests from pending ranges, avoiding repeated row requests during layout.
 fn missing_ranges(page: &PageState) -> Vec<Range<usize>> {
     let mut covered = page.pending.values().cloned().collect::<Vec<_>>();
     covered.extend(
@@ -754,7 +754,7 @@ fn missing_ranges(page: &PageState) -> Vec<Range<usize>> {
     missing
 }
 
-/// 仅在目标范围全部有数据时切换显示，失败和部分返回不制造空行。
+/// Switches the display only when the entire target range has data; failures and partial returns never fabricate empty rows.
 fn refresh_display(page: &mut PageState) {
     let (Some(range), Some(total)) = (&page.desired, page.total) else {
         return;
@@ -774,7 +774,7 @@ fn refresh_display(page: &mut PageState) {
     page.previous_total = Some(total);
 }
 
-/// 缓存有上限；优先丢弃离当前可见区间最远的行而不影响已显示副本。
+/// The cache is bounded; rows farthest from the current visible range are evicted first without affecting already displayed copies.
 fn trim_cache(page: &mut PageState) {
     let excess = page.rows.len().saturating_sub(MAX_CACHED_ROWS);
     if excess == 0 {
@@ -794,7 +794,7 @@ fn trim_cache(page: &mut PageState) {
     }
 }
 
-/// 只清除请求缓存；旧显示值与总数保留到新的完整范围到达。
+/// Only clears the request cache; old display values and the total are kept until a new complete range arrives.
 fn invalidate_page(page: &mut PageState) -> Result<(), ViewStateError> {
     page.revision = page
         .revision

@@ -1,4 +1,4 @@
-//! 脱离布局会话清理的 owner、deadline 与重试回执回归测试。
+//! Regression testing for the owner, deadline, and retry notifications that are related to session cleanup in the layout.
 //!
 //! @author kongweiguang
 
@@ -32,21 +32,21 @@ use std::{
     time::Duration,
 };
 
-/// 使用真实 RAII lease 观察资源退役次数，不以列表行消失替代 owner 释放证据。
+/// Use the real RAII lease mechanism to track the number of times resources are retired. Instead of relying on the disappearance of list entries to indicate that the owner has released the resources, a more reliable method is used for verification.
 #[derive(Default)]
 struct LeaseReleaseProbe {
     releases: AtomicUsize,
 }
 
 impl ExternalTargetLeaseOwner for LeaseReleaseProbe {
-    /// 测试只注册独立初始 scope；保留端口完整契约，避免引入连接仓储或配置根。
+    /// The test only registers the independent initial scope; the complete contract of the port is retained to avoid introducing connection storage or configuration roots.
     ///
     /// @author kongweiguang
     fn retain_scope(&self, _host_id: &HostId) -> AppResult<()> {
         Ok(())
     }
 
-    /// 最后一个真实 lease clone 释放才递增，重复 ACK 不应再次触发本端口。
+    /// The release of the last available genuine lease clone occurs gradually. Repeated ACK requests should not trigger this port again.
     ///
     /// @author kongweiguang
     fn release_scope(&self, _host_id: &HostId) {
@@ -54,7 +54,7 @@ impl ExternalTargetLeaseOwner for LeaseReleaseProbe {
     }
 }
 
-/// 固定原始容器 pane 和目标，确保成功 ACK 返回足够资料供统一入口刷新原目标。
+/// Fixed the original container pane and the target, ensuring that sufficient data is returned during the ACK process, thereby allowing the original target to be updated through the unified interface.
 ///
 /// @author kongweiguang
 fn retain_container_orphan(
@@ -90,7 +90,7 @@ fn retain_container_orphan(
     target
 }
 
-/// 用稳定 session ID 建立最小 Local owner，不把界面展示字符串当作资源身份。
+/// Use a stable session ID to establish the minimum required Local Owner. Do not use the interface display string as the resource identifier.
 fn retain_orphan(runtime: &mut WorkspaceRuntime, session_id: SessionId) {
     runtime
         .retain_orphan_cleanup(OrphanCleanupInput {
@@ -112,7 +112,7 @@ fn retain_orphan(runtime: &mut WorkspaceRuntime, session_id: SessionId) {
         .expect("orphan resource owner is unique");
 }
 
-/// 推进立即完成的生产 batch helper，不另建异步 close 编排用于测试。
+/// Promote the immediate completion of production processes. No additional asynchronous closure orchestration is required for testing purposes.
 fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::noop();
     let mut context = TaskContext::from_waker(waker);
@@ -125,7 +125,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// RetryAll 使用同一绝对 deadline 串行发出每个 session close，单项失败不跳过后续 owner。
+/// RetryAll sends each session close out sequentially, using the same absolute deadline. If one attempt fails, the subsequent attempts will not be skipped.
 #[test]
 fn retry_all_keeps_shared_deadline_and_retains_only_unconfirmed_session() {
     let mut runtime = WorkspaceRuntime::default();
@@ -204,7 +204,7 @@ fn retry_all_keeps_shared_deadline_and_retains_only_unconfirmed_session() {
     assert!(!rows[0].cleanup_in_flight);
 }
 
-/// 取消和迟到 ACK 不释放 owner；只有当前代次的成功回执才能清除同一 SessionId。
+/// Canceling and late acknowledgments do not release the owner; only successful acknowledgments from the current generation can clear the same SessionId.
 #[test]
 fn cancelled_or_stale_receipt_keeps_exact_owner_until_retry_ack() {
     let mut runtime = WorkspaceRuntime::default();
@@ -251,7 +251,7 @@ fn cancelled_or_stale_receipt_keeps_exact_owner_until_retry_ack() {
     assert!(runtime.orphan_cleanup(&session_id).is_none());
 }
 
-/// 失败和旧代次均不给收尾入口释放凭据；成功返回原容器 owner，重复 ACK 不会二次释放 lease。
+/// Both failures and old generations do not release credentials for cleanup; successful cases return the original container owner. Repeated ACKs will not re-release the lease.
 ///
 /// @author kongweiguang
 #[test]
@@ -345,7 +345,7 @@ fn container_ack_preserves_original_owner_until_current_success_and_retires_once
     assert_eq!(lease_owner.releases.load(Ordering::SeqCst), 1);
 }
 
-/// 同一 pane 已有新会话时，旧 SessionId 的迟到成功或失败不得释放新 owner 及 lease。
+/// When there is a new session in the same pane, the old SessionId cannot be released, regardless of whether the attempt was successful or failed. This means that the new owner and lease cannot be freed up.
 ///
 /// @author kongweiguang
 #[test]

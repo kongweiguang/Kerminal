@@ -1,11 +1,11 @@
-//! 工作台动效的反向、中断和无动画状态回归。
+//! The reverse, interrupted, and animated-free states of the workbench regression.
 //!
 //! @author kongweiguang
 
 use super::{MotionTargets, TRANSITION_DURATION, WorkbenchMotion};
 use std::time::{Duration, Instant};
 
-/// 统一的宽窗口基线使测试只改变目标面板，不依赖真实时钟或系统配置。
+/// The unified wide-basis window ensures that tests only modify the target panel, without relying on the actual clock or system configurations.
 fn expanded() -> MotionTargets {
     MotionTargets {
         sidebar: true,
@@ -18,7 +18,7 @@ fn expanded() -> MotionTargets {
 }
 
 #[test]
-/// 快速反向必须沿用当前采样值，并且其它面板不跟着开关闪动。
+/// The rapid reverse operation must use the current sampling values, and other panels should not flash in response to the switch’s actions.
 fn reversal_continues_from_the_current_visual_value() {
     let start = Instant::now();
     let mut motion = WorkbenchMotion::default();
@@ -43,7 +43,7 @@ fn reversal_continues_from_the_current_visual_value() {
 }
 
 #[test]
-/// 关闭动画偏好必须立刻提交最终画面，也应中断已经开始的过渡。
+/// When animations are turned off, the final image must be submitted immediately. Any ongoing transitions also need to be interrupted.
 fn reduced_motion_finishes_an_in_flight_transition_immediately() {
     let start = Instant::now();
     let mut motion = WorkbenchMotion::default();
@@ -62,7 +62,7 @@ fn reduced_motion_finishes_an_in_flight_transition_immediately() {
 }
 
 #[test]
-/// 拖动窗口跨越紧凑断点时，旧布局和新抽屉均立即落位，避免额外的尺寸波动。
+/// When the window is dragged across the compact breakpoint, both the old layout and the new drawer will be positioned immediately, preventing any additional size fluctuations.
 fn responsive_breakpoint_changes_do_not_start_panel_transitions() {
     let start = Instant::now();
     let mut motion = WorkbenchMotion::default();
@@ -96,7 +96,7 @@ fn responsive_breakpoint_changes_do_not_start_panel_transitions() {
 }
 
 #[test]
-/// 抽屉切换方向使用相互独立的进度，旧内容卸载后新抽屉可立即拥有完整焦点。
+/// The drawer switching directions use independent progress indicators. After the old content is unmounted, the new drawer can immediately gain full focus.
 fn switching_drawers_does_not_reuse_the_old_drawer_progress() {
     let start = Instant::now();
     let mut motion = WorkbenchMotion::default();

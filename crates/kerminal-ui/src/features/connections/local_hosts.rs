@@ -1,4 +1,4 @@
-//! 终端模板与持久本地主机分别使用独立用例；表单仅保存用户确认的主机快照。
+//! Terminal templates and persisted local hosts use separate use cases; the form only saves host snapshots confirmed by the user.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use super::{
     },
 };
 
-/// 将独立本地主机映射到旧表单的私有显示模型；列表调用方传空环境，只有编辑时才解密。
+/// Map standalone local hosts to the legacy form's private display model; list callers pass an empty environment — decryption only happens when editing.
 /// @author kongweiguang
 pub(super) fn local_host_projection(
     host: ManagedLocalHost,
@@ -61,7 +61,7 @@ pub(super) fn local_host_projection(
     }
 }
 
-/// 候选程序和 argv 需保持 OS 字符串无损；特殊参数用引用行表示，不改变实际 argv。
+/// Candidate programs and argv must keep OS strings lossless; special arguments are represented as quoted lines without changing the actual argv.
 /// @author kongweiguang
 fn local_shell_candidate_fields(
     candidate: &LocalShellCandidate,
@@ -105,7 +105,7 @@ fn local_shell_candidate_fields(
     Ok((shell, format_list(&arguments, ListSeparator::Lines)))
 }
 
-/// 同一可执行文件可对应普通 Shell 或开发者启动环境，选中状态必须连同 argv 精确匹配。
+/// The same executable may map to a plain shell or a developer launch environment, so the selected state must match exactly including argv.
 /// @author kongweiguang
 pub(super) fn local_shell_candidate_matches(
     candidate: &LocalShellCandidate,
@@ -123,13 +123,13 @@ pub(super) fn local_shell_candidate_matches(
             .eq(arguments.iter().map(std::ffi::OsStr::new))
 }
 
-/// 校验 UI 携带的稳定标识后才访问主机仓储，不以默认模板替代无效目标。
+/// Access the host repository only after validating the stable identity carried by the UI; invalid targets are never replaced by the default template.
 /// @author kongweiguang
 fn local_host_id(value: &str) -> Result<HostId, AppError> {
     HostId::parse(value).map_err(|_| AppError::invalid("本地主机标识无效"))
 }
 
-/// 在提交边界转换表单快照，确保主机与模板使用不同的持久化用例。
+/// Convert the form snapshot at the commit boundary, ensuring hosts and templates use different persistence use cases.
 /// @author kongweiguang
 fn local_host_draft(value: ProfileDraft) -> Result<LocalHostDraft, AppError> {
     Ok(LocalHostDraft {
@@ -144,7 +144,7 @@ fn local_host_draft(value: ProfileDraft) -> Result<LocalHostDraft, AppError> {
     })
 }
 
-/// 本地主机表单模式；复制使用独立 ID 与空 revision，不继承默认项状态。
+/// Local host form mode; duplication uses an independent ID and empty revision, inheriting no default-item state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LocalHostEditorMode {
     Create,
@@ -152,7 +152,7 @@ pub(super) enum LocalHostEditorMode {
     Duplicate,
 }
 
-/// 本地编辑器仅用两类导航区承载连接身份与终端启动参数，缩窄布局可折叠到选择器。
+/// The local editor carries connection identity and terminal launch parameters in only two navigation sections, collapsible to a selector in narrow layouts.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum LocalHostEditorSection {
@@ -161,7 +161,7 @@ pub(super) enum LocalHostEditorSection {
     Terminal,
 }
 
-/// 本地 Profile 校验只聚焦已有控件，并按编辑器分类切换到实际承载字段的页面。
+/// Local Profile validation only focuses existing controls and switches by editor category to the page actually carrying the field.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LocalHostValidationField {
@@ -174,7 +174,7 @@ pub(super) enum LocalHostValidationField {
 }
 
 impl LocalHostValidationField {
-    /// 身份字段留在属性页，启动参数与环境变量转到终端页以让错误能被直接看到。
+    /// Identity fields stay on the properties page; launch arguments and environment variables go to the terminal page so errors are directly visible.
     /// @author kongweiguang
     fn section(self) -> LocalHostEditorSection {
         match self {
@@ -186,7 +186,7 @@ impl LocalHostValidationField {
     }
 }
 
-/// 编辑/复制异步读取的精确意图；失败时保留以供显式重试，关闭时按代次失效。
+/// Exact intent of the edit/duplicate async read; retained for explicit retry on failure and invalidated by generation on close.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LocalHostEditorLoadIntent {
     pub(super) profile_id: String,
@@ -194,7 +194,7 @@ pub(super) struct LocalHostEditorLoadIntent {
     pub(super) generation: u64,
 }
 
-/// 根确认弹层关闭脏表单后继续用户原先请求的动作，避免确认后要求重复点击。
+/// After the root confirmation popup closes the dirty form, continue the user's originally requested action, avoiding a repeated click after confirming.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum LocalHostPendingAction {
     Create(Option<String>),
@@ -204,7 +204,7 @@ pub(super) enum LocalHostPendingAction {
     Delete(String),
 }
 
-/// 持久操作未知时保留目标身份，显式读回后才能解除写入门禁。
+/// When the outcome of a persistent operation is unknown, retain the target identity; the write gate may only be released after explicit read-back.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LocalHostUnknownMutation {
     Save {
@@ -216,7 +216,7 @@ enum LocalHostUnknownMutation {
     },
 }
 
-/// 统一提供“未分组、现存分组、已失效分组”选择项，保留旧 group ID 供用户明确调整。
+/// Uniformly offer "ungrouped, existing groups, invalidated group" options, retaining the old group ID for the user to adjust explicitly.
 #[derive(Clone)]
 pub(super) struct LocalHostGroupOption {
     pub(super) id: Option<String>,
@@ -233,7 +233,7 @@ enum LocalHostGroupName {
 impl SearchableListItem for LocalHostGroupOption {
     type Value = Option<String>;
 
-    /// 下拉搜索展示本地化组名，但业务值始终是稳定 group ID 而非显示名称。
+    /// The dropdown search shows localized group names, but the business value is always the stable group ID, not the display name.
     fn title(&self) -> SharedString {
         match &self.name {
             LocalHostGroupName::Ungrouped => crate::locale::text("未分组", "Ungrouped"),
@@ -245,13 +245,13 @@ impl SearchableListItem for LocalHostGroupOption {
         }
     }
 
-    /// Option ID 同时表达未分组，不引入可能与真实分组冲突的哨兵值。
+    /// The Option ID also expresses ungrouped, introducing no sentinel value that could conflict with real groups.
     fn value(&self) -> &Self::Value {
         &self.id
     }
 }
 
-/// 为 Kit 下拉保留未分组与失效组提示，同时不自动把旧配置改成别的组。
+/// Keep ungrouped and invalidated-group hints for the Kit dropdown, while never automatically migrating old configs to other groups.
 fn local_host_group_options(
     groups: &[kerminal_application::connections::management::HostGroup],
     selected: Option<&str>,
@@ -274,7 +274,7 @@ fn local_host_group_options(
     options
 }
 
-/// 持久本地主机编辑器复用 Kit 控件；revision 与 typed baseline 保护外部并发修改。
+/// The persistent local host editor reuses Kit controls; revision and typed baseline protect against external concurrent modification.
 pub(super) struct LocalHostEditor {
     pub(super) profile_id: String,
     pub(super) mode: LocalHostEditorMode,
@@ -298,7 +298,7 @@ pub(super) struct LocalHostEditor {
     _input_subscriptions: Vec<Subscription>,
 }
 
-/// 保留原始输入快照，使无效 env 文本也能正确参与 dirty/关闭确认判断。
+/// Keep the original input snapshot, so even invalid env text participates correctly in dirty/close-confirmation judgments.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LocalHostInputBaseline {
     name: String,
@@ -309,13 +309,13 @@ struct LocalHostInputBaseline {
     group_id: Option<String>,
 }
 
-/// 仅保留被协议切换中断的默认目标意图；显式应用仍以发起时快照保护后续输入。
+/// Only retain the default-target intent interrupted by a protocol switch; explicit application still protects subsequent input with the at-initiation snapshot.
 pub(super) struct LocalHostDefaultRequest {
     profile_id: Option<String>,
     explicit_override: Option<LocalHostInputBaseline>,
 }
 
-/// 默认本地目标的可编辑字段；不包含名称或分组，避免系统探测改写用户身份信息。
+/// Editable fields of the default local target; name and group are excluded, so system probing never rewrites user identity information.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LocalHostDefaultValues {
     shell: String,
@@ -324,7 +324,7 @@ struct LocalHostDefaultValues {
     env: String,
 }
 
-/// 逐字段标识仍可由系统默认值填入的字段；用户已编辑的输入保持原样。
+/// Per-field flags of fields that may still be filled from system defaults; user-edited input stays untouched.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LocalHostDefaultProjection {
     shell: Option<String>,
@@ -334,8 +334,8 @@ struct LocalHostDefaultProjection {
     baseline: LocalHostInputBaseline,
 }
 
-/// 统一逐字段投影本地默认/显式 Profile 值：Shell 与 argv 成对保护，cwd 与 env 独立比较。
-/// `advance_baseline` 为真时将已投影字段写入返回的新基线（自动预填），否则保留原基线（显式套用）。
+/// Uniformly project local default/explicit Profile values per field: Shell and argv are protected as a pair, cwd and env are compared independently.
+/// When `advance_baseline` is true, write the projected fields into the returned new baseline (auto prefill); otherwise keep the original baseline (explicit application).
 /// @author kongweiguang
 fn project_local_defaults(
     expected: &LocalHostInputBaseline,
@@ -373,7 +373,7 @@ fn project_local_defaults(
     }
 }
 
-/// Shell 与 argv 必须成对投影，避免手动选择程序后混入迟到的其它 Shell 参数；目录和环境独立保护。
+/// Shell and argv must be projected as a pair, so late-arriving arguments of another shell never mix in after a manual program choice; directory and environment are protected independently.
 /// @author kongweiguang
 fn project_untouched_local_defaults(
     baseline: &LocalHostInputBaseline,
@@ -383,7 +383,7 @@ fn project_untouched_local_defaults(
     project_local_defaults(baseline, current, defaults, baseline, true)
 }
 
-/// 主动恢复 Profile 也把 Shell 与 argv 作为整体，异步期间修改任一项都保留当前命令。
+/// Proactive Profile restore also treats Shell and argv as a whole; modifying either during the async window keeps the current command.
 /// @author kongweiguang
 fn project_explicit_local_defaults(
     expected: &LocalHostInputBaseline,
@@ -395,7 +395,7 @@ fn project_explicit_local_defaults(
 }
 
 impl LocalHostEditor {
-    /// 从当前输入和 group 选择计算 dirty；不解析或丢弃暂时无效的用户文本。
+    /// Compute dirty from current input and group selection; temporarily invalid user text is neither parsed nor discarded.
     fn is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.name.read(cx).value().as_ref() != self.baseline.name
             || self.shell.read(cx).value().as_ref() != self.baseline.shell
@@ -405,12 +405,12 @@ impl LocalHostEditor {
             || self.group_id != self.baseline.group_id
     }
 
-    /// 新建与复制即使输入仍是初始值也需创建；只有已有版本且原始输入未改时可跳过保存。
+    /// Create and duplicate must create even when input is still initial; only an existing version with unchanged original input may skip saving.
     fn needs_save(&self, cx: &gpui_kit::App) -> bool {
         local_host_needs_save(self.revision.as_ref(), self.is_dirty(cx))
     }
 
-    /// 提交时才解析列表；错误保留字段身份，不能将参数格式错误错误地定位到环境变量。
+    /// Lists are parsed only at commit; errors keep field identity, so argv format errors must never be misattributed to environment variables.
     fn draft(
         &self,
         cx: &Context<ConnectionsPanel>,
@@ -432,7 +432,7 @@ impl LocalHostEditor {
     }
 }
 
-/// 把错误定位到真实的本地 Profile 控件；无对应输入的未知错误由调用方仅显示状态消息。
+/// Locate errors on the real local Profile controls; unknown errors with no corresponding input are shown by the caller as a status message only.
 /// @author kongweiguang
 fn local_host_focus_handle(
     editor: &LocalHostEditor,
@@ -449,12 +449,12 @@ fn local_host_focus_handle(
     }
 }
 
-/// 将“是否需要写入”集中为生产逻辑和纯回归共同使用的最小判定。
+/// Centralize "whether a write is needed" as the minimal judgment shared by production logic and pure regression tests.
 fn local_host_needs_save(revision: Option<&ConfigRevision>, raw_dirty: bool) -> bool {
     revision.is_none() || raw_dirty
 }
 
-/// 将应用层主机校验映射到实际字段，复合错误按相同 cwd/argv 约束定位。
+/// Map application-layer host validation to actual fields; composite errors are located by the same cwd/argv constraints.
 /// @author kongweiguang
 pub(super) fn local_host_validation_field(
     message: &str,
@@ -489,17 +489,17 @@ pub(super) fn local_host_validation_field(
     }
 }
 
-/// 本地主机和模板各持一份投影，写入未知与凭据清理由同一门禁管理。
+/// Local hosts and templates each hold one projection; unknown writes and credential cleanup are managed by the same gate.
 pub(super) struct LocalHostState {
     pub(super) service: Option<ProfileService>,
-    /// Shell 候选只作为表单建议，不会自动写入或覆盖手动输入。
+    /// Shell candidates are only form suggestions — they never auto-write or overwrite manual input.
     pub(super) shell_candidates: Vec<LocalShellCandidate>,
     pub(super) shell_discovery_loading: bool,
     pub(super) shell_discovery_loaded: bool,
     pub(super) shell_discovery_error: Option<String>,
     shell_discovery_generation: u64,
     shell_discovery_cancellation: Option<CancellationToken>,
-    /// 模板只供启动参数选择，本地主机的 CRUD 始终使用 rows 和主机服务。
+    /// Templates only feed launch-parameter selection; local host CRUD always uses rows and the host service.
     pub(super) templates: Vec<VersionedProfile>,
     pub(super) rows: Vec<VersionedProfile>,
     pub(super) selected_id: Option<String>,
@@ -530,7 +530,7 @@ pub(super) struct LocalHostState {
     pub(super) default_target_request: Option<LocalHostDefaultRequest>,
 }
 
-/// 列表快照与一次性核对结果共同返回，避免读回秘密进入普通列表投影。
+/// The list snapshot and the one-shot verification result are returned together, so read-back secrets never enter the normal list projection.
 struct LocalHostCatalogLoad {
     rows: Vec<VersionedProfile>,
     templates: Vec<VersionedProfile>,
@@ -539,7 +539,7 @@ struct LocalHostCatalogLoad {
 }
 
 impl Default for LocalHostState {
-    /// 构造不触碰磁盘的空状态，服务注入后再由应用 executor 执行首次读取。
+    /// Construct an empty state without touching disk; the first read runs on the application executor after service injection.
     fn default() -> Self {
         Self {
             service: None,
@@ -582,25 +582,25 @@ impl Default for LocalHostState {
 }
 
 impl LocalHostState {
-    /// 面板构造后注入既有服务；状态本身不创建仓储或独立文件路径。
+    /// Inject existing services after panel construction; the state itself creates neither repositories nor independent file paths.
     pub(super) fn set_service(&mut self, service: ProfileService) {
         self.service = Some(service);
     }
 
-    /// 用户明确选择 Shell 后废弃默认目标投影，避免旧系统默认值补入不匹配的 argv 等字段。
+    /// Once the user explicitly picks a Shell, discard the default-target projection, so stale system defaults never fill mismatched argv and other fields.
     /// @author kongweiguang
     fn invalidate_default_target_resolution(&mut self) {
         self.default_target_generation = self.default_target_generation.wrapping_add(1);
         self.default_target_request = None;
     }
 
-    /// 异步默认目标回执必须仍持有发起时 generation，显式用户选择会撤销该资格。
+    /// The async default-target receipt must still hold the generation at initiation; explicit user choice revokes that qualification.
     /// @author kongweiguang
     fn accepts_default_target_generation(&self, generation: u64) -> bool {
         self.default_target_generation == generation
     }
 
-    /// 终结一次仍属当前编辑器的扫描；失败保留上一批候选，取消不伪装成空结果。
+    /// Finalize a scan still belonging to the current editor; failure keeps the previous candidates, and cancellation never masquerades as an empty result.
     /// @author kongweiguang
     fn complete_shell_discovery(&mut self, result: Result<Vec<LocalShellCandidate>, AppError>) {
         self.shell_discovery_cancellation = None;
@@ -620,7 +620,7 @@ impl LocalHostState {
         }
     }
 
-    /// 递增扫描代次并发出协作取消，旧任务的迟到回执不能改变新状态。
+    /// Increment the scan generation and issue cooperative cancellation; late receipts of old tasks must not alter the new state.
     /// @author kongweiguang
     fn cancel_shell_discovery(&mut self) {
         self.shell_discovery_generation = self.shell_discovery_generation.wrapping_add(1);
@@ -630,7 +630,7 @@ impl LocalHostState {
         self.shell_discovery_loading = false;
     }
 
-    /// 任何仍未核对的持久化结果都禁止再次写入，避免把未知提交重放成重复操作。
+    /// Any persistence result not yet verified forbids further writes, so an unknown commit is never replayed as a duplicate operation.
     pub(super) fn mutation_blocked(&self) -> bool {
         self.saving
             || self.save_outcome_unknown
@@ -640,12 +640,12 @@ impl LocalHostState {
             || self.editor_load_intent.is_some()
     }
 
-    /// 读回可在未知结果期间启动，但任何并发写入、读回或删除目标核对都互斥。
+    /// Read-back may start during an unknown result, but any concurrent write, read-back, or delete-target verification is mutually exclusive.
     fn operation_in_progress(&self) -> bool {
         self.saving || self.delete_checking || self.readback_in_progress || self.editor_load_pending
     }
 
-    /// 显式核对独占本轮列表读取；旧快照先失效，watcher 不能打断它或把失败伪装成已有结果。
+    /// Explicit verification exclusively owns this round of list reading; old snapshots are invalidated first, and the watcher can neither interrupt it nor disguise failure as an existing result.
     /// @author kongweiguang
     fn begin_list_load(&mut self, explicit_readback: bool) -> Option<u64> {
         if self.saving || self.readback_in_progress {
@@ -661,7 +661,7 @@ impl LocalHostState {
         Some(self.generation)
     }
 
-    /// 仅让仍持有同一 profile、模式和代次的活动请求接收读取回执。
+    /// Only active requests still holding the same profile, mode, and generation receive read receipts.
     fn accepts_editor_load(
         &self,
         profile_id: &str,
@@ -676,7 +676,7 @@ impl LocalHostState {
             })
     }
 
-    /// 关闭或取消读取时使旧回执失效；不触碰保存未知结果及其核对所有权。
+    /// Invalidate old receipts when closing or cancelling a read; the unknown-save result and its verification ownership stay untouched.
     pub(super) fn cancel_editor_load(&mut self) {
         self.editor_load_generation = self.editor_load_generation.wrapping_add(1);
         self.editor_load_pending = false;
@@ -684,7 +684,7 @@ impl LocalHostState {
         self.editor_load_error = None;
     }
 
-    /// 仅允许统一表单关闭撤销纯读取意图；写入未知、删除核对或读回应继续保留所有权。
+    /// Only the unified form close may cancel pure read intents; unknown writes, delete verification, or read-back must retain ownership.
     /// @author kongweiguang
     pub(super) fn can_cancel_editor_load(&self) -> bool {
         self.editor_load_intent.is_some()
@@ -696,14 +696,14 @@ impl LocalHostState {
 }
 
 impl ConnectionsPanel {
-    /// 同步写入面板与本地主机状态槽，避免两处提示漂移。
+    /// Write the panel and local host status slots in sync, so the two hints never drift apart.
     /// @author kongweiguang
     fn sync_local_save_status(&mut self, message: String) {
         self.local_hosts.status = Some(message.clone());
         self.status = Some(message);
     }
 
-    /// 记录本地删除阻断或错误提示，并同步发出 `DeletionNotice` 事件。
+    /// Record local deletion blocks or error hints, and emit the `DeletionNotice` event in sync.
     /// @author kongweiguang
     fn emit_local_deletion_notice(&mut self, message: String, cx: &mut Context<Self>) {
         self.status = Some(message.clone());
@@ -711,7 +711,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 进入未知持久化结果封锁态，清空陈旧读回快照并写入恢复提示。
+    /// Enter the unknown-persistence-result lockdown state, clearing stale read-back snapshots and writing the recovery hint.
     /// @author kongweiguang
     fn enter_local_unknown_mutation(
         &mut self,
@@ -725,7 +725,7 @@ impl ConnectionsPanel {
         self.local_hosts.status = Some(message);
     }
 
-    /// 统一写入成功回执和待清理旧凭据提示，避免保存与删除文案各自维护。
+    /// Unify write-success receipts and pending old-credential-cleanup hints, so save and delete copy are not maintained separately.
     /// @author kongweiguang
     fn local_cleanup_notice(
         complete_zh: &'static str,
@@ -746,7 +746,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 分区切换保留草稿并交接可见字段焦点，避免隐藏输入使 Esc 与 Tab 失去表单路径。
+    /// Section switching keeps the draft and hands over visible field focus, so hidden inputs never make Esc and Tab lose the form path.
     /// @author kongweiguang
     pub(super) fn select_local_host_section(
         &mut self,
@@ -764,7 +764,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 从同一 ProfileService 按 ID 读取最新启动字段，异步期间的新输入仍由逐字段门禁保护。
+    /// Read the latest launch fields by ID from the same ProfileService; new input during the async window stays protected by per-field gates.
     ///
     /// @author kongweiguang
     pub(super) fn use_local_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
@@ -775,7 +775,7 @@ impl ConnectionsPanel {
         self.resolve_local_profile_target(Some(profile_id), Some(expected), cx);
     }
 
-    /// 只有启动字段完整匹配且唯一时才把输入标为某个 Profile，避免同名程序的不同参数被误认。
+    /// Mark input as a Profile only when launch fields match fully and uniquely, so different arguments of same-named programs are never mistaken.
     ///
     /// @author kongweiguang
     pub(super) fn selected_local_profile_id(&self, cx: &Context<Self>) -> Option<String> {
@@ -791,7 +791,7 @@ impl ConnectionsPanel {
         matches.next().is_none().then(|| first.profile.id.clone())
     }
 
-    /// 文件对话框回执只更新仍活动的可编辑本地主机输入；无效路径保留原草稿并给出可读错误。
+    /// File dialog receipts only update still-active editable local host inputs; invalid paths keep the original draft and produce a readable error.
     /// @author kongweiguang
     pub(super) fn set_local_host_picker_path(
         &mut self,
@@ -813,7 +813,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 自动填充与显式选择共用回执门禁；读取只在原入口反馈，持久化冻结后不再投影或清理状态。
+    /// Auto-fill and explicit selection share the receipt gate; reads only feed back at the original entry, and after persistence freezes nothing is projected or cleaned.
     /// @author kongweiguang
     fn resolve_local_profile_target(
         &mut self,
@@ -948,14 +948,14 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 关闭或替换表单会同时丢弃默认目标意图，避免以后打开另一表单时重放旧请求。
+    /// Closing or replacing the form also discards the default-target intent, so opening another form later never replays stale requests.
     /// @author kongweiguang
     pub(super) fn cancel_local_host_background_requests(&mut self) {
         self.local_hosts.invalidate_default_target_resolution();
         self.cancel_local_shell_discovery();
     }
 
-    /// 仅恢复切协议留下的在途意图；已完成、失败或被关闭的请求不会反复覆盖初值。
+    /// Only restore in-flight intents left by protocol switching; completed, failed, or closed requests never repeatedly overwrite initial values.
     /// @author kongweiguang
     pub(super) fn resume_local_host_default_target(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.local_hosts.default_target_request.take() {
@@ -963,7 +963,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 返回 Local 表单时检查新安装的 Shell；旧候选保留到新扫描成功，避免刷新时选择器闪空。
+    /// Check for newly installed Shells when returning to the Local form; old candidates are kept until the new scan succeeds, so the selector never flashes empty on refresh.
     /// @author kongweiguang
     pub(super) fn resume_local_shell_discovery(&mut self, cx: &mut Context<Self>) {
         if self.local_hosts.editor.is_some()
@@ -974,7 +974,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 首次扫描和用户刷新共用应用执行器；编辑器代次拒收切换或关闭后的迟到结果。
+    /// First scan and user refresh share the application executor; the editor generation rejects late results after switching or closing.
     /// @author kongweiguang
     pub(super) fn refresh_local_shell_candidates(&mut self, cx: &mut Context<Self>) {
         if self.local_hosts.editor.is_none()
@@ -1024,13 +1024,13 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 只读发现按 token 协作取消；增加代次后即使 adapter 迟回也不能更新当前表单。
+    /// Read-only discovery cancels cooperatively by token; after the generation increments, even a late adapter reply cannot update the current form.
     /// @author kongweiguang
     pub(super) fn cancel_local_shell_discovery(&mut self) {
         self.local_hosts.cancel_shell_discovery();
     }
 
-    /// 候选只改 Shell 路径和参数；不能无损映射的 OS 字符串保持原草稿并提示手动输入。
+    /// Candidates only change shell path and arguments; OS strings that cannot map losslessly keep the original draft and prompt manual input.
     /// @author kongweiguang
     pub(super) fn select_local_shell_candidate(
         &mut self,
@@ -1071,7 +1071,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 新建分组返回时刷新分组选项并选择刚创建的稳定 ID，保留当前本地主机表单基线。
+    /// When returning from group creation, refresh group options and select the just-created stable ID, keeping the current local host form baseline.
     /// @author kongweiguang
     pub(super) fn select_local_host_group_after_inline_create(
         &mut self,
@@ -1094,12 +1094,12 @@ impl ConnectionsPanel {
         self.refresh_local_host_dirty(cx);
     }
 
-    /// 列表刷新由 watcher 或显式刷新调用；dirty editor 保留原输入并只标记外部冲突。
+    /// List refresh is invoked by the watcher or explicit refresh; a dirty editor keeps its original input and only flags external conflict.
     pub(crate) fn reload_local_hosts(&mut self, cx: &mut Context<Self>) {
         self.load_local_profiles(false, cx);
     }
 
-    /// 未知结果必须由用户显式核对；普通 watcher 刷新不会擅自解除门禁。
+    /// Unknown results must be verified explicitly by the user; ordinary watcher refreshes never release the gate on their own.
     pub(super) fn review_local_host_unknown(&mut self, cx: &mut Context<Self>) {
         if (!self.local_hosts.save_outcome_unknown && !self.local_hosts.cleanup_pending)
             || self.local_hosts.operation_in_progress()
@@ -1109,7 +1109,7 @@ impl ConnectionsPanel {
         self.load_local_profiles(true, cx);
     }
 
-    /// 只重试当前失败的读取意图，不把普通列表刷新或未知写入核对隐式变成编辑请求。
+    /// Only retry the currently failed read intent; ordinary list refreshes or unknown-write verifications never implicitly become edit requests.
     pub(super) fn retry_local_host_editor_load(
         &mut self,
         window: &mut Window,
@@ -1129,7 +1129,7 @@ impl ConnectionsPanel {
         self.load_local_profile_editor(intent.profile_id, intent.mode, window, cx);
     }
 
-    /// 使用已读回的配置替代当前草稿；该动作只改 UI 状态，不再次写入文件。
+    /// Replace the current draft with the read-back config; this action only changes UI state and never writes the file again.
     /// @author kongweiguang
     pub(super) fn use_local_host_readback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.local_hosts.save_outcome_unknown || self.local_hosts.operation_in_progress() {
@@ -1197,7 +1197,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 用户在读回后显式选择保留草稿；把下一次 CAS 绑定到读回 revision，而不是重放旧请求。
+    /// The user explicitly chooses to keep the draft after read-back; bind the next CAS to the read-back revision instead of replaying the stale request.
     pub(super) fn continue_local_host_with_draft(&mut self, cx: &mut Context<Self>) {
         if !self.local_hosts.save_outcome_unknown || self.local_hosts.operation_in_progress() {
             return;
@@ -1247,7 +1247,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 创建、编辑或复制前尊重共享 editor gate；脏输入由根确认弹层处理后再继续动作。
+    /// Respect the shared editor gate before create, edit, or duplicate; dirty input is handled by the root confirmation popup before the action continues.
     pub(crate) fn begin_create_local_host(
         &mut self,
         group_id: Option<String>,
@@ -1257,7 +1257,7 @@ impl ConnectionsPanel {
         self.dispatch_local_host_action(LocalHostPendingAction::Create(group_id), window, cx);
     }
 
-    /// 按稳定 Profile ID 重新读取最新 revision，再创建受 CAS 保护的编辑器。
+    /// Re-read the latest revision by stable Profile ID, then create the CAS-protected editor.
     pub(crate) fn begin_edit_local_host(
         &mut self,
         profile_id: String,
@@ -1267,7 +1267,7 @@ impl ConnectionsPanel {
         self.dispatch_local_host_action(LocalHostPendingAction::Edit(profile_id), window, cx);
     }
 
-    /// 复制只继承可见配置字段，生成新 ID 且不继承默认标记或原 revision。
+    /// Duplication inherits only visible config fields, generates a new ID, and inherits neither the default flag nor the original revision.
     pub(crate) fn begin_duplicate_local_host(
         &mut self,
         profile_id: String,
@@ -1277,7 +1277,7 @@ impl ConnectionsPanel {
         self.dispatch_local_host_action(LocalHostPendingAction::Duplicate(profile_id), window, cx);
     }
 
-    /// 选择状态只绑定真实 Profile ID；远程保存待核对时保持统一编辑器可见，避免隐藏恢复入口。
+    /// Selection state only binds real Profile IDs; while a remote save awaits verification, the unified editor stays visible so the recovery entry is never hidden.
     /// @author kongweiguang
     pub(crate) fn select_local_host(
         &mut self,
@@ -1315,7 +1315,7 @@ impl ConnectionsPanel {
         self.load_local_host_selection(profile_id, cx);
     }
 
-    /// 从导航详情连接时仅发出 Profile ID，由 Root 经 ProfileService 解析原生 LocalSessionTarget。
+    /// Connecting from navigation details only emits the Profile ID; Root resolves the native LocalSessionTarget via ProfileService.
     pub(super) fn request_connect_local_host(
         &mut self,
         profile_id: String,
@@ -1351,7 +1351,7 @@ impl ConnectionsPanel {
         cx.emit(ConnectionsEvent::ConnectLocalProfileRequested { profile_id });
     }
 
-    /// 选择属性/终端分区并在下一帧聚焦同一编辑器的错误输入，避免关闭后的迟到焦点回调。
+    /// Select the properties/terminal section and focus the error input of the same editor next frame, avoiding late focus callbacks after close.
     /// @author kongweiguang
     fn set_local_host_validation(
         &mut self,
@@ -1399,7 +1399,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 保存须等待所选启动配置完成投影，再冻结同一草稿；主机与加密环境共用 revision 和恢复门禁。
+    /// Save must wait for the selected launch configuration to finish projecting before freezing the same draft; host and encrypted environment share revision and recovery gates.
     /// @author kongweiguang
     pub(super) fn save_local_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuse_conflict_reload_mutation(cx) {
@@ -1520,8 +1520,8 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 保存仅在真实回执后建立新基线；冲突保留草稿，未知结果禁止盲目重放。
-    /// 保存成功才把服务器快照设为新基线；冲突和未知结果必须继续保留用户草稿。
+    /// Save only establishes a new baseline after a real receipt; conflicts keep the draft, and unknown results forbid blind replay.
+    /// Only on save success is the server snapshot set as the new baseline; conflicts and unknown results must keep the user draft.
     /// @author kongweiguang
     fn finish_local_host_save(
         &mut self,
@@ -1621,7 +1621,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 根确认后的唯一丢弃入口；若原动作被 dirty gate 暂停，则安全地继续该动作。
+    /// The sole discard entry after root confirmation; if the original action was paused by the dirty gate, it continues safely.
     /// @author kongweiguang
     pub(super) fn discard_local_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.local_hosts.mutation_blocked() {
@@ -1640,19 +1640,19 @@ impl ConnectionsPanel {
         }
     }
 
-    /// “继续编辑”只撤销待执行意图，保留输入与当前编辑器，避免以后误触发旧动作。
+    /// "Keep editing" only cancels the pending intent, preserving input and the current editor, so stale actions are never triggered later.
     pub(super) fn keep_local_host_editor(&mut self) {
         self.local_hosts.pending_action = None;
     }
 
-    /// 判断当前确认是否在等待本地列表导航；该动作确认后仅丢弃本地表单并继续导航。
+    /// Determine whether the current confirmation awaits local list navigation; once confirmed, this action only discards the local form and continues navigating.
     /// @author kongweiguang
     pub(super) fn has_pending_local_host_action(&self) -> bool {
         self.local_hosts.pending_action.is_some()
     }
 
-    /// 统一表单关闭时取消本地读取与默认发现，并丢弃本地字段实体及其潜在环境秘密。
-    /// 先推进代次再清空字段，迟到订阅与异步回执不能重新打开或覆盖已关闭的表单。
+    /// When the unified form closes, cancel local reads and default discovery, and discard local field entities and their potential environment secrets.
+    /// Advance the generation before clearing fields, so late subscriptions and async receipts cannot reopen or overwrite a closed form.
     /// @author kongweiguang
     pub(super) fn clear_local_host_editor_for_unified_close(
         &mut self,
@@ -1672,7 +1672,7 @@ impl ConnectionsPanel {
         self.local_hosts.status = None;
     }
 
-    /// 检查 editor 仅用于导航关闭确认，读取原始输入而不触发校验或持久化。
+    /// Checking the editor is only for navigation close confirmation — raw input is read without triggering validation or persistence.
     pub(crate) fn local_host_is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.local_hosts
             .editor
@@ -1680,8 +1680,8 @@ impl ConnectionsPanel {
             .is_some_and(|editor| editor.is_dirty(cx))
     }
 
-    /// 先取最新 versioned row 再打开删除确认，确认目标显示名与 revision 必须来自同一快照。
-    /// 删除核对独占自身代次，避免目录刷新和此前列表读取互相作废而遗留忙碌状态。
+    /// Fetch the latest versioned row before opening the delete confirmation; the confirmed target display name and revision must come from the same snapshot.
+    /// Delete verification exclusively owns its generation, so directory refreshes and earlier list reads never invalidate each other leaving a busy state.
     /// @author kongweiguang
     pub(crate) fn request_delete_local_host(
         &mut self,
@@ -1792,7 +1792,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 取消只撤销只读意图；凭据待清理时仍可关闭确认以显示恢复入口，写入未知则保留上下文。
+    /// Cancel only revokes read-only intents; with credentials pending cleanup the confirmation may still close to show the recovery entry, while unknown writes retain context.
     /// @author kongweiguang
     pub(crate) fn cancel_delete_local_host(&mut self, cx: &mut Context<Self>) {
         if self.local_hosts.delete_checking {
@@ -1810,7 +1810,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 根确认后才按确认快照中的精确 ID/revision 删除；列表读取期间与按钮状态一致地拒绝提交。
+    /// Only after root confirmation is deletion performed by the exact ID/revision in the confirmation snapshot; during list reads submission is refused consistently with the button state.
     /// @author kongweiguang
     pub(crate) fn confirm_delete_local_host(&mut self, cx: &mut Context<Self>) {
         if self.local_hosts.mutation_blocked()
@@ -1846,7 +1846,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 删除回执区分成功、CAS 冲突和未知结果；只有成功读回才解除未知删除门禁。
+    /// Delete receipts distinguish success, CAS conflict, and unknown result; only a successful read-back releases the unknown-delete gate.
     fn finish_local_host_delete(
         &mut self,
         profile_id: String,
@@ -1923,7 +1923,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 分别读取主机快照和模板候选；主机列表不读取环境秘密，世代号阻止旧结果覆盖。
+    /// Read host snapshots and template candidates separately; the host list never reads environment secrets, and the generation number prevents stale results from overwriting.
     fn load_local_profiles(&mut self, explicit_readback: bool, cx: &mut Context<Self>) {
         let Some(service) = self.local_hosts.service.clone() else {
             return;
@@ -2012,7 +2012,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 原子替换两个目录投影，脏编辑保留原值，未知写入仍需显式核对。
+    /// Atomically replace both directory projections; dirty edits keep their original values, and unknown writes still require explicit verification.
     fn finish_local_profiles_load(
         &mut self,
         result: Result<LocalHostCatalogLoad, AppError>,
@@ -2116,7 +2116,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 显式读回后按稳定 ID 和原 revision 判断保存/删除当前事实，不把读回伪装成成功回执。
+    /// After explicit read-back, judge save/delete facts by stable ID and original revision — read-back never masquerades as a success receipt.
     fn reconcile_local_host_readback(
         &mut self,
         save_readback: Option<Option<VersionedProfile>>,
@@ -2219,7 +2219,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 清空未知 operation marker 只由显式读回后的选择或已确认的实际状态调用。
+    /// Clearing the unknown operation marker is only invoked by explicit post-read-back selection or confirmed actual state.
     fn clear_local_host_unknown(&mut self) {
         self.local_hosts.save_outcome_unknown = false;
         self.local_hosts.unknown_mutation = None;
@@ -2228,7 +2228,7 @@ impl ConnectionsPanel {
         self.local_hosts.unknown_save_recovery = None;
     }
 
-    /// 统一 dirty gate；确认后继续原始操作，取消则保留草稿和当前 Profile ID；远程恢复期间不切换表单。
+    /// Unified dirty gate; confirmation continues the original operation, cancellation keeps the draft and current Profile ID; the form is never switched during remote recovery.
     /// @author kongweiguang
     fn dispatch_local_host_action(
         &mut self,
@@ -2263,7 +2263,7 @@ impl ConnectionsPanel {
         self.execute_local_host_action(action, window, cx);
     }
 
-    /// 根据用户显式意图创建、重读、选择或请求删除，不把导航动作变成隐式写入。
+    /// Create, re-read, select, or request deletion per explicit user intent — navigation actions never become implicit writes.
     /// @author kongweiguang
     fn execute_local_host_action(
         &mut self,
@@ -2334,15 +2334,15 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 读取 ProfileService 的平台/默认 Profile 目标并预填 LocalSessionTarget，不猜 shell 路径。
-    /// 默认目标由 ProfileService 唯一解释，异步回执只补填仍符合当前意图的字段。
+    /// Read the platform/default Profile target from ProfileService and prefill LocalSessionTarget; shell paths are never guessed.
+    /// The default target is interpreted solely by ProfileService; async receipts only fill fields still matching the current intent.
     /// @author kongweiguang
     fn start_default_local_target_resolution(&mut self, cx: &mut Context<Self>) {
         self.resolve_local_profile_target(None, None, cx);
     }
 
-    /// 按本地主机 ID 重新读取 revision 和加密环境；任何读取失败均保留原编辑器。
-    /// 编辑/复制/冲突重读不得用导航列表旧 revision 写回，也不能因读取失败丢失当前草稿。
+    /// Re-read revision and encrypted environment by local host ID; any read failure keeps the original editor.
+    /// Edit/duplicate/conflict re-reads must never write back with the navigation list's stale revision, nor lose the current draft on read failure.
     /// @author kongweiguang
     pub(super) fn load_local_profile_editor(
         &mut self,
@@ -2467,7 +2467,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 按稳定本地主机 ID 读取非秘密详情，不把模板 ID 解释成左栏主机。
+    /// Read non-secret details by stable local host ID; template IDs are never interpreted as left-panel hosts.
     fn load_local_host_selection(&mut self, profile_id: Option<String>, cx: &mut Context<Self>) {
         let Some(profile_id) = profile_id else {
             self.local_hosts.selected_id = None;
@@ -2528,8 +2528,8 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 根据 ProfileDraft 创建 Kit 输入实体并绑定 group 事件；输入订阅不执行 IO。
-    /// 控件实体拥有未提交值和焦点；每次替换编辑器前撤销它的后台请求。
+    /// Create Kit input entities from ProfileDraft and bind group events; input subscriptions perform no IO.
+    /// Control entities own uncommitted values and focus; their background requests are revoked before each editor replacement.
     /// @author kongweiguang
     fn make_local_host_editor(
         &mut self,
@@ -2651,7 +2651,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 输入事件只刷新 dirty 和字段提示，不从控件订阅中启动配置写入。
+    /// Input events only refresh dirty state and field hints; config writes never start from control subscriptions.
     /// @author kongweiguang
     fn refresh_local_host_dirty(&mut self, cx: &mut Context<Self>) {
         let dirty = self
@@ -2668,7 +2668,7 @@ impl ConnectionsPanel {
     }
 }
 
-/// 确认后台凭据清理已完成；若仍有延后清理项则拒绝解除未知恢复门禁。
+/// Confirm background credential cleanup has finished; if deferred cleanup items remain, refuse to release the unknown-recovery gate.
 /// @author kongweiguang
 fn ensure_local_cleanup_complete(status: CredentialCleanupStatus) -> Result<(), AppError> {
     if matches!(status, CredentialCleanupStatus::Deferred { .. }) {
@@ -2679,7 +2679,7 @@ fn ensure_local_cleanup_complete(status: CredentialCleanupStatus) -> Result<(), 
     Ok(())
 }
 
-/// 统一构造保留 Tab 导航的多行输入实体并回填初始值。
+/// Uniformly construct multiline input entities that keep Tab navigation and backfill initial values.
 /// @author kongweiguang
 fn create_local_textarea(
     window: &mut Window,
@@ -2688,7 +2688,7 @@ fn create_local_textarea(
     value: &str,
 ) -> Entity<TextareaState> {
     let textarea = cx.new(|cx| {
-        // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
+        // Fixed-height form fields keep Tab / Shift-Tab focus navigation, so switching to PlainText never swallows Tab.
         TextareaState::new(window, cx)
             .placeholder(placeholder)
             .tab_indent(false)
@@ -2699,7 +2699,7 @@ fn create_local_textarea(
     textarea
 }
 
-/// 单行字段只触发草稿 dirty 计算；保存逻辑始终从当前 Entity 构造完整 typed DTO。
+/// Single-line fields only trigger draft dirty computation; save logic always constructs the full typed DTO from the current Entity.
 fn subscribe_local_host_input(
     input: &Entity<InputState>,
     generation: u64,
@@ -2715,7 +2715,7 @@ fn subscribe_local_host_input(
     })
 }
 
-/// 多行参数和环境变量保留原始换行，空行解释集中在纯 parser 而非 UI 文本控件。
+/// Multiline arguments and environment variables keep raw newlines; blank-line interpretation is centralized in the pure parser, not UI text controls.
 fn subscribe_local_host_textarea(
     input: &Entity<TextareaState>,
     generation: u64,
@@ -2731,7 +2731,7 @@ fn subscribe_local_host_textarea(
     })
 }
 
-/// 将已保存 Profile 拆成表单字段；default flag 由 ProfileService/CAS 独立保留，不进入草稿。
+/// Split a saved Profile into form fields; the default flag is held independently by ProfileService/CAS and never enters the draft.
 fn profile_to_draft(profile: &TerminalProfile) -> ProfileDraft {
     ProfileDraft {
         id: Some(profile.id.clone()),
@@ -2745,7 +2745,7 @@ fn profile_to_draft(profile: &TerminalProfile) -> ProfileDraft {
     }
 }
 
-/// 保留逐行输入习惯，以引用项表示空值和多行参数；不把引号内的 Windows 路径做转义。
+/// Keep the line-per-line input habit, with quoted items representing empty values and multiline arguments; Windows paths inside quotes are never escaped.
 fn parse_profile_arguments(source: &str) -> Result<Vec<String>, String> {
     parse_list(source, ListSeparator::Lines).map_err(|_| {
         crate::locale::text(
@@ -2755,7 +2755,7 @@ fn parse_profile_arguments(source: &str) -> Result<Vec<String>, String> {
     })
 }
 
-/// 整条 KEY=VALUE 可被引用以保留多行值；仅首个等号分割，重复键与非法键要求用户修正。
+/// A whole KEY=VALUE line may be quoted to preserve multiline values; only the first equals sign splits, and duplicate or illegal keys require user correction.
 fn parse_profile_environment(source: &str) -> Result<BTreeMap<String, String>, String> {
     let mut values = BTreeMap::new();
     let records = parse_list(source, ListSeparator::Lines).map_err(|_| {
@@ -2792,12 +2792,12 @@ fn parse_profile_environment(source: &str) -> Result<BTreeMap<String, String>, S
     Ok(values)
 }
 
-/// 空白工作目录只表示继承/不覆盖，不保存用户无意义的空路径。
+/// A blank working directory only means inherit/do-not-override — meaningless empty paths are never persisted.
 fn optional_path(value: &str) -> Option<String> {
     (!value.trim().is_empty()).then(|| value.to_owned())
 }
 
-/// 引用完整记录而非单独转义值，使多行值和等号都可无损回填到同一编辑格式。
+/// Quote the whole record rather than escaping values separately, so multiline values and equals signs round-trip losslessly into the same editing format.
 fn format_environment(values: &BTreeMap<String, String>) -> String {
     let records = values
         .iter()
@@ -2806,7 +2806,7 @@ fn format_environment(values: &BTreeMap<String, String>) -> String {
     format_list(&records, ListSeparator::Lines)
 }
 
-/// 读取当前输入作为基线，仅在 ProfileService 明确返回有效默认目标后调用。
+/// Take the current input as baseline, invoked only after ProfileService explicitly returns a valid default target.
 fn read_editor_baseline(
     editor: &LocalHostEditor,
     cx: &Context<ConnectionsPanel>,
@@ -2821,7 +2821,7 @@ fn read_editor_baseline(
     }
 }
 
-/// 按 Profile 文件字段次序命名类型，避免默认目标转换接口重复展开复合元组。
+/// Name the type after the Profile file field order, so the default-target conversion interface never repeatedly expands composite tuples.
 type LocalHostProfileFields = (
     String,
     Vec<String>,
@@ -2829,7 +2829,7 @@ type LocalHostProfileFields = (
     BTreeMap<String, String>,
 );
 
-/// 将平台目标转换为可文件化的 UTF-8 Profile 字段；不可表达的 OS 字符串不做 lossy 转换。
+/// Convert the platform target into file-able UTF-8 Profile fields; inexpressible OS strings are never lossy-converted.
 fn local_target_to_profile_fields(
     target: LocalSessionTarget,
 ) -> Result<LocalHostProfileFields, String> {
@@ -2881,7 +2881,7 @@ fn local_target_to_profile_fields(
     Ok((shell, args, cwd, env))
 }
 
-/// 新 Profile 插入/保存回执更新现有顺序，不以列表展示或旧快照冒充磁盘保存成功。
+/// New Profile insert/save receipts update the existing order; a list display or stale snapshot never masquerades as a successful disk save.
 fn upsert_profile(rows: &mut Vec<VersionedProfile>, row: VersionedProfile) {
     if let Some(existing) = rows
         .iter_mut()

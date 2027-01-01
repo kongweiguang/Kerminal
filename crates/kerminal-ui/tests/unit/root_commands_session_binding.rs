@@ -1,4 +1,4 @@
-//! CommandsView 只绑定当前 Ready pane 的真实 UI owner 和 generation。
+//! CommandsView only binds the real UI owner and generation of the currently Ready pane.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use kerminal_domain::{
 
 use crate::root::{RootView, logical_input_modal_blocked, workspace_runtime::WorkspaceRuntime};
 
-/// 构造最小本地 pane，使测试经过与实际 workspace 相同的布局校验。
+/// Builds a minimal local pane so the test passes the same layout validation as the real workspace.
 ///
 /// @author kongweiguang
 fn pane(id: PaneId) -> WorkspaceSessionPane {
@@ -50,7 +50,7 @@ fn pane(id: PaneId) -> WorkspaceSessionPane {
     }
 }
 
-/// 创建 terminal tab 快照；活动 tab 与 pane 焦点分别可控以验证 Root 不跨 tab 猜目标。
+/// Creates terminal tab snapshots; active tab and pane focus are controlled separately to verify Root never guesses targets across tabs.
 ///
 /// @author kongweiguang
 fn snapshot(
@@ -70,7 +70,7 @@ fn snapshot(
     }
 }
 
-/// 构造只在 runtime 安装 session 时使用的本地目标，不涉及真实进程启动。
+/// Builds a local target used only when the runtime installs the session, involving no real process launch.
 ///
 /// @author kongweiguang
 fn local_target() -> SessionTarget {
@@ -82,7 +82,7 @@ fn local_target() -> SessionTarget {
     })
 }
 
-/// 构造与 pane、session、代次三者完全一致的输入 binding。
+/// Builds an input binding exactly matching pane, session, and generation all three.
 ///
 /// @author kongweiguang
 fn binding(
@@ -98,7 +98,7 @@ fn binding(
     }
 }
 
-/// 校验活动 tab 和 focused pane 精确决定目标，其他 tab 的有效 session 不会被选中。
+/// Verifies active tab and focused pane determine the target exactly; valid sessions in other tabs are never selected.
 ///
 /// @author kongweiguang
 #[test]
@@ -208,7 +208,7 @@ fn resolves_only_the_focused_ready_pane_in_the_active_tab() {
     );
 }
 
-/// 重连后的同一 SessionId 使用新 handler generation；pane 关闭态立即失去可执行 binding。
+/// After reconnect, the same SessionId uses a new handler generation; closing panes immediately lose executable bindings.
 ///
 /// @author kongweiguang
 #[test]
@@ -271,7 +271,7 @@ fn refreshes_generation_and_clears_binding_when_pane_disconnects() {
     );
 }
 
-/// 拒绝 session ID 相同但 owner 指向别的 pane 的陈旧或错配 handler。
+/// Rejects stale or mismatched handlers with the same session ID but an owner pointing at another pane.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +314,7 @@ fn rejects_a_binding_whose_owner_does_not_match_the_active_pane() {
     );
 }
 
-/// 命令面板名称来自绑定所属 tab 与 pane；改名只改变投影，不换 session generation。
+/// Command panel names come from the owning tab and pane; renaming only changes projection, never swapping session generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -384,7 +384,7 @@ fn target_presentation_tracks_tab_rename_and_merges_identical_names() {
     );
 }
 
-/// Snippet 与根层危险确认均抑制迟到 pane 输入，不改变 Commands 持有的精确 session binding。
+/// Both Snippet and root-level danger confirmation suppress late pane input, without changing Commands' exact session binding.
 ///
 /// @author kongweiguang
 #[test]

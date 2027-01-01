@@ -1,4 +1,4 @@
-//! Quick Open 与命令面板共享动态目录查询、稳定目标身份和统一取消边界。
+//! Quick Open and the command palette share dynamic directory queries, stable target identity, and a unified cancellation boundary.
 //!
 //! @author kongweiguang
 

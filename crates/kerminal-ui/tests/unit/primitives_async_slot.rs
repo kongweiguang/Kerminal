@@ -1,10 +1,10 @@
-//! 验证 `RequestGate` 与 `AsyncSlot<T>` 的代次 CAS、取消传播与刷新不丢旧值契约。
+//! Verify the generation of `RequestGate` and `AsyncSlot<T>`; cancel propagation and refresh without losing old values in the contract.
 //!
 //! @author kongweiguang
 
 use super::{AsyncSlot, RequestGate};
 
-/// 连续发起请求必须取消旧令牌并递增代次，且旧票据的成功/失败回调必须被拒绝。
+/// To continuously send requests, it is necessary to cancel the old tokens and increment the generation number. Additionally, the success/failure callbacks for the old tickets must be rejected.
 #[test]
 fn request_gate_cancels_previous_and_rejects_stale_tickets() {
     let mut gate = RequestGate::new();
@@ -28,7 +28,7 @@ fn request_gate_cancels_previous_and_rejects_stale_tickets() {
     assert!(!gate.matches(second.generation()));
 }
 
-/// 刷新期间必须保留上一份可读结果，`is_initial_loading()` 仅在首次无数据时为真。
+/// The previous readable results must be retained during the refresh process. `is_initial_loading()` is only true when there is no data available for the first time.
 #[test]
 fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     let mut slot = AsyncSlot::<Vec<u32>>::new();
@@ -42,7 +42,7 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     assert!(!slot.is_busy());
     assert!(slot.has_succeeded());
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
-    // 同一票据已完成释放，重复提交成功或失败回执必须被拒绝。
+    // The same bill has already been released. Any duplicate submission requests, whether successful or failed, must be rejected.
     assert!(!slot.finish_ok(&first, vec![4, 5, 6]));
     assert!(!slot.finish_err(&first, "duplicate"));
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
@@ -69,7 +69,7 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     assert_eq!(slot.error(), None);
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
 
-    // 直接取消克隆出的令牌后，同代次 finish_cancelled 仍须解除 busy，防止界面永久转圈。
+    // Once the cloned tokens are directly canceled, the “finish_cancelled” status of the same generation still needs to be cleared from the “busy” state to prevent the interface from looping permanently.
     let externally_cancelled = slot.begin();
     externally_cancelled.clone_token().cancel();
     assert!(slot.finish_cancelled(&externally_cancelled));
@@ -77,7 +77,7 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     assert_eq!(slot.error(), None);
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
 
-    // 旧代次取消回执不得解除新请求的 busy 状态。
+    // The busy status of the new request cannot be resolved until the old generation is canceled.
     let next = slot.begin();
     assert!(!slot.finish_cancelled(&externally_cancelled));
     assert!(slot.is_busy());
@@ -89,7 +89,7 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     assert!(!slot.has_succeeded());
 }
 
-/// 宿主释放 `RequestGate` 时应立即取消在途令牌，防止后台任务继续滞留。
+/// When the host releases `RequestGate`, the in-transit tokens should be canceled immediately to prevent background tasks from continuing to remain pending.
 #[test]
 fn dropping_request_gate_cancels_active_token() {
     let token = {

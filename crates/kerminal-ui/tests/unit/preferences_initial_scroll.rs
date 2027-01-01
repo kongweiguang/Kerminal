@@ -1,18 +1,18 @@
-//! 设置首次挂载与重新打开时的真实滚动几何回归。
+//! Set the true geometric regression of scrolling during the first mount and reopening.
 //!
 //! @author kongweiguang
 
 use super::*;
 use gpui_kit::{Context, IntoElement, Render, Window, div, prelude::*};
 
-/// 首次挂载尚无视口 bounds；复用生产面板和打开入口，避免已绘制的 fixture 掩盖初始偏移。
+/// When mounting for the first time, there are no viewport bounds yet. Reuse the production panel and open the entrance to avoid the already drawn fixtures covering the initial offset.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn initial_and_reopened_settings_keep_first_field_visible(app: &mut TestAppContext) {
     struct InsetPanel(Entity<PreferencesPanel>);
 
     impl Render for InsetPanel {
-        /// 模拟工作台弹层的外边距，使滚动区原点与窗口原点不同，覆盖首帧定位的坐标约束。
+        /// Simulate the margin of the popover on the workbench, ensuring that the origin of the scroll area is different from the window origin. This will override the coordinate constraints of the first frame’s positioning.
         /// @author kongweiguang
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full().p_6().child(self.0.clone())

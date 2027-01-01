@@ -1,4 +1,4 @@
-//! 左侧主机树筛选行为的隔离测试，不创建 GPUI window 或访问配置仓储。
+//! Isolation testing of the filtering behavior on the left-side host tree. No GPUI windows are created, and no access to the configuration repository is allowed.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use super::{
 };
 use crate::features::connections::HostSessionStatus;
 
-/// 保存的远端/本地目标互斥选中，并清除先前不同类型的导航身份。
+/// The selected remote/local targets are saved, and any previously assigned navigation identities are cleared.
 /// @author kongweiguang
 #[test]
 fn saved_navigation_selection_switches_by_stable_id() {
@@ -51,8 +51,10 @@ fn saved_navigation_selection_switches_by_stable_id() {
     assert_eq!(selected_profile.as_deref(), Some("profile-2"));
 }
 
-/// Kit 在 render 时占用 hover 槽；直接探测该槽仍为空，避免整行按钮只在实窗启动时崩溃。
-/// 此检查覆盖构造约束，不替代 Kit 渲染或原生点击验收。
+/// During the render process, Kit occupies the hover slot. If it is detected that the slot is still
+/// empty, it prevents the entire row of buttons from crashing only when the actual window is
+/// activated. This check overrides construction constraints and does not replace Kit rendering or
+/// native click acceptance.
 /// @author kongweiguang
 #[test]
 fn navigation_rows_leave_hover_style_to_kit_render() {
@@ -72,7 +74,7 @@ fn navigation_rows_leave_hover_style_to_kit_render() {
     }
 }
 
-/// 三档 GPUI 侧栏密度跟随 main 的控件高度、列表节奏、行高和主机图标尺寸。
+/// The third-level GPUI sidebar layout adapts to the height of the main controls, the rhythm of the lists, the line height, and the size of the host icons.
 /// @author kongweiguang
 #[test]
 fn sidebar_density_matches_main_navigation_geometry() {
@@ -119,7 +121,7 @@ fn sidebar_density_matches_main_navigation_geometry() {
     );
 }
 
-/// 放大界面字体时，主机双行、分组行与工具栏必须按相同尺度增长，避免文字挤出命中区域。
+/// When the interface font size is increased, both the main text area and the group lines should increase in size proportionally, so that the text doesn’t overflow the visible area.
 ///
 /// @author kongweiguang
 #[test]
@@ -138,7 +140,7 @@ fn sidebar_density_scales_geometry_with_interface_text() {
     assert_eq!(enlarged.list_padding_x, normal.list_padding_x * 1.5);
 }
 
-/// 只构造导航筛选所需的完整 managed host 快照，备注为空以保持筛选样例不含额外语义。
+/// Only the complete managed host snapshots required for navigation filtering are created. The remarks are left empty to ensure that the filtering examples do not contain any additional semantics.
 fn host(name: &str, address: &str, group_id: Option<&str>, tags: &[&str]) -> ManagedHost {
     ManagedHost {
         id: HostId::new(),
@@ -169,7 +171,7 @@ fn host(name: &str, address: &str, group_id: Option<&str>, tags: &[&str]) -> Man
     }
 }
 
-/// 为左栏筛选测试构造稳定的本地 Profile 快照，不依赖磁盘配置和 GPUI 状态。
+/// For the left-side filter, create a stable local Profile snapshot for testing purposes. This snapshot does not depend on disk configuration or the status of GPUI.
 /// @author kongweiguang
 fn profile(id: &str, group_id: Option<&str>) -> VersionedProfile {
     VersionedProfile {
@@ -190,7 +192,7 @@ fn profile(id: &str, group_id: Option<&str>) -> VersionedProfile {
     }
 }
 
-/// 标题投影只接受唯一且可读的默认 Profile，避免把排序首项误称为运行目标。
+/// The title projection only accepts a unique and readable default profile. This prevents the first-ranked item from being mistakenly identified as the actual target for execution.
 ///
 /// @author kongweiguang
 #[test]
@@ -213,7 +215,7 @@ fn default_profile_title_requires_one_named_default() {
     assert!(unique_default_profile_name(&[unnamed]).is_none());
 }
 
-/// 保存的空分组可在普通列表中管理，搜索时不会把所有空组都放出来。
+/// Saved empty groups can be managed in the regular list. During searching, not all empty groups will be displayed.
 /// @author kongweiguang
 #[test]
 fn saved_empty_group_visibility_respects_search() {
@@ -227,7 +229,7 @@ fn saved_empty_group_visibility_respects_search() {
     ));
 }
 
-/// 整行分组按钮暴露项目数、展开状态与键盘动作；断言中英完整文案以避免依赖并行测试中的全局语言。
+/// The “Group by Row” button exposes the number of items, expansion status, and keyboard actions. The full text in both English and Chinese should be provided to avoid relying on the global language used in parallel testing.
 /// @author kongweiguang
 #[test]
 fn group_row_accessibility_label_exposes_state_and_keyboard_action() {
@@ -246,7 +248,7 @@ fn group_row_accessibility_label_exposes_state_and_keyboard_action() {
     ));
 }
 
-/// 置顶继续沿用旧版 sort_order<0 的持久化约定，并以每 10 位间隔将条目推到对应序列末端。
+/// Keep using the old persistence convention for sort_order<0. Entries will be pushed to the end of the sequence every 10 entries.
 /// @author kongweiguang
 #[test]
 fn group_pin_order_uses_legacy_negative_sort_order_without_extra_schema() {
@@ -298,7 +300,7 @@ fn group_pin_order_uses_legacy_negative_sort_order_without_extra_schema() {
     assert_eq!(group_sort_order_after_pin(&groups, "missing", true), None);
 }
 
-/// 全部折叠入口只覆盖已保存分组；未分组主机直接挂在目录根层，没有可折叠的目录行。
+/// All entries are only displayed for those groups that have been saved. Hosts that aren’t part of any group are listed directly at the root level of the directory, with no additional columns for sorting.
 /// @author kongweiguang
 #[test]
 fn global_group_toggle_projects_saved_groups_only() {
@@ -333,7 +335,7 @@ fn global_group_toggle_projects_saved_groups_only() {
     ));
 }
 
-/// main 的分组行保持固定紧凑高度，密度只调整主机行与间距，整行命中不增加隐形高度。
+/// The rows containing the “main” elements maintain a fixed and compact height. The density is adjusted only between the main elements and their spacing. No additional invisible height is added when multiple elements are displayed in a row.
 /// @author kongweiguang
 #[test]
 fn group_row_hit_area_does_not_increase_navigation_density() {
@@ -357,7 +359,7 @@ fn group_row_hit_area_does_not_increase_navigation_density() {
     }
 }
 
-/// 搜索在名称、地址和标签中不区分 ASCII 大小写，并忽略外围空格。
+/// Searching operates without distinguishing between uppercase and lowercase letters in names, addresses, and tags. Spacing between characters is also ignored.
 #[test]
 fn search_matches_name_address_and_tags() {
     let hosts = vec![
@@ -370,7 +372,7 @@ fn search_matches_name_address_and_tags() {
     assert_eq!(filtered_hosts(&hosts, &[], "staging").len(), 1);
 }
 
-/// 搜索为空时保留全部分组与不同标签的主机，不再投影额外筛选层。
+/// When the search field is empty, all hosts with both groups and different tags will be retained. No additional filtering steps will be performed.
 #[test]
 fn unfiltered_navigation_keeps_all_hosts_in_the_group_tree() {
     let hosts = vec![
@@ -395,7 +397,7 @@ fn profile_group_is_ungrouped(group_id: Option<&str>, groups: &[HostGroup]) -> b
     group_id.is_none_or(|id| !groups.iter().any(|group| group.id == id))
 }
 
-/// 已删除分组的 Profile 归入未分组投影；菜单新建沿用相同归一化，不能发出悬空组 ID。
+/// The Profiles of deleted groups are incorporated into the ungrouped projections. The new menus continue to use the same normalization method, and no empty group IDs can be generated.
 /// @author kongweiguang
 #[test]
 fn profiles_with_missing_group_remain_in_ungrouped_navigation() {
@@ -437,7 +439,7 @@ fn profiles_with_missing_group_remain_in_ungrouped_navigation() {
     );
 }
 
-/// 本地主机和远程连接使用同一排序；并列名称有稳定类型顺序但身份仍各自保留。
+/// Both the local host and the remote connection use the same sorting method. Devices with identical names are ordered by their stability levels, while each still retains its own unique identity.
 /// @author kongweiguang
 #[test]
 fn local_and_remote_hosts_interleave_by_order_and_name() {
@@ -482,7 +484,7 @@ fn local_and_remote_hosts_interleave_by_order_and_name() {
     assert!(matches!(&items[4], &GroupNavigationItem::RemoteHost(_)));
 }
 
-/// 固定容器排在父 SSH 主机之后，名称或容器 ID 命中搜索时仍保留父行。
+/// Fixed containers are placed after the parent SSH host. If a container or name matches the search criteria, the parent entry will still be retained.
 /// @author kongweiguang
 #[test]
 fn pinned_container_is_nested_after_its_parent_and_searchable() {
@@ -517,7 +519,7 @@ fn pinned_container_is_nested_after_its_parent_and_searchable() {
     assert!(!pinned_container_matches_query(&pin, "unrelated"));
 }
 
-/// 导航朗读本地主机术语，不把内部 Profile 命名泄露到用户可见的辅助技术文案。
+/// The navigation system reads out the terminology related to the local host. The internal profile names are not disclosed in any auxiliary technical descriptions that can be seen by users.
 /// @author kongweiguang
 #[test]
 fn local_host_accessible_name_uses_product_language() {
@@ -527,7 +529,7 @@ fn local_host_accessible_name_uses_product_language() {
     assert!(label.starts_with("本地主机：") || label.starts_with("Local host:"));
 }
 
-/// 右键菜单动作只投影为对应的本地主机事件，不隐式选择该行或切换中央工作区。
+/// The actions in the right-click menu are only reflected as corresponding events on the local host, and do not implicitly select that row or switch to the central workspace.
 /// @author kongweiguang
 #[test]
 fn local_host_context_actions_preserve_identity_without_selecting_row() {
@@ -567,7 +569,7 @@ fn local_host_context_actions_preserve_identity_without_selecting_row() {
     ));
 }
 
-/// 鼠标单击仍只选择，双击只连接一次；Kit 的 Enter/Space 确认不能因 click_count 为 1 被降级为选择。
+/// Clicking the mouse selects only one item; double-clicking connects the item only once. The Enter/Space key used in Kit’s interface cannot be considered as a valid selection action when click_count is set to 1.
 /// @author kongweiguang
 #[test]
 fn only_second_click_in_a_click_sequence_opens_the_target() {
@@ -593,7 +595,7 @@ fn only_second_click_in_a_click_sequence_opens_the_target() {
     }
 }
 
-/// SFTP-only 主机双击进入文件工作区，其它协议走原连接映射。
+/// For SFTP-only hosts, you can double-click to access the file workspace. For other protocols, the original connection mapping remains unchanged.
 #[test]
 fn primary_action_respects_sftp_only_protocol() {
     assert_eq!(
@@ -610,8 +612,10 @@ fn primary_action_respects_sftp_only_protocol() {
     );
 }
 
-/// 菜单与运行时共用协议能力；禁用附加文件能力只影响 SSH，独立 SFTP 始终保留文件入口。
-/// 同一策略也由菜单回调按最新主机快照复验，覆盖菜单打开后能力被关闭的情况。
+/// The menu shares protocol capabilities with the runtime; disabling additional file capabilities
+/// only affects SSH. Independent SFTP always retains access to files. The same policy is also
+/// verified by the menu callback using the latest host snapshot, covering situations where
+/// capabilities are disabled after the menu is opened.
 ///
 /// @author kongweiguang
 #[test]
@@ -670,7 +674,7 @@ fn host_context_menu_actions_follow_enabled_sftp_capability() {
     );
 }
 
-/// 分屏目标只允许可启动终端的主机协议；纯 SFTP 与 RDP 不得伪装成 shell。
+/// The split pane target only allows host protocols that can start terminals; pure SFTP and RDP cannot be disguised as shells.
 #[test]
 fn split_target_filter_excludes_file_and_remote_desktop_hosts() {
     let mut hosts = vec![
@@ -694,7 +698,7 @@ fn split_target_filter_excludes_file_and_remote_desktop_hosts() {
     )));
 }
 
-/// 汇总多个同主机会话时 Ready 优先，其次保留 Opening，避免失败 pane 遮住可用连接。
+/// When summarizing multiple sessions with the same host, prioritize sessions that are already ready to connect. Next, keep track of those that are in the process of opening connections. This helps prevent failed sessions from blocking available connections.
 #[test]
 fn live_session_projection_prefers_ready_then_opening() {
     assert_eq!(

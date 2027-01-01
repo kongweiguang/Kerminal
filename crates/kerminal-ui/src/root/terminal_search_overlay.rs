@@ -1,4 +1,4 @@
-//! Root 将搜索控件作为独立浮层挂到终端 Canvas 上，不参与 PTY 网格布局。
+//! Root mounts the search control as an independent overlay on the terminal Canvas, outside the PTY grid layout.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ const OVERLAY_EDGE_GAP: f32 = 8.0;
 const OVERLAY_MAX_WIDTH: f32 = 440.0;
 
 impl RootView {
-    /// 目标失效先同步撤销搜索提交门，再挂起输入计时器；不影响同一工具里的选择或日志任务。
+    /// When the target becomes invalid, first synchronously revokes the search submission gate, then suspends the input timer; selection or log tasks in the same tool are unaffected.
     ///
     /// @author kongweiguang
     pub(super) fn suspend_terminal_search(
@@ -50,9 +50,9 @@ impl RootView {
         }
     }
 
-    /// 按整个活动 Tab 的可见性恢复查询，保留分屏中非聚焦 pane 的搜索且不转移物理焦点。
+    /// Resumes queries based on the visibility of the whole active tab, keeping searches on unfocused panes in splits without moving physical focus.
     ///
-    /// Toolbar 的 suspended 位充当幂等门；重复投影不会重新计时，隐藏期间也不能重投迟到结果。
+    /// The toolbar's suspended bit acts as an idempotent gate; repeated projections do not re-arm timers, and hidden periods cannot re-deliver late results.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_workspace_search_visibility(&mut self, cx: &mut Context<Self>) {
@@ -80,7 +80,7 @@ impl RootView {
         }
     }
 
-    /// Agent Dock 按最终布局决定是否恢复，避免中央页切换误取消仍在右栏展示的搜索。
+    /// The Agent Dock decides whether to resume based on the final layout, so a central-page switch cannot wrongly cancel a search still displayed in the right rail.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_agent_search_visibility(
@@ -110,10 +110,10 @@ impl RootView {
     }
 }
 
-/// 把查询卡片绝对定位在 Canvas 内并从同帧实测值推导 Reveal 安全行数。
+/// Absolutely positions the query card inside the Canvas and derives reveal-safe row counts from same-frame measurements.
 ///
-/// 绝对定位保证搜索显隐、窄屏换行和错误文案不参与 Canvas 的 flex 尺寸；卡片仍由单个稳定
-/// Entity 绘制，输入框的 GPUI/IME 状态不因 Root 重绘而重建。
+/// Absolute positioning guarantees that search visibility, narrow-screen wrapping and error copy never participate in the Canvas's flex sizing; the card is still painted by a single stable
+/// entity, so the input's GPUI/IME state is not rebuilt when Root repaints.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_search_overlay_element(
@@ -162,8 +162,8 @@ pub(crate) fn terminal_search_overlay_element(
         .into_any_element()
 }
 
-/// 将卡片高度换算成假设靠上时的遮挡；置底后仍保留此值，让下一次导航重新尝试回到顶部。
-/// 实测高度同时覆盖不同 DPI、窄窗换行和错误展开，避免底部卡片永远无法恢复且遮住新命中。
+/// Converts the card height into the occlusion it would cause if anchored at the top; after moving to the bottom the value is retained so the next navigation can retry returning to the top.
+/// Measuring the height covers different DPI, narrow-window wrapping and error expansion, so a bottom card can never get stuck covering new hits.
 ///
 /// @author kongweiguang
 fn measured_safe_top_rows(overlay_height: f32, line_height: f32, terminal_inset: f32) -> u16 {

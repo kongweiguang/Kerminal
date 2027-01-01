@@ -1,15 +1,17 @@
-//! `plugins::tools` 的测试专用读取入口。
+//! The dedicated read entry for testing `plugins::tools`.
 //!
-//! 这些方法只用于断言投影代次和已暂存投影，不参与生产调度。放在 `tests/unit`
-//! 是因为该文件作为 `tools` 的子模块编译，可以读取父模块私有字段；`src` 中只保留
-//! `#[cfg(test)] #[path] mod` 引用，避免生产模块出现 test-only 项。
+//! These methods are only used for asserting the projection generation and the already saved
+//! projections. They do not participate in production scheduling. They are placed in `tests/unit`
+//! because this file is compiled as a sub-module of `tools`, allowing access to private fields of
+//! the parent module. In `src`, only references to `#[cfg(test)] #[path] mod` are retained, to
+//! avoid having test-only items in the production module.
 //!
 //! @author kongweiguang
 
 use super::{PluginTools, ProjectionTicket, ToolProjection};
 
 impl ProjectionTicket {
-    /// 测试只读代次；生产调度由当前投影比较决定，不暴露可变构造入口。
+    /// Testing the read-only generation; production scheduling is determined by the current projection comparison, without exposing variable construction entries.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(self) -> u64 {
@@ -18,14 +20,14 @@ impl ProjectionTicket {
 }
 
 impl PluginTools {
-    /// 测试读取真实发起过生命周期的代次；仅观察，不参与调度。
+    /// Test the generation that actually initiated the lifecycle; only observe, no participation in scheduling.
     ///
     /// @author kongweiguang
     pub(crate) fn attempted_projection_generations_for_test(&self) -> Vec<u64> {
         self.attempted_projection_generations.clone()
     }
 
-    /// 测试读取当前已暂存投影，用于构造值相同的旧代次票据；生产路径不暴露投影快照。
+    /// Tested the currently stored projection, used to create old-generation tickets with the same value. The production path does not expose the projection snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn current_projection_for_test(&self) -> Option<ToolProjection> {

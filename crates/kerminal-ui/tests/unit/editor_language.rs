@@ -1,11 +1,11 @@
-//! 按文件名选择内置 tree-sitter 语言的边界测试。
+//! Select the boundary tests using the file names. The system will use the built-in Tree-Sitter language for executing these tests.
 //!
 //! @author kongweiguang
 
 use super::language_for_file_name;
 
 #[test]
-/// 常用本地和远程文件名映射到 GPUI Kit 自带 grammar 的规范名称。
+/// It’s common to use local and remote file names, which are mapped to the standard names defined by the GPUI Kit’s grammar.
 fn known_extensions_resolve_case_insensitively() {
     assert_eq!(language_for_file_name("src/main.RS"), Some("rust"));
     assert_eq!(language_for_file_name("settings.JSON"), Some("json"));
@@ -16,14 +16,14 @@ fn known_extensions_resolve_case_insensitively() {
 }
 
 #[test]
-/// 没有已包含 grammar 的后缀时保持纯文本编辑，不猜测语法类型。
+/// Keep the text in plain text mode when no suffixes indicating grammar rules are present. Do not attempt to infer the type of grammar rules based on the text.
 fn unsupported_names_remain_plain_text() {
     assert_eq!(language_for_file_name("README"), None);
     assert_eq!(language_for_file_name("component.vue"), None);
 }
 
 #[test]
-/// 常见 shell dotfile 不依赖扩展名也能选择 Bash grammar。
+/// Common shell dotfiles can also be configured using the Bash grammar, without relying on file extensions.
 fn shell_dotfiles_resolve_without_an_extension() {
     assert_eq!(language_for_file_name(".zshrc"), Some("bash"));
 }

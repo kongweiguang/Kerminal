@@ -1,12 +1,12 @@
 // @author kongweiguang
-//! Root 更新退出门禁的纯状态测试，不创建 GPUI 窗口或触发桌面关闭。
+//! The Root update exits the gate in a pure state, without creating any GPUI windows or triggering the desktop closure.
 
 use kerminal_application::updates::DownloadedUpdateId;
 
 use super::{GuardRequestResult, UpdateInstallGuard};
 
 #[test]
-/// 一个根窗口只保护一个安装句柄，重复请求幂等且不同句柄不能覆盖当前门禁。
+/// A root window only protects one installation handle. Repeated requests are idempotent, and different handles cannot overwrite the current gate.
 fn guard_rejects_replacement_and_accepts_exact_duplicate() {
     let first_id = DownloadedUpdateId::new();
     let second_id = DownloadedUpdateId::new();
@@ -31,7 +31,7 @@ fn guard_rejects_replacement_and_accepts_exact_duplicate() {
 }
 
 #[test]
-/// 迟到的其他句柄回执不能解除当前门禁，精确成功回执才消费请求。
+/// Other delayed receipt notices for the handle cannot be canceled by the current gate. Only the exact successful receipt notice will consume the request.
 fn approval_consumes_only_matching_handle() {
     let update_id = DownloadedUpdateId::new();
     let mut guard = UpdateInstallGuard::default();
@@ -46,7 +46,7 @@ fn approval_consumes_only_matching_handle() {
 }
 
 #[test]
-/// 用户取消时保留当前句柄供稍后安装，不把旧取消回执应用到其它更新。
+/// When the user cancels, the current handle will be retained for later installation. The old cancellation receipts will not be applied to other updates.
 fn cancellation_consumes_only_matching_handle() {
     let update_id = DownloadedUpdateId::new();
     let mut guard = UpdateInstallGuard::default();

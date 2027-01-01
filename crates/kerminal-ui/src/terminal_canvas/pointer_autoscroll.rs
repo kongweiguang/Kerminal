@@ -1,7 +1,8 @@
-//! 终端画布指针拖动移动与拖选自动滚动状态机。
+//! Terminal canvas pointer dragging and selection mechanisms, along with automatic scrolling functionality.
 //!
-//! 滚动 ACK 未到达前仅记录指针坐标，避免旧视口把选区端点映射到错误绝对行；
-//! 迟到帧回调只允许结算或取消自己的手势令牌。
+//! Only record the pointer coordinates until the rolling ACK arrives, to avoid the old viewport
+//! mapping the selection endpoints to incorrect absolute rows. Late frame callbacks only allow for
+//! the settlement or cancellation of one's own gesture tokens.
 //!
 //! @author kongweiguang
 
@@ -26,7 +27,7 @@ use crate::root::RootView;
 
 const SELECTION_SCROLL_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// 滚动 ACK 未到时只保存指针位置，避免旧 viewport 把选择端点映射到错误绝对行。
+/// When the rolling ACK has not been received, only the pointer position is saved. This prevents the old viewport from mapping the selected endpoints to the wrong absolute row numbers.
 ///
 /// @author kongweiguang
 pub(crate) fn handle_mouse_move(
@@ -202,7 +203,7 @@ pub(crate) fn handle_mouse_move(
     );
 }
 
-/// 下一帧回调自身会唤醒帧源；由实际快照或选区变化驱动重绘，避免等待 ACK 时刷新整窗。
+/// The next-frame callback will wake up the frame source; the repaint is triggered by actual changes in the snapshot or selection, avoiding the need to refresh the entire window while waiting for an ACK.
 ///
 /// @author kongweiguang
 fn schedule_selection_autoscroll(
@@ -216,7 +217,7 @@ fn schedule_selection_autoscroll(
     });
 }
 
-/// 等待匹配的滚动回执和快照后再映射端点，避免使用旧视口。
+/// Wait for the matching scroll receipts and snapshots before mapping to endpoints, to avoid using old viewports.
 ///
 /// @author kongweiguang
 fn run_selection_autoscroll_frame(

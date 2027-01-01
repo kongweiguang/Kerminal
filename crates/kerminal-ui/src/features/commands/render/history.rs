@@ -1,4 +1,4 @@
-//! 命令历史搜索、回填、删除和范围清理界面。
+//! Command history search, backfilling, deletion, and range cleaning interfaces.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::super::history_query::history_workspace_metadata;
 use super::super::{CommandsSection, CommandsView};
 
 impl CommandsView {
-    /// 从右栏命令历史打开新建片段表单并预填命令，沿用既有未保存草稿保护门禁。
+    /// Open the new segment form from the command history on the right rail, fill in the commands in advance, and continue to use the existing draft protection settings for the gate.
     ///
     /// @author kongweiguang
     pub(crate) fn open_new_snippet_from_command(
@@ -39,8 +39,11 @@ impl CommandsView {
         self.request_new_snippet(Some(command), window, cx);
     }
 
-    /// 历史搜索显式限定当前会话；一眼可识别的搜索改用图标，其余清理仍标明范围并经过确认。
-    /// 搜索等待时保留原槽位并禁用重复提交；失败后仍可重试，点击记录只回填草稿。
+    /// Historical searches are explicitly limited to the current session. Search results that are
+    /// easily identifiable are represented by icons. Other cleanup operations still indicate the
+    /// scope and require confirmation. When searching, the original slot is retained, and duplicate
+    /// submissions are prevented. If the search fails, it can be retried. Clicking on records only
+    /// restores the draft version of the data.
     ///
     /// @author kongweiguang
     pub(super) fn render_history(
@@ -294,7 +297,7 @@ impl CommandsView {
     }
 }
 
-/// 将仓储启动故障映射为可行动的 UI 提示，不把损坏历史显示为空结果。
+/// Translate the stored failure information into actionable UI alerts. Do not display any damaged items as empty results.
 ///
 /// @author kongweiguang
 pub(in crate::features::commands) fn history_unavailable_message(

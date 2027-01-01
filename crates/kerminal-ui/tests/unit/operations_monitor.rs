@@ -1,4 +1,4 @@
-//! 运维服务器采样周期与分层快照合并契约测试。
+//! Testing the combination of operation and maintenance server sampling cycles with hierarchical snapshots and contracts.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::{
 use kerminal_application::operations::ServerInfoTier;
 use tokio_util::sync::CancellationToken;
 
-/// 隐藏时不再唤起采样，保留用户周期供重显后恢复；手动模式始终无周期。
+/// When hidden, sampling is no longer triggered. Users can retain their cycles for later restoration when the object is redisplayed. In manual mode, there are no such cycles at all.
 ///
 /// @author kongweiguang
 #[test]
@@ -35,7 +35,7 @@ fn hidden_panel_pauses_sampling_and_manual_disables_timer() {
     assert_eq!(ServerInfoRefreshInterval::Manual.period(false), None);
 }
 
-/// 固定刷新周期采用紧凑且中英一致的单位，避免选择值和菜单文案随 locale 漂移。
+/// The fixed refresh interval uses a compact and consistent unit system, both in Chinese and English, to avoid issues where values and menu text change depending on the locale setting.
 ///
 /// @author kongweiguang
 #[test]
@@ -56,7 +56,7 @@ fn refresh_interval_labels_use_compact_units() {
     }
 }
 
-/// 过期判断对缺失、未来和已到 TTL 的样本均保持可恢复行为。
+/// The expiration judgment remains recoverable for samples that are missing, belong to the future, or have exceeded their TTL duration.
 #[test]
 fn tier_expiry_handles_missing_future_and_elapsed_samples() {
     let ttl = std::time::Duration::from_secs(15);
@@ -66,7 +66,7 @@ fn tier_expiry_handles_missing_future_and_elapsed_samples() {
     assert!(sampled_tier_expired(Some(10_000), 25_000, ttl));
 }
 
-/// 激活边沿版本在 driver 忙于旧采样时仍要求重显后立刻采样。
+/// The activated edge version requires sampling to continue immediately after the previous sampling process is completed, even when the driver is busy with old samples.
 #[test]
 fn reactivation_revision_forces_immediate_sample_after_missed_hide_edge() {
     let configuration = super::super::ServerMonitorConfiguration {
@@ -91,7 +91,7 @@ fn reactivation_revision_forces_immediate_sample_after_missed_hide_edge() {
     ));
 }
 
-/// 配置刷新周期本身不强制额外探针，仍由下一次周期采样采用新间隔。
+/// The configuration refresh cycle does not enforce the use of additional probes. Instead, the next sampling cycle will use a new interval.
 #[test]
 fn interval_revision_does_not_force_an_extra_sample() {
     let configuration = super::super::ServerMonitorConfiguration {
@@ -116,7 +116,7 @@ fn interval_revision_does_not_force_an_extra_sample() {
     ));
 }
 
-/// 首次可见采样在 Manual 模式仍立即执行一次，避免把“无周期”误解为“永不首采”。
+/// The first visible sample is still executed immediately in the Manual mode, to avoid misunderstanding “no periodicity” as meaning “never sampling”.
 #[test]
 fn missing_sample_requests_one_immediate_sample_in_manual_mode() {
     let configuration = super::super::ServerMonitorConfiguration {
@@ -142,7 +142,7 @@ fn missing_sample_requests_one_immediate_sample_in_manual_mode() {
     assert_eq!(configuration.interval.period(true), None);
 }
 
-/// 采样后 Manual 模式没有周期且边沿未变化，因此 driver 必须进入等待而非立即重采。
+/// After sampling, the Manual mode does not involve any periodic updates, and the edge conditions remain unchanged. Therefore, the driver must enter a waiting state instead of re-sampling immediately.
 #[test]
 fn sampled_manual_configuration_does_not_request_another_sample() {
     let configuration = super::super::ServerMonitorConfiguration {
@@ -172,7 +172,7 @@ fn sampled_manual_configuration_does_not_request_another_sample() {
     assert!(!due);
 }
 
-/// 单层更新只替换已采样字段，未到期的 CPU/静态数据及原始采样时间保持真实值。
+/// For single-layer updates, only the sampled fields are replaced. The unexpired CPU/data records as well as the original sampling times remain unchanged.
 #[test]
 fn slow_sample_preserves_fast_and_static_snapshot_fields() {
     let mut previous = snapshot(100);
@@ -213,7 +213,7 @@ fn slow_sample_preserves_fast_and_static_snapshot_fields() {
     assert_eq!(merged.disks[0].filesystem, "filesystem-b");
 }
 
-/// Fast 样本拥有 uptime 更新权；新的未知值清除旧值，避免把临时失效伪装成新鲜读数。
+/// The Fast sample has the right to receive updates regarding uptime metrics. Any new, unknown values will overwrite the old values, preventing temporary invalid readings from being reported as valid readings.
 ///
 /// @author kongweiguang
 #[test]
@@ -234,7 +234,7 @@ fn fast_sample_updates_and_clears_optional_uptime() {
     assert_eq!(merged.uptime_seconds, None);
 }
 
-/// section 取消会立即使旧票据过期，避免回调将取消中的加载重新标成 Loading。
+/// Canceling will immediately make the old tickets expire. To avoid re-labeling the loading process as “Loading” after cancellation, please proceed with caution.
 #[test]
 fn section_cancellation_invalidates_the_old_request_ticket() {
     use super::super::state::{SectionPhase, SectionState};
@@ -247,7 +247,7 @@ fn section_cancellation_invalidates_the_old_request_ticket() {
     assert!(!section.is_current(&ticket));
 }
 
-/// 首次无快照合并为单次 Full 采集，已有快照时仅采 Fast 及已过期的 Slow/Static。
+/// The first snapshot-free merge is a single full collection. When there are existing snapshots, only fast collections and expired slow/static collections are performed.
 ///
 /// @author kongweiguang
 #[test]
@@ -273,7 +273,7 @@ fn initial_server_monitor_uses_single_full_tier_and_incremental_tiers_thereafter
     );
 }
 
-/// 连续采样失败按 3s→6s→12s→30s 退避，达到熔断阈值后暂停自动轮询，成功归零恢复基准间隔。
+/// If continuous sampling fails, the system will back off by intervals of 3 seconds, 6 seconds, 12 seconds, and 30 seconds. Once the circuit breaking threshold is reached, automatic polling will be paused, and once successful, the baseline interval will be restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -314,8 +314,11 @@ fn server_monitor_backoff_escalates_and_resets_to_base_interval() {
     );
 }
 
-/// 连续失败熔断暂停期间，单纯折叠重显面板或来回切分区不得绕过熔断自动发 SSH 探测；
-/// 一旦失败计数被手动刷新、切目标或重选周期清零，立即恢复采样。
+/// During the continuous failure and circuit breaker suspension period, attempting to simply fold
+/// or rearrange the panel components, or switch between different regions, without bypassing the
+/// circuit breaker mechanism, will result in automatic SSH detection being initiated. Once the
+/// failure count is manually refreshed, or when the target is changed or the selection cycle is
+/// reset, sampling should be resumed immediately.
 ///
 /// @author kongweiguang
 #[test]
@@ -352,8 +355,10 @@ fn paused_monitor_does_not_bypass_circuit_breaker_on_panel_reopen() {
     ));
 }
 
-/// 认证失败与不支持等确定性错误必须单次即熔断，避免 5 次重试触发 fail2ban 或反复探测 Windows/macOS；
-/// 网络/超时类瞬态错误保持逐次递增直到 5 次上限。
+/// Deterministic errors such as authentication failures and incompatibility must be handled in a
+/// single instance to avoid triggering fail2ban or repeated attempts on Windows/macOS.
+/// Network/timeout-related transient errors should be handled incrementally until reaching a
+/// maximum of 5 retries.
 ///
 /// @author kongweiguang
 #[test]
@@ -385,7 +390,7 @@ fn deterministic_monitor_errors_trip_circuit_breaker_immediately() {
     }
 }
 
-/// 已有快照时后台静默轮询保持 Ready 阶段不闪烁，取消与完成都能正确收敛。
+/// When there is already a snapshot, the backend will silently poll to keep the Ready phase from flashing. Both canceling and completing operations can be processed correctly.
 ///
 /// @author kongweiguang
 #[test]
@@ -416,7 +421,7 @@ fn background_section_polling_keeps_ready_phase_without_flicker() {
     assert_eq!(section.data(), Some(&20));
 }
 
-/// 目标切换清空历史曲线，且磁盘默认主筛选过滤 tmpfs/devtmpfs/overlay/squashfs/loop。
+/// The target switch clears the historical data. By default, the disk uses tmpfs/devtmpfs/overlay/squashfs/loop for filtering purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -490,7 +495,7 @@ fn server_history_clear_and_disk_filter_behave_cleanly() {
     assert_eq!(all.len(), 4);
 }
 
-/// 为字段合并契约测试构造没有虚假采样时间的最小快照。
+/// Create a minimal snapshot without any false sampling times for testing the contract merging process.
 ///
 /// @author kongweiguang
 fn snapshot(captured_at_unix_ms: u64) -> ServerInfoSnapshot {

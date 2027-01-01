@@ -1,10 +1,10 @@
-//! 文件浏览器实际列宽与元数据时间投影的外置回归。
+//! The actual column width of the file browser and the external regression of the metadata time projection.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 仅构造已有元数据契约，避免测试依赖文件系统时钟或真实连接。
+/// Only construct the existing metadata contract to avoid testing dependencies on the file system clock or real connections.
 ///
 /// @author kongweiguang
 fn entry(endpoint: FileEndpoint, modified: Option<&str>) -> FileEntry {
@@ -20,7 +20,7 @@ fn entry(endpoint: FileEndpoint, modified: Option<&str>) -> FileEntry {
     }
 }
 
-/// 期望值按 main 的本机时区和当前年格式规则生成，避免测试依赖宿主固定时区。
+/// The expected values are generated according to the host's local time zone and current year format rules, to avoid testing dependencies on the host's fixed time zone.
 ///
 /// @author kongweiguang
 fn expected_local_modified(timestamp: DateTime<Utc>) -> String {
@@ -32,7 +32,7 @@ fn expected_local_modified(timestamp: DateTime<Utc>) -> String {
     }
 }
 
-/// 常规宽度沿用 main 的时间与大小列，540px 前不显示权限列。
+/// The regular width follows the same pattern as the “main” element, with the permission column not being displayed when the width is less than 540px.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn dock_width_keeps_size_and_modified_columns() {
     }
 }
 
-/// 极窄时仅保留名称；320px 起恢复时间，400px 起恢复大小列。
+/// Only the names are retained when the width is extremely narrow. When the width reaches 320px, the recovery time is restored. When the width reaches 400px, both the recovery time and the size of the columns are restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -68,7 +68,7 @@ fn narrow_width_reduces_metadata_before_name_space() {
     assert!(!columns.permissions);
 }
 
-/// 540px 起显示权限列；断点以下继续保留名称、大小和时间列。
+/// The permission column should be displayed starting from 540px in size. Below the breakpoint, the name, size, and time columns should remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -83,7 +83,7 @@ fn right_dock_width_keeps_permission_column_reachable() {
     }
 }
 
-/// 同一时刻的 Local/SFTP 纳秒与容器整秒必须显示相同本地时间，不按字符串长度猜单位。
+/// The Local/SFTP duration in nanoseconds for the same moment must be displayed along with the total duration of the container in seconds. Do not assume that the units will be inferred based on the length of the strings.
 ///
 /// @author kongweiguang
 #[test]
@@ -123,7 +123,7 @@ fn endpoint_timestamp_units_project_the_same_local_time() {
     }
 }
 
-/// 纳秒余数和闰日由库处理；缺失、非法或超出固定显示年份的值必须保持明确占位。
+/// The nanosecond remainder and leap day are handled by the library. Values that are missing, invalid, or exceed the specified display range must be clearly marked as placeholders.
 ///
 /// @author kongweiguang
 #[test]
@@ -164,7 +164,7 @@ fn invalid_or_out_of_range_metadata_never_fabricates_a_date() {
     }
 }
 
-/// 表格中的 POSIX mode 保留特殊位，并按目录、文件和链接展示类型首字符。
+/// In the table, the POSIX mode field contains special bits. The type of each entry is indicated by the first character of the directory, file, or link name.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,7 +1,9 @@
-//! 扩展页面的目录刷新、文件预检、单项写操作与 drop-in 观察重读编排。
+//! Expanding the directory of pages for refresh, pre-checking files, single-write operations, and implementing drop-in observation mechanisms for rereading purposes.
 //!
-//! 读写操作均受代次、取消令牌与权威状态回读约束：任何写入完成后必须重新读取
-//! `overview` 与 drop-in 观察，状态未知或冲突时立即停写并暴露安全恢复路径。
+//! Both read-back and write operations are constrained by the generation, cancel tokens, and
+//! authoritative state read-back: Any write operation must be reread `overview` and the drop-in
+//! observation after completion. If the state is unknown or conflicts, writing must be stopped
+//! immediately to expose a safe recovery path.
 //!
 //! @author kongweiguang
 
@@ -19,7 +21,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
-    /// 新的状态读取或写入会覆盖旧观察；使在途 drop-in 检查按代次作废并释放取消令牌。
+    /// The new state reading or writing will overwrite the old observations; this cancels any pending drop-in checks and releases the cancel tokens.
     ///
     /// @author kongweiguang
     pub(super) fn supersede_drop_in_inspection(&mut self) {
@@ -29,21 +31,21 @@ impl ExtensionsPage {
         }
     }
 
-    /// 工具栏刷新是用户显式动作，始终重新请求目录并保留旧缓存可见。
+    /// The toolbar refresh is an explicit user action. It always rerequests the directory information, while keeping any old cached data visible.
     ///
     /// @author kongweiguang
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_catalog(false, cx);
     }
 
-    /// 进入分类时只按缓存有效期刷新，避免每次切换设置页都重复下载市场。
+    /// When entering the category, only those items with valid cache expiration dates will be refreshed. This helps prevent unnecessary downloads from the market each time the setting page is switched between.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_if_due(&mut self, cx: &mut Context<Self>) {
         self.refresh_catalog(true, cx);
     }
 
-    /// 强制与按需刷新共用同一取消、代次和错误投影，避免两条路径出现不同状态机。
+    /// Both forced and on-demand refreshes share the same cancel, generation, and error projection mechanisms, ensuring that both paths do not have different state machines.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_catalog(&mut self, due_only: bool, cx: &mut Context<Self>) {
@@ -118,8 +120,10 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 用户所选文件先经过界面确认，路径只传给应用服务进行校验；
-    /// 弹窗期间切离扩展页或代次变更时丢弃迟到结果，避免在非活跃页解包改写状态。
+    /// The files selected by the user are first confirmed through the interface. The path is only
+    /// transmitted to the application service for verification. During the pop-up window, if the
+    /// extended page is removed or the generation is changed, the late results will be discarded to
+    /// avoid reverting the state on inactive pages.
     ///
     /// @author kongweiguang
     pub(super) fn choose_file(&mut self, cx: &mut Context<Self>) {
@@ -169,7 +173,7 @@ impl ExtensionsPage {
         .detach();
     }
 
-    /// 确认页展示真实清单及摘要；选中的文件在安装时仍由服务按预检摘要复核。
+    /// The confirmation page displays the actual list of files and their summaries. The selected files will still be reviewed by the service during installation, based on the pre-reviewed summaries.
     ///
     /// @author kongweiguang
     pub(super) fn inspect_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -226,14 +230,14 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 所有写操作完成后回读权威状态；失败保留明确错误，禁止自动重放。
+    /// After all write operations are completed, the authoritative state is read-back. Any failures will retain the specific errors, and automatic replay is prohibited.
     ///
     /// @author kongweiguang
     pub(super) fn run_operation(&mut self, operation: Operation, cx: &mut Context<Self>) {
         self.run_operation_with_feedback(operation, None, cx);
     }
 
-    /// 带反馈来源的写入口：指明本次操作归属对象，失败提示才能回到正确详情。
+    /// Write-in entry with feedback source: Indicates the object to which this operation belongs, allowing for accurate troubleshooting when failures occur.
     ///
     /// @author kongweiguang
     pub(super) fn run_operation_with_feedback(
@@ -484,7 +488,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 用户主动关闭页头状态气泡中的完成/警告/不可重试提示，避免消息永久驻留。
+    /// Users can manually close the pop-up message indicating completion, warnings, or inability to retry, thereby preventing messages from remaining permanently displayed.
     ///
     /// @author kongweiguang
     pub(super) fn clear_status(&mut self, cx: &mut Context<Self>) {
@@ -496,7 +500,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 确认冲突或写入成功后重新读取权威状态与 drop-in 观察。
+    /// After confirming that the conflict has been resolved or the write operation is successful, read the authoritative state and the drop-in observations again.
     ///
     /// @author kongweiguang
     pub(super) fn reload_drop_in_state(&mut self, cx: &mut Context<Self>) {
@@ -574,7 +578,7 @@ impl ExtensionsPage {
     }
 }
 
-/// 初始读取共享计数归零时才释放页面 busy，并在无目录错误时触发按需网络刷新。
+/// The page will be released only when the initial read shared count reaches zero. It remains busy until such a time, and triggers network refresh operations whenever necessary, provided there are no directory errors.
 ///
 /// @author kongweiguang
 pub(super) fn finish_initial_load(
@@ -595,7 +599,7 @@ pub(super) fn finish_initial_load(
     }
 }
 
-/// 写入后重读的共享计数归零时释放读盘忙态；状态与观察各自落地，互不等待。
+/// When the shared count is reset after writing, the disk becomes available for reading again. This process occurs independently of each other; no state needs to wait on the other state.
 ///
 /// @author kongweiguang
 pub(super) fn finish_drop_in_reload(

@@ -1,11 +1,12 @@
-//! 独立 `TerminalPaneView` 实体：把单窗格快照、闪烁与响铃的重绘半径隔离在窗格内部。
+//! Independent `TerminalPaneView` entity: isolates the repaint radius for single-pane snapshots, flickering, and ringing within the pane.
 //!
-//! 设计约束：
-//! - 持有 `Arc<RenderSnapshot>` 并经 `terminal_canvas_shared` 零克隆传入自定义 `TerminalCanvasElement`；
-//! - `set_snapshot` / `set_cursor_blink_visible` / `set_visual_bell_active` 仅通知本窗格实体，
-//!   绝不触发 `RootView` 或其他标签/分屏整树重绘；
-//! - 持有 `WeakEntity<RootView>`，避免窗格闭包延长 `RootView` 生命周期；
-//! - `impl Render` 严格遵守纯函数约束：零 `.update()`、零后台任务派发、零同步锁等待。
+//! Design constraints:
+//! - Possessing `Arc<RenderSnapshot>`, and having `terminal_canvas_shared` zero clones to transfer the custom `TerminalCanvasElement`.
+//! - `set_snapshot` / `set_cursor_blink_visible` / `set_visual_bell_active` Only notify the
+//!   entities in this pane; never trigger `RootView` or redraw the entire tree for other tags/split
+//!   panes.
+//! - Possessing `WeakEntity<RootView>`, it is possible to extend the lifespan of `RootView` by avoiding window encapsulation.
+//! - `impl Render` strictly adheres to the requirements of being a pure function: zero `.update()` occurrences, no background task allocation, and no synchronization lock waits.
 //!
 //! @author kongweiguang
 
@@ -29,7 +30,7 @@ use crate::root::{RootView, pane_input::PaneTerminalInputHandler};
 use crate::terminal_metrics::TerminalMetrics;
 use crate::theme::ThemeTokens;
 
-/// `RootView` 在非渲染期或装配边界向 `TerminalPaneView` 同步的轻量上下文快照。
+/// `RootView` is a lightweight context snapshot that is synchronized with `TerminalPaneView` during non-render period or at the assembly boundary.
 pub(crate) struct TerminalPaneContextUpdate {
     pub(crate) view_binding: Option<UiSessionBinding>,
     pub(crate) input_handler: Option<Entity<PaneTerminalInputHandler>>,
@@ -46,7 +47,7 @@ pub(crate) struct TerminalPaneContextUpdate {
     pub(crate) on_external_files_dropped: Option<ExternalFileDropHandler>,
 }
 
-/// 单窗格独立渲染视图；与 `TerminalCanvasPersistentState` 的 `RowLayoutCache` 精准一对一绑定。
+/// Single pane independent render view; precisely one-to-one bound to `RowLayoutCache` of `TerminalCanvasPersistentState`.
 pub(crate) struct TerminalPaneView {
     pane_id: PaneId,
     session_id: SessionId,
@@ -70,7 +71,7 @@ pub(crate) struct TerminalPaneView {
 }
 
 impl TerminalPaneView {
-    /// 创建绑定到精确窗格与会话的独立视图；未收到首帧快照时保持空白安全主题底色。
+    /// Create a separate view that is bound to the exact pane and session. Keep the background color of the blank security theme unchanged when no first-frame snapshot is received.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -104,7 +105,7 @@ impl TerminalPaneView {
         }
     }
 
-    /// 同步窗格非快照上下文；仅在可观测渲染字段实际变化时触发本窗格重绘。
+    /// The sync pane is not a snapshot context; it only triggers the repaint of this pane when the observable render fields actually change.
     ///
     /// @author kongweiguang
     pub(crate) fn sync_context(
@@ -119,9 +120,9 @@ impl TerminalPaneView {
         changed
     }
 
-    /// 原子更新快照与非快照上下文；两者同时变化时仅触发一次 `cx.notify()`，避免双帧重绘。
+    /// Atomic updates for both snapshot and non-snapshot contexts; only one trigger occurs when both change simultaneously `cx.notify()`, avoiding double rendering of frames.
     ///
-    /// 会话 ID 不匹配的快照会被忽略而不覆盖当前画面。
+    /// Snapshots with mismatched session IDs will be ignored, and the current screen will not be overwritten.
     ///
     /// @author kongweiguang
     pub(crate) fn set_snapshot_and_context(
@@ -154,7 +155,7 @@ impl TerminalPaneView {
         changed
     }
 
-    /// 原地比较并写入非快照上下文，供 `sync_context` 与 `set_snapshot_and_context` 共用。
+    /// Compare and write data in the non-snapshot context, for sharing between `sync_context` and `set_snapshot_and_context`.
     ///
     /// @author kongweiguang
     fn apply_context_update(&mut self, update: TerminalPaneContextUpdate) -> bool {
@@ -199,7 +200,7 @@ impl TerminalPaneView {
         changed
     }
 
-    /// 仅更新光标闪烁相位；值未变化时不通知，值变化时仅本窗格重绘且行层命中零重塑。
+    /// Only the phase of the cursor's flashing is updated. No notifications are given when there are no changes in values. When values change, only this panel is redrawn, and the row level undergoes zero reshaping.
     ///
     /// @author kongweiguang
     pub(crate) fn set_cursor_blink_visible(
@@ -215,7 +216,7 @@ impl TerminalPaneView {
         true
     }
 
-    /// 仅更新视觉响铃开关；响铃只触发 1px 描边覆盖层刷新，不触碰行布局缓存。
+    /// Only the visual ring switch is updated. The ringing only triggers a 1px stroke overlay layer refresh, without affecting the row layout cache.
     ///
     /// @author kongweiguang
     pub(crate) fn set_visual_bell_active(&mut self, active: bool, cx: &mut Context<Self>) -> bool {
@@ -227,7 +228,7 @@ impl TerminalPaneView {
         true
     }
 
-    /// 返回稳定元素 ID，确保 GPUI 将 `TerminalCanvasPersistentState` 精确绑定到本窗格。
+    /// Return the stable element ID, ensuring that GPUI accurately binds `TerminalCanvasPersistentState` to this panel.
     ///
     /// @author kongweiguang
     pub(crate) fn element_id(&self) -> ElementId {
@@ -238,7 +239,7 @@ impl TerminalPaneView {
         )))
     }
 
-    /// 返回当前绑定的只读快照引用；渲染层严禁复制整个快照网格。
+    /// Returns the currently bound read-only snapshot reference; it is strictly prohibited to copy the entire snapshot grid in the render layer.
     ///
     /// @author kongweiguang
     pub(crate) fn snapshot(&self) -> Option<&Arc<RenderSnapshot>> {
@@ -246,7 +247,7 @@ impl TerminalPaneView {
     }
 }
 
-/// 比较影响终端绘制或网格测量的度量字段，避免未变设置触发多余重绘。
+/// Compare the metric fields that affect the rendering of terminals or the measurement of grids. This helps ensure that unchanged settings are not used to trigger unnecessary repaints.
 ///
 /// @author kongweiguang
 pub(super) fn metrics_visually_equal(left: &TerminalMetrics, right: &TerminalMetrics) -> bool {
@@ -263,7 +264,7 @@ pub(super) fn metrics_visually_equal(left: &TerminalMetrics, right: &TerminalMet
         && left.inset.to_bits() == right.inset.to_bits()
 }
 
-/// 将拖放处理器类别投影为轻量可判等标记，避免每次同步都无条件失效视图。
+/// The drag-and-drop processor category is marked as lightweight and manageable, preventing views from becoming invalid during synchronization processes.
 ///
 /// @author kongweiguang
 fn drop_handler_tag(handler: Option<&ExternalFileDropHandler>) -> u8 {
@@ -275,7 +276,7 @@ fn drop_handler_tag(handler: Option<&ExternalFileDropHandler>) -> u8 {
 }
 
 impl Render for TerminalPaneView {
-    /// 纯渲染入口：零拷贝投影 `Arc<RenderSnapshot>` 到 `terminal_canvas_shared`，零副作用。
+    /// Pure render entry: Zero-copy projection from `Arc<RenderSnapshot>` to `terminal_canvas_shared`, with no side effects.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

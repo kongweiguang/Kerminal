@@ -1,4 +1,4 @@
-//! SSH Config 导入向导的稳态布局、局部刷新反馈与固定底栏。
+//! The stable layout of the SSH Config import wizard, local refresh feedback, and fixed sidebar.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use kerminal_application::connections::{
     SshConfigImportConflict, SshConfigImportEntry, SshConfigImportPreview, SshConfigImportSkipped,
 };
 
-/// 列表内容卡片渲染参数，避免主视图与内容卡片之间散落超长位置参数。
+/// Render parameters for list content cards, to avoid scattered and overly long position parameters between the main view and content cards.
 /// @author kongweiguang
 struct ImportListView<'a> {
     theme: ThemeTokens,
@@ -42,7 +42,7 @@ struct ImportListView<'a> {
     query: &'a str,
 }
 
-/// 列表视口渲染参数，按状态机共享同一套预览快照与筛选上下文。
+/// For the list viewport render parameters, the same set of preview snapshots and filtering contexts are shared based on the state machine.
 /// @author kongweiguang
 struct ImportListViewport<'a> {
     theme: ThemeTokens,
@@ -57,7 +57,7 @@ struct ImportListViewport<'a> {
 }
 
 impl Render for SshConfigImportDialog {
-    /// 保持来源条与固定高度内容框的稳定骨架；扫描只触发按钮局部旋转，不清空列表也不改变弹框高度。
+    /// Maintain the stable structure of the source bar and the content box at a fixed height. The scanning process only causes slight rotation of the button, without clearing the list or changing the height of the pop-up window.
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
@@ -125,7 +125,7 @@ impl Render for SshConfigImportDialog {
 }
 
 impl SshConfigImportDialog {
-    /// 来源路径栏：支持直接编辑后回车扫描、打开文件选择器或原地刷新扫描。
+    /// Source Path Bar: Allows direct editing, followed by scanning or opening the file selector. It also supports refreshing the scan in place.
     /// @author kongweiguang
     fn render_source_bar(
         &self,
@@ -178,7 +178,7 @@ impl SshConfigImportDialog {
             )
     }
 
-    /// 固定高度主内容卡：顶部承载页签切换、筛选与全选，下方统一视口呈现列表或状态说明。
+    /// Fixed-height main content panel: The top section contains tabs for switching views, filtering, and selecting items. Below, lists or status descriptions are displayed in a unified format.
     /// @author kongweiguang
     fn render_content_card(
         &self,
@@ -304,7 +304,7 @@ impl SshConfigImportDialog {
             )
     }
 
-    /// 卡片内分段切换器，在固定区域内切换可导入主机与冲突/忽略项，避免折叠撑高弹框。
+    /// The card includes a segmented switch mechanism, allowing for easy switching between regions where importable items are located, while also distinguishing between conflicting/ignored items. This prevents the collapse of the pop-up window due to overlapping elements.
     /// @author kongweiguang
     fn render_tab_switcher(
         &self,
@@ -353,7 +353,7 @@ impl SshConfigImportDialog {
             ))
     }
 
-    /// 单个分段页签按钮，通过填充表面与字重区分激活态而不引入额外装饰边条。
+    /// The button in the individual segment tab is activated by filling in the surface and text weight, without requiring any additional decorative borders.
     /// @author kongweiguang
     fn render_tab_button(
         &self,
@@ -389,7 +389,7 @@ impl SshConfigImportDialog {
             .child(label)
     }
 
-    /// 列表视口状态机：区分首次加载、未扫描/报错、可导入列表、筛选无匹配与冲突/忽略详情。
+    /// List viewport state machine: differentiates between scenarios such as first-time loading, unscanned/error-prone items, items that can be imported, items with no matching or conflicting elements, and items that are ignored.
     /// @author kongweiguang
     fn render_list_viewport(
         &self,
@@ -559,7 +559,7 @@ impl SshConfigImportDialog {
         }
     }
 
-    /// 尚无有效预览快照时的稳态内容区：承接首次加载、路径已修改、扫描失败或导入后异常核对。
+    /// There is no effective preview snapshot for the steady-state content area yet: handling initial loading, path modifications, scan failures, or exceptions after import.
     /// @author kongweiguang
     fn render_unloaded_viewport(
         &self,
@@ -704,7 +704,7 @@ impl SshConfigImportDialog {
         )
     }
 
-    /// 可导入主机行：整行原生 Checkbox 语义，点击任意处切换勾选，带柔和 hover 与能力标识。
+    /// Importable host rows: The entire row can be imported as a native checkbox. You can toggle the checkmark by clicking anywhere on the row. The row also has a smooth hover effect, along with an indication of its functionality.
     /// @author kongweiguang
     fn render_candidate_row(
         &self,
@@ -796,7 +796,7 @@ impl SshConfigImportDialog {
             )
     }
 
-    /// 已有预览时发生重扫失败或状态反馈，仅在需要时渲染紧凑提示条，无异常时不占空位。
+    /// If the render fails or there is a status feedback during previewing, the compact prompt bar will only be rendered when necessary. If there are no abnormalities, it will not occupy any space.
     /// @author kongweiguang
     fn render_feedback_banner(
         &self,
@@ -877,7 +877,7 @@ impl SshConfigImportDialog {
     }
 }
 
-/// 冲突或忽略条目行：区分状态语义色标与原因说明，信息密度清晰克制。
+/// Conflicting or ignored entries: It’s important to distinguish between the status semantics of each entry and the reasons for their inclusion. The information should be presented in a clear and concise manner.
 /// @author kongweiguang
 fn render_issue_row(
     name: &str,
@@ -959,7 +959,7 @@ fn render_issue_row(
         )
 }
 
-/// 列表内的轻量化能力标识胶囊，统一中性底色避免彩色噪点。
+/// The icons within the list represent various lightweight capabilities. They all have a neutral background color to avoid any visual distractions caused by colored elements.
 /// @author kongweiguang
 fn render_capability_pill(label: impl Into<SharedString>, theme: ThemeTokens) -> impl IntoElement {
     div()
@@ -972,7 +972,7 @@ fn render_capability_pill(label: impl Into<SharedString>, theme: ThemeTokens) ->
         .child(label.into())
 }
 
-/// 固定视口内的统一居中空态容器，保持说明与下一步动作简洁清晰。
+/// Fix the unified centered empty container within the viewport. Keep the instructions and next steps clear and concise.
 /// @author kongweiguang
 fn render_empty_state(
     icon: IconName,
@@ -1011,7 +1011,7 @@ fn render_empty_state(
         })
 }
 
-/// 候选主机匹配规则：按别名、用户名、主机名与端口大小写不敏感匹配。
+/// Candidate host matching rules: Matches based on aliases, usernames, hostnames, with no sensitivity to case sensitivity.
 /// @author kongweiguang
 fn matches_candidate(entry: &SshConfigImportEntry, query: &str) -> bool {
     if query.is_empty() {
@@ -1023,7 +1023,7 @@ fn matches_candidate(entry: &SshConfigImportEntry, query: &str) -> bool {
         || entry.endpoint.port.to_string().contains(query)
 }
 
-/// 冲突项匹配规则：同时匹配别名、端点与冲突原因。
+/// Conflict item matching rules: Matches aliases, endpoints, and conflict causes simultaneously.
 /// @author kongweiguang
 fn matches_conflict(item: &SshConfigImportConflict, query: &str) -> bool {
     if query.is_empty() {
@@ -1032,7 +1032,7 @@ fn matches_conflict(item: &SshConfigImportConflict, query: &str) -> bool {
     matches_candidate(&item.entry, query) || item.reason.to_lowercase().contains(query)
 }
 
-/// 忽略项匹配规则：匹配别名与忽略原因。
+/// Ignored items matching rules: Items that match the specified aliases and are considered to be ignored.
 /// @author kongweiguang
 fn matches_skipped(item: &SshConfigImportSkipped, query: &str) -> bool {
     if query.is_empty() {
@@ -1041,7 +1041,7 @@ fn matches_skipped(item: &SshConfigImportSkipped, query: &str) -> bool {
     item.name.to_lowercase().contains(query) || item.reason.to_lowercase().contains(query)
 }
 
-/// 底栏不参与正文滚动；左侧提供目标分组与已选数量，右侧承载关闭与提交动作。
+/// The footer does not participate in the scrolling of the main content. On the left side, you can see the target groups and the number of items selected. On the right side, there are buttons for closing and submitting actions.
 /// @author kongweiguang
 pub(super) fn render_dialog_footer(
     dialog: Entity<SshConfigImportDialog>,

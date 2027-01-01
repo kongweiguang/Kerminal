@@ -1,4 +1,4 @@
-//! 表单列表使用可逆的文本表示；引号只用于分隔特殊值，反斜杠始终保留字面含义。
+//! The form list uses reversible text representation; quotes are used only to separate special values. Backslashes remain unchanged in their literal meaning.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ pub(super) enum ListSeparator {
 }
 
 impl ListSeparator {
-    /// 参数逐行且保留空项；标签延续逗号分隔和外围空白忽略的输入习惯。
+    /// Parameters should be entered line by line, with empty entries retained as such. Labeling should follow the convention of being separated by commas, and any extra spaces should be ignored.
     fn character(self) -> char {
         match self {
             Self::Lines => '\n',
@@ -21,7 +21,7 @@ impl ListSeparator {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct ListTextError;
 
-/// 特殊项采用 CSV 双引号规则；不使用反斜杠转义，避免 Windows 路径被当作控制字符。
+/// For special items, use CSV-style double quotes. Avoid using backslashes as escape characters, to prevent Windows paths from being treated as control characters.
 pub(super) fn format_list(values: &[String], separator: ListSeparator) -> String {
     values
         .iter()
@@ -42,7 +42,7 @@ pub(super) fn format_list(values: &[String], separator: ListSeparator) -> String
         })
 }
 
-/// 空文本代表零项，`""` 明确代表一个空项；格式有误时拒绝提交，不能猜测或拆坏原配置。
+/// Empty text represents zero items. `""` specifically indicates an empty item. Submissions will be rejected if the format is incorrect. Do not attempt to modify or damage the original configuration.
 pub(super) fn parse_list(
     source: &str,
     separator: ListSeparator,

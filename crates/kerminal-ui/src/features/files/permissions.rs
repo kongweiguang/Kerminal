@@ -1,4 +1,4 @@
-//! 文件权限输入状态与 POSIX mode 展示；具体读取和 chmod 始终由 FileService 执行。
+//! File permissions are displayed in accordance with POSIX standards. Actual read operations and `chmod` commands are always performed by FileService.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::files::{FileEndpoint, FileEntry, FileEntryKind};
 
 pub(super) mod mode;
 
-/// 表格行补充 POSIX 文件类型前缀，并复用权限编辑器同一套特殊位显示规则。
+/// The table row supplements the POSIX file type prefixes, and uses the same set of special bit rules used by the permission editor for displaying permissions.
 ///
 /// @author kongweiguang
 pub(super) fn format_posix_mode(kind: FileEntryKind, mode: u32) -> String {
@@ -23,7 +23,7 @@ pub(super) fn format_posix_mode(kind: FileEntryKind, mode: u32) -> String {
     format!("{kind_prefix}{}", mode::format_symbolic_mode(mode))
 }
 
-/// 与权限对话框共享八进制格式化，但不把内部 mode 模块暴露给文件面板外的调用方。
+/// It shares its octal formatting with the permission dialog box, but hides the internal mode module from those who don’t have access to the file panel.
 ///
 /// @author kongweiguang
 pub(super) fn format_octal_mode(mode: u32) -> String {
@@ -32,7 +32,7 @@ pub(super) fn format_octal_mode(mode: u32) -> String {
 
 use crate::locale;
 
-/// 输入框只缓存用户正在编辑的 mode；真实权限与可用能力来自当前 FileEntry 和服务响应。
+/// The input field only caches the mode that the user is currently editing. Actual permissions and available capabilities come from the current FileEntry and service responses.
 pub(super) struct PermissionEditor {
     pub(super) input: Option<Entity<InputState>>,
     _subscription: Option<Subscription>,
@@ -42,7 +42,7 @@ pub(super) struct PermissionEditor {
 }
 
 impl Default for PermissionEditor {
-    /// 首次没有选择文件时不预填权限值，避免把空 metadata 伪装成 0644。
+    /// When no files are selected for the first time, the permission values are not pre-filled, thereby preventing empty metadata from being used as 0644.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -57,7 +57,7 @@ impl Default for PermissionEditor {
 }
 
 impl PermissionEditor {
-    /// 首次获得窗口后再创建 Kit 输入组件，使 FilesPane 构造不依赖 UI runtime。
+    /// After obtaining the window for the first time, it’s possible to create the Kit input component. This ensures that the construction of the FilesPane doesn’t rely on the UI runtime.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<super::FilesPane>) {
@@ -87,7 +87,7 @@ impl PermissionEditor {
         self._subscription = Some(subscription);
     }
 
-    /// 仅在所选 endpoint 改变时同步输入，避免每次 GPUI 重绘都覆盖用户草稿。
+    /// Synchronize the input only when the selected endpoint changes, to avoid overwriting the user’s drafts every time the GPUI is redrawn.
     ///
     /// @author kongweiguang
     pub(super) fn sync_selection(
@@ -111,7 +111,7 @@ impl PermissionEditor {
         }
     }
 
-    /// 返回当前输入草稿；调用方必须通过 `parse_octal_mode` 再做完整范围验证。
+    /// Return to the current draft input. The caller must perform a full range validation using `parse_octal_mode`.
     ///
     /// @author kongweiguang
     pub(super) fn value(&self, cx: &mut Context<super::FilesPane>) -> Option<String> {
@@ -120,14 +120,14 @@ impl PermissionEditor {
             .map(|input| input.update(cx, |state, _| state.value().to_string()))
     }
 
-    /// 仅允许有真实 mode 元数据的普通文件或目录调用 chmod。
+    /// Only ordinary files or directories with valid mode metadata can use chmod.
     ///
     /// @author kongweiguang
     pub(super) fn can_edit(&self, selected: Option<&FileEntry>) -> bool {
         self.can_show_editor(selected) && !self.busy
     }
 
-    /// 没有 POSIX 语义、权限 metadata 或 provider 能力时不展示可编辑的 mode 输入。
+    /// The editable mode input will not be displayed when there is no POSIX semantics, permission metadata, or related capabilities available.
     ///
     /// @author kongweiguang
     pub(super) fn can_show_editor(&self, selected: Option<&FileEntry>) -> bool {
@@ -139,7 +139,7 @@ impl PermissionEditor {
         })
     }
 
-    /// 页面明确说明为何当前权限不能编辑，而不是静默显示一个默认权限。
+    /// The page clearly explains why the current permissions prevent editing, rather than simply displaying a default set of permissions without any explanation.
     ///
     /// @author kongweiguang
     pub(super) fn explanation(&self, selected: Option<&FileEntry>) -> String {
@@ -197,7 +197,7 @@ impl PermissionEditor {
         .to_string()
     }
 
-    /// 将 provider 明确报告的 Unsupported 限制为当前对象，刷新后允许再次探测。
+    /// The provider has identified some unsupported restrictions related to the current object. These restrictions will be lifted after refreshing the settings. Now, the system can probe again.
     ///
     /// @author kongweiguang
     pub(super) fn mark_unsupported(&mut self, endpoint: FileEndpoint) {
@@ -206,7 +206,7 @@ impl PermissionEditor {
         }
     }
 
-    /// 显式刷新当前目录时清除该目录能力缓存，不影响其它主机或路径的探测结果。
+    /// When the current directory is explicitly refreshed, any cached data in that directory will be cleared. This does not affect the detection results of other hosts or paths.
     ///
     /// @author kongweiguang
     pub(super) fn clear_unsupported_in_directory(&mut self, directory: &FileEndpoint) {
@@ -214,14 +214,14 @@ impl PermissionEditor {
             .retain(|endpoint| super::parent_endpoint(endpoint).as_ref() != Some(directory));
     }
 
-    /// 重置选择快照，下一次绘制从新读到的 FileEntry 恢复真实 mode。
+    /// Reset the selected snapshot. The next rendering will resume from the newly read FileEntry in real mode.
     ///
     /// @author kongweiguang
     pub(super) fn reset_selection(&mut self) {
         self.selected_endpoint = None;
     }
 
-    /// 只对完整 endpoint 做能力缓存查询，避免把一次对象级失败传播到整个主机。
+    /// Only complete endpoints are cached to avoid spreading object-level failures across the entire host.
     ///
     /// @author kongweiguang
     fn is_unsupported(&self, endpoint: &FileEndpoint) -> bool {
@@ -229,7 +229,7 @@ impl PermissionEditor {
     }
 }
 
-/// 根据 endpoint 的文件系统语义拒绝把 Windows 本机 ACL 映射值冒充 POSIX mode。
+/// Rejects mapping Windows native ACL values as POSIX modes, based on the file system semantics of the endpoint.
 ///
 /// @author kongweiguang
 pub(super) fn supports_posix_mode_endpoint(endpoint: &FileEndpoint) -> bool {
@@ -240,9 +240,12 @@ pub(super) fn supports_posix_mode_endpoint(endpoint: &FileEndpoint) -> bool {
 }
 
 impl super::FilesPane {
-    /// 校验完整 octal 草稿；缺失元数据时拒绝猜测，成功由回读呈现，不新增短暂提示条。
-    /// 在途请求始终收尾 busy，只有原目录代次、选择和表单仍匹配时才投影结果，避免迟到回执改写新目标。
-    /// 权限写入后的回读必须重新选中原项目，缺失时保留明确提示。
+    /// Verify the complete octal draft; reject guesses when metadata is missing. If successful, it
+    /// will be presented through read-back, without adding any temporary alerts. Pending requests
+    /// are always marked as busy. Results are only displayed when the original generation,
+    /// selection, and form are still matching, to avoid late acknowledgments that overwrite the new
+    /// target. After writing permissions, read-back must re-select the original item; if it is
+    /// missing, a clear alert should be retained.
     ///
     /// @author kongweiguang
     pub(super) fn apply_permissions(&mut self, cx: &mut Context<Self>) {
@@ -358,7 +361,7 @@ impl super::FilesPane {
     }
 }
 
-/// 将 POSIX 特殊权限位翻译成简短说明，避免用户只能猜测 mode 的前三位含义。
+/// Translate the POSIX special permission bits into concise descriptions. This helps users avoid having to guess the meaning of the first three digits of the mode value.
 ///
 /// @author kongweiguang
 fn special_bits_description(mode: u32) -> String {

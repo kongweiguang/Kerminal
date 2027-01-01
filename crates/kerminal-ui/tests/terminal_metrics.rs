@@ -1,4 +1,4 @@
-//! 终端绘制、鼠标定位和输入法位置共享度量的几何契约。
+//! A geometric contract for the sharing of measurements related to terminal drawing, mouse positioning, and input method positions.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use terminal_metrics::{
     TerminalMetrics, cursor_visible_in_phase, effective_cursor_shape, font_weight,
 };
 
-/// 用模拟的 GPUI 字体清单构造度量，让外置测试验证字体选择而不依赖机器安装内容。
+/// Metrics are calculated using a simulated list of GPUI fonts. This allows external tests to verify the chosen fonts, without relying on the machine’s installed font settings.
 ///
 /// @author kongweiguang
 fn test_metrics(settings: &TerminalSettings) -> TerminalMetrics {
@@ -48,7 +48,7 @@ fn test_metrics(settings: &TerminalSettings) -> TerminalMetrics {
     TerminalMetrics::from_settings(settings, &installed_font_families)
 }
 
-/// 验证 canvas 绘制点与鼠标逆映射使用同一 inset、列宽和行高。
+/// It is verified that the drawing points on the canvas correspond to the same inset size, column width, and row height as those indicated by the mouse position.
 ///
 /// @author kongweiguang
 #[test]
@@ -66,7 +66,7 @@ fn cell_origin_and_point_mapping_share_geometry() {
     );
 }
 
-/// 拒绝落在终端内边距外的指针，避免边缘点击被误算成首行首列。
+/// Reject pointers that fall outside the border of the terminal, to prevent edge clicks from being incorrectly counted as the first row and first column.
 ///
 /// @author kongweiguang
 #[test]
@@ -94,7 +94,7 @@ fn point_mapping_rejects_inset_and_invalid_cell_width() {
     );
 }
 
-/// 确认运行时度量携带动态外观设置，Canvas 不会只保存字号而遗漏字重和光标行为。
+/// It has been confirmed that during runtime, the metrics include dynamic styling information. The Canvas will not only store font size but also consider factors such as font weight and cursor behavior.
 ///
 /// @author kongweiguang
 #[test]
@@ -114,7 +114,7 @@ fn appearance_metrics_follow_terminal_settings() {
     assert!(!metrics.cursor_blink);
 }
 
-/// 按 CSS 候选顺序忽略缺失字体，并保留已安装字体的真实名称与大小写。
+/// According to the CSS preference order, missing fonts are ignored, while the actual names and case of installed fonts remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -130,7 +130,7 @@ fn font_family_uses_first_installed_css_candidate() {
     assert_eq!(metrics.font_family.as_ref(), "SF Mono");
 }
 
-/// 系统字体列表可能包含逗号，完整族名必须先于旧 CSS 回退链解析。
+/// The system font list may contain commas. The full family name must be parsed before the old CSS fallback chain.
 ///
 /// @author kongweiguang
 #[test]
@@ -144,7 +144,7 @@ fn font_family_prefers_exact_installed_name_with_comma() {
     assert_eq!(metrics.font_family.as_ref(), "Family, Mono");
 }
 
-/// 在配置列表全缺失时，只选 GPUI 实际列出的平台等宽候选。
+/// When all the necessary configurations are missing, simply select those platforms listed by GPUI as viable options.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,7 +169,7 @@ fn font_family_uses_installed_platform_monospace_fallback() {
     assert_eq!(metrics.font_family.as_ref(), expected);
 }
 
-/// 已安装清单没有受支持的等宽族时，明确保留 generic monospace 而不挑选比例字体。
+/// When the installed list does not contain any supported monospace fonts, the system automatically reserves space for generic monospace fonts, rather than selecting specific proportional fonts.
 ///
 /// @author kongweiguang
 #[test]
@@ -185,7 +185,7 @@ fn font_family_does_not_substitute_an_unrelated_installed_font() {
     assert_eq!(metrics.font_family.as_ref(), "monospace");
 }
 
-/// 用户默认光标只覆盖未被终端显式设置的形态，DECSCUSR 的当前值始终优先。
+/// By default, the cursor only covers those shapes that have not been explicitly defined by the terminal. The current value of DECSCUSR always takes precedence over other settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -208,7 +208,7 @@ fn configured_cursor_style_yields_to_terminal_style() {
     );
 }
 
-/// 覆盖用户默认、终端显式常亮/闪烁和关闭偏好，避免计时器接入后仍被默认协议值屏蔽。
+/// It overrides the user’s default preferences, as well as any explicit settings for whether the indicator should remain illuminated/flickering, or be turned off. This ensures that the timer function is not suppressed by the default protocol values after it is activated.
 ///
 /// @author kongweiguang
 #[test]

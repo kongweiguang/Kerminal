@@ -1,4 +1,4 @@
-//! 搜索工具纯数据边界回归测试。
+//! Search tools, pure data boundaries, regression testing.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_ui::features::terminal_tools::{
     normalized_text_segments, selection_from_viewport_drag, validate_terminal_link,
 };
 
-/// 命令块右栏遵循设置开关，打开后也只展示真实存在的命令块。
+/// The right rail follows the settings. Once enabled, only the actual command blocks will be displayed.
 #[test]
 fn command_block_timeline_requires_policy_and_real_blocks() {
     assert!(!command_block_timeline_visible(false, false));
@@ -21,7 +21,7 @@ fn command_block_timeline_requires_policy_and_real_blocks() {
     assert!(command_block_timeline_visible(true, true));
 }
 
-/// OSC 8 外链只允许 HTTP(S)，并拒绝凭据和控制字符注入。
+/// The OSC 8 external links only allow HTTP(S) requests. Injection of credentials and control characters is prohibited.
 #[test]
 fn osc8_link_accepts_only_public_http_schemes_without_credentials() {
     let link = validate_terminal_link("https://example.com/docs?q=gpui").unwrap();
@@ -45,7 +45,7 @@ fn osc8_link_accepts_only_public_http_schemes_without_credentials() {
     );
 }
 
-/// 关键词偏移按 UTF-8 字符边界合并，避免高亮分段切坏中文字符。
+/// Key words are merged according to UTF-8 character boundaries, afin to prevent any damage to Chinese characters caused by highlighting segments.
 #[test]
 fn text_highlights_are_merged_and_never_split_utf8_characters() {
     let text = "A你好B";
@@ -95,7 +95,7 @@ fn text_highlights_are_merged_and_never_split_utf8_characters() {
     );
 }
 
-/// 画布 cell 位置映射到稳定的绝对终端行号并限制越界列。
+/// The position of each cell on the canvas is mapped to a stable absolute row number, and any out-of-range column positions are restricted.
 #[test]
 fn viewport_drag_maps_rows_to_absolute_lines_and_clamps_columns() {
     let rows = [
@@ -148,7 +148,7 @@ fn viewport_drag_maps_rows_to_absolute_lines_and_clamps_columns() {
     );
 }
 
-/// 拖动跨 scrollback 变化仍绑定按下时的绝对行号，异会话结束和单击都不能伪造选择。
+/// The change in the session after dragging still remains bound to the absolute line number at the time of pressing. No selection can be forged even when the session ends or a click is made.
 #[test]
 fn selection_drag_state_keeps_absolute_anchor_across_scrollback_changes() {
     let session = SessionId::new();

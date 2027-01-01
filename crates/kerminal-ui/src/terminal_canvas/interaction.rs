@@ -1,11 +1,11 @@
-//! 终端指针交互的 cell 命中映射，不从 UTF-8 文本宽度猜测终端列。
+//! Cell hit mapping for terminal pointer interactions; never guesses terminal columns from UTF-8 text width.
 //!
 //! @author kongweiguang
 
 use crate::features::terminal_tools::selection::ViewportCell;
 use kerminal_terminal::snapshot::TerminalRow;
 
-/// 将列夹在网格内并要求 viewport 行真实存在，稀疏 damage 快照不猜测绝对行号。
+/// Clamps the column within the grid and requires the viewport row to actually exist; sparse damage snapshots do not guess absolute row numbers.
 ///
 /// @author kongweiguang
 pub(crate) fn clamp_viewport_cell(
@@ -24,7 +24,7 @@ pub(crate) fn clamp_viewport_cell(
     })
 }
 
-/// 普通单击只记录清除意图，延迟到 MouseUp 核验后提交，避免覆盖随后形成的新选区。
+/// A plain click only records the intent to clear, deferred until verified on MouseUp, so it cannot overwrite a new selection formed in the meantime.
 ///
 /// @author kongweiguang
 pub(crate) fn should_defer_selection_clear_on_mouse_down(
@@ -34,7 +34,7 @@ pub(crate) fn should_defer_selection_clear_on_mouse_down(
     plain_single_left_click && has_selection
 }
 
-/// 只有按下与抬起都保持显式修饰键且单击时，才把终端点击解释为打开链接。
+/// A terminal click is only interpreted as opening a link when both press and release hold the explicit modifier keys and it is a single click.
 ///
 /// @author kongweiguang
 pub(crate) fn allows_osc8_click(

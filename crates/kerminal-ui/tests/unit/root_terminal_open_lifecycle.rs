@@ -1,4 +1,4 @@
-//! 生命周期 watcher 的异步回执按请求票据和服务代次排序。
+//! The asynchronous notifications of the lifecycle watcher are sorted by request ID and service generation.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::root::terminal_open::{
     lifecycle_retains_terminal_history, register_lifecycle_context_request,
 };
 
-/// 用实际 UI session owner 测试异步回执是否仍对应同一个 pane。
+/// Test whether the asynchronous notification system still maintains the same interface for the actual UI session owner.
 ///
 /// @author kongweiguang
 fn test_owner() -> SessionOwner {
@@ -24,7 +24,7 @@ fn test_owner() -> SessionOwner {
     }
 }
 
-/// 重启完成后，旧 Running 与 Starting 查询都不能抢占新 Running 请求或撤销新绑定。
+/// After the restart is completed, neither of the previous “Running” or “Starting” entries will be able to preempt the new “Running” requests or cancel any newly established bindings.
 ///
 /// @author kongweiguang
 #[test]
@@ -42,7 +42,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
     );
     let old_context_generation = 7;
 
-    // restart 开始时使先前 Running 查询失效；Starting 查询可能仍在异步执行。
+    // When restarting, all previously running queries will be terminated. Note that some queries may still be executing asynchronously.
     requests.remove(&session_id);
     let starting_ticket = register_lifecycle_context_request(
         &mut request_generation,
@@ -51,7 +51,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
         owner.clone(),
     );
 
-    // restart 完成时再失效在途 Starting 查询，然后处理新的 Running 观察。
+    // Wait until the restart is complete, then disable the ongoing processes. Next, initiate new queries, and handle any newly detected running processes accordingly.
     requests.remove(&session_id);
     let current_service_generation = 8;
     let running_ticket = register_lifecycle_context_request(
@@ -61,7 +61,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
         owner.clone(),
     );
 
-    // Ok(Some)、Ok(None)、Err 都在结果分支之前经过同一个票据门，旧回执无权修改 handler/status。
+    // Whether it’s Ok(Some), Ok(None), or Err, all of them pass through the same ticket gate before reaching the result branch. The old receipts don’t have the right to modify the handler/status settings.
     for _result_kind in ["context", "empty", "error"] {
         assert!(!lifecycle_context_request_is_current(
             requests.get(&session_id),
@@ -80,7 +80,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
         &owner,
     ));
 
-    // 旧 generation 不可覆盖 restart 后的输入 binding；初次创建尚无观察时则仍可安装。
+    // The input bindings from the previous generation cannot be overwritten after a restart. If the system is just created and there are no existing observations yet, then the bindings can still be installed.
     assert!(!lifecycle_context_generation_is_current(
         old_context_generation,
         Some(current_service_generation),
@@ -92,7 +92,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
     assert!(lifecycle_context_generation_is_current(1, None));
 }
 
-/// 输出补查只随当前票据消化，换代后旧回执和旧输出标记都不能接管新请求。
+/// The output processing is only carried out for the current ticket. After the replacement, both the old acknowledgment and the old output markers will no longer be able to handle new requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -134,7 +134,7 @@ fn newer_lifecycle_request_fences_the_initial_ready_ticket() {
     assert_eq!(requests[&session_id].output_during_lookup, Some(false));
 }
 
-/// Exited/Failed 保留只读历史，进入清理或终态后必须释放可操作的视口绑定。
+/// The “Exited” and “Failed” states retain a read-only status. After entering the cleanup or final state, it is necessary to release any operational viewport bindings.
 ///
 /// @author kongweiguang
 #[test]

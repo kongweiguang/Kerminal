@@ -1,4 +1,4 @@
-//! Windows 工作区标题栏；系统控件 hit area 与可交互工作区内容互不覆盖。
+//! Windows workspace title bar; system control hit areas and interactive workspace content never overlap.
 //!
 //! @author kongweiguang
 
@@ -16,8 +16,8 @@ const TITLE_BAR_HEIGHT: f32 = 36.0;
 const WINDOW_CONTROL_WIDTH: f32 = 34.0;
 const TITLE_BAR_DRAG_WIDTH: f32 = 64.0;
 
-/// 标题栏与 36px Tab 行统一高度；顺序为 `[左侧与标签] [64px 保底拖动区] [顶栏右侧图标] [系统窗口按钮]`，
-/// 既保证 64px 拖动区与系统按钮互不覆盖，又让顶栏右侧图标紧贴最小化按钮左侧排布。
+/// The title bar shares its height with the 36px tab row; the order is `[left side with tabs] [64px minimum drag region] [top-right icons] [system window buttons]`,
+/// which guarantees the 64px drag region and system buttons never overlap, while keeping the top-right icons flush against the left side of the minimize button.
 ///
 /// @author kongweiguang
 pub(crate) fn windows_workbench_title_bar(
@@ -53,7 +53,7 @@ pub(crate) fn windows_workbench_title_bar(
         .into_any_element()
 }
 
-/// 按平台能力只生成可用系统按钮；读屏名称留在控件上，窗口操作继续交给 Windows 原生 hit area。
+/// Only generates the system buttons available on the platform; screen reader names stay on the controls, and window operations remain delegated to the Windows native hit area.
 ///
 /// @author kongweiguang
 fn windows_window_controls(window: &Window, theme: ThemeTokens) -> AnyElement {
@@ -112,7 +112,7 @@ fn windows_window_controls(window: &Window, theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// 为单个系统按钮保留独立 hit area 并提供无障碍名称，避免与可交互 Tab 内容抢占命中或失去读屏标识。
+/// Reserves an independent hit area for each system button and provides an accessibility name, avoiding hit-test contention with interactive tab content or loss of the screen reader label.
 ///
 /// @author kongweiguang
 fn windows_window_control(

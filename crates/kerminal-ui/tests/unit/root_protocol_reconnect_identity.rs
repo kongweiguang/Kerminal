@@ -1,4 +1,4 @@
-//! 终端重连的身份绑定、generation 与 pane 关闭竞争契约。
+//! Disabling the competition for identity binding, generation, and pane when the terminal reconnects to the contract.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_domain::{
     sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, TelnetSessionTarget},
 };
 
-/// 每种 transport 的请求前后校验都绑定精确 session、UI owner、target 和 generation。
+/// The validation processes for each type of transport are associated with precise information regarding the session, UI owner, target, and generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn reconnect_validation_binds_every_transport_identity_and_generation() {
     }
 }
 
-/// pane 关闭或替换时取消旧 attempt；其迟到回执不能接管新 pane 的同 ID 终端。
+/// When the pane is closed or replaced, the old attempt is canceled. The late receipt cannot take over the terminal with the same ID as the new pane.
 ///
 /// @author kongweiguang
 #[test]

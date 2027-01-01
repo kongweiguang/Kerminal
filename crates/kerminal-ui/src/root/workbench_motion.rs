@@ -1,4 +1,4 @@
-//! 工作台短过渡只改变绘制透明度，真实面板与终端布局仍使用最终状态。
+//! Short workbench transitions only change paint opacity; real panels and the terminal layout always use the final state.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use gpui_kit::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use crate::theme::UI_TRANSITION_DURATION as TRANSITION_DURATION;
 use crate::ui_motion::motion_allowed;
 
-/// 仅保存布局已决定的可见性，动画进度不能反向影响空间预算或面板归属。
+/// Only stores the visibility already decided by layout; animation progress must never feed back into space budgeting or panel ownership.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct MotionTargets {
     pub(super) sidebar: bool,
@@ -20,7 +20,7 @@ pub(super) struct MotionTargets {
     pub(super) compact_panels: bool,
 }
 
-/// 视觉进度可以中途反向，但不持有面板、焦点句柄或可交互内容。
+/// Visual progress may reverse mid-flight, but it holds no panels, focus handles or interactive content.
 #[derive(Clone, Copy, Debug)]
 struct Transition {
     visible: bool,
@@ -29,7 +29,7 @@ struct Transition {
 }
 
 impl Transition {
-    /// 初始状态直接落到实际面板，避免应用启动或首次布局时闪现。
+    /// The initial state lands directly on the actual panel, avoiding a flash during app startup or first layout.
     fn settled(visible: bool) -> Self {
         Self {
             visible,
@@ -38,7 +38,7 @@ impl Transition {
         }
     }
 
-    /// 用当前采样值反向，避免快速连续开关从旧端点重新开始。
+    /// Reverses from the current sampled value, so rapid successive toggles do not restart from the old endpoint.
     fn set_visible(&mut self, visible: bool, now: Instant, animate: bool) {
         if !animate {
             *self = Self::settled(visible);
@@ -49,7 +49,7 @@ impl Transition {
         }
     }
 
-    /// 平滑曲线只影响绘制；进度绝不作为可拖动尺寸或终端网格的输入。
+    /// The easing curve only affects painting; progress is never an input to draggable sizes or the terminal grid.
     fn value(self, now: Instant) -> f32 {
         let target = if self.visible { 1.0 } else { 0.0 };
         let Some(started_at) = self.started_at else {
@@ -61,14 +61,14 @@ impl Transition {
         self.from + (target - self.from) * eased
     }
 
-    /// 完成后不再请求帧；系统关闭动画时也不会留下计时器。
+    /// No more frames are requested after completion; when the system disables animations no timer is left behind either.
     fn is_running(self, now: Instant) -> bool {
         self.started_at
             .is_some_and(|started| now.saturating_duration_since(started) < TRANSITION_DURATION)
     }
 }
 
-/// 每个通道只返回透明度，调用者使用实际可见性决定真实面板是否挂载。
+/// Each channel only returns an opacity; callers use the actual visibility to decide whether the real panel is mounted.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MotionFrame {
     pub(super) sidebar: f32,
@@ -77,7 +77,7 @@ pub(super) struct MotionFrame {
     pub(super) tool_drawer: f32,
 }
 
-/// 逐帧通知归属于这个轻量 Entity，而不是把动画状态写回工作台布局。
+/// Per-frame notification belongs to this lightweight entity instead of writing animation state back into the workbench layout.
 #[derive(Default)]
 pub(super) struct WorkbenchMotion {
     targets: Option<MotionTargets>,
@@ -86,7 +86,7 @@ pub(super) struct WorkbenchMotion {
 }
 
 impl WorkbenchMotion {
-    /// 只在可见目标变化时读取 Windows 偏好，避免在连续帧中同步访问系统设置。
+    /// Only reads the Windows preference when the visible target changes, avoiding synchronous access to system settings across consecutive frames.
     pub(super) fn update_targets(
         &mut self,
         targets: MotionTargets,
@@ -98,7 +98,7 @@ impl WorkbenchMotion {
         self.update_at(targets, Instant::now(), self.allow_motion && !reduce_motion)
     }
 
-    /// 响应式断点切换属于窗口布局变化，直接落到结果而不在拖动窗口时制造额外过渡。
+    /// Responsive breakpoint switches count as window layout changes and land directly on the result, rather than manufacturing extra transitions while the window is dragged.
     fn update_at(
         &mut self,
         targets: MotionTargets,
@@ -132,7 +132,7 @@ impl WorkbenchMotion {
 }
 
 impl Render for WorkbenchMotion {
-    /// 单独请求短暂的视觉帧；该节点不绘制内容，也不创建命中区域或改变布局。
+    /// Requests short-lived visual frames independently; this node paints no content and creates neither hit regions nor layout changes.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.reduce_motion()
             && self.transitions.is_some_and(|transitions| {
@@ -147,7 +147,7 @@ impl Render for WorkbenchMotion {
     }
 }
 
-/// 测试反向、中断和无动画状态；系统偏好读取由共享动效模块统一提供。
+/// Tests reversal, interruption and the no-animation state; system preference reads are provided uniformly by the shared motion module.
 #[cfg(test)]
 #[path = "../../tests/unit/workbench_motion.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-//! 验证 `SettingSection`、`SettingRow`、`FormBuilder` 的 `56rem` 限宽与错误提示渲染契约。
+//! Verify the `56rem` limit on the widths of `SettingSection`、`SettingRow` and `FormBuilder`, as well as the error messages in the render contract.
 //!
 //! @author kongweiguang
 
@@ -51,7 +51,7 @@ impl Render for SettingsFormHarness {
     }
 }
 
-/// 宽窗下设置表单容器严格受 `56rem` 上限约束，且 `SETTINGS_CONTENT_MAX_WIDTH` 随 `rem` 缩放。
+/// The placement of form containers under wide windows is strictly limited by the upper bound set by `56rem`. Additionally, `SETTINGS_CONTENT_MAX_WIDTH` scales accordingly with `rem`.
 #[gpui_kit::test]
 fn settings_container_respects_56rem_max_width(app: &mut TestAppContext) {
     app.update(crate::init);

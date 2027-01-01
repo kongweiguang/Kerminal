@@ -1,4 +1,4 @@
-//! 一次性密码的键盘交互、粘贴边界和事件回归。
+//! One-time password keyboard interaction, paste boundaries, and event regression.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 
 use super::*;
 
-/// 使用真实窗口焦点与键盘事件，避免仅测试内部密码缓冲而遗漏交互接线。
+/// Uses real window focus and keyboard events, avoiding tests of only the internal password buffer that miss interaction wiring.
 fn mount(app: &mut TestAppContext) -> (Entity<RdpPasswordInput>, &mut VisualTestContext) {
     app.update(gpui_kit::init);
     let slot = Rc::new(RefCell::new(None));
@@ -27,7 +27,7 @@ fn mount(app: &mut TestAppContext) -> (Entity<RdpPasswordInput>, &mut VisualTest
     (input, visual)
 }
 
-/// 粘贴过滤控制字符并按完整 UTF-8 字符限长；Escape 清空，Enter 只发一次提交事件。
+/// Paste filters control characters and caps length at full UTF-8 characters; Escape clears, Enter emits the submit event exactly once.
 #[gpui_kit::test]
 fn rdp_password_keyboard_paste_clear_and_submit(app: &mut TestAppContext) {
     let (input, visual) = mount(app);
@@ -57,7 +57,7 @@ fn rdp_password_keyboard_paste_clear_and_submit(app: &mut TestAppContext) {
     assert!(events.try_recv().is_err());
 }
 
-/// 超长粘贴不扩容或截断 UTF-8；丢弃的内容不会被追加到下一次密码。
+/// Overlong paste neither grows the buffer nor truncates UTF-8; dropped content is never appended to the next password.
 #[gpui_kit::test]
 fn rdp_password_paste_is_bounded_on_character_boundary(app: &mut TestAppContext) {
     let (input, visual) = mount(app);

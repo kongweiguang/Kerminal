@@ -1,4 +1,4 @@
-//! 主机文件宿主只拥有导航与浏览实体，正文由共享编辑器唯一持有。
+//! The host only possesses navigation and browsing capabilities; the actual content is uniquely held by the shared editor.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ mod restore;
 #[path = "../../tests/unit/root_host_file_workspace.rs"]
 mod tests;
 
-/// 替换路径而保留真实文件系统身份，临时容器不能被持久描述降级成本机。
+/// By replacing the path with a temporary one while retaining the actual file system identity, it’s possible to reduce the cost of using a container that can only be used temporarily.
 fn endpoint_at_path(anchor: &FileEndpoint, path: &str) -> AppResult<FileEndpoint> {
     if path.is_empty() || path.chars().any(char::is_control) {
         return Err(AppError::invalid("文件工作区路径为空或包含控制字符"));
@@ -49,7 +49,7 @@ fn endpoint_at_path(anchor: &FileEndpoint, path: &str) -> AppResult<FileEndpoint
     })
 }
 
-/// 本机路径必须无损持久化，不借远端 POSIX 规则重新解释。
+/// The local path must be preserved in a way that preserves its original state, without needing to be redefined through remote POSIX rules.
 fn endpoint_path(endpoint: &FileEndpoint) -> AppResult<String> {
     match endpoint {
         FileEndpoint::Local { path } => path
@@ -62,7 +62,7 @@ fn endpoint_path(endpoint: &FileEndpoint) -> AppResult<String> {
     }
 }
 
-/// 旧来源别名只参与查询，首项固定为新任务真实所属的宿主；关闭时复用冻结描述而非运行态。
+/// The old source alias is only used for querying purposes. The first item is always the host to which the new task actually belongs. When disabled, the frozen description is reused instead of the running state.
 pub(in crate::root) fn workspace_origins(
     id: &TabId,
     state: &FileWorkspaceState,
@@ -78,7 +78,7 @@ pub(in crate::root) fn workspace_origins(
 }
 
 impl WorkspaceFileRuntime {
-    /// 待恢复和失败宿主也参与文件系统去重，不能因尚未 Ready 产生第二个连接页。
+    /// Both restored and failed hosts also participate in the file system deduplication process. Therefore, a second connection page cannot be generated before it is ready.
     pub(in crate::root) fn host_workspace_for_endpoint(
         &self,
         endpoint: &FileEndpoint,
@@ -92,7 +92,7 @@ impl WorkspaceFileRuntime {
         })
     }
 
-    /// 临时目标优先真实端点，持久恢复只从明确目标推导，不借活动终端兜底。
+    /// Temporary targets are given priority over real endpoints. Persistent recovery is only derived from explicit targets, without relying on temporary terminals as a fallback option.
     pub(in crate::root) fn host_workspace_anchor(&self, id: &TabId) -> Option<FileEndpoint> {
         let runtime = self.tabs.get(id)?;
         let WorkspaceSessionTab::FileWorkspace { target, state, .. } = &runtime.tab else {
@@ -111,7 +111,7 @@ impl WorkspaceFileRuntime {
         workspace_file_endpoint_parts(target, item.path(), source).ok()
     }
 
-    /// 文档键和宿主键使用不同索引，迁移沿用旧 ID 时不会覆盖宿主资源。
+    /// The document key and host key use different indexes. When migration is performed using the old IDs, the host resources will not be overwritten.
     pub(in crate::root) fn host_document_endpoint(
         &self,
         owner: &TabId,
@@ -127,7 +127,7 @@ impl WorkspaceFileRuntime {
             return None;
         };
         let anchor = self.host_workspace_anchor(owner)?;
-        // 明确协议来源不能被工作区聚合抹掉，损坏描述不得借宿主端点换协议读取。
+        // The source of the protocol cannot be erased by the workspace. Damaged descriptions cannot be read through the host endpoint to change the protocol.
         if (*source == WorkspaceFileSource::Sftp && !matches!(anchor, FileEndpoint::Remote { .. }))
             || (*source == WorkspaceFileSource::Container
                 && !matches!(anchor, FileEndpoint::Container { .. }))
@@ -137,7 +137,7 @@ impl WorkspaceFileRuntime {
         endpoint_at_path(&anchor, path).ok()
     }
 
-    /// 目录活动时不暴露隐藏文档为当前文件，避免保存和上下文动作作用于错误对象。
+    /// During directory activities, hidden documents should not be displayed as current files. This helps prevent issues related to saving and other contextual actions affecting the correct objects.
     pub(in crate::root) fn host_active_document(&self, owner: &TabId) -> Option<FileEndpoint> {
         let WorkspaceSessionTab::FileWorkspace { state, .. } = &self.tabs.get(owner)?.tab else {
             return None;
@@ -145,8 +145,9 @@ impl WorkspaceFileRuntime {
         self.host_document_endpoint(owner, state.active_item_id.as_ref()?)
     }
 
-    /// 目录活动时给宿主上下文行提供完整端点；锚点或路径无效时宁可不画，也不能把
-    /// 另一个目录或文档目标冒充成当前选择。
+    /// When the directory is active, provide a complete endpoint for the host context line. If the
+    /// anchor point or path is invalid, it is better not to draw it at all, and never pretend
+    /// another directory or document target as the current selection.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn host_active_directory_endpoint(
@@ -165,7 +166,7 @@ impl WorkspaceFileRuntime {
         endpoint_at_path(&self.host_workspace_anchor(owner)?, path).ok()
     }
 
-    /// 关闭宿主核对全部文档，不能只给当前文档执行脏稿保护。
+    /// Disable the host function to check all documents. It is not possible to apply dirty draft protection only for the current document.
     pub(in crate::root) fn host_document_endpoints(&self, owner: &TabId) -> Vec<FileEndpoint> {
         let Some(WorkspaceFileTabRuntime {
             tab: WorkspaceSessionTab::FileWorkspace { state, .. },
@@ -181,7 +182,7 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 浏览器从保留的目录初始化，不跟随每一次内部文件激活。
+    /// The browser initializes from a reserved directory, rather than relying on the internal files whenever they are activated.
     pub(in crate::root) fn host_browser_target(
         &self,
         owner: &TabId,
@@ -198,8 +199,10 @@ impl WorkspaceFileRuntime {
         Some((endpoint, runtime.external_target_lease.clone()))
     }
 
-    /// 每次成功打开都替换交接资格；来源不可快照时丢弃旧值，不能把它冒充本次操作。
-    /// 快照只随当时的活动文档和宿主目录有效，避免延迟挂载时重放此前的导航。
+    /// Each successful opening replaces the previous ownership; when the source is not a snapshot,
+    /// the old value is discarded, and it cannot be used for this operation. The snapshot is only
+    /// valid for the active documents and host directories at that time, to avoid replaying
+    /// previous navigation during delayed mounting.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn replace_right_browser_context(
@@ -226,7 +229,7 @@ impl WorkspaceFileRuntime {
         );
     }
 
-    /// 快照只在原文档和宿主目录仍适用时消费；其余情况一次性丢弃，不能覆盖后续用户操作。
+    /// The snapshot is only consumed when the original document and the host directory are still valid. In other cases, it is discarded permanently and cannot be overwritten by subsequent user operations.
     ///
     /// @author kongweiguang
     pub(in crate::root) fn take_right_browser_context(
@@ -245,7 +248,7 @@ impl WorkspaceFileRuntime {
         Some(handoff.snapshot)
     }
 
-    /// 顶层关闭必须收拢全部内部目录，不能只检查当前显示的一页。
+    /// When the top-level folder is closed, all internal directories must be collapsed. It’s not possible to only check the page that is currently displayed.
     pub(in crate::root) fn host_directory_panes(&self, owner: &TabId) -> Vec<Entity<FilesPane>> {
         self.directories
             .iter()
@@ -254,7 +257,7 @@ impl WorkspaceFileRuntime {
             .collect()
     }
 
-    /// 右栏与关闭门禁使用同一来源集合，不因当前文件切换遗漏旧恢复材料。
+    /// The right rail and the gate use the same source collection, ensuring that old recovery materials are not missed during the switching between files.
     pub(in crate::root) fn host_transfer_origins(&self, owner: &TabId) -> Vec<TransferOrigin> {
         match self.tabs.get(owner).map(|runtime| &runtime.tab) {
             Some(WorkspaceSessionTab::FileWorkspace { state, .. }) => {
@@ -264,7 +267,7 @@ impl WorkspaceFileRuntime {
         }
     }
 
-    /// controller 提交后再安装投影，既有正文和目录实体不随标签切换重建。
+    /// After the controller completes the submission, the projection will be installed. In this way, both the main text and the directory structure remain unchanged, even when the tags are switched.
     fn install_host_descriptor(
         &mut self,
         tab: WorkspaceSessionTab,
@@ -276,7 +279,7 @@ impl WorkspaceFileRuntime {
         let selection = |tab: &WorkspaceSessionTab| match tab {
             WorkspaceSessionTab::FileWorkspace { state, .. } => {
                 state.active_item_id.as_ref().and_then(|active| {
-                    // 宿主标签带只渲染文档，滚动索引必须使用文档序号，目录项不应把索引顶偏。
+                    // The host tag only renders documents. Scroll indexing must use document numbers, and directory items should not offset the index.
                     state
                         .items
                         .iter()
@@ -293,7 +296,7 @@ impl WorkspaceFileRuntime {
             .and_then(|runtime| selection(&runtime.tab));
         let next = selection(&tab);
         let scroll = self.host_tab_scroll_handles.entry(id.clone()).or_default();
-        // 只随显式活动项/顺序改变申请显露，普通投影不抢用户的手动滚动。
+        // It only changes the order in which items are displayed when the application needs to be shown. In general, projections do not interfere with the user’s manual scrolling behavior.
         if previous != next
             && let Some((_, index)) = next
         {

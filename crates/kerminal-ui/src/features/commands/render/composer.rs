@@ -1,4 +1,4 @@
-//! 交互式命令草稿、建议和广播确认。
+//! Interactive commands, suggestions, and broadcast confirmations.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::commands::CommandSuggestionActivation;
 use super::super::CommandsView;
 
 impl CommandsView {
-    /// 命令始终对应顶栏显示的 session；输入与提交共享首行，次级操作放在可换行的第二行，给历史列表留出空间。
+    /// The commands are always associated with the session displayed in the top bar. The input and submission operations are placed on the first line, while the secondary operations can be written on the second line, allowing space to be reserved for the history list.
     ///
     /// @author kongweiguang
     pub(super) fn render_composer(
@@ -256,8 +256,10 @@ impl CommandsView {
         panel
     }
 
-    /// 草稿使用完整替换文本；suffix 仅供终端行尾追加，二者叠加会重复历史命令尾部。
-    /// 危险候选也只填入草稿，必须由用户另行提交。
+    /// In the draft, the entire text is replaced with the substituted value. The “suffix” can only
+    /// be added at the end of each line. When these two elements are combined, it will result in
+    /// duplicate commands at the end of the history list. Any potentially dangerous candidates also
+    /// need to be entered in the draft form; they must be submitted by the user separately.
     pub(super) fn accept_suggestion(
         &mut self,
         id: String,

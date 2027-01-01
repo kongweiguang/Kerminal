@@ -1,4 +1,4 @@
-//! Option-as-Meta 对输入法按键优先级的纯策略契约。
+//! A pure strategy contract that determines the priority of input method keys in Option-as-Meta.
 //!
 //! @author kongweiguang
 
@@ -18,8 +18,10 @@ struct TerminalTabHarness {
 }
 
 impl Render for TerminalTabHarness {
-    /// 复用生产按键上下文与 Kit Root：终端画布无条件挂载输入上下文，外部控件与覆盖层作为兄弟节点，
-    /// 避免首帧聚焦切换时因条件上下文延迟一帧导致 Tab 逃逸或 Ctrl+C 被 Root 劫持。
+    /// Reuse the production button context and Kit Root: The terminal canvas mounts the input
+    /// context unconditionally. External controls and overlay layers act as sibling nodes,
+    /// preventing tab escapes or Ctrl+C being hijacked by the Root due to conditional context
+    /// delays during the first frame of focus switching.
     ///
     /// @author kongweiguang
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -54,7 +56,7 @@ impl Render for TerminalTabHarness {
     }
 }
 
-/// Tab/Shift+Tab 必须到达画布且保持焦点；子控件聚焦后同一按键恢复 Kit 导航。
+/// Tab/Shift+Tab must reach the canvas and maintain focus; when a child control is focused, pressing the same key will restore Kit navigation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -62,7 +64,7 @@ fn tab_stays_in_focused_terminal_but_controls_keep_navigation(cx: &mut TestAppCo
     assert_terminal_tab_routing(cx, false);
 }
 
-/// 同一个输入上下文进入紧凑抽屉后仍优先交给 PTY，外部按钮继续支持可访问的键盘导航。
+/// After entering the compact drawer from the same input context, the request is still prioritized and sent to PTY. External buttons continue to support keyboard navigation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -70,7 +72,7 @@ fn compact_drawer_focus_trap_does_not_consume_terminal_tab(cx: &mut TestAppConte
     assert_terminal_tab_routing(cx, true);
 }
 
-/// 两种宿主共用完整分派断言，不以直接调用 key handler 绕过 Kit 的全局 Tab 动作。
+/// Both hosts share the complete distribution assertion, and do not use direct calls to the key handler to bypass the Kit's global Tab action.
 ///
 /// @author kongweiguang
 fn assert_terminal_tab_routing(cx: &mut TestAppContext, in_drawer: bool) {
@@ -95,7 +97,7 @@ fn assert_terminal_tab_routing(cx: &mut TestAppContext, in_drawer: bool) {
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view: Entity<TerminalTabHarness> = returned.borrow_mut().take().unwrap();
-    // 仅完成初始首绘，聚焦到 terminal 后不再强制额外重绘：验证无条件 key_context 彻底消除首帧逃逸。
+    // Only the initial rendering is completed. Once the focus is on the terminal, no additional rendering is required. Verify that the unconditional key_context completely eliminates frame skipping in the first frame.
     visual.update(|window, app| {
         window.draw(app).clear(app);
         let focus = view.read(app).terminal.clone();
@@ -132,7 +134,7 @@ fn assert_terminal_tab_routing(cx: &mut TestAppContext, in_drawer: bool) {
     });
 }
 
-/// 只有实际输入包装器在 macOS 设置开启且按下 Option 时覆盖 IME 优先路由，其它情形仍委托原 handler。
+/// Only when the packaging tool is enabled in macOS settings and the Option key is pressed, will the IME’s priority routing be overridden. In other cases, the original handler will still be used.
 ///
 /// @author kongweiguang
 #[test]
@@ -146,7 +148,7 @@ fn registered_wrapper_overrides_ime_only_for_enabled_macos_option() {
     assert_eq!(disabled.ime_override_for_option(true, true), None);
 }
 
-/// 终端画布输入处理器始终禁用 macOS 长按字符弹层，避免长按 hjkl 等按键中断重复。
+/// The terminal canvas input processor always disables the popover that appears when you hold down a character on macOS, to prevent interruptions from repeated presses of keys like hjkl.
 ///
 /// @author kongweiguang
 #[test]

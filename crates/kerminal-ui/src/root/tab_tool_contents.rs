@@ -1,4 +1,4 @@
-//! 标签工具随工作区保活；容器导航按 main 的 host/runtime 作用域保留在 Root。
+//! The tag tools are kept active along with the workspace. Container navigation is retained in the Root directory, following the host/runtime scope defined in main.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ pub(super) struct RetainedTabToolContents {
 }
 
 impl RetainedTabToolContents {
-    /// 切出标签先释放确认并停用读取；容器实体留在 Root，避免同宿主文件 Tab 丢失项目导航。
+    /// When exiting a tag, first release it and disable reading. The container entity remains in the Root directory to prevent losing project navigation due to conflicts with the host's files.
     ///
     /// @author kongweiguang
     fn take_from_root(
@@ -44,7 +44,7 @@ impl RetainedTabToolContents {
         window: &mut Window,
         cx: &mut Context<RootView>,
     ) -> Self {
-        // 切换标签不等同于关闭草稿，也不能让旧弹层下一帧恢复焦点到新标签。
+        // Switching between tabs does not mean closing the draft mode, nor it can restore the focus of the old popover to the new tab in the next frame.
         root.snippet_editor_modal_return_focus = None;
         snippet_editor::sync_visibility(root, false, false, window, cx);
         if let Some(commands) = root.commands_view.clone() {
@@ -56,7 +56,7 @@ impl RetainedTabToolContents {
             view.update(cx, |view, cx| view.set_active(false, cx));
         }
         if let Some(panel) = root.sftp_panel.clone() {
-            // 旧 Tab 的缓存面板不再可见，停用其入场与帧请求；目录读取和传输保持原身份收敛。
+            // The cache panel associated with the old Tab is no longer visible. Its ability to send frames and make requests has been disabled. However, the processes related to directory reading and transmission remain unchanged.
             panel.update(cx, |panel, cx| panel.set_active(false, cx));
             root.sync_file_delete_root_confirmation(panel, false, window, cx);
         }
@@ -67,7 +67,7 @@ impl RetainedTabToolContents {
         }
         let mut operations_subscriptions =
             std::mem::take(&mut root._tool_rail_operations_subscriptions);
-        // 开关集合仍按 Tab；容器详情只由后续 host/runtime 投影决定是否重置。
+        // The switch collection is still updated using the Tab key. Whether the container details are reset or not depends on the decisions made by the subsequent host/runtime projections.
         if let Some(containers) = operations_views.remove(&ToolRailToolId::Containers) {
             root.tool_rail_operations_views
                 .insert(ToolRailToolId::Containers, containers);
@@ -94,7 +94,7 @@ impl RetainedTabToolContents {
         }
     }
 
-    /// 恢复标签已有实体并保留 Root 的容器实体，使同 host/runtime 切换与 main 的稳定挂载一致。
+    /// Restore the existing entity of the tag and retain the container entity of Root, ensuring that switching between the same host/runtime is consistent with the stable mount of main.
     ///
     /// @author kongweiguang
     fn restore_into_root(
@@ -176,7 +176,7 @@ impl RetainedTabToolContents {
 }
 
 impl RootView {
-    /// 按精确 Tab 检查当前及保活工具，避免把隐藏的草稿和未确认操作当作只读缓存。
+    /// Use the Tab key to quickly check the current state of the system and whether any maintenance operations are needed. Avoid treating hidden drafts or unconfirmed changes as read-only cache entries.
     ///
     /// @author kongweiguang
     pub(super) fn window_transfer_tool_blocker(
@@ -187,7 +187,7 @@ impl RootView {
         self.window_tool_blocker(Some(tab_id), cx)
     }
 
-    /// 同一查询也覆盖创建首个标签前保留的面板，防止关闭窗口时丢失无标签草稿。
+    /// The same query also takes care of preserving any panels that existed before the first tag was created. This helps prevent losing any drafts without any tags when the window is closed.
     ///
     /// @author kongweiguang
     pub(super) fn window_tool_blocker(
@@ -246,7 +246,7 @@ impl RootView {
         None
     }
 
-    /// Controller 先提交活动标签，视图随后换挂；过渡期间拒绝向旧实体投影新目标。
+    /// The Controller first submits the activity tags, after which the view becomes inactive. During this transition period, projecting the new target onto the old entities is not allowed.
     ///
     /// @author kongweiguang
     pub(super) fn tab_tool_contents_are_current(&self) -> bool {
@@ -257,7 +257,7 @@ impl RootView {
                 .and_then(|controller| controller.snapshot().active_tab_id.clone())
     }
 
-    /// 所有标签使用同一装配入口和应用服务，分别保留查询、变量与编辑草稿，不复制业务数据。
+    /// All tags use the same interface for interaction and application services. Query results, variables, and draft versions of edited content are stored separately, without any copying of business data being necessary.
     ///
     /// @author kongweiguang
     pub(super) fn create_commands_view(
@@ -288,7 +288,7 @@ impl RootView {
         })
     }
 
-    /// 后台标签可完成自身操作，但迟到事件不得打开当前标签的编辑器或夺取终端焦点。
+    /// Background tags can perform their own operations, but late-running events should not attempt to open the editor for the current tag or take control of the terminal’s focus.
     ///
     /// @author kongweiguang
     pub(super) fn subscribe_commands_view(
@@ -363,7 +363,7 @@ impl RootView {
         )
     }
 
-    /// 隐藏标签中的迟到导航事件不能切换共享编辑器，也不能打开根确认。
+    /// The hidden navigation events related to being late cannot be switched using the shared editor, nor can they be activated through the root confirmation mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn is_cached_sftp_panel(&self, pane: &Entity<FilesPane>) -> bool {
@@ -375,7 +375,7 @@ impl RootView {
         })
     }
 
-    /// 工作区标签变化时换挂既有实体；仅清理已关闭标签的视图缓存。
+    /// When the workspace label changes, the existing entities will be reattached. Only the view cache of tags that have been closed will be cleared.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_tab_tool_contents(

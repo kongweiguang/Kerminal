@@ -1,4 +1,4 @@
-//! SOCKS 代理面板与应用用例之间的 Root 编排边界。
+//! The Root orchestration boundary between the SOCKS proxy panel and use cases of applications.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ use crate::features::operations::proxy_panel::{
 
 use super::{RootView, workspace_runtime::RuntimePanePhase};
 
-/// 同时绑定工作区 pane、目标主机、选中转发与会话 owner，避免结果被转投到新焦点。
+/// It also binds the workspace pane, target host, selected forwarding, and session owner together, ensuring that the results are not transferred to a new focus.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ProxyCurrentScope {
     selected_host_id: Option<HostId>,
@@ -43,14 +43,14 @@ struct ProxyCurrentScope {
     owner: SessionOwner,
 }
 
-/// UI 投影与恢复原 ID 由同一回读构造，避免把凭据或恢复意图放入公共终端 DTO。
+/// The UI projection and the original ID are constructed from the same read-back, thereby avoiding the need to include credentials or recovery intentions in the public terminal DTO.
 #[derive(Clone, Debug)]
 struct ProxyCurrentReadback {
     session: ProxyCurrentSession,
     recovery_forward_id: Option<String>,
 }
 
-/// 在应用执行器尚未给出 token 时也能记住取消，避免快速切 pane 后旧任务仍开始远程探测。
+/// It can remember the cancel operation even when the application executor has not yet issued a token, thereby avoiding the situation where old tasks continue to perform remote detection after panes are quickly switched.
 #[derive(Clone, Default)]
 struct CancellationSlot {
     state: Arc<Mutex<CancellationState>>,
@@ -62,7 +62,7 @@ struct CancellationState {
     token: Option<CancellationToken>,
 }
 
-/// 同一面板最多有当前态读取、未来策略读取及若干带 request id 的操作。
+/// The same panel can handle up to three types of operations: reading data from the current state, reading data based on future strategies, and several operations with request IDs.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum ProxyTaskKey {
     CurrentRead(EntityId),
@@ -71,7 +71,7 @@ enum ProxyTaskKey {
     PanelRequest(EntityId, u64),
 }
 
-/// 异步任务回执由 key 和 generation 双重关联；旧请求不能清除新请求的 pending 状态。
+/// Asynchronous task responses are associated with both a key and a generation number. Old requests cannot override the pending status of new requests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ProxyTaskTicket {
     key: ProxyTaskKey,
@@ -84,7 +84,7 @@ struct ActiveProxyTask {
     cancellation: Option<CancellationSlot>,
 }
 
-/// 同一终端的 shell 回读由一个任务持有，面板仅登记各自的目标快照。
+/// The read-back of the shell on the same terminal is held by one task, and the panel only registers the respective target snapshots.
 struct SharedCurrentRead {
     ticket: ProxyTaskTicket,
     scope: ProxyCurrentScope,
@@ -92,8 +92,10 @@ struct SharedCurrentRead {
     waiters: std::collections::HashMap<EntityId, ProxyCurrentScope>,
 }
 
-/// Root 持有异步回执 generation 和协作取消，不创建第二个代理或终端服务。
-/// 保留首次 SSH 策略的安全结果和不透明一次性重试授权。
+/// Root holds the responsibilities for asynchronous acknowledgment generation and collaborative
+/// cancellation. It does not create any additional proxies or terminal services. The security
+/// results of the initial SSH policy are retained, along with the opaque one-time retry
+/// authorization.
 pub(super) struct InitialProxyNotice {
     pub(super) binding: UiSessionBinding,
     pub(super) message: gpui_kit::SharedString,
@@ -109,7 +111,7 @@ pub(super) struct ProxyRuntime {
 }
 
 impl CancellationSlot {
-    /// 注册执行器发放的 token；若用户已先取消，token 在进入应用用例前立即取消。
+    /// Cancel the token issued by the executor. If the user has already canceled it, the token will be cancelled immediately before entering the application use case.
     fn install(&self, token: CancellationToken) {
         let mut state = self
             .state
@@ -122,7 +124,7 @@ impl CancellationSlot {
         }
     }
 
-    /// 记录取消并唤醒当前应用任务；提交后结果仍由原任务持有并完成必要读回。
+    /// Cancel the record and wake up the current application task; after submission, the result will still be held by the original task, and all necessary readbacks will be completed.
     fn cancel(&self) {
         let mut state = self
             .state
@@ -134,7 +136,7 @@ impl CancellationSlot {
         }
     }
 
-    /// 读取用户取消意图，用于区分明确取消与一般应用错误。
+    /// Read the user's cancellation intention to distinguish between explicit cancellations and general application errors.
     fn is_cancelled(&self) -> bool {
         self.state
             .lock()
@@ -144,7 +146,7 @@ impl CancellationSlot {
 }
 
 impl ProxyRuntime {
-    /// 登记新任务前取消同类旧读取，并使其迟到回执通过 generation 检查失效。
+    /// Cancel any previous reads related to the new task before registration, and ensure that the late receipts fail the generation check.
     fn begin(
         &mut self,
         key: ProxyTaskKey,
@@ -169,26 +171,26 @@ impl ProxyRuntime {
         ProxyTaskTicket { key, generation }
     }
 
-    /// 判断同一个 session 的首次 Ready 策略是否仍在途，阻止重复 ACK 并发启动。
+    /// Determine whether the initial Ready policy for the same session is still in progress, and prevent duplicate ACKs from being sent simultaneously.
     fn is_active(&self, key: &ProxyTaskKey) -> bool {
         self.active.contains_key(key)
     }
 
-    /// 只接受仍对应最新 key 和 generation 的异步结果。
+    /// It only accepts asynchronous results that still correspond to the latest key and generation.
     fn is_current(&self, ticket: &ProxyTaskTicket) -> bool {
         self.active
             .get(&ticket.key)
             .is_some_and(|active| active.generation == ticket.generation)
     }
 
-    /// 完成本轮任务并释放取消槽，避免状态 map 随历史操作增长。
+    /// Complete this round of tasks and release the cancel slot to prevent the state map from growing with historical operations.
     fn finish(&mut self, ticket: &ProxyTaskTicket) {
         if self.is_current(ticket) {
             self.active.remove(&ticket.key);
         }
     }
 
-    /// 用户取消只请求协作停止；保留任务登记让结束回执和 readback 仍有原始所有者。
+    /// Users can cancel the request only to stop the collaboration; tasks remain registered, allowing the original owner to still receive the final confirmation and readback.
     fn cancel_panel_request(&self, panel_id: EntityId, request_id: u64) {
         if let Some(cancellation) = self
             .active
@@ -199,7 +201,7 @@ impl ProxyRuntime {
         }
     }
 
-    /// 移除面板的旧读取观察者；已提交操作仍保留 ticket 等待真实回执。
+    /// Old read observers associated with the panel have been removed. The submitted operations are still recorded in the ticket system, awaiting actual confirmation.
     ///
     /// @author kongweiguang
     fn cancel_stale_current(&mut self, panel_id: EntityId, scope: Option<&ProxyCurrentScope>) {
@@ -222,13 +224,13 @@ impl ProxyRuntime {
                 .get(&key)
                 .and_then(|active| active.cancellation.as_ref())
             {
-                // 保留在途操作的 ticket，取消后仍需消费其最终回执并释放面板 busy 状态。
+                // Keep the in-transit operation tickets. Even after cancellation, the final receipt still needs to be consumed, and the panel’s busy status should be released.
                 cancellation.cancel();
             }
         }
     }
 
-    /// 同一终端只允许一个代理操作，面板的主机或转发选择不能改变 shell 互斥边界。
+    /// Only one proxy operation is allowed per terminal. The choice of host or forwarding method in the panel cannot change the shell’s mutual exclusion boundaries.
     ///
     /// @author kongweiguang
     fn has_current_operation(&self, scope: &ProxyCurrentScope) -> bool {
@@ -243,7 +245,7 @@ impl ProxyRuntime {
         })
     }
 
-    /// 读取期间拒绝过期的菜单事件，避免用户操作抢占正在核对的原终端。
+    /// Rejected expired menu events during the reading process, preventing users from interfering with the ongoing verification process.
     ///
     /// @author kongweiguang
     fn has_current_read(&self, scope: &ProxyCurrentScope) -> bool {
@@ -252,7 +254,7 @@ impl ProxyRuntime {
             .is_some_and(|read| same_proxy_terminal(&read.scope, scope))
     }
 
-    /// 复用同一终端的在途回读；不同面板选择不会触发互相争抢的 shell 探针。
+    /// Read-back from the same terminal; selecting different panels will not trigger conflicts with other shell probes.
     ///
     /// @author kongweiguang
     fn begin_or_join_current_read(
@@ -285,7 +287,7 @@ impl ProxyRuntime {
         Some((ticket, cancellation))
     }
 
-    /// 无面板需要原目标时取消探针；保留批次直到收尾，重入不会与旧租约并发。
+    /// If there is no panel needed, cancel the probe when the original target is available; keep the batch until the cleanup is completed. Reentrancy will not conflict with old leases.
     ///
     /// @author kongweiguang
     fn cancel_unobserved_current_read(&self) {
@@ -296,7 +298,7 @@ impl ProxyRuntime {
         }
     }
 
-    /// 只有当前批次可以分发结果，过期任务不能清除新目标的观察者。
+    /// Only the results of the current batch can be distributed. Tasks that have expired cannot be used to assign new targets.
     ///
     /// @author kongweiguang
     fn finish_current_read(&mut self, ticket: &ProxyTaskTicket) -> Option<SharedCurrentRead> {
@@ -312,7 +314,7 @@ impl ProxyRuntime {
         read
     }
 
-    /// 没有可读主机时停止未来策略读取，已有非取消型 CAS 操作仍等待明确结果。
+    /// Stop reading future policies when no readable hosts are available. Any ongoing non-canceled CAS operations will still wait for a clear outcome.
     fn cancel_future_read(&mut self, panel_id: EntityId) {
         if let Some(active) = self.active.remove(&ProxyTaskKey::FutureRead(panel_id))
             && let Some(cancellation) = active.cancellation
@@ -322,14 +324,14 @@ impl ProxyRuntime {
     }
 }
 
-/// 读取和操作互斥由真实 session owner 决定，不受每个面板的选择影响。
+/// Whether reading and operating resources are allowed depends on the actual session owner, and is not affected by the choices made by each panel.
 ///
 /// @author kongweiguang
 fn same_proxy_terminal(left: &ProxyCurrentScope, right: &ProxyCurrentScope) -> bool {
     left.session_id == right.session_id && left.owner == right.owner
 }
 
-/// 只有运行中的同一 UI owner 的服务观察可用于保留刷新前投影；未知或退出立即失效。
+/// Only services that belong to the same UI owner and are currently running can be used to preserve the state of the projection before it is refreshed. Any services that are unknown or have stopped functioning will cease to work immediately.
 ///
 /// @author kongweiguang
 fn trusted_proxy_refresh_binding(
@@ -343,7 +345,7 @@ fn trusted_proxy_refresh_binding(
         .then_some(binding)
 }
 
-/// 首次尚无服务观察时允许已由用例核实的回执；重连中或观察已换代时禁止回投旧结果。
+/// Allowing rejections that have been verified by use cases when there is no service observation for the first time; prohibiting re-transmission of old results during reconnection or when new results are available.
 ///
 /// @author kongweiguang
 fn proxy_readback_matches_observation(
@@ -358,7 +360,7 @@ fn proxy_readback_matches_observation(
 }
 
 impl Drop for ProxyRuntime {
-    /// Root 退出时协作取消当前和脚本读取；已提交的未来策略 CAS 不在运行中途伪称取消。
+    /// When Root exits, the collaboration cancels the current state and script reading. Future policies that have been submitted will not be canceled during execution.
     fn drop(&mut self) {
         for active in self.active.values() {
             if let Some(cancellation) = active.cancellation.as_ref() {
@@ -368,7 +370,7 @@ impl Drop for ProxyRuntime {
     }
 }
 
-/// 由 controller 的活动 tab/focused pane 解析实际 UI owner；Agent 与后台 session 不会成为代理目标。
+/// The actual UI owner is determined by the controller’s active tab/focused pane. Agents and backend sessions are not considered as potential targets for manipulation.
 fn active_ui_ssh_target(root: &RootView) -> Option<(HostId, SessionId, SessionOwner)> {
     let snapshot = root.workspace_controller.as_ref()?.snapshot();
     let tab_id = snapshot.active_tab_id.as_ref()?;
@@ -404,7 +406,7 @@ fn active_ui_ssh_target(root: &RootView) -> Option<(HostId, SessionId, SessionOw
     ))
 }
 
-/// 建立不可变 current scope；forward 可以为空，但仍用主机与 pane 身份隔离异步读取。
+/// A immutable current scope is created; the `forward` parameter can be left empty. However, asynchronous reading is still performed with isolation between the host and the pane.
 fn current_scope(
     selected_host_id: Option<HostId>,
     selected_forward_id: Option<String>,
@@ -420,7 +422,7 @@ fn current_scope(
     })
 }
 
-/// 将可信 shell tracker 投影为操作门禁；屏幕文字和旧 UI 焦点都不参与能力推断。
+/// Projecting the trusted shell tracker as a gate operation; both screen text and the focus of the old UI do not contribute to the ability inference.
 fn current_availability(context: &TerminalCommandContext) -> ProxyCurrentAvailability {
     match context.availability {
         TerminalCommandAvailability::Available
@@ -439,7 +441,7 @@ fn current_availability(context: &TerminalCommandContext) -> ProxyCurrentAvailab
     }
 }
 
-/// 只有 reconcile 回读能证明已应用、已恢复或从未跟踪时才解锁下一次用户操作。
+/// Only when the read-back operation is successful, indicating that the changes have been applied, restored, or never tracked, can the next user operation be unlocked.
 fn current_application_from_readback(
     request: &CurrentTerminalProxyRequest,
     result: &TerminalProxyReconcileResult,
@@ -467,7 +469,7 @@ fn current_application_from_readback(
     }
 }
 
-/// 恢复/核对请求必须匹配回读出的原转发、完整 owner/generation 和预期状态。
+/// The recovery/check request must match the original forwarding, complete owner/generation, and expected status as read-back.
 ///
 /// @author kongweiguang
 fn current_recovery_request_matches(
@@ -482,7 +484,7 @@ fn current_recovery_request_matches(
         && current.application == expected_application
 }
 
-/// 只有仍持有可恢复事务的回执才携带原 ID；终态删除和代次结束不伪造恢复能力。
+/// Only those who still hold the receipts for recoverable transactions will carry the original ID; final state deletion and the end of a generation do not falsify the ability to recover.
 ///
 /// @author kongweiguang
 fn recovery_forward_id_from_readback(
@@ -507,7 +509,7 @@ fn recovery_forward_id_from_readback(
     }
 }
 
-/// 按 session generation 回读唯一代理事务；无跟踪记录时不依赖各面板选择的转发。
+/// Read-back the unique proxy transactions based on session generation; does not rely on forwarding choices made by each panel when there are no tracking records.
 ///
 /// @author kongweiguang
 async fn read_current_proxy_session(
@@ -551,7 +553,7 @@ async fn read_current_proxy_session(
     {
         return Err(AppError::conflict("代理状态读取期间 SSH 会话已重连"));
     }
-    // 没有活动 forward 也没有唯一应用记录表示 Kerminal 无待核对事务；不伪造 Unknown 状态。
+    // There are no pending forward operations, and there is also no unique application record indicating that Kerminal has any unverified transactions. The “Unknown” status is not being manipulated at all.
     let application = reconciliation
         .as_ref()
         .map_or(ProxyCurrentApplication::NotApplied, |(request, result)| {
@@ -572,8 +574,10 @@ async fn read_current_proxy_session(
     })
 }
 
-/// 将 use case 未应用原因映射到 UI 稳定分类，不向界面泄露低层命令或 transport 文本。
-/// 自动应用/重试只展示结构化安全原因，不把 shell 命令或执行输出放入工作区提示。
+/// Map the reasons for not applying use cases to stable UI categories, avoiding any leakage of
+/// low-level commands or transport text to the interface. Structured security reasons will be
+/// displayed only during automatic application/retry processes, while shell commands or execution
+/// outputs will not be included in the workspace notifications.
 ///
 /// @author kongweiguang
 fn initial_proxy_outcome_message(
@@ -717,7 +721,7 @@ fn unavailable_reason(reason: TerminalProxyUnavailableReason) -> ProxyUnavailabl
     }
 }
 
-/// 丢弃敏感应用细节，只把已知历史写入结果和稳定错误类别展示给用户。
+/// Discard sensitive application details. Only those information that has been confirmed to be accurate and belong to stable error categories will be displayed to users.
 fn history_result(result: &TerminalProxyApplyResult) -> Option<ProxyHistoryResult> {
     match result.history_recorded {
         Some(true) => Some(ProxyHistoryResult::Recorded),
@@ -732,7 +736,7 @@ fn history_result(result: &TerminalProxyApplyResult) -> Option<ProxyHistoryResul
     }
 }
 
-/// 将应用动作和独立 readback 合并为最终回执；部分恢复始终保留用户手动修改的警示。
+/// Merges the apply action and independent read-back into the final receipt; partial recovery always preserves the warning about manual user edits.
 ///
 /// @author kongweiguang
 fn current_operation_status(
@@ -802,7 +806,7 @@ fn current_operation_status(
     }
 }
 
-/// 写回与读取分别核对；读取失败不能伪装为关闭，CAS 失败也不能因同值回读而消失。
+/// Write-back and read operations should be checked separately; a failed read cannot be disguised as a successful close, and a CAS failure cannot be dismissed due to a read-back with the same value.
 ///
 /// @author kongweiguang
 fn future_operation_error(
@@ -835,10 +839,12 @@ fn future_operation_error(
 }
 
 impl RootView {
-    /// 新建 UI SSH pane 首次 Ready 后，按取得的 session generation 应用主机的已保存代理策略。
+    /// After the new UI SSH panel is successfully initialized, apply the saved proxy policies to the host based on the obtained session ID.
     ///
-    /// 只有直接 SSH 且无初始命令的 Ready owner 才进入此用例；异步期间会再次校验绑定，
-    /// 因此切 Tab、关闭 pane 或重连不会把旧策略应用到另一个 session generation。
+    /// Only the Ready owner who connects directly via SSH and has no initial commands will be able
+    /// to enter this use case. During the asynchronous period, the binding will be rechecked again.
+    /// Therefore, switching tabs, closing panes, or reconnecting will not apply the old policy to
+    /// another session generation.
     ///
     /// @author kongweiguang
     pub(super) fn apply_proxy_policy_after_initial_ssh_ready(
@@ -942,7 +948,7 @@ impl RootView {
         task.detach();
     }
 
-    /// 显示自动应用/重试的结构化安全结果，不把未知执行结论当成可重放请求。
+    /// Displays structured security results, including information on whether actions are applied automatically or need to be retried. Unknown execution outcomes are not considered as replayable requests.
     fn record_initial_proxy_attempt(
         &mut self,
         binding: UiSessionBinding,
@@ -982,7 +988,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 重试只能消费 application 按原 session binding 与策略 revision 签发的单次意图。
+    /// Retries allow only the consumption of those single intentions issued by the application, using the original session binding and policy revision.
     pub(super) fn retry_initial_proxy_policy(&mut self, cx: &mut Context<Self>) {
         let Some(mut notice) = self.initial_proxy_notice.take() else {
             return;
@@ -1100,7 +1106,7 @@ impl RootView {
         task.detach();
     }
 
-    /// 确认自动代理结果仍属于同一个 ready SSH pane；新选中 Tab 不会替代其绑定。
+    /// It can be confirmed that the results of the automatic proxy configuration still belong to the same “Ready SSH” panel. The newly selected tab will not replace the previously bound panel.
     pub(super) fn initial_proxy_binding_is_current(&self, binding: &UiSessionBinding) -> bool {
         let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner else {
             return false;
@@ -1129,12 +1135,12 @@ impl RootView {
             (Some(registered), Some(cached)) => registered == binding && cached == binding,
             (Some(registered), None) => registered == binding,
             (None, Some(cached)) => cached == binding,
-            // 普通失焦会暂时撤销 pane handler；不据此改绑重试，opaque application token 仍做代次 CAS。
+            // In the case of a general blur, the pane handler will be temporarily disabled. Without re-binding and retrying, the opaque application token will still function as the generation CAS.
             (None, None) => true,
         }
     }
 
-    /// 面板保留独立选择，指向同一终端时共享一次权威回读。
+    /// The panel retains the ability to make independent selections. When pointing to the same terminal, a single authoritative read-back is shared.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_proxy_panel(&mut self, cx: &mut Context<Self>) {
@@ -1153,7 +1159,7 @@ impl RootView {
         self.proxy_runtime.cancel_unobserved_current_read();
     }
 
-    /// 主运维页持续可用；标签换挂前跳过旧 Ports 实体，避免新 pane 投影清除其原选择。
+    /// The main operation page remains available continuously. Before the tag is changed, the old Ports entities can be skipped, to prevent the new pane from clearing their original selections.
     ///
     /// @author kongweiguang
     fn proxy_panels(&self) -> Vec<Entity<ProxyApplicationPanel>> {
@@ -1170,7 +1176,7 @@ impl RootView {
             .collect()
     }
 
-    /// 脚本审阅结束后仅补做被互斥门禁延后的刷新，普通审阅不额外注入探针。
+    /// After the script review is completed, only those refreshes that were delayed due to the mutually exclusive gate will be performed. Regular reviews do not require additional probes.
     ///
     /// @author kongweiguang
     fn resume_deferred_proxy_refresh(&mut self, cx: &mut Context<Self>) {
@@ -1183,7 +1189,7 @@ impl RootView {
         }
     }
 
-    /// 面板各自核对选择与未来策略，终端回读加入同 session 的共享批次。
+    /// Each panel checks its own selection and future strategies, while the terminal reads-back incorporates the shared batches from the same session.
     ///
     /// @author kongweiguang
     fn refresh_proxy_panel_entity(
@@ -1248,7 +1254,7 @@ impl RootView {
         }
     }
 
-    /// 已确认断开或正在重连时撤销旧投影并暂停探针；首次尚无服务观察仍可读取。
+    /// If the disconnection has been confirmed or reconnection is in progress, the old projection will be revoked and the probe will be paused. This can still be done for the first time without service observation.
     ///
     /// @author kongweiguang
     fn proxy_scope_is_readable(&self, scope: &ProxyCurrentScope) -> bool {
@@ -1272,7 +1278,7 @@ impl RootView {
             .is_none_or(|observation| observation.lifecycle == SessionLifecycle::Running)
     }
 
-    /// 复用重连协调器对生命周期和 generation 的服务观察，禁止重连期间保留旧代理事务。
+    /// The reuse reconnect coordinator monitors services related to the lifecycle and generation. It is prohibited to retain old proxy transactions during reconnection.
     ///
     /// @author kongweiguang
     fn proxy_refresh_binding(&self, scope: &ProxyCurrentScope) -> Option<UiSessionBinding> {
@@ -1290,7 +1296,7 @@ impl RootView {
         )
     }
 
-    /// 回执投影前再次核对重连状态与已观察代次，避免旧读回填入同 ID 的新会话。
+    /// Before projecting the reply form, check the reconnect status and the number of generations that have been observed again. This helps prevent the old read reply from being filled into new sessions with the same ID.
     ///
     /// @author kongweiguang
     fn proxy_readback_binding_is_current(
@@ -1329,7 +1335,7 @@ impl RootView {
                 .is_none_or(|entry| entry.binding == *binding)
     }
 
-    /// 按明确 panel source 分发意图；本地失败提示也核对主机和会话，避免切换后串到新目标。
+    /// Distribute intentions based on clear panel sources; also check the host and session for local failures, to avoid conflicts with the new target after switching.
     ///
     /// @author kongweiguang
     pub(super) fn handle_proxy_panel_event(
@@ -1438,7 +1444,7 @@ impl RootView {
         }
     }
 
-    /// 当前 binding 查询只对齐到真实 ready pane，SFTP、Agent、后台及非 SSH pane 均返回 false。
+    /// Currently, the binding query only returns results related to the actual “ready” status. Actions such as SFTP, Agent management, background processes, and those not related to SSH are all returned as “false”.
     fn proxy_current_scope_matches(
         &self,
         source: &Entity<ProxyApplicationPanel>,
@@ -1459,7 +1465,7 @@ impl RootView {
             && selected.selected_forward_id() == scope.forward_id.as_deref()
     }
 
-    /// EntityId 由 Root 注册的独立 panel 决定，迟到 subscription 不会操作已替换的面板。
+    /// The EntityId is determined by the independent panels registered by the Root. Late subscriptions will not affect the already replaced panels.
     fn proxy_panel_is_current(&self, source: &Entity<ProxyApplicationPanel>) -> bool {
         self.proxy_panel
             .as_ref()
@@ -1470,7 +1476,7 @@ impl RootView {
                 .any(|panel| panel.entity_id() == source.entity_id())
     }
 
-    /// 读取 selected host 的未来策略；只报告当前主机的真实失败，不改写已提交的 CAS。
+    /// Reading the future policies for the selected host. Only the actual failures of the current host are reported; any submitted CAS changes are not allowed.
     ///
     /// @author kongweiguang
     fn refresh_future_proxy_state(
@@ -1544,7 +1550,7 @@ impl RootView {
         task.detach();
     }
 
-    /// 一个终端仅运行一次权威 shell 回读；完成后逐个复核面板快照再共享结果。
+    /// A terminal can only run the authoritative shell read-back once. After completion, each panel snapshot needs to be reviewed individually before the results are shared.
     ///
     /// @author kongweiguang
     fn refresh_current_proxy_state(
@@ -1630,7 +1636,7 @@ impl RootView {
         task.detach();
     }
 
-    /// Unknown 核对只检查原事务并复验会话代次，不触发 apply 或 restore 副作用。
+    /// The unknown check only examines the original transaction and rechecks the session generation, without triggering any apply or restore side effects.
     ///
     /// @author kongweiguang
     fn start_current_proxy_reconciliation(
@@ -1854,7 +1860,7 @@ impl RootView {
         task.detach();
     }
 
-    /// Apply/restore 共用冻结 binding；恢复 ID 与当前列表选择分离，避免转发停止后丢失 owner。
+    /// Apply/restore the shared freeze binding. This ensures that the ID is no longer tied to the currently selected items, thereby preventing loss of ownership in case of forwarding interruption.
     ///
     /// @author kongweiguang
     fn start_current_proxy_operation(
@@ -2091,14 +2097,14 @@ impl RootView {
                         });
                     }
                 }
-                // 多个面板共享同一次后续回读，避免再次争抢同一事务。
+                // Multiple panels share the same subsequent read-back operation, preventing conflicts over the same transaction.
                 root.refresh_proxy_panel(cx);
             });
         });
         task.detach();
     }
 
-    /// Future policy 的写入与权威回读分别判断；错误只投递给仍处于原主机的面板。
+    /// The writing of future policies and the read-back of authoritative data are determined separately; any errors are only reported to the panel that is still on the original host.
     ///
     /// @author kongweiguang
     fn start_future_proxy_operation(
@@ -2209,14 +2215,14 @@ impl RootView {
                         );
                     }
                 });
-                // Future policy 由任一 Ports 面板更新后，刷新其它独立面板的 revision 投影。
+                // When the future policy is updated in any of the Ports panels, the revisions of other individual panels will also be refreshed.
                 root.refresh_proxy_panel(cx);
             });
         });
         task.detach();
     }
 
-    /// 只生成可审阅脚本；失败提示也限制在原 pane、转发和 shell 方言。
+    /// Only scripts that can be reviewed are generated. Error messages are also limited to the original panel, forwarding, and shell dialects.
     ///
     /// @author kongweiguang
     fn start_proxy_script_review(

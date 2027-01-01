@@ -1,4 +1,4 @@
-//! 将已验证的关键词设置映射到终端快照的真实 cell 区间。
+//! Maps validated keyword settings to real cell ranges of terminal snapshots.
 //!
 //! @author kongweiguang
 
@@ -23,14 +23,14 @@ const MAX_KEYWORD_OVERLAYS: usize = 1_000;
 const MAX_LOGICAL_LINE_BYTES: usize = 64 * 1024;
 const REGEX_SIZE_LIMIT_BYTES: usize = 1024 * 1024;
 
-/// 关键词覆盖层的已解析样式；Canvas 不猜测设置语义或当前主题颜色。
+/// Resolved styles for the keyword overlay; the Canvas never guesses setting semantics or current theme colors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KeywordCellStyle {
     pub foreground: Option<TerminalRgb>,
     pub background: Option<TerminalRgb>,
 }
 
-/// 一条关键词命中可跨越多个带样式 run 或软换行终端行。
+/// A single keyword match can span multiple styled runs or soft-wrapped terminal lines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeywordCellMatch {
     pub range: Range<TerminalPoint>,
@@ -84,7 +84,7 @@ struct CellMapping {
     columns: Range<u16>,
 }
 
-/// 预编译并缓存规则映射，避免每帧为可见终端文本重复构造正则或重算列宽。
+/// Precompiles and caches rule mappings, avoiding rebuilding regexes or recomputing column widths for visible terminal text every frame.
 pub struct KeywordOverlayProjector {
     settings: Option<TerminalKeywordHighlightSettings>,
     dark_theme: bool,
@@ -95,7 +95,7 @@ pub struct KeywordOverlayProjector {
 }
 
 impl Default for KeywordOverlayProjector {
-    /// 初始状态不预置关键词，等待 Root 注入已加载的用户设置。
+    /// Starts with no keywords preseeded, waiting for Root to inject loaded user settings.
     fn default() -> Self {
         Self {
             settings: None,
@@ -109,7 +109,7 @@ impl Default for KeywordOverlayProjector {
 }
 
 impl KeywordOverlayProjector {
-    /// 只在配置或主题变化时重编译；重复失败输入复用错误并保留上一套有效投影。
+    /// Recompiles only on config or theme changes; repeated invalid input reuses the error and keeps the previous valid projection.
     pub fn update(
         &mut self,
         settings: TerminalKeywordHighlightSettings,
@@ -146,9 +146,9 @@ impl KeywordOverlayProjector {
         Ok(true)
     }
 
-    /// 全屏 TUI 使用备用屏时完全退出关键词高亮；搜索与选区仍由各自投影独立处理。
+    /// Keyword highlighting is completely disabled while a full-screen TUI uses the alternate screen; search and selection remain independent projections.
     ///
-    /// 该判断必须位于缓存查询之前，避免备用屏快照命中普通屏的旧投影。
+    /// This check must precede the cache lookup, so an alternate-screen snapshot never hits a stale normal-screen projection.
     pub fn project(&self, snapshot: &RenderSnapshot) -> Arc<[KeywordCellMatch]> {
         if snapshot.modes.alternate_screen {
             return Arc::from([]);
@@ -172,14 +172,14 @@ impl KeywordOverlayProjector {
     }
 }
 
-/// 新命中仅携带规则身份与动作，通知不泄露终端正文。
+/// New hits carry only rule identity and action; notifications never leak terminal body text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct KeywordTrigger {
     pub rule_id: String,
     pub action: TerminalKeywordTriggerAction,
 }
 
-/// 连续观察同一会话的有界去重窗口；首帧只建基线，不把历史内容当成新输出。
+/// Bounded dedup window for continuous observation of one session; the first frame only establishes a baseline instead of treating history as new output.
 #[derive(Default)]
 pub(crate) struct KeywordTriggerTracker {
     settings: Option<TerminalKeywordHighlightSettings>,
@@ -205,17 +205,17 @@ const MAX_TRIGGER_EVENTS: usize = 32;
 const MAX_TRIGGER_SCANS: usize = MAX_TRIGGER_IDENTITIES;
 
 impl KeywordTriggerTracker {
-    /// 丢弃去重窗口并让下一帧普通屏重新建立基线；屏幕切换、备用屏与规则变化共用该动作。
+    /// Drops the dedup window and rebuilds the baseline on the next normal-screen frame; screen switches, alternate screen, and rule changes share this action.
     fn invalidate_baseline(&mut self) {
         self.seen.clear();
         self.order.clear();
         self.initialized = false;
     }
 
-    /// 只为首次出现的匹配发事件；重绘、重复快照、历史上滚与备用屏内容不重复通知。
+    /// Only emits events for first-seen matches; repaints, duplicate snapshots, historical scrolling, and alternate-screen content never re-notify.
     ///
-    /// 屏幕代次先于扫描比较：迟到的旧 revision 直接忽略，进入备用屏时只更新水位并失效基线，
-    /// 退出或异步采样跳过备用屏帧后通过代次变化重建基线，不补发普通屏历史内容。
+    /// Screen generation is compared before scanning: late old revisions are ignored directly, and entering the alternate screen only updates the watermark and invalidates the baseline;
+    /// exiting or async sampling skips alternate-screen frames and rebuilds the baseline via the generation change, without backfilling normal-screen history.
     ///
     /// @author kongweiguang
     pub(crate) fn observe(
@@ -268,7 +268,7 @@ impl KeywordTriggerTracker {
         Ok(events)
     }
 
-    /// 按逻辑行与真实 cell 映射生成稳定见证；队列受限并且单帧事件数量有上界。
+    /// Generates stable witnesses from logical lines and real cell mappings; the queue is bounded and per-frame event count is capped.
     ///
     /// @author kongweiguang
     fn observe_line(
@@ -329,7 +329,7 @@ impl KeywordTriggerTracker {
     }
 }
 
-/// 预编译受限 regex，并将旧版预置色或当前明暗主题的自定义颜色解析为 RGB。
+/// Precompiles bounded regexes and resolves legacy preset colors or custom colors for the current light/dark theme into RGB.
 fn compile_rules(
     settings: &TerminalKeywordHighlightSettings,
     dark_theme: bool,
@@ -346,7 +346,7 @@ fn compile_rules(
         .collect()
 }
 
-/// 按规则模式编译表达式并绑定主题色；任何规则无效时不提交半套配置。
+/// Compiles expressions per rule pattern and binds theme colors; if any rule is invalid, no half-applied configuration is committed.
 fn compile_rule(
     rule: &TerminalKeywordHighlightRule,
     dark_theme: bool,
@@ -372,7 +372,7 @@ fn compile_rule(
     })
 }
 
-/// 为可见行建立有界逻辑文本，软换行相连而硬换行互相隔离。
+/// Builds bounded logical text for visible lines, joining soft wraps while keeping hard line breaks separate.
 fn project_visible_rows(
     rules: &[CompiledKeywordRule],
     columns: u16,
@@ -397,7 +397,7 @@ fn project_visible_rows(
     Arc::from(matches)
 }
 
-/// 把 run 和引擎提供的 UTF-8 到 cell 映射拼成逻辑行，不通过字符数推算宽字列。
+/// Assembles logical lines from runs and the engine-provided UTF-8-to-cell mapping, without inferring wide-character columns from character counts.
 fn append_row(logical: &mut LogicalLine, row: &TerminalRow, columns: u16) {
     let mut next_column = 0_u16;
     for run in row.runs.iter() {
@@ -429,7 +429,7 @@ fn append_row(logical: &mut LogicalLine, row: &TerminalRow, columns: u16) {
     }
 }
 
-/// 为 run 间未占用的空 cell 建立逐列映射，保证含空格的规则也能准确着色。
+/// Builds per-column mappings for unoccupied empty cells between runs, so rules containing spaces are also highlighted accurately.
 fn append_cell_gap(logical: &mut LogicalLine, line: i64, columns: Range<u16>) {
     for column in columns {
         if logical.text.len() >= MAX_LOGICAL_LINE_BYTES {
@@ -445,7 +445,7 @@ fn append_cell_gap(logical: &mut LogicalLine, line: i64, columns: Range<u16>) {
     }
 }
 
-/// 接纳引擎给出的有效 grapheme 映射，裁掉视口外列并拒绝不合法 UTF-8 范围。
+/// Accepts valid grapheme mappings from the engine, trims columns outside the viewport, and rejects illegal UTF-8 ranges.
 fn append_span_mapping(
     mappings: &mut Vec<CellMapping>,
     text_start: usize,
@@ -472,7 +472,7 @@ fn append_span_mapping(
     });
 }
 
-/// 逐条规则应用首条优先策略，并将命中的字节范围还原为一个或多个行内 cell overlay。
+/// Applies first-match-wins per rule and maps hit byte ranges back to one or more in-line cell overlays.
 fn project_logical_line(
     rules: &[CompiledKeywordRule],
     logical: &LogicalLine,
@@ -509,7 +509,7 @@ fn project_logical_line(
     }
 }
 
-/// 在相邻 Unicode 字母、数字或下划线中拒绝部分词命中，和用户配置语义保持一致。
+/// Rejects partial-word matches between adjacent Unicode letters, digits, or underscores, consistent with user configuration semantics.
 fn whole_word_match(text: &str, matched: Range<usize>) -> bool {
     let is_word = |character: char| character.is_alphanumeric() || character == '_';
     let before = text[..matched.start].chars().next_back();
@@ -517,12 +517,12 @@ fn whole_word_match(text: &str, matched: Range<usize>) -> bool {
     !before.is_some_and(is_word) && !after.is_some_and(is_word)
 }
 
-/// 检查两段 UTF-8 半开区间是否重叠，用于维持配置数组中的首条规则优先级。
+/// Checks overlap of two UTF-8 half-open ranges, used to maintain first-rule priority in the configuration array.
 fn ranges_overlap(first: &Range<usize>, second: &Range<usize>) -> bool {
     first.start < second.end && second.start < first.end
 }
 
-/// 将一次命中拆成按终端行排序的区间，支持颜色 run 边界和 Alacritty 软换行。
+/// Splits a hit into ranges sorted by terminal line, supporting color-run boundaries and Alacritty soft wraps.
 fn mapped_cell_ranges(
     mappings: &[CellMapping],
     matched: Range<usize>,
@@ -552,7 +552,7 @@ fn mapped_cell_ranges(
     ranges
 }
 
-/// 解析预置色和对应主题下的自定义十六进制颜色，缺失自定义色安全回退到黄色预置。
+/// Resolves preset colors and custom hex colors for the corresponding theme, safely falling back to the yellow preset when custom color is missing.
 fn keyword_style(rule: &TerminalKeywordHighlightRule, dark_theme: bool) -> KeywordCellStyle {
     use TerminalKeywordHighlightStyle as Style;
 
@@ -618,7 +618,7 @@ fn keyword_style(rule: &TerminalKeywordHighlightRule, dark_theme: bool) -> Keywo
     }
 }
 
-/// 从 `#RRGGBB` 配置值读取真实颜色；应用设置已校验格式，防御性解析避免 UI 崩溃。
+/// Reads the real color from `#RRGGBB` config values; application settings already validate the format, and defensive parsing avoids UI crashes.
 fn parse_hex_color(value: &str) -> Option<TerminalRgb> {
     let hex = value.strip_prefix('#')?;
     if hex.len() != 6 {
@@ -632,12 +632,12 @@ fn parse_hex_color(value: &str) -> Option<TerminalRgb> {
     ))
 }
 
-/// 依据主题选取预置颜色的深浅色 RGB 编码。
+/// Selects the light or dark RGB encoding of a preset color based on the theme.
 fn rgb_value(dark: u32, light: u32, dark_theme: bool) -> u32 {
     if dark_theme { dark } else { light }
 }
 
-/// 将截断位置向前退到合法 UTF-8 边界，避免超长终端行令 String::truncate panic。
+/// Moves a truncation point back to a valid UTF-8 boundary, avoiding `String::truncate` panics on overlong terminal lines.
 fn previous_char_boundary(text: &str, mut offset: usize) -> usize {
     while !text.is_char_boundary(offset) {
         offset -= 1;
@@ -645,10 +645,10 @@ fn previous_char_boundary(text: &str, mut offset: usize) -> usize {
     offset
 }
 
-/// 用快照可见身份构成缓存键，滚屏、resize、输出和规则更新都会自然失效旧命中。
+/// Uses visible snapshot identities for the cache key, so scrolling, resize, output, and rule updates naturally invalidate stale hits.
 ///
-/// `grid_epoch` 覆盖 resize 与拓扑变化，`screen_epoch` 覆盖同块内备用屏进出；两者在屏幕切换时
-/// 都会推进，但分别对应坐标空间与屏幕控制序列代次，保留双字段避免单一来源缺失时误复用。
+/// `grid_epoch` covers resize and topology changes, while `screen_epoch` covers alternate-screen entry/exit within the same block; both advance
+/// on screen switches but correspond to coordinate-space and screen-control-sequence generations respectively, so keeping both fields prevents false reuse when either source is missing.
 fn projection_key(snapshot: &RenderSnapshot, rule_generation: u64) -> CacheKey {
     CacheKey {
         session_id: snapshot.session_id.clone(),

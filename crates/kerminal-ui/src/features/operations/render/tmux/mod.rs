@@ -1,4 +1,4 @@
-//! tmux 专属绘制与交互入口；按主列表、树形详情、速查与弹框拆分子模块保持内聚。
+//! tmux-specific drawing and interaction interfaces. These components are organized into main lists, tree-structured details, quick-access options, and pop-up windows, ensuring cohesion within the system.
 //!
 //! @author kongweiguang
 
@@ -40,7 +40,7 @@ pub(super) use quickref::{
 #[cfg(test)]
 pub(super) use tree::tmux_pane_summary;
 
-/// 统一构建会话窗口与客户端计数文本，消除工具栏与完整运维页两处重复拼接。
+/// Unified construction of the session window and client count text, eliminating duplicate concatenation in both the toolbar and the full operation page.
 ///
 /// @author kongweiguang
 fn tmux_session_counts_label(session: &TmuxSession) -> String {
@@ -66,7 +66,7 @@ fn tmux_session_counts_label(session: &TmuxSession) -> String {
     )
 }
 
-/// 统一映射会话语义状态指示色，保证紧凑栏与完整页使用同一视觉口径。
+/// Unified mapping of session semantic status indicators ensures that the compact columns and complete pages use the same visual standard.
 ///
 /// @author kongweiguang
 fn tmux_session_status_color(current: bool, attached: bool, theme: ThemeTokens) -> gpui_kit::Hsla {
@@ -79,10 +79,10 @@ fn tmux_session_status_color(current: bool, attached: bool, theme: ThemeTokens) 
     }
 }
 
-/// 会话更多菜单的基准逻辑宽度，按当前正文字号比例缩放以适配 200% 缩放。
+/// The base width of the additional menu items in a session is adjusted according to the current text scaling ratio, so that they can be displayed at a 200% scale.
 const TMUX_SESSION_MENU_BASE_WIDTH: f32 = 216.;
 
-/// 固定右栏只保留可见列表本身的折叠状态，避免详情读取状态与展示状态互相牵连。
+/// The right rail only retains the collapsed state of the visible list itself, to avoid the details being affected by the display state.
 ///
 /// @author kongweiguang
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -92,7 +92,7 @@ pub(in crate::features::operations) struct TmuxPanelPresentation {
 }
 
 impl TmuxPanelPresentation {
-    /// 验收读取真实披露状态，不开放跨模块修改或额外网络入口。
+    /// The acceptance process involves verifying the actual state of disclosure. No modifications across modules or additional network access points are allowed.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -100,7 +100,7 @@ impl TmuxPanelPresentation {
         self.quickref_open
     }
 
-    /// 同一面板可独立展开多个会话，稳定 session ID 使列表刷新和重排不改变用户选择。
+    /// The same panel can independently display multiple sessions. Stable session IDs ensure that refreshing and rearranging the list does not affect user selections.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn toggle_session_details(
@@ -115,7 +115,7 @@ impl TmuxPanelPresentation {
         }
     }
 
-    /// 速查表是固定栏独立的渐进披露区，不复用完整工作台的折叠状态。
+    /// The Quick Reference Table is a separate area for progressive disclosure purposes. It no longer utilizes the folded state of the entire workspace.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_quickref(&mut self) {
@@ -124,7 +124,7 @@ impl TmuxPanelPresentation {
 }
 
 impl OperationsView {
-    /// 将目标、能力状态和会话列表放进同一视觉层级；创建、改名与结束确认由 Root 唯一模态宿主承载。
+    /// Place the target, capability status, and session list at the same visual level; the creation, renaming, and termination processes are handled exclusively by the Root host.
     ///
     /// @author kongweiguang
     pub(super) fn render_tmux(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -275,8 +275,10 @@ impl OperationsView {
         .into_any_element()
     }
 
-    /// 固定右栏消除页头与空态双重重复：目标不可用/未安装/失败/空列表各自只在一处呈现；
-    /// 历史快照刷新期间不插队占位，目标不可用时隐藏不可发送的速查表。
+    /// Fix the right rail to eliminate duplicate entries for page headers and empty states: The
+    /// target is unavailable/installed/failed/empty list should be presented only once. During
+    /// snapshot refresh, no placeholder insertions are allowed; sendable quick reference tables are
+    /// hidden when the target is unavailable.
     ///
     /// @author kongweiguang
     fn render_tmux_tool_rail(
@@ -329,8 +331,10 @@ impl OperationsView {
         )
     }
 
-    /// 根据当前快照与读取阶段决定固定右栏主体内容：已有快照优先保持稳定不抖动，
-    /// 无快照时的失败/取消和空列表统一由 `ui_surface::panel_empty_state` 单点呈现。
+    /// Determine the content of the right rail based on the current snapshot and the reading phase:
+    /// Snapshots that already exist should remain stable without any jitter. In cases where there
+    /// are no snapshots, failures/cancellations and empty lists will be presented by
+    /// `ui_surface::panel_empty_state` as a single point.
     ///
     /// @author kongweiguang
     fn render_tmux_tool_rail_body(
@@ -479,7 +483,7 @@ impl OperationsView {
         )
     }
 
-    /// 已有快照刷新失败或取消时，在原列表上方提供紧凑单行重试提示而不清空已有会话。
+    /// When the refresh of an existing snapshot fails or is canceled, a compact single-line retry prompt is provided above the original list, without clearing any existing sessions.
     ///
     /// @author kongweiguang
     fn render_tmux_inline_refresh_recovery(
@@ -511,7 +515,7 @@ impl OperationsView {
             ))
     }
 
-    /// 空列表时提供克制的 `outline` 新建会话入口，避免使用违规的 `.primary()`。
+    /// When the list is empty, provide a controlled `outline` for creating new sessions to avoid using the illegal `.primary()`.
     ///
     /// @author kongweiguang
     fn render_tmux_empty_create_button(
@@ -533,7 +537,7 @@ impl OperationsView {
             }))
     }
 
-    /// 读取失败或取消态的统一重试按钮。
+    /// A unified retry button for cases where the read operation fails or the process is canceled.
     ///
     /// @author kongweiguang
     fn render_tmux_retry_button(
@@ -557,7 +561,7 @@ impl OperationsView {
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.load_tmux(cx)))
     }
 
-    /// 固定栏标题保留目标别名；只有 SSH 目标去掉工具面板通用 helper 添加的传输前缀。
+    /// The titles of fixed columns retain the target aliases. Only for SSH targets, the transmission prefixes added by the tool panel’s helper functions are removed.
     ///
     /// @author kongweiguang
     fn tmux_tool_rail_target_label(&self) -> String {
@@ -576,8 +580,10 @@ impl OperationsView {
         tmux_ssh_host_display_label(display_name.as_deref(), host_id.as_str())
     }
 
-    /// 目标、版本号与高频动作收束在单层面板页头中，不再重复渲染第二行状态文案；
-    /// 图标统一为 `IconName::PanelsTopLeft`，退出按钮严格受 `tmux_detach_ready()` 门禁控制。
+    /// The target, version number, and frequently used actions are all displayed on a single panel
+    /// header, eliminating the need for duplicate rendering of the second line of status
+    /// information. The icon is uniformly set to `IconName::PanelsTopLeft`, and the exit button is
+    /// strictly controlled by the `tmux_detach_ready()` gate.
     ///
     /// @author kongweiguang
     fn render_tmux_tool_rail_header(
@@ -750,8 +756,10 @@ impl OperationsView {
             )
     }
 
-    /// 窄右栏单行会话：主区整行可点击展开 `Session → Window → Pane` 树，右侧仅保留
-    /// 1 个高频主按钮（未附着连接 / 当前已附着分离）与 1 个 `Ellipsis` 下拉菜单，释放会话名宽度。
+    /// Right rail single-line session: The entire line in the main area can be clicked to expand
+    /// the `Session → Window → Pane` tree. On the right side, only 1 high-frequency main button
+    /// (either not attached or currently detached) and 1 `Ellipsis` drop-down menu are retained,
+    /// freeing up space for the session name.
     ///
     /// @author kongweiguang
     fn render_tmux_tool_rail_session(
@@ -967,7 +975,7 @@ impl OperationsView {
         item.into_any_element()
     }
 
-    /// 收纳重命名、分离全部客户端与危险结束会话动作进共享浮层菜单，减轻窄右栏按钮拥挤。
+    /// Rename the categories, separate all client-related actions from dangerous session termination actions into a shared floating menu, to reduce the overcrowding of buttons in the right rail.
     ///
     /// @author kongweiguang
     fn render_tmux_session_more_menu(
@@ -1055,7 +1063,7 @@ impl OperationsView {
         .into_any_element()
     }
 
-    /// 固定右栏点击会话行展开时按需拉取真实窗口与分屏树；收起当前详情会话时取消在途读取并递增代次。
+    /// When clicking on the session row in the right rail, the real window and split pane trees are pulled in according to needs. When the current details of the session are dismissed, the ongoing reading is canceled and the generation is incremented.
     ///
     /// @author kongweiguang
     fn toggle_tmux_tool_rail_session(
@@ -1084,14 +1092,14 @@ impl OperationsView {
         }
     }
 
-    /// 只读取 Root 已核验的 pane tmux binding，面板本地展开或 attach 意图不决定当前会话。
+    /// Only reads the pane tmux bindings that have been verified by the root. The intention to expand or attach the panel locally does not affect the current session.
     ///
     /// @author kongweiguang
     fn tmux_panel_current_session_id(&self) -> Option<&str> {
         self.tmux_current_session_id.as_deref()
     }
 
-    /// 状态点、行高亮与验收核验共用同一身份判定，避免把其它 tmux client 的 attached 状态误报为当前终端。
+    /// Status indicators, line highlighting, and acceptance verification use the same identity determination mechanism. This ensures that any reported attached status from other tmux clients is not mistakenly identified as being currently active in the terminal.
     ///
     /// @author kongweiguang
     pub(in crate::features::operations) fn tmux_panel_session_is_current(
@@ -1109,8 +1117,10 @@ impl OperationsView {
         )
     }
 
-    /// 完整运维页 tmux 页头：图标统一为 `PanelsTopLeft`，新建入口采用常规图标按钮（非 `.primary()`），
-    /// 分离按钮同样严格受 `tmux_detach_ready()` 门禁控制。
+    /// On the complete operation page, the header of the tmux window displays icons marked as
+    /// `PanelsTopLeft`. The new entry points use standard icon buttons (not `.primary()`). The
+    /// separation of buttons is also strictly controlled by the `tmux_detach_ready()` gate control
+    /// system.
     ///
     /// @author kongweiguang
     fn render_tmux_header(
@@ -1282,7 +1292,7 @@ impl OperationsView {
             )
     }
 
-    /// 完整运维页会话行：整行点击展开，采用语义高亮与统一「结束会话」危险入口。
+    /// Complete Ops page session row: Click to expand the entire row. Semantic highlighting and a unified "End Session" danger entry are used.
     ///
     /// @author kongweiguang
     fn render_tmux_session(
@@ -1512,7 +1522,7 @@ impl OperationsView {
         row
     }
 
-    /// 折叠时取消仍在途的详情读取并增加世代，迟到回执不能重新打开旧会话。
+    /// When folding, it cancels the details that are still in progress and increments the generation. The late receipt cannot reopen the old session.
     ///
     /// @author kongweiguang
     fn toggle_tmux_session_details(
@@ -1538,7 +1548,7 @@ impl OperationsView {
     }
 }
 
-/// 空会话名回退显示稳定 ID，使行标题和结束确认都指向同一 tmux 对象。
+/// The fallback displays a stable ID for empty session names, ensuring that both the row header and the end confirmation refer to the same tmux object.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_session_name(session: &TmuxSession) -> String {
@@ -1549,7 +1559,7 @@ pub(super) fn tmux_session_name(session: &TmuxSession) -> String {
     }
 }
 
-/// 沿用 main 的当前会话、已连接、未连接优先级，并以活动时间和名称稳定排序。
+/// Adopt the same priority rules as in the main session: connected vs. unconnected, and sort them based on active time and name.
 ///
 /// @author kongweiguang
 pub(super) fn sort_tmux_panel_sessions(
@@ -1577,7 +1587,7 @@ pub(super) fn sort_tmux_panel_sessions(
     sessions
 }
 
-/// ID 优先；名称回退仍要求 target_ref 相同，防止跨目标的同名会话获得当前优先级。
+/// Priority is given to ID; if the name of the session still requires the same target_ref, it prevents cross-target sessions with the same name from obtaining the current priority.
 ///
 /// @author kongweiguang
 fn tmux_panel_session_priority(
@@ -1600,7 +1610,7 @@ fn tmux_panel_session_priority(
     }
 }
 
-/// 当前标记只允许匹配同一 target scope，名称回退限于持久绑定中的非空 session name。
+/// The current tag only allows matching within the same target scope. The name fallback is limited to non-empty session names in persistent bindings.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_panel_session_matches_current(
@@ -1615,7 +1625,7 @@ pub(super) fn tmux_panel_session_matches_current(
                 .is_some_and(|name| !name.trim().is_empty() && name == session.name))
 }
 
-/// 按 main 的目录或目标名与本地时间戳生成默认会话名，并在同一目标已存在时找首个可用后缀。
+/// Generate a default session name based on the directory or target name of “main” and the local timestamp. If the same target already has a session name, then select the first available suffix.
 ///
 /// @author kongweiguang
 pub(in crate::features::operations) fn default_tmux_session_name(
@@ -1659,7 +1669,7 @@ pub(in crate::features::operations) fn default_tmux_session_name(
     }
 }
 
-/// 将目录或目标标签规整到 tmux session 名称允许的 ASCII 字符集，和 main 的 sanitizer 保持一致。
+/// Ensure that the directory or target labels conform to the ASCII character set allowed by the tmux session name, and remain consistent with the main sanitizer’s requirements.
 ///
 /// @author kongweiguang
 fn sanitize_tmux_session_name_component(value: &str) -> String {
@@ -1691,7 +1701,7 @@ fn sanitize_tmux_session_name_component(value: &str) -> String {
     }
 }
 
-/// 状态标签与颜色使用相同优先级：当前终端优先于其它已连接客户端。
+/// The same priority is assigned to both status labels and colors: The current terminal will have precedence over all other connected clients.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_tool_rail_session_status(
@@ -1707,15 +1717,17 @@ pub(super) fn tmux_tool_rail_session_status(
     }
 }
 
-/// 常规读取由按钮动画反馈，仅错误与取消需要正文恢复提示，避免重复加载文字占据布局。
+/// For regular reading, the button animation provides feedback. Only in case of errors or cancels does a text recovery prompt need to be displayed to avoid repeated loading of text which might occupy the layout.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_tool_rail_feedback_visible(phase: SectionPhase, has_error: bool) -> bool {
     has_error || phase == SectionPhase::Cancelled
 }
 
-/// 只有已确认可用的 tmux 数据才允许入场透明度；不可用说明是状态而非目标内容，
-/// 必须在同目标刷新后立即完整显示，不能被尚未结束的旧入场一起压暗。
+/// Only those tmux data that have been confirmed to be available allow for the application of
+/// transparency effects. Unavailable data is indicated by its status, not its actual content. It
+/// must be fully displayed immediately after being associated with a target object. It cannot be
+/// obscured along with unfinished transitions.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_data_entrance_applies(
@@ -1725,7 +1737,7 @@ pub(super) fn tmux_data_entrance_applies(
     capability.is_some_and(|capability| capability.available) && opacity < 1.0
 }
 
-/// 紧凑并入页头标题右侧的 tmux 版本号；自动去掉重复的 `tmux ` 前缀避免出现 `tmux tmux 3.4`。
+/// The tmux version number is placed to the right of the page header title. Duplicates of the `tmux ` prefix are automatically removed, ensuring that `tmux tmux 3.4` is not used twice.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_tool_rail_header_version(capability: Option<&TmuxCapability>) -> Option<String> {
@@ -1743,7 +1755,7 @@ pub(super) fn tmux_tool_rail_header_version(capability: Option<&TmuxCapability>)
     Some(compact.to_owned())
 }
 
-/// 右栏主机别名承担目标身份，SSH 协议由工具语境表达；缺失或空白别名回退到 HostId。
+/// The host alias in the right rail represents the target identity, and the SSH protocol is described in terms of tool context. If the alias is missing or empty, it will fall back to HostId.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_ssh_host_display_label(alias: Option<&str>, host_id: &str) -> String {
@@ -1753,7 +1765,7 @@ pub(super) fn tmux_ssh_host_display_label(alias: Option<&str>, host_id: &str) ->
         .to_owned()
 }
 
-/// tmux 标题点的颜色语义只表达最近一次读取状态，不把缺失结果画成在线。
+/// The color used to represent the state of the last read in tmux only indicates the current status. Missing results are not represented as being “online”.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1764,7 +1776,7 @@ pub(super) enum TmuxHeaderTone {
     Neutral,
 }
 
-/// 将最近一次查询阶段投影为简短状态文案，版本号仍作为独立字段展示。
+/// The results from the most recent query phase are presented as brief status messages. However, the version number is still displayed as a separate field.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_header_status(
@@ -1790,7 +1802,7 @@ pub(super) fn tmux_header_status(
     }
 }
 
-/// 最近一次读取成功且 tmux 探测可用时才显示在线色，其它阶段使用对应语义色。
+/// The online status is only displayed when the last read operation was successful and tmux functions are still available. In other situations, the corresponding semantic colors will be used.
 ///
 /// @author kongweiguang
 pub(super) fn tmux_header_tone(

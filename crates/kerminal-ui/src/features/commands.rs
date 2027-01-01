@@ -1,4 +1,4 @@
-//! 命令历史、片段、工作流与建议面板的 GPUI 状态和用例协调。
+//! Coordination of GPUI status and use cases in the command history, segments, workflows, and suggestions panels.
 //!
 //! @author kongweiguang
 
@@ -71,7 +71,7 @@ use crate::primitives::AsyncSlot;
 use send_state::{SendOperationKind, SendOperationState, SendOperationToken};
 use ui_helpers::LabeledOption;
 
-/// 单调非零代次门禁；供无取消令牌的请求（如编辑器切换/工作流代次）统一推进版本。
+/// Monotonous and non-zero generation gate; used to uniformly advance versions for requests without cancel tokens, such as editor switching/workflow generations.
 ///
 /// @author kongweiguang
 pub(super) fn next_generation(generation: &mut u64) -> u64 {
@@ -89,7 +89,7 @@ pub(crate) use logs::{
 };
 pub use logs::{LogsTarget, LogsView};
 
-/// 面板按业务任务切换内容；切换仅改变视图，不销毁共享终端会话。
+/// The panel switches content based on business tasks. The switch only changes the view, without terminating the shared terminal session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandsSection {
     History,
@@ -97,7 +97,7 @@ pub enum CommandsSection {
     Workflows,
 }
 
-/// 工作流命令回执未知时保留核对所需的原始运行身份；人工确认只解除新运行门禁，不改写结果。
+/// When the workflow command acknowledgment is unknown, it is necessary to retain the original running identity for verification. Manual confirmation only cancels the newly activated gate control, without modifying the results.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,14 +109,14 @@ pub(super) struct WorkflowUnknownReview {
 }
 
 impl WorkflowUnknownReview {
-    /// 未核对前禁止启动新一轮；确认后仍保留摘要，避免把 Unknown 当成成功或删除证据。
+    /// No new round of operations can be initiated until the results are verified. After confirmation, the summary remains intact to prevent any possibility of mistaking “Unknown” results as successful or as evidence being deleted.
     ///
     /// @author kongweiguang
     pub(super) fn blocks_new_run(&self) -> bool {
         !self.acknowledged
     }
 
-    /// 用户明确确认已检查原终端后只解除门禁，不推断执行成功或失败。
+    /// The gate is only lifted after the user confirms that the original terminal has been checked. It does not determine whether the operation was successful or failed.
     ///
     /// @author kongweiguang
     fn acknowledge(&mut self) -> bool {
@@ -128,7 +128,7 @@ impl WorkflowUnknownReview {
     }
 }
 
-/// 片段变量只保留当前面板草稿；敏感输入使用 GPUI Kit password content type。
+/// The fragment variables only keep the draft version of the current panel. Sensitive inputs are processed using the GPUI Kit’s password-based encryption method.
 pub(super) struct SnippetVariableInput {
     pub id: u64,
     pub variable: SnippetVariable,
@@ -146,19 +146,19 @@ pub(super) struct SnippetVariableInput {
     _input_subscription: Subscription,
 }
 
-/// 变量类型下拉保存稳定领域枚举，显示文字仅用于本地化搜索与选择。
+/// The dropdown menu for variable types lists enumerations of stable domains. The displayed text is used solely for localized searching and selection purposes.
 ///
-/// 下拉选项统一复用 `ui_helpers::LabeledOption`，避免为每个枚举重复实现 `SearchableListItem`。
+/// The dropdown options are uniformly denoted as `ui_helpers::LabeledOption`. This avoids the need to implement `SearchableListItem` for each enumeration item.
 ///
 /// @author kongweiguang
 pub(super) type SnippetVariableKindOption = LabeledOption<SnippetVariableKind>;
 
-/// 渲染策略菜单只包含当前类型可安全使用的选项。
+/// The render strategy menu only includes options that are safe to use for the current type.
 ///
 /// @author kongweiguang
 pub(super) type SnippetVariableRenderStrategyOption = LabeledOption<SnippetVariableRenderStrategy>;
 
-/// 片段编辑器各类下拉项使用领域枚举值，避免从当前语言的显示文案反解析状态。
+/// The list of values for each dropdown option in the Fragment Editor specifies the applicable scenarios, thereby preventing any reverse parsing from the text displayed in the current language.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,12 +169,12 @@ pub(super) enum SnippetEditorSelection {
     ContextBinding(SnippetContextBindingKind),
 }
 
-/// Select 展示本地化标题，但提交稳定的领域值供表单和保存逻辑共用。
+/// The “Select” option displays a localized title, but the entered value is actually a stable field value that can be shared between the form processing logic and other necessary functions.
 ///
 /// @author kongweiguang
 pub(super) type SnippetEditorSelectionOption = LabeledOption<SnippetEditorSelection>;
 
-/// 按固定顺序构造本地化下拉选项，统一复用 `LabeledOption` 以消除重复映射样板。
+/// The localized drop-down options should be arranged in a fixed order. The symbol `LabeledOption` can be reused throughout to avoid duplicate mapping templates.
 ///
 /// @author kongweiguang
 fn selection_options<T: Copy + 'static>(
@@ -189,7 +189,7 @@ fn selection_options<T: Copy + 'static>(
         .collect()
 }
 
-/// 作用域候选与 main V2 保持同一固定顺序，并用领域枚举作为稳定提交值。
+/// The order of domain candidates is the same as that of the main V2 version. Domain enumerations are used as stable submission values.
 ///
 /// @author kongweiguang
 fn snippet_scope_options() -> Vec<SnippetEditorSelectionOption> {
@@ -203,7 +203,7 @@ fn snippet_scope_options() -> Vec<SnippetEditorSelectionOption> {
     )
 }
 
-/// 风险候选名称与 main V2 一致，未知状态仍可被明确选择和保存。
+/// The risk-candidate name is the same as the main V2 name. Unknown states can still be explicitly selected and saved.
 ///
 /// @author kongweiguang
 fn snippet_risk_options() -> Vec<SnippetEditorSelectionOption> {
@@ -218,7 +218,7 @@ fn snippet_risk_options() -> Vec<SnippetEditorSelectionOption> {
     )
 }
 
-/// 默认动作只保存显式选项；选择“运行前确认”不会直接触发执行。
+/// By default, only explicit options are saved as actions. Selecting “Confirm before execution” will not trigger the action directly.
 ///
 /// @author kongweiguang
 fn snippet_default_action_options() -> Vec<SnippetEditorSelectionOption> {
@@ -239,7 +239,7 @@ fn snippet_default_action_options() -> Vec<SnippetEditorSelectionOption> {
     )
 }
 
-/// 上下文选项直接映射 main V2 的单选值，不将显示文案带入目标身份。
+/// The context options directly map to the single-choice values of the main V2 configuration. Any displayed text will not be taken into consideration when determining the target identity.
 ///
 /// @author kongweiguang
 fn snippet_context_binding_options() -> Vec<SnippetEditorSelectionOption> {
@@ -254,13 +254,13 @@ fn snippet_context_binding_options() -> Vec<SnippetEditorSelectionOption> {
     )
 }
 
-/// 绑定项单独保存目标输入，编辑类型时保留所有其它绑定和未知元数据。
+/// The bound items are saved separately as target inputs. When editing types, all other bindings and unknown metadata will be retained.
 pub(super) struct SnippetContextBindingInput {
     pub binding: SnippetContextBinding,
     pub target_id: Entity<InputState>,
 }
 
-/// 统一收集已知片段字段，保存与 dirty 检测共享同一规范化规则。
+/// All known segment fields are collected together, and they follow the same standardization rules as those used for dirty detection.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct SnippetDraftValues {
     pub title: String,
@@ -276,7 +276,7 @@ pub(super) struct SnippetDraftValues {
     pub context_bindings: Vec<SnippetContextBinding>,
 }
 
-/// 编辑器切换请求暂存为 typed intent，保存/丢弃确认完成前不改选中定义。
+/// The editor switching request is temporarily saved as a “typed intent”. The selected definitions will not be changed until the save/ discard confirmation process is completed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EditorTransition {
     New,
@@ -287,15 +287,15 @@ pub(super) enum EditorTransition {
     Delete,
 }
 
-/// 根级片段弹层只投影可见性与 Fill 后焦点意图；草稿和 revision 仍由 CommandsView 唯一持有。
+/// The root-level popover only reflects visibility and the focus intention after filling; drafts and revisions are still exclusively held by the CommandsView.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SnippetEditorVisibilityChanged {
     pub open: bool,
-    /// Fill 成功关闭弹层后，Root 应聚焦历史命令草稿而不是恢复到已隐藏的变量输入框。
+    /// After the popover is successfully closed, Root should focus on the historical command draft instead of returning to the hidden variable input box.
     pub focus_command_draft: bool,
 }
 
-/// 标题栏只表达期望的宿主，实际移动仍由 Root 核对活动标签和当前挂载。
+/// The title bar only indicates the expected host. The actual movement is still verified by Root, based on the activity tags and current mount status.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -304,7 +304,7 @@ pub(crate) enum SnippetHostMoveRequested {
     ToolRail,
 }
 
-/// 新建片段时冻结当前 pane 的命令块身份；Root 只按此身份读取 transcript。
+/// When creating a new segment, the identity of the command blocks in the current pane is frozen. The Root component will only read the transcript based on this identity.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -317,7 +317,7 @@ pub(crate) struct SnippetCommandBlockSource {
 }
 
 impl fmt::Debug for SnippetCommandBlockSource {
-    /// 命令文本不进入事件诊断，保持终端正文与其它命令块投影相同的脱敏边界。
+    /// The command text does not appear in the event diagnostics. The terminal text remains within the same masking boundaries as other command blocks.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -332,7 +332,7 @@ impl fmt::Debug for SnippetCommandBlockSource {
     }
 }
 
-/// 当前命令块预填请求由 Root 在异步读取前复核活动 Commands 实体。
+/// The current command block automatically fills in the request parameters, which are verified by Root before asynchronous processing begins.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -341,7 +341,7 @@ pub(crate) struct SnippetCurrentCommandRequested {
     pub(crate) source: SnippetCommandBlockSource,
 }
 
-/// 片段成功写入后的焦点意图票据；Root 仍须核对活动目标和点击时焦点。
+/// The focus intention ticket has been successfully written to the segment. The Root still needs to verify the target of the action and the focus at the time of clicking.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -353,7 +353,7 @@ pub(crate) struct SnippetTerminalFillCompleted {
     pub(crate) snippet_editor_generation: Option<u64>,
 }
 
-/// 活动 UI pane 的名称只作为展示快照，并随不可变 binding 一起失效。
+/// The name of the activity UI pane is only used for display purposes and becomes invalid along with the immutable binding.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -362,7 +362,7 @@ pub(crate) struct CommandsTargetPresentation {
     pub label: String,
 }
 
-/// 由组合根投影的配置管理复制值；Commands 不猜测目录或 validator 命令。
+/// Copies the values managed by the configuration of the combined root projections. Commands do not attempt to guess the directory or validate command settings.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -372,7 +372,7 @@ pub(crate) struct CommandsConfigurationActions {
 }
 
 impl CommandsConfigurationActions {
-    /// 只携带共享服务已经解析的展示与复制文本，不在 UI 中重建配置规则。
+    /// Only the displayed content and copied text that have been parsed by the shared services are carried along. No additional configuration rules are created within the UI.
     ///
     /// @author kongweiguang
     pub(crate) fn new(directory: Option<String>, validator_command: Option<String>) -> Self {
@@ -384,7 +384,7 @@ impl CommandsConfigurationActions {
 }
 
 impl CommandsTargetPresentation {
-    /// 目标代次变化时隐藏旧名称，避免把已重连 pane 的显示身份误贴到新 session。
+    /// When the target generation changes, the old name is hidden to prevent accidentally assigning the display identity of the already reconnected pane to the new session.
     ///
     /// @author kongweiguang
     pub(super) fn label_for_binding<'a>(
@@ -395,7 +395,7 @@ impl CommandsTargetPresentation {
     }
 }
 
-/// 一次命令提交的不可变 UI 所有权；迟到回执必须同时核对目标、代次与操作令牌。
+/// The immutable UI ownership for each command submission; late receipts must be verified simultaneously for the target, generation, and operation tokens.
 struct CommandSubmissionSnapshot {
     session_id: SessionId,
     binding: UiSessionBinding,
@@ -404,42 +404,42 @@ struct CommandSubmissionSnapshot {
     command: String,
 }
 
-/// 工作流每一步保留独立输入实体，避免把多行 shell 源码编码进 UI 迷你语法。
+/// Each step of the workflow retains independent input entities, preventing the need to encode multiple lines of shell code into the UI interface.
 pub(super) struct WorkflowStepEditor {
     pub definition: CommandWorkflowStep,
     pub title: Entity<InputState>,
     pub command: Entity<TextareaState>,
 }
 
-/// 独立的命令工作区面板，由 RootView 持有并在活动 session 变化时更新目标。
+/// An independent command workspace panel, maintained by RootView and updated whenever the active session changes.
 pub struct CommandsView {
     pub(super) commands: Arc<CommandsService>,
     pub(super) executor: ApplicationTaskExecutor,
-    /// 文件目录/validator/导入文件都由 composition root 装配，UI 不直接访问路径或磁盘。
+    /// The file directories/validator/import files are all assembled from the composition root. The UI does not have direct access to these paths or disks.
     pub(super) configuration_validation: Option<ConfigurationValidationService>,
     pub(super) configuration_directory: Option<ConfigurationDirectoryService>,
     pub(super) configuration_actions: CommandsConfigurationActions,
     pub(super) snippet_transfer_files: Option<SnippetTransferFileService>,
-    /// Shell 执行与目标绑定在应用用例内完成，面板不直接编排 SessionService。
+    /// Shell execution is completed within the application use case, and the panel does not directly orchestrate SessionService.
     pub(super) snippet_execution: Option<Arc<SnippetExecutionService>>,
     pub(super) session_id: Option<SessionId>,
     pub(super) session_info: Option<SessionInfo>,
     pub(super) theme_mode: ThemeMode,
-    /// 宿主槽位决定是否将编辑器改为列表与详情两级导航。
+    /// The host configuration determines whether the editor will be changed to a two-level navigation with a list and details section.
     pub(super) compact_layout: bool,
-    /// 当前紧凑面板是否处于片段或工作流详情页；定义草稿始终留在原实体。
+    /// Is the compact panel currently displayed on the segment or workflow details page? The draft definition remains fixed within its original entity.
     pub(super) compact_detail: Option<CommandsSection>,
     pub(super) section: CommandsSection,
     pub(super) history_query: Entity<InputState>,
     pub(super) command_input: Entity<InputState>,
     pub(super) snippet_title: Entity<InputState>,
     pub(super) snippet_query: Entity<InputState>,
-    /// TabList 的独立键盘焦点，避免搜索输入与列表方向键处理互相争用。
+    /// The TabList can independently handle keyboard focus, preventing conflicts between search input and list navigation using arrow keys.
     pub(super) snippet_catalog_focus: FocusHandle,
-    /// 管理器覆盖层的焦点目标，不借用其下方可能隐藏的编辑器输入。
+    /// The manager covers the focus of the layer below it, without borrowing the editor input that might be hidden beneath it.
     pub(super) snippet_manager_focus: FocusHandle,
     pub(super) snippet_query_subscription: Option<Subscription>,
-    /// compact 编辑器的参数名只从模板占位符推导；宽工作台保留手动维护入口。
+    /// The parameter names in the compact editor are derived only from the template placeholders. The wide workspace retains manual maintenance of the entry points.
     pub(super) snippet_command_subscription: Option<Subscription>,
     pub(super) snippet_command: Entity<TextareaState>,
     pub(super) workflow_title: Entity<InputState>,
@@ -463,36 +463,36 @@ pub struct CommandsView {
     pub(super) snippet_page_items: Vec<SnippetCatalogItem>,
     pub(super) snippet_total_count: usize,
     pub(super) snippet_next_cursor: Option<SnippetCatalogCursor>,
-    /// 最近一次完整成功页所属的筛选条件；保留旧行时由此识别它们是过期投影。
+    /// The filtering conditions applicable to the last successfully processed pages. Old rows are identified as expired projections due to these conditions.
     pub(super) snippet_page_loaded_section: Option<SnippetCatalogSection>,
     pub(super) snippet_page_loaded_query: Option<String>,
-    /// 当前目录读取失败时单独呈现，避免把暂不可用误显示为真正空目录。
+    /// If the reading of the current directory fails, it will be displayed separately to avoid misidentifying temporarily unavailable directories as truly empty ones.
     pub(super) snippet_page_error: Option<String>,
-    /// continuation 失败时保留精确游标；重试只查询该页，不改写前面的成功页。
+    /// If the continuation fails, the exact cursor will be retained. Retries will only query that page, without modifying any data from the successfully processed pages.
     pub(super) snippet_page_retry_cursor: Option<SnippetCatalogCursor>,
     pub(super) snippet_page_loading: bool,
     pub(super) snippet_page_generation: u64,
     pub(super) snippet_query_generation: u64,
     pub(super) snippet_page_cancellation: Option<CancellationToken>,
-    /// 收藏写入独立于目录查询的代次；同一来源和 ID 同时只允许一次写入。
+    /// The storage of generations is independent of directory queries; the same source and ID can only be written to once.
     pub(super) snippet_favorite_pending: HashSet<SnippetPreferenceKey>,
-    /// 多条收藏可并发失败；保留各自反馈，重试一条时不抹掉其他条目的错误。
+    /// Multiple save attempts may fail simultaneously. Please keep track of each attempt’s results. If one attempt is retried, the errors from previous attempts will not be overwritten.
     snippet_favorite_errors: Vec<(SnippetPreferenceKey, String)>,
-    /// 列表原位预览只保存精确目录键和加载反馈，片段定义仍由 selected_snippet 唯一持有。
+    /// The list preview only saves the exact directory keys and loading feedback. The segment definitions are still uniquely stored in `selected_snippet`.
     snippet_inline_preview: snippet_browser::SnippetInlinePreview,
-    /// 键盘方向键在片段目录中游走时的当前聚焦行索引；筛选或刷新时重置。
+    /// The index of the currently focused line when the keyboard direction keys are moved through the clip directory; reset when filtering or refreshing.
     pub(super) snippet_focused_index: Option<usize>,
-    /// 用户尝试提交 Fill/Run/预览复制后开启必填项标红；切换或重置片段时清零。
+    /// When users attempt to submit the Fill/Run/Preview option, any required fields will be marked in red. These fields are cleared when the segment is switched or reset.
     pub(super) snippet_validation_attempted: bool,
-    /// 编辑器弹层专属状态/错误提示，与主面板底栏隔离避免跨弹框污染。
+    /// Exclusive status for the popover editor/error messages, separated from the main panel bar to avoid cross-popover contamination.
     pub(super) snippet_editor_status: Option<String>,
-    /// 片段库管理弹层专属状态/错误提示，与主面板底栏隔离避免跨弹框污染。
+    /// The popover-specific status and error messages are managed in the segment library. This arrangement isolates them from the main panel’s bottom bar, preventing cross-popover contamination.
     pub(super) snippet_manager_status: Option<String>,
-    /// 列表行快捷运行工作流时暂存的目标 ID；仅在对应工作流读取成功且无冲突时自动启动。
+    /// The target ID that is temporarily saved when the workflow is executed quickly via the list interface. This process only occurs after the corresponding workflow has been successfully read, and there are no conflicts involved.
     pub(super) pending_workflow_quick_run: Option<String>,
-    /// 只保留最近一次显式复制请求，避免较慢的旧结果覆盖用户后续剪贴板选择。
+    /// Only the most recent explicit copy requests are retained, preventing slower old results from overwriting user-generated clipboard selections.
     pub(super) snippet_copy_request: AsyncSlot<()>,
-    /// 片段创建结果未知时保留原 ID 与正文，后续只能精确读回，不能生成新 ID 重试。
+    /// When the creation result of the fragment is unknown, keep the original ID and text. In this case, it’s possible to only retrieve the information accurately once, and it’s not possible to generate a new ID for retrying.
     pending_builtin_copy: Option<snippet_browser::PendingBuiltinSnippetCopy>,
     snippet_import_review: Option<snippet_transfer_ui::SnippetImportReview>,
     pub(super) snippet_transfer_busy: bool,
@@ -510,22 +510,22 @@ pub struct CommandsView {
     pub(super) snippet_history_loaded: bool,
     pub(super) snippet_history_request: AsyncSlot<()>,
     pub(super) workflows: Vec<CommandWorkflow>,
-    /// 全局工作流目录是否至少成功读取过；失败后的下一次会话切换仍会重试。
+    /// Has the global workflow directory been successfully read at least once? If it fails, the next session switch will still attempt to read it again.
     pub(super) workflows_loaded: bool,
     pub(super) ui_sessions: Vec<SessionInfo>,
     pub(super) suggestions: Vec<CommandSuggestionCandidate>,
     pub(super) selected_snippet: Option<VersionedCommandDefinition<SnippetDefinition>>,
     pub(super) selected_snippet_sensitive: bool,
-    /// 编辑器可见状态独立于草稿；关闭根级弹层不丢弃定义、revision 或变量值。
+    /// The visible state of the editor is independent of the draft mode; closing the root popover does not discard definitions, revisions, or variable values.
     pub(super) snippet_editor_open: bool,
-    /// 关闭后重开同一片段也属于新的 modal 请求，迟到 Fill 不得把它再次关闭。
+    /// Closing and reopening the same segment also counts as a new modal request. Any late-filling actions performed during this process cannot be closed again.
     pub(super) snippet_editor_generation: u64,
     pub(super) selected_workflow: Option<VersionedCommandDefinition<CommandWorkflow>>,
     pub(super) snippet_variables: Vec<SnippetVariableInput>,
-    /// 输入控件事件以单调 ID 定位变量；删除前项后迟到选择不会改到相邻变量。
+    /// Use event-based controls to locate variables by their IDs. After deleting the previous item, the selection for the late arrivals will no longer be moved to adjacent variables.
     snippet_variable_id: u64,
     pub(super) snippet_is_new: bool,
-    /// 新建标题需区分空白片段与从当前命令块保存的快照。
+    /// When creating a new title, it is necessary to distinguish between blank segments and snapshots saved from the current command block.
     pub(super) snippet_new_from_command: bool,
     pub(super) workflow_is_new: bool,
     pub(super) snippet_saving: bool,
@@ -533,10 +533,10 @@ pub struct CommandsView {
     pub(super) workflow_loading: bool,
     pub(super) workflow_deleting: bool,
     pub(super) snippet_generation: u64,
-    /// 只接受最近一次 Fill 回执；并行点击不会让较早请求覆盖较新的操作。
+    /// Only the response from the most recent request is accepted. Parallel clicks do not override newer operations.
     pub(super) snippet_fill_generation: u64,
     snippet_terminal_fill: snippet_fill::TerminalFillState,
-    /// Run 确认冻结点击时的命令、目标和片段代次；确认期间的变化不得改投新目标。
+    /// Confirm the commands, targets, and generation levels during freezing. No changes should be made to the new targets during this confirmation period.
     pending_snippet_run: Option<snippet_fill::PendingSnippetRun>,
     pub(super) workflow_editor_generation: u64,
     pub(super) workflow_delete_generation: u64,
@@ -545,16 +545,16 @@ pub struct CommandsView {
     pub(super) confirm_snippet_delete: bool,
     pub(super) confirm_workflow_delete: bool,
     pub(super) workflow_run: Option<WorkflowRun>,
-    /// 整轮工作流固定使用的 UI binding；重连后的新 generation 不能接管旧运行。
+    /// The UI binding used throughout the entire workflow is fixed. The newly connected instance cannot take over from the old one.
     pub(super) workflow_binding: Option<UiSessionBinding>,
-    /// 执行开始时的目标快照，切换当前 Tab 时仍能展示审批对应的真实目标。
+    /// The target snapshot at the start of execution remains visible when switching between tabs, ensuring that the actual target corresponding to the approval is still displayed.
     pub(super) workflow_session_info: Option<SessionInfo>,
     pub(super) workflow_attempts: Vec<WorkflowStepExecution>,
     pub(super) workflow_control: Option<WorkflowExecutionControl>,
     pub(super) workflow_running: bool,
-    /// 当前运行的有界最新快照；run id 与 generation 双重门禁隔离迟到回执。
+    /// The current running bounded latest snapshot; the run id and generation are isolated from the late receipt by the gate.
     pub(super) workflow_progress: Option<WorkflowRunProgress>,
-    /// 最近一次未知运行的核对摘要跨新运行保留；只有明确核对后才允许新运行。
+    /// The summary of the last unknown runs is retained for new runs. Only after a thorough verification can new runs be allowed to proceed.
     pub(super) workflow_unknown_review: Option<WorkflowUnknownReview>,
     pub(super) pending_broadcast:
         Option<(String, Vec<BroadcastTarget>, Vec<BroadcastSessionBinding>)>,
@@ -563,23 +563,24 @@ pub struct CommandsView {
     pub(super) confirm_clear_history: bool,
     pub(super) configuration_conflict: Option<String>,
     pub(super) loading: bool,
-    /// 本次整页重读是否包含全局工作流目录；分区加载提示据此区分会话同步与目录同步。
+    /// Does this full-page reread include the global workflow directory? Partition loading prompts are used to distinguish between session synchronization and directory synchronization.
     pub(super) loading_includes_workflows: bool,
-    /// 命令与广播共用唯一 busy token，过期回执不能解除新操作的锁定。
+    /// Commands and broadcasts share the same busy token. If the token expires, the lock caused by previous operations will not be lifted.
     send_operation: SendOperationState,
-    /// 目标 generation 改变时通知用例停止排队；writer 已接纳后必须等真实回执收敛。
+    /// When the target generation changes, it notifies the use cases to stop queuing. After the writer accepts the request, it must wait for the actual confirmation message to arrive.
     pub(super) command_send_cancellation: Option<CancellationToken>,
     pub(super) status: Option<String>,
-    /// 整页和历史两类自动读取各自记录自己写入的状态条，普通读取完成时
-    /// 不能抹掉用户刚看到的目标切换、发送、广播或片段/工作流结果。
+    /// Both automatic reading of entire pages and historical data records their own status bars.
+    /// When normal reading is completed, any target switching, sending, broadcasting actions, or
+    /// results of tasks/workflows that the user has just seen cannot be erased.
     panel_status_slot: ReadStatusSlot,
     history_status_slot: ReadStatusSlot,
     pub(super) session_view_generation: u64,
-    /// Root 仅在真实 UI pane/session binding 更新时刷新此快照。
+    /// The snapshot is only refreshed when the real UI pane/session binding is updated.
     pub(super) ui_session_binding: Option<UiSessionBinding>,
-    /// 与精确 binding 同代的目标展示名；焦点/目标更新后必须重新投影。
+    /// It is a name used to identify targets that existed during the time of precise binding operations. This names must be reloaded after any changes are made to the focus/target settings.
     pub(super) target_presentation: Option<CommandsTargetPresentation>,
-    /// Root 投影的当前已确认命令块身份；点击新建时按冻结的 block 读取全文 transcript。
+    /// The Root projection currently recognizes the identities of all confirmed command blocks. When you click “Create”, the full transcript will be read based on the frozen block used for reference.
     pub(super) snippet_command_source: Option<SnippetCommandBlockSource>,
     snippet_command_request_generation: u64,
     pending_snippet_command_request: Option<u64>,
@@ -592,7 +593,7 @@ pub struct CommandsView {
 impl EventEmitter<SnippetCurrentCommandRequested> for CommandsView {}
 impl EventEmitter<SnippetHostMoveRequested> for CommandsView {}
 
-/// 整页重读范围：Session 只重读会话相关数据；Catalogs 还包含与 session 无关的全局工作流目录。
+/// Full-page rereading scope: The Session only rereads data related to the session; the Catalogs also include global workflow directories that are not related to the session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PanelReload {
     Session,
@@ -606,19 +607,22 @@ type PanelLoad = (
     Result<Vec<SessionInfo>, AppError>,
 );
 
-/// 读取类异步回执对状态条的所有权：成功回执只清除本读取自己写入的提示，
-/// 不能把目标切换、发送、广播或片段/工作流结果当成“过期读取提示”抹掉；
-/// 读取失败仍属于当前目标的结果，必须覆盖显示并接管状态条。
+/// Ownership of the status bar for asynchronous read operations: Successful read operations only
+/// remove the notifications related to the data read from the source. It is not possible to treat
+/// the results of target switching, sending, broadcasting, or fragment/workflow execution as
+/// “expired read notifications” and thus eliminate them. If the read operation fails, it still
+/// remains part of the current target’s results; therefore, it must be displayed properly, and the
+/// status bar should be updated accordingly.
 ///
 /// @author kongweiguang
 #[derive(Default)]
 struct ReadStatusSlot {
-    /// 本读取最近一次写入状态条的原文；只有当前状态仍等于它时才允许被成功回执结算。
+    /// This operation reads the state of the status bar from the most recent write operation. Only when the current state matches that of the last write operation can a successful acknowledgment be achieved.
     owned: Option<String>,
 }
 
 impl ReadStatusSlot {
-    /// 失败或需要提示时总是写入并接管，避免把真实读取错误静默丢弃。
+    /// When failure occurs or prompts are required, always write the data and take control of the situation. This helps prevent the silent discarding of actual read errors.
     ///
     /// @author kongweiguang
     fn publish(&mut self, status: &mut Option<String>, message: String) {
@@ -626,21 +630,26 @@ impl ReadStatusSlot {
         self.owned = Some(message);
     }
 
-    /// 成功且无错误时只结算自己的提示；其它操作写入的状态保持原样，回退值用于
-    /// 让配置冲突等与读取无关但由本面板持有的提示继续可见。
+    /// When the fallback is successful and there are no errors, only the own prompts will be
+    /// settled. For other operations, the written status remains unchanged. The fallback value is
+    /// used to ensure that prompts related to configuration conflicts, which are unrelated to
+    /// reading but still held by this panel, remain visible.
     ///
     /// @author kongweiguang
     fn settle(&mut self, status: &mut Option<String>, fallback: Option<String>) {
         if status.as_deref() == self.owned.as_deref() {
             *status = fallback.clone();
         }
-        // 只有回退提示仍可见时才记为本读取拥有；其它操作已接管状态条时放弃所有权，
-        // 后续成功回执也不会再清除那条新提示。
+        // The ownership is only retained if the fallback prompt is still visible. Once other
+        // operations take over the status bar, the ownership is lost, and the new prompt will not
+        // be cleared even if a successful confirmation is received later.
         self.owned = fallback.filter(|fallback| status.as_deref() == Some(fallback.as_str()));
     }
 
-    /// 用户主动发起的查询成功时可以替换任何旧提示，但仍只接管“本次查询写过的提示”；
-    /// 这样手动搜索保留原有清空语义，而自动回读不会误清目标切换或操作结果。
+    /// When a user-initiated query is successful, any old prompts can be replaced. However, only
+    /// the prompts written during this query will be retained. This manual search preserves the
+    /// original clearing semantics, ensuring that automatic read-back does not accidentally clear
+    /// any target switching or operation results.
     ///
     /// @author kongweiguang
     fn replace(&mut self, status: &mut Option<String>) {
@@ -649,8 +658,11 @@ impl ReadStatusSlot {
     }
 }
 
-/// 整页读取回执的状态落盘：无错误时只结算本读取写过的提示，避免读取成功抹掉
-/// 目标切换、发送/广播或片段/工作流结果；读取失败是当前目标的真实结果，覆盖显示。
+/// The status of the persistent to disk reading is recorded as follows: When there are no errors,
+/// only the prompts related to the read and written data are processed. This prevents successful
+/// reads from overwriting the target switching, sending/broadcasting, or fragment/workflow results.
+/// If a read fails, it represents the actual result of the current target, and the information is
+/// displayed accordingly.
 ///
 /// @author kongweiguang
 fn settle_panel_load_status(
@@ -666,7 +678,7 @@ fn settle_panel_load_status(
     }
 }
 
-/// 历史回读对状态条的处理方式：用户主动搜索可替换旧提示，其余回读只结算自己写过的提示。
+/// The handling of history read-back for the status bar: Users can actively search to replace old prompts, while other read-back operations only affect the prompts that have been written by the user.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -676,7 +688,7 @@ enum HistoryReloadStatusPolicy {
 }
 
 impl CommandsView {
-    /// 窗口交接只能释放只读缓存；草稿、确认和结果未收敛的写入继续由原面板持有。
+    /// Window handover only allows the release of read-only caches. Writings that are still in the draft stage, pending confirmation, or have not yet been finalized will continue to be held by the original panel.
     ///
     /// @author kongweiguang
     pub(crate) fn window_transfer_blocked(&self, cx: &mut Context<Self>) -> bool {
@@ -711,7 +723,7 @@ impl CommandsView {
             || self.configuration_conflict.is_some()
     }
 
-    /// 稳定输入和选择实体与历史读取槽由视图持有；重绘不重建草稿或在途查询。
+    /// Stable inputs and selected entities are stored in the view; rerendering does not involve rebuilding draft or pending queries.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -743,8 +755,10 @@ impl CommandsView {
         let snippet_catalog_focus = cx.focus_handle().tab_stop(true);
         let snippet_manager_focus = cx.focus_handle().tab_stop(true);
         let snippet_command = cx.new(|cx| {
-            // 宽态与紧凑态均在 `snippet_dialog.rs` 中显式固定高度，去掉 `auto_grow` 防止内容撑破边框，
-            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
+            // Both the wide and compact states have their heights explicitly defined in
+            // `snippet_dialog.rs`. The use of `auto_grow` prevents the content from exceeding the
+            // border boundaries. Additionally, `tab_indent` is disabled to maintain the focus
+            // navigation of the form's `Tab` / `Shift-Tab` elements.
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "命令模板；变量写作 {{name}}",
@@ -1033,7 +1047,7 @@ impl CommandsView {
         view
     }
 
-    /// 注入 composition root 共享的只读 validator，不在面板复制配置解析规则。
+    /// A read-only validator shared by the composition root is injected into the system. The configuration parsing rules are not copied from the panel.
     pub fn with_configuration_validation(
         mut self,
         service: ConfigurationValidationService,
@@ -1042,31 +1056,31 @@ impl CommandsView {
         self
     }
 
-    /// 注入受限配置目录入口；操作系统只会收到用户明确的目录打开请求。
+    /// The entry point for injecting configuration data is located in the restricted configuration directory. The operating system only processes requests to open directories that are explicitly requested by users.
     pub fn with_configuration_directory(mut self, service: ConfigurationDirectoryService) -> Self {
         self.configuration_directory = Some(service);
         self
     }
 
-    /// 注入应用层片段文件服务，保留对话框路径校验、大小上限和未知提交回读语义。
+    /// Inject the application-layer segment file service, retaining dialog box path validation, maximum size restrictions, and read-back semantics for unknown submissions.
     pub fn with_snippet_transfer_files(mut self, service: SnippetTransferFileService) -> Self {
         self.snippet_transfer_files = Some(service);
         self
     }
 
-    /// 注入共享终端会话上的片段执行用例，避免 UI 直接渲染后写入另一个 generation。
+    /// Execute use cases by injecting fragments from shared terminal sessions, avoiding direct rendering of the UI and subsequent writing to another generation.
     pub fn with_snippet_execution_service(mut self, service: SnippetExecutionService) -> Self {
         self.snippet_execution = Some(Arc::new(service));
         self
     }
 
-    /// 仅刷新外观令牌；主题切换不会清空当前输入、筛选或活动工作流。
+    /// Only the appearance of the tokens is updated; the current input, filters, or active workflows remain unchanged.
     pub fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
         self.theme_mode = mode;
         cx.notify();
     }
 
-    /// 语言切换只改已创建输入实体的占位文字，保留搜索、命令、定义草稿与输入焦点；右栏编辑器与 main 一样保持空白提示。
+    /// The language switch only changes the placeholder text of the already created input entities. Search, commands, definition drafts, and input focus remain unchanged. The right rail editor remains blank, just like the main editor.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1200,7 +1214,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 宿主按面板槽位设置紧凑布局；只在模式变化时同步占位文字，防止右栏外观泄漏到中央编辑器。
+    /// The host sets the layout according to the panel slots; only the placeholder text is synchronized when the mode changes, to prevent the appearance of the right rail from leaking into the central editor.
     ///
     /// @author kongweiguang
     pub fn set_compact_layout(
@@ -1217,7 +1231,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 编辑入口只切换可见层级，不创建新草稿或重载定义。
+    /// The editor only changes the visibility level of elements, without creating new drafts or reloading existing definitions.
     ///
     /// @author kongweiguang
     pub(super) fn show_compact_detail(&mut self, section: CommandsSection, cx: &mut Context<Self>) {
@@ -1232,7 +1246,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 返回目录只隐藏编辑器，保留选中 revision、脏草稿和运行状态以便继续处理。
+    /// The return directory only hides the editor interface, while keeping the selected revisions, dirty drafts, and current status information available for further processing.
     ///
     /// @author kongweiguang
     pub(super) fn back_to_compact_list(&mut self, cx: &mut Context<Self>) {
@@ -1268,7 +1282,7 @@ impl CommandsView {
         }
     }
 
-    /// 通过单一切换点保留各 section 的草稿与版本快照，并回到新 section 的目录层。
+    /// By using a single switch point, the drafts and version snapshots of each section can be retained, and then we can return to the directory level of the new section.
     ///
     /// @author kongweiguang
     pub fn select_section(&mut self, section: CommandsSection, cx: &mut Context<Self>) {
@@ -1289,12 +1303,12 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 为工具快捷键提供稳定入口；片段编辑状态仍由同一个 CommandsView Entity 持有。
+    /// Provides a stable entry point for tool shortcuts; the segment editing state is still managed by the same CommandsView Entity.
     pub fn select_snippets(&mut self, cx: &mut Context<Self>) {
         self.select_section(CommandsSection::Snippets, cx);
     }
 
-    /// 仅向已显示的片段目录交接焦点，编辑弹层仍保有自己的输入焦点。
+    /// The focus is only transferred to the displayed segment directory. The popover still retains its own input focus during editing.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_snippets(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1306,12 +1320,12 @@ impl CommandsView {
         true
     }
 
-    /// 工作流导航复用同一 CommandsView，保留原编辑草稿、revision 与运行确认状态。
+    /// The workflow navigation uses the same CommandsView interface. The original editing, revision, and execution confirmation functions are still available.
     pub fn select_workflows(&mut self, cx: &mut Context<Self>) {
         self.select_section(CommandsSection::Workflows, cx);
     }
 
-    /// Quick Open 按来源精确确认片段身份；同 ID 多来源时拒绝猜测并保留当前编辑器。
+    /// Quick Open allows precise identification of segments based on their sources. When multiple sources use the same ID, it prevents automatic assignment of segments and retains the current editor’s settings.
     ///
     /// @author kongweiguang
     pub fn open_snippet_by_id(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1389,13 +1403,13 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Quick Open 工作流入口继续复用 versioned loader 和保存/丢弃/取消切换决策。
+    /// The Quick Open workflow interface continues to reuse the versioned loader, as well as the decision-making processes for saving, discarding, and canceling.
     pub fn open_workflow_by_id(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.select_workflows(cx);
         self.open_workflow(id, window, cx);
     }
 
-    /// 切换终端时取消旧读取和发送；迟到回执不得覆盖新目标或释放其忙状态。
+    /// When switching terminals, the old reads and sends operations must be canceled. Late acknowledgments cannot overwrite the new targets or release their busy status.
     ///
     /// @author kongweiguang
     pub fn set_session(&mut self, session_id: Option<SessionId>, cx: &mut Context<Self>) {
@@ -1468,7 +1482,7 @@ impl CommandsView {
         self.reload_panel(PanelReload::Session, cx);
     }
 
-    /// Root 传入当前 pane binding；generation 变化时清名称并取消旧执行，但保留旧运行直到回执收敛。
+    /// Cancel the current pane binding. When the generation changes, the old name will be cleared and the previous execution will be canceled. However, the old running process will be retained until the acknowledgment stabilizes.
     ///
     /// @author kongweiguang
     pub fn set_session_binding(
@@ -1521,7 +1535,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 仅接受与当前 UI session generation 完全相同的展示投影，不把标签当成目标身份。
+    /// Only accepts display projections that are identical to those used during the current UI session generation. Tags are not considered as valid identities.
     ///
     /// @author kongweiguang
     pub(crate) fn set_target_presentation(
@@ -1538,7 +1552,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 保存 Root 对活动 pane 最新安全命令块的身份投影；正文仍由应用 transcript 服务按需读取。
+    /// The Root retains the identity of the latest security commands displayed in the active pane. The actual content is still retrieved by the application’s transcript service as needed.
     ///
     /// @author kongweiguang
     pub(crate) fn set_snippet_command_source(
@@ -1553,7 +1567,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只接受当前未被新建/导航意图取代的 transcript 回执，再沿用已有草稿切换门禁。
+    /// Only transcripts that have not been replaced by new creation/navigation intentions are accepted, and existing drafts continue to be used to switch between gates.
     ///
     /// @author kongweiguang
     pub(crate) fn complete_snippet_current_command_request(
@@ -1572,7 +1586,7 @@ impl CommandsView {
         true
     }
 
-    /// 失败回执只结束对应 pending，不把缺失 transcript 伪装成空白片段或复用旧命令。
+    /// The failure receipt only resolves the corresponding pending issues. It does not attempt to falsify missing transcripts by presenting them as empty segments, nor does it reuse old commands for processing these cases.
     ///
     /// @author kongweiguang
     pub(crate) fn fail_snippet_current_command_request(
@@ -1590,7 +1604,7 @@ impl CommandsView {
         true
     }
 
-    /// 标签切换或用户开始另一条导航后撤销旧预填请求，防止迟到结果重新打开编辑器。
+    /// When the user switches labels or starts another navigation session, the old pre-filled request is canceled to avoid having to reopen the editor for the same results.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_pending_snippet_command_request(&mut self, cx: &mut Context<Self>) {
@@ -1605,7 +1619,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 仅清理由本请求显示的等待文案，保留等待期间其它操作的最新状态反馈。
+    /// Only the reason for the pending operation is displayed in this request. All other operations during the pending period are still kept updated.
     fn clear_snippet_command_request_status(&mut self) {
         let waiting = command_message("正在读取当前命令块…", "Reading the current command block…");
         if self.status.as_deref() == Some(waiting.as_str()) {
@@ -1613,7 +1627,7 @@ impl CommandsView {
         }
     }
 
-    /// 接收共享配置服务提供的可复制文本，避免从配置目录结构推导路径或命令。
+    /// Receive the reproducible text provided by the shared configuration service. This avoids the need to derive paths or commands from the configuration directory structure.
     ///
     /// @author kongweiguang
     pub(crate) fn set_configuration_actions(
@@ -1628,7 +1642,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 历史选择器使用 Logs 同源的冻结 pane scope；切换目标时作废旧列表和迟到回执。
+    /// The History selector utilizes a frozen pane scope that shares the same origin as the logs. When the target is selected, any outdated lists or delayed notifications are eliminated.
     ///
     /// @author kongweiguang
     pub(crate) fn set_snippet_history_target(
@@ -1647,7 +1661,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只向 Commands renderer 暴露仍与活动 generation 一致的目标显示名。
+    /// Only those target names that are consistent with the active generation process are exposed to the Commands renderer.
     ///
     /// @author kongweiguang
     pub(super) fn session_target_label(&self) -> Option<&str> {
@@ -1656,9 +1670,12 @@ impl CommandsView {
             .label_for_binding(self.ui_session_binding.as_ref())
     }
 
-    /// 重读会话、历史与 UI 会话；全局工作流目录只在 Catalogs 重读或尚未成功加载时读取，
-    /// 片段目录由片段数据变化路径单独调用 `refresh_snippet_page`，切换终端不得重启目录并重置列表。
-    /// 重读先取代独立历史搜索，避免两条读取链互相覆盖；I/O 留在应用 runtime。
+    /// Rereading sessions, history, and UI sessions; the global workflow directory is only read in
+    /// the case of sessions being reread or not yet successfully loaded. The segment directory is
+    /// called separately by the segment data change path `refresh_snippet_page`. Switching
+    /// terminals should not cause the directory to restart and reset the list. Rereading replaces
+    /// independent historical searches to prevent overlapping of two reading chains; I/O operations
+    /// remain in the application runtime.
     ///
     /// @author kongweiguang
     pub(super) fn reload_panel(&mut self, reload: PanelReload, cx: &mut Context<Self>) {
@@ -1706,8 +1723,10 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 整页与历史读取分别核对版本；后发搜索不被先发整页回执覆盖，其余数据照常回投。
-    /// 工作流结果为 None 时保留已确认列表，不把“未读取”当成空目录。
+    /// The versions of the entire page and historical records are checked separately. Searches
+    /// performed later will not be overwritten by those performed earlier. Other data is sent back
+    /// as usual. When the workflow result is None, the confirmed lists are retained, and “unread”
+    /// items are not considered to be empty directories.
     fn finish_panel_load(
         &mut self,
         generation: u64,
@@ -1722,8 +1741,9 @@ impl CommandsView {
         self.loading_includes_workflows = false;
         match result {
             Ok((session, history, workflows, ui_sessions)) => {
-                // 显式标注为 String：public_message() 返回 &'static str，而
-                // settle_panel_load_status 按 Vec<String> 拼接多条读取失败原因。
+                // It is explicitly marked as String: public_message() returns the string'static
+                // str'. Meanwhile, settle_panel_load_status combines multiple error messages into a
+                // single vector of strings.
                 let mut errors: Vec<String> = Vec::new();
                 if let Some(session) = session {
                     match session {
@@ -1744,8 +1764,9 @@ impl CommandsView {
                             self.workflows_loaded = true;
                         }
                         Err(error) => {
-                            // 失败后允许下一次会话或 Catalogs 重读补读；旧列表继续保留，
-                            // 避免“首次成功后一次失败就长期陈旧且没有刷新入口”。
+                            // After a failure, the next session or Catalogs can be reread and
+                            // supplemented. The old list remains intact to avoid having everything
+                            // become obsolete after just one failure and not being refreshed.
                             self.workflows_loaded = false;
                             errors.push(error.public_message().to_owned());
                         }
@@ -1755,8 +1776,11 @@ impl CommandsView {
                     Ok(sessions) => self.ui_sessions = sessions,
                     Err(error) => errors.push(error.public_message().to_owned()),
                 }
-                // 成功回执只结算本读取写过的提示，避免把切换目标、发送/广播或片段/工作流结果抹掉；
-                // 读取失败属于当前目标的真实结果，必须覆盖并接管状态条。
+                // Only those records related to successful operations will be considered for
+                // settlement. This ensures that any results related to target switching,
+                // sending/broadcasting, or fragment/workflow execution are not lost. Failed
+                // operations represent the actual results of the current target; therefore, these
+                // results must be overwritten and the status bar should be updated accordingly.
                 settle_panel_load_status(
                     &mut self.status,
                     errors,
@@ -1771,26 +1795,28 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 用户提交与按钮忙态共用门禁；内部删除后的权威刷新仍可取代旧查询。
+    /// Users can use the gate both when submitting requests and when buttons are in a busy state. After an internal deletion, authoritative updates can still replace the old queries.
     ///
     /// @author kongweiguang
     pub(super) fn search_history(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.history_read.is_busy() {
             return;
         }
-        // 用户主动搜索是新交互，允许替换旧提示；自动回读则只结算自己写过的提示。
+        // User-initiated searches are new interactions that allow for the replacement of old prompts. Automatic read-back, on the other hand, only processes prompts that have been written by the user themselves.
         self.reload_history_with_status_policy(HistoryReloadStatusPolicy::Replace, cx);
     }
 
-    /// 强制刷新冻结会话与查询，取消旧读；失败同样释放忙态以保留重试入口。
+    /// Force refresh and freeze the session along with the query, canceling the previous read operation. If it fails, the busy state will be released again to retain the entry for retrying.
     ///
     /// @author kongweiguang
     pub(super) fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.reload_history_with_status_policy(HistoryReloadStatusPolicy::Settle, cx);
     }
 
-    /// 回读共用实现：只有用户主动搜索才替换状态条；删除/清理、发送、广播和工作流
-    /// 触发或紧随其后的权威回读必须保留刚写入的确认与目标切换警告。
+    /// Read-back implementation: The status bar is only replaced when the user actively searches
+    /// for it. Deletion/cleanup, sending, broadcasting, and workflow triggers or subsequent
+    /// authoritative read-back must retain the confirmation and target switching warnings that were
+    /// just written.
     ///
     /// @author kongweiguang
     fn reload_history_with_status_policy(
@@ -1825,8 +1851,11 @@ impl CommandsView {
                 match result {
                     Ok(history) => {
                         view.history = history;
-                        // 历史读取成功只结算自己写过的提示；不能抹掉紧随其后的删除/清理、
-                        // 发送、广播或工作流确认，也不能清除目标切换警告。
+                        // The success of historical reads only affects those records that were
+                        // actually written by the system itself. Deletions, purges, transmissions,
+                        // broadcasts, or workflow confirmations that occur immediately after a read
+                        // operation cannot be cleared. Additionally, warnings related to target
+                        // switching also cannot be eliminated.
                         match policy {
                             HistoryReloadStatusPolicy::Replace => {
                                 view.history_status_slot.replace(&mut view.status)
@@ -1847,7 +1876,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 历史项点击只把原文恢复到草稿，不会自动提交或改变当前活动会话。
+    /// When clicking on a historical item, only the original content is restored to the draft state. The current active session will not be automatically submitted or changed.
     pub(super) fn use_history_command(
         &mut self,
         command: String,
@@ -1866,7 +1895,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 删除单条历史后按当前筛选重新读取，界面不保留已删除的旧快照。
+    /// After deleting a single historical record, re-read the data using the current filters. The interface will no longer retain the deleted old snapshots.
     pub(super) fn delete_history_entry(&mut self, entry_id: String, cx: &mut Context<Self>) {
         let service = self.commands.clone();
         let executor = self.executor.clone();
@@ -1904,7 +1933,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 清理前由界面二次确认，并仅按当前明确 session 范围删除历史。
+    /// Before cleaning, it will be confirmed again through the interface. Only historical data within the currently specified session range will be deleted.
     ///
     /// @author kongweiguang
     pub(super) fn clear_history(&mut self, cx: &mut Context<Self>) {
@@ -1943,7 +1972,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 发送命令必须带当前 pane generation；回执只证明写入，不代表 shell 已完成。
+    /// The sent command must include the current pane generation information. The receipt only confirms that the write operation has been completed, but it does not indicate that the shell has actually finished processing the command.
     ///
     /// @author kongweiguang
     pub(super) fn send_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2019,7 +2048,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 按提交快照核对完整所有权后才消费回执；历史故障不反转写入事实，目标变化不清除新草稿。
+    /// Consume the receipt only after verifying the complete ownership by submitting the snapshot. Historical errors do not reverse the written facts, and any changes to the target do not clear the new drafts.
     ///
     /// @author kongweiguang
     fn finish_send(
@@ -2125,7 +2154,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 生成当前文本的历史和片段建议；危险或敏感候选由应用层策略过滤展示位置。
+    /// Generate historical data and recommended segments for the current text. Candidate items that are considered dangerous or sensitive will be filtered and displayed at a specified location.
     pub(super) fn load_suggestions(&mut self, cx: &mut Context<Self>) {
         self.clear_suggestions();
         let Some(session_id) = self.session_id.clone() else {
@@ -2190,13 +2219,13 @@ impl CommandsView {
         .detach();
     }
 
-    /// 清除建议时同时取消 service 查询并推进代次，防止迟到结果重新填充旧目标候选。
+    /// When canceling the suggestion, it also cancels the service query and advances the generation level, preventing late results from re-filling the old target candidates.
     fn clear_suggestions(&mut self) {
         self.suggestion_request.cancel();
         self.suggestions.clear();
     }
 
-    /// 宽工作台把片段填进本地草稿；右栏则用 Paste-only writer 填入当前终端，不提交回车。
+    /// Fill the segments into the local draft using the right rail. In the right rail, use the Paste-only writer to enter the data in the current terminal, without submitting it back to the server.
     ///
     /// @author kongweiguang
     pub(super) fn fill_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2267,14 +2296,14 @@ impl CommandsView {
         }
         cx.notify();
     }
-    /// 兼容旧调用方的 ID 入口；来源必须重新精确查询，不能从当前分页猜测。
+    /// Compatible with old-style caller IDs. The source must be queried precisely; it cannot be guessed based on the current pagination information.
     ///
     /// @author kongweiguang
     pub(super) fn open_snippet(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_snippet_by_id(id, window, cx);
     }
 
-    /// compact 模板参数与 main 同步；同名实体保留元数据和运行输入，失效参数随模板移除。
+    /// Compact template parameters are synchronized with the main parameters. Entities with the same name retain their metadata and operating inputs. Invalid parameters are removed along with the template.
     ///
     /// @author kongweiguang
     fn sync_snippet_template_variables(
@@ -2326,7 +2355,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 新增最小安全文本变量；敏感值仅留在运行输入，不能变成定义默认值或建议。
+    /// A new minimum security text variable has been added. The sensitive values can only remain within the running input, and cannot be set as default values or recommended values.
     ///
     /// @author kongweiguang
     pub(super) fn add_snippet_variable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2362,7 +2391,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 变量下拉回调以稳定身份定位条目；列表删除或重建不会把旧事件转给邻项。
+    /// The variable dropdown callback ensures that identity-related entries remain stable. Deleting or reloading the list does not cause any old events to be transferred to adjacent items.
     ///
     /// @author kongweiguang
     fn allocate_snippet_variable_id(&mut self) -> u64 {
@@ -2370,7 +2399,7 @@ impl CommandsView {
         self.snippet_variable_id
     }
 
-    /// 删除变量会同步移除其输入状态，未保存草稿不会遗留隐藏的敏感内容。
+    /// Deleting a variable will also remove its input states. Any unsaved drafts will not retain any sensitive information.
     pub(super) fn remove_snippet_variable(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.snippet_variables.len() {
             self.snippet_variables.remove(index);
@@ -2378,7 +2407,7 @@ impl CommandsView {
         }
     }
 
-    /// 在普通文本与 Secret 之间显式切换；转为敏感后立即清掉可持久化默认项。
+    /// Explicitly switch between normal text and “Secret” mode. After converting to the sensitive mode, all persistent default settings will be cleared.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_snippet_variable_sensitive(
@@ -2406,7 +2435,7 @@ impl CommandsView {
         });
     }
 
-    /// 必填状态是定义元数据，切换后重新校验缺失值而不自动填入终端。
+    /// The required status is used to define metadata. After the switch, any missing values will be re-checked, but no automatic values will be filled in automatically.
     pub(super) fn toggle_snippet_variable_required(
         &mut self,
         index: usize,
@@ -2419,7 +2448,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Checkbox 回执以稳定变量 ID 写入；重排或模板同步后旧控件不能改到相邻参数。
+    /// Checkbox receipts are stored using stable variable IDs. After rearrangement or template synchronization, the old checkboxes cannot be moved to adjacent positions.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_variable_required(
@@ -2442,7 +2471,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 类型改变只更新当前草稿；Secret 清除持久化默认项、建议和旧敏感运行值。
+    /// Changing the type only updates the current draft version. It is recommended to clear any persistent default values, suggestions, and old sensitive values associated with those types.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_variable_kind(
@@ -2489,7 +2518,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 防御性验证下拉事件，不能让不支持的类型保存为原始命令插值。
+    /// Defensive validation prevents the saving of types that are not supported as part of the original command interpolation.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_variable_render_strategy(
@@ -2515,7 +2544,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 上下文绑定增加一个可编辑项；非全局项保存前必须提供真实目标 ID。
+    /// Context binding now includes an editable option; for non-global items, a valid target ID must be provided before saving.
     ///
     /// @author kongweiguang
     pub(super) fn add_snippet_context_binding(
@@ -2536,7 +2565,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 删除绑定项不触及其它绑定；允许零绑定表示目录默认范围。
+    /// Deleting a bound item does not affect other bindings. Allowing zero bindings means that the directory operates within its default range.
     ///
     /// @author kongweiguang
     pub(super) fn remove_snippet_context_binding(
@@ -2552,7 +2581,7 @@ impl CommandsView {
         }
     }
 
-    /// 循环上下文类型时保留目标文本，切到 Global 才清掉无意义的 targetId。
+    /// When dealing with cyclic context types, the target text should be retained. Only after switching to Global mode can the meaningless targetId be cleared away.
     ///
     /// @author kongweiguang
     pub(super) fn cycle_snippet_context_binding(
@@ -2577,7 +2606,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 单选绑定沿用 main V2：换类型后仅保留一项，并清空此前的目标 ID。
+    /// Single-choice binding continues to use the main V2 method: After changing the type, only one item will be retained, and all previous target IDs will be cleared.
     ///
     /// @author kongweiguang
     pub(super) fn set_snippet_context_binding_selection(
@@ -2619,7 +2648,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 所有元数据选择器都只是 view-owned 投影，目录载入或宽布局修改后统一从草稿回显。
+    /// All metadata selectors are merely view-owned projections. After directory loading or layout modifications, they are uniformly displayed in the draft mode.
     ///
     /// @author kongweiguang
     fn sync_snippet_editor_selects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2655,7 +2684,7 @@ impl CommandsView {
         }
     }
 
-    /// 统一规范化表单里的定义字段，保证 dirty 判断与版本化保存针对同一值比较。
+    /// Standardize the fields defined in the unified form, ensuring that the “dirty” flag is used for comparing the same value across different versions of the data storage mechanism.
     pub(super) fn collect_snippet_draft_values(
         &self,
         cx: &mut Context<Self>,
@@ -2784,7 +2813,7 @@ impl CommandsView {
         })
     }
 
-    /// 有可信命令块时先发 typed intent 读取冻结 transcript；无来源时仍按 main 创建空片段。
+    /// When there are credible command blocks, a typed intent is sent to read the frozen transcript. In cases where no source information exists, an empty segment is still created using the main method.
     ///
     /// @author kongweiguang
     pub(crate) fn new_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2810,7 +2839,7 @@ impl CommandsView {
         self.request_new_snippet(None, window, cx);
     }
 
-    /// 先冻结新片段命令，再沿用保存/丢弃/取消门禁，避免切 pane 或取消时覆盖当前草稿。
+    /// First, execute the command to freeze the new segment. Then, continue using the save/cancel gate mechanism to avoid overwriting the current draft when switching panes or canceling operations.
     ///
     /// @author kongweiguang
     fn request_new_snippet(
@@ -2844,9 +2873,11 @@ impl CommandsView {
         self.apply_snippet_transition(transition, window, cx);
     }
 
-    /// 只有过渡决策已确认后才重置状态，并只填入该过渡冻结的命令快照；compact 还要显式派生参数，因为 set_value 不发 Change。
-    /// 宽工作台与右栏统一使用同一空白基线（category=""、sort_order="0"、risk=Unknown），
-    /// 避免在宿主间移动面板时破坏空白新建草稿的干净判定。
+    /// The status is only reset after the transition decision is confirmed, and only the command
+    /// snapshot for that transition freeze is filled in. The compact method also requires explicit
+    /// parameter derivation, as set_value does not trigger a Change. Both the wide workspace and
+    /// the right rail use the same default baseline (category="", sort_order="0", risk=Unknown) to
+    /// avoid disrupting the clean state of newly created drafts when moving panels between hosts.
     ///
     /// @author kongweiguang
     fn install_new_snippet(
@@ -2901,7 +2932,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 继续暂存的片段切换；删除动作在恢复已保存 revision 后转为第二次明确确认。
+    /// Continued switching between temporarily stored segments; the deletion action becomes a second round of explicit confirmation after the saved revisions are restored.
     pub(super) fn discard_snippet_transition(
         &mut self,
         window: &mut Window,
@@ -2938,14 +2969,14 @@ impl CommandsView {
         }
     }
 
-    /// 取消过渡时只清除 intent，当前定义、revision 和运行时变量输入均保留。
+    /// When the transition is canceled, only the intent is cleared. The currently defined variables, revision, and runtime variable inputs remain intact.
     pub(super) fn cancel_snippet_transition(&mut self, cx: &mut Context<Self>) {
         self.pending_snippet_transition = None;
         self.snippet_editor_status = None;
         cx.notify();
     }
 
-    /// 把保存/丢弃之后的意图继续执行，删除必须再经过独立确认按钮且仅限有 revision 的用户片段。
+    /// Proceed with the intended action after saving/discarding the changes. The deletion process requires further confirmation through a separate button, and it can only be performed on user segments that have revisions.
     fn apply_snippet_transition(
         &mut self,
         transition: EditorTransition,
@@ -2987,7 +3018,7 @@ impl CommandsView {
         }
     }
 
-    /// 按打开时的 revision 保存片段；冲突结果保留本地草稿并提示重新加载。
+    /// Save the segment based on the revision in which it was opened. Any conflicts will be stored as local drafts, and a prompt will be displayed to reload the data.
     pub(super) fn save_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snippet_saving || self.confirm_snippet_delete {
             return;
@@ -3076,8 +3107,9 @@ impl CommandsView {
         .detach();
     }
 
-    /// 接受已保存定义并回显版本化草稿，同时重建变量输入而不写回默认值。
-    /// 保存成功后保持安静，目录内容已变化时显式重读片段页。
+    /// Accept the saved definitions and revert to the versioned draft. Also, reconfigure the
+    /// variable inputs without resetting them to their default values. After saving, keep quiet. If
+    /// there are any changes in the directory contents, explicitly reload the relevant segments.
     fn finish_snippet_save(
         &mut self,
         generation: u64,
@@ -3105,7 +3137,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 删除前再次使用读取时 revision 做 CAS；内置项或未保存草稿没有版本化用户定义，拒绝进入删除确认态。
+    /// When deleting, use the revision value for CAS checks. Built-in items or draft documents that have not been saved do not have versioning capabilities; thus, they cannot be moved to the deletion confirmation stage.
     ///
     /// @author kongweiguang
     pub(super) fn delete_snippet(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -3137,8 +3169,10 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只有用户在确认条再次选择删除后才调用 CAS 删除端口；删除收敛后关闭编辑弹层并清空所有表单输入，
-    /// 避免遗留已删除片段的僵尸表单或误触发脏稿保护。
+    /// Only after the user confirms again and chooses to delete it will the CAS be called to remove
+    /// the port. After deletion, close the popover and clear all form inputs to prevent leaving
+    /// behind zombie forms or accidentally triggering dirty document protection for deleted
+    /// segments.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_delete_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3195,14 +3229,14 @@ impl CommandsView {
                         Ok(true) => {
                             view.reset_snippet_editor_draft(window, cx);
                             view.reload_panel(PanelReload::Session, cx);
-                            // 删除改变了目录内容，整页重读已不含片段页，必须显式重读。
+                            // Deleting a segment will change the contents of the directory. The entire page must be reread, as there are no more fragment pages available. It’s necessary to reread the entire page explicitly.
                             view.refresh_snippet_page(cx);
                         }
                         Ok(false) => {
                             view.reset_snippet_editor_draft(window, cx);
                             view.status =
                                 Some(command_message("片段已不存在", "Snippet no longer exists"));
-                            // 目录与详情都要收敛到“已不存在”；保留失效详情会允许继续 Fill/Copy。
+                            // Both the directory structure and detailed information should be marked as “no longer exist”. Keeping these invalid details available allows for continued operations such as filling/copying data.
                             view.refresh_snippet_page(cx);
                         }
                         Err(error) => {
@@ -3216,8 +3250,9 @@ impl CommandsView {
         .detach();
     }
 
-    /// 删除收敛后彻底关闭编辑模态窗并重置所有关联 InputState/TextareaState 草稿到干净空基线，
-    /// 防止残留已删除片段文本被误判为脏稿。
+    /// After the deletion is completed, the editing modal window should be completely closed. All
+    /// associated InputState/TextareaState drafts should also be reset to a clean, empty state.
+    /// This helps prevent any remaining text from being misinterpreted as corrupted work.
     ///
     /// @author kongweiguang
     pub(super) fn reset_snippet_editor_draft(
@@ -3259,14 +3294,14 @@ impl CommandsView {
         self.set_snippet_editor_open(false, cx);
     }
 
-    /// 用户取消二次删除确认时保留表单与原 revision，之后可以继续保存。
+    /// When the user cancels the second deletion confirmation, the form and the original revision will be retained, allowing further saving later.
     pub(super) fn cancel_snippet_delete(&mut self, cx: &mut Context<Self>) {
         self.confirm_snippet_delete = false;
         self.snippet_editor_status = None;
         cx.notify();
     }
 
-    /// 只运行与编辑草稿一致的保存快照；未知回执必须先由用户核对原终端，不能被新一轮覆盖。
+    /// Only save snapshots that match the edited draft; unknown acknowledgments must be verified by the user on the original terminal and cannot be overwritten by a new round of updates.
     /// @author kongweiguang
     pub(super) fn run_workflow(&mut self, cx: &mut Context<Self>) {
         if self
@@ -3342,7 +3377,7 @@ impl CommandsView {
         self.execute_workflow_run(false, cx);
     }
 
-    /// 用户检查未知结果对应的原终端后才解除新运行门禁；不改写旧回执或启动终端命令。
+    /// The user will only release the newly activated gate after checking the original terminal corresponding to the unknown result; no changes should be made to the old receipt or the terminal command should not be initiated.
     ///
     /// @author kongweiguang
     pub(super) fn acknowledge_workflow_unknown_review(&mut self, cx: &mut Context<Self>) {
@@ -3359,7 +3394,7 @@ impl CommandsView {
         }
     }
 
-    /// 只有同一 UI binding 的状态机待确认步骤才允许继续，目标代次变化时只取消旧运行。
+    /// Only the steps that require confirmation for the same UI binding can continue. When the target generation changes, only the old operation is canceled.
     pub(super) fn confirm_workflow_step(&mut self, cx: &mut Context<Self>) {
         if self
             .workflow_run
@@ -3385,7 +3420,7 @@ impl CommandsView {
         self.execute_workflow_run(true, cx);
     }
 
-    /// 仅当前 UI binding 下的明确失败可由用户重试；未知结果和正在编辑的定义不自动重放。
+    /// Only those failures that are explicitly reported in the current UI interface can be retried by the user. Unknown results and definitions that are still being edited cannot be automatically replayed.
     /// @author kongweiguang
     pub(super) fn retry_workflow_step(&mut self, cx: &mut Context<Self>) {
         if self.workflow_editor_locked() {
@@ -3422,7 +3457,7 @@ impl CommandsView {
         self.execute_workflow_run(true, cx);
     }
 
-    /// 运行中取消等待真实 receipt；待确认没有活动 lease，清除旧投影后才显示本地取消状态。
+    /// Cancel the waiting for actual receipt during operation; only after confirming that there are no active leases, and after clearing the old projections, will the local cancellation status be displayed.
     /// @author kongweiguang
     pub(super) fn cancel_workflow(&mut self, cx: &mut Context<Self>) {
         if self.workflow_running {
@@ -3477,8 +3512,10 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 以 tracked executor 执行整轮用例；丢弃 GPUI waiter 会向 executor 传播取消 token。
-    /// 执行目标以捕获的 UI binding 为准；应用订阅包装负责合并进度和真实回执，UI 不依赖 Tokio。
+    /// The entire use case is executed by the tracked executor. Discarding the GPUI waiter will
+    /// send a cancel token to the executor. The execution target is determined based on the
+    /// captured UI bindings. The application subscription mechanism is responsible for merging
+    /// progress information and real receipts. The UI does not rely on Tokio.
     /// @author kongweiguang
     fn execute_workflow_run(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let (Some(binding), Some(saved), Some(run)) = (
@@ -3579,7 +3616,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只接受当前运行的最新完整快照；旧 generation 或旧 run 的迟到更新不能覆盖新操作。
+    /// Only the latest complete snapshot currently in use is accepted. Updates from older generations or earlier runs cannot overwrite new operations.
     /// @author kongweiguang
     fn apply_workflow_progress(
         &mut self,
@@ -3620,7 +3657,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 只接受当前执行代次和 run_id 的 receipt；未知回执单独留存身份摘要并要求原终端核对。
+    /// Only receipts for the current generation and run_id are accepted; unknown receipts are kept separately with an identity summary, and the original terminal is required to verify them.
     ///
     /// @author kongweiguang
     fn finish_workflow_run(
@@ -3734,7 +3771,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 根据明确目标列表生成风险预览；多分屏、远程或破坏性广播在执行前显示确认理由。
+    /// Generate risk previews based on the defined target list; multiple split panes, remote or disruptive broadcasts are displayed before execution to provide confirmation reasons.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_broadcast(&mut self, cx: &mut Context<Self>) {
@@ -3781,7 +3818,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 对风险预览中的精确 session 集合广播；目标再次验证，用户取消后保留部分结果。
+    /// Broadcast the precise session collection in the risk preview; the target is verified again. Some results will be retained after the user cancels the operation.
     ///
     /// @author kongweiguang
     pub(super) fn execute_broadcast(&mut self, confirmed: bool, cx: &mut Context<Self>) {
@@ -3835,7 +3872,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 取消只停止当前广播任务及尚未处理的目标，调用方等待用例返回后再清除状态。
+    /// Cancel will only stop the current broadcast task and those targets that have not been processed yet. The caller will wait for the return of the use case before clearing the status.
     pub(super) fn cancel_broadcast(&mut self, cx: &mut Context<Self>) {
         let Some(control) = self.broadcast_control.as_ref() else {
             return;
@@ -3848,7 +3885,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 按目标逐项总结广播结果，不把部分失败包装为全量成功。
+    /// Summarize the results of each task individually, without masking some failures as complete successes.
     fn finish_broadcast(&mut self, result: BroadcastExecutionResult, cx: &mut Context<Self>) {
         let delivered = result.deliveries.iter().filter(|item| item.sent).count();
         let cancelled = result
@@ -3879,7 +3916,7 @@ impl CommandsView {
         self.reload_history(cx);
     }
 
-    /// 构建版本化片段表单，并将变量默认值只用于当前草稿输入状态。
+    /// Create versioned fragment forms, with default values only applicable during the current draft editing phase.
     ///
     /// @author kongweiguang
     pub(super) fn install_snippet(
@@ -3925,7 +3962,7 @@ impl CommandsView {
         self.snippet_tags.update(cx, |input, cx| {
             input.set_value(definition.tags.join(", "), window, cx)
         });
-        // category 为 None 时统一填空字符串，绝不写入 "custom" 篡改已保存草稿触发误判脏稿。
+        // When the category is set to None, a default string is used instead of "custom". Using "custom" may lead to incorrect judgments due to the modified saved drafts.
         self.snippet_category.update(cx, |input, cx| {
             input.set_value(definition.category.clone().unwrap_or_default(), window, cx)
         });
@@ -3979,7 +4016,7 @@ impl CommandsView {
     }
 }
 
-/// 在命令面板中把状态消息统一映射到当前 Kit locale，错误安全文案仍由应用层维护。
+/// In the command panel, the status messages are uniformly mapped to the current Kit locale. However, error-related messages are still managed at the application level.
 pub(super) fn command_message(
     zh_cn: impl Into<SharedString>,
     en_us: impl Into<SharedString>,
@@ -3987,7 +4024,7 @@ pub(super) fn command_message(
     crate::locale::text(zh_cn, en_us).to_string()
 }
 
-/// 同一运行只接纳精确目标和递增 revision，避免迟到快照覆盖新运行或另一个终端。
+/// The same run only accepts precise targets and incremental revisions, to avoid late snapshots covering new runs or other terminals.
 /// @author kongweiguang
 fn workflow_progress_matches_run(
     progress: &WorkflowRunProgress,
@@ -4003,7 +4040,7 @@ fn workflow_progress_matches_run(
         })
 }
 
-/// 仅从当前 run 的 Unknown 步骤快照提取核对摘要；迟到或异 run 投影不能借来目标信息。
+/// The verification summary is only extracted from the snapshot of the currently running unknown steps. Information from late-running or abnormal runs cannot be used as a reference.
 ///
 /// @author kongweiguang
 fn workflow_unknown_review_snapshot(
@@ -4057,7 +4094,7 @@ fn workflow_unknown_review_snapshot(
     })
 }
 
-/// 只显示安全的协议/会话摘要，不序列化目标 Debug 或运行配置中的环境与凭据字段。
+/// Only secure protocol/session summaries are displayed. Fields related to environments and credentials in the target Debug or run configuration are not serialized.
 ///
 /// @author kongweiguang
 fn workflow_unknown_target_label(
@@ -4087,7 +4124,7 @@ fn workflow_unknown_target_label(
         })
 }
 
-/// 取消请求不能覆盖最终退出事实，但等待原命令回执时不能被 Running 快照抹成正常执行。
+/// The cancel request cannot override the final exit status, but it cannot be interrupted by the running snapshot while waiting for the original command's response.
 /// @author kongweiguang
 fn workflow_progress_display_status(
     progress: &WorkflowRunProgress,
@@ -4109,7 +4146,7 @@ fn workflow_progress_display_status(
     workflow_progress_status(progress)
 }
 
-/// 把逐步快照投影成可行动的当前状态，特别区分未知回执与可安全重试的明确失败。
+/// Translate the step-by-step snapshot projections into actionable current states. It is important to distinguish between unknown receipts and clear failures that can be safely retried.
 /// @author kongweiguang
 fn workflow_progress_status(progress: &WorkflowRunProgress) -> String {
     let current = progress
@@ -4222,14 +4259,14 @@ fn workflow_progress_status(progress: &WorkflowRunProgress) -> String {
     }
 }
 
-/// 统一构造取消错误，消除各异步用例中重复的 `AppError::cancelled(command_error_context(...))` 样板。
+/// Unify the handling of cancel errors and eliminate the repeated `AppError::cancelled(command_error_context(...))` templates in each asynchronous use case.
 ///
 /// @author kongweiguang
 pub(super) fn cancelled_error(zh_cn: &'static str, en_us: &'static str) -> AppError {
     AppError::cancelled(command_error_context(zh_cn, en_us))
 }
 
-/// 统一构造并写入本地化状态栏消息，避免分散重复 `Some(command_message(...))`。
+/// The localized status bar messages are constructed in a unified manner and written directly to the local storage, thereby avoiding any duplication or inconsistencies. `Some(command_message(...))`
 ///
 /// @author kongweiguang
 impl CommandsView {
@@ -4244,7 +4281,7 @@ impl CommandsView {
     }
 }
 
-/// 应用错误只接受静态安全文案，因此在构造时按 Kit locale 选择静态字面量。
+/// Application errors only allow the use of static security literals. Therefore, when constructing the application, it is necessary to select static literals based on the Kit locale settings.
 pub(super) fn command_error_context(zh_cn: &'static str, en_us: &'static str) -> &'static str {
     match crate::locale::current_language() {
         crate::locale::UiLanguage::ZhCn => zh_cn,
@@ -4252,7 +4289,7 @@ pub(super) fn command_error_context(zh_cn: &'static str, en_us: &'static str) ->
     }
 }
 
-/// 原样保留派生身份；来源名称和链接仅用于展示，不能改变目录项的稳定来源标识。
+/// The derived identities remain unchanged. The source name and link are used for display purposes only; they cannot be used to alter the stable identification of a directory item.
 ///
 /// @author kongweiguang
 fn snippet_definition_from_catalog(item: SnippetCatalogItem) -> SnippetDefinition {
@@ -4273,7 +4310,7 @@ fn snippet_definition_from_catalog(item: SnippetCatalogItem) -> SnippetDefinitio
     }
 }
 
-/// 只允许领域校验认可的类型使用原始插值，避免编辑器提供无效的 shell 写入策略。
+/// Only types that are approved by domain verification can use raw interpolation. This prevents the editor from providing invalid shell writing policies.
 ///
 /// @author kongweiguang
 fn supports_validated_raw(kind: SnippetVariableKind) -> bool {
@@ -4288,7 +4325,7 @@ fn supports_validated_raw(kind: SnippetVariableKind) -> bool {
     )
 }
 
-/// 类型变更先规范化领域值，Secret 绝不保留可持久化默认项或建议。
+/// When changing the type, it is necessary to standardize the domain values first. Secrets should never retain any default or recommended values that could be persisted across sessions.
 ///
 /// @author kongweiguang
 fn transition_snippet_variable_kind(
@@ -4309,7 +4346,7 @@ fn transition_snippet_variable_kind(
     variable
 }
 
-/// 下拉每次按固定顺序提供完整领域变量类型，避免隐藏旧版可配置能力。
+/// The dropdown menu provides a fixed order of available variable types, ensuring that all relevant options are available at all times. This helps to avoid hiding any features that were available in earlier versions.
 ///
 /// @author kongweiguang
 fn snippet_variable_kind_options() -> Vec<SnippetVariableKindOption> {
@@ -4331,7 +4368,7 @@ fn snippet_variable_kind_options() -> Vec<SnippetVariableKindOption> {
     .collect()
 }
 
-/// 原始插值只对领域允许且经运行时严格验证的类型开放。
+/// The original interpolation function is only available for those types that are allowed by the domain specification and have been rigorously verified during runtime.
 ///
 /// @author kongweiguang
 fn snippet_variable_render_strategy_options(
@@ -4371,7 +4408,7 @@ fn snippet_variable_render_strategy_options(
         .collect()
 }
 
-/// 按 main 的双花括号语法提取有序唯一参数名；无效占位符不会生成无法保存的参数定义。
+/// Extract the unique parameter names using the double curly brace syntax of "main"; invalid placeholders will not result in parameter definitions that cannot be saved.
 ///
 /// @author kongweiguang
 fn snippet_template_variable_names(command: &str) -> Vec<String> {
@@ -4427,7 +4464,7 @@ fn snippet_template_variable_names(command: &str) -> Vec<String> {
     names
 }
 
-/// 创建类型、策略选择器和字段输入；提示属于 InputState，Secret 默认值不会进入运行输入。
+/// Create types, policy selectors, and field inputs. Note that values related to Secret will not be included in the running inputs.
 ///
 /// @author kongweiguang
 fn new_snippet_variable_input(
@@ -4557,7 +4594,7 @@ fn new_snippet_variable_input(
     }
 }
 
-/// 每个上下文绑定保留独立 target 输入，编辑某一项时不压缩其它用户选择。
+/// Each context binding retains a separate target input. When editing one of these inputs, the selections of other users will not be compressed.
 fn new_context_binding_input(
     binding: SnippetContextBinding,
     window: &mut Window,
@@ -4570,7 +4607,7 @@ fn new_context_binding_input(
     }
 }
 
-/// 将 UI 文本与会话目标转换成严格限定的建议请求，当前目录和 session 均来自 runtime。
+/// Convert the UI text and session targets into strictly defined recommendation requests. Both the current directory and the session are sourced from the runtime.
 fn suggestion_request(
     session: &SessionInfo,
     input: String,
@@ -4597,7 +4634,7 @@ fn suggestion_request(
     }
 }
 
-/// 命令历史过滤协议与真实 SessionTarget 一一对应，容器按旧 wire 值 dockerContainer 映射。
+/// The command history filtering protocol corresponds one-to-one with the actual SessionTarget. Containers are mapped based on the old wire value, which is denoted as dockerContainer.
 fn history_target_for_target(target: &SessionTarget) -> CommandHistoryTarget {
     match target {
         SessionTarget::Local(_) => CommandHistoryTarget::Local,
@@ -4608,7 +4645,7 @@ fn history_target_for_target(target: &SessionTarget) -> CommandHistoryTarget {
     }
 }
 
-/// 仅 UI 所有会话能得到 pane 目标，后台 session 不伪造可见广播身份。
+/// Only the sessions related to the UI can access the pane target. The backend sessions do not generate fake visible identities.
 fn session_pane(session: &SessionInfo) -> Option<&PaneId> {
     match &session.owner {
         SessionOwner::Ui { pane_id, .. } => Some(pane_id),
@@ -4616,7 +4653,7 @@ fn session_pane(session: &SessionInfo) -> Option<&PaneId> {
     }
 }
 
-/// 查询历史和建议时只携带 SSH 或远程容器的 host 引用。
+/// When querying history and recommendations, only the SSH address or the host reference of the remote container is provided.
 fn session_host(target: &SessionTarget) -> Option<&kerminal_domain::identity::HostId> {
     match target {
         SessionTarget::Ssh(target) => Some(&target.host_id),
@@ -4625,7 +4662,7 @@ fn session_host(target: &SessionTarget) -> Option<&kerminal_domain::identity::Ho
     }
 }
 
-/// 当前配置过的工作目录用于建议过滤；未知 cwd 保持为空而不读取终端文本猜路径。
+/// The currently configured working directory is used for recommended path filtering purposes. If the current working directory is unknown, it remains empty so as not to retrieve any terminal text during path guessing process.
 fn session_cwd(target: &SessionTarget) -> Option<String> {
     match target {
         SessionTarget::Local(target) => target.working_directory.as_ref(),
@@ -4635,7 +4672,7 @@ fn session_cwd(target: &SessionTarget) -> Option<String> {
     .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// 本地程序路径只投影文件名到建议上下文，SSH shell 名称没有可靠 runtime 数据时省略。
+/// The local program path is only displayed as the file name within the recommended context. The names of SSH shells are omitted, as there is no reliable data available for them.
 fn session_shell(target: &SessionTarget) -> Option<String> {
     let SessionTarget::Local(target) = target else {
         return None;
@@ -4649,7 +4686,7 @@ fn session_shell(target: &SessionTarget) -> Option<String> {
     )
 }
 
-/// 从运行中分屏构造风险预览目标；pane title 只作为 UI 标签，不参与路由。
+/// Construct the risk preview target in a split pane from the running state; the pane title serves only as an UI label and does not participate in routing.
 fn broadcast_target(session: &SessionInfo) -> Option<BroadcastTarget> {
     let pane_id = session_pane(session)?.clone();
     Some(BroadcastTarget {
@@ -4659,7 +4696,7 @@ fn broadcast_target(session: &SessionInfo) -> Option<BroadcastTarget> {
     })
 }
 
-/// 广播绑定携带 session 与 pane 双重身份，Application 会在写入前再次核对归属。
+/// Broadcast binding allows carrying both session and pane identities. The Application will verify the ownership again before writing data.
 fn broadcast_binding(session: &SessionInfo) -> Option<BroadcastSessionBinding> {
     Some(BroadcastSessionBinding {
         pane_id: session_pane(session)?.clone(),
@@ -4668,7 +4705,7 @@ fn broadcast_binding(session: &SessionInfo) -> Option<BroadcastSessionBinding> {
     })
 }
 
-/// UI 广播列表以 pane 稳定标识显示，不读取终端标题中的路径或命令文本。
+/// The UI broadcast list is displayed using a panel-based layout. The path or command text located in the terminal’s title is not displayed.
 fn session_title(session: &SessionInfo) -> String {
     match &session.owner {
         SessionOwner::Ui { pane_id, .. } => command_message(
@@ -4688,7 +4725,7 @@ fn session_title(session: &SessionInfo) -> String {
 }
 
 impl Drop for CommandsView {
-    /// Entity 释放时取消面板自有请求；executor 继续跟踪写入直至确定或未知回执。
+    /// When the entity is released, the panel’s own requests are canceled; the executor continues to track the write operations until a confirmation or an unknown response is received.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {

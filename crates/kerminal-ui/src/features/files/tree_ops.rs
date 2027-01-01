@@ -1,4 +1,4 @@
-//! 文件面板惰性目录树模式切换、控件事件绑定与异步子目录读取。
+//! Switch between the inert directory tree mode in the file panel, bind controls to events, and read asynchronous subdirectories.
 //!
 //! @author kongweiguang
 
@@ -16,8 +16,11 @@ use super::{
 };
 
 impl FilesPane {
-    /// 切换列表与惰性树只同步可见选择，不触发额外 IO 或选择裁剪提示；计数直接反映结果。
-    /// 切回树形模式时如存在同根刷新后尚未重读的已展开子目录，按需发起增量读取并通知 Root 记忆偏好。
+    /// Switching between the list and the lazy tree only syncs the visible selections, without
+    /// triggering any additional IO or clipping notifications. The count is directly reflected in
+    /// the results. When returning to the tree mode, if there are expanded subdirectories that have
+    /// not been refreshed yet, incremental reading will be initiated as needed, and the Root memory
+    /// preferences will be notified accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_tree_view(&mut self, cx: &mut Context<Self>) {
@@ -72,14 +75,14 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 返回当前面板使用的文件视图模式，供 Root 跨标签记忆与继承。
+    /// Returns the file view mode used by the current panel. This mode is utilized for Root’s cross-tag memory and inheritance capabilities.
     ///
     /// @author kongweiguang
     pub(crate) fn view_mode(&self) -> FilesViewMode {
         self.view_mode
     }
 
-    /// 将视图菜单项映射到列表与惰性树切换。
+    /// Map view menu items to the switching between lists and lazy trees functionality.
     ///
     /// @author kongweiguang
     pub(crate) fn set_file_view_mode(&mut self, target: FilesViewMode, cx: &mut Context<Self>) {
@@ -88,7 +91,7 @@ impl FilesPane {
         }
     }
 
-    /// 只在 Tree 首次显示或模型版本变化时更新 Kit 状态，保留其虚拟列表和键盘焦点。
+    /// The Kit status is updated only when the tree is displayed for the first time, or when there are changes to the model version. This ensures that the virtual list and keyboard focus remain intact during these processes.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_tree_widget(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -119,7 +122,7 @@ impl FilesPane {
         });
     }
 
-    /// 将 GPUI Tree 的展开与折叠事件投影到端点级缓存，并在展开时只请求一层子目录。
+    /// The events related to expanding and collapsing the GPUI tree are handled at the endpoint level. Only one level of subdirectories is requested during expansion.
     ///
     /// @author kongweiguang
     pub(super) fn handle_tree_event(
@@ -173,7 +176,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// GPUI 的焦点行只同步单项选择；批量选择仍由完整 endpoint 集合单独维护。
+    /// The focus row in GPUI only supports single-item selection; batch selections are still managed by a complete set of endpoints.
     ///
     /// @author kongweiguang
     pub(super) fn handle_tree_focus_changed(
@@ -227,7 +230,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 仅刷新树形视图下的单个已展开子目录，保留整树展开状态而不触发根目录重载。
+    /// Only the individual expanded subdirectories under the tree view are refreshed. The entire tree remains expanded, preventing any reloading of the root directory.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_tree_directory(
@@ -252,7 +255,7 @@ impl FilesPane {
         true
     }
 
-    /// 根或父目录刷新完成后，按需增量重读当前仍处于展开态且未加载的直接子目录。
+    /// After the root directory or parent directory is refreshed, incremental reloading of directly sub-directories that are still expanded and not yet loaded is performed as needed.
     ///
     /// @author kongweiguang
     pub(super) fn load_expanded_tree_directories_under(
@@ -270,7 +273,7 @@ impl FilesPane {
         }
     }
 
-    /// 根目录加载完成后增量重读已展开的第一层子目录，并在各子目录完成时继续级联恢复更深层级。
+    /// After the loading of the root directory is completed, the first level of subdirectories will be read again in an incremental manner. Once each subdirectory is processed, the process continues to restore deeper levels of directories.
     ///
     /// @author kongweiguang
     pub(super) fn load_expanded_tree_directories(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -278,7 +281,7 @@ impl FilesPane {
         self.load_expanded_tree_directories_under(side, &root, cx);
     }
 
-    /// 子目录读取受 executor 监督，token、完整 endpoint、面板代次和请求 id 必须同时匹配。
+    /// The reading of sub-directories is supervised by the executor. Token, complete endpoint, panel generation, and request ID must all match simultaneously.
     ///
     /// @author kongweiguang
     pub(super) fn load_tree_directory(
@@ -290,7 +293,7 @@ impl FilesPane {
         self.read_tree_directory(side, endpoint, DirectoryReadAttempt::Initial, cx);
     }
 
-    /// 树节点只在回执仍能结束原请求时投递握手挑战，自动重试保留自己的次数限制。
+    /// Tree nodes only deliver the handshake challenge when the acknowledgment can still be completed without affecting the original request. They will automatically retry until they reach the maximum number of attempts allowed.
     pub(super) fn read_tree_directory(
         &mut self,
         side: usize,
@@ -425,7 +428,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 树选择只供本模块及其渲染子模块使用，不向其它 feature 暴露内部选择手势类型。
+    /// The tree selection is only used by this module and its render sub-modules. It does not expose the types of internal selection gestures to other features.
     ///
     /// @author kongweiguang
     pub(super) fn select_tree_entry(
@@ -470,7 +473,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 复选框仅切换单个完整 endpoint；随后把同一节点同步给 Kit Tree 并恢复树键盘焦点。
+    /// The checkbox only affects a single complete endpoint. After that, the same node will be synchronized to the Kit Tree, and the focus of the tree interface will be restored.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_tree_checkbox(

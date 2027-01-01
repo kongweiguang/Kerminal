@@ -1,4 +1,4 @@
-//! SOCKS 代理面板的选择、绑定与 in-flight 防重试约束。
+//! Selection, binding of SOCKS proxies, and implementation of retry prevention mechanisms during communication.
 //!
 //! @author kongweiguang
 
@@ -13,12 +13,12 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// 用短稳定 ID 构造隔离测试主机，避免测试依赖真实配置。
+/// Use a short, stable ID to create isolated test hosts, thereby avoiding reliance on actual configuration during testing.
 fn host(value: &str) -> HostId {
     HostId::parse(value).expect("test host id is valid")
 }
 
-/// 构造最小端口转发快照，显式控制协议、状态和 proxy endpoint。
+/// Construct a snapshot of the minimum port forwarding configuration, explicitly controlling the protocol, status, and proxy endpoint.
 fn forward_snapshot(
     id: &str,
     host_id: HostId,
@@ -52,7 +52,7 @@ fn forward_snapshot(
     }
 }
 
-/// 构造一个用户拥有的 UI 会话，固定 generation 便于验证迟到回执过滤。
+/// Create a UI session for the user, with a fixed generation number to facilitate verification of late receipt filtering.
 fn ui_session(host_id: HostId, dialect: RemoteShellDialect) -> ProxyCurrentSession {
     ProxyCurrentSession {
         host_id,
@@ -70,7 +70,7 @@ fn ui_session(host_id: HostId, dialect: RemoteShellDialect) -> ProxyCurrentSessi
     }
 }
 
-/// 将测试数据组装成单主机投影，Future 状态默认保持不可修改。
+/// The test data is assembled into a single “host projection” format. By default, the status of Future remains unmodifiable.
 fn projection(host_id: HostId, forwards: Vec<PortForwardSnapshot>) -> ProxyPanelProjection {
     ProxyPanelProjection {
         host_id: Some(host_id),
@@ -80,7 +80,7 @@ fn projection(host_id: HostId, forwards: Vec<PortForwardSnapshot>) -> ProxyPanel
     }
 }
 
-/// 仅同主机、Active 的动态 SOCKS forward 可被选为应用目标。
+/// Only dynamic SOCKS forwarding capabilities that are connected to specific hosts or Active instances can be selected as application targets.
 #[test]
 fn only_active_same_host_dynamic_socks_forward_is_selectable() {
     let current_host = host("host-a");
@@ -128,7 +128,7 @@ fn only_active_same_host_dynamic_socks_forward_is_selectable() {
     assert_eq!(eligible[0].forward.id, "active-dynamic");
 }
 
-/// Current apply 必须携带同主机的 UI owner binding，不能使用 Agent/MCP session。
+/// The Current Apply must carry the UI Owner Binding information associated with the host. It is not allowed to use Agent/MCP sessions for this purpose.
 #[test]
 fn current_apply_requires_same_host_ui_binding_and_ready_session() {
     let current_host = host("host-a");
@@ -154,7 +154,7 @@ fn current_apply_requires_same_host_ui_binding_and_ready_session() {
     );
 }
 
-/// 同步快照中的主机、owner 或 readiness 不匹配时拒绝生成 Apply binding。
+/// When the host, owner, or readiness in the snapshot does not match during synchronization, generating an Apply binding is rejected.
 #[test]
 fn current_apply_rejects_other_host_and_non_ui_owner() {
     let current_host = host("host-a");
@@ -184,7 +184,7 @@ fn current_apply_rejects_other_host_and_non_ui_owner() {
     );
 }
 
-/// Unknown shell dialect 不被默认为 POSIX，审阅脚本需等 Root 提供可信方言。
+/// The unknown shell dialect is not considered to be POSIX-compliant. Therefore, the script needs to be reviewed by someone with legitimate authority before it can be used.
 #[test]
 fn unknown_shell_dialect_does_not_enable_profile_script_generation() {
     let current_host = host("host-a");
@@ -202,7 +202,7 @@ fn unknown_shell_dialect_does_not_enable_profile_script_generation() {
     assert!(!panel.profile_script_supported());
 }
 
-/// 未知 current apply 结果锁住自动重发入口，必须由 Root 提供刷新后的显式回读。
+/// The unknown `current apply` result locks the entry for automatic retransmission. It is necessary for the Root to provide an explicit read-back after the refresh operation.
 #[test]
 fn unknown_current_outcome_blocks_another_apply() {
     let current_host = host("host-a");
@@ -224,7 +224,7 @@ fn unknown_current_outcome_blocks_another_apply() {
     );
 }
 
-/// 请求逐字段保留同一目标；面板只允许一个在途操作，重复提交不能产生第二次代理注入。
+/// Request to keep the same target value for each field. Only one pending operation is allowed in the panel; repeated submissions will not result in a second proxy injection attempt.
 ///
 /// @author kongweiguang
 #[test]
@@ -256,7 +256,7 @@ fn only_one_proxy_operation_can_be_pending() {
     );
 }
 
-/// Future policy 的 CAS revision 原样传递；再次选中同一 forward 表示显式关闭。
+/// The CAS revision for the “Future Policy” is passed as it is; selecting the same “forward” option once again indicates an explicit closure of the process.
 #[test]
 fn future_toggle_clears_same_forward_with_current_revision() {
     let host_id = host("host-a");
@@ -271,7 +271,7 @@ fn future_toggle_clears_same_forward_with_current_revision() {
     );
 }
 
-/// Future policy 切换到其他 forward 时只设置选中 ID，不猜测当前转发运行范围。
+/// In future policies, when switching to another forwarding method, only the selected ID should be set. The current forwarding range should not be automatically determined.
 #[test]
 fn future_toggle_selects_other_forward_without_changing_revision() {
     let host_id = host("host-a");
@@ -286,7 +286,7 @@ fn future_toggle_selects_other_forward_without_changing_revision() {
     );
 }
 
-/// 未知策略和其他主机的回读均不允许构造 CAS 写入目标。
+/// Neither the read-back of unknown policies nor that of other hosts is allowed to be used for constructing CAS writes to the target.
 #[test]
 fn future_toggle_rejects_unknown_or_other_host_state() {
     let host_id = host("host-a");
@@ -314,7 +314,7 @@ fn future_toggle_rejects_unknown_or_other_host_state() {
     );
 }
 
-/// 迟到回执必须同时匹配 forward、session ID 和 generation 才能被视为目标结果。
+/// The late arrival receipt must match the values of forward, session ID, and generation in order to be considered a valid result.
 #[test]
 fn current_result_requires_exact_forward_and_session_generation() {
     let current = ui_session(host("host-a"), RemoteShellDialect::Posix);
@@ -351,7 +351,7 @@ fn current_result_requires_exact_forward_and_session_generation() {
     ));
 }
 
-/// Restore 回执不能被 Apply 操作误显示为已成功，反向不匹配也视为未知。
+/// The "Restore" confirmation message should not be mistakenly marked as successful by the "Apply" operation. Any discrepancies in the reverse order of operations should also be considered unknown.
 #[test]
 fn current_result_success_kind_must_match_requested_action() {
     let pending = PendingProxyOperation {
@@ -375,7 +375,7 @@ fn current_result_success_kind_must_match_requested_action() {
     ));
 }
 
-/// 通用未知错误同样锁住 Apply/Restore，避免 Root 未能构造结构化回执时出现重试入口。
+/// The general unknown errors also prevent the Apply/Restore process from proceeding, thereby avoiding retries when the Root fails to generate a valid response.
 #[test]
 fn unknown_application_error_locks_the_original_target() {
     let host_id = host("host-a");
@@ -417,7 +417,7 @@ fn unknown_application_error_locks_the_original_target() {
     );
 }
 
-/// Future 写入的通用未知结果将对应主机标为待回读，禁止再次提交同一策略。
+/// The general unknown results of future writes will be marked as pending read-back for the host, and the same policy cannot be submitted again.
 #[test]
 fn unknown_future_error_requires_policy_readback() {
     let host_id = host("host-a");
@@ -446,7 +446,7 @@ fn unknown_future_error_requires_policy_readback() {
     );
 }
 
-/// Future 结果必须对应预期 host、CAS 的恰好一次递增和请求目标，其他回执不冒充成功。
+/// The results of the future operation must correspond to the expected host, with the CAS value increasing by one at a time, and the request target being accurately identified. Any other responses cannot indicate successful completion of the operation.
 #[test]
 fn future_result_requires_matching_host_revision_and_target() {
     let target_host = host("host-a");
@@ -488,7 +488,7 @@ fn future_result_requires_matching_host_revision_and_target() {
     ));
 }
 
-/// 已停止的隧道仍可恢复原终端；请求在途只禁用入口，不能令入口跳动或换目标。
+/// The stopped tunnels can still be restored to their original state. Only the entry points of the requested tunnels are disabled during the process; it is not possible to change the entry points or targets of these tunnels.
 ///
 /// @author kongweiguang
 #[test]
@@ -528,7 +528,7 @@ fn recovery_action_survives_stopped_forward_and_busy_state() {
     assert!(!state.restore_current);
 }
 
-/// 同一终端与主机刷新时保留恢复入口和未来策略勾选，但在回读结束前禁用操作。
+/// When the same terminal and host are refreshed, the restore entry and future policies are retained. However, the operations are disabled before the read-back process is completed.
 ///
 /// @author kongweiguang
 #[test]
@@ -576,7 +576,7 @@ fn same_target_refresh_keeps_proxy_actions_in_place_and_disabled() {
     );
 }
 
-/// 没有已确认的同代 binding 或切换主机时立即舍弃旧快照，避免把旧结果用于新目标。
+/// There are no confirmed bindings of the same generation, and the old snapshot is discarded immediately when switching hosts, to avoid using the old results for the new target.
 ///
 /// @author kongweiguang
 #[test]
@@ -605,7 +605,7 @@ fn refresh_discards_unverified_terminal_and_other_host_policy() {
     );
 }
 
-/// 同代回读失败保留原事务但降为未知；换代或无法证明 binding 时不能保留恢复入口。
+/// Read-back failure in the same generation results in retaining the original transaction, but the status is marked as unknown. When it is impossible to prove the binding relationship between generations, the recovery entry cannot be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -637,7 +637,7 @@ fn failed_current_readback_preserves_only_the_verified_transaction() {
     assert!(panel.current_recovery_forward_id().is_none());
 }
 
-/// 策略读取失败保留最后核实的勾选，但在成功回读前不能写入或假称状态已确认。
+/// The policy read-back failed. The last checked state is retained, but no data can be written or claimed to be confirmed until the read-back is successful.
 ///
 /// @author kongweiguang
 #[test]
@@ -684,7 +684,7 @@ fn failed_future_readback_keeps_known_check_but_blocks_policy_writes() {
     assert!(panel.action_state_for_forward("forward-a").future_enabled);
 }
 
-/// 代理失败和未确认需要提示，确定成功或主动取消不生成重复结果消息。
+/// Failed proxy attempts and unconfirmed actions require a prompt. If the action is confirmed or actively canceled, no duplicate message will be generated.
 ///
 /// @author kongweiguang
 #[test]
@@ -701,7 +701,7 @@ fn only_proxy_failures_are_promoted_to_toasts() {
     assert!(proxy_status_error(&ProxyOperationStatus::Cancelled).is_none());
 }
 
-/// 行状态准确投影已应用当前终端、Shell 方言脚本资格与可取消在途状态，供右栏渲染消费。
+/// The right rail has now applied the current terminal and Shell dialect scripts, as well as the cancelable in-transit status. This information is used for rendering in the right rail.
 ///
 /// @author kongweiguang
 #[test]

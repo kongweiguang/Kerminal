@@ -1,4 +1,4 @@
-//! 分屏选择意图只依赖稳定身份和当前 typed 目标，不启动 GPUI window 或终端资源。
+//! The split pane selection only relies on the stable identity and the currently typed target, without launching any GPUI windows or terminal resources.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::identity::{HostId, PaneId, SessionId, TabId};
 use super::{SplitTargetPickerRequest, current_selected_option};
 use crate::features::workspace_controller::WorkspaceSplitTargetOption;
 
-/// 来源会话必须仍属于捕获的 pane/tab 且 Ready；相同 PaneId 的新 session 不接收旧点击。
+/// The source session must still belong to the captured pane/tab and be in a ready state. New sessions with the same PaneId will not receive the old clicks.
 #[test]
 fn captured_source_rejects_stale_tab_pane_and_session() {
     let request = SplitTargetPickerRequest {
@@ -46,7 +46,7 @@ fn captured_source_rejects_stale_tab_pane_and_session() {
     ));
 }
 
-/// 显示目录已变化时确认必须失效，不能把旧选项的行位置映射到另一个 host。
+/// It has been confirmed that the directory has changed. Therefore, the old settings must be discarded. It is not possible to map the rows corresponding to the old settings to another host.
 #[test]
 fn confirmation_requires_the_same_current_target_reference() {
     let host_id = HostId::new();

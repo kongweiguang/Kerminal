@@ -1,4 +1,4 @@
-//! 文件上传/下载规划、冲突预检、批量入队与队列监听/取消/重试用例。
+//! File upload/download planning, conflict pre-checking, batch enqueueing, and queue monitoring/cancellation/reuse of use cases.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ type TransferSnapshot = (
     AppResult<Vec<TransferRecoveryRecord>>,
 );
 
-/// 并行读取权威全量队列、范围过滤视图和恢复材料，确保手动刷新与事件监听使用同一快照契约。
+/// Parallelly read the entire queue of authoritative data, filter views by range, and recover materials. Ensure that manual refreshes and event monitoring use the same snapshot contract.
 ///
 /// @author kongweiguang
 async fn fetch_transfer_snapshot(
@@ -54,14 +54,14 @@ async fn fetch_transfer_snapshot(
     Ok((rows, visible, recovery))
 }
 
-/// 一个批次的文件目标始终携带原请求租约，避免异步入队时改用当前活动主机。
+/// Each batch of files always retains the original request lease, preventing the need to switch to the current active host during asynchronous processing.
 pub(super) struct TransferEnqueueItem {
     pub(super) name: String,
     pub(super) request: TransferRequest,
     pub(super) external_target_lease: Option<ExternalTargetLease>,
 }
 
-/// 异步路径选择完成后冻结的批次清单，避免上传与下载分别传递散落元组。
+/// The batch list is frozen after asynchronous path selection is completed, ensuring that upload and download operations are performed together, thereby avoiding the need to handle individual packets separately.
 ///
 /// @author kongweiguang
 pub(super) struct PreparedTransferBatch {
@@ -70,7 +70,7 @@ pub(super) struct PreparedTransferBatch {
     issues: Vec<String>,
 }
 
-/// 预检和弹框确认固定同一个浏览面板快照，目标变化后不得把未提交请求投向新目录。
+/// Pre-checking and pop-up confirmation should ensure that the same snapshot of the browsing panel is used. After any changes occur, the unsubmitted requests must not be directed to a new directory.
 #[derive(Clone)]
 pub(super) struct TransferTargetSnapshot {
     pub(super) side: usize,
@@ -78,7 +78,7 @@ pub(super) struct TransferTargetSnapshot {
     pub(super) generation: u64,
 }
 
-/// 一个已构造但尚未入队的批次；冲突策略只在此快照内变更，不修改队列默认值。
+/// A batch that has been created but not yet entered the queue; the conflict policy is only changed within this snapshot, and the default values of the queue are not modified.
 pub(super) struct TransferBatchPlan {
     pub(super) items: Vec<TransferEnqueueItem>,
     pub(super) total: usize,
@@ -88,14 +88,14 @@ pub(super) struct TransferBatchPlan {
     pub(super) target: TransferTargetSnapshot,
 }
 
-/// 提交前可撤销，入队后必须等待逐项回执，避免视图生命周期丢失真实结果。
+/// It can be revoked before submission. Once added to the queue, you must wait for each acknowledgment message to ensure that the actual results are not lost during the view’s lifecycle.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TransferSubmissionPhase {
     Preparing,
     Enqueuing,
 }
 
-/// 同一面板至多一个提交，代次隔离迟到回执，侧别限定目录变化的取消范围。
+/// Only one submission per generation is allowed. Generation isolation applies to late cancellation notifications. The scope of cancellations for changes in the side directory is limited.
 pub(super) struct TransferSubmission {
     pub(super) generation: u64,
     pub(super) origin: TransferOrigin,
@@ -104,20 +104,20 @@ pub(super) struct TransferSubmission {
     pub(super) phase: TransferSubmissionPhase,
 }
 
-/// 只有已确认存在冲突的批次才跨帧保留，用于主窗口级决策弹框。
+/// Only those batches with confirmed conflicts are retained across frames, and these batches are used for decision-making at the main window level.
 pub(super) struct PendingTransferConflict {
     pub(super) plan: TransferBatchPlan,
     pub(super) conflicts: Vec<TransferConflict>,
 }
 
-/// 区分已有目标与批次内重复目标，避免将尚未创建的文件描述为已经存在。
+/// It is necessary to distinguish between existing targets and duplicate targets within a batch. This helps prevent the situation where files that have not yet been created are mistakenly reported as existing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TransferConflictKind {
     Existing,
     Repeated,
 }
 
-/// 索引只引用同一冻结计划，保留原请求及租约的唯一所有权。
+/// The index only references the same frozen plan, ensuring that the original request and lease remain uniquely identified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TransferConflict {
     pub(super) item_index: usize,
@@ -125,7 +125,7 @@ pub(super) struct TransferConflict {
 }
 
 impl PendingTransferConflict {
-    /// 预检索引与冻结计划一起生成，投影时沿用原请求，不重新读取可能变化的目录。
+    /// The prefetch index is generated together with the freezing plan. During projection, the original request is used, and there is no need to re-read any potentially changing directories.
     ///
     /// @author kongweiguang
     pub(super) fn conflict_items(
@@ -137,7 +137,7 @@ impl PendingTransferConflict {
     }
 }
 
-/// 下载对话框完成前保存已验证的来源，目标路径只在用户确认本机目录后构造。
+/// Save the verified source before the download dialog box is closed. The target path will be determined only after the user confirms the local directory selection.
 pub(super) struct DownloadSourceItem {
     pub(super) name: String,
     source: FileEndpoint,
@@ -145,7 +145,7 @@ pub(super) struct DownloadSourceItem {
     pub(super) external_target_lease: Option<ExternalTargetLease>,
 }
 
-/// 队列逐项返回受理结果；已受理项目不会因后续取消或失败被误报为未处理。
+/// The queue will return the processing results item by item; items that have been processed will not be falsely reported as unprocessed due to subsequent cancellations or failures.
 #[derive(Default)]
 pub(super) struct BatchEnqueueOutcome {
     pub(super) total: usize,
@@ -156,7 +156,7 @@ pub(super) struct BatchEnqueueOutcome {
     pub(super) cancelled_remaining: usize,
 }
 
-/// 入队反馈的中英文标签成对保存，避免异步回执错配用户操作文案。
+/// The Chinese and English tags are stored together in the team feedback data, ensuring that asynchronous notification messages are not mixed with incorrect user operations.
 ///
 /// @author kongweiguang
 pub(super) struct BatchEnqueueLabels {
@@ -206,7 +206,7 @@ pub(super) async fn enqueue_transfer_items(
     outcome
 }
 
-/// 按父目录核验目标并保留原批次索引；任一目录读取失败时整批阻断，不把未知目标误报为无冲突。
+/// Verify the target based on the parent directory, and retain the original batch index. If any directory reading fails, the entire batch will be blocked. Unknown targets will not be falsely reported as non-conflicting entries.
 ///
 /// @author kongweiguang
 pub(super) async fn find_transfer_conflicts(
@@ -248,7 +248,7 @@ pub(super) async fn find_transfer_conflicts(
     Ok(conflicts)
 }
 
-/// 已有目标逐项标记；尚不存在的重复目标只标记后续请求，并保留真实冲突原因供界面说明。
+/// All targets have been marked accordingly. For targets that do not exist yet, only the subsequent requests will be marked as such. The actual reasons for any conflicts are retained for clarification in the interface.
 ///
 /// @author kongweiguang
 pub(super) fn existing_transfer_conflicts(
@@ -274,7 +274,7 @@ pub(super) fn existing_transfer_conflicts(
         .collect()
 }
 
-/// 全部受理的结果已在传输列表可见，只对未受理、部分失败或取消保留反馈，避免成功底栏挤动列表。
+/// All the results that have been accepted are visible in the transmission list. Only those cases that have not been accepted, have partially failed, or have been canceled will be shown, to avoid overcrowding the success bar in the list.
 ///
 /// @author kongweiguang
 pub(super) fn batch_enqueue_message(
@@ -338,21 +338,21 @@ pub(super) fn batch_enqueue_message(
 }
 
 impl FilesPane {
-    /// 工具栏文件上传只打开文件选择器，业务仍由共用队列受理与去重。
+    /// The file upload toolbar only displays the file selector; the actual processing and deduplication is still carried out by the shared queue.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_files(&mut self, cx: &mut Context<Self>) {
         self.prompt_upload_kind(UploadSelectionKind::Files, cx);
     }
 
-    /// 工具栏目录上传只允许选择目录，避免系统对话框中误选文件。
+    /// In the toolbar, only directories can be selected for uploading. This helps prevent mistakes in selecting files through the system dialog box.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_directories(&mut self, cx: &mut Context<Self>) {
         self.prompt_upload_kind(UploadSelectionKind::Directories, cx);
     }
 
-    /// 所有入口共享同一提交闩锁和受监督上传流程，仅选择器范围因菜单命令而异。
+    /// All entries share the same submission mechanism and supervised upload process. The range of options available depends on the menu commands used.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_kind(
@@ -364,8 +364,10 @@ impl FilesPane {
         self.prompt_upload_kind_to(destination_directory, selection_kind, cx);
     }
 
-    /// 右键上传固定菜单捕获目录，并把选择器期间的来源检查与目标快照串成一个未提交计划。
-    /// 选择器等待复用现有取消令牌，UI 不为竞速等待额外依赖运行时实现。
+    /// Right-click to upload the fixed menu capture directory, and combine the source check during
+    /// the selector with the target snapshot into a pending plan. The selector waits for an
+    /// existing cancel token to be reused, while the UI does not wait for additional dependencies
+    /// during the racing process.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_kind_to(
@@ -536,7 +538,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 菜单中的上传文件命令保留其显式目录目标，不改变当前文件栏路径。
+    /// The “Upload Files” command in the menu retains the specified directory target, without changing the path of the current file panel.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_files_to(
@@ -547,7 +549,7 @@ impl FilesPane {
         self.prompt_upload_kind_to(destination_directory, UploadSelectionKind::Files, cx);
     }
 
-    /// 菜单中的上传文件夹命令复用批量队列，并保留其显式目录目标。
+    /// The "Upload Folders" command in the menu utilizes the batch queue mechanism, while still maintaining the explicit directory structure.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_upload_directories_to(
@@ -558,8 +560,11 @@ impl FilesPane {
         self.prompt_upload_kind_to(destination_directory, UploadSelectionKind::Directories, cx);
     }
 
-    /// 本机名称按宿主平台校验，远端 POSIX 身份不能被 Windows 解释为子目录或数据流。
-    /// 保留单文件保存框与批量目录选择，确认路径后才构造目标并检查覆盖风险。
+    /// The name of the local machine is verified based on the host platform. The remote POSIX
+    /// identity cannot be interpreted by Windows as a subdirectory or data stream. It is
+    /// recommended to keep the option to save files individually and select directories in batches.
+    /// Confirm the path before constructing the target and checking for any potential overwriting
+    /// risks.
     ///
     /// @author kongweiguang
     pub(super) fn prompt_download(&mut self, cx: &mut Context<Self>) {
@@ -828,7 +833,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 统一上传、单文件下载与批量下载的准备完成回执，保证代次校验和取消/错误收敛只有一条路径。
+    /// The preparation for unified upload, single-file download, and batch downloads is complete. Ensure that the generation verification and cancel/error handling are handled through a single path.
     ///
     /// @author kongweiguang
     pub(super) fn finish_transfer_preparation(
@@ -860,7 +865,7 @@ impl FilesPane {
         }
     }
 
-    /// 将当前选择批量复制到另一面板；每个任务冻结冲突策略并保留自身临时连接租约。
+    /// Copy the currently selected tasks to another panel. Each task will retain its temporary connection lease, while any conflicting policies will be frozen.
     ///
     /// @author kongweiguang
     pub(super) fn transfer_selected(&mut self, cx: &mut Context<Self>) {
@@ -953,7 +958,7 @@ impl FilesPane {
         );
     }
 
-    /// 开始一次冻结批次的冲突预检；只有读取成功且目标快照仍有效时才打开决策或提交队列。
+    /// Start a freeze batch with conflict pre-checking; only open decision-making or submission queues when the read operation is successful and the target snapshot remains valid.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_transfer_batch(
@@ -967,7 +972,7 @@ impl FilesPane {
         self.enqueue_transfer_batch_started(plan, cx);
     }
 
-    /// 接收已持有提交闩锁的异步计划；冲突索引与冻结计划一同回传，避免界面改用后来的目标。
+    /// An asynchronous task that already holds a submitted lock is being accepted. The conflicting index and the frozen task are returned together, thereby preventing the interface from switching to a later target.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_transfer_batch_started(
@@ -1037,7 +1042,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 冻结请求经冲突预检后一次性提交；此处是目标验证后的提交边界。
+    /// The frozen requests will be submitted all at once after being pre-checked for conflicts. This is the boundary point after the target has been verified.
     ///
     /// @author kongweiguang
     pub(super) fn submit_transfer_batch(
@@ -1113,7 +1118,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 选择即提交 main 定义的冲突策略；目标过期时关闭弹框并丢弃尚未入队的冻结批次。
+    /// By selecting this option, the conflict resolution strategy defined in main will be applied. When the target expires, the pop-up window will be closed, and any frozen batches that have not yet been processed will be discarded.
     ///
     /// @author kongweiguang
     pub(super) fn resolve_transfer_conflict(
@@ -1141,7 +1146,7 @@ impl FilesPane {
         self.submit_transfer_batch(pending.plan, cx);
     }
 
-    /// 暂停在确认前的批次只在目标端点及 generation 原样保留时有效。
+    /// The pause function is only effective for batches that have not yet been confirmed. It remains valid only if the target endpoint and the generated content are retained as is.
     ///
     /// @author kongweiguang
     pub(super) fn capture_transfer_target_snapshot(
@@ -1167,7 +1172,7 @@ impl FilesPane {
         })
     }
 
-    /// 菜单捕获行前只检查两侧目录可用性；实际选择在动作提交时另行校验。
+    /// The menu only checks the availability of directories on both sides before allowing the action to proceed. However, the actual verification is performed during the execution of the action.
     ///
     /// @author kongweiguang
     pub(super) fn can_transfer_selected_to_other_side(&self, side: usize) -> bool {
@@ -1180,7 +1185,7 @@ impl FilesPane {
             && self.capture_transfer_target_snapshot(1 - side).is_some()
     }
 
-    /// 相同目录同时出现在两侧时优先原活动侧；只接受当前目录或仍可见的真实目录行。
+    /// When the same directory appears on both sides, the original active side will be prioritized. Only the current directory or the still visible real directory row is accepted.
     ///
     /// @author kongweiguang
     pub(super) fn capture_transfer_target_for_directory(
@@ -1211,7 +1216,7 @@ impl FilesPane {
         None
     }
 
-    /// 只用浏览目标快照判断是否仍可提交，不把原请求改投到当前活动面板。
+    /// Just browse the target snapshot to determine whether it can still be submitted. Do not reroute the original request to the current active panel.
     ///
     /// @author kongweiguang
     pub(super) fn transfer_target_is_current(&self, target: &TransferTargetSnapshot) -> bool {
@@ -1221,7 +1226,7 @@ impl FilesPane {
             })
     }
 
-    /// 错误、取消和导航变化都释放唯一提交闩锁，保证后续批次可明确重试。
+    /// Errors, cancellations, and changes in navigation all release a unique commit lock, ensuring that subsequent batches can be retried explicitly.
     ///
     /// @author kongweiguang
     pub(super) fn finish_unsubmitted_transfer(&mut self, message: String, cx: &mut Context<Self>) {
@@ -1231,7 +1236,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 用户主动取消选择器只释放批次，不插入提示条；已有独立错误仍可查看或关闭。
+    /// If the user actively cancels the selector, only the batch will be released, and no prompt bar will be inserted. If there are still individual errors, they can still be viewed or disabled.
     ///
     /// @author kongweiguang
     pub(super) fn finish_cancelled_transfer(&mut self, cx: &mut Context<Self>) {
@@ -1240,7 +1245,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 只有相关侧的未提交准备会随目录或主机变化取消；已开始受理的批次必须等回执。
+    /// Only the unsubmitted preparations on the relevant side will be canceled if the directory or host changes. Batches that have already started processing must wait for the receipt confirmation.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_transfer_preparation_for_side(
@@ -1264,7 +1269,7 @@ impl FilesPane {
         }
     }
 
-    /// 离开视图只撤销尚未受理的意图，已经入队的项目与其真实回执继续保留。
+    /// When leaving the view, only those intentions that have not yet been processed will be canceled. The items that have already been added to the queue will continue to be retained, along with their corresponding confirmation emails.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_transfer_preparation(&mut self, cx: &mut Context<Self>) {
@@ -1277,7 +1282,7 @@ impl FilesPane {
         }
     }
 
-    /// 关闭面板前必须等待正在逐项受理的结果，避免已受理与未受理项目混淆。
+    /// Before closing the panel, it is necessary to wait for all requests to be processed individually. This prevents confusion between those projects that have been processed and those that have not.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_enqueue_in_progress(&self) -> bool {
@@ -1286,7 +1291,7 @@ impl FilesPane {
             .is_some_and(|submission| submission.phase == TransferSubmissionPhase::Enqueuing)
     }
 
-    /// 面板切到其它来源后仍须保留原批次的受理屏障，队列登记前不能按当前展示来源放行关闭。
+    /// Even after the panel is switched to another source, the original batch’s acceptance barrier must still be retained. The current source cannot be disabled before registration in the queue.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_enqueue_in_progress_for_origin(&self, origin: &TransferOrigin) -> bool {
@@ -1295,7 +1300,7 @@ impl FilesPane {
         })
     }
 
-    /// 关闭冲突弹框只丢弃未提交计划；已排队的任务不受关闭动作影响。
+    /// Closing the conflict dialog box will only discard those tasks that have not been submitted yet. Tasks that are already in the queue will not be affected by this action.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_transfer_conflict(&mut self, cx: &mut Context<Self>) {
@@ -1304,7 +1309,7 @@ impl FilesPane {
         }
     }
 
-    /// 冲突数量从冻结的逐项结果推导，避免数量与弹框对象各自漂移。
+    /// The number of conflicts is derived from the frozen individual results, ensuring that both the quantity and the corresponding objects in the pop-up window remain consistent.
     ///
     /// @author kongweiguang
     pub(super) fn pending_transfer_conflict_count(&self) -> Option<usize> {
@@ -1313,14 +1318,14 @@ impl FilesPane {
             .map(|pending| pending.conflicts.len())
     }
 
-    /// 同一文件面板只允许一个传输批次；原操作按钮表达忙态，重复提交不再插入状态条或覆盖已有错误。
+    /// Only one transmission batch is allowed per file panel. The original operation buttons remain active; repeated submissions will not result in the insertion of additional status bars or overwriting of existing errors.
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_submission(&mut self, cx: &mut Context<Self>) -> bool {
         self.begin_transfer_preparation([true, true], cx).is_some()
     }
 
-    /// 保存实际关联侧并分配单调代次；旧选择器或预检回执不能释放后续提交。
+    /// Save the actual associated side and assign monotonic generations; the old selector or pre-check receipts cannot be released for subsequent submissions.
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_preparation(
@@ -1347,7 +1352,7 @@ impl FilesPane {
         Some((generation, cancellation))
     }
 
-    /// 只接受仍由同一未提交批次持有的回执，不让迟到错误覆盖当前状态。
+    /// Only those receipts still held by the same unsubmitted batch will be accepted. Late submissions will not be allowed to overwrite the current state of these receipts.
     ///
     /// @author kongweiguang
     pub(super) fn transfer_preparation_is_current(&self, generation: u64) -> bool {
@@ -1358,7 +1363,7 @@ impl FilesPane {
         })
     }
 
-    /// 对话框取消、队列受理或执行失败都要释放面板闩锁，允许用户明确重试。
+    /// Whether it is a cancel in the dialog box, queue acceptance failure, or execution failure, the panel locks should be released to allow the user to retry explicitly.
     ///
     /// @author kongweiguang
     pub(super) fn end_transfer_submission(&mut self) {
@@ -1368,8 +1373,10 @@ impl FilesPane {
         self.transfer_submission_busy = false;
     }
 
-    /// 权威快照先于目录回读；删除补偿与同批新终态合并，避免重复读取及漏掉迟到提交。
-    /// 读取仍经过 panel generation 门禁，旧路径或迟到回执不能覆盖新目录。
+    /// The authoritative snapshot occurs before the directory read-back. Deletion compensation is
+    /// combined with new final states of the same batch to avoid duplicate reads and missing late
+    /// submissions. The reading still goes through the panel generation gate. Old paths or late
+    /// receipts cannot overwrite the new directory.
     ///
     /// @author kongweiguang
     pub(super) fn apply_transfer_rows(
@@ -1404,8 +1411,10 @@ impl FilesPane {
         }
     }
 
-    /// 活队列与恢复材料共用读取代次，只接纳当前来源的最新快照。
-    /// 全局视图复用一次权威快照及其标记清理，进度广播不扫描没有界面入口的冷档。
+    /// The active queue and recovery materials share the same read generation. Only the latest
+    /// snapshot from the current source is accepted. The global view reuses the authoritative
+    /// snapshot and its markers once, and progress broadcasts do not scan cold archives that have
+    /// no interface entry.
     ///
     /// @author kongweiguang
     pub(super) fn reload_transfers(&mut self, cx: &mut Context<Self>) {
@@ -1427,10 +1436,14 @@ impl FilesPane {
         .detach();
     }
 
-    /// 队列信号允许合并；活任务状态快照用于识别一次性的提交成功并刷新精确目标目录。
-    /// 删除事件立即使缓存失效，并跨代次保留补偿；接受权威快照后才合并目录回读。
-    /// 事件读取与按钮共用代次，同时保持串行读取以免进度广播堆积磁盘任务。
-    /// 全局视图复用同一权威快照，后台读取开始后立即通知，不依赖其它窗口输入事件。
+    /// The queue signal allows for merging; the snapshot of active tasks is used to identify
+    /// successful one-time submissions and refresh the precise target directory. Deletion events
+    /// immediately invalidate the cache, and compensation is retained across generations. Only
+    /// after accepting an authoritative snapshot can the directory read-back be merged. Event
+    /// reading shares the same generation with button operations, while maintaining serial reading
+    /// to prevent progress broadcasts from accumulating in disk tasks. The global view uses the
+    /// same authoritative snapshot, and notifications are sent immediately after background reading
+    /// begins, without relying on input events from other windows.
     ///
     /// @author kongweiguang
     pub(super) fn watch_transfer_queue(&mut self, cx: &mut Context<Self>) {
@@ -1489,7 +1502,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 统一手动刷新与队列事件推送的回执收敛，防止两条路径对恢复错误或删除补偿分叉。
+    /// It ensures that both manual refresh operations and queue event notifications are processed in a consistent manner, thereby preventing conflicts or forks in the process of recovering from errors or compensating for deletions.
     ///
     /// @author kongweiguang
     pub(super) fn finish_transfer_refresh(
@@ -1524,7 +1537,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 固定显示范围后再取消，并在回执返回前记录本地取消防重入状态；全部视图也只操作点击的原 ID，目标项回执屏障仍由全局队列负责。
+    /// After fixing the display range, cancel it, and record the reentrancy guard locally before the receipt is returned; for all views, only the original ID being clicked is operated on. The receipt barrier for the target item is still handled by the global queue.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_transfer(
@@ -1567,8 +1580,10 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 续传保留原任务，普通重试创建后继；待清理 owner 必须先确认释放才可继续。
-    /// 同一忙态覆盖清理与重试，取消或来源切换不得把原结果投影到新页面。
+    /// Continue the task as it is, and retry to create a successor. The owner who needs to be
+    /// cleared must confirm the release before proceeding. The same busy state will cover both
+    /// clearing and retrying operations. Canceling or switching the source cannot result in the
+    /// original results being projected onto a new page.
     ///
     /// @author kongweiguang
     pub(super) fn retry_transfer(

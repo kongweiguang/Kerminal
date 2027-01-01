@@ -1,7 +1,8 @@
-//! 扩展页面纯数据模型、状态判定与列表/详情投影辅助。
+//! Extends the pure data model of the page, includes state determination functions, and supports list/detail views.
 //!
-//! 将规则判定与视图模型从异步编排和 GPUI 绘制中剥离，便于单元测试直接验证
-//! 选择优先级、drop-in 安全门禁、版本投影和空态分类。
+//! Separate the rule evaluation from the view model, allowing for direct verification through unit
+//! tests. Consider priorities, drop-in security gates, version projection, and empty state
+//! classification.
 //!
 //! @author kongweiguang
 
@@ -17,18 +18,22 @@ use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use kerminal_plugin_protocol::Platform;
 use std::{path::PathBuf, sync::Arc};
 
-/// 单次绘制最多补取多少条市场图标。
+/// How many additional market icons can be drawn in a single operation?
 ///
-/// 目录可能包含数千个条目，但图标只是辅助识别信息：无上限地预取会把一次滚动
-/// 变成成百上千个网络请求，并让列表长时间停留在占位图标上。安装记录始终全量
-/// 读取，目录条目只补前若干条；加载失败或超出预算的条目统一显示 Puzzle，
-/// 不会阻塞列表，也不会因图标迟到改变行高。
+/// The directory may contain thousands of entries, but the icons serve only as auxiliary
+/// identifiers. Unlimited pre-fetching can result in hundreds or even thousands of network requests
+/// during scrolling, causing the list to remain stuck on placeholder icons for a long time.
+/// Installation records are always read in full, while directory entries only supplement the first
+/// few entries. Entries that fail to load or exceed the budget are uniformly displayed as "Puzzle"
+/// items. This does not block the list, nor does it change the line height due to delayed icons.
 pub(super) const MAX_CATALOG_ICON_PREFETCH: usize = 32;
 
-/// 列表筛选只影响目录组的可见性，不改变安装状态或选中身份。
+/// List filtering only affects the visibility of the directory groups, and does not alter the installation status or the selected identities.
 ///
-/// 统一列表不再有市场/已安装两种阅读模式；分类只收窄“可安装”目录组，
-/// 已安装与待重启组始终完整可见，避免筛选把本地管理入口藏起来。
+/// The unified list no longer includes both “Market” and “Installed” options for viewing items. The
+/// categories only narrow down the “Installable” group; the “Installed” and “Pending Restart”
+/// groups remain fully visible, ensuring that filtering does not hide any items from the local
+/// management interface.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -36,14 +41,14 @@ pub(super) struct Filter {
     pub(super) category: Option<String>,
 }
 
-/// 选择来源：目录、安装记录或 pending 行按目录与记录规则投影。
+/// Select the source: either the directory, installation records, or pending entries. The results will be displayed according to the rules specified in the directory and record entries.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SelectedEntry {
     Plugin(PluginId),
 }
 
 impl SelectedEntry {
-    /// 列表、README 回执与详情查询只需要稳定身份，来源由调用方另行判断。
+    /// For lists, README receipts, and detailed information queries, only a stable identity is required. The source of the information is determined by the party making the request.
     pub(super) fn id(&self) -> &PluginId {
         match self {
             Self::Plugin(id) => id,
@@ -51,8 +56,9 @@ impl SelectedEntry {
     }
 }
 
-/// 详情页签：把概览说明、权限声明和扩展元信息分栏展示，
-/// 避免把所有信息堆在顶部固定区挤占正文阅读空间。
+/// Details tab: The overview description, permissions information, and additional metadata are
+/// displayed in separate columns. This prevents all the information from being crammed into a
+/// single fixed area at the top, thereby reducing the space available for reading the main content.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -64,7 +70,7 @@ pub(super) enum DetailTab {
 }
 
 impl DetailTab {
-    /// TabBar 按连续下标选中；保持显式映射避免依赖枚举底层序数。
+    /// TabBar selects items based on their consecutive indices; explicit mapping is maintained to avoid relying on the underlying ordinal numbers used in enumeration.
     pub(super) fn index(self) -> usize {
         match self {
             Self::Overview => 0,
@@ -73,7 +79,7 @@ impl DetailTab {
         }
     }
 
-    /// 下标越界时回退概览，避免异常点击把详情带入未知页签。
+    /// When the subscript exceeds the limit, the overview will be returned to avoid abnormal clicks that may lead to details being displayed in unknown tabs.
     pub(super) fn from_index(index: usize) -> Self {
         match index {
             1 => Self::Permissions,
@@ -83,49 +89,51 @@ impl DetailTab {
     }
 }
 
-/// 未经市场审核的文件、不可逆数据删除与未确认 drop-in 必须经过明确确认。
+/// Documents that have not been reviewed by the market, irreversible data deletions, and unconfirmed drop-ins must be confirmed before implementation.
 #[derive(Clone)]
 pub(super) enum Confirmation {
     File(PathBuf, LocalPackageInspection),
     Install(CatalogSelection),
-    /// 批量更新在确认时冻结整份计划：同一目录身份与逐项目标版本一次确认，
-    /// 执行阶段不再重新解析目录，避免确认后静默换包或换版本。
+    /// During batch updates, the entire plan is frozen at the time of confirmation. This means that
+    /// the same identity for all items in the same directory is confirmed once, and no
+    /// re-resolution of the directory is required during the execution phase. This helps prevent
+    /// situations where packages or versions are changed silently after confirmation.
     BatchUpdate(BatchUpdatePlan),
     DeleteData(PluginId),
-    /// 手动投放记录在确认时仍绑定观察到的指纹与修订，目录被替换就不能继续。
+    /// Manual deployment is recorded, and it remains bound to the observed fingerprints and any modifications made during the confirmation process. If the directory is replaced, the deployment cannot continue.
     DropIn(DropInInspection),
 }
 
-/// 单项与批量共用同一可更新判定后的候选，界面只负责展示与冻结。
+/// Both individual and batch operations can utilize the same updated candidates. The interface is only responsible for displaying and freezing these candidates.
 #[derive(Clone, Debug)]
 pub(super) struct UpdateCandidate {
     pub(super) id: PluginId,
     pub(super) name: String,
     pub(super) from: String,
     pub(super) selection: CatalogSelection,
-    /// 完全访问在确认弹层逐项标出；清单权限只是声明，不是沙箱。
+    /// Full access is confirmed for each item marked in the popover; the list permissions are merely declarations, not actual sandbox environments.
     pub(super) full_access: bool,
 }
 
-/// 批量计划一旦确认就不可变；重试必须重新计算候选并重新确认，不能重放旧身份。
+/// Once a batch plan is confirmed, it cannot be changed. Retries require the recalculation of all candidates and reconfirmation of the plan. Old identities cannot be used again.
 #[derive(Clone, Debug)]
 pub(super) struct BatchUpdatePlan {
     pub(super) items: Vec<UpdateCandidate>,
 }
 
-/// 批量停止原因保留到收尾，反馈才能区分已提交、未知与未处理。
+/// The reasons for batch termination should be retained during the cleanup process, so that feedback can distinguish between submitted, unknown, and unprocessed cases.
 #[derive(Clone, Debug)]
 pub(super) struct BatchFailure {
     pub(super) id: PluginId,
     pub(super) name: String,
     pub(super) reason: String,
-    /// 提交结果未知（含执行器外层失败），必须回读后才能重新开放写入。
+    /// The submission result is unknown (including failures outside the executor). It must be read-back before writing can be resumed.
     pub(super) unknown: bool,
-    /// 安装已返回成功，但随后的权威回读失败；该项已提交事实不能丢。
+    /// The installation was successful, but the subsequent authoritative read-back failed. This fact must not be forgotten.
     pub(super) committed: bool,
 }
 
-/// 批量执行中的当前项；行内进度与工具栏活动槽都从这里取同一事实。
+/// It represents the current item being executed in batch mode. Both the progress indicator within the row and the activities in the toolbar are derived from this source.
 #[derive(Clone, Debug)]
 pub(super) struct BatchProgress {
     pub(super) index: usize,
@@ -133,7 +141,7 @@ pub(super) struct BatchProgress {
     pub(super) id: PluginId,
 }
 
-/// 在途写操作的阶段分类；为详情头部与操作按钮提供清晰忙态文案，不暴露在未提交状态外。
+/// Classification of write operations during the process; clear descriptions of busy states are provided for details and operation buttons, ensuring that none of them appear in a state other than “submitted”.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,7 +157,7 @@ pub(super) enum WriteStage {
 }
 
 impl WriteStage {
-    /// 将写阶段映射为本地化状态文案，确保按钮和详情头部提示口径一致。
+    /// The writing phase has been mapped to localized status messages, ensuring that the text used for buttons and headers is consistent across different regions.
     ///
     /// @author kongweiguang
     pub(super) fn label(self) -> SharedString {
@@ -170,7 +178,7 @@ impl WriteStage {
     }
 }
 
-/// 记录当前在途写操作归属的扩展与阶段；写入收尾即清零。
+/// Record the extension and stage to which the current write operations belong; the cleanup process is to clear these records.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -179,14 +187,14 @@ pub(super) struct ActiveWrite {
     pub(super) stage: WriteStage,
 }
 
-/// 图标队列中的单项请求：已安装插件读取包内图标，市场条目读取目录图标。
+/// Individual requests in the icon queue: The plugin installed is used to read icons from packages, while market entries are used to read icons from directories.
 #[derive(Clone)]
 pub(super) enum IconJob {
     Installed(PluginId),
     Catalog(PluginId),
 }
 
-/// 已完成读取的图标结果；`None` 是“确认没有可渲染图标”，不是未读取。
+/// The results of the read operation are completed; `None` indicates that there are no icons to render, not that the data has not been read.
 pub(super) enum IconLoaded {
     Installed(Option<ExtensionIcon>),
     Catalog(Option<Arc<[u8]>>),
@@ -195,11 +203,11 @@ pub(super) enum IconLoaded {
 #[derive(Clone)]
 pub(super) enum Operation {
     Install(CatalogSelection),
-    /// 整份计划一次确认后串行执行；重试必须重新计算，不重放这里的旧计划。
+    /// The entire plan is executed in a serial manner after being confirmed once. Any retries require recalculation of the plan; no old plans from previous executions are allowed to be reused.
     BatchUpdate(BatchUpdatePlan),
     File(PathBuf, LocalPackageInspection),
     Change(ExtensionChange),
-    /// 确认使用观察时冻结的指纹；目录内容变化则视为冲突而不是重试。
+    /// Confirm to use the fingerprint data that is frozen during observation periods. Any changes in the directory content will be treated as conflicts, rather than being reattempted.
     ConfirmDropIn {
         id: PluginId,
         fingerprint: String,
@@ -207,14 +215,14 @@ pub(super) enum Operation {
     Delete(PluginId),
 }
 
-/// 重试意图同时保留操作与反馈来源，避免跨记录误挂失败提示。
+/// The retry intention also includes details about the operations and sources of feedback, thereby avoiding incorrect failure notifications across different records.
 #[derive(Clone)]
 pub(super) struct RetryOperation {
     pub(super) operation: Operation,
     pub(super) feedback: Option<SelectedEntry>,
 }
 
-/// drop-in 行与详情共用的语义状态；与本地化文案分离，便于测试和复用。
+/// The "drop-in" field shares the same semantic state as the corresponding details. It is separated from the localized text, making it easier to test and reuse.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -226,7 +234,7 @@ pub(super) enum DropInState {
     Unsupported,
 }
 
-/// 详情动作策略集中判定：未确认 drop-in 暴露确认入口，其余沿用现有管理入口或不可用卸载入口。
+/// Detailed action strategies are determined as follows: The drop-in exposure is not confirmed yet. For the rest, existing management interfaces or unavailable unmount interfaces will be used.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -236,8 +244,10 @@ pub(super) enum StoredActionsPolicy {
     Manage,
 }
 
-/// 空态必须区分“状态未知”“仍在读取”“搜索无匹配”“分类无匹配”“目录失败”和真实空列表；
-/// 把失败或过滤结果说成“暂无扩展”会误导用户。
+/// In the empty state, it’s necessary to distinguish between “state unknown”, “still being
+/// processed”, “no matches found”, “no categories available”, “directory access failed”, and an
+/// actual empty list. Referring to these results as “no additional information available” can be
+/// misleading for users.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EmptyStateKind {
     SearchNoMatch,
@@ -249,12 +259,12 @@ pub(super) enum EmptyStateKind {
     Empty,
 }
 
-/// 行数据只描述当前条目，按钮动作在渲染时绑定，保证内容、筛选与安装状态共用一个来源。
+/// The row data only describes the current entry. Button actions are bound during the render process, ensuring that the content, filters, and installation status share the same source.
 #[derive(Clone)]
 pub(super) struct ExtensionRow {
     pub(super) element_key: String,
     pub(super) selection: SelectedEntry,
-    /// 行首固定图标槽的内容；未加载或读取失败时由投影统一回退 Puzzle。
+    /// The content of the icon slot at the beginning of each line; if it is not loaded or read successfully, the Puzzle will be returned by projection.
     pub(super) icon: ToolIcon,
     pub(super) name: String,
     pub(super) description: String,
@@ -275,7 +285,7 @@ pub(super) enum RowGroup {
 }
 
 impl RowGroup {
-    /// 原生验收与快照使用稳定字符串，不把本地化组标题当选择器。
+    /// The native acceptance and snapshot usage rely on stable strings, and the localized group titles are not used as selectors.
     pub(super) fn acceptance_kind(self) -> &'static str {
         match self {
             RowGroup::External => "installed",
@@ -286,7 +296,7 @@ impl RowGroup {
     }
 }
 
-/// 列表条目把组标题和行合成同一序列：渲染、键盘移动与滚动定位消费同一份索引。
+/// The list entries combine the group title with the row into a single sequence: The render, keyboard movement, and scroll positioning all consume the same index.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -295,11 +305,11 @@ pub(super) enum ListEntry {
         group: RowGroup,
         count: usize,
     },
-    /// 行结构远大于标题，装箱让条目向量按指针移动。
+    /// The row structure is much larger than the title. The packing mechanism ensures that the entries are arranged in a vector format, with pointers pointing to their positions within the vector.
     Row(Box<ExtensionRow>),
 }
 
-/// 行内快捷动作目标：安装/更新目录扩展，或清理已彻底卸载扩展的残留数据。
+/// Intra-page quick actions target: installing/updating directory extensions, or clearing the residual data of extensions that have been completely unmounted.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -308,7 +318,7 @@ pub(super) enum ExtensionRowActionKind {
     DeleteData(PluginId),
 }
 
-/// 安装动作绑定已选中的受信目录版本，清理动作绑定孤儿数据扩展身份，渲染后不重算目标。
+/// Install the selected trusted directory version for action binding. Clean up orphan data extensions for action binding. Do not recalculate targets after rendering.
 #[derive(Clone)]
 pub(super) struct ExtensionRowAction {
     pub(super) label: SharedString,
@@ -316,7 +326,7 @@ pub(super) struct ExtensionRowAction {
     pub(super) disabled: bool,
 }
 
-/// 行状态只使用语义角色，不用颜色单独承载含义。
+/// The status is represented solely using semantic roles, without the need for colors to convey meaning separately.
 #[derive(Clone, Copy)]
 pub(super) enum RowTone {
     Muted,
@@ -325,7 +335,7 @@ pub(super) enum RowTone {
 }
 
 impl RowTone {
-    /// 将语义色调映射到当前主题令牌，确保深浅主题与全部色板对比度一致。
+    /// Map the semantic tones to the current theme tokens, ensuring that the shades of the different themes are consistent with those in the color palette.
     pub(super) fn color(self, theme: ThemeTokens) -> Hsla {
         match self {
             RowTone::Muted => theme.muted,
@@ -335,7 +345,7 @@ impl RowTone {
     }
 }
 
-/// 反馈归属默认按插件记录来源投影。
+/// By default, feedback is attributed to the corresponding plugins.
 ///
 /// @author kongweiguang
 pub(super) fn operation_entry(operation: &Operation) -> Option<SelectedEntry> {
@@ -354,9 +364,9 @@ pub(super) fn operation_entry(operation: &Operation) -> Option<SelectedEntry> {
     }
 }
 
-/// 已安装版本和目录版本只按语义版本比较，不使用字符串排序。
+/// The installed versions and directory versions are only compared using semantic versioning, without any string sorting being performed.
 ///
-/// 选择同时冻结当前验签目录身份；没有真实目录时返回 None，避免构造无快照绑定的目标。
+/// Select to freeze the identity of the current signature verification directory at the same time. If there is no real directory, return None to avoid creating targets without snapshot bindings.
 ///
 /// @author kongweiguang
 pub(super) fn selection(
@@ -395,7 +405,7 @@ pub(super) fn selection(
     })
 }
 
-/// 本地化信息缺失时稳定回退英文或插件 ID，不能假设所有市场条目都有中文。
+/// When localized information is missing, it is necessary to fall back on the English name or plugin ID. It cannot be assumed that all market entries will have Chinese versions.
 pub(super) fn label<'a>(
     map: &'a std::collections::BTreeMap<String, String>,
     fallback: &'a str,
@@ -423,21 +433,23 @@ pub(super) fn label<'a>(
         .map_or(fallback, String::as_str)
 }
 
-/// 已安装扩展计数，只统计外部插件安装记录（供验收快照使用）。
+/// The extended count has been installed. Only the records of external plugin installations are counted (for use in snapshot verification).
 #[cfg(feature = "right-rail-acceptance")]
 pub(super) fn installed_total(overview: Option<&ExtensionsOverview>) -> usize {
     overview.map_or(0, |overview| overview.installed.len())
 }
 
-/// 已在 `state.enabled` 中登记（无论启用还是停用）的扩展属于受管理记录，不得视为手动 drop-in。
+/// Extensions that have been registered in `state.enabled` (whether enabled or disabled) are considered managed records and cannot be treated as manual drop-ins.
 ///
 /// @author kongweiguang
 pub(super) fn is_registered_plugin(overview: Option<&ExtensionsOverview>, id: &PluginId) -> bool {
     overview.is_some_and(|overview| overview.state.enabled.contains_key(id))
 }
 
-/// 未确认的手动投放即使同 id 出现在市场目录，也必须由记录行提供确认入口；
-/// 已在 `state.enabled` 登记为停用 (`false`) 的市场或本地扩展不能误判为未确认 drop-in。
+/// Even if a manually placed item appears in the market catalog with the same ID, it must still be
+/// confirmed through the corresponding record entry. Market items or local extensions that have
+/// been marked as inactive (`false`) in `state.enabled` should not be mistakenly categorized as
+/// unconfirmed items.
 ///
 /// @author kongweiguang
 pub(super) fn unconfirmed_drop_in<'a>(
@@ -453,7 +465,7 @@ pub(super) fn unconfirmed_drop_in<'a>(
     })
 }
 
-/// 记录状态来自磁盘与总览投影，观察结果补充当前磁盘证据。
+/// The recorded status is derived from both disk and overview projections. The observed results serve as additional evidence to support the current disk situation.
 ///
 /// @author kongweiguang
 pub(super) fn drop_in_state(
@@ -476,7 +488,7 @@ pub(super) fn drop_in_state(
     }
 }
 
-/// 只有就绪、具备指纹且尚未启用的观察结果能进入确认流程；损坏内容不能伪装成可确认。
+/// Only those observation results that are ready, have been verified with fingerprints, and have not yet been activated can be sent to the confirmation stage. Damaged content cannot be disguised as valid results.
 ///
 /// @author kongweiguang
 pub(super) fn drop_in_confirmable(inspection: &DropInInspection) -> bool {
@@ -485,7 +497,7 @@ pub(super) fn drop_in_confirmable(inspection: &DropInInspection) -> bool {
         && inspection.fingerprint.is_some()
 }
 
-/// 依据磁盘状态与启用标志判定详情可执行动作；损坏/缺失/不支持状态仍保留卸载入口。
+/// Determine the details and possible actions based on the disk status and enablement flags. If the disk is damaged, missing, or not supported, the unmount option will still be retained.
 ///
 /// @author kongweiguang
 pub(super) fn stored_actions_policy(
@@ -501,7 +513,7 @@ pub(super) fn stored_actions_policy(
     }
 }
 
-/// 确认操作冻结观察时的指纹；缺少指纹不能构造可执行意图。
+/// The fingerprint used for confirmation is frozen during the observation phase. Without a valid fingerprint, it is not possible to create any executable intentions.
 ///
 /// @author kongweiguang
 pub(super) fn drop_in_confirmation_operation(inspection: &DropInInspection) -> Option<Operation> {
@@ -517,9 +529,12 @@ pub(super) fn drop_in_confirmation_operation(inspection: &DropInInspection) -> O
         })
 }
 
-/// 状态失败和读取中优先于搜索/分类文案；仅当目录仍在刷新时返回 `CatalogReading`，
-/// 若首次刷新被取消或目录缺失但未在刷新，则落入提供“刷新目录 / 商店来源…”恢复按钮的 `CatalogUnavailable`，
-/// 避免用户取消首次刷新后永久卡死在加载提示。
+/// In cases where the status indicates failure or reading is in progress, search/category
+/// descriptions take precedence. Only when the directory is still being refreshed will
+/// `CatalogReading` be returned. If the first refresh is canceled or the directory is missing but
+/// not yet being refreshed, then `CatalogUnavailable` will be displayed, providing a button to
+/// “refresh the directory/source of the store” to avoid users getting stuck permanently after
+/// canceling the first refresh and seeing a loading prompt.
 ///
 /// @author kongweiguang
 pub(super) fn empty_state_kind(
@@ -548,7 +563,7 @@ pub(super) fn empty_state_kind(
     }
 }
 
-/// 可见条目里行的下标；组标题不参与方向键移动，但仍占据滚动序号。
+/// It can be seen that the subindex of each item is indicated. Group titles do not affect the movement controlled by direction keys, but they still occupy the scrolling sequence numbers.
 ///
 /// @author kongweiguang
 pub(super) fn row_entry_indices(entries: &[ListEntry]) -> Vec<usize> {
@@ -559,7 +574,7 @@ pub(super) fn row_entry_indices(entries: &[ListEntry]) -> Vec<usize> {
         .collect()
 }
 
-/// 非空组才写标题，空组完全消失；组顺序由调用方决定。
+/// Only non-empty groups will have titles assigned to them; empty groups will be completely ignored. The order of groups is determined by the party that calls the function.
 pub(super) fn push_group(entries: &mut Vec<ListEntry>, group: RowGroup, rows: Vec<ExtensionRow>) {
     if rows.is_empty() {
         return;
@@ -571,7 +586,7 @@ pub(super) fn push_group(entries: &mut Vec<ListEntry>, group: RowGroup, rows: Ve
     entries.extend(rows.into_iter().map(|row| ListEntry::Row(Box::new(row))));
 }
 
-/// 待重启首次安装没有 installed 记录，单独成行展示已提交状态。
+/// When the system is restarted, any records related to the initial installation will not be displayed. Instead, they will be listed separately, indicating that they have been successfully submitted.
 pub(super) fn pending_only_row(id: &PluginId, selected: bool) -> ExtensionRow {
     ExtensionRow {
         element_key: id.as_str().to_owned(),
@@ -595,7 +610,7 @@ pub(super) fn pending_only_row(id: &PluginId, selected: bool) -> ExtensionRow {
     }
 }
 
-/// 已彻底卸载生效但 `plugins/data/<id>` 或加密凭据仍残留的数据目录行；提供显式清理入口。
+/// The data directory rows that have been completely unmounted but still contain `plugins/data/<id>` or encrypted credentials; provides an explicit cleanup option.
 ///
 /// @author kongweiguang
 pub(super) fn orphan_data_row(
@@ -628,7 +643,7 @@ pub(super) fn orphan_data_row(
     }
 }
 
-/// 搜索同时匹配名称、身份、作者与描述；界面看到什么就能搜到什么。
+/// The search function can match results based on both name, identity, author, and description. You can find whatever appears on the interface.
 pub(super) fn query_matches(query: &str, values: &[&str]) -> bool {
     query.is_empty()
         || values
@@ -636,7 +651,7 @@ pub(super) fn query_matches(query: &str, values: &[&str]) -> bool {
             .any(|value| value.to_lowercase().contains(query))
 }
 
-/// 已安装记录的行状态；磁盘缺失与损坏优先于待重启标记。
+/// The status of rows with installation records; disk failures and damages take precedence over those marked as pending restart.
 ///
 /// @author kongweiguang
 pub(super) fn installed_row_status(
@@ -666,7 +681,7 @@ pub(super) fn installed_row_status(
     }
 }
 
-/// 已安装记录的第二行说明来源与磁盘事实，避免只显示一个 ID。
+/// The second line of the installation record indicates the source and disk details, ensuring that only relevant information is displayed at a time.
 ///
 /// @author kongweiguang
 pub(super) fn installed_description(
@@ -696,7 +711,7 @@ pub(super) fn installed_description(
     }
 }
 
-/// drop-in 的磁盘证据在列表和详情使用同一组文案与色调，避免两处判断漂移。
+/// The disk evidence displayed in the list and detailed information use the same wording and color scheme, thereby avoiding any potential discrepancies in the interpretation of the data.
 ///
 /// @author kongweiguang
 pub(super) fn drop_in_status_label(state: DropInState) -> (SharedString, RowTone) {
@@ -718,12 +733,12 @@ pub(super) fn drop_in_status_label(state: DropInState) -> (SharedString, RowTone
     }
 }
 
-/// 分类筛选值保持目录原文。
+/// The classification filter values remain unchanged, preserving the original directory structure.
 pub(super) fn category_label(category: &str) -> SharedString {
     SharedString::from(category.to_owned())
 }
 
-/// 详情版本行先说明当前与可用版本，再补充重启状态，避免用户把待重启误当成已生效。
+/// For details on the available versions, please refer to the current version information. Additionally, please note the restart status to avoid users mistakenly assuming that changes are already effective when they haven’t been officially implemented yet.
 ///
 /// @author kongweiguang
 pub(super) fn detail_version_line(
@@ -792,7 +807,7 @@ pub(super) fn detail_version_line(
     }
 }
 
-/// 进度属于当前安装行；下载显示百分比与 MB，避免裸字节数难以判断规模。
+/// The progress is indicated for the current installation step. The percentage and MB amount shown during downloading make it easier to determine the size of the file, as the number of raw bytes can be difficult to interpret.
 pub(super) fn progress_label(progress: &InstallProgress) -> String {
     match progress {
         InstallProgress::Preparing => crate::locale::text("准备中", "Preparing").to_string(),
@@ -819,7 +834,7 @@ pub(super) fn progress_label(progress: &InstallProgress) -> String {
     }
 }
 
-/// 权限原名始终可见，未知权限不被猜成安全能力。
+/// The original names of permissions remain visible at all times. Unknown permissions should not be mistaken for security capabilities.
 pub(super) fn permission_description(permission: &str) -> SharedString {
     match permission {
         "ui.notify" => crate::locale::text("显示通知", "Show notifications"),
@@ -858,7 +873,7 @@ pub(super) fn permission_description(permission: &str) -> SharedString {
     }
 }
 
-/// 隔离窗口验收只暴露页面中已有的状态，不触发网络或修改插件。
+/// The isolation window only exposes the existing states within the page, without triggering any network operations or modifications to plugins.
 #[cfg(feature = "right-rail-acceptance")]
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ExtensionsAcceptanceSnapshot {
@@ -869,7 +884,7 @@ pub struct ExtensionsAcceptanceSnapshot {
     pub busy: bool,
     pub selected: Option<String>,
     pub error: Option<String>,
-    /// 目录与状态失败分开暴露，验收可证明任一失败没有阻断另一侧。
+    /// The directory and status information are displayed separately, allowing for easy verification that neither of the failures has caused any disruptions in the other side.
     pub catalog_error: Option<String>,
     pub state_error: Option<String>,
     pub readme_error: Option<String>,
@@ -878,29 +893,29 @@ pub struct ExtensionsAcceptanceSnapshot {
     pub confirmation_id: Option<String>,
     pub confirmation_permissions: Option<Vec<String>>,
     pub pending_restart: bool,
-    /// 正文实测宽度：验收先等它降到单栏区间再点击行。
+    /// Actual width of the text: Please wait until it drops back into the single-column range, then click on the row.
     pub content_width: Option<f32>,
-    /// 窄窗详情是否处于“返回列表”态。
+    /// Whether the narrow window details are in the “Return to List” state.
     pub back_to_list: bool,
-    /// 统一列表的组顺序与计数。
+    /// Unify the group order and counts in the list.
     pub groups: Vec<ExtensionGroupSnapshot>,
-    /// 批量更新候选数，不受搜索/分类影响。
+    /// The number of candidates to be updated in bulk is not affected by search/categorization processes.
     pub update_candidates: usize,
-    /// 批量确认中冻结的逐项“id 旧版本→目标版本”。
+    /// Items are being frozen during the batch confirmation process. Please note that the “ID, old version → target version” relationship is maintained for each item.
     pub batch_items: Vec<String>,
-    /// 批量执行中的当前项“序号/总数 id”。
+    /// Current item in batch execution: “Serial Number/Total Count ID”.
     pub batch_progress: Option<String>,
-    /// 真实生效来源地址。
+    /// The actual effective source address.
     pub source_url: String,
-    /// 来源弹层是否打开。
+    /// Whether the popover has been opened.
     pub source_dialog_open: bool,
-    /// 来源保存/回读是否仍在进行。
+    /// Whether the source saving/read-back is still in progress.
     pub source_saving: bool,
-    /// 来源保存或回读失败原因。
+    /// Reason for failure in saving or reading-back the source.
     pub source_error: Option<String>,
 }
 
-/// 验收只读取组标题投影，不复制分组规则。
+/// The acceptance process only involves reading the projected group headers, without any replication of the group rules.
 #[cfg(feature = "right-rail-acceptance")]
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ExtensionGroupSnapshot {

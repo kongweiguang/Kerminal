@@ -1,4 +1,4 @@
-//! 右栏片段 Fill 只写入 Paste，Run 才提交 Enter；目标均由点击时捕获的 UI binding 固定。
+//! In the right rail, the Fill section only writes data to the Paste section. The Run section is responsible for submitting the data. Both the target and the UI binding are determined by the UI bindings captured at the time of clicking.
 //!
 //! @author kongweiguang
 
@@ -35,18 +35,20 @@ use zeroize::Zeroize;
 use super::{CommandsView, SnippetTerminalFillCompleted, command_message};
 use crate::theme::ThemeTokens;
 
-/// 终端填入/运行超过该阈值仍未返回时才展开取消条，避免常规瞬时操作挤动列表布局。
+/// The cancel button will be displayed only when the terminal fills/operates beyond the threshold without returning, to avoid disrupting the list layout due to routine instantaneous operations.
 const TERMINAL_FILL_CANCEL_BAR_DELAY: Duration = Duration::from_millis(350);
 
-/// 标识当前在途终端写入属于填入还是运行，便于原触发按钮就地呈现加载反馈。
+/// It indicates whether the data being transmitted to the terminal is intended for storage or execution. This helps ensure that the loading feedback is displayed immediately, without any delay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TerminalFillAction {
     Fill,
     Run,
 }
 
-/// 未知回执保留操作时的原终端身份，只有明确核对后才允许再次写入。
-/// 在途取消句柄绑定精确请求代次，防止旧请求晚到回调误清下一代请求的运行锁。
+/// The original terminal identity is retained during the cancel operation. Only after a clear
+/// verification can it be written back again. The in-transit cancel handle binds to the exact
+/// request generation, preventing the cancellation of subsequent requests due to delayed callbacks
+/// from affecting the execution locks of the next generation of requests.
 #[derive(Default)]
 pub(super) struct TerminalFillState {
     pub(super) generation: Option<u64>,
@@ -56,7 +58,7 @@ pub(super) struct TerminalFillState {
     pub(super) unknown_target: Option<UiSessionBinding>,
 }
 
-/// Run 确认期间冻结正文、风险级别和完整目标代次；Drop 会清除展开后的敏感命令。
+/// During the confirmation process, the text, risk level, and complete target generation will be frozen. The sensitive commands will be cleared after expansion.
 pub(super) struct PendingSnippetRun {
     command: String,
     sensitive: bool,
@@ -71,7 +73,7 @@ pub(super) struct PendingSnippetRun {
 }
 
 impl PendingSnippetRun {
-    /// 确认必须仍对应打开时的 pane binding、片段身份和 UI 代次，防止旧预览写入新目标。
+    /// It is necessary to ensure that the pane binding, segment identity, and UI generation remain consistent when the application is open, to prevent old preview data from being written to the new target.
     fn matches_current(&self, view: &CommandsView) -> bool {
         view.ui_session_binding.as_ref() == Some(&self.binding)
             && view.session_id.as_ref() == Some(&self.binding.session_id)
@@ -83,13 +85,13 @@ impl PendingSnippetRun {
 }
 
 impl Drop for PendingSnippetRun {
-    /// 确认取消、目标失效或提交后尽早清除冻结的命令副本。
+    /// Confirm the cancelation, invalidate the target, or remove the frozen copy of the command as soon as possible after submission.
     fn drop(&mut self) {
         self.command.zeroize();
     }
 }
 
-/// 用量回写需要 Tokio reactor，因此连 future 的创建也交给共享应用 executor；回写失败不能撤销已确认的终端动作。
+/// To perform volume rewrites, a Tokio reactor is required. Therefore, even the creation of futures is handled by the shared application’s executor. If the rewrite fails, any confirmed terminal actions cannot be revoked.
 ///
 /// @author kongweiguang
 pub(super) async fn record_snippet_usage_best_effort<Build, Usage>(
@@ -102,7 +104,7 @@ pub(super) async fn record_snippet_usage_best_effort<Build, Usage>(
     let _ = executor.run(move |_| build()).await;
 }
 
-/// Run 确认窗持有局部输入状态，只有精确目标名匹配后才启用破坏性提交。
+/// The “Run” button indicates that the system is in a partial input phase. Only when the target name matches exactly will a destructive submission be initiated.
 struct SnippetRunConfirmationView {
     parent: Entity<CommandsView>,
     title: String,
@@ -115,7 +117,7 @@ struct SnippetRunConfirmationView {
 }
 
 impl SnippetRunConfirmationView {
-    /// 对话框独立持有确认输入，避免复用片段运行时变量或把确认文本写入草稿。
+    /// The dialog box independently handles confirmation inputs, preventing the need to reuse variables from the main process or writing confirmation texts into a draft section.
     fn new(
         parent: Entity<CommandsView>,
         title: String,
@@ -154,7 +156,7 @@ impl SnippetRunConfirmationView {
 }
 
 impl Render for SnippetRunConfirmationView {
-    /// 展示固定目标与运行快照；强确认只在输入目标名完全匹配时开放提交。
+    /// Display fixed targets and running snapshots; the confirmation option is only available when the input target name matches exactly.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
         let title = self.title.clone();
@@ -261,14 +263,14 @@ impl Render for SnippetRunConfirmationView {
 }
 
 impl TerminalFillState {
-    /// 活跃操作和未知结果都必须阻止重放；人工检查仅清除未知目标状态。
+    /// Both active operations and unknown results must be prevented from being replayed. Manual inspections are only used to clear those situations where the target state is unknown.
     ///
     /// @author kongweiguang
     pub(super) fn blocks_new_send(&self) -> bool {
         self.cancellation.is_some() || self.unknown_target.is_some()
     }
 
-    /// 绑定当前请求代次与动作类型并签发取消令牌；后续结束回执必须凭同一代次才能释放锁。
+    /// Bind the current request generation with the action type and issue a cancel token; subsequent acknowledgment receipts must be from the same generation to release the lock.
     ///
     /// @author kongweiguang
     pub(super) fn begin(
@@ -284,7 +286,7 @@ impl TerminalFillState {
         cancellation
     }
 
-    /// 仅当前活跃代次允许清空在途句柄，避免旧请求迟到回调误解新请求的互斥锁。
+    /// Only the currently active generation allows clearing of in-transit handles, to avoid misunderstandings regarding late callbacks for old requests and the mutual exclusion locks for new requests.
     ///
     /// @author kongweiguang
     pub(super) fn finish(&mut self, generation: u64) -> bool {
@@ -298,7 +300,7 @@ impl TerminalFillState {
         true
     }
 
-    /// 耗时超过阈值且仍为同一活跃代次时，才展开列表上方的取消条，消除快操作的瞬时抖动。
+    /// Only when the duration exceeds the threshold and it remains within the same active generation, will the cancel button above the list be displayed to eliminate the instantaneous jitter caused by quick operations.
     ///
     /// @author kongweiguang
     pub(super) fn mark_slow(&mut self, generation: u64) -> bool {
@@ -312,14 +314,14 @@ impl TerminalFillState {
         true
     }
 
-    /// 用于在触发按钮上原地展示加载态，而不是在列表上方插行。
+    /// Used to display a loading state when the button is clicked, rather than creating a new row above the list.
     ///
     /// @author kongweiguang
     pub(super) fn is_in_flight_action(&self, action: TerminalFillAction) -> bool {
         self.cancellation.is_some() && self.action == Some(action)
     }
 
-    /// 仅在未知回执需人工核对、请求已被取消等待收敛或操作耗时较长时呈现反馈条。
+    /// The feedback bar is only displayed when the unknown receipts require manual verification, the request has been canceled and needs to wait for completion, or the operation takes a long time.
     ///
     /// @author kongweiguang
     pub(super) fn should_show_feedback_bar(&self) -> bool {
@@ -332,8 +334,10 @@ impl TerminalFillState {
     }
 }
 
-/// 对单个运行时变量执行必填、类型、枚举与可选安全正则校验，与 application 规则保持一致。
-/// 返回 `None` 表示通过，`Some(message)` 返回就近标红展示的人类可读原因。
+/// Perform required field checks, type validation, enumeration verification, and optional security
+/// regex checks on individual runtime variables. The results should be consistent with those
+/// defined in the application rules. If the check passes, `None` will be returned; if not,
+/// `Some(message)` will be returned, along with a human-readable explanation of the issue.
 ///
 /// @author kongweiguang
 pub(super) fn validate_snippet_variable_value(
@@ -458,9 +462,9 @@ pub(super) fn validate_snippet_variable_value(
     None
 }
 
-/// 构造用于行内安全预览的实时展开命令：
-/// - 敏感变量非空时统一掩码为 `••••••`，绝不回显明文；
-/// - 未填写的占位符保留 `{{name}}`，让用户一眼看出哪些变量待填。
+/// Creating real-time expand commands for inline security preview:
+/// - When the sensitive variable is not empty, it will be masked with `••••••`, and no plaintext information will be displayed;
+/// - The unfilled placeholders are retained as `{{name}}`, allowing users to immediately identify which variables need to be filled in.
 ///
 /// @author kongweiguang
 pub(super) fn render_snippet_preview_command(
@@ -518,7 +522,7 @@ pub(super) fn render_snippet_preview_command(
     command
 }
 
-/// 收集当前片段所有运行时变量的最新定义（含未保存编辑中的字段名、正则和枚举选项），供校验与预览共享。
+/// Collects the latest definitions of all runtime variables associated with the current segment. This includes field names, regular expressions, and enumeration values that are not saved during editing. These information are used for verification and preview purposes.
 ///
 /// @author kongweiguang
 fn collect_runtime_variable_definitions(
@@ -556,7 +560,7 @@ fn collect_runtime_variable_definitions(
         .collect()
 }
 
-/// 返回按变量稳定 ID 索引的校验错误；`include_empty_required` 决定是否在提交前也高亮空白必填项。
+/// Returns the verification errors indexed by variable IDs. `include_empty_required` determines whether to highlight empty required fields as well before submission.
 ///
 /// @author kongweiguang
 pub(super) fn validate_selected_snippet_variables(
@@ -576,7 +580,7 @@ pub(super) fn validate_selected_snippet_variables(
     errors
 }
 
-/// 为行内预览生成带敏感值掩码的实时展开命令，并在返回前零化临时变量值。
+/// Generate real-time expansion commands with masked sensitive values for internal preview purposes. Nullify the temporary variable values before returning them.
 ///
 /// @author kongweiguang
 pub(super) fn render_selected_snippet_preview(
@@ -623,7 +627,7 @@ pub(super) fn render_selected_snippet_preview(
     Some((preview, sensitive))
 }
 
-/// 延迟聚焦只接受仍对应当前 Fill 请求、右栏视图及编辑弹层代次和完整 UI 绑定的成功票据。
+/// Delayed focus only accepts successful tickets that still correspond to the current Fill request, right rail view, and edited popover generations, as well as those tied to the complete UI.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_fill_completion_matches_current(
@@ -641,8 +645,10 @@ pub(super) fn snippet_fill_completion_matches_current(
 
 impl gpui_kit::EventEmitter<SnippetTerminalFillCompleted> for CommandsView {}
 
-/// 从当前表单实体生成一次性渲染快照；选中定义只提供身份与默认元数据，不覆盖未保存正文。
-/// 运行时输入在离开此 helper 前清零，敏感标志同时继承目录项和当前变量定义。
+/// Generate a one-time render snapshot based on the current form entity. The selected definition
+/// only provides identity and default metadata, without overwriting the unsaved content. The input
+/// values are cleared when leaving this helper, and the sensitive flags inherit from both the
+/// directory items and the current variable definitions.
 ///
 /// @author kongweiguang
 pub(super) fn render_selected_snippet_direct(
@@ -713,21 +719,21 @@ pub(super) fn render_selected_snippet_direct(
 }
 
 impl CommandsView {
-    /// 未知写入结果必须由用户检查原终端后解除门禁，防止重复发送。
+    /// The unknown write result must be checked by the user on the original terminal before the gate is lifted, to prevent repeated transmission.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_terminal_fill_blocked(&self) -> bool {
         self.snippet_terminal_fill.blocks_new_send()
     }
 
-    /// 表单只在 writer 等待期间冻结，未知回执仍允许查看和修改片段内容。
+    /// The form is only frozen during the period when the writer is waiting. However, the recipient’s feedback can still be viewed and the segment content can still be modified.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_terminal_fill_in_flight(&self) -> bool {
         self.snippet_terminal_fill.cancellation.is_some()
     }
 
-    /// 用于在原触发按钮上原地展示加载态，避免搜索栏下瞬时插行挤动列表。
+    /// It is used to display a loading state directly on the original trigger button, thereby avoiding any sudden disruptions or rearrangements in the list when the search bar is used.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_terminal_fill_action_in_flight(
@@ -737,14 +743,14 @@ impl CommandsView {
         self.snippet_terminal_fill.is_in_flight_action(action)
     }
 
-    /// 仅在未知回执需人工核对、取消收敛中或耗时超过阈值时才显示顶部反馈条。
+    /// The top feedback bar is only displayed when the unknown receipts require manual verification, cancellation is in progress, or the processing time exceeds the threshold.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_terminal_fill_feedback_visible(&self) -> bool {
         self.snippet_terminal_fill.should_show_feedback_bar()
     }
 
-    /// 启动延迟计时器：只有同一代次请求耗时超过阈值仍未完成时才展示取消条。
+    /// Start the delay timer: The cancel button will only be displayed when requests of the same generation take longer than the threshold and still not completed.
     ///
     /// @author kongweiguang
     fn schedule_terminal_fill_slow_feedback(&self, generation: u64, cx: &mut Context<Self>) {
@@ -761,8 +767,11 @@ impl CommandsView {
         .detach();
     }
 
-    /// 提交 Fill/Run/预览复制前统一执行变量必填、类型、枚举与正则校验；
-    /// 失败时点亮就近红框与字段错误文案并阻止发送，不把空串或非法参数注入终端。
+    /// Before submitting the fill/run/preview results, all variables must pass validation checks
+    /// for required fields, valid types, supported enumerations, and regular expressions. If any
+    /// validation fails, a red box will be displayed near the relevant field, along with an error
+    /// message, preventing the submission from proceeding. Null strings or invalid parameters will
+    /// not be allowed to be passed to the terminal.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_snippet_variables_valid(&mut self, cx: &mut Context<Self>) -> bool {
@@ -775,7 +784,7 @@ impl CommandsView {
         false
     }
 
-    /// 在 writer 启动前取消本次请求；writer 启动后仍等待确定回执，不用取消信号推断未发送。
+    /// Cancel this request before the writer starts. After the writer starts, continue to wait for confirmation of the receipt; there is no need to cancel the signal to indicate that the message was not sent.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_terminal_fill(&mut self) {
@@ -784,8 +793,11 @@ impl CommandsView {
         }
     }
 
-    /// 无变量片段支持从列表行一键填入当前终端（紧凑态）或命令草稿（宽工作台），省去先展开再点按钮。
-    /// 仍严格复用 binding、代次、单行检查与未知回执门禁，不绕过任何安全约束。
+    /// Generation-based support allows for one-click input of variables from the list row (in
+    /// compact mode) or command drafts (in wide workspace), eliminating the need to expand the list
+    /// and then click on buttons. The binding, generation, single-row checking, and unknown reply
+    /// gate mechanisms are still strictly utilized, without any attempts to bypass any security
+    /// constraints.
     ///
     /// @author kongweiguang
     pub(super) fn quick_fill_catalog_item(
@@ -937,7 +949,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 运行时变量输入框按 Enter 时按片段默认动作提交，减少从键盘切回鼠标的操作步数。
+    /// When entering values for runtime variables, pressing Enter will trigger the default action for submitting the data. This reduces the number of steps required to switch from keyboard input to mouse interaction.
     ///
     /// @author kongweiguang
     pub(super) fn submit_selected_snippet_default_action(
@@ -960,8 +972,12 @@ impl CommandsView {
         }
     }
 
-    /// 右栏 Fill 沿用 main 对当前预览的单行粘贴；不要求 Shell 集成，原 binding 仍由 writer 原子复核。
-    /// 成功后只发带点击时焦点的票据，Root 再决定是否可将焦点交还原终端；常规成功保持安静不写状态条。
+    /// The "right rail" section follows the same principles as the "main" section, which involves
+    /// pasting the current preview in a single line. No integration with the shell is required, and
+    /// the original binding is still reviewed by the writer component. After successful completion,
+    /// only the ticket with the focus at the time of clicking will be sent. The Root component will
+    /// then decide whether to restore the focus to the terminal. In normal cases, no status bar is
+    /// displayed after successful completion.
     ///
     /// @author kongweiguang
     pub(super) fn fill_snippet_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1082,7 +1098,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Root 延迟聚焦前重新确认成功回执仍属于当前请求和绑定，避免异步回调抢占新目标。
+    /// The root delay in confirming the success of the focus still belongs to the current request and is bound to it. This prevents asynchronous callbacks from preempting the new target.
     ///
     /// @author kongweiguang
     pub(crate) fn snippet_terminal_fill_completion_is_current(
@@ -1099,8 +1115,10 @@ impl CommandsView {
         )
     }
 
-    /// 右栏 Run 按 main 的风险、敏感值、耗时和多行规则确认，并冻结当前正文及目标快照。
-    /// 确认层沿用统一淡入及减少动态效果策略，不改变冻结计划的提交门禁。
+    /// In the right rail, click on “Run” based on the risks, sensitive values, time consumption,
+    /// and multiple rules. Then, freeze the current text and the target snapshot. The confirmation
+    /// layer follows a unified fade-in and reduced dynamic effect strategy. However, the submission
+    /// process for the frozen plan remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn request_snippet_run_terminal(
@@ -1208,7 +1226,7 @@ impl CommandsView {
         let dialog_title = pending.title.clone();
         let dialog_target = pending.target_label.clone();
         let dialog_requires_strong = pending.requires_strong_confirmation;
-        // 先提取弹框快照再落盘，消除冗余 panic 分支并在所有分支保持状态一致。
+        // First, extract the pop-up snapshot and then persist it to disk. This eliminates redundant panic branches and ensures consistency of state across all branches.
         self.pending_snippet_run = Some(pending);
         let parent = cx.entity().clone();
         let dialog_content = cx.new(|cx| {
@@ -1250,7 +1268,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// Dialog 关闭时清除冻结计划；其 Drop 会擦除保留的命令正文。
+    /// When Dialog is closed, any frozen plans will be cleared; additionally, the command text that was previously stored will be deleted.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_snippet_run_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -1259,7 +1277,7 @@ impl CommandsView {
         }
     }
 
-    /// 确认只提交仍匹配当前 binding 与片段代次的冻结计划；过期目标关闭并拒绝发送。
+    /// Confirm that only those freeze plans that still match the current binding and segment generation will be submitted. Any expired targets will be closed and refused for sending.
     ///
     /// @author kongweiguang
     fn confirm_snippet_run(&mut self, entered_target: &str, cx: &mut Context<Self>) -> bool {
@@ -1305,7 +1323,7 @@ impl CommandsView {
         true
     }
 
-    /// 运行在提交边界按 main 去除首尾空白，再按实际成功回执记用量；不改变共享直接发送用例的广播正文契约。
+    /// Run the contract at the submission boundary, remove the leading and trailing blanks according to the main rules, then record the actual successful receipts; do not change the broadcast text of the use case that is directly sent without sharing.
     ///
     /// @author kongweiguang
     fn start_snippet_run(
@@ -1407,8 +1425,11 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 显式发送时只做必要的目标身份和并发门禁；不探测平台、shell 或 prompt，也不改变终端焦点。
-    /// Unknown 保留在原目标上，用户核对前不允许重放；变量副本与敏感命令交由零化边界清理。
+    /// When explicitly sending, only the necessary target identities and concurrent gate operations
+    /// are performed. No detection of the platform, shell, or prompt is carried out, and the
+    /// terminal focus is not changed. The “Unknown” status remains on the original target, and
+    /// replay is not allowed before verification by the user. Variable copies and sensitive
+    /// commands are handled by the zeroization boundary process.
     ///
     /// @author kongweiguang
     pub(super) fn send_snippet_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1531,7 +1552,7 @@ impl CommandsView {
         cx.notify();
     }
 
-    /// 取消尚未开始的终端操作；未知状态的核对按钮只解除重复提交门禁。
+    /// Cancel the ongoing terminal operations; buttons in an unknown state only cancel repeated submissions to the gate.
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_fill_feedback(
@@ -1605,7 +1626,7 @@ impl CommandsView {
     }
 }
 
-/// 按选中定义的来源与稳定 ID 构造使用偏好键，不从显示标题推断身份。
+/// Use the preference key based on the selected source and stable ID. The identity is determined not from the displayed title.
 ///
 /// @author kongweiguang
 fn preference_key(snippet_id: &str, user_defined: bool) -> SnippetPreferenceKey {
@@ -1619,7 +1640,7 @@ fn preference_key(snippet_id: &str, user_defined: bool) -> SnippetPreferenceKey 
     }
 }
 
-/// 新建草稿没有可记录的目录键；已选定义按 revision 判断用户或内置来源。
+/// The newly created draft does not have any directory keys that can be recorded. The selected definitions are determined based on the revision number, or from built-in sources.
 ///
 /// @author kongweiguang
 fn selected_preference_key(view: &CommandsView) -> Option<SnippetPreferenceKey> {
@@ -1628,7 +1649,7 @@ fn selected_preference_key(view: &CommandsView) -> Option<SnippetPreferenceKey> 
         .map(|selected| preference_key(&selected.definition.id, selected.revision.is_some()))
 }
 
-/// 缺少目录时长信息按需确认处理，避免未知运行时长静默跳过 main 的确认条件。
+/// For cases where the duration information for directories is missing, it should be confirmed as needed to prevent silent skipping of the confirmation steps during runtime. This ensures that unknown runtime durations are properly handled.
 ///
 /// @author kongweiguang
 fn selected_snippet_duration_requires_confirmation(view: &CommandsView) -> bool {
@@ -1641,7 +1662,7 @@ fn selected_snippet_duration_requires_confirmation(view: &CommandsView) -> bool 
         .is_none_or(|item| item.duration != "instant")
 }
 
-/// main 仅让只读、非敏感、即时、单行且非 raw 模板免确认；破坏性风险另需键入目标名。
+/// The "main" option requires confirmation only for read-only, non-sensitive, immediate-use templates that are not raw formats. For templates with destructive effects, it is necessary to enter the target name manually.
 ///
 /// @author kongweiguang
 fn snippet_run_confirmation_policy(

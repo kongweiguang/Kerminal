@@ -1,4 +1,4 @@
-//! Operations 面板到 Root 工作区/文件面的窄事件接缝。
+//! The narrow seam between the Operations panel and the Root workspace/filesurface.
 //!
 //! @author kongweiguang
 
@@ -29,13 +29,16 @@ use crate::features::operations::{
     TmuxAttachTerminalBinding, TmuxQuickrefKind, TmuxQuickrefTerminalBinding,
 };
 
-/// 终端排入 attach/detach 后自动刷新 tmux 列表的延迟时长，给远端 shell 留出执行切换的窗口。
+/// The delay between when the terminal performs attach/detach operations and when the tmux list is automatically updated, allows time for the remote shell to process the window switching request.
 const TMUX_POST_ACTION_REFRESH_DELAY: Duration = Duration::from_millis(500);
 
-/// 运行期通过 tmux 面板附加到普通终端 pane 的会话记录；不写入持久工作区快照。
+/// During operation, the session records are attached to the regular terminal pane via the tmux panel; no persistent workspace snapshots are written.
 ///
-/// 绑定精确的 `(session_id, session_generation)` 与附加时的列表刷新代次：
-/// 终端重连或更换会话后自动失效；后续权威 `list_sessions` 显示该会话已无客户端或已销毁时自动清除。
+/// Binding the precise `(session_id, session_generation)` with the generation for list refresh upon
+/// attachment: This setting will automatically become ineffective after the terminal reconnects or
+/// the session is changed. Subsequently, when the authoritative `list_sessions` indicates that
+/// there are no clients available for this session or the session has been terminated, this setting
+/// will be automatically cleared.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +49,7 @@ pub(super) struct RuntimeTmuxAttachment {
     pub(super) binding: WorkspaceTmuxBinding,
 }
 
-/// 携带 Operations 点击时捕获的完整 tmux 目标，避免发送前重读当前选择。
+/// When clicking on the “Operations” option, it captures the entire tmux target being operated on. This prevents the need to re-enter the current selection before proceeding with the action.
 ///
 /// @author kongweiguang
 struct TmuxQuickrefRequest<'a> {
@@ -58,7 +61,7 @@ struct TmuxQuickrefRequest<'a> {
     kind: TmuxQuickrefKind,
 }
 
-/// 已验证的工作区终端意图；保持 pane 元数据和真正打开目标在同一处构造。
+/// The intentions of the workspace terminals have been verified; it is ensured that the pane metadata and the actual target are constructed at the same location.
 struct WorkspaceTerminalIntent {
     pane: WorkspaceSessionPane,
     title: String,
@@ -66,8 +69,10 @@ struct WorkspaceTerminalIntent {
     transient: bool,
 }
 
-/// 运维请求保留原视图所有权；打开草稿的隧道错误须仍属于当前模态，避免迟到反馈串入新表单。
-/// 列表失败复用工作区 toast，容器请求在提交前重验活动终端。
+/// The ownership of the original view should be retained for operational requests. Any errors in
+/// opening a draft tunnel must still be handled within the current modal state to prevent late
+/// feedback from being integrated into the new form. The toast for failed list reuse in the
+/// workspace should be updated, and container requests should be rechecked before submission.
 /// @author kongweiguang
 pub(super) fn handle_operations_event(
     root: &mut RootView,
@@ -262,7 +267,7 @@ pub(super) fn handle_operations_event(
                 cx,
             ) && let SessionOwner::Ui { tab_id, pane_id } = &binding.owner
             {
-                // 成功提交后才交还原 pane 的原生文本焦点，失败不抢走用户正在编辑的表单。
+                // Only after the submission is successful, the original text focus of the panel can be restored. If the submission fails, the form that the user is currently editing will not be lost.
                 root.focused_agent_terminal = false;
                 root.request_workspace_pane_focus(tab_id.clone(), pane_id.clone(), window, cx);
             }
@@ -280,8 +285,11 @@ pub(super) fn handle_operations_event(
     }
 }
 
-/// 同时核对冻结意图、来源视图和 Root live 目标，避免切 Tab 后未重绘的旧按钮仍能提交。
-/// 校验失败只重投影视图，不替用户把旧请求改投当前主机；传统运维事件不能借空 context 绕过新面板。
+/// It is also necessary to verify the purpose of freezing, the source of the data, and the status
+/// of the target. This helps prevent situations where old buttons remain visible after the
+/// interface is refreshed. If the verification fails, only the view will be updated; the original
+/// requests will not be re-submitted to the current host. Traditional operational events cannot
+/// bypass the new panel using an empty context.
 ///
 /// @author kongweiguang
 fn container_context_is_current(
@@ -313,7 +321,7 @@ fn container_context_is_current(
     allowed
 }
 
-/// 写请求比较来源、冻结意图和 Root 当前上下文；WorkspaceHost 的 tab/host 身份必须逐项一致。
+/// The write request takes into consideration the source of the data, freezing intentions, and the current Root context. The values in the “WorkspaceHost” table under the “host” column must be consistent for each item.
 ///
 /// @author kongweiguang
 fn container_context_allows_request(
@@ -340,7 +348,7 @@ fn container_context_allows_request(
     })
 }
 
-/// Compose 文件只允许进入本机或 SSH 文件浏览器；容器 endpoint 属于不同文件系统，必须拒绝。
+/// The Compose file can only be accessed via local files or SSH file browsers. Container endpoints, which belong to a different file system, must be denied access.
 ///
 /// @author kongweiguang
 fn read_compose_yaml_preview(
@@ -436,8 +444,11 @@ fn read_compose_yaml_preview(
     .detach();
 }
 
-/// Compose YAML 与 main 一样打开中央只读文件 Tab；保留冻结端点，不转向共享 SFTP 浏览器。
-/// 已有端点先安全收紧访问策略再复用，描述登记或快照提交失败不得产生新的文件别名。
+/// For Compose YAML, just open the central read-only file using the Tab key, as with the main
+/// configuration. Keep the frozen endpoints intact and do not switch to the shared SFTP browser.
+/// For existing endpoints, first tighten the access policies before reusing them. Ensure that any
+/// failures in description registration or snapshot submission do not result in the creation of new
+/// file aliases.
 ///
 /// @author kongweiguang
 fn open_compose_config(
@@ -511,7 +522,7 @@ fn open_compose_config(
     }
 }
 
-/// Compose 只接受宿主文件系统端点，避免把 host 路径错送到容器文件浏览器。
+/// The Compose function only accepts the host file system endpoint, to avoid sending the host path incorrectly to the container's file browser.
 ///
 /// @author kongweiguang
 fn is_host_file_endpoint(endpoint: &FileEndpoint) -> bool {
@@ -521,7 +532,7 @@ fn is_host_file_endpoint(endpoint: &FileEndpoint) -> bool {
     )
 }
 
-/// Root 拒绝 tmux 连接或速查发送时同步更新全局状态并回流来源运维面板，避免用户无可见反馈。
+/// Root refuses to establish connections with tmux, or when synchronization of global state is required, it fails to update the global state properly. As a result, the original operation panel is also affected, causing no visible feedback for users.
 ///
 /// @author kongweiguang
 fn report_tmux_rejection(
@@ -539,7 +550,7 @@ fn report_tmux_rejection(
     cx.notify();
 }
 
-/// 将 tmux 快捷内容转成精确 pane binding 的 UI 输入事件，不绕过 session FIFO 或终端协议编码。
+/// Convert the TMUX shortcuts into precise UI input events, using pane-binding instead of bypassing the session FIFO or terminal protocol encoding.
 ///
 /// @author kongweiguang
 fn send_tmux_quickref(
@@ -648,7 +659,7 @@ fn send_tmux_quickref(
                     cx,
                 );
             } else if key == 'd' {
-                // 快捷命令触发 Ctrl-b d 脱离时，同步清理运行期附着态并触发温和刷新，与顶栏退出按钮闭环一致。
+                // When the quick command Ctrl-b d is triggered, it will clean up any attachments during the running period and trigger a gentle refresh. This behavior is consistent with the end-to-end exit button.
                 if root.runtime_tmux_attachments.remove(pane_id).is_some() {
                     root.refresh_operations_panel_targets(cx);
                 }
@@ -659,8 +670,10 @@ fn send_tmux_quickref(
     }
 }
 
-/// 字符快捷键携带同一次按键的文本；legacy 终端不会为裸 Character 事件生成字符，不能只排队一个空事件。
-/// 同时保留物理键身份，让 Kitty 模式可按当前协议编码。
+/// Character shortcuts allow you to enter text with just one key press. However, legacy terminals
+/// do not generate characters for bare “Character” events. Therefore, it’s not possible to queue
+/// only empty events. Additionally, the physical key assignments are retained, allowing Kitty mode
+/// to encode data according to current protocols.
 ///
 /// @author kongweiguang
 fn tmux_shortcut_key_event(key: char) -> TerminalInputEvent {
@@ -675,7 +688,7 @@ fn tmux_shortcut_key_event(key: char) -> TerminalInputEvent {
     }
 }
 
-/// 将事件强制标为 Invalidates；合成快捷项不能污染命令行正文，work 只装箱一次进入 FIFO。
+/// Force the event to be marked as “Invalidated”. Synthetic shortcuts should not interfere with the normal text in the command line. The “work” item should only be placed once in the FIFO.
 ///
 /// @author kongweiguang
 fn enqueue_tmux_event(
@@ -698,7 +711,7 @@ fn enqueue_tmux_event(
     )
 }
 
-/// 当前 workspace 必须仍是同一聚焦 Terminal pane，且 runtime、handler 和持久化 tmux 绑定三者一致。
+/// The current workspace must still use the same focused Terminal pane, and the runtime, handler, and persistent tmux binding must all be consistent.
 ///
 /// @author kongweiguang
 fn tmux_quickref_is_current(
@@ -762,7 +775,7 @@ fn tmux_quickref_is_current(
             .is_some_and(|terminal| terminal.target.matches_tmux_target(target))
 }
 
-/// 比较 tmux attach 时保存的目标身份，不能因当前侧栏主机变化而把快捷内容转投到另一连接。
+/// Compare the target identity saved during the `tmux attach` command. It’s important to ensure that the shortcut functions remain consistent, regardless of changes in the host machine used for the connection.
 ///
 /// @author kongweiguang
 fn tmux_binding_matches_request(
@@ -777,7 +790,7 @@ fn tmux_binding_matches_request(
         && binding.socket_path == target.socket_path
 }
 
-/// 限制 Quickref payload 为单行命令或 tmux 的 Ctrl-B 加单个可见按键。
+/// The size of the Quickref payload is limited to a single line of commands, or a single visible key press using tmux’s Ctrl-B mechanism.
 ///
 /// @author kongweiguang
 fn valid_quickref_text(text: &str, kind: TmuxQuickrefKind) -> bool {
@@ -799,7 +812,7 @@ fn valid_quickref_text(text: &str, kind: TmuxQuickrefKind) -> bool {
     }
 }
 
-/// 从 Root 当前显式焦点取 tmux quickref 的只读目标投影；缺少焦点或绑定时隐藏发送入口。
+/// Extract the read-only target of the tmux quickref from the current explicit focus of Root. If there is no focus or the connection fails, the sending interface will be hidden.
 ///
 /// @author kongweiguang
 pub(super) fn focused_tmux_quickref_binding(
@@ -846,7 +859,7 @@ pub(super) fn focused_tmux_quickref_binding(
     })
 }
 
-/// 返回当前聚焦终端生效的 tmux 会话绑定：持久 tmux pane 优先，否则回退同会话代次的运行期附加记录。
+/// Return the tmux session bound to the currently focused terminal: prioritize persistent tmux panes; otherwise, fallback to the running instance of the same session for additional logging.
 ///
 /// @author kongweiguang
 fn active_tmux_binding_for_terminal<'a>(
@@ -866,7 +879,7 @@ fn active_tmux_binding_for_terminal<'a>(
         .map(|entry| &entry.binding)
 }
 
-/// 当前会话标记优先读取精确 focused pane 的持久绑定，其次读取同会话代次的运行期附加记录，不从点击历史猜测。
+/// The current session marker prioritizes reading the persistent data stored in the focused pane. Additionally, it reads the additional records generated during the same session. No guesses are made based on click history.
 ///
 /// @author kongweiguang
 pub(super) fn focused_tmux_current_session_id(root: &RootView) -> Option<String> {
@@ -880,7 +893,7 @@ pub(super) fn focused_tmux_current_session_id(root: &RootView) -> Option<String>
     .then(|| binding.session_id.clone())
 }
 
-/// 名称仅用于当前行显示回退；沿用精确 pane/host 与会话代次校验，命令执行仍使用快照中的会话 ID。
+/// The name is only used to display the fallback in the current row. The precise pane/host and session generation are still used for validation. However, when executing commands, the session ID from the snapshot is still utilized.
 ///
 /// @author kongweiguang
 pub(super) fn focused_tmux_current_session_name(root: &RootView) -> Option<String> {
@@ -965,7 +978,7 @@ pub(super) fn focused_tmux_attach_binding(root: &RootView) -> Option<TmuxAttachT
     })
 }
 
-/// Local tmux 的 service target 是宿主本机；拒绝直接启动 WSL 的 pane，避免把宿主列表发入 WSL tmux。
+/// The service target of the local tmux is the host machine itself. It is recommended to avoid directly starting the WSL pane, so as not to send the list of hosts to the WSL tmux.
 ///
 /// @author kongweiguang
 fn tmux_local_shell_is_wsl(program: &OsStr) -> bool {
@@ -977,7 +990,7 @@ fn tmux_local_shell_is_wsl(program: &OsStr) -> bool {
     })
 }
 
-/// 为容器文件面板构造端点，确保文件操作始终绑定发出事件的目标。
+/// Create endpoints for the container file panel, ensuring that file operations are always associated with the appropriate targets that trigger those events.
 fn container_file_endpoint(
     target: &ContainerTarget,
     path: &str,
@@ -990,12 +1003,16 @@ fn container_file_endpoint(
     })
 }
 
-/// 打开由 Operations 事件明确指定的容器目录；缺少服务或非法路径时给出可见错误。
+/// Open the container directory specified by the Operations events. If any services are missing or the path is incorrect, relevant errors will be displayed.
 ///
-/// 固定项、Operations 事件和迟到旧帧都会进入这里，因此在此集中复核冻结插件视图，
-/// 不能只依赖调用方按钮状态。容器文件经 SSH 执行：有宿主时同时要求 SSH 单元启用且
-/// 导航目录中该 host 仍是 SSH 主机；空 registry 表示测试或离线装配未注入声明，按启用
-/// 处理，与工作区恢复门禁保持一致。失败只写状态，不构造端点或启动远端 I/O。
+/// Fixed items, Operations events, and outdated frames that are delayed will all be processed here.
+/// Therefore, it is necessary to review the frozen plugin view in this area. We cannot rely solely
+/// on the status of the calling party's buttons. Container files are executed via SSH: when there
+/// is a host, the SSH unit must also be enabled, and the host still needs to be identified as an
+/// SSH host in the navigation directory. An empty registry indicates that no declarations have been
+/// injected during testing or offline assembly. It is treated as enabled, and the state is
+/// consistent with the restoration of the workspace gate. Any failures only result in a write-only
+/// status; no endpoints are created, nor remote I/O is initiated.
 ///
 /// @author kongweiguang
 pub(super) fn open_container_files(
@@ -1066,7 +1083,7 @@ pub(super) fn open_container_files(
     root.open_shared_sftp_workbench(window, cx);
 }
 
-/// 将容器 exec 的参数转成可供 Root renderer 使用的 pane intent；一次性命令不写入恢复快照。
+/// Convert the parameters of the container exec into pane intent that can be used by the Root renderer; one-time commands are not written into the recovery snapshot.
 fn container_exec_intent(target: &ContainerTarget, command: &[String]) -> WorkspaceTerminalIntent {
     let workspace_target =
         target
@@ -1115,12 +1132,12 @@ fn container_exec_intent(target: &ContainerTarget, command: &[String]) -> Worksp
             target: target.clone(),
             command: command.to_vec(),
         },
-        // 自定义命令不可安全地从工作区快照重放，故本次 exec 始终为临时 pane。
+        // Custom commands cannot be safely replayed from workspace snapshots. Therefore, this execution is always a temporary pane.
         transient: true,
     }
 }
 
-/// 日志在新的宿主终端持续输出，标题沿用发起时的容器名称；命令不进入工作区恢复重放路径。
+/// The log continues to be output on the new host’s terminal. The title remains the same as the container name at the time of initiation. The command does not enter the workspace, and the replay path is not restored.
 /// @author kongweiguang
 fn container_logs_intent(target: &ContainerTarget, name: &str) -> WorkspaceTerminalIntent {
     let workspace_target = target
@@ -1160,7 +1177,7 @@ fn container_logs_intent(target: &ContainerTarget, name: &str) -> WorkspaceTermi
     }
 }
 
-/// 只在精确 pane binding 和可信 shell 方言都匹配时向原 pane 排队；仅在命令和回车均排队后返回绑定，供宿主恢复原 pane 焦点。
+/// It will queue the original pane only when both precise pane binding and trusted shell dialects are satisfied. After queuing both the command and Enter key, it will return the binding, allowing the host to restore the focus of the original pane.
 ///
 /// @author kongweiguang
 fn attach_tmux_in_current_terminal(
@@ -1344,8 +1361,12 @@ fn attach_tmux_in_current_terminal(
     Some(binding)
 }
 
-/// 分离只向原 pane 的 FIFO 发送默认前缀按键，不以主机 clients 数猜测 client，也不在未知 shell 提交 detach 命令。
-/// 点击时冻结的 pane owner/generation 在入队前再次核对；失败和半次按键不会自动改投或重放。
+/// The detach operation only sends default prefix commands to the FIFO associated with the original
+/// pane. It does not attempt to guess the number of clients based on the number of host clients,
+/// nor does it attempt to process detach commands issued from unknown shells. The pane
+/// owner/generation that becomes frozen during the process will be verified again before being
+/// added to the queue. Failed or half-executed commands will not be automatically reattempted or
+/// replayed.
 ///
 /// @author kongweiguang
 fn detach_tmux_in_current_terminal(
@@ -1399,7 +1420,7 @@ fn detach_tmux_in_current_terminal(
     cx.notify();
 }
 
-/// 在终端排入 attach/detach 后延迟温和刷新一次 tmux 列表，使客户端数与附着状态自动同步到面板。
+/// After the attach/detach operation is completed at the terminal, the tmux list is refreshed once to ensure that the number of clients and their attachment status are automatically synchronized with the panel.
 ///
 /// @author kongweiguang
 fn schedule_tmux_panel_refresh(
@@ -1418,7 +1439,7 @@ fn schedule_tmux_panel_refresh(
     .detach();
 }
 
-/// 用权威 `list_sessions` 快照核对运行期附加记录，自动清除已手动脱离/销毁或失效 pane 的附着态。
+/// Use the authoritative `list_sessions` snapshot to verify additional records during operation, and automatically remove the attachments of panes that have been manually detached/destroyed or become invalid.
 ///
 /// @author kongweiguang
 fn reconcile_runtime_tmux_attachments(
@@ -1444,7 +1465,7 @@ fn reconcile_runtime_tmux_attachments(
     }
 }
 
-/// 按目标和刷新代次收敛运行期 tmux 附加表；仅消费晚于附加时刻的新快照，避免旧列表误清刚建立的附着态。
+/// Run tmux with generation-based convergence and snapshot-based refresh; only consume new snapshots that occur after the attachment moment, to avoid accidentally clearing old lists during the newly established attachment state.
 ///
 /// @author kongweiguang
 fn reconcile_runtime_tmux_attachments_map(
@@ -1485,7 +1506,7 @@ fn reconcile_runtime_tmux_attachments_map(
     changed
 }
 
-/// 按 main 的分离行为生成同一 FIFO 中的 Ctrl-B 与 d 两个按键事件，不发送 shell 命令。
+/// Generate both Ctrl-B and d key events in the same FIFO based on the separation behavior of the main component. No shell commands are sent.
 ///
 /// @author kongweiguang
 fn tmux_detach_key_events() -> [TerminalInputEvent; 2] {
@@ -1502,7 +1523,7 @@ fn tmux_detach_key_events() -> [TerminalInputEvent; 2] {
     ]
 }
 
-/// 只读取与活动 session、owner 和 generation 完全一致的服务上下文，禁止按本机或 SSH 猜测方言。
+/// Only services whose context matches that of the current session, owner, and generation are read. guessing the language based on local conditions or SSH parameters is prohibited.
 ///
 /// @author kongweiguang
 fn tmux_shell_dialect_for_binding(
@@ -1517,7 +1538,7 @@ fn tmux_shell_dialect_for_binding(
         .then_some(cached.context.shell_dialect)
 }
 
-/// 将 Root 此刻验证过的 pane owner 与按键队列绑定，目标变化时拒绝使用缓存投影。
+/// The currently verified pane owner of the Root is associated with the key press queue. If the target changes, caching projections will be rejected.
 ///
 /// @author kongweiguang
 fn current_tmux_terminal_binding(
@@ -1598,7 +1619,7 @@ fn tmux_target_matches_terminal(
     }
 }
 
-/// 按当前终端的可信 shell 方言编码 argv；PowerShell 需显式调用符，Unknown 必须拒绝。
+/// The argv is encoded according to the trusted shell dialect of the current terminal. In PowerShell, operators must be explicitly specified; values that are unknown should be rejected.
 ///
 /// @author kongweiguang
 fn tmux_attach_command(
@@ -1651,7 +1672,7 @@ fn valid_tmux_session_id(value: &str) -> bool {
     })
 }
 
-/// 生成最小完整 workspace pane DTO；一次性创建数据由同一 reservation 分配身份。
+/// Generates a minimal complete workspace pane DTO; all data is created simultaneously, and all data is assigned to the same reservation.
 #[allow(clippy::too_many_arguments)]
 fn workspace_pane(
     machine_id: String,
@@ -1691,7 +1712,7 @@ fn workspace_pane(
     }
 }
 
-/// 让持久化的 tmux target_ref 与恢复端同构，拒绝无法表达的双重 socket 目标。
+/// Ensure that the persistent tmux target_ref is isomorphic to the recovery endpoint. Reject any dual-socket targets that cannot be expressed.
 fn tmux_binding_target_ref(target: &TmuxTarget) -> Option<String> {
     let base = match (&target.host_id, &target.profile_id) {
         (Some(host_id), None) => format!("ssh:{host_id}"),
@@ -1708,14 +1729,14 @@ fn tmux_binding_target_ref(target: &TmuxTarget) -> Option<String> {
     Some(format!("{base}{socket}"))
 }
 
-/// 只用短 ID 提供标签识别度，不把完整容器标识拼入高频标题或错误消息。
+/// Only short IDs are used for labeling purposes. Complete container identifiers are not included in high-frequency titles or error messages.
 ///
 /// @author kongweiguang
 fn short_id(value: &str) -> String {
     value.chars().take(8).collect()
 }
 
-/// 通过预留回执调用 Root 唯一创建管线；同步拒绝时取消 reservation 并移除空 pane。
+/// Call the Root function to create a pipeline uniquely; cancel the reservation and remove the empty pane when synchronization fails.
 fn open_operation_terminal(
     root: &mut RootView,
     intent: WorkspaceTerminalIntent,

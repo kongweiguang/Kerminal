@@ -1,4 +1,4 @@
-//! 终端选择坐标映射和复制操作控件，不自行解码字符宽度或读取会话资源。
+//! Terminal selection coordinate mapping and copy controls; never decodes character widths or reads session resources itself.
 //!
 //! @author kongweiguang
 
@@ -21,14 +21,14 @@ use crate::ui_button::icon_button;
 
 static NEXT_TERMINAL_SELECTION_GESTURE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// 从已换算成终端网格单元的指针坐标开始一次拖动选择。
+/// Starts a drag selection from pointer coordinates already converted to terminal grid cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViewportCell {
     pub row: u16,
     pub column: u16,
 }
 
-/// 跨 GPUI 重绘保存绝对网格起点，避免 scrollback 移动后将起点解释成另一行。
+/// Preserves the absolute grid origin across GPUI repaints, so scrollback movement never reinterprets it as another row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ViewportSelectionDrag {
     session_id: SessionId,
@@ -52,7 +52,7 @@ pub struct ViewportSelectionDrag {
     clear_selection_on_click: bool,
 }
 
-/// 把拖动回调绑定到完整 session owner 与代次，迟到的 next-frame 不能滚动新目标。
+/// Binds the drag callback to the full session owner and generation, so a late next-frame callback never scrolls a new target.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalSelectionGestureToken {
     binding: UiSessionBinding,
@@ -61,21 +61,21 @@ pub struct TerminalSelectionGestureToken {
 }
 
 impl TerminalSelectionGestureToken {
-    /// 返回手势开始时冻结的 owner，Root 每帧用它拒绝切 pane 或重连后的迟到 callback。
+    /// Returns the owner frozen at gesture start, which Root uses each frame to reject late callbacks after pane switches or reconnects.
     ///
     /// @author kongweiguang
     pub(crate) fn binding(&self) -> &UiSessionBinding {
         &self.binding
     }
 
-    /// 代次只对当前未取消手势有效，不能被下一次拖选复用。
+    /// A generation is valid only for the current uncancelled gesture and is never reused by the next drag.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// 全局 id 隔离销毁重建的同 session ToolsView，engine 只用它固定一次拖选 anchor。
+    /// A global id isolates destroyed-and-rebuilt ToolsViews of the same session; the engine uses it only to pin one drag anchor.
     ///
     /// @author kongweiguang
     pub(crate) fn for_canvas_gesture(binding: UiSessionBinding, generation: u64) -> Self {
@@ -89,7 +89,7 @@ impl TerminalSelectionGestureToken {
         }
     }
 
-    /// 把全局唯一的手势 id 传给 owner-bound selection API，不以 session 内局部代次代替。
+    /// Passes the globally unique gesture id to the owner-bound selection API instead of a session-local generation.
     ///
     /// @author kongweiguang
     pub(crate) fn gesture_id(&self) -> u64 {
@@ -97,7 +97,7 @@ impl TerminalSelectionGestureToken {
     }
 }
 
-/// 一帧自动滚动只暴露本地选择所需的数据，不把 Canvas 或 GPUI 对象存进工具状态。
+/// One-frame auto-scroll exposes only data needed for local selection, never storing Canvas or GPUI objects in tool state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TerminalSelectionGestureFrame {
     pub start: TerminalPoint,
@@ -110,7 +110,7 @@ pub(crate) struct TerminalSelectionGestureFrame {
     pub pending_release: Option<PendingSelectionRelease>,
 }
 
-/// 自动滚动请求收到 ACK 且最小快照 revision 到达前，禁止用旧 viewport 行解释新的选择端点。
+/// Until the auto-scroll request is ACKed and the minimum snapshot revision arrives, old viewport rows must not be used to interpret new selection endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PendingSelectionScroll {
     pub offset: usize,
@@ -120,7 +120,7 @@ pub(crate) struct PendingSelectionScroll {
 }
 
 impl PendingSelectionScroll {
-    /// 仅在该请求收到真实 ACK 且 Canvas 已持有对应或更新的快照后放行端点映射。
+    /// Endpoint mapping is allowed only after a real ACK for that request and once the Canvas holds the matching or newer snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn is_acknowledged_by(&self, snapshot_revision: u64) -> bool {
@@ -129,7 +129,7 @@ impl PendingSelectionScroll {
     }
 }
 
-/// 释放发生在视口滚动 ACK 前时保存终点意图，避免把旧 viewport cell 固化成错误绝对行。
+/// If release occurs before the viewport-scroll ACK, the release intent is saved instead of freezing an old viewport cell as a wrong absolute row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PendingSelectionRelease {
     pub cell: ViewportCell,
@@ -139,7 +139,7 @@ pub(crate) struct PendingSelectionRelease {
     pub click_count: usize,
 }
 
-/// Canvas 手势启动参数包，收敛 owner、坐标、几何类型与点击策略，避免多参误序。
+/// Canvas gesture-start parameter bundle, consolidating owner, coordinates, geometry type, and click policy to avoid argument-order mistakes.
 ///
 /// @author kongweiguang
 pub(crate) struct CanvasGestureStart {
@@ -154,14 +154,14 @@ pub(crate) struct CanvasGestureStart {
 }
 
 impl ViewportSelectionDrag {
-    /// 保留原有拖动 API；未显式请求时绝不产生点击清理意图。
+    /// Keeps the original drag API; never produces click-clear intents unless explicitly requested.
     ///
     /// @author kongweiguang
     pub fn new(session_id: SessionId, start: TerminalPoint, open_link_on_click: bool) -> Self {
         Self::new_with_clear_selection_on_click(session_id, start, open_link_on_click, false)
     }
 
-    /// 保存绝对起点、链接手势和已核验的清理意图；实际清除延至 MouseUp，避免与拖选回执竞态。
+    /// Stores the absolute origin, link gesture, and verified clear intent; actual clearing is deferred to MouseUp to avoid racing drag-selection receipts.
     ///
     /// @author kongweiguang
     pub fn new_with_clear_selection_on_click(
@@ -193,7 +193,7 @@ impl ViewportSelectionDrag {
         }
     }
 
-    /// Canvas 手势冻结完整 owner、起点、几何类型和点击策略；generation 在取消后拒绝迟到帧。
+    /// Canvas gestures freeze the full owner, origin, geometry type, and click policy; generation rejects late frames after cancellation.
     ///
     /// @author kongweiguang
     pub(crate) fn for_canvas_gesture(params: CanvasGestureStart) -> Self {
@@ -220,8 +220,8 @@ impl ViewportSelectionDrag {
         }
     }
 
-    /// 绑定按下瞬间的半格边界、累计滚屏水位与网格代次，使单字符框选、跨格抖动判空与持续输出结算保持精确，
-    /// 同时预填初始视口避免首像素未跨越半格时发送无意义的异步 SetSelection 往返。
+    /// Binds the half-cell boundary at press time, cumulative scroll watermark, and grid generation, keeping single-character box selection, cross-cell jitter rejection, and streaming-output settlement precise,
+    /// while prefilling the initial viewport so a first pixel that does not cross half a cell avoids a meaningless async SetSelection round-trip.
     ///
     /// @author kongweiguang
     pub(crate) fn with_start_viewport(mut self, viewport: &SelectionViewport) -> Self {
@@ -233,7 +233,7 @@ impl ViewportSelectionDrag {
         self
     }
 
-    /// 端点或其投影视口变化时才提交；保留单行 Arc 证据可识别同 cell 的持续输出而不复制历史。
+    /// Commits only when the endpoint or its projected viewport changes; retaining a single-line Arc of evidence identifies streaming output at the same cell without copying history.
     ///
     /// @author kongweiguang
     pub(crate) fn update(
@@ -246,8 +246,8 @@ impl ViewportSelectionDrag {
         self.last_cell = Some(cell);
         self.last_side = viewport.endpoint_side;
         self.edge_direction = edge_direction.signum();
-        // Arc clone 只增加当前端点行证据的引用计数；PartialEq 比较证据内容，避免每帧重发，
-        // 同时覆盖 scroll origin、grid epoch、offset、半格 Side 或同一坐标下行内容改变的投影失效。
+        // An Arc clone only bumps the refcount of the current endpoint row evidence; PartialEq compares evidence content to avoid per-frame resends,
+        // while also covering scroll origin, grid epoch, offset, half-cell Side, or changed line content at the same coordinate.
         let viewport_changed = self.last_viewport.as_ref() != Some(viewport);
         self.last_viewport = Some(viewport.clone());
         let changed = self.last_end != end || viewport_changed;
@@ -262,7 +262,7 @@ impl ViewportSelectionDrag {
         })
     }
 
-    /// 自动滚动 callback 仅在同一完整绑定与代次仍活跃时读取当前锚点和边缘方向。
+    /// The auto-scroll callback reads the current anchor and edge direction only while the same full binding and generation remain active.
     ///
     /// @author kongweiguang
     pub(crate) fn frame_state(
@@ -285,7 +285,7 @@ impl ViewportSelectionDrag {
         })
     }
 
-    /// 只更新指针和边缘位置，不在滚动 ACK 前把旧 viewport 的端点投影到引擎选择。
+    /// Only updates pointer and edge position; never projects endpoints from an old viewport into engine selection before the scroll ACK.
     ///
     /// @author kongweiguang
     pub(crate) fn update_pointer(
@@ -299,7 +299,7 @@ impl ViewportSelectionDrag {
         self.edge_direction = edge_direction.signum();
     }
 
-    /// MouseUp 在途滚动 ACK 前只记录 release 意图；新 offset 到达后再换算绝对 endpoint。
+    /// MouseUp before an in-flight scroll ACK only records the release intent; absolute endpoint is converted once the new offset arrives.
     ///
     /// @author kongweiguang
     pub(crate) fn defer_release_until_scroll_ack(
@@ -320,7 +320,7 @@ impl ViewportSelectionDrag {
         });
     }
 
-    /// 为同一 owner 的当前手势分配单调 request id 并保存唯一在途滚动；ACK 由 Root 回填。
+    /// Allocates a monotonic request id for the current gesture of the same owner and keeps a single in-flight scroll; ACKs are fed back by Root.
     ///
     /// @author kongweiguang
     pub(crate) fn register_pending_scroll(
@@ -347,7 +347,7 @@ impl ViewportSelectionDrag {
         Some(request_id)
     }
 
-    /// 只接受当前在途滚动的真实 Root ACK；快照 offset 不参与确认，连续输出可推进其位置。
+    /// Accepts only real Root ACKs for the current in-flight scroll; snapshot offsets do not count as confirmation while streaming output advances them.
     ///
     /// @author kongweiguang
     pub(crate) fn acknowledge_pending_scroll(
@@ -370,14 +370,14 @@ impl ViewportSelectionDrag {
         true
     }
 
-    /// 滚动 offset 已确认或等待超时后，允许按当前权威快照继续映射选择端点。
+    /// After the scroll offset is confirmed or the wait times out, endpoint mapping may continue using the current authoritative snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_pending_scroll(&mut self) {
         self.pending_scroll = None;
     }
 
-    /// 事件闭包只取得与输入 handler 完整绑定吻合的 token，避免新鼠标事件接续旧 pane 的拖动。
+    /// The event closure only acquires a token matching the input handler's full binding, so a new mouse event never continues an old pane's drag.
     ///
     /// @author kongweiguang
     pub(crate) fn token_for_binding(
@@ -391,14 +391,14 @@ impl ViewportSelectionDrag {
         })
     }
 
-    /// 指针进入不同 readonly view binding 时由持有层取消当前手势，Legacy API 不借此跨 pane 续接。
+    /// When the pointer enters a different readonly view binding, the owning layer cancels the current gesture; the legacy API does not use it to continue across panes.
     ///
     /// @author kongweiguang
     pub(crate) fn belongs_to_binding(&self, binding: Option<&UiSessionBinding>) -> bool {
         self.binding.as_ref() == binding
     }
 
-    /// 取消消息只暴露 Canvas 手势身份；legacy session-only 拖动没有 anchor token，不产生取消事件。
+    /// Cancellation messages expose only Canvas gesture identity; legacy session-only drags have no anchor token and emit no cancel event.
     ///
     /// @author kongweiguang
     pub(crate) fn canvas_cancellation_identity(&self) -> Option<(SessionId, u64)> {
@@ -407,7 +407,7 @@ impl ViewportSelectionDrag {
             .map(|binding| (binding.session_id.clone(), self.gesture_id))
     }
 
-    /// 生成与实时预览一致的绝对选择；带半格边界与累计滚屏水位时与 Alacritty 判空完全对齐。
+    /// Generates an absolute selection consistent with live preview, fully aligned with Alacritty's empty-selection rule when half-cell bounds and cumulative scroll watermark are present.
     ///
     /// @author kongweiguang
     fn selection_for_in_viewport(
@@ -444,7 +444,7 @@ impl ViewportSelectionDrag {
         })
     }
 
-    /// 保留原有结束 API；调用方未核验 release 时不允许通过它触发点击清理。
+    /// Keeps the original finish API; callers that have not verified release are not allowed to trigger click clearing through it.
     ///
     /// @author kongweiguang
     pub fn finish(
@@ -455,7 +455,7 @@ impl ViewportSelectionDrag {
         self.finish_after_release(session_id, end, false)
     }
 
-    /// 结束时再核验同会话、无修饰 release 与零长度点击，保证一次手势只发清除或新选择之一。
+    /// Re-verifies same session, unmodified release, and zero-length click at finish, guaranteeing a gesture emits either clearing or a new selection, never both.
     ///
     /// @author kongweiguang
     pub fn finish_after_release(
@@ -467,7 +467,7 @@ impl ViewportSelectionDrag {
         self.finish_after_release_with_viewport(session_id, end, None, plain_unmodified_release)
     }
 
-    /// 使用释放瞬间的视口半区与滚屏水位结算手势，让单字符框选、跨格抖动点击与持续输出保持一致。
+    /// Settles the gesture with the viewport half-cell and scroll watermark at release time, keeping single-character box selection, cross-cell jitter clicks, and streaming output consistent.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_after_release_in_viewport(
@@ -485,7 +485,7 @@ impl ViewportSelectionDrag {
         )
     }
 
-    /// 汇总同会话核验、半格判空与点击清理决定，确保新旧结束入口共用单一规则。
+    /// Consolidates same-session verification, half-cell empty check, and click-clear decision so old and new finish entry points share one rule.
     ///
     /// @author kongweiguang
     fn finish_after_release_with_viewport(
@@ -511,9 +511,9 @@ impl ViewportSelectionDrag {
     }
 }
 
-/// 按与 Alacritty `Selection::is_empty` 一致的半格边界规则判断手势最终选区是否为空。
+/// Applies the half-cell boundary rule matching Alacritty's `Selection::is_empty` to decide whether the final gesture selection is empty.
 ///
-/// 词与行选择始终非空；缺失半格信息时退回原有兼容判空规则（仅 Character 同点为空）。
+/// Word and line selections are always non-empty; when half-cell info is missing, falls back to the legacy rule (only Character at the same point is empty).
 ///
 /// @author kongweiguang
 fn selection_endpoints_are_empty(
@@ -556,7 +556,7 @@ fn selection_endpoints_are_empty(
     }
 }
 
-/// 一次拖动的稳定起点、点击链接意图、选择结果及已在 MouseUp 完成核验的清理决定。
+/// Stable origin of one drag, click-link intent, selection result, and clear decision already verified at MouseUp.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CompletedViewportSelectionDrag {
     pub start: TerminalPoint,
@@ -565,14 +565,14 @@ pub struct CompletedViewportSelectionDrag {
     pub clear_selection: bool,
 }
 
-/// 复制与清除都明确绑定一个 session，防止在异步切 Tab 后读取另一份选择。
+/// Copy and clear both bind explicitly to one session, preventing reading another selection after an async tab switch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalSelectionEvent {
     Copy { session_id: SessionId },
     Clear { session_id: SessionId },
 }
 
-/// 复制状态栏只显示应用返回的选择摘要；剪贴板写入仍由 Root 和 SessionService 执行。
+/// The copy status bar displays only the selection summary returned by the application; clipboard writing stays with Root and SessionService.
 pub struct SelectionControls {
     session_id: Option<SessionId>,
     selected_chars: Option<usize>,
@@ -581,7 +581,7 @@ pub struct SelectionControls {
 impl EventEmitter<TerminalSelectionEvent> for SelectionControls {}
 
 impl SelectionControls {
-    /// 以稳定 session 身份创建轻量控件，未收到真实 selection 时不提供复制入口。
+    /// Creates a lightweight control with a stable session identity and offers no copy entry until a real selection arrives.
     pub fn new(session_id: Option<SessionId>) -> Self {
         Self {
             session_id,
@@ -589,7 +589,7 @@ impl SelectionControls {
         }
     }
 
-    /// 终端切换后丢弃旧选择提示，避免剪贴板控件看似作用于新会话却读取旧目标。
+    /// Drops stale selection hints after terminal switching, so the clipboard control never appears to act on the new session while reading the old target.
     pub fn set_session(&mut self, session_id: Option<SessionId>, cx: &mut Context<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
@@ -598,7 +598,7 @@ impl SelectionControls {
         }
     }
 
-    /// 只接受当前 session 的提取结果，None 表示 selection 已清除或没有可复制文本。
+    /// Accepts extraction results only for the current session; None means the selection was cleared or no copyable text exists.
     pub fn set_selected_chars(
         &mut self,
         session_id: &SessionId,
@@ -614,8 +614,8 @@ impl SelectionControls {
 }
 
 impl Render for SelectionControls {
-    /// 有可复制内容时才显示快捷操作；剪贴板和异步读取仍留给宿主视图。
-    /// Copy 紧邻字符数且明确命名所选终端文本，清除选择保留文字。
+    /// Shows the quick action only when copyable content exists; clipboard and async reads remain with the host view.
+    /// Copy sits next to the character count with an explicit label for the selected terminal text; clearing selection preserves the text.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -666,7 +666,7 @@ impl Render for SelectionControls {
     }
 }
 
-/// 按 row.viewport_row 将画布 cell 映射到绝对行号，兼容稀疏增量快照且不重算字符宽度。
+/// Maps canvas cells to absolute line numbers via row.viewport_row, compatible with sparse incremental snapshots without recalculating character widths.
 ///
 /// @author kongweiguang
 pub fn selection_from_viewport_drag(
@@ -681,7 +681,7 @@ pub fn selection_from_viewport_drag(
     Some(TerminalSelection { start, end, kind })
 }
 
-/// 将像素换算后的视口 cell 映射为引擎快照提供的绝对行号，拒绝缺失的稀疏增量行。
+/// Maps pixel-converted viewport cells to absolute line numbers provided by the engine snapshot, rejecting missing sparse incremental rows.
 ///
 /// @author kongweiguang
 pub fn terminal_point_from_cell(
@@ -699,7 +699,7 @@ pub fn terminal_point_from_cell(
     })
 }
 
-/// 从同一快照映射 endpoint、viewport 代次、行证据及指针水平半区，供 Canvas 框选传入引擎。
+/// Maps the endpoint, viewport generation, row evidence, and pointer horizontal half-cell from the same snapshot for Canvas box selection to pass into the engine.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_point_and_viewport_from_cell_with_side(
@@ -708,8 +708,8 @@ pub(crate) fn terminal_point_and_viewport_from_cell_with_side(
     endpoint_side: Option<TerminalSelectionSide>,
 ) -> Option<(TerminalPoint, SelectionViewport)> {
     let point = terminal_point_from_cell(&snapshot.rows, snapshot.size.columns(), cell)?;
-    // absolute_line 随 viewport offset 平移；还原该快照中的 viewport 行后，才能把证据
-    // 与同一份渲染内容配对，供 engine 在异步执行时识别被覆盖或裁剪的旧端点。
+    // absolute_line shifts with viewport offset; only after restoring the viewport row in that snapshot can the evidence
+    // be paired with the same rendered content, letting the engine detect stale endpoints overwritten or clipped during async execution.
     let endpoint_row_witness = i64::try_from(snapshot.scrollback_offset)
         .ok()
         .and_then(|offset| point.line.checked_add(offset))

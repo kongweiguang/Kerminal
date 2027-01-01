@@ -1,4 +1,4 @@
-//! 连接编辑器代理密码的保留、替换和显式清除状态回归。
+//! The status of retaining, replacing, and explicitly clearing the connection editor proxy password has been restored.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use kerminal_domain::connections::{
 use kerminal_domain::sessions::{SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits};
 use zeroize::Zeroizing;
 
-/// 新建表单只展示启用协议；Local 恒可用，已锁定表单的原协议即使刚被禁用也保留。
+/// The new form only displays those protocols that are enabled. The “Local” option is always available. Even if a protocol is disabled, the original protocol used in the form will still be retained.
 /// @author kongweiguang
 #[test]
 fn disabled_protocols_leave_new_candidates_but_keep_locked_selection() {
@@ -43,7 +43,7 @@ fn disabled_protocols_leave_new_candidates_but_keep_locked_selection() {
     assert!(protocols.contains(&RemoteProtocol::Serial));
     assert!(options.iter().any(|(protocol, _)| protocol.is_none()));
 
-    // 已锁定的原协议仍会出现，但调用方会把它渲染成禁用态；不强制切换用户表单。
+    // The originally locked agreement will still appear, but the caller will render it as disabled; there is no mandatory switch to the user form.
     let preserved = protocol_options(enabled, Some(RemoteProtocol::Ssh));
     assert!(
         preserved
@@ -52,7 +52,7 @@ fn disabled_protocols_leave_new_candidates_but_keep_locked_selection() {
     );
 }
 
-/// 未禁用任何单元时协议候选保持原顺序与完整集合，回归非门禁场景的既有行为。
+/// When no units are disabled, the order of protocol candidates remains unchanged, and the complete set is preserved. This approach reverts to the existing behavior in non-gate scenarios.
 /// @author kongweiguang
 #[test]
 fn all_enabled_protocols_keep_existing_candidates() {
@@ -73,7 +73,7 @@ fn all_enabled_protocols_keep_existing_candidates() {
     );
 }
 
-/// 活跃页干净时仍需保留隐藏协议的离开时 dirty，切回后才能正确提示关闭确认。
+/// Even when the active page is clean, the “dirty” state associated with hidden protocols should still be retained. Only after returning to the previous state can the correct confirmation message for closing the application be displayed.
 /// @author kongweiguang
 #[test]
 fn hidden_protocol_dirty_state_is_aggregated_with_active_draft() {
@@ -85,7 +85,7 @@ fn hidden_protocol_dirty_state_is_aggregated_with_active_draft() {
     ));
 }
 
-/// 文件来源只在非空路径且存在旧引用时要求清除旧 vault key；空值不能误删凭据。
+/// The file source only requires the old vault keys to be cleared if there are valid paths and existing references. Empty values should not be used to avoid accidentally deleting credentials.
 /// @author kongweiguang
 #[test]
 fn private_key_file_source_clears_only_an_existing_key_for_a_nonempty_path() {
@@ -119,14 +119,14 @@ fn private_key_file_source_clears_only_an_existing_key_for_a_nonempty_path() {
     ));
 }
 
-/// 端口列同时容纳内联标签、间距与至少 80px 输入，防止默认端口值在窄布局中被裁切。
+/// The layout column can accommodate inline labels, spacing, and at least 80px of input at the same time, to prevent the default port value from being cut off in narrow layouts.
 /// @author kongweiguang
 #[test]
 fn endpoint_port_column_reserves_readable_input_width() {
     assert!(endpoint_port_column_min_width_px() >= 184.0);
 }
 
-/// 网络标签复用 8rem 对齐轴，范围说明移至输入下方，数字控件仍保留可读上限。
+/// For network tags, reuse the 8rem alignment axis. The description of the range should be placed below the input field. The numerical control elements will still maintain a readable upper limit.
 /// @author kongweiguang
 #[test]
 fn network_numeric_fields_keep_readable_labels_and_bounded_controls() {
@@ -136,7 +136,7 @@ fn network_numeric_fields_keep_readable_labels_and_bounded_controls() {
     assert!((144.0..=224.0).contains(&control_max_width));
 }
 
-/// 未回显基线且输入为空时保持原引用，避免无解析器或解密失败时误删已保存凭据。
+/// If the baseline is not displayed and the input is empty, the original reference will remain intact. This prevents the deletion of saved credentials in case of parser or decryption failures.
 /// @author kongweiguang
 #[test]
 fn empty_unloaded_password_keeps_saved_reference() {
@@ -152,7 +152,7 @@ fn empty_unloaded_password_keeps_saved_reference() {
     assert!(changes.is_empty());
 }
 
-/// 新密码只产生对应槽位的替换请求，明文不会被放入主机草稿。
+/// The new password only generates replacement requests for the corresponding slots; the plaintext data is not stored in the host’s cache.
 /// @author kongweiguang
 #[test]
 fn entered_proxy_password_replaces_the_proxy_slot() {
@@ -174,7 +174,7 @@ fn entered_proxy_password_replaces_the_proxy_slot() {
     ));
 }
 
-/// 回显已保存密码后，未改动保持原引用、清空提交 Clear、改写提交 Replace。
+/// After the saved password is displayed, if there are no changes made to the original references, select “Clear” to cancel the submission. If modifications need to be made, choose “Replace” to update the submitted data.
 /// @author kongweiguang
 #[test]
 fn echoed_secret_keeps_clears_or_replaces_based_on_direct_input_edits() {
@@ -219,7 +219,7 @@ fn echoed_secret_keeps_clears_or_replaces_based_on_direct_input_edits() {
     }
 }
 
-/// 代理路由变化使原密码引用失效时，输入框中仍保留的回显密码需重新密封保存。
+/// When the proxy routing changes cause the original password to become invalid, any remaining echoed passwords in the input field must be re-sealed and saved properly.
 /// @author kongweiguang
 #[test]
 fn unchanged_echoed_proxy_password_reseals_when_route_identity_changes() {
@@ -242,7 +242,7 @@ fn unchanged_echoed_proxy_password_reseals_when_route_identity_changes() {
     ));
 }
 
-/// 只有原代理协议、地址、端口和用户名都一致时才保留旧 vault 密码引用。
+/// Only when all aspects of the original proxy protocol, address, port, and username match exactly, will the old vault password be retained.
 #[test]
 fn proxy_password_is_not_reused_after_route_identity_changes() {
     let original = ProxyProfile {
@@ -285,7 +285,7 @@ fn proxy_password_is_not_reused_after_route_identity_changes() {
     ));
 }
 
-/// 编辑侧栏按协议列出全部实际设置；身份与认证收在首个属性页，协议切换后回到该页。
+/// The editing sidebar lists all actual settings according to the protocol. Information related to identity and authentication is located on the first property page. This page can be accessed after switching between protocols.
 ///
 /// @author kongweiguang
 #[test]
@@ -331,7 +331,7 @@ fn editor_sections_follow_protocol_capabilities() {
     );
 }
 
-/// SFTP-only 协议始终可打开文件面板，只有 SSH 服从可选 SFTP 开关。
+/// The SFTP-only protocol always allows access to the file panel. Only when SSH is enabled can the SFTP option be selected.
 /// @author kongweiguang
 #[test]
 fn sftp_capability_uses_protocol_and_optional_ssh_flag() {
@@ -340,7 +340,7 @@ fn sftp_capability_uses_protocol_and_optional_ssh_flag() {
     assert!(!HostSftpOptions::enabled_for(RemoteProtocol::Ssh, false));
 }
 
-/// Serial 的设备和波特率错误定位到常规页，确保测试错误能与新布局对应。
+/// The error in serial devices and baud rates is located on the regular page. Ensure that test errors correspond to the new layout.
 /// @author kongweiguang
 #[test]
 fn serial_connection_errors_point_to_general_fields() {
@@ -361,7 +361,7 @@ fn serial_connection_errors_point_to_general_fields() {
     }
 }
 
-/// RDP 尺寸分别落到宽、高输入，SFTP 目录错误落到传输分区的远端目录字段。
+/// For RDP, errors related to size are reported in the width and height fields. Errors related to SFTP directories are reported in the remote directory field of the transfer partition.
 /// @author kongweiguang
 #[test]
 fn display_and_sftp_directory_errors_map_to_precise_fields() {
@@ -389,7 +389,7 @@ fn display_and_sftp_directory_errors_map_to_precise_fields() {
     }
 }
 
-/// 已知校验错误定位到真实输入或高级分区；未知错误继续由通用状态反馈承接。
+/// For known verification errors, the issue is identified and addressed at the level of the actual input data or advanced partitions. For unknown errors, the responsibility is passed on to the general status feedback mechanism for handling those cases.
 /// @author kongweiguang
 #[test]
 fn editor_validation_errors_project_to_local_fields_without_guessing_unknowns() {
@@ -417,7 +417,7 @@ fn editor_validation_errors_project_to_local_fields_without_guessing_unknowns() 
     );
 }
 
-/// 分组与标签始终位于可见的属性分区，校验失败可直接定位到当前表单。
+/// Groups and tags are always located in the visible attribute partitions. If the verification fails, you can directly focus on the current form.
 /// @author kongweiguang
 #[test]
 fn group_and_tag_validation_errors_point_to_visible_properties() {
@@ -440,7 +440,7 @@ fn group_and_tag_validation_errors_point_to_visible_properties() {
     assert_eq!(tags_issue.section, HostEditorSection::Properties);
 }
 
-/// SFTP picker 新建默认进入 SFTP 表单，而编辑已有连接始终保留磁盘协议。
+/// When using SFTP Picker to create a new connection, the system automatically selects the SFTP interface. For editing existing connections, the disk protocol is still used by default.
 /// @author kongweiguang
 #[test]
 fn requested_initial_protocol_only_applies_to_new_hosts() {
@@ -454,7 +454,7 @@ fn requested_initial_protocol_only_applies_to_new_hosts() {
     );
 }
 
-/// 串口选择器展示短标签但提交冻结领域枚举，不从翻译后的文案反解析配置。
+/// The serial port selector displays short labels, but the field enumeration process remains frozen. The configuration is not parsed from the translated text.
 /// @author kongweiguang
 #[test]
 fn serial_selectors_keep_typed_values_and_compact_labels() {
@@ -500,7 +500,7 @@ fn serial_selectors_keep_typed_values_and_compact_labels() {
     );
 }
 
-/// 继承、关闭与非法输入必须可区分，避免高级项被静默改成默认值后保存。
+/// It is necessary to distinguish between inherited settings, disabled settings, and invalid inputs. This helps prevent issues where advanced settings are silently set to their default values during saving.
 ///
 /// @author kongweiguang
 #[test]
@@ -523,7 +523,7 @@ fn optional_host_numbers_reject_invalid_values_without_coercion() {
     );
 }
 
-/// 保存 RDP 时保留原凭据；转换到 Telnet 或 Serial 时草稿不得携带 RDP vault 引用。
+/// When saving files in RDP format, the original credentials should be retained. When switching to Telnet or Serial protocols, no references to the RDP vault should be carried over.
 /// @author kongweiguang
 #[test]
 fn rdp_credential_is_retained_only_for_rdp_drafts() {
@@ -540,7 +540,7 @@ fn rdp_credential_is_retained_only_for_rdp_drafts() {
     }
 }
 
-/// 新建 SSH/SFTP 直接使用密码认证默认值，编辑器会另行保留已保存的认证模式。
+/// When creating a new SSH/SFTP connection, use the default password authentication method. The editor will retain any previously saved authentication settings.
 /// @author kongweiguang
 #[test]
 fn new_ssh_and_sftp_default_to_password_authentication() {
@@ -552,7 +552,7 @@ fn new_ssh_and_sftp_default_to_password_authentication() {
     }
 }
 
-/// 设备路径已位于常规首屏，领域校验不得再把用户跳到只含线制的串口页。
+/// The device path is already displayed on the main screen. There is no need to redirect users to the serial port page that only contains wired connections.
 /// @author kongweiguang
 #[test]
 fn serial_device_validation_targets_general_section() {

@@ -1,4 +1,4 @@
-//! 运维交互表单的安全映射与字段边界测试。
+//! Security mapping and field boundary testing for the ops interaction form.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_domain::{
     operations::{ForwardKind, ProxyApplyScope, ProxyProtocol, RemoteAccessScope},
 };
 
-/// Add 表单的端口、端点和监听范围与 main 四种 SSH 转发场景保持一致。
+/// The port, endpoint, and listening range of the Add form are consistent with the four main SSH forwarding scenarios.
 ///
 /// @author kongweiguang
 #[test]
@@ -34,7 +34,7 @@ fn forward_add_defaults_match_main_scenarios() {
     assert_eq!(drafts.local_socks_port, "1080");
 }
 
-/// 名称留空时提交采用 main native 的主机名和对应 OpenSSH 转发 flag。
+/// When the name is left empty, the system will use the main native host name along with the appropriate OpenSSH forwarding flag for submission.
 ///
 /// @author kongweiguang
 #[test]
@@ -57,7 +57,7 @@ fn unnamed_forward_uses_main_host_and_kind_default() {
     );
 }
 
-/// 参数行保持单独 argv 项，空格不能被 UI 再解释成 shell 分隔符。
+/// The parameter row retains a separate argv entry. Spaces cannot be interpreted by the UI as shell separators.
 #[test]
 fn exec_command_keeps_each_argument_as_one_argv_item() {
     let command = container_command(
@@ -68,7 +68,7 @@ fn exec_command_keeps_each_argument_as_one_argv_item() {
     assert_eq!(command, ["/usr/bin/tool", "--label", "two words"]);
 }
 
-/// 容器程序名不能含空格，避免把 shell command line 伪装成 executable 路径。
+/// The name of the container program must not contain spaces, to prevent the shell command line from being misinterpreted as the executable path.
 #[test]
 fn exec_command_rejects_shell_like_program_text() {
     assert_eq!(
@@ -77,7 +77,7 @@ fn exec_command_rejects_shell_like_program_text() {
     );
 }
 
-/// 普通 SSH 转发必须有目标端点并且远端监听显式限制在 loopback。
+/// For standard SSH forwarding, it is necessary to have a target endpoint, and the remote listening port must be explicitly set to loopback.
 #[test]
 fn local_forward_maps_explicit_host_and_endpoints() {
     let host = HostId::parse("host-1").expect("valid host id");
@@ -104,7 +104,7 @@ fn local_forward_maps_explicit_host_and_endpoints() {
     assert_eq!(config.proxy_apply_scope, ProxyApplyScope::None);
 }
 
-/// Remote 的 bind 位于 SSH 主机，目的端位于发起 SSH 的本机。
+/// The `bind` of Remote is located on the SSH host, while the destination location is the local machine that initiates the SSH connection.
 #[test]
 fn remote_forward_maps_host_listener_to_local_destination() {
     let config = forward_config(
@@ -129,7 +129,7 @@ fn remote_forward_maps_host_listener_to_local_destination() {
     );
 }
 
-/// 本地动态转发固定使用 SOCKS5 且不携带静态目标或远端监听范围。
+/// Local dynamic forwarding always uses SOCKS5 protocol. It does not require any static target addresses or listening ranges.
 #[test]
 fn local_dynamic_forward_has_no_fixed_destination() {
     let config = forward_config(
@@ -148,7 +148,7 @@ fn local_dynamic_forward_has_no_fixed_destination() {
     assert_eq!(config.remote_access_scope, None);
 }
 
-/// 动态转发使用 SOCKS5 且不接收静态目标，远程动态转发保留 loopback 限制。
+/// Dynamic forwarding uses SOCKS5 protocols, and does not support static target addresses. Remote dynamic forwarding still adheres to the limitations related to loopback addresses.
 #[test]
 fn remote_dynamic_forward_has_no_fixed_destination() {
     let config = forward_config(
@@ -169,7 +169,7 @@ fn remote_dynamic_forward_has_no_fixed_destination() {
     );
 }
 
-/// 远程监听地址使用全接口时，领域 metadata 同步反映用户显式的 bind 范围。
+/// When the remote listening address uses all interfaces, the domain metadata will accurately reflect the explicitly defined binding range of the user.
 #[test]
 fn remote_forward_scope_matches_bind_address() {
     let config = forward_config(
@@ -188,7 +188,7 @@ fn remote_forward_scope_matches_bind_address() {
     );
 }
 
-/// 本机回环别名 localhost 不应被记录成自定义外部监听范围。
+/// The local loopback address, localhost, should not be included in the custom external listening range.
 #[test]
 fn remote_localhost_bind_is_classified_as_loopback() {
     let config = forward_config(
@@ -208,7 +208,7 @@ fn remote_localhost_bind_is_classified_as_loopback() {
     );
 }
 
-/// IPv6 ULA 属于私有网络范围；普通 hostname 不猜测解析后的真实监听接口。
+/// IPv6 ULA belongs to the private network range. The default hostname does not automatically determine the actual listening interface after resolution.
 #[test]
 fn remote_scope_handles_ipv6_ula_and_custom_hostname() {
     let host = Some(HostId::parse("host-private").expect("valid host id"));
@@ -240,7 +240,7 @@ fn remote_scope_handles_ipv6_ula_and_custom_hostname() {
     assert_eq!(custom.remote_access_scope, Some(RemoteAccessScope::Custom));
 }
 
-/// SSH forward 创建不从本机默认目标推断主机，也不接受零端口。
+/// SSH forward does not create a connection from the local host to a default target host. It also does not accept zero-port addresses as targets.
 #[test]
 fn forward_requires_selected_host_and_nonzero_port() {
     assert_eq!(
@@ -297,7 +297,7 @@ fn forward_requires_selected_host_and_nonzero_port() {
     );
 }
 
-/// 新建切入表单，失败留在表单中，取消或成功回到列表状态。
+/// Failed to create a new form. The form remains in the state where it was created. You can cancel or return to the list state if successful.
 ///
 /// @author kongweiguang
 #[test]

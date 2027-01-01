@@ -1,4 +1,4 @@
-//! 文件编辑工作区的状态、异步用例协调和关闭保护。
+//! The status of the file editing workspace, asynchronous use case coordination, and shutdown protection.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::search_model::EditorSearchOptions;
 use crate::features::files::{FileTargetNameLookup, FileTargetNameState};
 use crate::theme::ThemeTokens;
 
-/// 查找面板显式区分关闭、仅查找和查找加替换，快捷键不会误展开替换区。
+/// The search panel clearly distinguishes between modes such as “Close”, “Search Only”, and “Search with Replacement”. The shortcut keys will not accidentally activate the Replacement section.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum SearchPanelMode {
     #[default]
@@ -33,7 +33,7 @@ pub(super) enum SearchPanelMode {
     Replace,
 }
 
-/// 工作区状态区分普通反馈与可随最后一个文件关闭而清除的保存成功提示。
+/// The status of the workspace distinguishes between normal feedback and successful save prompts that can be cleared when the last file is closed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EditorStatus {
     Message(String),
@@ -41,56 +41,56 @@ pub(super) enum EditorStatus {
 }
 
 impl SearchPanelMode {
-    /// Ctrl/Cmd+F 无条件选择紧凑查找状态，不继承上次展开的替换行。
+    /// Use Ctrl/Cmd+F to select items in the compact search mode without any conditions. The selected items will not inherit the replaced lines from previous operations.
     pub(super) fn show_find(self) -> Self {
         Self::Find
     }
 
-    /// Ctrl/Cmd+H 显式选择替换状态，使键盘入口与工具栏切换一致。
+    /// Press Ctrl/Cmd+H to explicitly activate the replace mode, ensuring that the keyboard shortcut matches the functionality of the toolbar.
     pub(super) fn show_replace(self) -> Self {
         Self::Replace
     }
 
-    /// 关闭入口只改变面板状态，调用方随后统一取消查询并清空装饰。
+    /// Closing the entrance only changes the panel's state. The caller will then cancel the query and clear the decorations.
     pub(super) fn close(self) -> Self {
         Self::Closed
     }
 
-    /// 搜索请求回执在面板任一可见模式下仍有效，只有关闭才使代次失效。
+    /// The search request receipt remains valid in any visible mode of the panel. It only becomes invalid when the generation is closed.
     pub(super) fn is_visible(self) -> bool {
         self != Self::Closed
     }
 
-    /// 替换输入和按钮仅属于展开模式，查找模式保持紧凑单行布局。
+    /// The replacement of inputs and buttons is only applicable in the expanded mode. The search mode remains in a compact single-line layout.
     pub(super) fn shows_replace(self) -> bool {
         self == Self::Replace
     }
 }
 
-/// 工作区完成退出前脏文件决策后发送此事件，由应用根继续关闭窗口。
+/// This event is sent after the workspace completes the decision-making regarding dirty files before exiting. The application will then continue to close windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileEditorWorkspaceEvent {
     QuitReady,
     QuitCancelled,
-    /// 已打开文件的展示投影变化时通知 Root 读取带单调版本的最新快照。
+    /// When the display projection of the opened file changes, it notifies Root to read the latest snapshot with a monotonic version.
     WorkspaceProjectionChanged,
     WorkspaceTabCloseResolved {
         operation_id: String,
         endpoint: FileEndpoint,
         closed: bool,
     },
-    /// 整组文档全部完成保护后才回报成功，Root 不得按单个批准票据提前移除标签。
+    /// The success status will only be reported after all documents in the group have been protected. The Root cannot remove labels based on individual approvals.
     WorkspaceGroupCloseResolved {
         operation_id: String,
         closed: bool,
     },
-    /// 组内全部批准只代表正文可安全丢弃；正文必须等 Root 关闭工具与提交工作区后才释放。
+    /// The approval from all members within the group only indicates that the text can be safely discarded. However, the text must be released only after the Root closes the tool and submits the workspace.
     WorkspaceGroupClosePrepared {
         operation_id: String,
     },
 }
 
-/// 给文件面板使用的带版本只读快照，不暴露 GPUI Entity 或正文缓冲。
+/// A snapshot with read-only permissions is used for the file panel. This snapshot does not expose the GPUI entities or the text buffer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct EditorWorkspaceProjection {
     pub(crate) revision: u64,
@@ -98,7 +98,7 @@ pub(crate) struct EditorWorkspaceProjection {
     pub(crate) active_endpoint: Option<FileEndpoint>,
 }
 
-/// 一个已打开文件的轻量投影；endpoint 既是身份键，也是 Root 激活时重新校验的依据。
+/// A lightweight projection of an already opened file; the endpoint serves both as an identity key and as a basis for rechecking during root activation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct EditorTabProjection {
     pub(crate) endpoint: FileEndpoint,
@@ -109,7 +109,7 @@ pub(crate) struct EditorTabProjection {
     pub(crate) active: bool,
 }
 
-/// 单个文件 tab 的渲染和业务状态；GPUI Rope 独占可编辑正文，领域聚合只持有保存基线。
+/// The render of a single file tab and its business status; GPUI Rope exclusively allows editing of the main text, while domain aggregation only holds the saved baseline.
 pub(super) struct EditorTab {
     pub(super) endpoint: FileEndpoint,
     pub(super) title: String,
@@ -117,35 +117,35 @@ pub(super) struct EditorTab {
     pub(super) editor: Option<Entity<EditorState>>,
     pub(super) loading: bool,
     pub(super) load_generation: u64,
-    /// 以文档编辑代次隔离后台搜索与替换，迟到任务不能修改后续内容。
+    /// Isolation of background search and replacement operations by generation. Late tasks cannot modify subsequent content.
     pub(super) document_generation: u64,
-    /// 由标签持有读取任务；删除标签时丢弃任务句柄以触发协作取消。
+    /// The read task is held by the handle. When the handle is deleted, the task is discarded to trigger the cancellation of the collaboration.
     pub(super) load_task: Option<Task<()>>,
-    /// 关闭意图只绑定用户确认后启动的那一代读回，普通重试不能继承它。
+    /// The closure intention only applies to those readbacks that are initiated after the user has given consent. Regular retries cannot inherit this feature.
     pub(super) close_after_readback: ReadbackCloseIntent,
     pub(super) dirty: bool,
-    /// Workspace 文件策略只能收紧编辑权限，不能覆盖文件系统自身的只读状态。
+    /// The workspace file policy can only restrict editing permissions, and cannot override the read-only status of the file system itself.
     pub(super) workspace_readonly: bool,
     pub(super) error: Option<String>,
     pub(super) editor_subscription: Option<Subscription>,
-    /// 每个文档拥有独立的命中装饰集合，标签切换不会污染另一份缓冲。
+    /// Each document has its own separate set of styling options. Switching between labels does not affect the other buffer instance at all.
     pub(super) search_decorations: Option<TextDecorationCollection>,
-    /// 保存请求及回执绑定到文件和代次，切换活动标签不会改投取消或完成结果。
+    /// Save the request and confirmation to the file and generation. Switching between activity tags will not change the cancelation status or completion result.
     pub(super) save_operation: Option<PendingEditorSave>,
 }
 
-/// UI 保存取消只通知同一个受监督任务，不拥有提交 future 或伪造终态。
+/// The UI cancel function only notifies the same supervised task, and does not involve submitting a future state or creating fake final states.
 pub(super) struct PendingEditorSave {
     endpoint: FileEndpoint,
     generation: u64,
     cancellation: CancellationToken,
     cancel_requested: bool,
-    /// 组关闭被抢占后旧保存仍要结算，但不再继承关闭授权。
+    /// After a group is closed and preempted, the old save files still need to be processed, but the previous authorization will no longer be inherited.
     pub(super) workspace_group_generation: Option<u64>,
 }
 
 impl PendingEditorSave {
-    /// 保存意图在领域状态进入 Saving 后建立，确保文件身份和异步结果所有者一致。
+    /// The save intention is established after entering the “Saving” state. This ensures that the file’s identity matches the owner of the asynchronous results.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -162,12 +162,12 @@ impl PendingEditorSave {
         }
     }
 
-    /// 只接受相同文件与代次的真实保存收据，拒绝旧任务触碰新缓冲。
+    /// Only real save receipts for files and generations of the same type are accepted. Old tasks will be rejected, and no new buffers will be touched.
     pub(super) fn matches(&self, endpoint: &FileEndpoint, generation: u64) -> bool {
         self.endpoint == *endpoint && self.generation == generation
     }
 
-    /// 重复点击取消不改变已发出的请求，也不释放仍在等待的结果所有者。
+    /// Canceling a request by clicking again will not change the already issued request, nor will it release the result owners who are still waiting for results.
     pub(super) fn request_cancel(&mut self) -> bool {
         if self.cancel_requested {
             return false;
@@ -177,13 +177,13 @@ impl PendingEditorSave {
         true
     }
 
-    /// 供按钮呈现“等待回执”状态，不把取消请求当作保存操作已完成。
+    /// The “Submit” button appears in the “Waiting for Confirmation” state, and the cancel request is not considered to have completed the save operation.
     pub(super) fn cancel_requested(&self) -> bool {
         self.cancel_requested
     }
 }
 
-/// 保存结果未知后的关闭意图状态，避免失败或取消后被后续普通加载误消费。
+/// The intention to close after the result is unknown is saved, to avoid consumption by subsequent normal loads due to failures or cancellations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum ReadbackCloseIntent {
     #[default]
@@ -195,12 +195,12 @@ pub(super) enum ReadbackCloseIntent {
 }
 
 impl ReadbackCloseIntent {
-    /// 记录用户明确要求读回成功后关闭，但等到确认重载才绑定具体代次。
+    /// The system records that the user requests to read back after successful completion, but waits until confirmation of reloading before binding to a specific generation.
     pub(super) fn arm(&mut self) {
         *self = Self::AwaitingConfirmation;
     }
 
-    /// 将关闭动作绑定到经确认启动的读取，阻止其它 endpoint 或旧响应完成该动作。
+    /// The closing action will be bound to the read operation that has been confirmed to start. This prevents other endpoints or older responses from completing this action.
     pub(super) fn bind_to_load(&mut self, generation: u64) -> bool {
         if *self != Self::AwaitingConfirmation {
             return false;
@@ -209,7 +209,7 @@ impl ReadbackCloseIntent {
         true
     }
 
-    /// 只有绑定代次的成功读回才关闭标签；该代次失败时清除意图并保留编辑器。
+    /// The tag is only disabled when the reading of the generation is successful. If the generation fails, the intention is cleared and the editor remains intact.
     pub(super) fn finish_load(&mut self, generation: u64, succeeded: bool) -> bool {
         if *self != (Self::Reading { generation }) {
             return false;
@@ -218,23 +218,23 @@ impl ReadbackCloseIntent {
         succeeded
     }
 
-    /// 只撤销被用户取消的那次读回，不能清除另一个代次等待中的关闭确认。
+    /// Only the readback that was canceled by the user will be cancelled. The closing confirmation of other generations waiting for cancellation cannot be cleared.
     pub(super) fn cancel_load(&mut self, generation: u64) -> bool {
         self.finish_load(generation, false)
     }
 
-    /// 取消尚未开始的确认或清理已终结的读回意图。
+    /// Cancel the confirmation that has not yet begun, or the cleanup of the completed read-back intentions.
     pub(super) fn clear(&mut self) {
         *self = Self::None;
     }
 
-    /// 查询是否仍存在关闭确认或已确认读回。
+    /// Check whether there are still any acknowledgments for the closures, or whether readbacks have been confirmed.
     pub(super) fn is_pending(self) -> bool {
         self != Self::None
     }
 }
 
-/// Root 发起的文件 tab 关闭收据按 operation、endpoint 和读取代次绑定。
+/// The file tab initiated by Root closes receipts, which are bound to operations, endpoints, and the generation level.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingWorkspaceClose {
     pub(super) operation_id: String,
@@ -243,7 +243,7 @@ pub(super) struct PendingWorkspaceClose {
 }
 
 impl PendingWorkspaceClose {
-    /// 只为原始文件身份和代次生成回执，忽略已过期读取或其它标签的结束事件。
+    /// Only generate receipts for the original file and its generation generation. Ignore expiration events or other tag-related end events.
     pub(super) fn resolution(
         &self,
         endpoint: &FileEndpoint,
@@ -261,7 +261,7 @@ impl PendingWorkspaceClose {
     }
 }
 
-/// 脏文件在关闭、远端冲突覆盖和显式重载前均要求用户选择。
+/// Users must choose whether to keep dirty files after they are closed, during remote conflicts, or during explicit reloading processes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EditorConfirmation {
     Close(FileEndpoint),
@@ -279,7 +279,7 @@ pub(super) enum EditorConfirmation {
 }
 
 impl EditorTab {
-    /// 由文件系统权限和工作区访问策略合成有效权限，保存与编辑控件共用此判定。
+    /// The effective permissions are determined by combining the file system permissions and the workspace access policies. This determination is shared among saving and editing controls.
     pub(super) fn is_readonly(&self) -> bool {
         self.session.as_ref().is_some_and(|session| {
             effective_readonly(session.is_readonly(), self.workspace_readonly)
@@ -287,25 +287,25 @@ impl EditorTab {
     }
 }
 
-/// 一个原生编辑区承载多个独立文件 tab，并通过现有 FileService 读写本机、SSH 与容器文件。
+/// A native editing area can accommodate multiple independent file tabs. It uses the existing FileService to read from/write to local files, SSH files, and container files.
 pub struct FileEditorWorkspace {
     pub(super) service: FileEditorService,
     pub(super) executor: ApplicationTaskExecutor,
-    /// 所有 editor tab 共用名称快照，文件路径仍只通过 endpoint 作为业务身份。
+    /// All editor tabs share the same snapshot name, and the file path still uses the endpoint as the business identifier.
     pub(super) target_name_lookup: FileTargetNameLookup,
     pub(super) target_names: FileTargetNameState,
     pub(super) window_handle: AnyWindowHandle,
     pub(super) tabs: Vec<EditorTab>,
     pub(super) active_endpoint: Option<FileEndpoint>,
-    /// 投影只在可见内容变化时递增，迟到的 FilesPane 请求不能覆盖较新的推送快照。
+    /// The projection only increments when the visible content changes. Late requests from FilesPane cannot overwrite the newer pushed snapshots.
     pub(super) projection_revision: u64,
-    /// 最近一次推送给 Root 的轻量投影，用于避免按键等无关变化触发重复广播。
+    /// The latest lightweight projection sent to Root was designed to prevent unnecessary broadcasts due to various factors such as user actions.
     last_published_projection: EditorWorkspaceProjection,
-    /// GPUI 依据直接子项边界滚动标签行；滚动位置属于视图状态，不写入工作区数据。
+    /// GPUI scrolls the tab rows based on the boundaries of direct sub-items; the scrolling position is related to the view state and does not affect the data in the workspace.
     pub(super) tabs_scroll_handle: ScrollHandle,
-    /// 最近一帧布局测得的标签行宽度，用于只在收窄时重显当前标签。
+    /// The width of the label rows measured in the layout of the latest frame, used to display the current label only when it needs to be condensed.
     pub(super) last_tabs_viewport_width: Option<f32>,
-    /// 最近一次自动确保可见的活动标签，普通重绘不重复抢占手动滚动位置。
+    /// For the latest automatic updates to ensure that tags remain visible, regular redraws will not cause manual scrolling positions to be reclaimed.
     pub(super) last_tabs_auto_revealed: Option<(FileEndpoint, usize)>,
     pub(super) find_input: Entity<InputState>,
     pub(super) replace_input: Entity<InputState>,
@@ -314,10 +314,10 @@ pub struct FileEditorWorkspace {
     pub(super) confirmation: Option<EditorConfirmation>,
     pub(super) quit_flow: bool,
     pub(super) search_panel_mode: SearchPanelMode,
-    /// 搜索设置在工作区内共享，文档标签只承载各自的匹配投影。
+    /// The search settings are shared within the workspace, and document tags only carry their respective matching projections.
     pub(super) search_query: String,
     pub(super) search_options: EditorSearchOptions,
-    /// 缓存当前主题配对色，异步搜索回执不依赖 Window 也能生成正确装饰。
+    /// Caches the current theme's paired colors. Asynchronous search notifications can still generate correct decorations, regardless of the operating system used.
     pub(super) search_decoration_styles: SearchDecorationStyles,
     pub(super) search_results: Option<Arc<EditorSearchResults>>,
     pub(super) search_current_range: Option<std::ops::Range<usize>>,
@@ -330,9 +330,9 @@ pub struct FileEditorWorkspace {
     pub(super) next_load_generation: u64,
     pub(super) next_save_generation: u64,
     pub(super) status: Option<EditorStatus>,
-    /// Root 的单一资源关闭操作在编辑器确认完成前保持挂起，避免先移除 workspace tab。
+    /// The closure operation for the root resource remains suspended until confirmed in the editor. This prevents the removal of the workspace tab from occurring prematurely.
     pub(super) pending_workspace_close: Option<PendingWorkspaceClose>,
-    /// 嵌入根工作区时仅由外层绘制导航，所有正文仍由同一实体持有。
+    /// When embedding the root workspace, only the outer navigation is rendered, while all the text remains held by the same entity.
     pub(super) embedded_navigation: bool,
     pub(super) pending_workspace_group_close:
         Option<super::group_close::PendingWorkspaceGroupClose>,
@@ -340,7 +340,7 @@ pub struct FileEditorWorkspace {
 }
 
 impl FileEditorWorkspace {
-    /// 复用桌面注入的文件服务，并让标签滚动状态留在工作区视图，避免引入第二份标签索引状态。
+    /// Reuse the file services injected into the workspace, and keep the tag scrolling state visible in the workspace view. This prevents the introduction of a second tag index state.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -414,7 +414,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 切换语言时只改已创建搜索框的提示，保留查询文本、焦点和当前编辑文档。
+    /// When switching languages, only the prompts for the already created search boxes are updated. The text of the query, the focus, and the currently edited document remain unchanged.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,7 +427,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 只为已打开标签的唯一目标查询名称；标签关闭或重开时由 key+generation 丢弃旧回执。
+    /// The query name is used only for searching purposes related to the currently active tag. When a tag is closed or re-enabled, old receipts are discarded due to issues with the key+generation mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn sync_target_name_requests(&mut self, cx: &mut Context<Self>) {
@@ -464,21 +464,21 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 保存操作使用单调变化的本地代次，迟到收据不能改写重开后的同路径文件标签。
+    /// The save operation uses a monotonously changing local generation. Late receipts cannot be rewritten for files in the same path after reopening.
     pub(super) fn reserve_save_generation(&mut self) -> u64 {
         let generation = self.next_save_generation;
         self.next_save_generation = self.next_save_generation.wrapping_add(1).max(1);
         generation
     }
 
-    /// 同一路径复用已有 tab；活动项与加载状态改变时发布带版本投影，迟到的 Files 查询仍由其请求代次隔离。
+    /// The same path reuses an existing tab; when the active item or loading status changes, version projections are released. Late queries for files are still isolated by their respective generations.
     ///
     /// @author kongweiguang
     pub fn open_file(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
         self.open_file_with_activation(endpoint, true, cx);
     }
 
-    /// 后台恢复只装配缓冲，不能发布短暂的活动文件变化，否则 Root 会误当成用户切换导航。
+    /// Backend restoration only involves buffering, and cannot handle temporary changes in active files. Otherwise, the Root system may mistakenly assume that a user has switched between menus.
     ///
     /// @author kongweiguang
     fn open_file_with_activation(
@@ -535,7 +535,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// Workspace 文件按持久标题和汇总权限装配；后台恢复不改变活动缓冲，只读别名不能解锁共享文档。
+    /// Workspace files are organized based on persistent titles and aggregated permissions. Backend restoration does not affect the state of active buffers, and read-only aliases cannot be used to unlock shared documents.
     ///
     /// @author kongweiguang
     pub fn open_workspace_file(
@@ -576,7 +576,7 @@ impl FileEditorWorkspace {
         Ok(())
     }
 
-    /// 只读收紧前读取原工作区策略，文件系统只读不能代替该值；在途保存与实际脏稿必须先处理。
+    /// Before read-only tightening, the original workspace policy should be read. The file system's read-only feature cannot replace this value. The in-transit saved files and actual dirty drafts must be processed first.
     ///
     /// @author kongweiguang
     pub(crate) fn workspace_file_readonly_before_restriction(
@@ -607,7 +607,7 @@ impl FileEditorWorkspace {
         Ok(Some(tab.workspace_readonly))
     }
 
-    /// 多个 Workspace Tab 可映射同一文档；只在汇总权限实际变化后同步只读投影。
+    /// Multiple Workspace tabs can be mapped to the same document. Read-only projections are only synchronized after any actual changes in permissions have been identified.
     ///
     /// @author kongweiguang
     pub fn set_workspace_file_readonly(
@@ -634,7 +634,7 @@ impl FileEditorWorkspace {
         Ok(())
     }
 
-    /// 外层导航只改变展示所有权，不迁移正文、搜索、保存或确认状态；独立用例默认保留旧导航。
+    /// The outer navigation only changes the display layout, without migrating the text content, search functions, save operations, or confirmation status. Independent use cases will retain the old navigation by default.
     ///
     /// @author kongweiguang
     pub fn set_embedded_navigation(&mut self, embedded: bool, cx: &mut Context<Self>) {
@@ -644,14 +644,14 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 宿主渲染用它确认内部标签带唯一，避免编辑器在工具栏下方再画一条文件标签。
+    /// The host should use this to ensure that the internal tags are unique, so that the editor doesn’t have to create another file tag below the toolbar.
     ///
     /// @author kongweiguang
     pub(crate) fn is_embedded_navigation(&self) -> bool {
         self.embedded_navigation
     }
 
-    /// 关闭确认和异步读回按 endpoint/代次关联，单文件请求明确抢占整组事务而不丢失其 owner。
+    /// Confirmation and asynchronous read-back operations are associated with endpoints/generations. Single-file requests can explicitly preempt the entire transaction without losing its ownership.
     ///
     /// @author kongweiguang
     pub fn request_close(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -659,7 +659,7 @@ impl FileEditorWorkspace {
         self.request_close_impl(endpoint, cx);
     }
 
-    /// 组内推进复用同一保护流程，但不把内部逐文件决策误当成外部抢占。
+    /// Within the group, the same protection procedures are used for all processes. However, internal decisions regarding individual files should not be misinterpreted as external priorities that need to be prioritized.
     ///
     /// @author kongweiguang
     pub(super) fn request_close_impl(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -755,7 +755,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 保留 Root operation owner，并把当前读取代次作为关闭回执的匹配边界；单项请求先结清组 owner。
+    /// Keep the Root operation owner, and use the current generation as the matching boundary for closing acknowledgments; settle the group owner for individual requests first.
     ///
     /// @author kongweiguang
     pub fn request_workspace_close(
@@ -789,7 +789,7 @@ impl FileEditorWorkspace {
         self.request_close(endpoint, cx);
     }
 
-    /// 仅匹配原 endpoint 和 load generation 后回报结果，失败同时结清匹配的整组 owner。
+    /// Only those that match the original endpoint and the load generation criteria will be considered for submission of results. Any failed attempts will result in the cancellation of all related operations.
     ///
     /// @author kongweiguang
     pub(super) fn resolve_workspace_close(
@@ -813,8 +813,10 @@ impl FileEditorWorkspace {
         cx.emit(event);
     }
 
-    /// 退出先以未关闭收据结清原 workspace close owner，避免确认换到另一文件后丢失原始回执。
-    /// 只撤销关闭意图并保留正文、脏状态和在途任务，再沿既有退出门禁逐文件处理。
+    /// To exit, it is necessary to close the original workspace and close the owner’s account
+    /// first, so as to avoid losing the original receipt after switching to another file. Only the
+    /// intention to close should be revoked, while keeping the text, dirty status, and ongoing
+    /// tasks intact. Then, process each file individually along with the existing exit gate.
     ///
     /// @author kongweiguang
     pub fn request_quit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -850,12 +852,12 @@ impl FileEditorWorkspace {
         false
     }
 
-    /// 查询未保存标签供应用根阻断窗口退出；加载和保存状态由 quit 流程另行等待。
+    /// Querying for unsaved tags for use in the application root blocking process; loading and saving operations will be handled separately during the “quit” process.
     pub fn has_unsaved_changes(&self) -> bool {
         self.tabs.iter().any(|tab| tab.dirty)
     }
 
-    /// 按顺序等待加载、保存和未知提交读回，再对脏内容逐文件征求决定。
+    /// Wait in order for the loading, saving, and unknown read-back operations to complete. Then, proceed to decide on each dirty file individually.
     ///
     /// @author kongweiguang
     pub(super) fn advance_quit(&mut self, cx: &mut Context<Self>) {
@@ -927,8 +929,10 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 先换代再丢任务并结清关闭 owner；已有正文的正常取消只留状态反馈，避免错误条挤动正文。
-    /// 首次读取尚无正文时保留可重试错误入口，不能把取消显示为成功加载。
+    /// Cancel the current task first, then delete the task and close the owner. For tasks with
+    /// existing text, simply cancel them without affecting the status, to avoid errors that could
+    /// disrupt the text. When reading for the first time and there is no text available, retain a
+    /// retry option for the error entry. Do not mark the cancel as a successful operation.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_load(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -976,7 +980,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 删除指定 endpoint 并仅完成其当前代次的关闭 owner；无文件时仅清理语义标记为成功的保存提示。
+    /// Delete the specified endpoint and only close the owner of its current generation. If there are no files, only clean up the save prompts with semantic markers set to successful.
     ///
     /// @author kongweiguang
     pub(super) fn remove_tab(&mut self, endpoint: &FileEndpoint, cx: &mut Context<Self>) {
@@ -1006,7 +1010,7 @@ impl FileEditorWorkspace {
         }
         self.resolve_workspace_close(endpoint, load_generation, true, cx);
         if was_active && self.tabs.is_empty() {
-            // 搜索输入仍保存在同一实体中，之后打开文件可继续使用；这里只关闭没有目标的控件。
+            // The search results are still stored in the same entity. You can continue using them by opening the file later. Only those controls without any targets have been closed here.
             self.search_panel_mode = SearchPanelMode::Closed;
             if matches!(self.status.as_ref(), Some(EditorStatus::SaveCompleted)) {
                 self.status = None;
@@ -1018,7 +1022,7 @@ impl FileEditorWorkspace {
         self.publish_workspace_projection_if_changed(cx);
     }
 
-    /// 汇总异步任务和脏状态，确保关闭快路与等待流程使用同一优先级。
+    /// Summarize asynchronous tasks and dirty states, ensuring that both closing fast paths and waiting for processes use the same priority level.
     fn quit_gate(&self) -> EditorQuitGate {
         evaluate_editor_quit_gate(
             self.tabs.iter().any(|tab| tab.loading),
@@ -1036,13 +1040,13 @@ impl FileEditorWorkspace {
         )
     }
 
-    /// 返回当前 tab 的只读引用，供保存、搜索和渲染集中使用同一活动端点判定。
+    /// Returns a read-only reference to the current tab, which can be used for saving, searching, and rendering, with the same active endpoint being used for decision-making.
     pub(super) fn active_tab(&self) -> Option<&EditorTab> {
         let endpoint = self.active_endpoint.as_ref()?;
         self.tabs.iter().find(|tab| &tab.endpoint == endpoint)
     }
 
-    /// 工具隐藏后只聚焦已加载的活动正文，保留光标与选择，不借焦点恢复重新打开或读取文件。
+    /// After the tool is hidden, only the focused active text will be displayed. The cursor and selection remain intact. The focus will not be restored to open or read the file again.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_active_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1053,22 +1057,22 @@ impl FileEditorWorkspace {
         true
     }
 
-    /// 返回当前查找输入实体供 render 子模块构造 GPUI Kit Input。
+    /// Return the currently searched entity for use in the render sub-module, thereby facilitating the creation of GPUI Kit Input.
     pub(super) fn find_input(&self) -> &Entity<InputState> {
         &self.find_input
     }
 
-    /// 返回当前替换输入实体供 render 子模块构造 GPUI Kit Input。
+    /// Return the currently replaced input entity, which will be used by the render module to construct the GPUI Kit Input.
     pub(super) fn replace_input(&self) -> &Entity<InputState> {
         &self.replace_input
     }
 
-    /// 返回标签集合供 render 子模块一次性绘制，业务状态仍由工作区持有。
+    /// Return the set of tags for the render sub-module to be drawn in one go. The business status is still held by the workspace.
     pub(super) fn tabs(&self) -> &[EditorTab] {
         &self.tabs
     }
 
-    /// 投影真实打开文件身份与状态，供 Root 同步到 Files；不复制正文或编辑器句柄。
+    /// Projections of the actual file identity and status are synchronized to Files by the Root; the main content or editor handles are not copied.
     ///
     /// @author kongweiguang
     pub(crate) fn workspace_projection(&self) -> EditorWorkspaceProjection {
@@ -1093,7 +1097,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 验收只读真实缓冲和领域阶段，避免将可见标签误当成文件已读取成功。
+    /// Check the read-only status of the buffer and domain stage. Avoid mistakenly assuming that a file has been successfully read, simply because it shows as “visible”.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1123,7 +1127,7 @@ impl FileEditorWorkspace {
                 })
     }
 
-    /// 确认编辑器采用远端读回的精确 revision，避免只凭 Ready 和文本推断保存成功。
+    /// Confirm that the editor uses the exact revision from the remote server, to avoid assuming that a save is successful based solely on the “Ready” status or text indications.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1146,7 +1150,7 @@ impl FileEditorWorkspace {
                 })
     }
 
-    /// 同时观察冲突正文与指定文件的重载确认，避免其他弹层或未完成状态误报验收通过。
+    /// At the same time, observe the confirmation of popover loading for both the conflict text and the specified file, to avoid false acceptance due to other popovers or incomplete states.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1189,7 +1193,7 @@ impl FileEditorWorkspace {
                 })
     }
 
-    /// 仅在隔离 fixture 的活动可写文档准备好后使用编辑器正规修改链，脏状态仍由生产订阅计算。
+    /// The editor can be used only after the writable documentation related to the isolated fixture is ready. The regular modification chain remains intact, and the dirty state is still calculated based on the production subscription.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -1254,7 +1258,7 @@ impl FileEditorWorkspace {
             })
     }
 
-    /// 只在文件身份、活动项、只读、加载或脏状态改变时推送；搜索与光标更新不广播。
+    /// It will only be pushed when there are changes to the file’s ownership, activity status, read-only status, or its state due to corrupted data. Searches and cursor updates do not require broadcasting.
     ///
     /// @author kongweiguang
     pub(super) fn publish_workspace_projection_if_changed(&mut self, cx: &mut Context<Self>) {
@@ -1267,29 +1271,29 @@ impl FileEditorWorkspace {
         cx.emit(FileEditorWorkspaceEvent::WorkspaceProjectionChanged);
     }
 
-    /// 返回当前 endpoint 供 render 子模块确定活动 tab。
+    /// Return to the current endpoint for the render sub-module to determine which tabs are active.
     pub(super) fn active_endpoint(&self) -> Option<&FileEndpoint> {
         self.active_endpoint.as_ref()
     }
 
-    /// 根层只读取待确认状态，正文、保存和退出意图仍由同一编辑器 Entity 持有。
+    /// The root layer only reads the status that needs to be confirmed. The actual content, save operations, and exit intentions are still managed by the same editor entity.
     /// @author kongweiguang
     pub(crate) fn root_confirmation_active(&self) -> bool {
         self.confirmation.is_some()
     }
 
-    /// 根层 Escape 或遮罩只撤销原待确认意图，复用退出与 workspace close 的既有收据处理。
+    /// For the “Escape” or “Mask” actions, only the original confirmation intentions are revoked. The existing handling mechanisms for exiting the workspace or closing it are still used.
     /// @author kongweiguang
     pub(crate) fn cancel_root_confirmation(&mut self, cx: &mut Context<Self>) {
         self.cancel_confirmation(cx);
     }
 
-    /// 返回确认状态的不可变快照，避免渲染层直接改变业务状态。
+    /// Return a immutable snapshot of the confirmed state to prevent the render layer from directly changing the business state.
     pub(super) fn confirmation(&self) -> Option<&EditorConfirmation> {
         self.confirmation.as_ref()
     }
 
-    /// 仅在渲染时本地化保存成功标记，普通错误和警告继续使用写入时的用户语言文案。
+    /// The localization is only successful during the render process. For normal errors and warnings, the user-friendly language text used during writing remains applicable.
     ///
     /// @author kongweiguang
     pub(super) fn status(&self) -> Option<String> {
@@ -1301,7 +1305,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 目录页面不应让保存或查找动作命中隐藏文档；只撤销活动引用，缓冲和在途保存仍保留。
+    /// The directory page should not allow save or search operations to affect hidden documents. Only the active references are removed; buffered and pending saves remain intact.
     /// @author kongweiguang
     pub(crate) fn deactivate_document(&mut self, cx: &mut Context<Self>) {
         if self.active_endpoint.is_none() {
@@ -1313,7 +1317,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 切换活动标签后重建该文档搜索范围，并同步活动项快照。
+    /// After switching to the active tag, the search range of the document is recreated, and the snapshots of the active items are synchronized.
     ///
     /// @author kongweiguang
     pub(super) fn activate(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
@@ -1324,7 +1328,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 外层文档标签复用原菜单的代次门禁，不复制正文，也不让旧菜单操作重开的同路径文件。
+    /// The outer document tags reuse the generation gate of the original menu. The main content is not copied, and no files with the same path are opened again using the old menu operations.
     /// @author kongweiguang
     pub(crate) fn load_generation_for(&self, endpoint: &FileEndpoint) -> Option<u64> {
         self.tabs
@@ -1333,7 +1337,7 @@ impl FileEditorWorkspace {
             .map(|tab| tab.load_generation)
     }
 
-    /// 只激活仍存在的文件标签；Root 的迟到行点击不能隐式重新打开或重读已关闭文件。
+    /// Only those file labels that still exist are activated. Clicking on the “Root” row does not implicitly reopen or read back closed files.
     ///
     /// @author kongweiguang
     pub(crate) fn activate_open_file(
@@ -1348,7 +1352,7 @@ impl FileEditorWorkspace {
         true
     }
 
-    /// Ctrl/Cmd+F 只对已加载编辑器打开查找行；没有目标时保留查询且不改变焦点。
+    /// Ctrl/Cmd+F only activates the search function for the currently active editor. If no target is found, the search remains active without changing the focus of the interface.
     ///
     /// @author kongweiguang
     pub(super) fn show_find_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1366,7 +1370,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// Ctrl/Cmd+H 只对已加载编辑器展开替换栏；没有目标时不把焦点交给隐藏输入。
+    /// Ctrl/Cmd+H only activates the replacement toolbar for the currently loaded editor. If there is no target to replace, the focus will not be transferred to the hidden input field.
     ///
     /// @author kongweiguang
     pub(super) fn show_replace_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1384,7 +1388,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 关闭查找时使后台查询代次失效并清理范围，避免关闭后迟到结果重新显示。
+    /// When the search is disabled, the background query for generations becomes ineffective, and the scope is cleared. This prevents late results from being displayed again after the search is stopped.
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         if !self.search_panel_mode.is_visible() {
             return;
@@ -1394,23 +1398,23 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 面板显隐状态供 render 子模块决定是否展示查找替换控件。
+    /// The display status of the panel is used by the rendering sub-module to determine whether to show the search and replace controls or not.
     pub(super) fn search_visible(&self) -> bool {
         self.search_panel_mode.is_visible()
     }
 
-    /// 替换输入行只在显式展开或 Ctrl/Cmd+H 时呈现。
+    /// The option to replace input lines is only available during explicit expansion or using Ctrl/Cmd+H.
     pub(super) fn replace_visible(&self) -> bool {
         self.search_panel_mode.shows_replace()
     }
 
-    /// 共享加载、权限和编辑器初始化门禁，避免按钮态与替换处理器判断不一致。
+    /// Share the initialization of the gate for loading, permissions, and editors, to avoid inconsistencies between button states and processor decisions.
     pub(super) fn can_replace_active(&self) -> bool {
         self.active_tab()
             .is_some_and(|tab| can_replace(tab.loading, tab.is_readonly(), tab.editor.is_some()))
     }
 
-    /// 替换按钮只在加载完成、可写且存在有效命中时启用。
+    /// The replace button is only available when the data is fully loaded, writable, and there are valid matches available.
     pub(super) fn can_replace_match(&self) -> bool {
         self.can_replace_active()
             && self.search_error.is_none()
@@ -1422,7 +1426,7 @@ impl FileEditorWorkspace {
                 .is_some_and(|results| results.total_matches() > 0)
     }
 
-    /// 待确认时先拦截正文快捷键；其它情况下 Shift+Insert 复用 Paste，保留 IME 输入路径。
+    /// When waiting to confirm the action, use the shortcut key to intercept the main text. In other cases, use Shift+Insert to paste the content, while keeping the input method still active.
     ///
     /// @author kongweiguang
     pub(super) fn handle_key_down(
@@ -1433,7 +1437,7 @@ impl FileEditorWorkspace {
     ) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.to_ascii_lowercase();
-        // 挂载根焦点 trap 前也不能执行正文快捷键；确认本身仅接管 Escape。
+        // The main focus trap cannot execute the text shortcut before mounting; it is confirmed that it only takes over Escape.
         if self.confirmation.is_some() {
             if key == "escape" {
                 self.cancel_confirmation(cx);
@@ -1479,7 +1483,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 收到当前确认框的保存选项后按预期 revision 保存，成功才关闭并推进整体退出流程。
+    /// After receiving the save options from the confirmation box, save the file according to the specified revision. Only after successful saving can we close the process and proceed with the overall exit mechanism.
     pub(super) fn confirm_save_and_close(
         &mut self,
         endpoint: FileEndpoint,
@@ -1507,7 +1511,7 @@ impl FileEditorWorkspace {
         self.save_endpoint(endpoint, SaveResolution::CompareRevision, true, quit, cx);
     }
 
-    /// 组内丢弃只授权当前修订关闭，不提前清空正文；最后一项通过后才提交整组移除。
+    /// Only the current revision can be discarded within the group. The actual text content will not be cleared in advance. Only after all conditions are met can the entire group be removed.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_discard_and_close(
@@ -1528,7 +1532,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 继续退出的覆盖动作必须先经过单独确认，不会把普通保存按钮解释为覆盖授权。
+    /// Overwriting while continuing to quit must be confirmed separately; the normal Save button is never treated as overwrite authorization.
     pub(super) fn confirm_overwrite(
         &mut self,
         endpoint: FileEndpoint,
@@ -1548,7 +1552,7 @@ impl FileEditorWorkspace {
         );
     }
 
-    /// 只有用户确认的读回才能绑定关闭 generation，普通重试不会继承该意图。
+    /// Only when confirmed by the user, can the “read-back” operation be used to disable generation. Normal retries will not carry over this setting.
     pub(super) fn confirm_reload(
         &mut self,
         endpoint: FileEndpoint,
@@ -1571,7 +1575,7 @@ impl FileEditorWorkspace {
         self.start_load(endpoint, close_after_readback, cx);
     }
 
-    /// 重载确认只呈现当前文档尚未终结的读回关闭意图，失败后的旧意图不会复活。
+    /// The overload confirmation only indicates the intentions that have not yet been completed in the current document. Any previous intentions that failed will not be restored after this operation.
     pub(super) fn request_reload(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
         let close_after_readback = self
             .tabs
@@ -1586,10 +1590,13 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 标签菜单重载只向既有确认流提交请求；显式代次用于拒绝内部 editor tab 的迟到右键动作。
-    /// None 仅供 Root 已核验的持久 WorkspaceFile 目标；不自动保存或重试未知写入。
-    /// 任一标签的在途保存都可能在回执中请求关闭/覆盖确认，不能让新重载占用同一确认槽。
-    /// 只有具备真实缓冲与 Ready 基线的干净标签才跳过“丢弃修改”确认，其余情况保留既有确认。
+    /// The tag menu reload only submits requests to the existing confirmed streams. Explicit
+    /// generations are used to reject late right-click actions from the internal editor tab. None
+    /// is only available for Root-verified persistent WorkspaceFile targets; unknown writes are not
+    /// automatically saved or retried. Any pending saves of any tags may request
+    /// cancellation/overwrite confirmation in the receipt, and new reloads cannot occupy the same
+    /// confirmation slot. Only tags with a clean buffer and a Ready baseline can skip the “discard
+    /// modification” confirmation; otherwise, the existing confirmation is retained.
     ///
     /// @author kongweiguang
     pub(crate) fn request_user_reload(
@@ -1665,16 +1672,16 @@ impl FileEditorWorkspace {
             tab_loading,
             close_readback_pending,
         ) {
-            // 复用确认后的只读读回执行路径；前面的代次及全部 owner/pending guard 仍然有效。
+            // The read-back execution path after reuse confirmation; the previous generations and all owners/pending guards remain valid.
             self.confirm_reload(endpoint, false, false, cx);
         } else {
-            // 脏、冲突、未知或不完整会话仍由原模态明确确认，不写入、不自动重试。
+            // Session that are dirty, conflicting, unknown, or incomplete should be explicitly confirmed by the original mode. They will not be written to the database, nor will they be retried automatically.
             self.request_reload(endpoint, cx);
         }
         true
     }
 
-    /// 只复制菜单打开时那一代文件标签的 endpoint 路径，防止重开同路径后迟到动作误指新标签。
+    /// Only the endpoint path of the files from the generation when the menu was opened is copied. This prevents issues where actions performed after reopening the same path may mistakenly target the new files.
     ///
     /// @author kongweiguang
     pub(super) fn copy_file_path_for_generation(
@@ -1718,7 +1725,7 @@ impl FileEditorWorkspace {
         true
     }
 
-    /// 取消确认时清除对应读回意图并只终结相同 endpoint/代次的 Root close owner。
+    /// When canceling the confirmation, the corresponding read-back intent will be cleared, and only the Root close owner of the same endpoint/generation will be terminated.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -1768,7 +1775,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 冲突后的覆盖必须展示远端内容将被替换的确认提示。
+    /// After a conflict occurs, it’s necessary to display a confirmation message indicating that the remote content will be replaced.
     pub(super) fn request_overwrite(&mut self, endpoint: FileEndpoint, cx: &mut Context<Self>) {
         self.confirmation = Some(EditorConfirmation::Overwrite {
             endpoint,
@@ -1779,7 +1786,7 @@ impl FileEditorWorkspace {
     }
 }
 
-/// 只接管纯 Shift+Insert，AltGr/IME 与带其它修饰键的组合仍由 GPUI 默认路由处理。
+/// Only the Shift+Insert combination is handled by this interface. Combinations involving AltGr/IME or other modifier keys are still processed by GPUI’s default mechanisms.
 ///
 /// @author kongweiguang
 fn is_shift_insert_paste(event: &KeyDownEvent) -> bool {
@@ -1799,17 +1806,17 @@ mod shift_insert_tests;
 
 impl EventEmitter<FileEditorWorkspaceEvent> for FileEditorWorkspace {}
 
-/// 文件系统权限与 workspace 只读意图只能相交，避免工作区权限放宽 provider 限制。
+/// File system permissions and the read-only intention of the workspace can only intersect with each other. This helps to prevent the workspace permissions from relaxing the restrictions imposed by the provider.
 pub(super) fn effective_readonly(file_readonly: bool, workspace_readonly: bool) -> bool {
     file_readonly || workspace_readonly
 }
 
-/// 只有读取已完成、正文可编辑且 GPUI 编辑器存在时才允许替换文本。
+/// The text can be replaced only if the reading process is complete, the text is editable, and the GPUI editor is active.
 pub(super) fn can_replace(loading: bool, readonly: bool, has_editor: bool) -> bool {
     !loading && !readonly && has_editor
 }
 
-/// 只展示目标路径而不暴露连接配置或凭据，容器文件显示稳定的运行时产品名称。
+/// Only the target path is displayed, while the connection configuration and credentials are kept secret. The container’s file shows the product name during runtime.
 ///
 /// @author kongweiguang
 pub(super) fn endpoint_label(endpoint: &FileEndpoint) -> String {
@@ -1833,7 +1840,7 @@ pub(super) fn endpoint_label(endpoint: &FileEndpoint) -> String {
     }
 }
 
-/// 将容器运行时枚举映射为产品名称，避免编辑器文案依赖调试格式。
+/// Map the container runtime enumeration values to product names, so that the editor’s descriptions do not depend on the debugging format.
 ///
 /// @author kongweiguang
 pub(super) fn container_runtime_label(runtime: ContainerRuntime) -> String {
@@ -1843,7 +1850,7 @@ pub(super) fn container_runtime_label(runtime: ContainerRuntime) -> String {
     }
 }
 
-/// 标签标题优先使用文件名，避免长的本地或远端绝对路径挤占工作区。
+/// It is recommended to use the file name as the tag title to avoid long local or remote absolute paths taking up space in the workspace.
 pub(super) fn endpoint_title(endpoint: &FileEndpoint) -> String {
     let name = match endpoint {
         FileEndpoint::Local { path } => path
@@ -1858,7 +1865,7 @@ pub(super) fn endpoint_title(endpoint: &FileEndpoint) -> String {
     name.unwrap_or_else(|| endpoint_label(endpoint))
 }
 
-/// 把领域迁移拒绝映射到简洁操作反馈，不向用户展示 Rust Debug 或协议底层文本。
+/// Map the rejection of domain migration to a concise feedback message. Do not display any text related to Rust Debug or the underlying protocol details to the user.
 pub(super) fn transition_message(error: EditorTransitionError) -> String {
     match error {
         EditorTransitionError::ReadOnly => crate::locale::text(
@@ -1925,7 +1932,7 @@ mod search_panel_tests;
 #[path = "../../../tests/unit/editor_workspace_projection.rs"]
 mod projection_tests;
 
-/// 返回确认框绑定的文件身份，关闭事件可在 tab 已移除后清理过期对话框。
+/// Return to the confirmation dialog box to specify the file to be used. Closing the event window will allow the expired dialog boxes to be cleared after the tab is removed.
 ///
 /// @author kongweiguang
 pub(super) fn confirmation_endpoint(confirmation: &EditorConfirmation) -> &FileEndpoint {
@@ -1937,7 +1944,7 @@ pub(super) fn confirmation_endpoint(confirmation: &EditorConfirmation) -> &FileE
     }
 }
 
-/// 右键重载只创建确认，不得覆盖其他确认、保存、读回关闭或尚未完成的加载。
+/// Right-clicking to reload only confirms the operation; it cannot overwrite other confirmations, saves, readbacks, or unfinished loads.
 ///
 /// @author kongweiguang
 fn user_reload_request_is_available(
@@ -1954,7 +1961,7 @@ fn user_reload_request_is_available(
             .any(|phase| phase == Some(EditorPhase::Saving))
 }
 
-/// 只有有编辑缓冲、未加载且无未决关闭读回的 Ready 干净标签可免丢弃确认；phase 本身不代表 Clean。
+/// Only those Ready tags that have no editing buffers, are not loaded, and have no pending readbacks can be discarded without confirmation. The “phase” itself does not indicate whether the tag is “clean” or not.
 ///
 /// @author kongweiguang
 fn clean_tab_can_reload_without_confirmation(
@@ -1967,14 +1974,14 @@ fn clean_tab_can_reload_without_confirmation(
     phase == Some(EditorPhase::Ready) && !dirty && has_editor && !loading && !close_readback_pending
 }
 
-/// 只接受右键打开时捕获的同一读取代次，防止同路径标签重开后的迟到菜单动作落到新文档。
+/// It only accepts the same generation of data that is captured when the right-click button is used. This prevents late menu actions due to reopening of tags in the same path, which could affect new documents.
 ///
 /// @author kongweiguang
 fn editor_tab_generation_matches(current_generation: Option<u64>, requested: u64) -> bool {
     current_generation == Some(requested)
 }
 
-/// 本地非 UTF-8 路径拒绝有损复制；远端与容器仅复制 endpoint 中的实际文件路径。
+/// Local paths that do not use UTF-8 are not allowed for lossless copying. Only the actual file paths in the endpoint are copied between the remote side and the container.
 ///
 /// @author kongweiguang
 fn editor_file_full_path(endpoint: &FileEndpoint) -> Option<String> {
@@ -1986,7 +1993,7 @@ fn editor_file_full_path(endpoint: &FileEndpoint) -> Option<String> {
     }
 }
 
-/// 只比较 Files 面板展示的标签快照，不让版本号自身造成重复投影事件。
+/// Only the tag snapshots displayed in the Files panel are compared, ensuring that version numbers themselves do not cause duplicate projection events.
 ///
 /// @author kongweiguang
 fn workspace_projection_content_changed(
@@ -1996,8 +2003,8 @@ fn workspace_projection_content_changed(
     previous.tabs != current.tabs || previous.active_endpoint != current.active_endpoint
 }
 
-/// 退出抢占关闭确认时按原 owner 而非当前确认文件回报未关闭，只消费一次且不宣称文档已关闭。
-/// 原 endpoint 与读取代次仍通过共用回执校验，不因 Quit(A) 覆盖 Close(B) 而遗失 B 的操作身份。
+/// When quit preempts a close confirmation, report not-closed for the original owner rather than the current confirmation file; consume once without claiming the document was closed.
+/// The original endpoint and read generation still pass shared receipt validation, so `Quit(A)` overwriting `Close(B)` does not lose B's operation identity.
 ///
 /// @author kongweiguang
 fn take_workspace_close_cancellation(
@@ -2009,7 +2016,7 @@ fn take_workspace_close_cancellation(
     take_workspace_close_resolution(pending_close, &endpoint, generation, false)
 }
 
-/// 只消费与 endpoint/代次完全匹配的一次回执，迟到事件不会终结新的关闭意图。
+/// Only the receipt that matches exactly with the endpoint/generation is consumed. Late events will not trigger a new closure intention.
 fn take_workspace_close_resolution(
     pending_close: &mut Option<PendingWorkspaceClose>,
     endpoint: &FileEndpoint,

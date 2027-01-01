@@ -1,11 +1,11 @@
-//! 终端输入建议上下文桥接、后台探测调度与候选菜单事件处理模块。
+//! For terminal input, it is recommended to use context bridging, background detection and scheduling, as well as candidate menu event handling modules.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 只有焦点仍属于该 pane 的可信 UI owner 时，建议查询和接受才可以消费按键。
+    /// Only when the focus is still on the trusted UI owner of that panel, is it recommended to use these functions.
     pub(super) fn is_active_suggestion_binding(&self, binding: &UiSessionBinding) -> bool {
         if self.center_panel != CenterPanel::Terminal || self.focused_agent_terminal {
             return false;
@@ -26,7 +26,7 @@ impl RootView {
                 .is_some_and(|registration| registration.binding == *binding)
     }
 
-    /// 返回与活动 handler 完全同代且 prompt 可用的服务上下文，拒绝从渲染行重建命令行。
+    /// Return a service context that is completely of the same generation as the activity handler and has the prompt available. Reject the attempt to reconstruct the command line from the render line.
     pub(super) fn suggestion_context_for_binding(
         &self,
         binding: &UiSessionBinding,
@@ -44,7 +44,7 @@ impl RootView {
             .then(|| cached.context.clone())
     }
 
-    /// pane 或 session generation 切换时只把当前可信 context 交给建议 controller。
+    /// When switching between panes or sessions, only the current trusted context is passed to the recommended controller.
     pub(super) fn refresh_active_suggestion_context(&mut self, cx: &mut Context<Self>) {
         let active_context = self.active_session_id().and_then(|session_id| {
             let binding = self
@@ -76,7 +76,7 @@ impl RootView {
         self.sync_suggestion_menu(cx);
     }
 
-    /// 同步只读菜单投影；候选和请求代次始终由 bridge 持有，关闭时释放订阅实体。
+    /// Synchronous read-only menu projection; candidate and request generations are always held by the bridge, and the subscription entities are released when the menu is closed.
     pub(super) fn sync_suggestion_menu(&mut self, cx: &mut Context<Self>) {
         let Some(projection) = self.terminal_command_suggestions.menu_projection() else {
             self.suggestion_menu = None;
@@ -104,7 +104,7 @@ impl RootView {
         self._suggestion_menu_subscription = Some(subscription);
     }
 
-    /// 手动请求立即探测，自动请求在 FIFO 空闲后合并短时间输入；探测不复用旧命令行投影。
+    /// Manual requests are processed immediately, while automatic requests will be merged when the FIFO becomes idle. Old command-line projections are not reused after the detection process is completed.
     pub(super) fn request_suggestion_snapshot(
         &mut self,
         binding: UiSessionBinding,
@@ -129,7 +129,7 @@ impl RootView {
         true
     }
 
-    /// 空闲 lane 合并 50ms 连续输入，为 Shell 读回和首帧留出响应预算；失败按同一绑定能力提示恢复。
+    /// For idle lanes, continuous input of up to 50 ms is allowed. This allows sufficient time for the Shell to read back the data and process the first frame properly. If there is a failure, recovery can be achieved using the same binding mechanism used before.
     pub(super) fn start_pending_suggestion_snapshot(&mut self, cx: &mut Context<Self>) {
         let Some((job, _)) = self.pending_suggestion_snapshot.as_ref() else {
             return;
@@ -246,7 +246,7 @@ impl RootView {
         .detach();
     }
 
-    /// 在 application executor 中运行可取消查询，主线程仅应用当前快照的增量及最终结果。
+    /// The cancelable query can be executed in the application executor. The main thread only applies the increment and final results of the current snapshot.
     pub(super) fn run_terminal_suggestion_job(
         &mut self,
         job: command_suggestions::TerminalSuggestionJob,
@@ -314,8 +314,11 @@ impl RootView {
         .detach();
     }
 
-    /// 菜单事件带原查询代次和 binding；过期候选不会跨 pane，work 从命令队列只装箱一次。
-    /// 打开片段面板也算显式导航，旧 SFTP 预检不能在随后完成时把用户拉回文件工作台。
+    /// The menu events include the original generation and binding information; expired candidates
+    /// cannot cross panes. Work is only packaged once from the command queue. Opening the snippet
+    /// panel is also considered an explicit navigation action. In the old SFTP pre-checking
+    /// mechanism, users could not be brought back to the file workbench after the task was
+    /// completed.
     ///
     /// @author kongweiguang
     pub(super) fn handle_suggestion_menu_event(
@@ -445,7 +448,7 @@ impl RootView {
         }
     }
 
-    /// 只在同一 FIFO 空闲时开始建议接受；初始 work 只装箱一次，后续编辑仍由前项 ACK 推进。
+    /// It is recommended to start accepting tasks only when the FIFO is free. The initial work should be processed once, and subsequent edits can still be processed using the ACK mechanism mentioned earlier.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_suggestion_acceptance(

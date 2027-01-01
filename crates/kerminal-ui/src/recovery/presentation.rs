@@ -1,6 +1,6 @@
-//! 启动恢复窗口的纯展示投影。
+//! Launch the recovery window for visual presentation purposes only.
 //!
-//! 只把受控 DTO 转成人类可读的双语说明，不访问文件系统，也不推导新的恢复策略。
+//! Only the controlled DTOs are converted into human-readable bilingual descriptions. No access to the file system is required, and no new recovery strategies need to be derived.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use crate::locale::text;
 
 use super::{StartupRecoveryBusyState, StartupRecoveryDataState, StartupRecoveryPresentation};
 
-/// 恢复窗口标题区的语义语气；颜色只从当前主题令牌解析。
+/// Restores the semantic tone of the window title area; colors are determined based on the current theme settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RecoveryTone {
     Error,
@@ -23,7 +23,7 @@ pub(crate) enum RecoveryTone {
     Accent,
 }
 
-/// 恢复窗口头部的人话说明；正文与保留声明分开渲染，避免把技术错误码当标题。
+/// Restore the human-readable description at the beginning of the window; the main text and the retention statement should be rendered separately to avoid using technical error codes as titles.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RecoveryHeadline {
     pub tone: RecoveryTone,
@@ -32,7 +32,7 @@ pub(crate) struct RecoveryHeadline {
     pub reassurance: SharedString,
 }
 
-/// 技术详情中的一条结构化问题；路径始终经过相对路径净化。
+/// It’s a structured question listed in the technical details section. The path always undergoes relative path normalization.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RecoveryIssueRow {
     pub subsystem: SharedString,
@@ -40,7 +40,7 @@ pub(crate) struct RecoveryIssueRow {
     pub relative_path: Option<String>,
 }
 
-/// 将恢复动作映射为界面短标签；打开确认步骤的动作保留单字符省略号。
+/// The restoration actions are mapped to short interface labels. The actions related to confirmation steps are represented by single-character abbreviations.
 ///
 /// @author kongweiguang
 pub(crate) fn action_label(action: RecoveryAction) -> SharedString {
@@ -55,7 +55,7 @@ pub(crate) fn action_label(action: RecoveryAction) -> SharedString {
     }
 }
 
-/// 每个动作绑定固定 Lucide 图标；加载时同一图标槽位替换为旋转指示器，避免按钮宽度跳动。
+/// Each action is associated with a fixed Lucide icon. During loading, the same icon will be replaced with a spinning indicator, to prevent changes in the button’s width.
 ///
 /// @author kongweiguang
 pub(crate) fn action_icon(action: RecoveryAction) -> IconName {
@@ -70,7 +70,7 @@ pub(crate) fn action_icon(action: RecoveryAction) -> IconName {
     }
 }
 
-/// 动作对应的忙状态；目录、复制与退出不占用恢复事务忙态。
+/// The busy status corresponding to the action being performed; directories, copying, and exiting do not occupy the busy state required for transaction recovery.
 ///
 /// @author kongweiguang
 pub(crate) fn busy_state_for_action(action: RecoveryAction) -> StartupRecoveryBusyState {
@@ -85,7 +85,7 @@ pub(crate) fn busy_state_for_action(action: RecoveryAction) -> StartupRecoveryBu
     }
 }
 
-/// 主按钮完全服从应用层推荐动作；仅在备份策略被宿主禁止时回退到下一个可用安全动作。
+/// The main button fully follows the recommendations at the application level; it only falls back to the next available security action when the backup strategy is prohibited by the host.
 ///
 /// @author kongweiguang
 pub(crate) fn primary_action(presentation: &StartupRecoveryPresentation) -> RecoveryAction {
@@ -104,7 +104,7 @@ pub(crate) fn primary_action(presentation: &StartupRecoveryPresentation) -> Reco
         .unwrap_or(RecoveryAction::Retry)
 }
 
-/// 次级动作保持稳定顺序：退出、重新检查，再提供未成为主按钮的安全出口。
+/// The sequence of secondary actions remains stable: exit, recheck, and then provide a safety exit that isn’t already designated as the main button.
 ///
 /// @author kongweiguang
 pub(crate) fn secondary_actions(
@@ -132,7 +132,7 @@ pub(crate) fn secondary_actions(
     actions
 }
 
-/// 备份策略由宿主根据根目录归属校验；未确认归属时不提供备份重置入口。
+/// The backup strategy is determined by the host based on the verification of the root directory ownership. If the ownership is not confirmed, no reset entry for backup will be provided.
 ///
 /// @author kongweiguang
 fn action_is_allowed(action: RecoveryAction, presentation: &StartupRecoveryPresentation) -> bool {
@@ -143,7 +143,7 @@ fn action_is_allowed(action: RecoveryAction, presentation: &StartupRecoveryPrese
     }
 }
 
-/// 独立目录由宿主策略直接开放，不受预检清单漏列影响；其余动作仍遵循预检声明。
+/// The independent directory is directly accessible through the host policy, and is not affected by any omissions in the pre-check list. All other actions still follow the pre-check declarations.
 ///
 /// @author kongweiguang
 fn action_is_offered(presentation: &StartupRecoveryPresentation, action: RecoveryAction) -> bool {
@@ -158,7 +158,7 @@ fn action_is_offered(presentation: &StartupRecoveryPresentation, action: Recover
     })
 }
 
-/// 恢复窗口标题区文案；只有 `Untouched` 才声明原始文件未被修改，不把内部代码放进标题。
+/// Restored the text in the window title area. Only `Untouched` indicates that the original file has not been modified, so the internal code is not included in the title.
 ///
 /// @author kongweiguang
 pub(crate) fn headline(presentation: &StartupRecoveryPresentation) -> RecoveryHeadline {
@@ -362,7 +362,7 @@ pub(crate) fn headline(presentation: &StartupRecoveryPresentation) -> RecoveryHe
     }
 }
 
-/// 标题图标与语义语气一一对应；错误、警告与提示各自使用主题语义色。
+/// The title icons correspond precisely to their semantic tones; errors, warnings, and prompts all use corresponding thematic colors.
 ///
 /// @author kongweiguang
 pub(crate) fn tone_icon(tone: RecoveryTone) -> IconName {
@@ -373,7 +373,7 @@ pub(crate) fn tone_icon(tone: RecoveryTone) -> IconName {
     }
 }
 
-/// 首屏只保留用户需要理解的当前状态，格式编号与内部子系统留在折叠诊断区。
+/// The first screen only displays information that users need to know about the current state of the system. Formatting and internal subsystem details are kept in the collapsed diagnostic section.
 ///
 /// @author kongweiguang
 pub(crate) fn status_summary(presentation: &StartupRecoveryPresentation) -> SharedString {
@@ -408,7 +408,7 @@ pub(crate) fn status_summary(presentation: &StartupRecoveryPresentation) -> Shar
     text("数据目录需要确认", "Data folder needs confirmation")
 }
 
-/// 折叠的技术诊断保留格式版本、迁移契约与受影响范围，供排查问题时按需展开。
+/// The technical diagnosis of the folded contract retains the format version, migration contract, and affected scope, which can be expanded as needed for troubleshooting purposes.
 ///
 /// @author kongweiguang
 pub(crate) fn technical_summary(inspection: &DataMigrationInspection) -> SharedString {
@@ -453,7 +453,7 @@ pub(crate) fn technical_summary(inspection: &DataMigrationInspection) -> SharedS
         .into()
 }
 
-/// 按严重度覆盖全部问题与旧阻断字段，同时保持首次出现顺序以稳定摘要。
+/// All issues and old blocking records are covered based on their severity. At the same time, the order in which they appear is maintained to ensure stability of the summary.
 ///
 /// @author kongweiguang
 fn affected_subsystems(inspection: &DataMigrationInspection) -> Vec<DataMigrationSubsystem> {
@@ -482,7 +482,7 @@ fn affected_subsystems(inspection: &DataMigrationInspection) -> Vec<DataMigratio
     subsystems
 }
 
-/// 技术详情把新问题列表与旧阻断字段合并去重，确保两类输入都能被人话解释。
+/// Technical details: Merge the list of new issues with the existing blocked fields, eliminating duplicates. This ensures that both types of inputs can be understood by humans.
 ///
 /// @author kongweiguang
 pub(crate) fn issue_rows(inspection: &DataMigrationInspection) -> Vec<RecoveryIssueRow> {
@@ -539,7 +539,7 @@ pub(crate) fn issue_rows(inspection: &DataMigrationInspection) -> Vec<RecoveryIs
     rows
 }
 
-/// 同一描述与路径只保留一条，避免新旧预检同时携带阻断时重复堆叠。
+/// Only one description and path can be retained at a time, to avoid duplicate entries when both old and new pre-checks result in blocking actions.
 ///
 /// @author kongweiguang
 fn push_issue_row(rows: &mut Vec<RecoveryIssueRow>, row: RecoveryIssueRow) {
@@ -553,7 +553,7 @@ fn push_issue_row(rows: &mut Vec<RecoveryIssueRow>, row: RecoveryIssueRow) {
     rows.push(row);
 }
 
-/// 子系统使用统一产品术语，供恢复状态摘要与详情列表共享同一词典。
+/// Subsystems use a standardized set of product terms. This ensures that both the summary of recovery status and the detailed lists are presented using the same dictionary.
 ///
 /// @author kongweiguang
 fn subsystem_label_pair(subsystem: DataMigrationSubsystem) -> (&'static str, &'static str) {
@@ -572,7 +572,7 @@ fn subsystem_label_pair(subsystem: DataMigrationSubsystem) -> (&'static str, &'s
     }
 }
 
-/// 对外只返回当前语言标签，避免调用方各自判断 locale。
+/// Only the current language tag is returned to the outside world, preventing the caller from having to handle locale settings separately.
 ///
 /// @author kongweiguang
 pub(crate) fn subsystem_label(subsystem: DataMigrationSubsystem) -> SharedString {
@@ -580,7 +580,7 @@ pub(crate) fn subsystem_label(subsystem: DataMigrationSubsystem) -> SharedString
     text(zh, en)
 }
 
-/// 新问题码翻译为可读说明；未知码按影响等级给出保守、安抚性的解释，不回显内部码。
+/// For new codes, readable explanations are provided; for unknown codes, conservative and reassuring explanations are given based on the level of impact. Internal codes are not displayed.
 ///
 /// @author kongweiguang
 pub(crate) fn issue_description(issue: &DataMigrationIssue) -> SharedString {
@@ -657,7 +657,7 @@ pub(crate) fn issue_description(issue: &DataMigrationIssue) -> SharedString {
     }
 }
 
-/// 未知问题码只按影响与子系统说明后果，避免原始内部码成为用户主文案。
+/// For unknown issue codes, only the impacts and consequences related to the affected subsystems should be noted. This helps prevent the original internal code from becoming part of the user’s main documentation.
 ///
 /// @author kongweiguang
 fn fallback_issue_description(issue: &DataMigrationIssue) -> SharedString {
@@ -682,7 +682,7 @@ fn fallback_issue_description(issue: &DataMigrationIssue) -> SharedString {
     }
 }
 
-/// 当前格式守卫的阻断项全部映射为安抚性说明；每个分支都保留原文件未被删除或覆盖的事实。
+/// All the blocking items identified by the current format checker have been replaced with explanatory notes. Each branch still retains the information that the original file was not deleted or overwritten.
 ///
 /// @author kongweiguang
 pub(crate) fn blocker_description(blocker: &DataMigrationBlocker) -> SharedString {
@@ -732,7 +732,7 @@ pub(crate) fn blocker_description(blocker: &DataMigrationBlocker) -> SharedStrin
     }
 }
 
-/// 阻断所属子系统按受控分类推导，路径只用于区分设置、工作区等已有领域。
+/// The subsystems involved in the blocking process are classified according to controlled categories. The path is used only for distinguishing between different settings, workpaces, and other existing areas.
 ///
 /// @author kongweiguang
 fn blocker_subsystem(blocker: &DataMigrationBlocker) -> DataMigrationSubsystem {
@@ -752,7 +752,7 @@ fn blocker_subsystem(blocker: &DataMigrationBlocker) -> DataMigrationSubsystem {
     }
 }
 
-/// 受控相对路径只用于选择展示分类；无法归类时归入数据目录本身。
+/// The controlled relative path is used only for selecting which categories to display. If no category can be assigned, the item will be placed in the data directory itself.
 ///
 /// @author kongweiguang
 fn subsystem_for_path(relative_path: &str) -> Option<DataMigrationSubsystem> {
@@ -787,7 +787,7 @@ fn subsystem_for_path(relative_path: &str) -> Option<DataMigrationSubsystem> {
     }
 }
 
-/// 仅少数阻断项携带相对路径，其余返回 None 不伪造位置。
+/// Only a few blocking items use relative paths; the rest return None, indicating that no fake locations are created.
 ///
 /// @author kongweiguang
 fn blocker_relative_path(blocker: &DataMigrationBlocker) -> Option<&str> {
@@ -797,7 +797,7 @@ fn blocker_relative_path(blocker: &DataMigrationBlocker) -> Option<&str> {
     }
 }
 
-/// 拒绝绝对路径、盘符与父目录逃逸，只把数据根内受控相对路径展示给用户。
+/// Rejects absolute paths, drive letters, and parent directory references. Only the relative paths within the data root are displayed to users.
 ///
 /// @author kongweiguang
 pub(crate) fn sanitize_relative_path(value: &str) -> Option<String> {

@@ -1,4 +1,4 @@
-//! 退出时插件实例关闭的回执、截止时间和重试边界。
+//! When exiting, the plugin instance will close, along with any confirmation messages, expiration times, and retry limits.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use crate::plugins::{
 struct FixtureView;
 
 impl Render for FixtureView {
-    /// 实体只用于验证宿主真实持有的实例，测试不依赖任何屏幕内容。
+    /// The entity is only used to verify the instances actually held by the host. The test does not rely on any screen content.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -47,17 +47,17 @@ struct FixtureContentFactory {
 }
 
 impl ContentFactory for FixtureContentFactory {
-    /// 页面与标签使用同一个实现，确保退出枚举两个作用域。
+    /// The page and tags use the same implementation, ensuring that both scopes are properly enumerated when exiting the application.
     fn content_id(&self) -> &str {
         "fixture.content"
     }
 
-    /// 使用同一工厂检查页面和标签不会互相覆盖。
+    /// The same inspection page and tags can be used for different factories, and they do not overlap each other.
     fn supports(&self, _: ContentKind) -> bool {
         true
     }
 
-    /// 视图由真实 GPUI 实体承载，关闭记录由测试共享读取。
+    /// The view is hosted by the actual GPUI entity, while the closure records are retrieved from the test database.
     fn create(
         &self,
         _: &ContentScope,
@@ -78,12 +78,12 @@ struct FixtureContent {
 }
 
 impl ContentInstance for FixtureContent {
-    /// 保持真实实体的所有权，直到宿主提交关闭。
+    /// Maintain the ownership of the real entity until the host submits a closure request.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 测试仅关注生命周期，状态内容无需依赖真实存储。
+    /// The testing focuses solely on the lifecycle of objects, and the status information does not need to rely on real storage systems.
     fn snapshot(&self, _: &App) -> AppResult<ContentSavedState> {
         Ok(ContentSavedState {
             version: 1,
@@ -91,7 +91,7 @@ impl ContentInstance for FixtureContent {
         })
     }
 
-    /// 记录每次关闭实际接收到的截止时间，回执由测试按不同顺序完成。
+    /// Record the deadline received at each stage of the process. The acknowledgments should be completed by the testers in different sequences.
     fn begin_close(&mut self, deadline: Instant, _: &mut App) -> AppResult<ContentCloseFuture> {
         self.deadlines.lock().unwrap().push(deadline);
         Ok(Box::pin(async { Ok(()) }))
@@ -106,22 +106,22 @@ struct FixtureToolFactory {
 }
 
 impl ToolFactory for FixtureToolFactory {
-    /// 不同工具身份分别代表窗口和标签作用域。
+    /// Different tool identities represent window and tab scopes respectively.
     fn tool_id(&self) -> &str {
         self.id
     }
 
-    /// 测试不依赖展示内容，但仍使用真实贡献元数据。
+    /// The testing process does not rely on the displayed content, but still uses actual contribution metadata.
     fn presentation(&self) -> ToolPresentation {
         ToolPresentation::new(self.id, "fixture", gpui_kit::assets::IconName::FileText)
     }
 
-    /// 作用域由工厂固定，避免把两个标签合并为一个实例。
+    /// The scope is determined by the factory, thereby preventing the merging of two tags into a single instance.
     fn scope(&self) -> ToolScope {
         self.scope
     }
 
-    /// 实例共享失败注入和观察记录，避免在退出流程中替换 owner。
+    /// Failed attempts to share instances are recorded for monitoring purposes. It’s important to avoid replacing the owner during the termination process.
     fn create(
         &self,
         _: &ToolContext,
@@ -143,12 +143,12 @@ struct FixtureTool {
 }
 
 impl ToolInstance for FixtureTool {
-    /// 保留实体句柄使失败期间仍可核对原 owner。
+    /// Retaining the entity handle allows for verification of the original owner during failures.
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 一次同步拒绝模拟插件不能启动清理，其他实例仍须启动。
+    /// One synchronization attempt failed, and the simulation plugin cannot be activated for cleanup. Other instances still need to be activated.
     fn begin_close(&mut self, deadline: Instant, _: &mut App) -> AppResult<ToolCloseFuture> {
         self.deadlines.lock().unwrap().push(deadline);
         if self.fail_once.swap(false, Ordering::SeqCst) {
@@ -158,7 +158,7 @@ impl ToolInstance for FixtureTool {
     }
 }
 
-/// 不同实例同时遭遇同步失败与超时，成功实例仍等待整体确认，重试只重新关闭失败项。
+/// Different instances may experience both synchronization failures and timeouts simultaneously. The successful instances still wait for overall confirmation. Retries only re-close the failed items.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -283,7 +283,7 @@ fn shutdown_retains_all_owners_until_failed_instances_are_retried(app: &mut Test
     });
 }
 
-/// 超时必须返回明确错误，不能把未返回的 future 当作资源已清理。
+/// When the timeout occurs, a clear error should be returned. The future that has not been returned should not be considered as if the resource has been cleaned up.
 ///
 /// @author kongweiguang
 #[test]

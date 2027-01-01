@@ -1,4 +1,4 @@
-//! 工作流完整快照的身份门禁和取消文案回归，不依赖真实窗口或终端进程。
+//! The identity of the complete snapshot of the workflow, along with the cancel and regression operations, is independent of any actual window or terminal process.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     workflow_unknown_review_snapshot,
 };
 
-/// 使用真实运行聚合与单步骤快照，确保测试在相同身份和 revision 规则上运行。
+/// Use real-running aggregates and single-step snapshots to ensure that the tests are run under the same identity and revision rules.
 /// @author kongweiguang
 fn fixture() -> (WorkflowRun, WorkflowRunProgress) {
     let workflow = CommandWorkflow {
@@ -70,7 +70,7 @@ fn fixture() -> (WorkflowRun, WorkflowRunProgress) {
     (run, progress)
 }
 
-/// 迟到的相同或更低 revision 不能覆盖当前快照，其他运行和目标也不能借用相同面板。
+/// A late or lower version cannot overwrite the current snapshot, and other running targets cannot borrow the same panel.
 /// @author kongweiguang
 #[test]
 fn progress_acceptance_requires_exact_identity_and_increasing_revision() {
@@ -121,7 +121,7 @@ fn progress_acceptance_requires_exact_identity_and_increasing_revision() {
     ));
 }
 
-/// 用户请求取消后 Running 更新必须保持待回执文案，但真实成功到达后不再显示取消中。
+/// After the user requests cancellation, the Running update must remain in the pending status. However, once the request is successfully processed, the “canceling” status will no longer be displayed.
 /// @author kongweiguang
 #[test]
 fn cancellation_status_waits_for_receipt_without_overwriting_real_success() {
@@ -152,7 +152,7 @@ fn cancellation_status_waits_for_receipt_without_overwriting_real_success() {
     );
 }
 
-/// Unknown 必须保留原运行、步骤和目标直到人工核对；明确失败不应被额外拦截。
+/// The “Unknown” status should remain unchanged until it is manually verified. Any confirmed failures should not be intercepted additionally.
 ///
 /// @author kongweiguang
 #[test]

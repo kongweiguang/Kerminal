@@ -1,4 +1,4 @@
-//! 主题、界面外观与工作台背景的原生控件。
+//! Native controls for theme, interface appearance, and workbench background.
 //!
 //! @author kongweiguang
 
@@ -30,8 +30,8 @@ use gpui_kit::{
     px,
 };
 
-/// 表单字段覆盖 Kit 默认工作台表面，保留原输入实体、校验与焦点行为。
-/// 使用语义字段表面可在浅深色及壁纸衬底上保持同样稳定的阅读层级。
+/// Form fields override the Kit default workbench surface, keeping the original input entities, validation, and focus behavior.
+/// Using the semantic field surface keeps the same stable reading hierarchy over light/dark themes and wallpaper backdrops.
 ///
 /// @author kongweiguang
 pub(super) fn settings_input(
@@ -45,7 +45,7 @@ pub(super) fn settings_input(
         .font_weight(gpui_kit::FontWeight::NORMAL)
 }
 
-/// 设置页安静按钮只使用中性 hover；默认 Kit Ghost 的强调底色会把普通按钮误画成选中页。
+/// Quiet settings buttons only use neutral hover; the default Kit Ghost accent background would paint ordinary buttons as the selected page.
 ///
 /// @author kongweiguang
 pub(super) fn settings_ghost_variant(
@@ -58,7 +58,7 @@ pub(super) fn settings_ghost_variant(
         .active(theme.surface_hover())
 }
 
-/// 外观设置互斥选项的通用静态规格，避免密度、背景效果与铺放方式各维护一份重复结构体。
+/// Generic static spec for mutually exclusive appearance options, avoiding density, background-effect, and tiling each maintaining a duplicate struct.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -144,7 +144,7 @@ const BACKGROUND_FIT_CHOICES: [ChoiceSpec<BackgroundFit>; 3] = [
     },
 ];
 
-/// 将一组互斥外观规格渲染为等权卡片，统一文案、选中态与点击回写。
+/// Render a group of mutually exclusive appearance specs as equal-weight cards with unified copy, selected state, and click write-back.
 ///
 /// @author kongweiguang
 fn settings_choice_cards<T: Copy + PartialEq + 'static>(
@@ -186,8 +186,8 @@ fn settings_choice_cards<T: Copy + PartialEq + 'static>(
 }
 
 impl PreferencesPanel {
-    /// MCP 应用占用同一 CAS 基线时锁定其它表单；普通保存中继续保留连续输入体验。
-    /// 加载、只读恢复、冲突与未知写入结果也必须阻止新提交。
+    /// Lock other forms while an MCP application occupies the same CAS baseline; ordinary saving keeps the continuous input experience.
+    /// Loading, read-only recovery, conflict, and unknown-write outcomes must also block new submissions.
     ///
     /// @author kongweiguang
     pub(super) fn settings_controls_locked(&self) -> bool {
@@ -203,8 +203,8 @@ impl PreferencesPanel {
             })
     }
 
-    /// 外观面板采用限宽单列分层（基础外观与配色 / 主页面背景），并保持直接子项索引
-    /// 与搜索跳转 `scroll_index`（0 = 基础外观，1 = 主页面背景）严格对齐。
+    /// The appearance panel uses a width-limited single-column hierarchy (base appearance & palette / main page background), keeping direct child indexes
+    /// strictly aligned with the search-jump `scroll_index` (0 = base appearance, 1 = main page background).
     ///
     /// @author kongweiguang
     pub(super) fn render_appearance(
@@ -343,7 +343,7 @@ impl PreferencesPanel {
             .into_any_element(),
         ];
 
-        // index 0：页头 + 基础外观与配色分组，确保首次打开或搜索外观/语言时落在顶部。
+        // index 0: page header + base appearance and palette group, ensuring first open or appearance/language searches land at the top.
         let basic_section = settings_block()
             .gap(theme.metrics.section_gap)
             .child(settings_page_header(
@@ -431,7 +431,7 @@ impl PreferencesPanel {
                                                 SettingsGridGap::Compact,
                                                 false,
                                             ),
-                                            // 始终保留一行固定说明，避免拖动透明度滑块跨越 99% / 100% 时下方区块来回跳动。
+                                            // Always keep a fixed line of explanation, avoiding the blocks below jumping back and forth when the opacity slider crosses 99% / 100%.
                                             Some(crate::locale::text(
                                                 "窗口透明度低于 100% 时生效。",
                                                 "Takes effect when window opacity is below 100%.",
@@ -443,7 +443,7 @@ impl PreferencesPanel {
                     ),
             );
 
-        // index 1：主页面背景分组，保持搜索命中 `settings-background-panel` 的精确滚动位置。
+        // index 1: main page background group, keeping the exact scroll position for search hits on `settings-background-panel`.
         let background_section = settings_block()
             .gap(theme.metrics.gap)
             .child(settings_section_heading(
@@ -578,7 +578,7 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 设置暂未成功读取时显示错误或加载进度，不构造虚假的默认表单。
+    /// Show error or loading progress when settings have not been read successfully, never constructing a fake default form.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn render_settings_loading(
@@ -611,7 +611,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 输入修改后立即更新格式/冲突问题，让错误在保存之前显示。
+/// Update format/conflict problems immediately after input changes, surfacing errors before saving.
 impl PreferencesPanel {
     /// @author kongweiguang
     pub(super) fn refresh_settings_issues(&mut self) {
@@ -621,7 +621,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 已由内容宽度断点选定列数后再顺序分行，避免子控件最小宽度决定列数并裁切内容。
+/// Distribute rows in order only after the content-width breakpoint decides the column count, avoiding child minimum widths deciding columns and cropping content.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -630,7 +630,7 @@ pub(super) enum SettingsGridGap {
     Standard,
 }
 
-/// 顺序分行并填充空槽以保留固定列宽；末行不扩展单元格，也不改变阅读顺序。
+/// Distribute rows in order and pad empty slots to keep fixed column widths; the last row neither expands cells nor changes reading order.
 ///
 /// @author kongweiguang
 pub(super) fn settings_grid_rows(
@@ -693,7 +693,7 @@ pub(super) fn settings_choice_variant_fill(fill: gpui_kit::Hsla) -> gpui_kit::Hs
     fill.alpha((fill.a / 0.2).min(1.0))
 }
 
-/// 将百分比标签与当前值并排呈现，保留 Kit 滑块的键鼠行为。
+/// Present the percentage label next to the current value, keeping the Kit slider's keyboard and mouse behavior.
 ///
 /// @author kongweiguang
 fn percentage_control(
@@ -731,7 +731,7 @@ fn percentage_control(
                 ),
         )
         .child(
-            // 直接消费 kit.rs 投影的 slider_bar 与白色 slider_thumb，避免页面覆写把圆钮糊成轨道同色。
+            // Directly consume the slider_bar and white slider_thumb projected by kit.rs, avoiding page overrides blurring the knob into the same color as the track.
             Slider::new(slider)
                 .w_full()
                 .min_w(px(0.))
@@ -740,7 +740,7 @@ fn percentage_control(
         )
 }
 
-/// 校验项使用语义错误色，在浅深主题中保留同等可读性。
+/// Validation items use semantic error color, keeping equal readability across light and dark themes.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn issue_row(
@@ -756,7 +756,7 @@ pub(in crate::features::preferences) fn issue_row(
         .child(message.to_owned())
 }
 
-/// 兼容性未知 action 以提示色呈现，其余会阻止保存的问题继续使用错误色。
+/// Compatibility-unknown actions render in hint color; other save-blocking problems keep using error color.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn settings_issue_row(

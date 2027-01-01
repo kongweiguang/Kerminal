@@ -1,4 +1,4 @@
-//! 文件拖放复制与平台外部路径导入的纯规则测试。
+//! Pure rule-based testing of file copy via drag-and-drop, as well as import from external paths on the platform.
 //!
 //! @author kongweiguang
 
@@ -17,14 +17,14 @@ use super::{
 };
 use crate::features::files::action_test_support as support;
 
-/// 构造绑定稳定主机身份的 POSIX endpoint，覆盖路径语义不依赖测试宿主系统。
+/// Construct a POSIX endpoint that binds to a stable host identity, covering path semantics without relying on the test host system.
 ///
 /// @author kongweiguang
 fn remote(host_id: &HostId, path: &str) -> FileEndpoint {
     FileEndpoint::remote(host_id.clone(), path).expect("valid remote fixture path")
 }
 
-/// 共用复制入口必须保留 POSIX 名称；只有无法落入目标文件系统时才禁用，不能按宿主拒绝远端复制。
+/// The shared replication entry must retain a POSIX name. It is disabled only when it cannot be assigned to the target file system. Remote replication cannot be rejected based on the host's settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -75,7 +75,7 @@ fn posix_backslash_copy_obeys_destination_platform() {
     }
 }
 
-/// 放行合法 POSIX 字符不能放宽条目身份约束，伪造显示名称仍不得进入传输请求。
+/// Legal POSIX characters are not allowed to be relaxed in entry restrictions. Spoofed display names still cannot be used in transmission requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -93,7 +93,7 @@ fn posix_copy_still_rejects_mismatched_entry_names() {
     );
 }
 
-/// 构造最小文件行快照，使测试集中验证拖放边界而非列表投影细节。
+/// Construct a snapshot of the smallest file rows, so that testing can focus on verifying the drag-and-drop boundaries rather than the details of list projections.
 ///
 /// @author kongweiguang
 fn entry(endpoint: FileEndpoint, name: &str, kind: FileEntryKind) -> FileEntry {
@@ -109,7 +109,7 @@ fn entry(endpoint: FileEndpoint, name: &str, kind: FileEntryKind) -> FileEntry {
     }
 }
 
-/// 显式绑定目录端点与列表端点的共同生命周期，避免测试闭包无法表达返回借用关系。
+/// Explicitly bind the common lifecycle of directory endpoints and list endpoints, to avoid issues where testing closures cannot accurately reflect the borrowing relationship.
 ///
 /// @author kongweiguang
 fn directory_snapshot<'a>(
@@ -126,7 +126,7 @@ fn directory_snapshot<'a>(
     }
 }
 
-/// 拖动到来源目录本身时应被拒绝，避免生成覆盖自身的无效队列任务。
+/// Dragging into the source directory itself should be rejected, to prevent the creation of invalid queue tasks that overwrite existing files.
 ///
 /// @author kongweiguang
 #[test]
@@ -145,7 +145,7 @@ fn rejects_same_parent_copy() {
     );
 }
 
-/// 目录不能复制到自身或它的后代，避免队列持续读取并写入同一棵树。
+/// The directory cannot be copied to itself or its descendants. This prevents the queue from continuously reading from and writing to the same tree.
 ///
 /// @author kongweiguang
 #[test]
@@ -165,7 +165,7 @@ fn rejects_directory_drop_into_own_descendant() {
     );
 }
 
-/// 远端跨主机复制保留双方 HostId，不能把“不同连接”误判为同目录。
+/// Remote cross-host replication retains both parties’ HostIDs. It prevents the mistake of treating “different connections” as belonging to the same directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -186,7 +186,7 @@ fn accepts_copy_between_distinct_hosts() {
     );
 }
 
-/// 拖放资格必须同时满足跨面板、目录已加载且当前没有任务入队。
+/// To be eligible for dragging and dropping, it is necessary that the panel is cross-panel compatible, the directory has been loaded into memory, and there are no tasks pending submission at the moment.
 ///
 /// @author kongweiguang
 #[test]
@@ -280,7 +280,7 @@ fn rejects_same_side_busy_and_unloaded_internal_drop() {
     ));
 }
 
-/// 释放时再次验证 FilesPane 身份，即使其他实体的路径和代次完全相同也不能接收拖动。
+/// When released, the identity of FilesPane is verified again. Even if the path and generation of other entities are exactly the same, they cannot be dragged.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -319,7 +319,7 @@ fn release_rejects_a_different_pane_with_identical_directories(app: &mut gpui_ki
     });
 }
 
-/// 符号链接保持不可拖传，避免一次看似普通的拖动触发链接跟随。
+/// Symbolic links cannot be dragged around. This prevents the link from being followed simply due to a seemingly ordinary drag operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -339,7 +339,7 @@ fn rejects_symbolic_link_transfer() {
     );
 }
 
-/// 外部系统路径只能进入已加载的远端或容器目录，不能把普通本机目录拖成队列任务。
+/// The external system path can only be used to access already loaded remote or container directories. It is not possible to drag ordinary local directories into the queue for processing.
 ///
 /// @author kongweiguang
 #[test]
@@ -386,7 +386,7 @@ fn allows_external_paths_only_for_ready_remote_targets() {
     ));
 }
 
-/// 本机文件可在两个不同目录之间拖放，随后由既有 TransferService 执行复制。
+/// Files on this device can be dragged between two different directories, and the transfer process is then carried out by the TransferService.
 ///
 /// @author kongweiguang
 #[test]
@@ -412,7 +412,7 @@ fn accepts_local_copy_between_distinct_directories() {
     );
 }
 
-/// 同目录拖放没有有效复制结果，避免向队列提交必然冲突或空操作。
+/// Drag-and-drop within the same directory does not result in any valid copies. Avoid submitting such operations, as this can lead to conflicts or empty results.
 ///
 /// @author kongweiguang
 #[test]
@@ -434,7 +434,7 @@ fn rejects_local_copy_into_same_parent() {
     );
 }
 
-/// 本机目录不能拖入自身后代，避免递归把新生成的数据当成源继续复制。
+/// The local directory cannot be dragged into its own descendants. This prevents recursive copying of newly generated data as if it were source data.
 ///
 /// @author kongweiguang
 #[test]
@@ -459,7 +459,7 @@ fn rejects_local_directory_copy_into_own_descendant() {
     );
 }
 
-/// 释放时来源或目标目录已换代、正在加载或列表仍指向旧路径，都必须要求重新拖放。
+/// When releasing a resource, if the source or target directory has been replaced, is still being loaded, or the list points to an old path, re-draging the resource is necessary.
 ///
 /// @author kongweiguang
 #[test]
@@ -501,7 +501,7 @@ fn rejects_stale_source_and_target_directory_snapshots() {
     ));
 }
 
-/// 拖动保留按下时的多选快照；之后切换选择或浏览目标不会改写已发出的载荷。
+/// Drag to retain the multiple-selected snapshots when you press the button; subsequently, switching between selections or browsing the target will not overwrite the already issued payloads.
 ///
 /// @author kongweiguang
 #[test]
@@ -537,7 +537,7 @@ fn keeps_selected_entries_frozen_while_panel_selection_changes() {
     assert_eq!(drag.selected_count(), 2);
 }
 
-/// 多选拖放遇到失败项目时仍提交有效项，同时把拒绝原因留给用户；全失败时不伪造任务。
+/// If the multi-selection drag-and-drop operation fails for certain items, only the valid items will be submitted. The reason for rejection is left to the user to decide. In the case of all tasks failing, no tasks will be generated.
 ///
 /// @author kongweiguang
 #[test]
@@ -582,7 +582,7 @@ fn mixed_selection_queues_valid_items_and_preserves_failure_feedback() {
     assert_eq!(failed_plan.issues.len(), 1);
 }
 
-/// 菜单与工具栏使用同一计划：无效目标拒绝入队，混合选区保留可复制项及拒绝原因。
+/// The menu and toolbar use the same rules. Invalid entries are rejected from being added to the queue. Mixed selection modes allow retaining items that can be copied, while rejecting those with invalid reasons.
 ///
 /// @author kongweiguang
 #[test]
@@ -619,7 +619,7 @@ fn copy_plan_rejects_same_directory_and_keeps_safe_mixed_selection() {
     assert!(issues[0].contains("folder"));
 }
 
-/// 树选中的父目录不可复制时，内部拖放仍提交安全子项；外部拖出保留原折叠根项。
+/// When the parent directory selected for copying cannot be copied, the internal drag-and-drop operation still creates a secure sub-item. The original folded root item remains intact after being dragged out.
 ///
 /// @author kongweiguang
 #[test]

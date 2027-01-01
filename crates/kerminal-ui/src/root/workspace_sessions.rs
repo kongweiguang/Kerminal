@@ -1,4 +1,4 @@
-//! 恢复持久化工作区，并把已建立的终端资源接入 Root 运行态。
+//! Restore the persistent workspace and connect the established terminal resources to the Root operating state.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,7 @@ use crate::features::workspace_controller::{
     WorkspaceRestoreFailure, WorkspaceRestoreItemId,
 };
 
-/// 供 operations/UI owner 使用的资源预留回执；ID 与恢复代次在 Root 内一次生成。
+/// A resource reservation receipt for use by the operations/UI owner; the ID and recovery generation are generated once within the Root.
 pub(super) struct WorkspaceTerminalReservation {
     pub tab_id: TabId,
     pub pane_id: PaneId,
@@ -54,8 +54,10 @@ pub(super) struct WorkspaceTerminalReservation {
 }
 
 impl RootView {
-    /// 先登记稳定 pane 身份并返回唯一代次，避免并行功能各自维护临时 session registry。
-    /// 工作台验收仅在准入被拒时记录状态标签与操作身份，不输出工作区内容或改变返回路径。
+    /// First, register the stable generation identity and return to the unique generation to avoid
+    /// parallel functions maintaining their own temporary session registries. The workbench
+    /// acceptance only records status tags and operation identities when admission is denied,
+    /// without outputting workspace content or changing the return path.
     ///
     /// @author kongweiguang
     pub(super) fn reserve_new_workspace_terminal_tab(
@@ -72,8 +74,10 @@ impl RootView {
                 "The workspace is still loading. Try creating a terminal again shortly.",
             ));
         }
-        // 已结束失败且没有 session/orphan 的分屏候选只剩界面占位；先精确丢弃，
-        // 否则一个不存在资源回执的失败项会永久拒绝新终端。
+        // The split pane candidates that have been abandoned and no longer exist are left with only
+        // placeholder positions. They should be discarded precisely at this stage; otherwise, a
+        // failure due to the absence of a resource receipt will permanently prevent new terminals
+        // from connecting.
         self.discard_unresourced_failed_split_candidate(cx);
         let Some(controller) = self.workspace_controller.as_ref() else {
             return Err(crate::locale::text(
@@ -137,8 +141,10 @@ impl RootView {
     }
 }
 
-/// 首次载入时投影持久活动的非终端标签；扩展类型交由窗口内容宿主恢复，不推断终端能力。
-/// 这避免异步恢复覆盖启动期间的显式导航；资源仍由原 TabId 的文件恢复流程拥有，不创建会话或猜目标。
+/// When loading for the first time, persistent non-terminal tags are projected; the extension type
+/// is handled by the window content host, without inferring terminal capabilities. This prevents
+/// asynchronous recovery from overwriting explicit navigation during startup; resources remain
+/// under the original TabId’s file recovery process, without creating sessions or guessing targets.
 ///
 /// @author kongweiguang
 fn initial_workspace_file_center_panel(
@@ -164,11 +170,14 @@ fn initial_workspace_file_center_panel(
     }
 }
 
-/// 从缺失或已加载文档建立同一套 typed reducer/runtime；无效或不支持版本保持只读。
+/// A new typed reducer/runtime is created from the missing or already loaded documents. Invalid or unsupported versions remain read-only.
 impl RootView {
-    /// 保留仓储分类并只为有效 v3 创建恢复状态；活跃 pane 首次获得真实画布尺寸后才启动恢复 PTY。
-    /// 活动文件标签仅恢复既有中央投影，启动期间的显式导航优先，不在此另建文件资源或改绑目标。
-    /// 扩展标签只排入所属窗口的恢复回调，未激活标签继续保留纯数据状态。
+    /// Retain the existing storage classification, and only create recovery states for valid v3
+    /// versions. The recovery process for active files only starts after the active panel receives
+    /// the actual canvas size. Existing central projection settings are retained. Explicit
+    /// navigation during startup is prioritized; no additional file resources are created, nor are
+    /// any targets redefined. Extended tags are only processed in the recovery callbacks of their
+    /// respective windows. Unactivated tags remain in a pure data state.
     ///
     /// @author kongweiguang
     pub(super) fn install_workspace_load(
@@ -258,13 +267,13 @@ impl RootView {
         }
         self.refresh_workspace_views(cx);
 
-        // 只有活动 tab 的 Restoring 画布首帧测量会进入恢复；隐藏 pane 保持无资源的 RestorePending。
+        // Only the first frame of the “Restoring” operation, which is displayed in the active tab, will be processed during restoration. The hidden pane remains in the “RestorePending” state, without any resource consumption.
         self.restore_active_plugin_tab(cx);
     }
 
-    /// 仅在首次工作区载入后且窗口仍由启动焦点拥有时提交既有 pane 焦点意图；不创建或重连 session。
+    /// The intention of the existing pane focus is only submitted after the workspace is loaded for the first time, and the window is still under the control of the initial focus. No session is created, nor does a reconnection occur.
     ///
-    /// 延至下一帧检查窗口和 Root 状态，让载入期间发生的导航、模态、退出或失焦自然否决自动聚焦。
+    /// Wait until the next frame to check the window and the Root state, so that any navigation, modal states, exits, or blurs that occur during the loading process naturally prevent automatic focusing.
     ///
     /// @author kongweiguang
     pub(super) fn request_startup_workspace_focus(
@@ -329,9 +338,13 @@ impl RootView {
         .detach();
     }
 
-    /// 仅在尚未提交宿主收尾时解析目标；PTY 尺寸在解析完成后读取最新测量值，避免捕获隐藏 pane 的默认网格。
-    /// 首次预留的 Profile 解析会推进恢复代次，须精确转交既有聚焦意图；历史恢复不新增或重建焦点请求。
-    /// 验收 probe 标记也只随完全匹配的 fresh reservation generation 前移，迟到的普通恢复不能继承它。
+    /// The target is only resolved when the host cleanup has not been completed yet. The PTY size
+    /// is read from the latest measurements after resolution, to avoid capturing the default grid
+    /// of hidden panes. The first resolution of the Profile will advance the generation level; it
+    /// is necessary to accurately transfer the existing focus intentions. Historical recoveries do
+    /// not add or reconstruct focus requests. The acceptance probe markers are also only advanced
+    /// with a completely matching fresh reservation generation; late ordinary recoveries cannot
+    /// inherit them.
     ///
     /// @author kongweiguang
     pub(super) fn restore_workspace_pane(
@@ -397,7 +410,7 @@ impl RootView {
         let services = self.services.clone();
         let executor = services.executor.clone();
         let resolve_cancellation = cancellation.clone();
-        // 冻结启用视图在投递前捕获，恢复期间插件启停变化不会让同一批 pane 部分创建。
+        // The "Frozen Enable View" option captures the state of the view before it is delivered. During the recovery process, changes in the plugin’s status will not cause some of the panes to be recreated.
         let plugins = services.plugins.clone();
 
         cx.spawn(async move |this, cx| {
@@ -432,7 +445,7 @@ impl RootView {
                     root.complete_pending_workspace_close_after_restore_ack(&pane_id, cx);
                     return;
                 }
-                // 解析尚未创建 PTY；停止后只把当前回执记为取消，不再进入资源创建管线。
+                // The parsing has not been created yet. After stopping, only the current receipt will be marked as canceled, and no further steps will be taken to create resources.
                 let resolved = if root.host_shutdown_requested && matches!(&resolved, Ok(Ok(_))) {
                     Ok(Err((
                         WorkspaceRestoreFailure::Cancelled,
@@ -518,8 +531,10 @@ impl RootView {
         .detach();
     }
 
-    /// 复用中央工作区投影判断 tab 可见性；split layout 的叶 pane 共享 tab 状态，不自行猜 active pane。
-    /// 该判定也供终端输入绑定启动使用，后台恢复不应仅因 session Ready 就创建隐藏 writer。
+    /// Reuse the central workspace's projection judgment for determining tab visibility; the leaf
+    /// panes of the split layout share tab states, without automatically guessing which pane is
+    /// active. This judgment can also be used for terminal input binding and startup. The
+    /// background restoration should not create hidden writers simply because the session is ready.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_tab_is_visible(&self, tab_id: &TabId) -> bool {
@@ -531,7 +546,7 @@ impl RootView {
                 == Some(tab_id)
     }
 
-    /// 中央区返回终端时为当前递归布局中的 panes 补读；最多只刷新实际可见的一组终端。
+    /// When returning to the central area, the panes in the current recursive layout are read again; only the actual visible group of terminals is refreshed.
     ///
     /// @author kongweiguang
     pub(super) fn request_visible_workspace_snapshots(&mut self, cx: &mut Context<RootView>) {
@@ -558,10 +573,15 @@ impl RootView {
         }
     }
 
-    /// 对指定 pane 读取引擎当前视口；绑定尚未安装时保留 dirty，由安装回调补读且不回写 offset。
-    /// 重连中保留旧帧；已有合并的刷新信号则补读一次，避免 watch 合并生命周期和新提示符输出时漏帧。
-    /// 隐藏后的迟到结果只标记画面待刷新，不能消耗返回时用于重绑的首次冲突机会。
-    /// 尺寸失效或主/备用屏等拓扑变化后的有效快照才重查搜索；复制模式仅在同代快照确认后恢复跨视口操作。
+    /// Read the current viewport of the specified pane; retain the dirty state when the binding is
+    /// not yet installed. The offset will be read again by the installation callback, but no write
+    /// operation will be performed. Retain the old frames during reconnection. If there are already
+    /// merge signals, read the data once to avoid missing frames during the merge lifecycle and
+    /// when the new prompt output occurs. After hiding, only the results that are delayed are
+    /// marked as pending refresh, and they cannot consume the first chance for reconnection when
+    /// returning data. Only valid snapshots after topology changes such as size failures or
+    /// main/spare screens are rechecked and searched. The copy mode can only resume cross-viewport
+    /// operations after confirming that the snapshot is of the same generation.
     ///
     /// @author kongweiguang
     pub(super) fn request_workspace_pane_snapshot(
@@ -594,7 +614,7 @@ impl RootView {
             Ok(None) => return,
             Err(_) => return,
         };
-        // 在 spawn 前冻结确认水位：本次读取启动后若又有选择 ACK，结果不得撤销那条更新的确认。
+        // Freeze the water level before spawning: If further ACKs are selected after this process begins, the updated confirmation cannot be revoked.
         let selection_target = super::terminal_tools_runtime::selection_reconcile_target(
             self,
             self.workspace_tools.get(&session_id),
@@ -762,7 +782,7 @@ impl RootView {
                     if follow_up {
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     } else if recoverable_conflict {
-                        // 首个 generation 冲突来自生命周期切换；静默重绑一次，不把内部 CAS 竞态弹给用户。
+                        // The first race condition arises from the switch between different lifecycle states. Rebind the system silently, without causing any user-side CAS race conditions.
                         root.request_snapshot_binding_reconcile(
                             tab_id.clone(),
                             pane_id.clone(),
@@ -780,10 +800,14 @@ impl RootView {
         .detach();
     }
 
-    /// 资源首帧就绪后同步完整工作区；本机临时容器用精确运行态身份通过 UI snapshot 校验，随后仍由 CAS 投影剔除。
-    /// 激活决策由调用方按创建时基线提供。
-    /// 分屏的目标和标题属于 pane；共享 tab 元数据不参与子 pane 身份判断。
-    /// 新建 tab 的硬同步失败会转入现有 orphan close 重试 owner；延迟资源操作仍由原 pane 持有。
+    /// After the first frame of the resource is ready, the entire workspace is synchronized. The
+    /// temporary container on this machine uses an exact running state identity for verification
+    /// through UI snapshots. After that, it will still be removed by CAS projection. The activation
+    /// decision is determined by the caller based on the baseline provided at creation time. The
+    /// target and title of the split pane belong to the pane itself; the shared tab metadata does
+    /// not participate in determining the sub-pane identity. If the hard synchronization of a new
+    /// tab fails, it will be transferred to the existing orphan tab for retry by the owner. Delayed
+    /// resource operations are still held by the original pane.
     ///
     /// @author kongweiguang
     pub(super) fn persist_ready_workspace_pane(
@@ -854,8 +878,10 @@ impl RootView {
             return;
         }
 
-        // 本机容器没有可持久 WorkspaceTargetRef；只在 runtime 的 transient 与完整 Container target
-        // 同时吻合 persisted container id 时借用现有 pane owner 流程，不合成可恢复的本机 shell 目标。
+        // The local container does not have a persistent WorkspaceTargetRef. It only borrows the
+        // existing pane owner process when both the transient and complete Container targets match
+        // the persistent container ID during runtime. No recoverable local shell target is created
+        // in this process.
         let transient_local_container_id = if runtime_pane.transient
             && pane.mode == WorkspacePaneMode::Container
             && pane.target.is_none()
@@ -1041,10 +1067,12 @@ impl RootView {
     }
 }
 
-/// 判断已恢复 tab 中的 pane 是否仍是当前运行态所绑定的精确快照成员。
+/// Determine whether the pane in the restored tab is still a precise snapshot member bound to the current running state.
 ///
-/// 同一终端 tab 可以包含不同主机的分屏，因此 tab 级标题和 machine_id 不能用于
-/// 判断子 pane；这里保留 pane 持久行精确比较，并核对 tab 身份、完整布局与成员关系。
+/// The same terminal tab can contain split panes of different hosts. Therefore, the tab-level title
+/// and machine_id cannot be used to determine the sub-panes. Here, the pane is retained for
+/// persistent comparison, and the tab identity, complete layout, and member relationships are
+/// verified.
 ///
 /// @author kongweiguang
 fn ready_workspace_pane_matches_snapshot(
@@ -1069,9 +1097,9 @@ fn ready_workspace_pane_matches_snapshot(
         )
 }
 
-/// 记录目标解析或 Root open 同步拒绝；已发布 pane 保留重试，未发布的新建 Tab 则精确回滚 reservation。
+/// Record the failure to synchronize target resolution or Root open; published panes will be retained for retrying, while unpublished new tabs will be rolled back precisely.
 impl RootView {
-    /// 当前失败仍更新 pane/controller 账目；未发布创建清理后保留错误提示，停止期间不覆盖宿主原错。
+    /// The current failure still updates the pane/controller accounts; no errors are reported after cleanup. During the suspension period, the original errors of the host will not be overwritten.
     ///
     /// @author kongweiguang
     fn mark_workspace_pane_restore_failed(
@@ -1115,10 +1143,12 @@ impl RootView {
     }
 }
 
-/// 把恢复回执记入真实运行态与 controller，和是否显示普通错误解耦，停止期间也不能跳过资源账目。
+/// Separate the process of recording recovery receipts from those related to the actual operation state and the controller. Also, ensure that whether ordinary errors are displayed or not is not affected by this process. Resources cannot be skipped during the suspension period.
 ///
-/// 恢复失败在标记 `RestoreFailed` 后同步将最终 `visible_message` 写入对应 pane 运行态 `status`，
-/// 避免多 pane 并发恢复失败时每个 pane 只展示泛化失败文案。
+/// Recovery failed. After marking it as `RestoreFailed`, the system will eventually write
+/// `visible_message` into the corresponding pane’s running state at `status`. This prevents
+/// multiple panes from experiencing simultaneous recovery failures, ensuring that only a general
+/// failure message is displayed for each pane.
 ///
 /// @author kongweiguang
 fn record_workspace_restore_failure(
@@ -1158,8 +1188,10 @@ fn record_workspace_restore_failure(
     if let Some(controller) = controller.as_deref_mut()
         && let Some(tab_id) = runtime.pane(pane_id).map(|pane| pane.tab_id.clone())
     {
-        // 目标解析等前置失败同样要结束分屏候选；只在 pane/tab 精确匹配时写回，
-        // 普通恢复失败不会影响其它资源操作。
+        // If pre-processing tasks such as target resolution fail, the split pane operation should
+        // also be terminated. Only when there is an exact match between pane/tab names will the
+        // data be written back. Failure in normal recovery operations will not affect other
+        // resource operations.
         controller.fail_pending_create_pane(&tab_id, pane_id, failure);
     }
     if let Some(controller) = controller
@@ -1175,8 +1207,9 @@ fn record_workspace_restore_failure(
     visible_message
 }
 
-/// 将应用错误压缩为工作区恢复状态机的稳定失败类别；取消保留可重试取消语义。
-/// 打开与恢复两条路径共用同一映射，避免错误码到失败类别的理解出现分叉。
+/// Compress application errors into stable failure categories for the workspace recovery state
+/// machine; cancel the retention of retryable semantics. Use the same mapping for both recovery and
+/// restoration paths to avoid confusion in understanding error codes and failure categories.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_restore_failure_for_code(code: PublicErrorCode) -> WorkspaceRestoreFailure {
@@ -1187,8 +1220,9 @@ pub(super) fn workspace_restore_failure_for_code(code: PublicErrorCode) -> Works
     }
 }
 
-/// 将冻结的 pane target 映射到唯一的终端打开策略，并保留运行态实际连接目标。
-/// 插件托管主机通过 `plugin_hosts` 重新调用 `host.open`，不从持久文档还原凭证。
+/// Map the frozen pane target to a unique terminal opening policy, while maintaining the actual
+/// connection target in a running state. The plugin-host calls `host.open` again through
+/// `plugin_hosts`, without restoring credentials from persistent documents.
 ///
 /// @author kongweiguang
 async fn resolve_workspace_open_target(
@@ -1224,8 +1258,11 @@ async fn resolve_workspace_open_target(
                 AppError::unsupported("容器终端不能恢复为 tmux attach"),
             ));
         }
-        // 容器 exec 经 SSH 会话执行，恢复前先按冻结主机类型与工具视图拒绝，
-        // 避免禁用后仅凭保存的容器目标重开远端资源。已有本地容器会话的关闭/回收不走这里。
+        // The container exec is executed through the SSH session. Before restoration, it is
+        // necessary to reject the request based on the type of frozen host and tool view. This
+        // prevents the remote resources from being re-enabled solely based on the saved container
+        // target after disabling. Closing/reclaiming local container sessions does not affect this
+        // process.
         container_restore_gate(
             frozen_host_type_enabled(plugins, "ssh"),
             frozen_tool_enabled(plugins, "containers"),
@@ -1259,8 +1296,10 @@ async fn resolve_workspace_open_target(
 
     let target = resolve_workspace_target(profiles, hosts, plugin_hosts, pane, cancel).await?;
     if let Some(binding) = pane.tmux_binding.as_ref() {
-        // 只有 tmux 工具启用才重开 attach；本地目标不触发 SSH 门禁，远端仍由上面的
-        // resolve_workspace_target 负责。禁用时保留原标签和状态供重新启用后重试。
+        // The attach operation will only be reopened if the tmux tool is enabled. The local target
+        // does not trigger any SSH gate operations, and the remote target is still managed by
+        // resolve_workspace_target. If disabled, the original tags and states will be retained for
+        // retrying when the feature is re-enabled.
         tmux_restore_gate(frozen_tool_enabled(plugins, "tmux"))?;
         let (host_id, profile_id) = match pane.target.as_ref() {
             Some(WorkspaceTargetRef::Local { profile_id }) => (
@@ -1304,9 +1343,9 @@ async fn resolve_workspace_open_target(
     Ok((WorkspaceTerminalOpenKind::Direct(target.clone()), target))
 }
 
-/// 按冻结 v3 中的 profile/host/socket 字段匹配目标，避免把含 `|` 的合法标识当成分隔符。
+/// Match the target based on the profile/host/socket fields as defined in v3. Avoid treating legitimate identifiers containing `|` as separators.
 ///
-/// `target_ref` 是需要原样保留的旧外部标识；目标身份由 pane 与 binding 的结构化字段表达。
+/// `target_ref` is the old external identifier that needs to be retained as it is; the target identity is represented by the structured fields of the “panel” and “binding”.
 fn tmux_binding_matches_target(
     pane: &WorkspaceSessionPane,
     binding: &WorkspaceTmuxBinding,
@@ -1331,7 +1370,7 @@ fn tmux_binding_matches_target(
         && binding.socket_path.as_deref() == target.socket_path.as_deref()
 }
 
-/// 只从 workspace 的 argv 组装 container exec；workdir 通过 POSIX 单引号转义应用。
+/// The container is executed by assembling the argv from the workspace. The workdir is represented using POSIX single quotes.
 fn container_exec_command(
     pane: &WorkspaceSessionPane,
     workdir: Option<&str>,
@@ -1371,9 +1410,9 @@ fn container_exec_command(
     Ok(command)
 }
 
-/// 协议禁用时把恢复目标归入现有不可用类别；原标签、布局和持久材料仍由工作区保留。
+/// When the protocol is disabled, the recovery targets are classified as currently unavailable categories; the original tags, layout, and persistent materials are still retained by the workspace.
 ///
-/// 与“主机缺失”区分开，避免把插件启停误判成配置被删除；调用方仍按原失败项展示重试。
+/// To distinguish this issue from “host missing”, it’s important to avoid misinterpreting the plugin being disabled as a result of configuration deletion. The caller will still be presented with the same error message indicating failure.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn workspace_protocol_disabled(
@@ -1392,9 +1431,9 @@ pub(in crate::root) fn workspace_protocol_disabled(
     )
 }
 
-/// 插件单元禁用时沿用不可用目标分类；文案明确原标签和状态仍保留，重新启用后可按原目标重试。
+/// When the plugin unit is disabled, it still uses the “unavailable” category for classification. The original tags and status remain unchanged. Once enabled again, the system can attempt to achieve the same goals as before.
 ///
-/// 复用同一失败映射风格，避免容器/tmux 启停被误报成目标配置被删除。
+/// Reuse the same failure mapping mechanism to prevent false reports of container/TMux termination or start-ups, which might lead to the assumption that the target configuration has been deleted.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn workspace_unit_disabled(
@@ -1406,27 +1445,27 @@ pub(in crate::root) fn workspace_unit_disabled(
     )
 }
 
-/// 冻结主机类型启用查询；未注册主机类型代表独立界面或轻量测试未装配目录，沿用原有放行行为。
+/// The "Frozen Host Type" option can be used for querying. Host types that are not registered represent independent interfaces or lightweight tests that do not have a corresponding directory. Such cases will follow the original authorization rules.
 ///
-/// 生产组合根始终注入完整内置声明，因此禁用后的拒绝只依赖真实冻结状态。
+/// The production combination root always injects a complete, built-in statement. Therefore, any rejection after disabling depends solely on the actual frozen state of the object.
 ///
 /// @author kongweiguang
 fn frozen_host_type_enabled(plugins: &PluginRegistry, configuration_type: &str) -> bool {
     plugins.host_types().is_empty() || plugins.host_type_enabled(configuration_type)
 }
 
-/// 冻结工具能力启用查询；未注册工具代表独立界面或轻量测试未装配目录，沿用原有放行行为。
+/// The freezing mechanism is enabled for querying purposes. Tools that are not registered represent independent interfaces or lightweight tests that have not been incorporated into the catalog. In such cases, the original authorization rules still apply.
 ///
-/// 生产组合根始终注入完整内置声明，容器/tmux 门禁只读取真实工具启用状态。
+/// The production combination root always injects a complete built-in statement. The container/tmux gate only reads the actual tool enablement status.
 ///
 /// @author kongweiguang
 fn frozen_tool_enabled(plugins: &PluginRegistry, tool_id: &str) -> bool {
     plugins.tools().is_empty() || plugins.tool_enabled(tool_id)
 }
 
-/// 容器恢复要求 SSH 与 containers 单元同时启用；先判 SSH，使错误指向真正缺失的传输能力。
+/// For container recovery to occur, both SSH and the containers need to be enabled simultaneously. First, check SSH to determine whether there is a real issue with transmission capabilities.
 ///
-/// 只拦截新建/重开/恢复，已有本地容器会话的关闭与回收不经过目标解析。
+/// Only new sessions, re-opened sessions, and restored sessions are intercepted. The closure and reclaim of existing local container sessions do not go through the target resolution process.
 ///
 /// @author kongweiguang
 fn container_restore_gate(
@@ -1446,7 +1485,7 @@ fn container_restore_gate(
     Ok(())
 }
 
-/// tmux 绑定只在 tmux 单元启用时恢复；远端 SSH 门禁仍由目标解析负责，这里不重复。
+/// The tmux binding only resumes when the tmux session is active; the remote SSH gatekeeping is still handled by the target resolution, so there’s no need to repeat it here.
 ///
 /// @author kongweiguang
 fn tmux_restore_gate(tmux_enabled: bool) -> Result<(), (WorkspaceRestoreFailure, AppError)> {
@@ -1459,7 +1498,7 @@ fn tmux_restore_gate(tmux_enabled: bool) -> Result<(), (WorkspaceRestoreFailure,
     }
 }
 
-/// 只在冻结视图明确禁用时阻断恢复；未注入插件服务的测试与离线宿主保持原行为。
+/// It only blocks recovery when the freeze view is explicitly disabled. Tests without plugin services will follow the original behavior for offline hosts.
 fn ensure_workspace_protocol_enabled(
     hosts: Option<&HostManagementService>,
     protocol: RemoteProtocol,
@@ -1471,8 +1510,11 @@ fn ensure_workspace_protocol_enabled(
     }
 }
 
-/// 显式 local 引用解析独立本地主机；只有无引用目标可使用默认 Profile，避免模板修改改变已保存主机。
-/// 缺失 host 时保留可恢复失败，不能悄悄切换其它默认目标；插件托管目标统一重走 `host.open`。
+/// Explicit local reference resolution relies on the independent local host. Only targets without
+/// references can use the default profile, to avoid modifying already saved hosts due to template
+/// changes. In case of a missing host, a recoverable failure scenario is provided; other default
+/// targets cannot be switched silently. Plugin-managed targets must go through the `host.open`
+/// process again.
 ///
 /// @author kongweiguang
 async fn resolve_workspace_target(
@@ -1606,8 +1648,10 @@ async fn resolve_workspace_target(
     }
 }
 
-/// 冷启动恢复插件托管主机时，重新调用 `PluginHostService::open` 获取运行意图，
-/// 不在磁盘快照中读取或缓存凭据，同时按标准恢复失败映射处理取消与禁用状态。
+/// When the cold start recovery plugin manages the host, it re-calls `PluginHostService::open` to
+/// obtain the running intention. Credentials are not read from or cached in the disk snapshot. At
+/// the same time, the failed mapping is handled by canceling and disabling the corresponding
+/// states.
 ///
 /// @author kongweiguang
 async fn resolve_workspace_plugin_host_target(
@@ -1641,7 +1685,7 @@ async fn resolve_workspace_plugin_host_target(
     }
 }
 
-/// 按 HostId 精确读取连接配置；缺少连接服务或条目时不扫描/选择其它主机。
+/// Read connection configurations precisely based on HostId. If no connection services or entries are found, other hosts will not be scanned/selected for consideration.
 async fn load_workspace_host(
     hosts: Option<&HostManagementService>,
     host_id: &kerminal_domain::identity::HostId,
@@ -1672,7 +1716,7 @@ async fn load_workspace_host(
         })
 }
 
-/// 只有 local target 没有 profile 引用时，才用 v3 pane 内明示的完整启动参数重建。
+/// Only when there is a local target but no profile references, will the full startup parameters from the v3 panel be used for reconstruction.
 fn local_target_from_pane(
     pane: &WorkspaceSessionPane,
     shell: &str,
@@ -1708,14 +1752,14 @@ fn local_target_from_pane(
     })
 }
 
-/// 将输入作为 POSIX shell 单引号参数，避免 container workdir 变成可执行 shell 片段。
+/// Treat the input as a POSIX shell quote parameter, to prevent the container’s working directory from becoming an executable shell script.
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 启动恢复聚焦只在首次加载、前台终端仍由 Root 启动画面拥有时准入；不代表恢复 pane 本身自动抢焦点。
+/// The focus is only restored when loading for the first time, and the foreground terminal is still controlled by the Root screen. This does not mean that the restore pane itself automatically takes over the focus.
 ///
-/// 采样时已有用户导航、模态或更具体的 pane 意图就不新建启动请求；后续 ACK 仍由既有焦点意图校验。
+/// If there are already user navigations, modal states, or other specific panes active during sampling, no new startup requests will be generated. Subsequent acknowledgments will still be verified based on the currently active focus intention.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1728,9 +1772,9 @@ pub(super) struct StartupWorkspaceFocusGate {
     pub(super) focus_intent_pending: bool,
 }
 
-/// 把启动准入与确切活动终端目标合并为纯决策，后续仍由既有 binding/焦点意图 ACK 完成交接。
+/// Combine the admission process with the specific target of the active terminal into a pure decision-making process. The subsequent handover will still be completed by the existing binding/focus intention ACK mechanism.
 ///
-/// `active_terminal` 只由加载后的活动 tab 经 Terminal variant 校验取得；缺失 pane 焦点按显式激活语义回退到该布局首 pane。
+/// `active_terminal` is only obtained through the verification by the Terminal variant for the active tab after loading. If the focus of the missing pane is explicitly activated, the layout will revert to the first pane of that layout.
 ///
 /// @author kongweiguang
 pub(super) fn startup_workspace_terminal_focus_target(
@@ -1756,9 +1800,9 @@ pub(super) fn startup_workspace_terminal_focus_target(
     Some((tab_id.clone(), pane_id))
 }
 
-/// 首个快照 Conflict 视为生命周期换代的内部竞态，静默重绑一次；已有失败锁存时仍上报真实错误。
+/// The first snapshot with a race condition is considered an internal race condition during the lifecycle transition. It will be silently re-bound once more. If there is already a failed lock, the real error will still be reported.
 ///
-/// 这样既不让自动重连的瞬时旧 generation 变成用户提示，也避免把持续失败永久吞掉。
+/// This way, the temporary reconnection of the old generation won’t cause any user notifications, and persistent failures won’t be permanently resolved.
 ///
 /// @author kongweiguang
 fn should_recover_snapshot_conflict(

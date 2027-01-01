@@ -1,4 +1,4 @@
-//! Context inspector 的安全展示类型与 Agent 关联规则。
+//! The type of security display in the Context Inspector is associated with the rules defined by the Agent.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use kerminal_domain::{
     sessions::SessionLifecycle,
 };
 
-/// Workspace 快照和真实 pane 运行态的合并状态；损坏/缺失不会被解释成空成功。
+/// The merge status of the snapshot and the actual pane in operation; damaged/missing entries will not be interpreted as successful.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextProjectionStatus {
     NoWorkspace,
@@ -28,7 +28,7 @@ pub enum ContextProjectionStatus {
     Unavailable,
 }
 
-/// 连接目标类型是白名单枚举，避免把命令、环境变量或错误正文误当作安全元数据。
+/// The connection target type is an allowlist enumeration. This prevents commands, environment variables, or error messages from being mistaken for security metadata.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextConnectionKind {
     Terminal,
@@ -42,7 +42,7 @@ pub enum ContextConnectionKind {
     Unsupported,
 }
 
-/// 目标连接状态只描述资源生命周期，不复述基础设施错误或用户 terminal 输出。
+/// The target connection status only describes the resource’s lifecycle, without providing any information regarding infrastructure errors or user terminal outputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextConnectionStatus {
     Ready,
@@ -53,7 +53,7 @@ pub enum ContextConnectionStatus {
     Offline,
 }
 
-/// 可由 ToolRail 导航的标签页摘要；不复制文件正文或未知 workspace 原始 JSON。
+/// Tab summary that can be navigated via ToolRail; does not copy the file content or the original JSON of unknown workspaces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextTabSummary {
     pub tab_id: TabId,
@@ -63,7 +63,7 @@ pub struct ContextTabSummary {
     pub active: bool,
 }
 
-/// RDP 信息仅来自活动内容实体，不持有凭据、图像或共享目录的本地路径。
+/// The RDP information comes solely from the active content entities. It does not contain any local paths to credentials, images, or shared directories.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ContextRdpProjection {
     pub(crate) host_id: HostId,
@@ -78,7 +78,7 @@ pub(crate) struct ContextRdpProjection {
     pub(crate) shared_folder_names: Vec<String>,
 }
 
-/// 当前活动对象的目标摘要；不携带命令、认证信息或不可验证的原始配置。
+/// Summary of the target object involved in the current activity. Does not include commands, authentication information, or raw configurations that cannot be verified.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextTargetSummary {
     pub kind: ContextConnectionKind,
@@ -89,7 +89,7 @@ pub struct ContextTargetSummary {
     pub(crate) rdp: Option<ContextRdpProjection>,
 }
 
-/// 位置来源和可信度分开表达，避免把保存时的 cwd 冒充当前 shell 的实时目录。
+/// The source of the path and its credibility are displayed separately, thereby avoiding the situation where the saved CWD value is used as the current shell’s real-time directory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextLocationSource {
     LiveShellIntegration,
@@ -107,7 +107,7 @@ pub enum ContextLocationConfidence {
     Unknown,
 }
 
-/// 位置只显示可信的已知路径；没有实时来源时说明它来自持久状态或启动配置。
+/// The location column only displays valid, known paths. If there is no real-time source, it indicates that the path comes from persistent state or startup configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextLocationSummary {
     pub path: Option<String>,
@@ -115,7 +115,7 @@ pub struct ContextLocationSummary {
     pub confidence: ContextLocationConfidence,
 }
 
-/// 焦点 pane 的安全摘要；不含环境变量、命令、终端快照和 transport 凭据。
+/// The security summary of the focus pane; does not contain environment variables, commands, terminal snapshots, or transport credentials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextPaneSummary {
     pub pane_id: PaneId,
@@ -132,7 +132,7 @@ pub struct ContextPaneSummary {
     pub rows: u16,
 }
 
-/// Workspace 运行态资源数量只来自真实 Root pane/tab 映射，不从快照文本推算。
+/// The number of resources in the running state of the workspace comes only from the actual Root pane/tab mapping, and is not derived from the snapshot text.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ContextRuntimeSummary {
     pub tab_count: usize,
@@ -144,7 +144,7 @@ pub struct ContextRuntimeSummary {
     pub tmux_attached: Option<bool>,
 }
 
-/// 每个来源是否真实读取由 Root 标注；尚未采集与成功空结果保持不同状态。
+/// It is marked by Root as to whether each source has been actually accessed. Results that have not yet been collected are denoted differently from those that have been successfully retrieved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextSourceStatus {
     Available,
@@ -168,7 +168,7 @@ pub enum ContextDiagnosticSeverity {
     Error,
 }
 
-/// 诊断只由安全分类和固定说明构成，禁止透传基础设施错误或终端正文。
+/// The diagnosis consists solely of security classifications and fixed instructions. Passing through infrastructure errors or terminal text is prohibited.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextDiagnosticSummary {
     pub id: String,
@@ -177,7 +177,7 @@ pub struct ContextDiagnosticSummary {
     pub severity: ContextDiagnosticSeverity,
 }
 
-/// 发现索引状态必须区分“确实为空”和“来源尚未接入”，避免展示伪成功空列表。
+/// It is necessary to distinguish between two states of indexes: “actually empty” and “source not yet connected”. This helps prevent the display of fake empty lists.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextArtifactIndexState {
     Available,
@@ -188,7 +188,7 @@ pub enum ContextArtifactIndexState {
     Unavailable,
 }
 
-/// 可安全展示的发现项只保留白名单类别、标题和时间，不保存正文、prompt 或输出片段。
+/// Discoverable items that can be safely displayed only retain the allowlist category, title, and time. The text, prompt, or output segments are not saved.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextArtifactSummary {
     pub category: ContextArtifactCategory,
@@ -196,14 +196,14 @@ pub struct ContextArtifactSummary {
     pub observed_at: Option<String>,
 }
 
-/// Context 只呈现由可信 shell integration 事件登记的有限发现类型。
+/// The Context only displays a limited number of findings that are recorded by trusted shell integration events.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextArtifactCategory {
     Link,
     Command,
 }
 
-/// Artifact index 的数据和来源状态独立表达；Unavailable 时 entries 必须为空。
+/// The data and source status of the Artifact index are represented independently. When the value is “Unavailable”, all entries must be empty.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextArtifactIndex {
     pub state: ContextArtifactIndexState,
@@ -211,7 +211,7 @@ pub struct ContextArtifactIndex {
 }
 
 impl ContextArtifactIndex {
-    /// 当前没有真实安全索引 producer 时显式标记未接线，不把它转换为“没有发现项”。
+    /// When there is no valid security index producer available, it is explicitly marked as “unconnected”. In other words, such producers are not considered as having any items found.
     pub fn not_connected() -> Self {
         Self {
             state: ContextArtifactIndexState::NotConnected,
@@ -220,7 +220,7 @@ impl ContextArtifactIndex {
     }
 }
 
-/// Context 可展示的链接只保留安全标签和不可猜 URI 的快照内候选 ID。
+/// The links that can be displayed only retain the security tags and candidate IDs within the snapshot that cannot be guessed from the URI.
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct ContextTerminalLinkSummary {
     pub(crate) id: TerminalLinkCandidateId,
@@ -228,7 +228,7 @@ pub(crate) struct ContextTerminalLinkSummary {
     pub(crate) label: std::sync::Arc<str>,
 }
 
-/// 链接缓存身份与可见状态分开，旧候选可留作禁用展示但不可跨快照打开。
+/// The link cache separates identities from visible states. Old candidates can be displayed as disabled, but cannot be opened across snapshots.
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct ContextTerminalLinkIndex {
     pub(crate) state: ContextArtifactIndexState,
@@ -237,7 +237,7 @@ pub(crate) struct ContextTerminalLinkIndex {
 }
 
 impl fmt::Debug for ContextTerminalLinkIndex {
-    /// 快照身份包含会话 owner；诊断仅输出来源状态和条数，不泄露绑定或候选信息。
+    /// The snapshot identity includes the session owner; the diagnosis only outputs the source status and the number of items, without revealing any binding or candidate information.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ContextTerminalLinkIndex")
@@ -249,7 +249,7 @@ impl fmt::Debug for ContextTerminalLinkIndex {
 }
 
 impl ContextTerminalLinkIndex {
-    /// 无实际链接 producer 时显式展示未接入，不能冒充扫描后的空结果。
+    /// When there is no actual connection to the producer, it should be explicitly indicated as not connected. It’s not possible to present an empty result after scanning, as that would be incorrect.
     pub(crate) fn not_connected() -> Self {
         Self {
             state: ContextArtifactIndexState::NotConnected,
@@ -258,7 +258,7 @@ impl ContextTerminalLinkIndex {
         }
     }
 
-    /// 当前 pane 已有可读视口、索引尚未提交时显示加载状态。
+    /// When the current pane already has a readable viewport, and the index has not been committed yet, the loading status will be displayed.
     pub(crate) fn loading() -> Self {
         Self {
             state: ContextArtifactIndexState::Loading,
@@ -267,7 +267,7 @@ impl ContextTerminalLinkIndex {
         }
     }
 
-    /// 终端目标尚不可读时明确标记链接索引不可用。
+    /// When the terminal target is still unreadable, clearly indicate that the link index is unavailable.
     pub(crate) fn unavailable() -> Self {
         Self {
             state: ContextArtifactIndexState::Unavailable,
@@ -276,7 +276,7 @@ impl ContextTerminalLinkIndex {
         }
     }
 
-    /// 只映射共享 scanner 已验证候选；URI 留在 Root cache，Context 仅持候选 ID 和安全标签。
+    /// Only those shared scanners that have been verified are considered as candidates for mapping. The URI addresses remain in the root cache, while the context information includes only the candidate ID and security tags.
     ///
     /// @author kongweiguang
     pub(crate) fn from_snapshot(snapshot: &TerminalLinkSnapshot, is_current: bool) -> Self {
@@ -296,7 +296,7 @@ impl ContextTerminalLinkIndex {
     }
 }
 
-/// 过期状态优先于部分扫描，避免把旧链接误报为当前可点击结果。
+/// The expired status is given priority over partial scans, to avoid reporting old links as still valid and clickable.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_link_state(is_current: bool, is_partial: bool) -> ContextArtifactIndexState {
@@ -309,7 +309,7 @@ pub(super) fn terminal_link_state(is_current: bool, is_partial: bool) -> Context
     }
 }
 
-/// 链接只在会话 owner/generation、快照 revision 和 viewport 三者完全一致时仍可打开。
+/// The link can only be opened when the session owner/generation, snapshot revision, and viewport are all exactly the same.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_link_identity_matches(
@@ -327,7 +327,7 @@ pub(crate) fn terminal_link_identity_matches(
         && identity.size == current_size
 }
 
-/// OSC 133 快照投影只暴露有界块数、完成状态与退出码，不把可信命令正文显示到 Context。
+/// The OSC 133 snapshot only exposes the number of bounded blocks, completion status, and exit code. The actual content of the trusted command is not displayed in the Context.
 ///
 /// @author kongweiguang
 pub(super) fn command_block_artifact_index(
@@ -363,7 +363,7 @@ pub(super) fn command_block_artifact_index(
     }
 }
 
-/// Root 根据实际 pane/tab/target 投影的只读 workspace 上下文。
+/// Root refers to the read-only workspace context projected based on the actual pane/tab/target.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ContextWorkspaceProjection {
     pub(crate) status: ContextProjectionStatus,
@@ -382,7 +382,7 @@ pub(crate) struct ContextWorkspaceProjection {
 }
 
 impl ContextWorkspaceProjection {
-    /// 未有可读取的 workspace 时显示明确不可用状态，而非构造无差异的成功空快照。
+    /// When there is no available workspace to read from, it indicates that the workspace is clearly unavailable, rather than creating a successful empty snapshot with no changes.
     pub(crate) fn unavailable() -> Self {
         Self {
             status: ContextProjectionStatus::NoWorkspace,
@@ -410,7 +410,7 @@ impl ContextWorkspaceProjection {
     }
 }
 
-/// Agent 生命周期只显示安全业务状态，不展示启动命令、launch args 或工作目录。
+/// The agent's lifecycle only displays the security status of the agent, without revealing any details about the startup commands, launch arguments, or working directory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextAgentLifecycle {
     Running,
@@ -421,7 +421,7 @@ pub enum ContextAgentLifecycle {
     Archived,
 }
 
-/// 显示 Agent 与当前 pane 的精确绑定关系；StaleTarget 不表示当前 pane 可替代旧目标。
+/// It shows the precise binding relationship between the Agent and the current pane. The “StaleTarget” status indicates that the current pane cannot replace the old target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextAgentAssociation {
     Bound,
@@ -429,7 +429,7 @@ pub enum ContextAgentAssociation {
     ClosedTarget,
 }
 
-/// 与当前 workspace 目标关联的 Agent 安全摘要。
+/// Agent security summary associated with the current workspace target.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextAgentSummary {
     pub agent_session_id: AgentSessionId,
@@ -440,7 +440,7 @@ pub struct ContextAgentSummary {
     pub updated_at: String,
 }
 
-/// 只按当前 pane 的明确 session 或同 pane/tab 的 stale binding 匹配，不猜其它目标。
+/// It only matches based on the current pane’s active session or stale bindings within the same pane/tab. No other targets are considered.
 pub(crate) fn associated_agent_summaries(
     projection: &ContextWorkspaceProjection,
     views: &[AgentSessionView],
@@ -511,7 +511,7 @@ pub(crate) fn associated_agent_summaries(
     matches
 }
 
-/// Agent 标题来自用户可写的会话文件，去除控制字符并限长后再进入原生 UI。
+/// The title of the agent comes from the session file that can be written by users. After removing control characters and shortening the length, it can then be displayed in the native UI.
 pub(super) fn safe_context_text(value: &str) -> String {
     value
         .chars()
@@ -520,7 +520,7 @@ pub(super) fn safe_context_text(value: &str) -> String {
         .collect()
 }
 
-/// 领域生命周期映射为 inspector 语义，不用 terminal presence 推断恢复是否成功。
+/// The domain lifecycle is represented using Inspector semantics. There is no need to use Terminal Presence to determine whether the recovery was successful.
 pub(super) fn agent_lifecycle(view: &AgentSessionView) -> ContextAgentLifecycle {
     if view.session.status == AgentSessionStatus::Archived {
         return ContextAgentLifecycle::Archived;
@@ -541,7 +541,7 @@ pub(super) fn agent_lifecycle(view: &AgentSessionView) -> ContextAgentLifecycle 
     }
 }
 
-/// 排序优先级只影响摘要显示，不参与 target 选择或 Agent 生命周期变更。
+/// The sorting priority only affects the display of summaries, and has no impact on target selection or changes to the agent’s lifecycle.
 fn association_rank(association: ContextAgentAssociation) -> u8 {
     match association {
         ContextAgentAssociation::Bound => 3,
@@ -550,7 +550,7 @@ fn association_rank(association: ContextAgentAssociation) -> u8 {
     }
 }
 
-/// 比较持久绑定 targetKind 时使用稳定旧 wire 标签，不序列化领域枚举。
+/// When establishing a persistent binding between targetKind, use the stable old wire tag. Do not serialize domain enumerations.
 fn connection_kind_key(kind: ContextConnectionKind) -> &'static str {
     match kind {
         ContextConnectionKind::Terminal => "terminal",
@@ -565,7 +565,7 @@ fn connection_kind_key(kind: ContextConnectionKind) -> &'static str {
     }
 }
 
-/// 点击后由 Root 导航稳定 workspace identity，不通过 panel 调用连接或目标绑定用例。
+/// After clicking, the Root will navigate to the stable workspace identity. No calls or target bindings are performed through the panel.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextNavigationTarget {
     Host(HostId),

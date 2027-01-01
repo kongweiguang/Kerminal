@@ -1,4 +1,4 @@
-//! 编辑器查找与替换的后台协调；重扫描、定位和替换规划均不得阻塞 GPUI 线程。
+//! The editor handles the background coordination involved in finding and replacing text; processes such as re-scans, location determination, and replacement planning must not block the GPUI thread.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::{primitives::RequestTicket, theme::ThemeTokens};
 
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(70);
 
-/// 普通命中与当前命中分别采用主题警示色和强调色，样式直接作用于匹配字形。
+/// Normal hits and current hits are distinguished by different color schemes: normal hits use one theme-colored alert indicator, while current hits use a highlighted color scheme. These color schemes directly affect the appearance of the matched characters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SearchDecorationStyles {
     normal: HighlightStyle,
@@ -28,7 +28,7 @@ pub(super) struct SearchDecorationStyles {
 }
 
 impl SearchDecorationStyles {
-    /// 从应用色板生成双色文本样式并按实际对比度选前景，换色无需重扫文档或重建编辑器。
+    /// Generates dual-color text styles based on the provided color palette. You can choose the foreground color according to your desired contrast settings. Changing colors doesn’t require re-scrolling the document or rebuilding the editor.
     pub(super) fn from_theme(theme: ThemeTokens) -> Self {
         let normal_background = theme.warning;
         let active_background = theme.accent;
@@ -47,7 +47,7 @@ impl SearchDecorationStyles {
     }
 }
 
-/// 搜索栏反馈当前唯一后台工作，避免把扫描或替换计划伪装成已完成。
+/// The search bar provides feedback on the current unique backend operations, ensuring that scanning or replacement processes are not mistakenly marked as completed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum SearchActivity {
     #[default]
@@ -57,7 +57,7 @@ pub(super) enum SearchActivity {
     Replacing,
 }
 
-/// 搜索票据固定文件、读取、正文和查询代次，异步回执不得跨代次回写。
+/// Search for fixed files of bills, read the text and query the generation. Asynchronous receipts cannot be written across generations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SearchTicket {
     endpoint: FileEndpoint,
@@ -66,7 +66,7 @@ pub(super) struct SearchTicket {
     search_generation: u64,
 }
 
-/// 活动文档结果只保留一次正文快照、精确总数和有界稀疏索引。
+/// The results of the active document only retain one snapshot of the main text, the exact number of items, and the bounded sparse index.
 #[derive(Clone)]
 pub(super) struct EditorSearchResults {
     ticket: SearchTicket,
@@ -76,13 +76,13 @@ pub(super) struct EditorSearchResults {
 }
 
 impl EditorSearchResults {
-    /// UI 只读取精确计数，不暴露稀疏索引内部或把高亮数当成总命中数。
+    /// The UI only displays precise counts, without revealing any information about sparse indexes or treating highlighted items as total hits.
     pub(super) fn total_matches(&self) -> usize {
         self.index.total_matches()
     }
 }
 
-/// 扫描结果预先解析所需活动命中，防止 UI 回调中重扫大型文档。
+/// The scan results are pre-processed to ensure that only relevant activities are executed. This helps prevent the need for re-scans of large documents during UI callbacks.
 struct SearchScanOutput {
     text: Arc<str>,
     matcher: EditorSearchMatcher,
@@ -91,7 +91,7 @@ struct SearchScanOutput {
     selected_range: Option<Range<usize>>,
 }
 
-/// 当前项替换回执的完整 UI 快照，代次、匹配序号和编辑器必须作为同一结果复核。
+/// The current item replaces the complete UI snapshot of the receipt. Generation, matching sequence, and the editor must be reviewed as a single result.
 ///
 /// @author kongweiguang
 struct ReplaceCurrentCompletion {
@@ -102,7 +102,7 @@ struct ReplaceCurrentCompletion {
     result: Result<Result<Option<String>, SearchWorkError>, AppError>,
 }
 
-/// 全量替换回执同时绑定版本票据、编辑器和目标端点，防止迟到结果写入另一份文档。
+/// The full replacement confirmation email also includes information about the version ticket, editor, and target endpoint. This helps ensure that late results are not written to another document.
 ///
 /// @author kongweiguang
 struct ReplaceAllCompletion {
@@ -114,7 +114,7 @@ struct ReplaceAllCompletion {
 }
 
 impl FileEditorWorkspace {
-    /// 主题变化只刷新现有有界装饰；搜索索引和异步任务仍由原代次管理。
+    /// The theme changes only refresh the existing bounded decorations; search indexes and asynchronous tasks are still managed by the original generation.
     pub(super) fn update_search_decoration_theme(
         &mut self,
         theme: ThemeTokens,
@@ -128,20 +128,20 @@ impl FileEditorWorkspace {
         self.apply_search_decorations(cx);
     }
 
-    /// 输入或活动文件变化时只启动带代次的后台扫描，GPUI 线程不物化正文字符串。
+    /// Only initiate background scanning for generations when input or active files change. The GPUI thread does not process the actual strings.
     pub(super) fn sync_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.search_query = query;
         self.start_search(true, cx);
         cx.notify();
     }
 
-    /// 从输入实体读取查询，避免标签切换消费尚未同步到工作区字段的旧值。
+    /// Read the query from the input entity to avoid consuming old values that have not yet been synchronized to the workspace fields due to tag switching.
     pub(super) fn current_search_query(&self, cx: &mut Context<Self>) -> String {
         self.find_input
             .update(cx, |state, _| state.value().to_string())
     }
 
-    /// 切换选项后重新编译同一规则，使查找、导航和替换保持一致语义。
+    /// After switching the options, recompiling the same rule ensures that the semantics of search, navigation, and replacement functions remain consistent.
     pub(super) fn toggle_search_option(
         &mut self,
         option: EditorSearchOption,
@@ -162,7 +162,7 @@ impl FileEditorWorkspace {
         self.sync_search_query(query, cx);
     }
 
-    /// 编辑内容变更提升该文档代次，后台旧扫描失效后在新快照上重算而不移动光标。
+    /// The generation of this document has been updated due to changes in the editing content. After the old snapshot becomes invalid in the backend, the calculation is re performed on the new snapshot without moving the cursor.
     pub(super) fn refresh_search_document(
         &mut self,
         endpoint: &FileEndpoint,
@@ -178,7 +178,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 关闭查找时取消所有工作并清除装饰，避免迟到回执恢复已关闭的结果。
+    /// Cancel all operations and clear the decorations when canceling the search, to avoid delaying the recovery of the canceled results.
     pub(super) fn clear_search_projection(&mut self, cx: &mut Context<Self>) {
         self.search_generation = next_generation(self.search_generation);
         self.cancel_search_operation();
@@ -189,7 +189,7 @@ impl FileEditorWorkspace {
         self.clear_search_decorations(cx);
     }
 
-    /// 在精确总数上循环导航，超出首批高亮时通过后台稀疏索引按需定位。
+    /// During the circular navigation process, the system maintains precise tracking of the total number of items. When the first batch of highlighted items is exceeded, the system uses backend sparse indexing to locate the desired items accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn move_search(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -259,7 +259,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 当前项替换在线程池计算，回到 UI 后再次验证文件代次、命中和只读状态再编辑。
+    /// The current item is replaced in the thread pool. After returning to the UI, verify the file generation again, and edit it based on whether it is in a read-only state or not.
     ///
     /// @author kongweiguang
     pub(super) fn replace_current(
@@ -326,7 +326,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 全部替换后台流式生成完整正文；UI 只在版本与权限复核后提交一笔 GPUI undo。
+    /// All text content is generated dynamically in the background. The UI is only submitted once, after the version and permissions have been reviewed. This reduces unnecessary operations and improves performance.
     ///
     /// @author kongweiguang
     pub(super) fn replace_all(
@@ -384,7 +384,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 启动新查询快照时先使旧代次失效，再把 Rope 副本和 matcher 移入受监督后台任务。
+    /// When starting a new query snapshot, first invalidate the old generation, and then move the Rope replicas and matchers into supervised background tasks.
     ///
     /// @author kongweiguang
     fn start_search(&mut self, select_first: bool, cx: &mut Context<Self>) {
@@ -481,7 +481,7 @@ impl FileEditorWorkspace {
         self.search_operation_task = Some(task);
     }
 
-    /// 只接受仍对应活动标签、读取版本、正文版本和查询代次的扫描结果。
+    /// Only scan results that still correspond to the activity tag, read version, text version, and query generation are accepted.
     fn finish_search_scan(
         &mut self,
         ticket: SearchTicket,
@@ -521,7 +521,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 长距离导航只在结果票据与最新操作号均未变化时选中命中。
+    /// Long-distance navigation is only applicable when there are no changes in either the result list or the latest operation number.
     fn finish_search_navigation(
         &mut self,
         ticket: SearchTicket,
@@ -563,7 +563,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 当前项替换回执必须仍指向同一匹配，GPUI replace 将实际编辑记录为一次 undo。
+    /// The current item must still point to the same matching record when it is replaced. The GPUI replace function will actually edit the record as if it were an undo operation.
     ///
     /// @author kongweiguang
     fn finish_replace_current(
@@ -616,7 +616,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 全量替换只在原文档仍可编辑时应用完整计划，并让 GPUI 一次性登记 undo 记录。
+    /// Full replacement is only applied when the original document is still editable. This approach ensures that all undo operations are recorded in one go by using GPUI.
     ///
     /// @author kongweiguang
     fn finish_replace_all(
@@ -665,7 +665,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// GPUI decoration 集合最多包含首批 256 项及当前活动项，避免高频查询持有无界范围表。
+    /// The GPUI decoration collection can contain up to 256 items, including those from the initial batch of items, as well as the items currently in use. This ensures that frequent queries do not involve accessing unbounded ranges of data.
     ///
     /// @author kongweiguang
     fn apply_search_decorations(&self, cx: &mut Context<Self>) {
@@ -702,7 +702,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 活动命中范围同时驱动装饰、编辑器选区及循环导航计数。
+    /// The active area also affects the decoration options, editor selection features, and circular navigation counts.
     fn apply_search_range(
         &mut self,
         ticket: &SearchTicket,
@@ -725,7 +725,7 @@ impl FileEditorWorkspace {
         cx.notify();
     }
 
-    /// 只把当前有效查询的正文 Rope 投影到后台前，核对活动标签身份和全部文档代次。
+    /// Only the text of the currently valid query is projected to the backend, after which the activity tag identity and all document generations are verified.
     fn search_ticket_is_current(&self, ticket: &SearchTicket) -> bool {
         self.search_visible()
             && self.search_generation == ticket.search_generation
@@ -738,7 +738,7 @@ impl FileEditorWorkspace {
             })
     }
 
-    /// 新操作通过共享 `RequestGate` 取消旧令牌并推进代次，确保迟到回执无法覆写新搜索。
+    /// The new operation cancels the old token through sharing `RequestGate` and advances the generation, ensuring that late acknowledgments cannot overwrite the new search.
     fn begin_search_operation(&mut self, activity: SearchActivity) -> (u64, CancellationToken) {
         self.search_operation_task = None;
         let ticket: RequestTicket = self.search_gate.begin();
@@ -746,20 +746,20 @@ impl FileEditorWorkspace {
         (ticket.generation(), ticket.clone_token())
     }
 
-    /// 取消协作任务但不伪造计算完成；迟到结果因 `RequestGate` 代次不匹配而失效。
+    /// Cancel the collaboration task without falsifying the completion status; the late results are invalid due to a mismatch in the `RequestGate` generation.
     fn cancel_search_operation(&mut self) {
         self.search_gate.cancel();
         self.search_operation_task = None;
         self.search_activity = SearchActivity::Idle;
     }
 
-    /// 当前任务完成后释放 UI owner；ApplicationTaskExecutor 仍持有取消/等待期间的后台工作。
+    /// The UI owner will be released after the current task is completed. ApplicationTaskExecutor still holds the background work that was carried out during the cancel/waiting period.
     fn finish_search_operation(&mut self) {
         self.search_operation_task = None;
         self.search_activity = SearchActivity::Idle;
     }
 
-    /// 重建或关闭搜索时同步清空各 tab 装饰，避免换文档后遗留旧范围。
+    /// When rebuilding or closing a search, all tabs’ decorations will be cleared to prevent leaving behind outdated information after switching documents.
     fn clear_search_decorations(&self, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             if let Some(decorations) = &tab.search_decorations {
@@ -768,7 +768,7 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 搜索替换与直接编辑共用领域脏状态比较，避免代码路径绕过保存基线。
+    /// Compared to direct editing, search and replace operations help prevent code paths from bypassing the saved baseline. This approach ensures that any changes made are properly validated before the code is saved.
     fn refresh_dirty(&mut self, endpoint: &FileEndpoint, cx: &mut Context<Self>) {
         let Some(index) = self.tabs.iter().position(|tab| &tab.endpoint == endpoint) else {
             return;
@@ -782,7 +782,7 @@ impl FileEditorWorkspace {
     }
 }
 
-/// 区分扫描、导航、单项和全量替换上下文，避免同一错误分支在四个回调中重复拼接文案。
+/// It’s important to distinguish between scanning, navigation, individual replacements, and full replacements. This helps prevent the same error messages from being repeated in all four callbacks.
 #[derive(Clone, Copy)]
 enum SearchErrorKind {
     Scan,
@@ -791,7 +791,7 @@ enum SearchErrorKind {
     ReplaceAll,
 }
 
-/// 将后台搜索/替换错误映射为可见说明，避免超限、失效捕获或分配失败只留在任务日志中。
+/// The errors caused by background searches/replacements are now displayed as visible messages. This helps to prevent issues such as exceeding limits, failed captures, or allocation failures from being hidden only in the task logs.
 ///
 /// @author kongweiguang
 fn search_work_error_message(error: &SearchWorkError, kind: SearchErrorKind) -> String {
@@ -841,12 +841,12 @@ fn search_work_error_message(error: &SearchWorkError, kind: SearchErrorKind) -> 
     .to_string()
 }
 
-/// 递增非零工作代次，避免回绕到“尚未启动”的初始值。
+/// Increase the non-zero generation to avoid returning to the "not started" initial state.
 fn next_generation(generation: u64) -> u64 {
     generation.wrapping_add(1).max(1)
 }
 
-/// 高亮装饰只对有界命中集合建立 UTF-8 文本范围，不复制完整搜索结果到 UI。
+/// The highlighting feature only creates UTF-8 text ranges for bounded sets of matching items. The entire search results are not copied into the UI.
 fn search_decorations(
     matches: &[Range<usize>],
     active_match: Option<&Range<usize>>,

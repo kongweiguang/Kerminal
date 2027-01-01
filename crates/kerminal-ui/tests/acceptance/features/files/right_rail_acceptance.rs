@@ -1,4 +1,4 @@
-//! 仅供固定 SFTP 原生验收使用的受控文件操作入口。
+//! This is a controlled file operation interface, intended solely for use in verifying the compatibility of native SFTP features.
 //!
 //! @author kongweiguang
 
@@ -19,21 +19,21 @@ use super::{
 const ACCEPTANCE_NAME_PREFIX: &str = "rr-ui-";
 
 impl FilesPane {
-    /// 仅投影真实控件所属状态，供原生验收核对点击结果，不替代生产按钮事件。
+    /// It only reflects the actual state of the controls, useful for native acceptance checks to verify click results. It does not replace the events triggered by the production buttons.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_follow_enabled(&self) -> bool {
         self.follow_terminal_directory
     }
 
-    /// 只回读面板已接收的终端目标，避免 Root 更新先于面板时误判为立即同步。
+    /// Only read-back the terminal targets that have been received by the panel, to avoid misjudging immediate synchronization when the Root update occurs before the panel receives the data.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_follow_target(&self) -> Option<&FileEndpoint> {
         self.current_terminal_endpoint.as_ref()
     }
 
-    /// 只读取同一 fixture 目录的刷新事实；在途状态也必须保留已提交清单。
+    /// Only the refresh facts related to the same fixture directory are read. The status of items that are still in process must also be retained, along with all submitted lists.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_refresh_snapshot(
@@ -63,7 +63,7 @@ impl FilesPane {
         )))
     }
 
-    /// 同时验证当前目录与用户选择，供紧凑栏选择后的验收读取。
+    /// It also verifies the current directory against the user’s selection, enabling accurate selection and verification after the compact column is chosen.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_file_selected(
@@ -91,7 +91,7 @@ impl FilesPane {
                 .is_some_and(|selected| selected.endpoint == entry.endpoint))
     }
 
-    /// 只从已确认的 fixture listing 打开本轮文件，沿用生产双击的事件与目标租约门禁。
+    /// Only the files for this round can be opened from the confirmed fixture list. The events and target lease gate operations used in previous rounds should continue to be applied.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_file(
@@ -118,7 +118,7 @@ impl FilesPane {
         Ok(true)
     }
 
-    /// 验收读回生产关闭按钮的显式句柄，避免只凭表单可见推断初始焦点正确。
+    /// Accept the explicit handle of the "Close Button" during read-back, to avoid relying solely on the form to determine whether the initial focus is correct.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_dialog_close_focused(&self, window: &Window) -> bool {
@@ -129,7 +129,7 @@ impl FilesPane {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
-    /// 只在 fixture 目录的已提交 listing 中创建带验收前缀的目录，实际提交仍走生产表单状态机。
+    /// Only create directories with the acceptance prefix in the submitted listings within the fixture directory. Actual submissions will still follow the production form state machine.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_create_directory(
@@ -173,7 +173,7 @@ impl FilesPane {
         Ok(self.pending_global_dialog())
     }
 
-    /// 只重命名 fixture 目录中的带前缀目录项；来源与目的端点均从当前 listing 精确解析。
+    /// Simply rename the directory items in the fixture directory that have prefixes. The source and destination endpoints are both determined precisely based on the current listing.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_rename(
@@ -226,7 +226,7 @@ impl FilesPane {
         Ok(self.pending_global_dialog())
     }
 
-    /// 确认前重新校验冻结目标和当前输入，避免验收入口替一个普通用户表单提交任意路径。
+    /// Recheck the frozen target and current inputs before confirmation, to ensure that the input data matches the data submitted by an ordinary user via any submission path.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_confirm_name_action(
@@ -327,7 +327,7 @@ impl FilesPane {
         Ok(self.name_action_busy)
     }
 
-    /// 只为当前 listing 中唯一匹配的 fixture 目录打开原删除确认，不在打开阶段发送删除请求。
+    /// Only the deletion confirmation will be displayed for the fixture directory that matches the current listing. No deletion requests will be sent during the deletion process.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_open_delete_confirmation(
@@ -356,7 +356,7 @@ impl FilesPane {
         Ok(self.acceptance_delete_confirmation_matches(&entry.endpoint))
     }
 
-    /// 取消仅接受与 fixture endpoint 完全相同的单目录确认快照，保留文件且不发出 IO。
+    /// Cancel only accepting the snapshot for a single directory that exactly matches the fixture endpoint. The file will be retained, and no IO operations will be performed.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_cancel_delete_confirmation(
@@ -384,7 +384,7 @@ impl FilesPane {
         Ok(self.delete_confirmation.is_none())
     }
 
-    /// 真实删除只确认已打开且仍指向同一 fixture 目录的生产确认快照。
+    /// True deletion only confirms that the production confirmation snapshot is still open and points to the same fixture directory.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_confirm_delete(
@@ -412,8 +412,10 @@ impl FilesPane {
         Ok(self.delete_confirmation.is_none() && self.delete_action_busy)
     }
 
-    /// 状态查询同时等待生产 mutation、Root 弹框和 listing reload 收敛，再核对精确目录项。
-    /// 删除等待使用 owner 的 busy，不依赖可翻译、可关闭的展示文案。
+    /// During status queries, it is necessary to wait for the production mutations, root dialog
+    /// boxes, and listing reloading to complete before checking the precise directory items.
+    /// Deleting resources that are currently occupied by owners should be done carefully, without
+    /// relying on any dependent display texts that may need to be disabled or adjusted as required.
     ///
     /// @author kongweiguang
     pub(crate) fn right_rail_acceptance_file_entry_ready(
@@ -449,7 +451,7 @@ impl FilesPane {
         Ok(false)
     }
 
-    /// 只返回当前完成 listing 的引用；在途导航等待回执，已停留在其他目录则直接拒绝。
+    /// Only references to the currently completed listings are returned. Pending navigation requests will wait for responses from the server. Requests that have already landed in other directories will be rejected directly.
     ///
     /// @author kongweiguang
     fn acceptance_directory_listing<'a>(
@@ -493,7 +495,7 @@ impl FilesPane {
         Ok(Some(listing))
     }
 
-    /// 名称必须从当前目录 listing 映射为唯一 child endpoint，拒绝同名的其它路径对象。
+    /// The name must be a unique child endpoint, mapped from the current directory listing. Other paths with the same name will be rejected.
     ///
     /// @author kongweiguang
     fn acceptance_listing_entry(
@@ -527,7 +529,7 @@ impl FilesPane {
         Ok(Some(entry.clone()))
     }
 
-    /// 选中单一 fixture 目录项时复用当前文件列表或树的生产选择更新路径。
+    /// When a single fixture directory item is selected, the current file list or tree structure will be reused, and the selection will be updated accordingly.
     ///
     /// @author kongweiguang
     fn select_acceptance_entry(
@@ -560,7 +562,7 @@ impl FilesPane {
         Ok(())
     }
 
-    /// 用生产输入状态填充已打开的表单，避免验收直接调用 FileService 或绕过名称校验。
+    /// Fill in the opened forms with data from the production input system. This helps prevent situations where the acceptance process directly calls FileService or bypasses name validation procedures.
     ///
     /// @author kongweiguang
     fn set_acceptance_name_input(
@@ -577,7 +579,7 @@ impl FilesPane {
         Ok(())
     }
 
-    /// 删除状态快照必须恰好包含唯一预期目录，避免确认旧选择或扩展到批量删除。
+    /// The deleted snapshot must exactly contain the unique expected directory, to avoid confirming old selections or extending them for batch deletion.
     ///
     /// @author kongweiguang
     fn acceptance_delete_confirmation_matches(&self, endpoint: &FileEndpoint) -> bool {
@@ -589,7 +591,7 @@ impl FilesPane {
     }
 }
 
-/// Fixture 目录仅接受绝对 SFTP 路径，保留已保存主机身份并拒绝本机或容器 endpoint。
+/// The Fixture directory only accepts absolute SFTP paths. Host identities must be saved before using this directory; local or container endpoints are not allowed.
 ///
 /// @author kongweiguang
 fn acceptance_directory_endpoint(
@@ -607,7 +609,7 @@ fn acceptance_directory_endpoint(
     Ok(endpoint)
 }
 
-/// 验收文件名只能使用专用前缀和单一目录项语法，避免测试命令触及 fixture 外路径。
+/// The file names used for acceptance testing must follow a specific prefix structure and consist of a single directory entry. This ensures that test commands do not affect paths outside of the fixture directory.
 ///
 /// @author kongweiguang
 fn validate_acceptance_name(name: &str) -> Result<(), String> {

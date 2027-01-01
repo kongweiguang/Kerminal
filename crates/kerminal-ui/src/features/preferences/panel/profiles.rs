@@ -1,4 +1,4 @@
-//! Profile 表单校验、切换、保存与事务操作。
+//! Profile form validation, switching, saving, and transaction operations.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_application::{
 use kerminal_domain::preferences::ConfigurationMode;
 
 impl PreferencesPanel {
-    /// Profile 输入即时转换为 typed draft；重载/事务期间拒绝迟到的控件事件以保护新快照。
+    /// Profile inputs convert immediately into the typed draft; late control events are rejected during reloads/transactions to protect the new snapshot.
     pub(super) fn update_profile_text(
         &mut self,
         field: ProfileTextField,
@@ -81,7 +81,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 新建模板始终与主机分组无关，分组只属于已保存的主机。
+    /// New templates are always unrelated to host groups; groups belong only to already-saved hosts.
     /// @author kongweiguang
     pub(super) fn create_profile_in_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.section = PreferencesSection::Profiles;
@@ -118,7 +118,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 切换前固定待选目标；焦点陷阱与草稿确认同代开启，避免键盘落到被遮住的表单。
+    /// Freeze the pending target before switching; the focus trap and draft confirmation open in the same generation, avoiding the keyboard landing on the covered form.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn request_profile_selection(
@@ -159,7 +159,7 @@ impl PreferencesPanel {
         self.apply_profile_selection(selection, window, cx);
     }
 
-    /// 切换时重用已加载 revision；新建动作不经过任何配置文件读写。
+    /// Reuse the already-loaded revision when switching; the new action never performs any configuration file reads or writes.
     fn apply_profile_selection(
         &mut self,
         selection: Option<String>,
@@ -184,7 +184,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 先核实固定目标仍存在且草稿允许放弃，避免监听回执使用户输入被无效切换丢弃。
+    /// First verify the fixed target still exists and the draft may be abandoned, avoiding a watcher receipt discarding user input through an invalid switch.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_profile_discard(
@@ -245,7 +245,7 @@ impl PreferencesPanel {
         self.apply_profile_selection(selection, window, cx);
     }
 
-    /// 取消切换只撤销原待选目标并归还焦点，保留 Profile 草稿和 revision。
+    /// Cancelling a switch only revokes the original pending target and returns focus, keeping the profile draft and revision.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_profile_switch(
@@ -261,7 +261,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 只提交已确认的版本链；扫描结果未知时不能用旧列表启动新的 Profile 写入。
+    /// Only commit the confirmed version chain; when the scan outcome is unknown, a new profile write must not start from the old list.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn save_profile(&mut self, cx: &mut Context<Self>) {
@@ -348,7 +348,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 保存确认快照后刷新列表 revision，确保随后的默认切换使用完整的最新 CAS 集合。
+    /// After the save confirmation snapshot, refresh the list revision so subsequent default switches use the complete latest CAS set.
     fn finish_profile_save(
         &mut self,
         result: Result<VersionedProfile, AppError>,
@@ -391,7 +391,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 显式重新读取用于核对冲突或未知写入；有草稿时建立独立确认焦点。
+    /// Explicit re-read is used to verify conflicts or unknown writes; a separate confirmation focus is established when a draft exists.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn reload_profiles(&mut self, cx: &mut Context<Self>) {
@@ -424,7 +424,7 @@ impl PreferencesPanel {
         self.load_profiles_again(cx);
     }
 
-    /// 放弃本地草稿后才刷新外部版本，并释放本次确认的焦点所有权。
+    /// Refresh the external version only after abandoning the local draft, releasing this confirmation's focus ownership.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_profile_reload(
@@ -442,7 +442,7 @@ impl PreferencesPanel {
         self.load_profiles_again(cx);
     }
 
-    /// 仅接受明确读回的版本；未知写入不会因此被描述为成功。
+    /// Only accept explicitly read-back versions; unknown writes are not described as successful because of it.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn use_profile_unknown_readback(
@@ -462,7 +462,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 显式保留草稿并以读回 revision 重新比较；目标不存在时以同一 ID 重新创建，不自动提交。
+    /// Explicitly keep the draft and re-compare against the read-back revision; when the target is missing, recreate it with the same ID without auto-committing.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn keep_profile_unknown_draft(
@@ -528,7 +528,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 取消重载保留草稿与外部冲突状态，并仅恢复仍属于本次确认的焦点。
+    /// Cancelling a reload keeps the draft and external-conflict state, and only restores focus still owned by this confirmation.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_profile_reload(
@@ -543,7 +543,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 变更回执共用受任务 tracker 管理的完整列表刷新，以更新后续操作的 revision。
+    /// Change receipts share the full list refresh managed by the task tracker, updating the revision for subsequent operations.
     pub(super) fn load_profiles_again(&mut self, cx: &mut Context<Self>) {
         self.loading_profiles = true;
         self.profiles_load_started = true;
@@ -551,7 +551,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 删除前冻结目标及 revision，防止配置监听期间选中项变化后误删其他 Profile。
+    /// Freeze the target and revision before deletion, preventing other profiles from being deleted by mistake when the selection changes during config watching.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn request_delete_profile(
@@ -593,7 +593,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 取消删除保留原草稿，并仅在当前确认持有焦点时恢复原控件。
+    /// Cancelling deletion keeps the original draft and only restores the original control when the current confirmation still holds focus.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn cancel_delete_profile(
@@ -609,7 +609,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 仅在目标及 revision 仍与用户确认的一致时删除；变化后保留数据并要求重新确认。
+    /// Delete only while the target and revision still match what the user confirmed; on change, keep the data and require re-confirmation.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn confirm_delete_profile(
@@ -642,7 +642,7 @@ impl PreferencesPanel {
         self.delete_profile(cx);
     }
 
-    /// 删除使用原始 revision，并等待扫描未知写入核对后再操作目录。
+    /// Deletion uses the original revision and waits for scan unknown-write verification before operating on the directory.
     fn delete_profile(&mut self, cx: &mut Context<Self>) {
         if self.profile_operation_running || self.profile_scan.requires_readback {
             return;
@@ -726,7 +726,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 切换默认项需要完整的 revision 集合，扫描写入结果未知时必须先核对目录。
+    /// Switching the default requires the complete revision set; when the scan write outcome is unknown the directory must be verified first.
     pub(in crate::features::preferences) fn set_default_profile(&mut self, cx: &mut Context<Self>) {
         if self.profile_operation_running
             || self.profile_scan.requires_readback

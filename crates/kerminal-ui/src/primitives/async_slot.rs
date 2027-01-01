@@ -1,19 +1,21 @@
-//! 异步请求代次门禁与可取消状态槽，消除各功能模块手写 `*_generation` 与过期回调覆写风险。
+//! Asynchronous request generation, gate, and cancelable status slots are used to eliminate the risk of manual `*_generation` writing and expired callback overrides in each functional module.
 //!
-//! 设计约束：
-//! - 每次新请求都会单调递增代次并取消上一个 `CancellationToken`；
-//! - 刷新期间保留上一次可读结果（`value`），避免出现加载占位挤动布局；
-//! - 迟到响应必须通过代次 CAS 校验，过期成功、失败或取消均会被静默丢弃。
+//! Design constraints:
+//! - Each new request will increment the generation number and cancel the previous `CancellationToken`;
+//! - Retain the last readable result (`value`) during the refresh process to avoid displacement of the layout due to loading of placeholders.
+//! - Late responses must be verified by generation CAS. Successful, failed, or canceled requests will all be silently discarded.
 //!
 //! @author kongweiguang
 
 use gpui_kit::SharedString;
 use tokio_util::sync::CancellationToken;
 
-/// 单次异步请求签发的票据，携带请求发起时的代次与取消令牌。
+/// The ticket issued for a single asynchronous request, carrying the generation number at the time of the request initiation and the cancel token.
 ///
-/// 异步回调回到 UI 线程后必须将该票据交回 `RequestGate` 或 `AsyncSlot` 校验，
-/// 避免仅检查 `token.is_cancelled()` 漏掉“已过取消检查但已被新请求取代”的窗口。
+/// After the asynchronous callback returns to the UI thread, it is necessary to return the ticket
+/// to `RequestGate` or `AsyncSlot` for verification. This ensures that only `token.is_cancelled()`
+/// is checked, thereby avoiding missing windows that have been canceled but have been replaced by
+/// new requests.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -23,35 +25,35 @@ pub(crate) struct RequestTicket {
 }
 
 impl RequestTicket {
-    /// 读取本票据绑定的单调代次。
+    /// Read the generation associated with this ticket.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// 借用供后台异步任务监听的取消令牌。
+    /// Borrow a cancel token for asynchronous task monitoring in the background.
     ///
     /// @author kongweiguang
     pub(crate) fn cancellation(&self) -> &CancellationToken {
         &self.token
     }
 
-    /// 克隆取消令牌以传入 `tokio` 或 `ApplicationTaskExecutor` 异步任务。
+    /// Cancel the cloning token to initiate asynchronous tasks with `tokio` or `ApplicationTaskExecutor`.
     ///
     /// @author kongweiguang
     pub(crate) fn clone_token(&self) -> CancellationToken {
         self.token.clone()
     }
 
-    /// 判断本票据是否已被新请求或显式取消终止。
+    /// Determine whether this ticket has been canceled by a new request or explicitly terminated.
     ///
     /// @author kongweiguang
     pub(crate) fn is_cancelled(&self) -> bool {
         self.token.is_cancelled()
     }
 
-    /// 判断本票据是否仍与指定门禁当前代次一致。
+    /// Determine whether this ticket still matches the current generation of the specified gate.
     ///
     /// @author kongweiguang
     pub(crate) fn is_current(&self, gate: &RequestGate) -> bool {
@@ -59,9 +61,9 @@ impl RequestTicket {
     }
 }
 
-/// 仅管理请求代次 CAS 与 `CancellationToken` 的轻量门禁，适用于不存储单一快照值的写操作或命令流。
+/// Only manages the lightweight gate of the request generation CAS and `CancellationToken`, suitable for write operations or command streams that do not store a single snapshot value.
 ///
-/// 析构时自动取消在途令牌，防止宿主实体销毁后后台请求继续做无意义工作。
+/// When the object is destroyed, the in-transit tokens are automatically canceled to prevent background requests from continuing to perform meaningless operations after the host entity is terminated.
 ///
 /// @author kongweiguang
 #[derive(Debug, Default)]
@@ -71,14 +73,14 @@ pub(crate) struct RequestGate {
 }
 
 impl RequestGate {
-    /// 创建尚未发起过请求的空闲门禁。
+    /// Create an idle gate that has not yet received any requests.
     ///
     /// @author kongweiguang
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// 发起新请求：立即取消旧令牌并推进代次（跳过 `0` 哨兵值，防止与默认未初始化代次碰撞）。
+    /// Initiate a new request: Immediately cancel the old token and advance to the next generation (skip `0` sentinel value to avoid collision with the default uninitialized generation).
     ///
     /// @author kongweiguang
     pub(crate) fn begin(&mut self) -> RequestTicket {
@@ -95,7 +97,7 @@ impl RequestGate {
         }
     }
 
-    /// 显式取消在途请求并推进代次，确保即使在取消前已拿到结果的回调也会被拒绝。
+    /// Explicitly cancel the ongoing request and advance the generation, ensuring that even if callbacks for results obtained before cancellation are triggered, they will be rejected.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel(&mut self) {
@@ -106,21 +108,21 @@ impl RequestGate {
         self.generation = if next == 0 { 1 } else { next };
     }
 
-    /// 校验给定代次是否为当前活跃代次；未初始化代次 `0` 永远返回 `false`。
+    /// Verify whether the given generation is currently active; generations that are not initialized `0` will always return `false`.
     ///
     /// @author kongweiguang
     pub(crate) fn matches(&self, generation: u64) -> bool {
         generation != 0 && self.generation == generation
     }
 
-    /// 校验票据是否仍为活跃未消费状态；已完成或已释放的票据拒绝重复提交。
+    /// Verifies whether the ticket is still in an active, unconsumed state. Tickets that have already been processed or released should not be submitted again.
     ///
     /// @author kongweiguang
     pub(crate) fn accepts(&self, ticket: &RequestTicket) -> bool {
         self.active_token.is_some() && ticket.is_current(self)
     }
 
-    /// 在票据有效时释放当前活跃令牌，防止完成后继续长期持有令牌引用。
+    /// Release the current active token when it is still valid, to avoid keeping the token reference indefinitely after the operation is completed.
     ///
     /// @author kongweiguang
     fn release_if_current(&mut self, ticket: &RequestTicket) -> bool {
@@ -131,14 +133,14 @@ impl RequestGate {
         true
     }
 
-    /// 读取当前最新代次。
+    /// Read the latest generation.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// 是否存在尚未结束且未取消的活跃请求令牌。
+    /// Is there any active request token that has not been canceled yet?
     ///
     /// @author kongweiguang
     pub(crate) fn has_active(&self) -> bool {
@@ -149,7 +151,7 @@ impl RequestGate {
 }
 
 impl Drop for RequestGate {
-    /// 宿主实体或状态槽释放时立即触发取消，确保后台任务尽早退出。
+    /// The cancel action is triggered immediately when the host entity or status slot is released, ensuring that background tasks can exit as soon as possible.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -159,10 +161,11 @@ impl Drop for RequestGate {
     }
 }
 
-/// 携带代次门禁、忙碌状态、错误消息与上一份可读结果的通用异步状态槽。
+/// Carries the generation of gate, busy status, error messages, and a common asynchronous state slot for the last readable results.
 ///
-/// 遵循 `design.md` 的防抖动契约：`begin()` 刷新时绝不清空已有 `value`，
-/// 调用方通过 `is_initial_loading()` 仅在首次无数据时渲染占位，刷新阶段使用局部图标即可。
+/// Follow the debounce contract of `design.md`: When `begin()` is refreshed, existing `value` will
+/// never be cleared. The caller uses `is_initial_loading()` to render the placeholder only when
+/// there is no data for the first time. During the refresh phase, a local icon can be used instead.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -175,7 +178,7 @@ pub(crate) struct AsyncSlot<T> {
 }
 
 impl<T> Default for AsyncSlot<T> {
-    /// 无需 `T: Default` 即可构造空状态槽，减少泛型约束传染。
+    /// It’s possible to create an empty state slot without using `T: Default`, thereby reducing the impact of generic constraints.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -184,7 +187,7 @@ impl<T> Default for AsyncSlot<T> {
 }
 
 impl<T> AsyncSlot<T> {
-    /// 创建尚未加载数据的空闲槽。
+    /// Create an idle slot that hasn’t been allocated any data yet.
     ///
     /// @author kongweiguang
     pub(crate) fn new() -> Self {
@@ -197,7 +200,7 @@ impl<T> AsyncSlot<T> {
         }
     }
 
-    /// 以已有初始快照创建状态槽，适用于从本地索引或缓存预热的视图。
+    /// Create a state slot using the existing initial snapshot. This is suitable for views that are preheated from local indexes or caches.
     ///
     /// @author kongweiguang
     pub(crate) fn with_value(value: T) -> Self {
@@ -210,7 +213,7 @@ impl<T> AsyncSlot<T> {
         }
     }
 
-    /// 启动一次新加载或刷新：取消旧请求、清除上一轮错误并保留旧 `value` 可读。
+    /// Start a new load or refresh: Cancel the old request, clear the previous errors, and keep the old `value` readable.
     ///
     /// @author kongweiguang
     pub(crate) fn begin(&mut self) -> RequestTicket {
@@ -219,7 +222,7 @@ impl<T> AsyncSlot<T> {
         self.gate.begin()
     }
 
-    /// 提交成功结果；若票据已过期则丢弃并返回 `false`。
+    /// Submission succeeded. If the ticket has expired, it will be discarded, and `false` will be returned.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_ok(&mut self, ticket: &RequestTicket, value: T) -> bool {
@@ -233,7 +236,7 @@ impl<T> AsyncSlot<T> {
         true
     }
 
-    /// 提交失败结果并保留上一份可读结果；若票据已过期则丢弃并返回 `false`。
+    /// Submission failed. The previous readable results are retained. If the ticket has expired, it will be discarded, and `false` will be returned as an error message.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_err(
@@ -249,10 +252,12 @@ impl<T> AsyncSlot<T> {
         true
     }
 
-    /// 确认当前请求已取消，不把正常取消渲染为错误提示，并保留已有可读结果。
+    /// Confirm that the current request has been canceled. Do not treat a normal cancel render as an error message, and retain any readable results that have already been obtained.
     ///
-    /// 仅校验代次一致（允许调用方直接取消 `ticket.clone_token()` 后回写 `finish_cancelled`），
-    /// 避免令牌已置位取消时误判为过期导致 `busy` 永久卡住；新请求或 `cancel()` 已推进代次时仍会被拒绝。
+    /// Only checks for consistency between generations (allows the caller to directly cancel
+    /// `ticket.clone_token()` and then write back `finish_cancelled`). This prevents false
+    /// judgments of expiration when the token is already set, causing `busy` to remain stuck
+    /// permanently. New requests or those with `cancel()` will still be rejected.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_cancelled(&mut self, ticket: &RequestTicket) -> bool {
@@ -264,7 +269,7 @@ impl<T> AsyncSlot<T> {
         true
     }
 
-    /// 主动取消当前在途请求并退出忙碌态，保留已有可读结果。
+    /// Cancel the currently in-transit request and exit the busy state, while retaining any existing readable results.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel(&mut self) {
@@ -272,7 +277,7 @@ impl<T> AsyncSlot<T> {
         self.busy = false;
     }
 
-    /// 彻底清空数据、错误并取消在途请求，适用于目标对象切换或会话注销。
+    /// Completely clear the data, cancel any errors, and terminate ongoing requests. This is useful when switching target objects or logging out of a session.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
@@ -283,84 +288,84 @@ impl<T> AsyncSlot<T> {
         self.last_succeeded_generation = None;
     }
 
-    /// 在本地直接更新当前值（不推进在途请求代次），用于同步编辑或乐观投影。
+    /// Update the current value locally without advancing the generation of in-transit requests. This is used for synchronous editing or optimistic projection.
     ///
     /// @author kongweiguang
     pub(crate) fn set_value_local(&mut self, value: T) {
         self.value = Some(value);
     }
 
-    /// 仅更新或清除错误提示，适用于外部校验回写。
+    /// Only error messages are updated or cleared. This function is useful for external validation purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn set_error(&mut self, error: Option<SharedString>) {
         self.error = error;
     }
 
-    /// 读取当前保留的数据快照。
+    /// Read the currently retained data snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn value(&self) -> Option<&T> {
         self.value.as_ref()
     }
 
-    /// 可变借用当前数据快照，用于局部原地更新避免整份克隆。
+    /// It borrows the current data snapshot for local in-place updates, avoiding the need for a full clone.
     ///
     /// @author kongweiguang
     pub(crate) fn value_mut(&mut self) -> Option<&mut T> {
         self.value.as_mut()
     }
 
-    /// 是否存在尚未落定的异步请求。
+    /// Are there any asynchronous requests that have not been completed yet?
     ///
     /// @author kongweiguang
     pub(crate) fn is_busy(&self) -> bool {
         self.busy
     }
 
-    /// 首次尚无任何可读数据时的加载态；仅该状态允许展示占位。
+    /// The loading state when there is no readable data for the first time; only this state allows the display of placeholders.
     ///
     /// @author kongweiguang
     pub(crate) fn is_initial_loading(&self) -> bool {
         self.busy && self.value.is_none()
     }
 
-    /// 已有可读数据时的后台刷新态；界面应保持原内容并使用局部忙指示。
+    /// In the background, when there is readable data available, the interface should remain unchanged, with local busy status indicators displayed appropriately.
     ///
     /// @author kongweiguang
     pub(crate) fn is_refreshing(&self) -> bool {
         self.busy && self.value.is_some()
     }
 
-    /// 读取最近一次已接纳请求的错误信息。
+    /// Read the error messages related to the most recently accepted requests.
     ///
     /// @author kongweiguang
     pub(crate) fn error(&self) -> Option<&SharedString> {
         self.error.as_ref()
     }
 
-    /// 是否至少成功提交过一次结果。
+    /// Has the result been submitted at least once successfully?
     ///
     /// @author kongweiguang
     pub(crate) fn has_succeeded(&self) -> bool {
         self.last_succeeded_generation.is_some()
     }
 
-    /// 读取内部门禁的当前代次。
+    /// Read the current generation of the internal gate.
     ///
     /// @author kongweiguang
     pub(crate) fn generation(&self) -> u64 {
         self.gate.generation()
     }
 
-    /// 校验给定代次是否仍与当前状态槽一致。
+    /// Verify whether the given generation still matches the current state slot.
     ///
     /// @author kongweiguang
     pub(crate) fn matches(&self, generation: u64) -> bool {
         self.gate.matches(generation)
     }
 
-    /// 只读借用底层请求门禁。
+    /// Read-only borrowing of underlying requests through the gate.
     ///
     /// @author kongweiguang
     pub(crate) fn gate(&self) -> &RequestGate {

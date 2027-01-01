@@ -1,4 +1,4 @@
-//! 偏好设置页面的主布局、导航、恢复提示与离开确认。
+//! The main layout, navigation, recovery prompts, and confirmation when leaving the preference settings page.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use super::{
 #[path = "render_toolbar.rs"]
 mod render_toolbar;
 
-/// 搜索结果保存实际页面卡片索引，导航时可定位到对应设置而非只切换大类。
+/// The search results save the actual page index, allowing for precise navigation to the desired section rather than just switching between general categories.
 ///
 /// @author kongweiguang
 struct NavigationTarget {
@@ -42,8 +42,10 @@ struct NavigationTarget {
     category: bool,
 }
 
-/// 搜索栏过滤后的正文选择；无匹配时保留原 section 并呈现空态，外部目标独立投影。
-/// 保留供 `tests/unit/preferences_navigation.rs` 回归调用，避免 `xtask` 禁止 `#[cfg(test)]` 函数。
+/// Select the text filtered by the search bar; if no matches are found, keep the original section
+/// and display an empty state. The external targets are projected independently. This setting is
+/// retained for calling `tests/unit/preferences_navigation.rs` in regression scenarios, to prevent
+/// `xtask` from disabling `#[cfg(test)]` functions.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NavigationSearchSelection {
@@ -53,7 +55,7 @@ pub(super) struct NavigationSearchSelection {
     pub(super) scroll_index: Option<usize>,
 }
 
-/// 将查询投影为实际导航结果；字段命中优先于宽泛分类，避免展示不相关的页面入口。
+/// The query results are projected into actual navigation targets. Fields that match the criteria are given priority over broader categories, ensuring that only relevant pages are displayed. This helps to avoid showing unrelated pages to users.
 ///
 /// @author kongweiguang
 fn matching_navigation_targets(
@@ -79,8 +81,10 @@ fn matching_navigation_targets(
         .collect()
 }
 
-/// 搜索优先选择具体设置字段，避免分类关键词遮住更精确的字段命中；空查询保留当前页。
-/// 保留供 `tests/unit/preferences_navigation.rs` 回归调用，避免在渲染路径中保留无消费调用。
+/// Search should prioritize specific setting fields to avoid classification keywords obscuring more
+/// precise field hits. Empty queries should retain the current page. This functionality is reserved
+/// for `tests/unit/preferences_navigation.rs` regression calls, to prevent unnecessary calls from
+/// being retained in the render path.
 ///
 /// @author kongweiguang
 #[cfg_attr(not(test), allow(dead_code))]
@@ -138,7 +142,7 @@ pub(super) fn resolve_navigation_search_selection(
     }
 }
 
-/// 搜索导航字段在构建时保持成组，避免类别、可见标题和定位索引错位。
+/// The search and navigation fields are organized in groups during construction, to prevent issues such as misalignment between categories, visible titles, and positioning indices.
 ///
 /// @author kongweiguang
 struct NavigationTargetSpec<'a> {
@@ -152,8 +156,9 @@ struct NavigationTargetSpec<'a> {
     category: bool,
 }
 
-/// 设置页各分类的唯一图标映射；保证所有可见分类图标语义准确且互不碰撞，
-/// Profile 直接复用本地主机单一定义源以与左侧主机树一致。
+/// The system has set up a unique icon mapping for each category on the page. This ensures that all
+/// icons are semantically accurate and do not overlap with each other. The Profile section uses the
+/// same icons as those defined in the left-hand host tree.
 ///
 /// @author kongweiguang
 const fn preferences_section_icon(section: PreferencesSection) -> IconName {
@@ -177,7 +182,7 @@ const fn preferences_section_icon(section: PreferencesSection) -> IconName {
     }
 }
 
-/// 返回各设置分类的简短显示名称，供搜索结果描述直接拼接，避免每次渲染重建整份导航目录。
+/// Return the brief display names of each setting category, so that they can be directly concatenated in the search result description. This avoids having to rebuild the entire navigation directory every time the render is performed.
 ///
 /// @author kongweiguang
 fn section_category_label(section: PreferencesSection) -> gpui_kit::SharedString {
@@ -205,7 +210,7 @@ fn section_category_label(section: PreferencesSection) -> gpui_kit::SharedString
     }
 }
 
-/// 将 14 个分类按心智模型分为 4 个静默视觉组（不改变既有分类顺序），提升长导航列表的可扫读性。
+/// The 14 categories are divided into 4 static visual groups based on mental models (without changing the existing classification order). This improves the readability of the long navigation list.
 ///
 /// @author kongweiguang
 fn navigation_group_heading(section: PreferencesSection) -> (u8, gpui_kit::SharedString) {
@@ -232,9 +237,11 @@ fn navigation_group_heading(section: PreferencesSection) -> (u8, gpui_kit::Share
     }
 }
 
-/// 将设置页的可见卡片映射到同一搜索目录，索引对应各页滚动容器的直接子项。
-/// 固定宽度导航使用简短标题，完整业务名称保留在页内，避免窄栏裁切。
-/// Profile 与左栏本地主机共用同一服务，设置导航只暴露一个管理入口。
+/// The visible cards on the settings page are mapped to the same search directory. The indexes
+/// correspond to the direct children of each scroll container. For the fixed-width navigation,
+/// short titles are used; the full names of services are displayed on the page, avoiding any
+/// cutting due to narrow column widths. The Profile and left-hand sidebar share the same service
+/// instance. Only one management entry is provided for the navigation menu.
 ///
 /// @author kongweiguang
 fn navigation_targets(
@@ -357,7 +364,7 @@ fn navigation_targets(
             })
         })
         .collect();
-    // 各设置入口的标题、说明、分类与关键词共同参与匹配。
+    // The title, description, category, and keywords of each entry contribute to the overall matching process.
     for (id, section, title, description, index) in [
         (
             "settings-interface-appearance-panel",
@@ -524,7 +531,7 @@ fn navigation_targets(
     targets
 }
 
-/// 双语标题和关键词在一个目标对象中共同过滤，图标与滚动索引只影响导航呈现。
+/// Bilingual titles and keywords are used for filtering within a target object. The icons and scroll index only affect the navigation interface.
 ///
 /// @author kongweiguang
 fn navigation_target(spec: NavigationTargetSpec<'_>) -> NavigationTarget {
@@ -551,12 +558,12 @@ fn navigation_target(spec: NavigationTargetSpec<'_>) -> NavigationTarget {
 }
 
 impl Render for PreferencesPanel {
-    /// 设置页跟踪独立焦点边界供确认层恢复；事务异常与恢复固定在正文外，搜索仍保留当前正文页。
+    /// The setting page includes a boundary for tracking the independent focus, which is used to confirm the recovery of the layer. Transaction-related errors and recoveries are displayed separately from the main text; the search functionality remains available on the current text page.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx).for_settings();
-        // 渲染阶段保持纯读取：仅在写入进行中呈现退出拒绝原因，清理动作由 WriteFinished 事件处理。
+        // The render phase maintains a pure read state: The reason for rejection is only presented during the writing process, and the cleanup actions are handled by the WriteFinished event.
         let extension_notice = self
             .extensions
             .is_writing(cx)
@@ -623,7 +630,7 @@ impl Render for PreferencesPanel {
             }
         };
 
-        // 写入中退出被拒绝时，正文顶部保留可见原因；页面本身仍可继续操作。
+        // When the attempt to exit while data is being written fails, the reason for the refusal will be displayed at the top of the screen. The page itself can still be operated on normally.
         let content = if let Some(notice) = extension_notice {
             div()
                 .flex_1()
@@ -728,7 +735,7 @@ fn settings_text_font<T: gpui_kit::Styled>(element: T) -> T {
 }
 
 impl PreferencesPanel {
-    /// 仅在从主机编辑表单跳转进入设置页时展示一行安静的上下文返回条，不占用常规 Tab 视图高度。
+    /// Only a single line of contextual return information is displayed when navigating from the form editing page to the settings page. This does not occupy any additional space within the regular tab-based interface.
     ///
     /// @author kongweiguang
     fn render_return_to_host_editor_bar(
@@ -776,8 +783,12 @@ impl PreferencesPanel {
             )
     }
 
-    /// 分类与搜索结果共用全高侧栏，右侧单一细线从顶部 Tab 栏贯通至窗口底边，不再半截悬空。
-    /// 保留 `preferences-navigation-viewport` 裁切边界供验收先滚动再点击，避免误点栏外控件。
+    /// The classification and search result columns share the same full-height layout. A thin line
+    /// on the right side runs from the top tab bar down to the bottom of the window; there are no
+    /// elements hanging off the edge anymore. The cutting boundaries marked by
+    /// `preferences-navigation-viewport` have been preserved, allowing users to scroll before
+    /// clicking on certain elements, thereby avoiding accidental clicks outside the desired
+    /// sections.
     ///
     /// @author kongweiguang
     fn render_sidebar(
@@ -989,7 +1000,7 @@ impl PreferencesPanel {
                     .into_any_element(),
             );
         }
-        // 搜索无结果时保留可见空态，避免侧栏只剩搜索框而没有解释。
+        // When there are no results found, it’s better to keep the page visible, so that there’s at least some content visible, rather than having only a search box present without any explanatory text.
         if no_matches {
             nav_rows.push(
                 div()
@@ -1021,8 +1032,9 @@ impl PreferencesPanel {
         sidebar
     }
 
-    /// 导航项保持原生桌面轻量化外观（无多余图标方盒），选中态以柔和整行填充表达，
-    /// 外部工作区目标仍经共享离开门禁处理。
+    /// The navigation items maintain a lightweight native desktop appearance (without unnecessary
+    /// icon boxes). When selected, they are represented with soft, full-line filling. The targets
+    /// in the external workspace are still processed by sharing and leaving the gate.
     ///
     /// @author kongweiguang
     fn nav_button(
@@ -1147,7 +1159,7 @@ impl PreferencesPanel {
         button.into_any_element()
     }
 
-    /// 切页保留关键词草稿；延迟聚焦前重新检查确认状态，避免键盘穿透遮罩。
+    /// Retain the keyword draft for each page; recheck the status before focusing to avoid keyboard penetration through the mask.
     ///
     /// @author kongweiguang
     fn navigate_to_target(
@@ -1172,7 +1184,7 @@ impl PreferencesPanel {
             }
         }
         self.section = section;
-        // 扩展页自带独立滚动，切入时直接由面板创建或复用页面并重新读取目录。
+        // The extended page has its own independent scrolling mechanism. When the page is loaded, it is created or reused by the panel, and the directory is read again accordingly.
         if section == PreferencesSection::Extensions {
             self.extensions.activate(window, cx);
         }
@@ -1231,7 +1243,7 @@ impl PreferencesPanel {
         });
     }
 
-    /// 只读恢复条目提供固定配置目录入口，状态只反映系统请求回执，不承诺窗口已显示。
+    /// Read-only recovery entries provide a fixed configuration directory entry. Their status only reflects the system’s response to requests; there is no guarantee that the window has been displayed.
     ///
     /// @author kongweiguang
     fn render_recovery(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1294,7 +1306,7 @@ impl PreferencesPanel {
         })
     }
 
-    /// 普通状态留在正文末尾；设置事务异常交给固定反馈区，避免滚动后出现重复错误。
+    /// In normal cases, the information should be placed at the end of the text. For situations involving transaction errors, it’s better to place the relevant information in a dedicated feedback section, so that repeated errors won’t appear when scrolling through the text.
     /// @author kongweiguang
     pub(super) fn render_save_notice(&self, theme: ThemeTokens) -> impl IntoElement {
         if self.settings_error.is_some()
@@ -1378,8 +1390,9 @@ impl PreferencesPanel {
         })
     }
 
-    /// 统一渲染当前处于最顶层的离开/删除/退出确认框，避免五份重复遮罩与焦点陷阱样板。
-    /// 优先级为：退出 > 删除 Profile > 重读 Profile > 切换 Profile > 返回工作区。
+    /// Unify the renderings of the exit/deletion/exit confirmation boxes at the top layer, to avoid
+    /// duplicate masks and focus traps. The priority order is: exit > delete profile > reread
+    /// profile > switch profile > return to the workspace.
     ///
     /// @author kongweiguang
     fn render_active_confirmation(
@@ -1587,7 +1600,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 搜索查询按空格分词并要求全部命中，支持中文词与英文多词设置名。
+/// The search query requires words to be separated by spaces, and all terms must be included in the result. It supports setting both Chinese and English terms.
 ///
 /// @author kongweiguang
 fn matches_navigation_query(keywords: &str, query: &str) -> bool {
@@ -1599,7 +1612,7 @@ fn matches_navigation_query(keywords: &str, query: &str) -> bool {
 #[path = "../../../tests/unit/preferences_navigation.rs"]
 mod tests;
 
-/// 只读恢复提示独立于当前 section，原因由受控枚举映射而不是原始解析器错误组成。
+/// The read-only recovery prompt is independent of the current section. The reason for this lies in the controlled enumeration mapping, rather than any original parser errors.
 pub(super) fn recovery_banner(
     state: &ConfigurationRecoveryState,
     theme: ThemeTokens,
@@ -1648,7 +1661,7 @@ pub(super) fn recovery_banner(
     )
 }
 
-/// 保存错误或重载中的错误通过安全文案显示；调用方从不格式化 AppError source。
+/// Any errors during saving or reloading will be displayed through secure error messages. The caller never formats the AppError source code.
 ///
 /// @author kongweiguang
 pub(in crate::features::preferences) fn settings_error_banner(

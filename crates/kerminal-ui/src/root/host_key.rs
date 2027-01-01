@@ -1,4 +1,4 @@
-//! 严格 SSH 指纹挑战保留原握手身份，只有首次未知密钥可经原子记录后重试。
+//! The strict SSH fingerprint verification mechanism ensures that the original handshake identity is retained. Only those keys that are unknown during the first attempt can be retried after being recorded in the atomic record.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ pub(super) use crate::features::connections::host_key_dialog::{
     HostKeyIssue, host_key_issue_from_error as issue_from_error,
 };
 
-/// 只有未知密钥和显式信任组合才可写入；变化密钥无论回调如何都保持拒绝。
+/// Only combinations of unknown keys and explicit trust can be used for writing data; changes to the key will still be rejected, regardless of any callback mechanisms.
 ///
 /// @author kongweiguang
 fn trusted_unknown(issue: &HostKeyIssue, decision: HostKeyDecision) -> Option<&UnknownHostKey> {
@@ -35,7 +35,7 @@ fn trusted_unknown(issue: &HostKeyIssue, decision: HostKeyDecision) -> Option<&U
 #[path = "../../tests/unit/root_host_key_wp3b.rs"]
 mod tests;
 
-/// 固定发起连接的 pane 及真实 SSH target，信任确认不能转投后来选择的会话。
+/// The pane that initiates the connection and the actual SSH target are fixed. Trust confirmation cannot be transferred to the subsequently selected session.
 #[derive(Clone)]
 pub(super) struct HostKeyRetry {
     pub tab_id: TabId,
@@ -47,21 +47,21 @@ pub(super) struct HostKeyRetry {
     pub reconnect_binding: Option<kerminal_application::sessions::UiSessionBinding>,
 }
 
-/// 终端和文件读取共用确认、原子新增与严格回读，只各自决定目标有效期和续接动作。
+/// Both terminal and file reading use the same validation, atomic addition, and strict read-back mechanisms. Only they each determine the target validity period and continuation actions.
 pub(super) trait HostKeyRetryTarget: Clone + 'static {
-    /// 弹框、写入前和回读后均要核对发起方的身份。
+    /// It is necessary to verify the identity of the initiator before reading-back, as well as after writing and before reading-back.
     fn is_current(&self, root: &RootView, cx: &Context<RootView>) -> bool;
-    /// 只在已严格回读原公钥后消费原始请求。
+    /// The original request will only be consumed after the original public key has been strictly read-back.
     fn resume(self, root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>);
 }
 
 impl HostKeyRetryTarget for HostKeyRetry {
-    /// 重连和首次打开使用各自原有的工作区代次门禁。
+    /// When reconnection is made, both the initial opening and subsequent uses will utilize their respective original workspace generations and gate access controls.
     fn is_current(&self, root: &RootView, _: &Context<RootView>) -> bool {
         host_key_retry_is_current(root, self)
     }
 
-    /// 恢复固定 pane 或原来未能创建的新标签，目标来自发起挑战的请求。
+    /// Restore the fixed pane or new tags that couldn’t be created originally. The targets are those requested by the challenge initiators.
     fn resume(self, root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>) {
         if let Some(binding) = self.reconnect_binding {
             root.resume_reconnect_after_host_trust(self.tab_id, self.pane_id, binding, window, cx);
@@ -89,7 +89,7 @@ impl HostKeyRetryTarget for HostKeyRetry {
 }
 
 impl RootView {
-    /// 变化密钥只展示拒绝；未知密钥的确认回调持有同一次握手的完整公钥。
+    /// Changed keys are only displayed as rejected. For keys that are unknown, the confirmation callback contains the entire public key used during the handshake.
     ///
     /// @author kongweiguang
     pub(super) fn present_host_key_issue(
@@ -142,7 +142,7 @@ impl RootView {
         });
     }
 
-    /// 显式确认后先原子写入并严格回读，再回到同一 pane 的现有重试门禁。
+    /// After explicit confirmation, atomic write operations are performed, followed by strict read-back. Then, the existing retry gate on the same pane is used again.
     ///
     /// @author kongweiguang
     fn trust_host_key(
@@ -206,7 +206,7 @@ impl RootView {
     }
 }
 
-/// 存活 pane 必须仍处于同一失败代次；回滚的新标签只在目标尚未重新创建时允许续接。
+/// The surviving generation must still be in the same failed generation; the new tag created through rollback can only be connected if the target has not been recreated yet.
 ///
 /// @author kongweiguang
 fn host_key_retry_is_current(root: &RootView, retry: &HostKeyRetry) -> bool {

@@ -1,4 +1,4 @@
-//! 工作台响应式布局预算；只计算当前窗口的有效视图，不回写用户的停靠偏好。
+//! Workbench responsive layout budgeting; only computes the effective view for the current window, never writing back user dock preferences.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ pub(super) const BOTTOM_TOOL_MIN_HEIGHT: f32 = 180.0;
 pub(super) const MIN_TAB_STRIP_WIDTH: f32 = 220.0;
 const BOTTOM_TOOL_MAX_FRACTION: f32 = 0.55;
 const RIGHT_RAIL_BOTTOM_MAX_FRACTION: f32 = 0.40;
-/// 右工具轨主区与贴底区同时非空时渲染的水平分隔线高度（逻辑像素）。
+/// Height in logical pixels of the horizontal divider rendered when both the main and bottom-anchored zones of the right tool rail are non-empty.
 const RIGHT_RAIL_PARTITION_DIVIDER_HEIGHT: f32 = 1.0;
 const FLOATING_PANEL_MAX_WIDTH: f32 = 760.0;
 const FLOATING_PANEL_MAX_HEIGHT: f32 = 720.0;
@@ -47,7 +47,7 @@ pub(super) struct FloatingPanelGeometry {
     pub(super) height: f32,
 }
 
-/// 只携带预算需要的事实；宽高偏好按只读借用传入，响应式投影不能改写它们。
+/// Carries only the facts budgeting needs; width/height preferences arrive as read-only borrows and responsive projection cannot rewrite them.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct WorkbenchLayoutInput<'a> {
     pub(super) viewport_width: f32,
@@ -62,23 +62,23 @@ pub(super) struct WorkbenchLayoutInput<'a> {
     pub(super) attached_tool_open: bool,
     pub(super) top_tool_open: bool,
     pub(super) bottom_tool_open: bool,
-    /// 右侧工具轨是否仍存在可见条目；全空时自动隐藏右栏并归还 44px 给工作区。
+    /// Whether the right tool rail still has visible entries; when fully empty the right rail auto-hides and returns 44px to the workspace.
     pub(super) right_rail_visible: bool,
-    /// 当前工具区的可见占用高度，供底部面板预算使用。
+    /// The tool area's currently visible occupied height, used for bottom-panel budgeting.
     pub(super) focused_tools_height: f32,
-    /// 若用户请求展开时的实际工具区高度，供终端空间是否需要抽屉的判定使用。
+    /// The actual tool area height if the user requests expansion, used to decide whether the terminal space needs a drawer.
     pub(super) focused_tools_expanded_height: f32,
     pub(super) status_bar_height: f32,
     pub(super) reserved_vertical_height: f32,
     pub(super) open_tool_order: &'a [ToolRailToolId],
 }
 
-/// 响应式状态只决定挂载位置与可用预算；用户的折叠标记、工具顺序和面板尺寸保持原值。
+/// Responsive state only decides mount positions and available budget; user collapse flags, tool ordering and panel sizes keep their values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct WorkbenchLayoutPlan {
     pub(super) compact_width: bool,
     pub(super) compact_panels: bool,
-    /// 展开终端工具会压缩中心区时，首击应走临时抽屉而不是改写用户偏好。
+    /// When expanding a terminal tool would squeeze the central area, the first click should go through a temporary drawer instead of rewriting user preferences.
     pub(super) compact_focused_tools: bool,
     pub(super) effective_host_sidebar_collapsed: bool,
     pub(super) compact_active_tool: Option<ToolRailToolId>,
@@ -92,8 +92,8 @@ pub(super) struct WorkbenchLayoutPlan {
     pub(super) left_tool_panel_max_width: f32,
 }
 
-/// 用真实可见项和用户尺寸预算侧栏组合；完全关闭的主机侧栏或清空后的右工具轨不保留缩略轨或分隔槽。
-/// 只有无法同时保住中心终端（水平过窄或上下双面板压扁中央）时才投影为抽屉，预算也不为已隐藏轨预留宽度。
+/// Budgets the sidebar combination with real visible items and user sizes; a fully closed host sidebar or an emptied right tool rail keeps neither a mini rail nor a divider slot.
+/// Only when the central terminal cannot be preserved simultaneously (horizontally too narrow, or dual top/bottom panels squashing the center) is it projected as a drawer, and no width is budgeted for hidden rails.
 ///
 /// @author kongweiguang
 pub(super) fn resolve_workbench_layout(input: &WorkbenchLayoutInput<'_>) -> WorkbenchLayoutPlan {
@@ -117,7 +117,7 @@ pub(super) fn resolve_workbench_layout(input: &WorkbenchLayoutInput<'_>) -> Work
     };
     let compact_width = viewport_width < COMPACT_WIDTH_BREAKPOINT;
 
-    // 主机栏收起与右轨清空时完全卸载，紧凑中心只扣除仍实际存在的固定区。
+    // Fully unmounted when the host sidebar is collapsed and the right rail is empty; the compact center only deducts fixed zones that still actually exist.
     let compact_center_budget =
         (viewport_width - (NON_RAIL_FIXED_WIDTH + right_rail_width)).max(0.0);
     let center_min_width = if compact_width {
@@ -143,7 +143,7 @@ pub(super) fn resolve_workbench_layout(input: &WorkbenchLayoutInput<'_>) -> Work
     {
         let min_combined_height = TOP_TOOL_MIN_HEIGHT + BOTTOM_TOOL_MIN_HEIGHT + CENTER_MIN_HEIGHT;
         if vertical_body_height < min_combined_height {
-            // 上下同时停靠会压扁终端时直接降级为紧凑抽屉，不破坏用户面板停靠偏好。
+            // When docking both top and bottom would squash the terminal, degrade directly to the compact drawer without breaking user panel docking preferences.
             (TOP_TOOL_MIN_HEIGHT, BOTTOM_TOOL_MIN_HEIGHT, true)
         } else {
             let dual_budget = (vertical_body_height - CENTER_MIN_HEIGHT)
@@ -173,7 +173,7 @@ pub(super) fn resolve_workbench_layout(input: &WorkbenchLayoutInput<'_>) -> Work
         .then(|| input.open_tool_order.iter().next_back().copied())
         .flatten();
     let effective_host_sidebar_collapsed = input.host_sidebar_collapsed || compact_width;
-    // 抽屉相对 workbench_body 定位；完全收起的主机栏不占空间，仅保留正文内边距。
+    // Drawers are positioned relative to workbench_body; a fully collapsed host sidebar occupies no space, leaving only the body padding.
     let compact_drawer_left_inset = BODY_HORIZONTAL_PADDING
         + if effective_host_sidebar_collapsed {
             0.0
@@ -306,10 +306,10 @@ pub(super) fn initial_floating_panel_position(
     )
 }
 
-/// 按给定槽位上限将工具栏条目拆分为直接展示与 `···` 溢出菜单两组。
+/// Splits toolbar entries into directly displayed ones and a `···` overflow menu group according to the given slot cap.
 ///
-/// 遵循 JetBrains IDEA 溢出规则：当条目数不超过上限时全量展示；超限时预留 1 个槽位给溢出按钮，
-/// 保证剩余条目按原顺序全部收纳且不会出现多余的单个溢出项。
+/// Follows the JetBrains IDEA overflow rule: when the entry count does not exceed the cap everything is shown; when it does, one slot is reserved for the overflow button,
+/// guaranteeing remaining entries are all collected in original order and never producing a redundant single overflow item.
 ///
 /// @author kongweiguang
 pub(super) fn partition_toolbar_overflow<T>(items: &[T], max_slots: usize) -> (&[T], &[T]) {
@@ -320,9 +320,9 @@ pub(super) fn partition_toolbar_overflow<T>(items: &[T], max_slots: usize) -> (&
     (&items[..visible_count], &items[visible_count..])
 }
 
-/// 将给定水平总槽位按超额需求比例公平分配给左右对称分区；每个非空侧至少保底 1 槽用于 `···`。
+/// Fairly allocates the given total horizontal slots between the left/right symmetric zones in proportion to their excess demand; each non-empty side is guaranteed at least 1 slot for `···`.
 ///
-/// 顶栏左右分区与主机侧栏底栏左右分区共享同一算法，确保宽裕时全量展示、紧缩时按比例降级而不浪费空闲槽位。
+/// The top bar's left/right zones and the host sidebar bottom bar's left/right zones share this algorithm, ensuring full display when roomy and proportional degradation when tight, without wasting free slots.
 ///
 /// @author kongweiguang
 fn split_dual_toolbar_slots(
@@ -363,10 +363,10 @@ fn split_dual_toolbar_slots(
     (1 + first_extra, 1 + second_extra)
 }
 
-/// 计算顶栏左右两个工具栏分区各自可用的图标槽位上限。
+/// Computes the icon slot cap available to each of the top bar's two toolbar zones.
 ///
-/// 先扣除窗口系统按钮宽度与 `MIN_TAB_STRIP_WIDTH`（保证标签页始终可读），再以 `slot_step`
-/// （单按钮宽度加间距）折算总槽位，并交由 `split_dual_toolbar_slots` 按比例分配。
+/// First deducts the window system buttons' width and `MIN_TAB_STRIP_WIDTH` (guaranteeing tabs stay readable), then converts the remainder into total slots by `slot_step`
+/// (single button width plus spacing), and hands them to `split_dual_toolbar_slots` for proportional allocation.
 ///
 /// @author kongweiguang
 pub(super) fn top_bar_toolbar_slot_budgets(
@@ -394,9 +394,9 @@ pub(super) fn top_bar_toolbar_slot_budgets(
     split_dual_toolbar_slots(total_slots, top_left_count, top_right_count)
 }
 
-/// 按主机侧栏实时宽度计算左底工具栏单行可容纳的总图标槽位数（至少保底 1 槽给 `···`）。
+/// Computes the total icon slots a single row of the left-bottom toolbar can hold, from the host sidebar's live width (at least 1 guaranteed slot for `···`).
 ///
-/// `horizontal_padding` 为单侧水平内边距，左右两侧合计扣除 `2.0 * horizontal_padding`。
+/// `horizontal_padding` is the horizontal padding of one side; `2.0 * horizontal_padding` is deducted for both sides combined.
 ///
 /// @author kongweiguang
 pub(super) fn left_bottom_toolbar_slot_budget(
@@ -416,10 +416,10 @@ pub(super) fn left_bottom_toolbar_slot_budget(
     (((inner_width + gap) / (button_width + gap)).floor() as usize).max(1)
 }
 
-/// 按主机侧栏实时宽度计算左底工具栏左侧区与右侧区各自可用的图标槽位上限。
+/// Computes the icon slot caps for the left and right zones of the left-bottom toolbar from the host sidebar's live width.
 ///
-/// 复用单行总槽位与对称比例分配规则：两侧都非空时各自至少保底 1 槽渲染 `···`，
-/// 单侧非空时该侧独享整行预算，与 `justify_between` 排版精确对齐不裁切。
+/// Reuses the single-row total slots and symmetric proportional allocation rules: when both sides are non-empty each gets at least 1 guaranteed slot rendering `···`;
+/// when only one side is non-empty it exclusively owns the whole row budget, aligning precisely with `justify_between` layout without clipping.
 ///
 /// @author kongweiguang
 pub(super) fn left_bottom_toolbar_slot_budgets(
@@ -438,12 +438,12 @@ pub(super) fn left_bottom_toolbar_slot_budgets(
     split_dual_toolbar_slots(total_slots, left_count, right_count)
 }
 
-/// 按正文可用高度计算右工具轨主区与贴底区各自可容纳的图标槽位上限。
+/// Computes the icon slot caps the right tool rail's main zone and bottom-anchored zone can each hold, from the body's available height.
 ///
-/// `vertical_padding` 为单侧垂直内边距，上下两侧合计扣除 `2.0 * vertical_padding`；
-/// 两区均非空时额外扣除 `1px` 分隔线与贴底区顶部 `gap`（`1.0 + gap`），防止临界高度裁切最底图标。
-/// 单区非空时独占全部高度预算；两区均非空且高度不足时，贴底区最多占用总槽位的 40% 且至少保底 1 槽，
-/// 其余槽位全数分配给主区，确保不出现滚动条裁切或上下两区相互挤压。
+/// `vertical_padding` is the vertical padding of one side; `2.0 * vertical_padding` is deducted for both sides combined.
+/// When both zones are non-empty, the `1px` divider and the bottom zone's top `gap` (`1.0 + gap`) are additionally deducted, preventing critical heights from clipping the bottommost icon.
+/// A single non-empty zone owns the entire height budget; when both zones are non-empty and height is insufficient, the bottom zone takes at most 40% of total slots with at least 1 guaranteed slot,
+/// and all remaining slots go to the main zone, ensuring neither scrollbar clipping nor mutual squeezing between the zones.
 ///
 /// @author kongweiguang
 pub(super) fn right_rail_toolbar_slot_budgets(
@@ -493,7 +493,7 @@ pub(super) fn right_rail_toolbar_slot_budgets(
     (main_slots, bottom_slots)
 }
 
-/// 窗口测量尚未稳定时把非有限值归零，避免负预算进入 GPUI 的尺寸范围。
+/// Zeroes non-finite values while window measurement is not yet stable, so negative budgets never enter GPUI's size ranges.
 ///
 /// @author kongweiguang
 fn finite_non_negative(value: f32) -> f32 {

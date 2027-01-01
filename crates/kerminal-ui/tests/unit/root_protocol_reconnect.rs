@@ -1,4 +1,4 @@
-//! Local 与远程 terminal transport 共用原 pane 的手动恢复契约。
+//! The local and remote terminal transports share the same manual recovery contract.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_domain::{
 use super::{ReconnectObservation, ReconnectResultState, SessionReconnectController};
 use crate::root::workspace_runtime::RuntimePanePhase;
 
-/// 构造桌面 composition 注册的所有 terminal target，防止手动重连只覆盖 SSH。
+/// Reconnect all the terminal targets registered in the composition, to prevent manual reconnection from only affecting SSH.
 ///
 /// @author kongweiguang
 fn manual_reconnect_targets() -> Vec<SessionTarget> {
@@ -47,14 +47,14 @@ fn manual_reconnect_targets() -> Vec<SessionTarget> {
     ]
 }
 
-/// 为控制器测试创建互不复用的 pane、Tab 和 session 身份。
+/// Create non-reusable panes, tabs, and session identities for controller testing purposes.
 ///
 /// @author kongweiguang
 fn identity() -> (TabId, PaneId, SessionId) {
     (TabId::new(), PaneId::new(), SessionId::new())
 }
 
-/// 构造带真实 owner、target、lifecycle 和 runtime generation 的 service 观察值。
+/// Construct services with real `owner`, `target`, `lifecycle`, and `runtime-generation` attributes.
 ///
 /// @author kongweiguang
 fn observation(
@@ -82,7 +82,7 @@ fn observation(
     }
 }
 
-/// 将测试观察通过与生产相同的刷新票据送入控制器，避免直接伪造内部缓存。
+/// The test indicates that by sending the same refresh tokens as those used in production to the controller, it is possible to avoid directly manipulating the internal cache.
 ///
 /// @author kongweiguang
 fn observe(
@@ -108,8 +108,10 @@ fn observe(
     );
 }
 
-/// 所有已注册 transport 都按原身份暴露同一重新连接入口；未确认或关闭的 session 不显示入口。
-/// Starting 仍保留标题栏状态，但没有可取消或可提交的手动尝试。
+/// All registered transports will still display the same reconnection entry, based on their
+/// original identities. Sessions that have not been confirmed or closed will not show any entries.
+/// The "Starting" tab remains active, but there are no manual attempts available for cancellation
+/// or submission.
 ///
 /// @author kongweiguang
 #[test]
@@ -183,7 +185,7 @@ fn supported_runtime_targets_offer_one_reconnect_action() {
     }
 }
 
-/// 所有真实 transport 的取消或失败收到服务回执后，仍能对原 session 再次尝试。
+/// Even if the cancelation or failure of all real transports occurs, attempts can still be made to reattempt the original session after receiving a service confirmation.
 ///
 /// @author kongweiguang
 #[test]

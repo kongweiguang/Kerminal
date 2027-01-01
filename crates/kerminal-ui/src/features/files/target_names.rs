@@ -1,4 +1,4 @@
-//! 文件目标的短期名称投影；FileEndpoint 与 ContainerTarget 仍是唯一操作身份。
+//! Short-term name projection for file targets; FileEndpoint and ContainerTarget remain the only valid identities for operations.
 //!
 //! @author kongweiguang
 
@@ -17,14 +17,14 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 只区分主机和完整容器身份，不把路径或展示名拼进业务目标键。
+/// It only distinguishes between host identities and complete container identities, without incorporating paths or display names into the business target keys.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum FileTargetNameKey {
     Host(HostId),
     Container(ContainerTarget),
 }
 
-/// 名称解析只使用桌面组合根已创建的主机目录与容器用例。
+/// The name resolution only uses the host directories and container use cases that have been created with the desktop combination root.
 #[derive(Clone, Default)]
 pub(crate) struct FileTargetNameLookup {
     hosts: Option<HostManagementService>,
@@ -32,7 +32,7 @@ pub(crate) struct FileTargetNameLookup {
 }
 
 impl FileTargetNameLookup {
-    /// 构造器仅接收已有 application service，缺少服务时由视图退回到完整稳定 ID。
+    /// The constructor only accepts existing applications. When a service is missing, the system reverts to using the complete and stable ID.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -42,7 +42,7 @@ impl FileTargetNameLookup {
         Self { hosts, operations }
     }
 
-    /// 仅查询已注入的 application service；缺少服务时稳定退回 ID，不猜测其它名称来源。
+    /// Only those injected application services are queried. In case the service is not available, only the ID will be returned; other names will not be considered.
     ///
     /// @author kongweiguang
     fn can_resolve(&self, key: &FileTargetNameKey) -> bool {
@@ -52,7 +52,7 @@ impl FileTargetNameLookup {
         }
     }
 
-    /// 名称读取按完整目标精确匹配；错误或缺少条目交给 UI 使用稳定 ID 作为回退。
+    /// The name reading is performed by an exact match to the complete target. If there are any errors or missing entries, they are handed over to the UI for use as a fallback with a stable ID.
     ///
     /// @author kongweiguang
     pub(crate) async fn resolve(
@@ -100,11 +100,14 @@ impl FileTargetNameLookup {
         Ok(name.and_then(nonempty_name))
     }
 
-    /// 主机选择器只投影可用 SFTP 目标的非凭据字段，避免 UI 缓存完整认证配置。
+    /// The host selector only displays the non-credentials fields of available SFTP targets, preventing the UI from caching complete authentication configurations.
     ///
-    /// 候选与面板预检共用冻结启用视图：SFTP 单元关闭时整体不提供候选，SSH 主机还要求
-    /// SSH 单元启用，避免用户选中后必然被拒绝。`hosts` 服务缺失的离线/测试装配仍在上面
-    /// 返回错误，保持原有行为。
+    /// Both candidate selection and pre-checking during panel operation use the same frozen
+    /// enablement view. When the SFTP unit is disabled, no candidates are available at all.
+    /// Additionally, for SSH hosts, the SSH unit must be enabled to prevent users from selecting
+    /// options that will inevitably result in rejection. Offline/test configurations where the
+    /// `hosts` service is missing still generate errors; thus, the original behavior should be
+    /// maintained.
     ///
     /// @author kongweiguang
     pub(crate) async fn list_sftp_hosts(
@@ -158,7 +161,7 @@ impl FileTargetNameLookup {
     }
 }
 
-/// SFTP picker 同时需要受支持主机和真实分组标题，避免把 group_id 当作用户可读标签。
+/// The SFTP picker requires both a supported host and a valid group ID. It’s important to avoid using the group_id as an easily readable tag by users.
 ///
 /// @author kongweiguang
 pub(crate) struct SftpHostDirectory {
@@ -166,7 +169,7 @@ pub(crate) struct SftpHostDirectory {
     pub(crate) groups: Vec<HostGroup>,
 }
 
-/// 主机选择器仅保留搜索与展示所需字段，不保留凭据引用或完整 ManagedHost 快照。
+/// The host selector only retains the fields required for searching and displaying, while not retaining credentials references or complete ManagedHost snapshots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SftpHostChoice {
     pub(crate) id: HostId,
@@ -179,7 +182,7 @@ pub(crate) struct SftpHostChoice {
 }
 
 impl SftpHostChoice {
-    /// 列表详情明确协议类型，避免同名主机在选择时只能依赖地址猜测。
+    /// The list details the type of protocol, ensuring that users can avoid choosing hosts with the same name, thereby preventing reliance on arbitrary address guesses during selection.
     ///
     /// @author kongweiguang
     pub(crate) fn protocol_label(&self) -> String {
@@ -193,7 +196,7 @@ impl SftpHostChoice {
     }
 }
 
-/// 一次精确目标名称请求；代次和取消令牌由视图持有，迟到结果不能改写新目标。
+/// A precise target name request per generation; the generation and cancel tokens are held by the view. Late results cannot overwrite the new target.
 pub(crate) struct FileTargetNameRequest {
     pub(crate) key: FileTargetNameKey,
     pub(crate) generation: u64,
@@ -205,7 +208,7 @@ struct PendingFileTargetName {
     cancellation: CancellationToken,
 }
 
-/// 当前视图目标集合的名称快照；左右槽或多个编辑器标签共享同一条精确查询结果。
+/// The name of the snapshot for the current view target collection; both left and right slots, or multiple editor tags, share the same exact query results.
 #[derive(Default)]
 pub(crate) struct FileTargetNameState {
     active: HashSet<FileTargetNameKey>,
@@ -215,7 +218,7 @@ pub(crate) struct FileTargetNameState {
 }
 
 impl FileTargetNameState {
-    /// 仅为当前 endpoint 集合发起一次查名；移出集合的请求先取消并失效，再清理缓存。
+    /// Cancel the name query only for the current endpoint set. Requests to remove items from the set will be canceled and invalidated first, followed by clearing the cache.
     ///
     /// @author kongweiguang
     pub(crate) fn synchronize(
@@ -268,7 +271,7 @@ impl FileTargetNameState {
         requests
     }
 
-    /// 仅接受仍在当前目标集合中的同代回执；失败保持 ID 回退并等待下一次显式刷新。
+    /// Only accept backorders that are still in the current target collection; if there is a failure, the ID will be dropped and the system will wait for the next explicit refresh.
     ///
     /// @author kongweiguang
     pub(crate) fn complete(
@@ -291,7 +294,7 @@ impl FileTargetNameState {
         true
     }
 
-    /// 显式刷新时只失效该 endpoint 的名称项；目录路径刷新不改变目标身份。
+    /// During explicit refreshing, only the name of that endpoint will be invalidated; the directory path remains unchanged, and the target identity remains unchanged.
     ///
     /// @author kongweiguang
     pub(crate) fn invalidate_endpoint(&mut self, endpoint: &FileEndpoint) {
@@ -303,14 +306,14 @@ impl FileTargetNameState {
         }
     }
 
-    /// 只从当前目标快照取名称，未完成、失败或取消都不会伪造可读名称。
+    /// Only the name from the current target snapshot will be used. Uncompleted, failed, or canceled operations will not result in a readable name.
     ///
     /// @author kongweiguang
     fn name(&self, key: &FileTargetNameKey) -> Option<&str> {
         self.resolved.get(key).and_then(Option::as_deref)
     }
 
-    /// 显示名优先，未能读取时保留可辨认的短 ID；详情始终包含完整目标身份。
+    /// The display name is given priority. If it cannot be read, a short, recognizable ID will be used instead. In all cases, the full target identity information is included in the output.
     ///
     /// @author kongweiguang
     pub(crate) fn display(&self, endpoint: &FileEndpoint) -> FileTargetDisplay {
@@ -391,7 +394,7 @@ impl FileTargetNameState {
         }
     }
 
-    /// 将目标详情和 endpoint 原路径组合，仅用于可见标签、tooltip 与辅助技术说明。
+    /// Combines the target details with the original endpoint path. This is used only for visibility labels, tooltips, and auxiliary technical descriptions.
     ///
     /// @author kongweiguang
     pub(crate) fn endpoint_detail(&self, endpoint: &FileEndpoint) -> String {
@@ -406,7 +409,7 @@ impl FileTargetNameState {
 }
 
 impl Drop for FileTargetNameState {
-    /// 视图被移除时协作取消仍在途的查名任务，避免后台请求继续更新已关闭窗口。
+    /// When the view is removed, the ongoing name-checking tasks for the collaboration will still be canceled to prevent the background requests from continuing to update the closed windows.
     fn drop(&mut self) {
         for pending in self.pending.values() {
             pending.cancellation.cancel();
@@ -414,7 +417,7 @@ impl Drop for FileTargetNameState {
     }
 }
 
-/// 主机与容器 endpoint 同时保留所属 HostId 与完整 ContainerTarget 作为查询键。
+/// Both the host endpoint and container endpoint retain their respective HostId and complete ContainerTarget values as query keys.
 ///
 /// @author kongweiguang
 fn file_target_name_keys(endpoint: &FileEndpoint) -> Vec<FileTargetNameKey> {
@@ -443,7 +446,7 @@ fn file_target_name_keys(endpoint: &FileEndpoint) -> Vec<FileTargetNameKey> {
     }
 }
 
-/// 空白或控制字符名称不覆盖稳定 ID 回退，避免把损坏元数据显示成有效目标名称。
+/// Blank or control character names should not override stable IDs in the fallback, to avoid displaying corrupted metadata as valid target names.
 ///
 /// @author kongweiguang
 fn nonempty_name(name: String) -> Option<String> {
@@ -451,14 +454,14 @@ fn nonempty_name(name: String) -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_owned())
 }
 
-/// 窄标签保持短小；完整 opaque ID 始终由详情投影展示。
+/// The narrow label remains short in length; the full opaque ID is always displayed along with the details.
 ///
 /// @author kongweiguang
 fn short_id(value: &str) -> &str {
     value.get(..12).unwrap_or(value)
 }
 
-/// 容器运行时只映射到固定用户文案，不依赖 Debug 表示。
+/// The container runtime only maps to fixed user contexts; it does not rely on the “Debug” flag.
 ///
 /// @author kongweiguang
 fn container_runtime_label(runtime: ContainerRuntime) -> String {

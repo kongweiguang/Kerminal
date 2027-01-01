@@ -1,13 +1,13 @@
-//! 工作区窗格聚焦、标签页切换激活与渲染事件路由模块。
+//! Workspace pane focusing, tab-switch activation and render event routing module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 点击 pane 后先同步 controller 的焦点身份，再把按键和 DECFocusReporting 发给该 SessionId。
-    /// 返回本次是否执行过首绘前同步入口，供激活入口区分“焦点路径已同步”与“仅缓存恰好是当前标签”；
-    /// 同步函数若因标签内容尚未就绪而主动 no-op，再次调用也不会把旧内容投影成新目标。
+    /// After a pane click, first synchronizes the controller's focus identity, then sends keystrokes and DECFocusReporting to that SessionId.
+    /// Returns whether the pre-first-paint synchronization entry ran this time, so the activation entry can distinguish "focus path already synced" from "cache merely happens to be the current tab";
+    /// if the sync function deliberately no-ops because tab content is not ready yet, calling it again will not project stale content onto the new target.
     ///
     /// @author kongweiguang
     pub(super) fn focus_workspace_pane(
@@ -50,22 +50,22 @@ impl RootView {
         self.cancel_unfocused_pane_compositions(window, cx);
         self.refresh_commands_session(cx);
         self.refresh_active_suggestion_context(cx);
-        // 同一 pane 的重复 Activate 不改变代理目标，重读只会让面板无谓进入 busy；
-        // 焦点真正切换到另一个 pane/session 时目标可能变化，仍需刷新。
+        // A repeated Activate for the same pane does not change the agent target — re-reading only makes the panel busy for nothing;
+        // when focus genuinely switches to another pane/session the target may change, so a refresh is still needed.
         if focus_changed {
             self.refresh_proxy_panel(cx);
         }
         if self.workspace_runtime.pane(&pane_id).is_some() {
             self.request_workspace_pane_snapshot(tab_id, pane_id, cx);
         }
-        // Controller 已提交新焦点，但右栏投影仍在上一帧；在事件阶段提交完整目标，
-        // 才能在同一个 App update 的首个绘制帧就拒绝旧 pane 视图并挂载新视图。
+        // The controller has already committed the new focus, but the right-rail projection is still one frame behind; committing the full target during the event phase
+        // lets the first paint frame of the same App update already reject the old pane view and mount the new one.
         self.sync_tool_projection_before_first_draw(window, cx);
         cx.notify();
         true
     }
 
-    /// 激活工作区 tab 后同步可见面板、pane 焦点和顶栏 active 投影，避免后台 controller active 泄漏到共享工作台。
+    /// After activating a workspace tab, synchronizes visible panels, pane focus and the toolbar active projection, so a background controller's active state cannot leak into the shared workbench.
     ///
     /// @author kongweiguang
     pub(super) fn activate_workspace_tab(
@@ -77,8 +77,8 @@ impl RootView {
         self.activate_workspace_tab_surface(tab_id, true, window, cx);
     }
 
-    /// 资源回执可同步已删除页面的后继，但焦点仍由用户或模态持有；显式点击才立即聚焦。
-    /// 独立传输面板已受理后按目标 Tab 抑制窄窗工具遮罩，目录读取失败仍留在面板内重试。
+    /// A resource receipt may synchronize the successor of a deleted page, but focus remains held by the user or modal; only an explicit click focuses immediately.
+    /// Once the standalone transfer panel is accepted, the narrow-window tool scrim is suppressed for the target tab; directory read failures stay retryable inside the panel.
     ///
     /// @author kongweiguang
     pub(super) fn activate_workspace_tab_surface(
@@ -159,7 +159,7 @@ impl RootView {
                         && !self.compact_host_drawer_open
                         && !self.compact_tool_drawer_open
                     {
-                        // 后台回执不恢复旧抽屉焦点，也不能在下一帧自动抢走当前焦点。
+                        // A background receipt neither restores the old drawer focus nor may steal the current focus on the next frame.
                         self.tool_rail_state
                             .hide_compact_drawer_for_tab(Some(tab_id));
                     }
@@ -223,20 +223,20 @@ impl RootView {
         self.refresh_active_suggestion_context(cx);
         self.refresh_proxy_panel(cx);
         self.refresh_workspace_views(cx);
-        // 只跳过本次确实由 `focus_workspace_pane` 执行过的同步：request_focus=false、
-        // 标签无 pane 或焦点事件早退时，即使缓存标签恰好是当前标签也仍需在首绘前换挂目标。
+        // Only skips synchronization that `focus_workspace_pane` actually performed this time: with request_focus=false,
+        // a tab without panes, or a focus event that exits early, the target must still be remounted before first paint even if the cached tab happens to be the current one.
         if !tool_projection_synced {
             self.sync_tool_projection_before_first_draw(window, cx);
         }
         cx.notify();
     }
 
-    /// 处理递归布局事件；最后一个 pane 的关闭复用标签确认门禁，资源回收仍由 controller ACK 提交。
-    /// 关闭按钮的瞬时键盘来源只在此核对并归一，controller 不持有焦点句柄，也不能据此跳过 modal/quit 门禁。
-    /// 迟到的 RetryPane 事件对失败 ClosePane 复用同一关闭重试；仍在途的 ClosePane/CloseTab
-    /// 只提示等待回执，不重开会话。Pane Close 对失败 ClosePane 同样回到该重试入口。
-    /// 左键分屏在事件边界冻结明确来源 pane 的本代实时目录，换代同步中拒绝旧帧和旧启动目录回退。
-    /// 右键另选目标不进入目录继承路径。
+    /// Handles recursive layout events; closing the last pane reuses the tab confirmation gate, and resource teardown is still submitted through the controller ACK.
+    /// The close button's transient keyboard provenance is only verified and normalized here — the controller holds no focus handle and cannot use it to skip modal/quit gates.
+    /// A late RetryPane event reuses the same close retry for a failed ClosePane; an in-flight ClosePane/CloseTab
+    /// only prompts to wait for the receipt and never reopens the session. Pane Close likewise returns to this retry entry for a failed ClosePane.
+    /// Left-click splitting freezes the explicit source pane's current-generation live directory at the event boundary, rejecting stale frames and falling back to the old startup directory during generation-change synchronization.
+    /// Right-clicking a different target does not enter the directory inheritance path.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_render_event(
@@ -267,17 +267,17 @@ impl RootView {
                     cx.notify();
                     return;
                 }
-                // failed ClosePane 的占位按钮必须回到同一失败关闭操作，而不是被
-                // “不是分屏创建”挡回；仍等待回执的 ClosePane 继续走下面的等待提示。
+                // The placeholder button of a failed ClosePane must return to the same failed close operation instead of being
+                // bounced off by "not a split creation"; a ClosePane still awaiting its receipt continues to the waiting prompt below.
                 if let Some(operation) = self.retry_failed_close_pane_for_target(&tab_id, &pane_id)
                 {
-                    // 重试已派发但回执尚未返回时必须切换为等待态，隐藏 Retry/Keep，
-                    // 否则用户会再次派发同一关闭或误保留仍在 Closing 的终端。
+                    // Once a retry is dispatched but the receipt has not returned, the state must switch to waiting with Retry/Keep hidden,
+                    // otherwise the user would dispatch the same close again or mistakenly keep a terminal still in Closing.
                     if let Some(controller) = self.workspace_controller.as_mut() {
                         controller.mark_resource_operation_retrying(operation.operation_id());
                     }
-                    // 占位按钮没有键盘票据，仍须走可变 Window 入口捕获当前幸存焦点；
-                    // 无窗口入口会静默丢掉焦点交接。
+                    // The placeholder button carries no keyboard ticket and must still go through the mutable Window entry to capture the current surviving focus;
+                    // the windowless entry would silently lose the focus handoff.
                     self.handle_workspace_resource_operation_from_window(
                         operation, None, window, cx,
                     );
@@ -298,8 +298,8 @@ impl RootView {
                         )
                     });
                 if failed_close_tab.is_some() {
-                    // 标签级失败不能退化成 pane 级等待提示；回到同一标签关闭重试，
-                    // 由既有 CloseTab 意图在成功后继续关闭余下 pane。
+                    // A tab-level failure must not degrade into a pane-level waiting prompt; it returns to the same tab-close retry,
+                    // and the existing CloseTab intent continues closing the remaining panes after success.
                     self.handle_workspace_tab_event(
                         &WorkspaceTabEvent::Close(tab_id.clone()),
                         window,
@@ -396,7 +396,7 @@ impl RootView {
                         cx.notify();
                         return;
                     }
-                    // 重派发后立即清除失败标记，占位回到等待回执态，避免同一失败候选被重复启动。
+                    // The failure flag is cleared immediately after re-dispatch, returning the placeholder to the awaiting-receipt state, so the same failed candidate cannot be started twice.
                     if let Some(controller) = self.workspace_controller.as_mut() {
                         controller.mark_resource_operation_retrying(operation.operation_id());
                     }
@@ -536,8 +536,8 @@ impl RootView {
                 self.handle_pane_recording_action(tab_id, pane_id, action, window, cx);
             }
             workspace_render::WorkspaceRenderEvent::Pane { tab_id, event } => {
-                // 失败且没有 session/orphan 的候选只剩占位；其它 pane 的关闭或分屏
-                // 不应被一个不存在清理回执的失败项挡住。激活等其他事件保持候选可见。
+                // A failed candidate with no session/orphan is only a placeholder; other panes' closes or splits
+                // must not be blocked by a failed item that will never produce a cleanup receipt. Activation and other events keep the candidate visible.
                 if matches!(
                     &event,
                     WorkspacePaneEvent::Close(_)
@@ -572,7 +572,7 @@ impl RootView {
                     self.handle_workspace_broadcast_header_event(&tab_id, event, window, cx);
                     return;
                 }
-                // 关闭按钮的原生键盘来源只在这个 UI 边界消费；controller 与资源 executor 仍只收到原 Close。
+                // The close button's native keyboard provenance is consumed only at this UI boundary; the controller and resource executor still receive the original Close.
                 let (event, keyboard_close_focus) = match event {
                     WorkspacePaneEvent::CloseFromKeyboard {
                         pane_id,
@@ -606,17 +606,17 @@ impl RootView {
                     return;
                 }
                 if let WorkspacePaneEvent::Close(pane_id) = &event {
-                    // failed ClosePane 已放弃分屏但仍保留真实资源；再次点关闭必须重试同一
-                    // ClosePane，并沿用按钮来源的焦点票据，不能落回被资源门禁拒绝的普通关闭。
+                    // A failed ClosePane has abandoned the split but still holds real resources; clicking close again must retry the same
+                    // ClosePane while reusing the button-provenance focus ticket — it must not fall back to a plain close that the resource gate would reject.
                     if let Some(operation) =
                         self.retry_failed_close_pane_for_target(&tab_id, pane_id)
                     {
-                        // 派发重试后立即清失败标记，避免在途回执期间仍显示 Retry/Keep。
+                        // The failure flag is cleared immediately after dispatching the retry, so Retry/Keep is not displayed while the receipt is in flight.
                         if let Some(controller) = self.workspace_controller.as_mut() {
                             controller.mark_resource_operation_retrying(operation.operation_id());
                         }
-                        // 键盘来源继续透传原票据；鼠标与占位重试都经由带窗口入口
-                        // 捕获当前焦点，不能退化成后台资源入口。
+                        // Keyboard provenance keeps passing the original ticket through; mouse and placeholder retries both go through the windowed entry
+                        // to capture the current focus and must not degrade into the background resource entry.
                         let window_focus =
                             match close_retry_focus_source(keyboard_close_focus.as_ref()) {
                                 CloseRetryFocusSource::Keyboard => keyboard_close_focus,

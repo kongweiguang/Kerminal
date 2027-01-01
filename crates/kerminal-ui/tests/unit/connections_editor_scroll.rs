@@ -1,4 +1,4 @@
-//! 窄窗口主机编辑器焦点定位与滚动生命周期的 GPUI 回归。
+//! GPUI regression regarding the focus positioning and scrolling lifecycle of the narrow window host editor.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ const VIEWPORT_SELECTOR: &str = "connections-editor-viewport";
 const USERNAME_ROW_SELECTOR: &str = "connections-editor-username-row";
 const PRESERVE_MTIME_ROW_SELECTOR: &str = "connections-editor-preserve-mtime-row";
 
-/// GPUI 仅向活动窗口派发 focus-in；测试必须模拟用户正在操作窗口，避免只移动焦点而不派发事件。
+/// GPUI only distributes the focus to the active window when necessary. Testing should simulate a user interacting with the window, ensuring that the focus is moved appropriately without causing any unnecessary events.
 /// @author kongweiguang
 fn activate_editor_window(visual: &mut VisualTestContext) {
     visual.update(|window, _| window.activate_window());
@@ -18,7 +18,7 @@ fn activate_editor_window(visual: &mut VisualTestContext) {
     assert!(visual.update(|window, _| window.is_window_active()));
 }
 
-/// 继续使用真实编辑器的 ScrollHandle 和输入焦点，避免为了测试另造滚动状态。
+/// Continue to use the ScrollHandle and input focus from the original editor, avoiding the need to create a separate scrolling state for testing purposes.
 /// @author kongweiguang
 fn editor_focus_targets(
     panel: &Entity<ConnectionsPanel>,
@@ -38,7 +38,7 @@ fn editor_focus_targets(
     })
 }
 
-/// 验证生产表单字段的实际裁剪 bounds，而不是只根据滚动偏移推断可见性。
+/// Verify the actual clip bounds of the production form fields, rather than inferring visibility based solely on the scroll offset.
 /// @author kongweiguang
 fn assert_row_fully_visible(visual: &mut VisualTestContext, row_selector: &'static str) {
     let viewport = visual
@@ -53,7 +53,7 @@ fn assert_row_fully_visible(visual: &mut VisualTestContext, row_selector: &'stat
     );
 }
 
-/// 极窄窗使用堆叠标签，Tab 到屏外用户名应露出字段，Shift+Tab 回到名称应带回视口。
+/// For the extremely narrow windows, stack-based labels are used. When using Tab keys, the field corresponding to the username should be displayed. Using Shift+Tab keys, the name should be brought back into view within the viewport.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn tab_and_shift_tab_reveal_fields_in_a_narrow_editor(app: &mut TestAppContext) {
@@ -111,7 +111,7 @@ fn tab_and_shift_tab_reveal_fields_in_a_narrow_editor(app: &mut TestAppContext) 
     );
 }
 
-/// 极窄窗滚到用户名后重新聚焦可见字段，不应重置用户当前滚动位置。
+/// Focus back to the visible fields after scrolling to the username. The current scrolling position of the user should not be reset.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn focusing_an_already_visible_field_preserves_scroll_position(app: &mut TestAppContext) {
@@ -156,8 +156,10 @@ fn focusing_an_already_visible_field_preserves_scroll_position(app: &mut TestApp
     assert_row_fully_visible(visual, USERNAME_ROW_SELECTOR);
 }
 
-/// 在堆叠标签的极窄窗中，从并发输入 Tab 到保留时间按钮应把屏外开关整行带入。
-/// 按钮用生产 ElementId 的 keyed FocusHandle 验证 Tab 目标，避免仅凭偏移变化误判焦点路径。
+/// In the extremely narrow window for stacking tabs, when clicking on the “Retention Time” button
+/// from the “Concurrency Input” tab, the entire row of buttons should be brought into view. The
+/// buttons are validated using the `FocusHandle` associated with the generated `ElementId`. This
+/// prevents incorrect determination of the focus target due to changes in offset values alone.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn tab_to_preserve_mtime_toggle_reveals_the_whole_non_text_row(app: &mut TestAppContext) {
@@ -223,7 +225,7 @@ fn tab_to_preserve_mtime_toggle_reveals_the_whole_non_text_row(app: &mut TestApp
     assert_row_fully_visible(visual, PRESERVE_MTIME_ROW_SELECTOR);
 }
 
-/// Local 多行字段通过实际编辑器 ScrollHandle 显示；Tab 到环境变量后验证句柄与绘制视口仍连通。
+/// The multi-line fields in the local area are displayed through the actual editor’s ScrollHandle. After pressing Tab to access the environment variables, verify that the handle is still connected to the drawing viewport.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_terminal_tab_reveals_environment_with_the_owned_scroll_handle(app: &mut TestAppContext) {
@@ -305,7 +307,7 @@ fn local_terminal_tab_reveals_environment_with_the_owned_scroll_handle(app: &mut
     );
 }
 
-/// 协议或分类改变后从正文起点开始，包括复用 Local/远程草稿；重复当前目标不打断浏览。
+/// After the protocol or classification changes, the processing starts from the beginning of the text. This includes any reused local/remote drafts. Any repetitions within the current target are not interrupted during the browsing process.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn section_and_protocol_changes_reset_only_when_the_target_changes(app: &mut TestAppContext) {
@@ -397,7 +399,7 @@ fn section_and_protocol_changes_reset_only_when_the_target_changes(app: &mut Tes
     );
 }
 
-/// 切换替换或隐藏焦点字段后应交给当前可见输入，否则原生 Esc 无法沿表单树冒泡。
+/// After switching between replacing or hiding the focus field, it is necessary to assign this action to the currently visible input field. Otherwise, the native Esc key press will not be processed along the form tree.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn protocol_and_section_changes_handoff_focus_to_visible_fields(app: &mut TestAppContext) {
@@ -457,7 +459,7 @@ fn protocol_and_section_changes_handoff_focus_to_visible_fields(app: &mut TestAp
     close_clean_editor(&panel, visual);
 }
 
-/// 认证切换与删除正聚焦的跳板同样会卸载输入，必须保留可用焦点且允许还原后直接关闭。
+/// When switching authentication and deleting the currently focused bootstrap, the input must be unmounted. It is necessary to keep an available focus and allow restoration before closing the window.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn authentication_and_jump_removal_handoff_unmounted_focus(app: &mut TestAppContext) {

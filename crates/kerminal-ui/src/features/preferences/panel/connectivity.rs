@@ -1,4 +1,4 @@
-//! 外部启动、MCP 与同步密钥页面共用的运行态和局部表单状态。
+//! Runtime and local form state shared by the external-launch, MCP, and sync key pages.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::PreferencesPanel;
 const MCP_COPY_FEEDBACK_WINDOW: Duration = Duration::from_millis(1_600);
 const KEY_DOCUMENT_MIN_HEIGHT: f32 = 256.0;
 
-/// 只在页面需要时保存 MCP 快照与密钥编辑器，避免把秘密复制进设置快照或日志。
+/// Only keep the MCP snapshot and key editor when the page needs them, avoiding copying secrets into settings snapshots or logs.
 pub(in crate::features::preferences) struct ConnectivityState {
     pub(in crate::features::preferences) key_document: Entity<TextareaState>,
     pub(in crate::features::preferences) key_document_height: f32,
@@ -58,7 +58,7 @@ pub(in crate::features::preferences) struct ConnectivityState {
     pub(in crate::features::preferences) mcp_connection_expanded: bool,
 }
 
-/// MCP 操作阶段决定正在显示的动作状态，不将 pending endpoint 误标为已运行。
+/// The MCP operation phase decides which action state is displayed; a pending endpoint is never mislabeled as running.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::features::preferences) enum McpOperation {
     Start,
@@ -66,7 +66,7 @@ pub(in crate::features::preferences) enum McpOperation {
 }
 
 impl ConnectivityState {
-    /// 在窗口创建期建立多行输入与订阅，保证密钥编辑器焦点和 IME 状态稳定。
+    /// Build multiline inputs and subscriptions at window creation time, keeping key editor focus and IME state stable.
     pub(super) fn new(
         runtime: Option<Arc<dyn McpRuntimeControl>>,
         executor: ApplicationTaskExecutor,
@@ -126,12 +126,12 @@ impl ConnectivityState {
         }
     }
 
-    /// 拖动始终基于起点高度计算，避免每帧取整造成累计漂移。
+    /// Dragging is always computed from the start height, avoiding accumulated drift from per-frame rounding.
     pub(in crate::features::preferences) fn begin_key_document_resize(&mut self, pointer_y: f32) {
         self.key_document_resize_origin = Some((pointer_y, self.key_document_height));
     }
 
-    /// 手动尺寸只作用于当前视图，保留 main 的最小高度并让内容继续由外层滚动。
+    /// Manual sizing only applies to the current view, preserving main's minimum height and letting content continue scrolling in the outer layer.
     pub(in crate::features::preferences) fn resize_key_document(&mut self, pointer_y: f32) -> bool {
         let Some((origin_y, origin_height)) = self.key_document_resize_origin else {
             return false;
@@ -147,14 +147,14 @@ impl ConnectivityState {
         true
     }
 
-    /// 鼠标释放后丢弃瞬时拖动起点，避免之后的指针移动改变编辑器尺寸。
+    /// Discard the transient drag start after mouse release, avoiding later pointer movement changing the editor size.
     pub(in crate::features::preferences) fn finish_key_document_resize(&mut self) -> bool {
         self.key_document_resize_origin.take().is_some()
     }
 
-    /// 重开时刷新 Vault 文档；脏编辑、未知写入和在途变更优先于外部回读。
+    /// Refresh the Vault document on reopen; dirty edits, unknown writes, and in-flight changes take precedence over external read-back.
     ///
-    /// 首次读取失败后仍允许后续重开重试，晚到的读取结果也不能覆盖开始后的编辑。
+    /// After a first read failure, later reopens may still retry, and late read results must not overwrite edits started in between.
     ///
     /// @author kongweiguang
     pub(super) fn load_documents(
@@ -303,7 +303,7 @@ impl ConnectivityState {
         true
     }
 
-    /// 用实际 application 快照刷新运行状态，避免设置页保留过期 endpoint。
+    /// Refresh runtime state with the actual application snapshot, avoiding the settings page keeping a stale endpoint.
     pub(super) fn refresh_mcp(&mut self, cx: &mut Context<PreferencesPanel>) {
         if self.mcp_operation.is_some() {
             return;
@@ -325,7 +325,7 @@ impl ConnectivityState {
         cx.notify();
     }
 
-    /// 延后的一次设置打开回读只在保护状态解除后执行，不把脏草稿或未知写入当成新值。
+    /// A deferred settings-open read-back only executes after protection state lifts, never treating dirty drafts or unknown writes as new values.
     ///
     /// @author kongweiguang
     pub(super) fn resume_pending_documents(
@@ -340,7 +340,7 @@ impl ConnectivityState {
         }
     }
 
-    /// 点击时重读共享状态；停止超时只重试原 owner 的收尾，不能误路由到被门禁拒绝的启动。
+    /// Re-read shared state on click; stop-timeout only retries the original owner's finishing, never misrouting to a gate-rejected start.
     pub(in crate::features::preferences) fn toggle_mcp(
         &mut self,
         cx: &mut Context<PreferencesPanel>,
@@ -354,9 +354,9 @@ impl ConnectivityState {
         }
     }
 
-    /// 启动共享 MCP listener，按 runtime 实际状态门禁，旧操作结果不能覆盖新状态。
-    /// 用户点击启动必须走持久化手动入口，由 runtime 先落盘自动启动偏好再建 listener，
-    /// 避免界面替 runtime 假设持久化顺序。
+    /// Start the shared MCP listener gated by the actual runtime state; old operation results must not overwrite new state.
+    /// User clicking start must go through the persistent manual entry: the runtime first persists the auto-start preference then builds the listener,
+    /// avoiding the UI assuming the persistence order on the runtime's behalf.
     pub(in crate::features::preferences) fn start_mcp(
         &mut self,
         cx: &mut Context<PreferencesPanel>,
@@ -377,7 +377,7 @@ impl ConnectivityState {
             cx.notify();
             return;
         };
-        // 重试同步只恢复现有 listener，不把 Agent 的按需启动变成开机偏好。
+        // Retrying sync only restores the existing listener, never turning an Agent's on-demand start into a boot preference.
         let retry_sync = self.mcp_snapshot.state == McpRuntimeState::Synchronizing;
         self.begin_mcp_operation(McpOperation::Start, cx);
         let executor = self.executor.clone();
@@ -415,8 +415,8 @@ impl ConnectivityState {
         .detach();
     }
 
-    /// 停止共享 listener 时保留原 owner 的有界清理语义，超时后允许再次停止。
-    /// 用户点击停止同样走手动入口：runtime 先落盘关闭自动启动，再收尾 listener。
+    /// Stopping the shared listener preserves the original owner's bounded cleanup semantics, allowing stop again after timeout.
+    /// User clicking stop likewise goes through the manual entry: the runtime first persists auto-start off, then finishes the listener.
     pub(in crate::features::preferences) fn stop_mcp(
         &mut self,
         cx: &mut Context<PreferencesPanel>,
@@ -424,8 +424,8 @@ impl ConnectivityState {
         if let Some(runtime) = self.runtime.as_ref() {
             self.mcp_snapshot = runtime.snapshot();
         }
-        // 启动失败的 Failed 可能没有 endpoint，仍需要允许用户关闭自动启动偏好；
-        // 因此只有既无 owner、也无待同步、且不是失败态时才拒绝停止。
+        // A start-failure Failed may have no endpoint, yet the user must still be able to turn off the auto-start preference;
+        // therefore stop is only rejected when there is neither an owner, nor a pending sync, nor a failure state.
         let has_stop_target = self.mcp_snapshot.endpoint.is_some()
             || self.mcp_snapshot.endpoint_sync_pending
             || matches!(
@@ -458,7 +458,7 @@ impl ConnectivityState {
         .detach();
     }
 
-    /// 启动与停止共用代次状态，只允许一个 listener 操作在途并清除已失效的复制成功提示。
+    /// Start and stop share generation state, allowing only one listener operation in flight and clearing stale copy-success hints.
     fn begin_mcp_operation(&mut self, operation: McpOperation, cx: &mut Context<PreferencesPanel>) {
         self.mcp_generation = self.mcp_generation.wrapping_add(1).max(1);
         self.mcp_operation = Some(operation);
@@ -470,8 +470,8 @@ impl ConnectivityState {
         cx.notify();
     }
 
-    /// 仅接受当前操作回执；停止未完成给出本地化恢复动作，底层原因仍由 runtime 快照保留。
-    /// 返回是否接受了本次回执，供调用方只在真实完成时触发权威回读。
+    /// Only accept receipts of the current operation; unfinished stop gives a localized recovery action while the underlying reason stays in the runtime snapshot.
+    /// Return whether the receipt was accepted, letting callers trigger authoritative read-back only on real completion.
     pub(super) fn finish_mcp_operation(
         &mut self,
         generation: u64,
@@ -573,7 +573,7 @@ impl ConnectivityState {
         true
     }
 
-    /// 在途状态禁止复制旧配置；只有剪贴板回读匹配才确认，避免报告未完成的系统写入。
+    /// In-flight state forbids copying old configuration; confirmation only happens when clipboard read-back matches, avoiding reporting unfinished system writes.
     pub(in crate::features::preferences) fn copy_mcp_json(
         &mut self,
         cx: &mut Context<PreferencesPanel>,
@@ -642,7 +642,7 @@ impl ConnectivityState {
         cx.notify();
     }
 
-    /// 页面从共享 controller 重新读到当前 listener 回执，不复用旧 render 快照。
+    /// The page re-reads the current listener receipt from the shared controller, never reusing an old render snapshot.
     pub(in crate::features::preferences) fn current_mcp_snapshot(&self) -> McpRuntimeSnapshot {
         if self.mcp_operation.is_none() {
             self.runtime.as_ref().map_or_else(
@@ -654,7 +654,7 @@ impl ConnectivityState {
         }
     }
 
-    /// 让页面预览与复制共用同一缩进 JSON，避免两种呈现方式产生不同配置文本。
+    /// Make page preview and copy share the same indented JSON, avoiding different configuration text between the two presentations.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn pretty_client_json(
@@ -664,12 +664,12 @@ impl ConnectivityState {
         snapshot.client_json.as_deref().map(pretty_mcp_json)
     }
 
-    /// 只需暴露启动/停止方向用于对应控件的进度标签。
+    /// Only expose the start/stop direction for the corresponding control's progress label.
     pub(in crate::features::preferences) fn mcp_starting(&self) -> bool {
         self.mcp_operation == Some(McpOperation::Start)
     }
 
-    /// 保存密钥时使用零化文档并在未知回执后回读比对；同步占用时拒绝并发文件操作。
+    /// Zeroize the document when saving keys and compare via read-back after unknown receipts; concurrent file operations are rejected while sync is occupied.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn save_key(
@@ -799,7 +799,7 @@ impl ConnectivityState {
 }
 
 impl PreferencesPanel {
-    /// Root 注入同一桌面通知策略，避免设置页复制通知开关、可见性和节流规则。
+    /// Root injects the same desktop notification policy, avoiding the settings page duplicating notification switches, visibility, and throttling rules.
     pub(crate) fn attach_notifications(
         &mut self,
         notifications: Option<Arc<DesktopNotificationService>>,
@@ -813,10 +813,10 @@ enum KeySaveReceipt {
     Confirmed,
 }
 
-/// 空白工作区沿用 application 的受锁 bootstrap；其他 readiness 状态只读取并保留原错误。
+/// Blank workspaces reuse the application's locked bootstrap; other readiness states are only read with original errors preserved.
 ///
-/// `ensure` 会拒绝在已有 vault 密文或损坏文件时创建替代 key，因此这里只对明确的
-/// `NotInitialized` 状态调用它，避免设置页打开时掩盖恢复问题。
+/// `ensure` refuses to create a replacement key when vault ciphertext or corrupt files already exist, so it is only invoked for the explicit
+/// `NotInitialized` state here, avoiding masking recovery problems when the settings page opens.
 ///
 /// @author kongweiguang
 async fn read_vault_key_document(
@@ -848,7 +848,7 @@ async fn read_vault_key_document(
     (Some(availability), document)
 }
 
-/// 对 runtime 生成的 JSON 做格式化；无法解析时保留原串，避免隐藏运行态返回值。
+/// Format the runtime-generated JSON; keep the original string when parsing fails, avoiding hiding runtime return values.
 ///
 /// @author kongweiguang
 fn pretty_mcp_json(source: &str) -> String {
@@ -857,7 +857,7 @@ fn pretty_mcp_json(source: &str) -> String {
         .unwrap_or_else(|_| source.to_owned())
 }
 
-/// 取消时通知 runtime 进入安全收尾，并等待它返回资源归属的最终回执。
+/// On cancellation, notify the runtime to enter safe finishing and wait for its final receipt on resource ownership.
 async fn await_operation_with_cooperative_cancellation<T, Fut>(
     operation: Fut,
     operation_cancellation: CancellationToken,

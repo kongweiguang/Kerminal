@@ -1,10 +1,10 @@
-//! CommandsView 建议查询的协作取消边界（基于共享原语 `AsyncSlot<()>`）。
+//! CommandsView recommends a cancellation boundary for collaborative queries (based on the shared primitive `AsyncSlot<()>`).
 //!
 //! @author kongweiguang
 
 use super::AsyncSlot;
 
-/// 释放 view 所有的请求时必须通知 provider 并清空槽位，避免旧代次仍占用资源。
+/// When releasing all requests for a particular generation, it is necessary to notify the provider and clear the slots to prevent older generations from continuing to occupy resources.
 #[test]
 fn cancelling_owned_request_notifies_provider_and_releases_slot() {
     let mut slot: AsyncSlot<()> = AsyncSlot::new();

@@ -1,4 +1,4 @@
-//! 片段变量编辑转换必须维持领域允许的转义策略与敏感值约束。
+//! The editing and transformation of fragment variables must adhere to the escape strategies and sensitivity rules specified by the domain.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
     snippet_template_variable_names, supports_validated_raw, transition_snippet_variable_kind,
 };
 
-/// compact 编辑器沿模板首次出现顺序同步参数，并只保留一份同名定义。
+/// The compact editor synchronizes parameters according to the order in which they appear in the template. Only one definition with the same name will be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -21,7 +21,7 @@ fn compact_template_variables_follow_unique_placeholder_names() {
     );
 }
 
-/// 无效名称不生成持久定义，且嵌套花括号遵循 main 的搜索匹配行为。
+/// Invalid names do not generate persistent definitions. Additionally, nested curly braces follow the same search and matching rules as those in the main definition.
 ///
 /// @author kongweiguang
 #[test]
@@ -32,7 +32,7 @@ fn compact_template_variables_skip_invalid_placeholders() {
     );
 }
 
-/// 构造会覆盖定义级敏感字段和原始插值的变量，验证 UI 转换使用同一领域规则。
+/// The construction mechanism will cover both the fields defined as sensitive and the variables used in the original interpolation. It is important to ensure that the UI transitions follow the same domain rules.
 ///
 /// @author kongweiguang
 fn variable(
@@ -53,7 +53,7 @@ fn variable(
     }
 }
 
-/// Secret 切换必须立即清除默认值和建议，切回普通类型也不能恢复旧内容。
+/// When switching to the "Secret" mode, both the default values and recommended settings must be cleared immediately. If you revert back to the normal mode, any previous settings will not be restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -80,7 +80,7 @@ fn secret_transition_removes_persistable_values_permanently() {
     assert!(text.suggestions.is_empty());
 }
 
-/// ValidatedRaw 与领域允许集保持一致，其它类型切换后退回安全的 ShellArg。
+/// “ValidatedRaw” is kept consistent with the allowed values defined in the domain. For other types, the value is revertted to the safe “ShellArg” state after the conversion.
 ///
 /// @author kongweiguang
 #[test]

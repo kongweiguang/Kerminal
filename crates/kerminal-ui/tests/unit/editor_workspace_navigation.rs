@@ -1,4 +1,4 @@
-//! 文件工作区后台恢复与显式激活的真实 GPUI 投影回归。
+//! The file workspace backend restores and explicitly activates the real GPUI projection regression.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use crate::features::files::FileTargetNameLookup;
 #[path = "editor_workspace_group_close.rs"]
 mod group_close_tests;
 
-/// 监听真实 Entity 事件并读取当时投影，避免只断言内部字段而漏掉 Root 接收的变化。
+/// Monitor real Entity events and read the projections at that time, to avoid only asserting internal fields while missing changes received by the Root.
 struct ProjectionObserver {
     snapshots: Vec<EditorWorkspaceProjection>,
     events: Vec<FileEditorWorkspaceEvent>,
@@ -36,7 +36,7 @@ struct ProjectionObserver {
 }
 
 impl ProjectionObserver {
-    /// 订阅与观察者同生共灭，测试每一步都先排空 GPUI 事件再检查快照。
+    /// Subscriptions and observers exist together, and every step of the test involves emptying the GPUI events before checking the snapshot.
     ///
     /// @author kongweiguang
     fn new(editor: &Entity<FileEditorWorkspace>, cx: &mut Context<Self>) -> Self {
@@ -56,7 +56,7 @@ impl ProjectionObserver {
     }
 }
 
-/// 固定两个互不相同的端点，测试不依赖路径实际存在。
+/// By fixing two distinct endpoints, it is ensured that the test does not depend on the actual existence of paths.
 ///
 /// @author kongweiguang
 fn endpoint(name: &str) -> FileEndpoint {
@@ -65,7 +65,7 @@ fn endpoint(name: &str) -> FileEndpoint {
     }
 }
 
-/// 挂载真实编辑工作区及其投影订阅；独立 Tokio runtime 保持读取任务待处理。
+/// Mount the actual editing workspace and its projected subscriptions; keep the independent Tokio runtime in a state where reading tasks are pending.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -102,13 +102,13 @@ fn fixture(
     (runtime, editor, observer, visual)
 }
 
-/// 根层只提供挂载位置，确认按钮和状态仍来自生产编辑器实体。
+/// The root layer only provides the mount location. The confirmation button and status still come from the production editor entity.
 struct ConfirmationHost {
     editor: Entity<FileEditorWorkspace>,
 }
 
 impl Render for ConfirmationHost {
-    /// 按当前窗口主题渲染生产确认内容，避免测试重建按钮或动作。
+    /// Render the production confirmation content according to the current window theme, to avoid testing the rebuild button or actions.
     /// @author kongweiguang
     fn render(
         &mut self,
@@ -122,7 +122,7 @@ impl Render for ConfirmationHost {
     }
 }
 
-/// 独立窗口只装配真实确认视图，文件端口保持只读且不推进后台 I/O。
+/// The independent window only displays the actual confirmation view. The file port remains in read-only mode, and no background I/O operations are performed.
 /// @author kongweiguang
 fn confirmation_fixture(
     app: &mut TestAppContext,
@@ -159,7 +159,7 @@ fn confirmation_fixture(
     (runtime, editor, visual)
 }
 
-/// 关闭和退出确认按取消、丢弃、保存排列；点击取消只撤销待处理确认。
+/// Click cancel to confirm the cancellation, discard, or save the arrangement. Clicking cancel only cancels the pending confirmation.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn unsaved_file_confirmation_orders_actions_and_cancel_preserves_the_request_boundary(
@@ -201,7 +201,7 @@ fn unsaved_file_confirmation_orders_actions_and_cancel_preserves_the_request_bou
     }
 }
 
-/// 派发恢复意图并读取所有相应事件，不推进 Tokio 文件读取以覆盖 pending 状态。
+/// Sent the recovery intentions and read all relevant events. The Tokio file reading process will not be proceeded to cover the pending cases.
 ///
 /// @author kongweiguang
 fn open(
@@ -218,7 +218,7 @@ fn open(
     visual.run_until_parked();
 }
 
-/// 后台装配 B 必须发布包含 B 的投影，但不能让 Root 把 B 误认成用户选择。
+/// The backend component B must be published along with its projections. However, it’s important to ensure that the Root doesn’t mistakenly identify B as a user-selected component.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -275,7 +275,7 @@ fn background_file_open_preserves_active_projection_until_explicit_activation(
     });
 }
 
-/// 两个待恢复文件无论先装配哪一个，只有 descriptor 指定的活动文件能成为活动投影。
+/// Regardless of which of the two files we attempt to restore first, only the active file specified by the descriptor will become the active projection.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -307,17 +307,17 @@ fn pending_restore_order_does_not_select_the_background_file(app: &mut TestAppCo
     }
 }
 
-/// 不访问磁盘或网络；本测试不推进 Tokio runtime，所有文件读取保持 pending。
+/// No disk or network access required; this test does not activate the Tokio runtime. All file operations remain pending.
 struct NoIoProvider;
 
 #[async_trait]
 impl FileAccessProvider for NoIoProvider {
-    /// 接受 fixture 端点，真正 IO 在测试中不应被执行。
+    /// The actual IO operations should not be performed during testing; instead, the fixture endpoints should be utilized for that purpose.
     fn supports(&self, _: &FileEndpoint) -> bool {
         true
     }
 
-    /// 未覆盖的目录操作明确拒绝。
+    /// Uncovered directory operations are explicitly prohibited.
     async fn list_directory(
         &self,
         _: CancellationToken,
@@ -326,7 +326,7 @@ impl FileAccessProvider for NoIoProvider {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 未覆盖的预览操作明确拒绝。
+    /// The preview operation is clearly rejected.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -336,7 +336,7 @@ impl FileAccessProvider for NoIoProvider {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 即使 runtime 被推进，读取仍保持 pending，不会触碰实际文件。
+    /// Even if the runtime is advanced, the read operation remains pending, and no actual file operations are performed.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -346,7 +346,7 @@ impl FileAccessProvider for NoIoProvider {
         std::future::pending().await
     }
 
-    /// 未覆盖的写操作明确拒绝。
+    /// Uncovered write operations are explicitly rejected.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -355,12 +355,12 @@ impl FileAccessProvider for NoIoProvider {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 未覆盖的建目录操作明确拒绝。
+    /// Uncovered directory creation operations are explicitly rejected.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 未覆盖的重命名操作明确拒绝。
+    /// Renaming operations that are not covered by any policies are explicitly rejected.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -370,12 +370,12 @@ impl FileAccessProvider for NoIoProvider {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 未覆盖的权限操作明确拒绝。
+    /// Unauthorized permission operations are clearly rejected.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("navigation fixture"))
     }
 
-    /// 未覆盖的删除操作明确拒绝。
+    /// Deletion operations that do not cover any areas are clearly rejected.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -386,17 +386,17 @@ impl FileAccessProvider for NoIoProvider {
     }
 }
 
-/// 本测试不使用书签，仓储只满足 FileService 构造约束。
+/// This test does not use bookmarks. The storage system only needs to meet the requirements established by FileService.
 struct NoBookmarks;
 
 #[async_trait]
 impl FileBookmarkRepository for NoBookmarks {
-    /// 不读取用户书签。
+    /// Do not read user bookmarks.
     async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
 
-    /// 不允许 fixture 写入书签。
+    /// It is not allowed to write data from the fixture into bookmarks.
     async fn set(
         &self,
         _: CancellationToken,

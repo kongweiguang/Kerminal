@@ -1,4 +1,4 @@
-//! RootView 消费设置快照并把持久化偏好投影为工作台运行态。
+//! RootView consumes the snapshot and persistently projects the preferences into the working station's operating state.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-/// 从完整设置快照派生当前工作台使用的有限运行态字段，避免 UI 事件各自解释配置语义。
+/// Derive the limited running state fields used in the current workspace from the complete snapshot settings, to avoid different interpretations of configuration semantics for UI events.
 struct RuntimePreferences {
     theme_mode: ThemeMode,
     interface_language: InterfaceLanguage,
@@ -34,7 +34,7 @@ struct RuntimePreferences {
     cursor_blink_enabled: bool,
 }
 
-/// 主工作区的间距和条高由一份密度投影驱动，Root 不自行解释持久化枚举。
+/// The spacing and height of the main workspace are determined by a density projection. The Root does not interpret the persistent enumeration itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InterfaceDensityMetrics {
     pub(crate) item_gap: f32,
@@ -48,8 +48,10 @@ pub(crate) struct InterfaceDensityMetrics {
 }
 
 impl InterfaceDensityMetrics {
-    /// 终端与群发栏共用较小的外围缩进，增加可用网格并保持单 pane、分屏的边缘对齐。
-    /// 其它间距和条高仍随密度单调变化，避免紧凑终端连带压缩导航与设置控件。
+    /// The terminal and the broadcast bar share a smaller outer indent, increasing the available
+    /// space while maintaining the edges of both the single pane and split pane in alignment. Other
+    /// spacing and bar heights remain monotonically variable with density, avoiding compression of
+    /// the navigation and settings controls due to the compact layout of the terminal.
     /// @author kongweiguang
     pub(crate) fn from_density(density: InterfaceDensity) -> Self {
         match density {
@@ -88,7 +90,7 @@ impl InterfaceDensityMetrics {
 }
 
 impl RuntimePreferences {
-    /// 只投影已有 Root 消费者的字段，并用窗口文本系统的安装清单解析终端字体。
+    /// Only those fields of the Root consumer are projected. The terminal fonts are resolved using the installation list provided by the window text system.
     ///
     /// @author kongweiguang
     fn from_snapshot(snapshot: &SettingsSnapshot, installed_font_families: &[String]) -> Self {
@@ -106,7 +108,7 @@ impl RuntimePreferences {
     }
 }
 
-/// 布局快照只改变工作台几何；完整比较其它字段，避免漏掉与布局同时到达的业务设置。
+/// The snapshot of the layout only changes the geometry of the workbench. It is necessary to compare other fields thoroughly to avoid missing any business settings that were updated at the same time as the layout.
 ///
 /// @author kongweiguang
 pub(super) fn workbench_layout_only_update(
@@ -121,9 +123,12 @@ pub(super) fn workbench_layout_only_update(
     comparable == *next
 }
 
-/// 仅外观色板、背景图或窗口透明材质变化时走轻量呈现通道，
-/// 避免拖动透明度滑块或切换模糊材质时反复枚举系统字体、触发 PTY resize 或重置命令建议。
-/// 比较完整快照确保未来新增设置默认仍走完整投影，不因遗漏字段静默跳过业务更新。
+/// Only when the appearance palette, background image, or window transparency changes, does
+/// lightweight rendering of the channel occur. This avoids the need to repeatedly enumerate system
+/// fonts, trigger PTY resizing, or reset command suggestions when adjusting transparency sliders or
+/// switching between blurred materials. Ensuring that the complete snapshot is maintained ensures
+/// that future additional settings will still follow the full projection method, preventing silent
+/// skipping of business updates due to missing fields.
 ///
 /// @author kongweiguang
 pub(super) fn appearance_only_update(
@@ -144,7 +149,7 @@ pub(super) fn appearance_only_update(
     comparable == *next
 }
 
-/// 仅切换后台自动检查更新开关时只更新主窗口更新调度器，不触发字体重枚举、终端重排或色盘重算。
+/// When toggling only background auto-update checks, updates just the main-window update scheduler without re-enumerating fonts, reflowing terminals, or recomputing palettes.
 ///
 /// @author kongweiguang
 pub(super) fn auto_check_updates_only_update(
@@ -159,7 +164,7 @@ pub(super) fn auto_check_updates_only_update(
     comparable == *next
 }
 
-/// 将持久化 `autoCheckUpdates` 同步给主窗口 `UpdatesPanel`；只读恢复态与副窗口保持关闭避免重复后台轮询。
+/// Synchronize the persistent state of `autoCheckUpdates` with the main window `UpdatesPanel`. Keep the secondary window in a read-only state to avoid unnecessary background polling.
 ///
 /// @author kongweiguang
 pub(super) fn sync_update_auto_check(
@@ -175,8 +180,11 @@ pub(super) fn sync_update_auto_check(
     });
 }
 
-/// 仅改变纯交互/标签行为开关时只同步快照与标签栏状态，避免重新枚举字体、触发 PTY resize 或重推终端色盘。
-/// 比较完整快照确保伴随其它字段同时变化（如外部合并或主题变更）时仍走完整投影。
+/// Only when changing the switch for pure interactive/label-based behaviors, the snapshot and label
+/// column states are synchronized. This avoids re-enumeration of fonts, triggering PTY resizing, or
+/// repushing the terminal color palette. A complete snapshot ensures that it still maintains its
+/// full projection even when other fields change simultaneously (such as due to external merges or
+/// topic changes).
 ///
 /// @author kongweiguang
 pub(super) fn terminal_interaction_only_update(
@@ -194,7 +202,7 @@ pub(super) fn terminal_interaction_only_update(
     comparable == *next
 }
 
-/// Profile 保存回执仅刷新现有目录实体；已运行的 Tab、pane 和 session 保留原绑定。
+/// The profile’s saved receipts only refresh the existing directory entities; running tabs, panes, and sessions remain intact and continue to be bound to their original locations.
 ///
 /// @author kongweiguang
 pub(super) fn refresh_profile_directory(root: &mut RootView, cx: &mut Context<RootView>) {
@@ -206,7 +214,7 @@ pub(super) fn refresh_profile_directory(root: &mut RootView, cx: &mut Context<Ro
     }
 }
 
-/// 设置预览和保存回声共用当前恢复门禁；无效策略时关闭通知，避免恢复态重新启用旧值。
+/// Set preview and save options to share the current restored gate status; turn off notifications when the strategy is invalid, to prevent re-enabling the old value during the restoration process.
 ///
 /// @author kongweiguang
 fn apply_notification_settings(
@@ -227,7 +235,7 @@ fn apply_notification_settings(
     terminal_result.and(desktop_result)
 }
 
-/// 同一快照统一驱动主题、密度和运行态；保存回声不重复提交终端操作，呈现状态不持有事务。
+/// The same snapshot has unified drivers, density, and operational states; saved echo operations are not repeated, and the presented state does not hold transactions.
 ///
 /// @author kongweiguang
 pub(super) fn apply_snapshot(
@@ -236,8 +244,10 @@ pub(super) fn apply_snapshot(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
-    // 若切回跟随系统主题，先解除平台外观覆盖，再通过 App 层同步读取真实系统明暗，
-    // 避免 macOS 的 `NSWindow.effectiveAppearance` 在同一帧尚未刷新而沿用旧覆盖值。
+    // If you want to revert back to the system’s default settings, first remove the
+    // platform-related overrides. Then, synchronize the actual system colors and lighting through
+    // the app layer. This will prevent the macOS `NSWindow.effectiveAppearance` values from being
+    // used if they haven’t been updated yet in the same frame.
     let resolved_appearance = if snapshot.theme_mode == ThemeMode::System {
         sync_native_window_appearance(ThemeMode::System, cx);
         cx.window_appearance()
@@ -319,7 +329,7 @@ pub(super) fn apply_snapshot(
     cx.notify();
 }
 
-/// 只刷新 Root 已持有实体中的本地化缓存，不创建懒加载面板或覆盖用户输入状态。
+/// Only the localized cache within the entities currently held by the Root node is refreshed. Lazy-loaded panels are not created, and any user-input state is not overwritten.
 ///
 /// @author kongweiguang
 fn refresh_cached_locales(root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>) {
@@ -372,8 +382,11 @@ fn refresh_cached_locales(root: &mut RootView, window: &mut Window, cx: &mut Con
     }
 }
 
-/// 按当前主题材料投影更新原生窗口合成表面（不透明 / 透明 / 系统模糊）；
-/// 仅在目标外观确实变化时才调用平台层，避免拖动透明度滑块或修改无关设置时反复冲击 DWM/SWCA/AppKit。
+/// Updates the native window composition surface based on the current theme materials (
+/// opaque/transparent/systematic blurring). The platform-level updates are only performed when
+/// there are actual changes to the target appearance. This prevents unnecessary interruptions to
+/// the DWM/SWCA/AppKit process during operations such as adjusting transparency sliders or
+/// modifying irrelevant settings.
 ///
 /// @author kongweiguang
 pub(super) fn apply_window_background_appearance(
@@ -385,8 +398,11 @@ pub(super) fn apply_window_background_appearance(
     }
 }
 
-/// 供多窗口实时预览时在非活动窗口对齐全局材质投影：稳态单窗口下直接短路零开销，
-/// 仅当全局材质跨越 `Opaque / Blurred / Transparent` 边界而当前窗口尚未同步时延后一帧更新平台表面。
+/// When used for multi-window real-time previewing, align the global material projections across
+/// inactive windows. In a single-window environment, this approach requires zero overhead. The
+/// global material is only updated when it crosses the `Opaque / Blurred / Transparent` boundary,
+/// and the current window has not yet synchronized with the next frame’s updates to the platform
+/// surface.
 ///
 /// @author kongweiguang
 pub(super) fn sync_window_background_appearance_deferred(
@@ -404,12 +420,12 @@ pub(super) fn sync_window_background_appearance_deferred(
     }
 }
 
-/// 让 Root 在布局时读取同一份密度指标；设置尚未加载时采用明确的紧凑缺省值。
+/// Let Root read the same density metrics during the layout process; set a clear default value for compactness when it has not been loaded yet.
 pub(crate) fn interface_density_metrics(root: &RootView) -> InterfaceDensityMetrics {
     interface_density_metrics_from_snapshot(root.settings_snapshot.as_ref())
 }
 
-/// 懒加载和标签恢复使用当前确认的设置；没有快照时与产品缺省密度一致，不复用旧实体的展示值。
+/// Lazy loading and tag restoration use the currently confirmed settings. When there is no snapshot, it will be consistent with the default density of the product, and the display values of old entities will not be reused.
 ///
 /// @author kongweiguang
 pub(super) fn current_interface_density(root: &RootView) -> InterfaceDensity {
@@ -419,7 +435,7 @@ pub(super) fn current_interface_density(root: &RootView) -> InterfaceDensity {
         .unwrap_or(InterfaceDensity::Compact)
 }
 
-/// 把持久化密度只映射到实际 spacing/height，不让页面或 panel 再维护另一套阈值。
+/// Map the persistence density only to the actual spacing/height values. This eliminates the need for pages or panels to maintain separate sets of thresholds.
 fn interface_density_metrics_from_snapshot(
     snapshot: Option<&SettingsSnapshot>,
 ) -> InterfaceDensityMetrics {
@@ -430,17 +446,17 @@ fn interface_density_metrics_from_snapshot(
     )
 }
 
-/// 从 Root 保存的快照生成背景绘制设置；未完成首次读取时不猜测用户配置。
+/// Generate background drawing settings from the snapshot saved at the Root level; do not guess the user configuration during the first read operation.
 pub(super) fn background_settings(root: &RootView) -> Option<TerminalBackgroundSettings> {
     background_settings_from_snapshot(root.settings_snapshot.as_ref())
 }
 
-/// 从 Root 保存的快照生成按键与鼠标策略；加载前交由工作台既有默认行为处理。
+/// Generate key and mouse strategies based on the snapshot saved from the Root; before loading, let the default behavior of the workbench take care of it.
 pub(super) fn interaction_policy(root: &RootView) -> Option<TerminalInteractionPolicy> {
     interaction_policy_from_snapshot(root.settings_snapshot.as_ref())
 }
 
-/// 关键词只从已加载快照刷新各 pane；失败提示和旧规则保留由工具叶子统一负责。
+/// The keywords are refreshed for each pane only from the already loaded snapshots; failure notifications and old rules are still managed by the tool's backend.
 ///
 /// @author kongweiguang
 pub(super) fn refresh_keyword_rules(
@@ -472,14 +488,14 @@ pub(super) fn refresh_keyword_rules(
     root.sync_all_terminal_pane_views(cx);
 }
 
-/// 纯设置投影便于测试加载前的空态与图片参数一致性。
+/// The projection settings are set up specifically to ensure that the state before testing is consistent with the image parameters.
 fn background_settings_from_snapshot(
     snapshot: Option<&SettingsSnapshot>,
 ) -> Option<TerminalBackgroundSettings> {
     snapshot.map(TerminalBackgroundSettings::from_snapshot)
 }
 
-/// 纯设置投影让 Root 与终端输入处理共用唯一交互策略映射。
+/// The projection setting ensures that both the Root and terminal processes use the same interaction strategy for input processing.
 fn interaction_policy_from_snapshot(
     snapshot: Option<&SettingsSnapshot>,
 ) -> Option<TerminalInteractionPolicy> {

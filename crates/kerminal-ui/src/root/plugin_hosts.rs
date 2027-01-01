@@ -1,4 +1,4 @@
-//! 主机提供方的异步打开边界；配置与协议资源仍归应用服务所有。
+//! The host provides an asynchronous mechanism for opening boundaries; all configuration and protocol resources remain under the control of the application service.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_application::connections::host_types::PluginHostOpenIntent;
 use kerminal_domain::connections::RemoteProtocol;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-/// 请求 owner 被导航替换或窗口释放时传播取消，不把后台任务简单丢弃。
+/// The cancellation will be propagated when the request owner is replaced by another navigation target or when the window is released. The background tasks will not be simply discarded.
 pub(super) struct PendingPluginHostOpen {
     request_id: String,
     navigation_generation: u64,
@@ -15,8 +15,10 @@ pub(super) struct PendingPluginHostOpen {
 }
 
 impl RootView {
-    /// 本地主机仍由原有 profile 用例创建终端，目录存在时先经过与远程相同的提供方校验。
-    /// 无目录仅供未装配插件服务的独立 UI 宿主使用，生产组合根始终注入完整目录。
+    /// The local host is still created by the original use case. When a directory exists, it first
+    /// undergoes the same verification process as with the remote server. If there is no directory,
+    /// it is only used by independent UI hosts that do not have plugin services installed. The
+    /// production root always contains a complete directory.
     ///
     /// @author kongweiguang
     pub(super) fn open_saved_local_host(
@@ -45,15 +47,17 @@ impl RootView {
         }
     }
 
-    /// 所有中央导航共用取消入口；已经受理的会话资源不在这里关闭。
+    /// All central navigation share the cancel entry point; session resources that have been processed are not closed here.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_plugin_host_open(&mut self) {
         self.pending_plugin_host_open = None;
     }
 
-    /// 内容标签受理后才收起主机抽屉；实例恢复失败仍展示原标签和重试入口。
-    /// 抽屉仍持有焦点时在卸载后再次请求内容焦点，已转移的焦点不被关闭动作抢回。
+    /// The content tag is only accepted after the host drawer is unmounted; if the instance
+    /// recovery fails, the original tag and retry link are still displayed. When the drawer remains
+    /// focused, requesting the focus of the content again after unmounting will not result in the
+    /// lost focus being reclaimed by the closing action.
     ///
     /// @author kongweiguang
     pub(super) fn open_plugin_host_content(
@@ -68,7 +72,7 @@ impl RootView {
             .plugins
             .content_type(&request.content_id)
             .ok_or_else(|| kerminal_application::AppError::not_found("内容提供方不可用"))?;
-        // 声明与被禁用的归属单元分离保存；打开内容必须同时通过启用视图。
+        // The declaration should be stored separately from the units that have been banned. The content must be enabled simultaneously through the corresponding views.
         if !self
             .services
             .plugins
@@ -104,8 +108,9 @@ impl RootView {
         Ok(())
     }
 
-    /// 只把已保存主机交给冻结提供方；收到结果后再次核对请求及导航身份。
-    /// 提供方返回打开意图，不获得窗口、Root 或会话注册表的所有权。
+    /// Only the saved hosts are handed over to the freezing provider. After receiving the results,
+    /// the request and navigation identities are rechecked. The provider returns an intention to
+    /// open, but does not obtain ownership of the window, Root, or session registry.
     ///
     /// @author kongweiguang
     pub(super) fn open_plugin_host(
@@ -125,7 +130,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        // 导航和 Root 可能处于不同刷新代次；打开前用当前快照复核插件启停，禁用时保留配置。
+        // Navigation and Root may be in different generation states; check the plugin's activation and deactivation using the current snapshot before enabling it. Keep the configuration in case it needs to be disabled later.
         let disabled_host = self
             .host_navigation
             .as_ref()
@@ -272,8 +277,10 @@ impl RootView {
         .detach();
     }
 
-    /// 打开插件主机终端意图，创建真实终端标签并只持久化 `WorkspaceTargetRef::PluginHost`。
-    /// 绝不把插件返回的环境变量、命令或明文参数写入 `workspace-session.json`，冷启动统一重走 `host.open`。
+    /// Open the plugin host terminal interface, create a real terminal label, and only persist
+    /// `WorkspaceTargetRef::PluginHost` data. Never write any environment variables, commands, or
+    /// plain-text parameters returned by the plugin into `workspace-session.json`. In case of a
+    /// cold start, the process will be rerun as if it were the first time `host.open`.
     ///
     /// @author kongweiguang
     fn create_plugin_host_terminal_tab(
@@ -397,8 +404,10 @@ impl RootView {
     }
 }
 
-/// 构造插件托管终端对应的工作区持久 pane，只保存 `WorkspaceTargetRef::PluginHost { host_id }`，
-/// 刻意清空 `shell`/`args`/`cwd`/`env`/`remote_command` 防止任何插件运行态秘密落盘。
+/// Construct a persistent pane in the workspace corresponding to the plugin hosting terminal. Only
+/// save `WorkspaceTargetRef::PluginHost { host_id }`, and deliberately clear
+/// `shell`/`args`/`cwd`/`env`/`remote_command` to prevent any plugin's secrets from persisting to
+/// disk during operation.
 ///
 /// @author kongweiguang
 pub(super) fn plugin_host_terminal_pane(

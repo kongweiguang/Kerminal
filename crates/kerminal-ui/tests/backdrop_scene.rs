@@ -1,4 +1,4 @@
-//! 验证锁定 vendor 的滤镜顺序契约，避免依赖上游未打包的字体与测试宏资源。
+//! Verify the locked vendor's filter ordering contract, avoiding dependence on upstream-unpackaged fonts and test-macro resources.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use gpui_kit::{
     Underline, point,
 };
 
-/// 样本邻域和可见区域使用不同矩形，捕获仅按可见边界排序导致的背景遗漏。
+/// The sampling neighborhood and visible area use different rectangles, capturing background misses caused by sorting only along visible bounds.
 fn bounds(left: f32, top: f32, right: f32, bottom: f32) -> Bounds<ScaledPixels> {
     Bounds::from_corners(
         point(ScaledPixels(left), ScaledPixels(top)),
@@ -17,21 +17,21 @@ fn bounds(left: f32, top: f32, right: f32, bottom: f32) -> Bounds<ScaledPixels> 
     )
 }
 
-/// 返回指定图元索引在 `Scene::batches()` 中的绘制批次序号，验证 GPUI 0.3.14 `(order, kind)` 真实绘制顺序。
+/// Return the paint batch index of the given primitive index in `Scene::batches()`, verifying GPUI 0.3.14's real `(order, kind)` paint order.
 ///
 /// @author kongweiguang
 fn batch_position(scene: &Scene, predicate: impl Fn(&PrimitiveBatch) -> bool) -> Option<usize> {
     scene.batches().position(|batch| predicate(&batch))
 }
 
-/// 滤镜必须位于采样邻域内容之后、活跃层后续文字之前，缓存 replay 也须保留相同屏障。
+/// The filter must sit after the sampled neighborhood content and before subsequent text of the active layer; cached replay must preserve the same barrier.
 #[test]
 fn backdrop_filter_preserves_sampling_support_active_layers_and_replay() {
     let clip_bounds = bounds(0., 0., 100., 100.);
     let halo_bounds = bounds(22., 40., 27., 50.);
     let mut scene = Scene::default();
-    // 先在采样邻域放一条 Underline 再叠 Quad，迫使该 Quad 升到 order=2；
-    // 若滤镜误用可见 bounds 而非 ±3σ sample_bounds，滤镜会落在 order=1 并错误先于该 Quad 绘制。
+    // First place an Underline in the sampling neighborhood then stack a Quad, forcing that Quad up to order=2;
+    // if the filter wrongly uses visible bounds instead of the ±3σ sample_bounds, the filter lands at order=1 and incorrectly paints before that Quad.
     scene.insert_primitive(Underline {
         order: 0,
         pad: 0,

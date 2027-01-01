@@ -1,5 +1,5 @@
 // @author kongweiguang
-//! 更新界面的纯格式投影测试，不构造窗口或触发任何更新副作用。
+//! This operation updates the interface in a pure format, without creating any windows or triggering any additional effects.
 
 use std::{
     future::Future,
@@ -43,7 +43,7 @@ struct FakeNotificationPort {
 }
 
 impl NotificationPort for FakeNotificationPort {
-    /// 此 fake port 立即完成 future，使测试验证真实 service 策略而不启动 OS 或 Tokio runtime。
+    /// This fake port immediately takes effect, allowing testing of real-service strategies without requiring the activation of the OS or Tokio runtime.
     fn send<'port, 'async_trait>(
         &'port self,
         payload: NotificationPayload,
@@ -66,7 +66,7 @@ impl NotificationPort for FakeNotificationPort {
     }
 }
 
-/// 用一次即时 poll 驱动不挂起的 fake adapter，测试不需要真实系统通知或 runtime。
+/// Use a one-time instant poll to drive the fake adapter that isn’t suspended. Testing can be done without relying on real system notifications or the runtime environment.
 ///
 /// @author kongweiguang
 fn poll_immediate<F: Future>(future: F) -> F::Output {
@@ -78,7 +78,7 @@ fn poll_immediate<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// 构造只启用后台通知的真实策略 service，验证窗口可见性仍由 service 持有。
+/// The real policy for enabling background notifications is only applied to the service. The visibility of the verification window is still managed by this service.
 fn notification_service(
     port: Arc<FakeNotificationPort>,
     enabled: bool,
@@ -97,7 +97,7 @@ fn notification_service(
     service
 }
 
-/// 创建不包含 URL 或签名的 UI 候选，用于通知 payload 与状态绑定验证。
+/// Create UI candidates that do not include URLs or signatures. These candidates are used to verify that the notification payload is correctly associated with the status information.
 fn update_candidate(version: &str) -> UpdateCandidate {
     UpdateCandidate {
         id: UpdateCandidateId::new(),
@@ -107,7 +107,7 @@ fn update_candidate(version: &str) -> UpdateCandidate {
     }
 }
 
-/// 构造不触发安装动作的已下载句柄，用来验证宿主回执身份绑定。
+/// Construct a downloaded handle that does not trigger installation actions, used to verify the binding of the host receipt identity.
 fn downloaded_update(id: DownloadedUpdateId) -> DownloadedUpdate {
     DownloadedUpdate {
         id,
@@ -116,7 +116,7 @@ fn downloaded_update(id: DownloadedUpdateId) -> DownloadedUpdate {
 }
 
 #[test]
-/// 进度超过服务端声明总量时仍展示安全的 100% 上限和可读单位。
+/// When the progress exceeds the total amount stated by the server, a safe 100% indicator and readable units will still be displayed.
 fn known_total_formats_bytes_and_clamps_percentage() {
     let text = format_progress(UpdateProgress {
         received_bytes: 2 * 1024,
@@ -127,7 +127,7 @@ fn known_total_formats_bytes_and_clamps_percentage() {
 }
 
 #[test]
-/// 未知或零总量不能除零，也不能伪造百分比。
+/// Unknown or zero totals cannot be divided by zero, nor can percentages be fabricated.
 fn unknown_or_zero_total_uses_received_bytes_only() {
     assert_eq!(
         format_progress(UpdateProgress {
@@ -146,7 +146,7 @@ fn unknown_or_zero_total_uses_received_bytes_only() {
 }
 
 #[test]
-/// About 元数据必须来自当前 Cargo package，许可证正文必须来自仓库根 LICENSE。
+/// The About metadata must come from the current Cargo package. The license text, on the other hand, must be located in the LICENSE file at the root of the repository.
 fn about_metadata_uses_package_values_and_embedded_root_license() {
     assert_eq!(APP_VERSION, env!("CARGO_PKG_VERSION"));
     assert_eq!(LICENSE_SPDX, env!("CARGO_PKG_LICENSE"));
@@ -160,7 +160,7 @@ fn about_metadata_uses_package_values_and_embedded_root_license() {
 }
 
 #[test]
-/// 重启失败只能覆盖对应的 RestartPending 项，不能改写新更新或陈旧状态。
+/// If the restart fails, only the corresponding RestartPending entries can be overwritten. The newly updated or outdated states cannot be changed.
 fn restart_failure_requires_the_matching_pending_update() {
     let update_id = DownloadedUpdateId::new();
     let other_id = DownloadedUpdateId::new();
@@ -173,7 +173,7 @@ fn restart_failure_requires_the_matching_pending_update() {
 }
 
 #[test]
-/// listener 恢复失败只绑定正在安装的句柄，并强制走退出人工恢复而不是重试。
+/// The listener recovery failed. Only the handle being installed is bound, and forced to exit the manual recovery process instead of retrying.
 fn listener_recovery_failure_disables_install_retry() {
     let update_id = DownloadedUpdateId::new();
     let other_id = DownloadedUpdateId::new();
@@ -200,7 +200,7 @@ fn listener_recovery_failure_disables_install_retry() {
 }
 
 #[test]
-/// 仅未取消的 Some(candidate) 可产生通知；None、错误和取消都不触发系统提醒。
+/// Only those candidates that have not been canceled will generate notifications. None, errors, and canceled candidates do not trigger any system alerts.
 fn only_a_current_successful_candidate_is_eligible_for_notification() {
     let candidate = update_candidate("0.4.2");
     let available: AppResult<Option<UpdateCandidate>> = Ok(Some(candidate.clone()));
@@ -217,7 +217,7 @@ fn only_a_current_successful_candidate_is_eligible_for_notification() {
 }
 
 #[test]
-/// 检查回执只能消费匹配的 operation 一次，陈旧或重复回执不会再排通知任务。
+/// The checked receipts can only be consumed once. Older or duplicate receipts will no longer trigger notification tasks.
 fn check_operation_generation_is_matched_and_consumed_once() {
     let state = UpdatePanelState::Checking;
     let mut active_generation = Some(17);
@@ -230,7 +230,7 @@ fn check_operation_generation_is_matched_and_consumed_once() {
 }
 
 #[test]
-/// 真正 UpdateAvailable 通知沿用 service 的可见性和偏好过滤，并传递脱敏版本摘要。
+/// The actual UpdateAvailable notification continues to utilize the service’s visibility and preference filtering mechanisms, while also transmitting a masked version summary.
 fn sends_update_available_payload_through_the_shared_notification_service() {
     let port = Arc::new(FakeNotificationPort::default());
     let service = notification_service(port.clone(), true);
@@ -247,7 +247,7 @@ fn sends_update_available_payload_through_the_shared_notification_service() {
 }
 
 #[test]
-/// 用户关闭通知时由共享 service 真实过滤，不调用平台 port。
+/// When users disable notifications, the shared service will perform the actual filtering process, without involving the platform’s API.
 fn disabled_notification_settings_do_not_call_the_platform_port() {
     let port = Arc::new(FakeNotificationPort::default());
     let service = notification_service(port.clone(), false);
@@ -260,7 +260,7 @@ fn disabled_notification_settings_do_not_call_the_platform_port() {
 }
 
 #[test]
-/// OS 通知失败保留安全诊断，但当前 Available 候选及版本状态不被改写。
+/// OS notification failed, and security diagnostics are still retained. However, the current availability status and version information remain unchanged.
 fn notification_failure_keeps_the_update_candidate_unchanged() {
     let candidate = update_candidate("0.4.2");
     let state = UpdatePanelState::Available(candidate.clone());
@@ -295,7 +295,7 @@ fn notification_failure_keeps_the_update_candidate_unchanged() {
 }
 
 #[test]
-/// About 只将可用候选下载后安装，已验签包直接安装，其余状态不重复启动事务。
+/// Only those available candidates for download will be installed after verification. Packages that have already been verified will be installed directly. Transactions with other statuses will not be rerun.
 fn about_install_action_selects_one_safe_update_step() {
     let available = UpdatePanelState::Available(update_candidate("0.4.2"));
     let verified = UpdatePanelState::ReadyToInstall(downloaded_update(DownloadedUpdateId::new()));
@@ -316,7 +316,7 @@ fn about_install_action_selects_one_safe_update_step() {
 }
 
 #[test]
-/// 单步安装只在 About 已请求且下载返回已验签句柄后自动进入 Root 安装保护。
+/// Single-step installation automatically enters the Root installation mode only after the handle requested and downloaded has been verified as valid.
 fn about_install_consumes_request_and_continues_only_after_verified_download_success() {
     let verified = Ok(downloaded_update(DownloadedUpdateId::new()));
     let failed: AppResult<DownloadedUpdate> = Err(AppError::infrastructure("下载失败"));
@@ -351,7 +351,7 @@ fn about_install_consumes_request_and_continues_only_after_verified_download_suc
 }
 
 #[test]
-/// 手动检查不能取代正在安装的已验签包，也不能覆盖忙碌和不可用状态。
+/// Manual checks cannot replace the verified packages that are currently being installed, and they also cannot override packages that are currently unavailable or in use.
 fn about_update_check_preserves_staged_packages_and_terminal_states() {
     let available = UpdatePanelState::Available(update_candidate("0.4.2"));
     let verified = UpdatePanelState::ReadyToInstall(downloaded_update(DownloadedUpdateId::new()));
@@ -368,7 +368,7 @@ fn about_update_check_preserves_staged_packages_and_terminal_states() {
 }
 
 #[test]
-/// 已配置更新源的检查失败保持可重试语义，不误报为安装形态不可用。
+/// The check for the configured update source has failed. This situation can still be retried without causing false alarms indicating that the source is unavailable for installation purposes.
 fn idle_update_status_distinguishes_failure_from_unavailable_service() {
     assert_eq!(
         idle_update_status_label(true, true),

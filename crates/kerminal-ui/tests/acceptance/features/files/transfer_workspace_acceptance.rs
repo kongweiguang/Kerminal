@@ -1,4 +1,4 @@
-//! 双端传输原生验收的只读投影；所有变更仍经生产窗口输入完成。
+//! It’s a read-only projection mode with native acceptance for both ends of the transmission process. All changes still need to be entered via the production interface.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::{
 use super::FilesPane;
 
 impl FilesPane {
-    /// 返回真实已选目标与目录就绪状态，避免把未选目标的内部占位当作本机。
+    /// Return the actual selected target and directory to the ready state, avoiding treating the internal placeholder of unselected targets as the current machine.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_workspace_acceptance_endpoint(
@@ -34,7 +34,7 @@ impl FilesPane {
         Some((endpoint, ready, panel.directory_error.clone()))
     }
 
-    /// 仅回读当前面板的文件选择，避免自动化直接调用选择器或传输提交逻辑。
+    /// Only read-back the file selection of the current panel to avoid directly invoking the selector or transmitting submission logic in an automated manner.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_workspace_acceptance_selected_names(&self, side: usize) -> Vec<String> {
@@ -44,14 +44,14 @@ impl FilesPane {
             .collect()
     }
 
-    /// 回读真实搜索输入的受控值，证明键盘事件被工作台接收。
+    /// Read-back the controlled value entered during the search, to confirm that the keyboard events have been received by the workbench.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_workspace_acceptance_query(&self, side: usize) -> Option<String> {
         self.host_picker.query.get(side).cloned()
     }
 
-    /// 回读侧内稳定标签身份及活动项，确保同一主机的多个标签不会按 HostId 合并。
+    /// Read-back the internal stability tags and active items to ensure that multiple tags on the same host are not merged based on HostId.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_workspace_acceptance_host_tabs(
@@ -73,7 +73,7 @@ impl FilesPane {
             .collect()
     }
 
-    /// 返回已由生产订阅接收的队列快照，不创建第二个传输服务。
+    /// Return the queue snapshot that has been received by the production subscription. No second transfer service will be created.
     ///
     /// @author kongweiguang
     pub(crate) fn transfer_workspace_acceptance_rows(&self) -> Vec<TransferSummary> {

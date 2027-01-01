@@ -1,4 +1,4 @@
-//! 命令片段编辑器的全工作台模态宿主与唯一挂载策略。
+//! The full workbench modal host and unique mount strategy of the command segment editor.
 //!
 //! @author kongweiguang
 
@@ -14,9 +14,13 @@ use kerminal_application::preferences::ToolRailToolId;
 
 use super::RootView;
 
-/// 成功回执只接管仍可见片段面板的原终端；同一 UI 回调内校验后聚焦，避免延迟帧抢走新导航或弹层焦点。
-/// 完整 owner/generation 与点击时焦点共同约束意图，写入成功本身不能授权激活旧 Tab。
-/// 编辑弹层已由专用门禁核验；普通终端输入解析会拒绝所有弹层，不能再用它否决这次明确的焦点交回。
+/// The successful confirmation only takes over the original terminal where the fragment panel is
+/// still visible. After verification within the same UI callback, the focus is adjusted to avoid
+/// delays in capturing the new navigation or popover focus. The complete owner/generation is
+/// constrained together with the focus at the time of clicking. Successful writing alone does not
+/// authorize the activation of the old tab. Editing popovers has been verified by the dedicated
+/// gate. Ordinary terminals will reject all popovers, and they cannot be used to override this
+/// clear focus restitution.
 ///
 /// @author kongweiguang
 pub(super) fn focus_terminal_after_fill(
@@ -74,21 +78,24 @@ pub(super) fn focus_terminal_after_fill(
             return;
         }
         sync_visibility(root, false, false, window, cx);
-        // 本次 Fill 接管焦点，取消关闭弹层时已捕获的下一帧旧按钮焦点恢复。
+        // This time, the “Fill” element takes over the focus. Once the popover is canceled, the focus of the next frame with the old button will be restored.
         root.snippet_editor_modal_generation = root.snippet_editor_modal_generation.wrapping_add(1);
     }
     root.focus_terminal_canvas_target(&event.binding, handler, tools, window, cx);
 }
 
-/// 从 CommandsView 读取真实弹层状态，不复制草稿或维护第二份开关。
+/// Read the actual popover status from CommandsView, without copying any drafts or maintaining a second copy of the settings.
 ///
 /// @author kongweiguang
 pub(super) fn is_open(root: &RootView) -> bool {
     root.snippet_editor_modal_open
 }
 
-/// 打开时先把焦点交给弹层陷阱；关闭时只恢复仍在工作区焦点树中的旧焦点，隐藏目标改聚焦工作区。
-/// 代次和模态门禁避免延迟回调抢回焦点；打开即撤销 pane 意图，关闭后同句柄也不复活旧请求。
+/// When opening, the focus is first given to the popover; when closing, only the old focus that is
+/// still in the workspace focus tree is restored. The target is hidden, and the focus is reverted
+/// to the workspace. Generation and modal gate avoid delaying callback requests that might steal
+/// the focus. When opening, the intention of the pane is revoked; after closing, the old requests
+/// are not revived along with the handle.
 ///
 /// @author kongweiguang
 pub(super) fn sync_visibility(
@@ -99,7 +106,7 @@ pub(super) fn sync_visibility(
     cx: &mut Context<RootView>,
 ) {
     if root.snippet_editor_modal_open == open {
-        // 管理器切到编辑器仍是同一模态 owner；只在新内容挂载后移动内部焦点，不覆盖原返回焦点。
+        // When the manager switches to the editor, it remains in the same modal state as before. The internal focus is only moved after new content is mounted, without overwriting the original focus.
         if open {
             let generation = root.snippet_editor_modal_generation;
             cx.on_next_frame(window, move |root, window, cx| {
@@ -183,7 +190,7 @@ pub(super) fn sync_visibility(
     }
 }
 
-/// 把 Escape 交回 Commands 的查询清除与草稿关闭门禁，不在 Root 重写编辑器语义。
+/// Return the Escape to the query of Commands, clear the draft, and close the gate. Do not rewrite the editor semantics in the Root.
 ///
 /// @author kongweiguang
 pub(super) fn handle_escape(root: &mut RootView, cx: &mut Context<RootView>) {
@@ -192,7 +199,7 @@ pub(super) fn handle_escape(root: &mut RootView, cx: &mut Context<RootView>) {
     }
 }
 
-/// 将编辑对话框提升到工作台根层；外框沿用 main 的圆角与遮罩，正文自行管理受限视口内的滚动。
+/// The editing dialog box has been moved to the root level of the workbench. The outer border continues to use the rounded corners and masks provided by the “main” element. The text within the dialog box is managed independently, with scrolling functionality limited to the specified viewport.
 ///
 /// @author kongweiguang
 pub(super) fn render_overlay(
@@ -213,8 +220,10 @@ pub(super) fn render_overlay(
     });
     let backdrop_commands = commands.clone();
     let focus_handle = root.snippet_editor_modal_focus_handle.clone();
-    // main 的编辑器固定为 min(36rem, 100vh - 48px)，管理器沿用 medium 的 34rem 上限。
-    // 限制属于模态宿主；正文只负责滚动，不能让长表单撑高到遮罩边缘。
+    // The editor for "main" is fixed at a minimum size of 36rem and a maximum of 100vh minus 48px.
+    // The manager follows the medium standard with a maximum size of 34rem. These restrictions
+    // apply to modal hosts; the text only needs to scroll, and long forms should not be allowed to
+    // extend beyond the edge of the mask.
     let editor_open = commands.read(cx).snippet_editor_open();
     let max_surface_height = px((window.viewport_size().height.as_f32() - 48.0)
         .clamp(0.0, if editor_open { 576.0 } else { 544.0 }));
@@ -263,7 +272,7 @@ pub(super) fn render_overlay(
     ))
 }
 
-/// 在编辑弹层占用唯一 CommandsView 时提供无交互占位，绝不构造第二份编辑表单。
+/// When editing the placeholder and ensuring that it occupies a unique CommandsView, a non-interactive placeholder is provided. No second editing form will be created.
 ///
 /// @author kongweiguang
 pub(super) fn suspended_renderer() -> AnyElement {

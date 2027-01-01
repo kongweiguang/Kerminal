@@ -1,4 +1,4 @@
-//! 自定义 Agent 的全窗口弹层与 Preferences 唯一 CAS 桥接。
+//! The custom Agent’s popover feature is the only CAS bridge that connects with Preferences.
 //!
 //! @author kongweiguang
 
@@ -15,8 +15,10 @@ use gpui_kit::{
 };
 
 impl RootView {
-    /// 提交和读回沿用管理器的版本链；只有已确认的自身写入推进版本，外部更新不能偷换基线。
-    /// 打开时撤销终端焦点意图，防止迟到回调抢焦点。
+    /// Both submission and readback follow the versioning mechanism used by the manager. Only those
+    /// writes that have been confirmed can be updated externally; no changes to the baseline are
+    /// allowed. When the feature is enabled, the focus of the terminal is reset, preventing late
+    /// callbacks from taking over the focus.
     ///
     /// @author kongweiguang
     pub(super) fn open_custom_agent_manager(
@@ -95,14 +97,14 @@ impl RootView {
         cx.notify();
     }
 
-    /// 管理器自己判断丢弃确认和忙状态，Root 的 Escape、遮罩及退出请求都不能绕过它。
+    /// The manager automatically determines whether to discard certain messages or keep them active. Neither Escape, masks, nor exit requests from the Root can bypass this mechanism.
     pub(super) fn request_close_custom_agent_manager(&mut self, cx: &mut Context<Self>) {
         if let Some(manager) = self.custom_agent_manager.clone() {
             manager.update(cx, |manager, cx| manager.request_close_from_root(cx));
         }
     }
 
-    /// 确认保存刷新目录，删除后的确认保留管理器；失败与未知结果保留同一草稿等待核对。
+    /// Confirm to save and refresh the directory. After deletion, ensure that the manager is still retained. If there are any failures or unknown results, keep the draft in a pending state for further verification.
     pub(super) fn apply_custom_agent_manager_outcome(
         &mut self,
         outcome: CustomAgentManagerWriteOutcome,
@@ -140,7 +142,7 @@ impl RootView {
         }
     }
 
-    /// 关闭后恢复仍在焦点树中的入口；旧焦点已消失时回到工作区，不按当前 Tab 重新绑定 Agent。
+    /// After it is closed, the entries that are still in the focus tree will be restored. When the old focus disappears, return to the workspace without re-binding the Agent using the current Tab key.
     pub(super) fn close_custom_agent_manager(
         &mut self,
         window: &mut Window,
@@ -164,7 +166,7 @@ impl RootView {
     }
 }
 
-/// 采用 main 的 672px 宽、544px 高和弹框外观；小视口受安全边距约束，焦点仍由全窗陷阱管理。
+/// It uses a layout with a width of 672px and a height of 544px, along with a pop-up window appearance. The small viewport is constrained by security margins, while the focus is still managed by the full window mechanism.
 ///
 /// @author kongweiguang
 pub(super) fn render_overlay(

@@ -1,10 +1,10 @@
-//! 临时分屏放大必须跟随真实布局并在目标失效时自动解除。
+//! The temporary split pane zoom must follow the real layout and automatically disables itself when the target becomes invalid.
 //!
 //! @author kongweiguang
 
 use super::{PaneId, SplitDirection, TerminalLayoutNode, zoom_for_projection};
 
-/// 关闭被放大叶子、仅剩一个分屏或进入候选测量时不能保留过期放大状态。
+/// The enlarged state cannot be retained when the enlarged leaf is closed, only one split pane remains, or when entering a candidate measurement.
 ///
 /// @author kongweiguang
 #[test]

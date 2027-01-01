@@ -1,4 +1,4 @@
-//! 标签工具与原有内容共用一次关闭预算，工作区提交前保留各实例所有者。
+//! The tag tool shares the same shutdown budget with the original content. Before submission to the workspace, the ownership of each instance should be retained.
 //!
 //! @author kongweiguang
 
@@ -8,14 +8,14 @@ use crate::features::workspace_controller::WorkspaceResourceOperation;
 use crate::plugins::tools::{ToolContext, ToolPhase};
 use std::{cell::RefCell, rc::Rc};
 
-/// 各工具并发收尾并分别登记回执，避免前一项阻塞后续工具开始释放资源。
+/// Each tool should be cleaned up separately, and the receipts should be recorded accordingly. This helps to prevent the previous task from blocking subsequent tasks, allowing resources to be released.
 struct TabToolCloseBatch {
     remaining: usize,
     first_error: Option<String>,
 }
 
 impl RootView {
-    /// 首次资源关闭建立绝对截止时间；工具、内容及终端层不得逐层重置预算。
+    /// A strict deadline is set for the first resource closure; budgets cannot be reset at each level—whether it’s the tool, content, or terminal layer.
     ///
     /// @author kongweiguang
     pub(super) fn plugin_tab_close_deadline(&mut self, tab_id: &TabId) -> std::time::Instant {
@@ -28,8 +28,10 @@ impl RootView {
             })
     }
 
-    /// 先回收该标签的工具，再继续原有资源关闭；已完成项在重试时跳过。
-    /// 即使另一个工具拒绝开始关闭，也等待已经开始的任务回执，避免遗留永久 Closing。
+    /// First, reclaim the tools associated with that tag, then continue with the closure of the
+    /// existing resources. Completed tasks will be skipped during retrying. Even if another tool
+    /// refuses to start the closure process, wait for the task queuing that has already begun to
+    /// complete, to avoid leaving any tasks unresolved.
     ///
     /// @author kongweiguang
     pub(super) fn defer_plugin_tool_tab_close(
@@ -134,7 +136,7 @@ impl RootView {
                                 | WorkspaceSessionTab::Extension { .. }
                         )
                     {
-                        // 文件编辑组仅在准备态保留正文；工具全部成功后才进入工作区提交。
+                        // The file editing group only retains the main content in the preparation state. The workspace is only entered after all tools have been successfully completed.
                         let prepared_group =
                             root.file_editor_workspace.as_ref().is_some_and(|editor| {
                                 editor
@@ -148,7 +150,7 @@ impl RootView {
                                 cx,
                             );
                         } else {
-                            // 文件草稿门禁已通过；不能重入通用路径再次发出可取消的询问。
+                            // The file draft has passed the gate check; it cannot be reentranced through the general path to issue another cancelable query.
                             root.complete_nonterminal_workspace_tab_close(
                                 operation_id.clone(),
                                 tab.id().clone(),
@@ -170,8 +172,10 @@ impl RootView {
         true
     }
 
-    /// 文件编辑器已确认关闭后才回收插件工具；取消草稿询问不会触及工具 owner。
-    /// 原 controller 身份仍须匹配，迟到的编辑器回执不能关闭另一个标签。
+    /// The file editor has confirmed that the plugin tool will only be reclaimed after it is
+    /// closed. Canceling the draft request will not affect the tool’s owner. The original
+    /// controller identity must still be matched, and late editor receipts cannot be closed under
+    /// another tag.
     ///
     /// @author kongweiguang
     pub(super) fn close_guarded_nonterminal_tab(
@@ -198,7 +202,7 @@ impl RootView {
         }
     }
 
-    /// 编辑器组只完成授权准备；先释放工具，再由同一同步回合核对正文、提交工作区并释放缓冲。
+    /// The editor group has only completed the authorization preparations. First, release the tool, then during the same synchronization round, verify the text, submit it to the workspace, and release the buffer.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_file_group_prepared(
@@ -237,7 +241,7 @@ impl RootView {
         }
     }
 
-    /// 工具关闭完成后线性复核准备票据：正文变化即撤销，工作区未提交则原样保留全部缓冲。
+    /// After the tool is closed, prepare the documents for linear review: any changes in the text will be undone. If the work area has not been submitted, all buffers will remain as they were before.
     ///
     /// @author kongweiguang
     pub(super) fn finish_prepared_file_workspace_group_close(
@@ -272,7 +276,7 @@ impl RootView {
             .and_then(|controller| controller.pending_resource_operation())
             .is_some_and(|current| current.operation_id() == operation_id);
         if still_pending {
-            // 工作区没有提交成功，准备票据和正文都留给用户显式重试。
+            // The workspace has not been successfully submitted. The ticket and body content will be left for the user to explicitly retry.
             return;
         }
         if let Some(editor) = editor {
@@ -282,7 +286,7 @@ impl RootView {
         }
     }
 
-    /// 工作区确认移除后释放工具实体；失败时保留 owner，不能将超时视为已回收。
+    /// After the workspace confirms the removal, the tool entity is released. If it fails, the owner remains intact, and the timeout cannot be considered as a reclaim.
     ///
     /// @author kongweiguang
     pub(super) fn finalize_plugin_tab_tools(&mut self, tab_id: &TabId) {

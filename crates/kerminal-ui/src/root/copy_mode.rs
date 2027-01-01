@@ -1,4 +1,4 @@
-//! Vi 复制模式只持有当前会话的快照状态，滚动和选择继续使用带 binding 的应用端口。
+//! The Vi replication mode only retains the snapshot state of the current session. Scroll and select to continue using the application port with binding.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::theme::ThemeTokens;
 
-/// 等待滚动回执时禁止继续推进词运动，直到同一 binding 的新视口被接受。
+/// Proceed with the word movement is prohibited while waiting for the scroll receipt to be displayed. Only when a new viewport associated with the same binding is accepted can the word movement continue.
 pub(super) struct KeyboardCopyMode {
     binding: UiSessionBinding,
     state: CopyModeState,
@@ -32,7 +32,7 @@ pub(super) struct KeyboardCopyMode {
 }
 
 impl KeyboardCopyMode {
-    /// 角标从原绑定的选区状态直接取文案，分屏或重连后沿用的会话名不足以识别目标。
+    /// The label is directly taken from the original bound selection state. The session name used after splitting the pane or reconnecting is not sufficient to identify the target.
     ///
     /// @author kongweiguang
     fn overlay_label(&self, binding: &UiSessionBinding) -> Option<SharedString> {
@@ -49,7 +49,7 @@ impl KeyboardCopyMode {
 }
 
 impl RootView {
-    /// 只在原画布右上角绘制只读提示，保留终端网格尺寸和复制模式的键盘焦点。
+    /// Only a read-only prompt is displayed in the upper-right corner of the original canvas. The dimensions of the terminal grid and the keyboard focus during replication process are retained as well.
     ///
     /// @author kongweiguang
     pub(super) fn render_keyboard_copy_overlay(
@@ -90,7 +90,7 @@ impl RootView {
         )
     }
 
-    /// 进入或退出当前 pane 的复制状态（含断开/退出后的只读历史终端）；重连和换焦点不能复用旧网格坐标。
+    /// Reconnect to or exit the current pane’s replication state (including the read-only terminal after disconnection/exit). Reconnecting and changing focus cannot reuse the old grid coordinates.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_keyboard_copy_mode(&mut self, cx: &mut Context<Self>) {
@@ -121,7 +121,7 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 复制模式拥有所有按键；无效按键也不得穿透到 PTY，Escape 随时允许取消滚动等待。
+    /// The copy mode has access to all keys; invalid keys cannot penetrate into PTY. Escape allows for cancellation of scrolling waits at any time.
     ///
     /// @author kongweiguang
     pub(super) fn handle_keyboard_copy_key(
@@ -153,7 +153,7 @@ impl RootView {
         true
     }
 
-    /// 已接受的同代快照用于恢复跨视口词运动；滚动失败时 Escape 仍能退出等待。
+    /// The accepted snapshots of the same generation are used to restore motion across different windows. If scrolling fails, users can still exit and wait.
     ///
     /// @author kongweiguang
     pub(super) fn resume_keyboard_copy_after_snapshot(
@@ -183,7 +183,7 @@ impl RootView {
         self.finish_keyboard_copy_step(mode, &snapshot, action, cx);
     }
 
-    /// 按键和异步快照都可能发现可见行已替换，须先消费退出原因再决定是否向引擎提交选择。
+    /// Both pressing the button and asynchronous snapshots may reveal that the visible rows have been replaced. It is necessary to consume the reason for exiting before deciding whether to submit the selection to the engine.
     ///
     /// @author kongweiguang
     fn finish_keyboard_copy_step(
@@ -204,7 +204,7 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 光标仅对同一可见绑定投影，不能从旧 pane 获取当前坐标。
+    /// The cursor can only be placed on the same visible projection that it belongs to. It is not possible to obtain the current coordinates from the previous pane.
     ///
     /// @author kongweiguang
     pub(super) fn keyboard_copy_cursor(
@@ -217,7 +217,7 @@ impl RootView {
             .map(|mode| mode.state.cursor())
     }
 
-    /// 选区在本地快照中即时显示；只有确认复制时才提交引擎，避免快速移动时旧异步选择覆盖新位置。
+    /// The selection is immediately displayed in the local snapshot. The engine is only activated when a copy is confirmed, to prevent the old asynchronous selection from overwriting the new location during rapid movement.
     ///
     /// @author kongweiguang
     pub(super) fn keyboard_copy_snapshot(
@@ -235,7 +235,7 @@ impl RootView {
         snapshot
     }
 
-    /// 消息与失焦处理共用绑定门禁，避免平台文本绕过复制模式的键盘拦截。
+    /// The message processing and blur handling are both tied to the gate, ensuring that platform texts do not bypass the keyboard interception during the copy mode.
     ///
     /// @author kongweiguang
     pub(super) fn keyboard_copy_blocks_input(&self, binding: &UiSessionBinding) -> bool {
@@ -244,7 +244,7 @@ impl RootView {
             .is_some_and(|mode| &mode.binding == binding)
     }
 
-    /// 会话关闭、重连或失焦立即撤销本地模式，但不推测当前新会话。
+    /// When a session is closed, reconnection occurs, or there is a blur, the local mode will be immediately revoked. However, the current new session will not be inferred.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_keyboard_copy_for_session(
@@ -262,7 +262,7 @@ impl RootView {
         }
     }
 
-    /// 滚动排入既有 FIFO；选择提交使用引擎 revision 复核，复制仅在同代回执后改剪贴板。
+    /// It is placed in the existing FIFO for processing. You can choose to submit the request using the specified revision. The copied data will only be used after it has been copied to the clipboard, and only within the same generation of receipts.
     ///
     /// @author kongweiguang
     fn apply_keyboard_copy_action(
@@ -299,7 +299,7 @@ impl RootView {
         }
     }
 
-    /// 选择与复制按同一 owner 串行，取消或新网格 revision 会阻止旧结果覆盖用户剪贴板。
+    /// Choose to serialize the selection and copying under the same owner. Canceling or creating a new grid revision will prevent the old results from overwriting the user’s clipboard.
     ///
     /// @author kongweiguang
     fn update_keyboard_copy_selection(
@@ -426,7 +426,7 @@ impl RootView {
     }
 }
 
-/// 网格变化、内容替换或坐标无法验证时提示；用户主动退出须继续处理对应的按键动作。
+/// When there are issues with grid changes, content substitutions, or coordinate verification, a prompt will be displayed. If the user actively exits the application, the system will still process the corresponding button actions.
 fn copy_witness_expired(state: &CopyModeState) -> bool {
     matches!(
         state.exit_reason(),
@@ -438,7 +438,7 @@ fn copy_witness_expired(state: &CopyModeState) -> bool {
     )
 }
 
-/// 同一提示涵盖状态机检测与写入前的运行态复核，明确说明剪贴板结果。
+/// This prompt covers both the detection of the state machine and the review of the running state before writing. It clearly indicates the results of the clipboard operations.
 fn expired_copy_notice() -> gpui_kit::SharedString {
     crate::locale::text(
         "可见终端内容已变化，复制模式已退出，未复制。",
@@ -450,7 +450,7 @@ fn expired_copy_notice() -> gpui_kit::SharedString {
 #[path = "../../tests/unit/root_copy_mode_wp3b.rs"]
 mod tests;
 
-/// 字符使用平台给出的大小写，控制组合只识别状态机支持的按键，其他组合保持本地消费。
+/// Characters use the case settings provided by the platform. The control combinations only recognize those keys supported by the state machine; other combinations remain unrecognized and are processed locally.
 ///
 /// @author kongweiguang
 fn copy_key(event: &KeyDownEvent) -> Option<CopyModeKey> {

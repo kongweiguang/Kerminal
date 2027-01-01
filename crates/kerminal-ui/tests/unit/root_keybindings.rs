@@ -1,4 +1,4 @@
-//! Root 快捷键作用域投影的独立测试。
+//! Independent testing of the scope of application of the Root shortcut keys.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use crate::keybindings::KeybindingContext;
 use gpui_kit::Keystroke;
 use kerminal_application::preferences::{KeybindingPreference, KeybindingScope};
 
-/// 用固定配置构造编译器输入，使测试不读取用户目录或依赖平台设置。
+/// Use fixed-configured settings to generate compiler inputs, ensuring that tests do not need to access user directories or rely on platform-specific settings.
 ///
 /// @author kongweiguang
 fn preference(action: &str, binding: &str, scope: KeybindingScope) -> KeybindingPreference {
@@ -24,7 +24,7 @@ fn preference(action: &str, binding: &str, scope: KeybindingScope) -> Keybinding
     }
 }
 
-/// 验证应用焦点只暴露全局上下文，不意外开放工作区或终端快捷键。
+/// Verify that the application focus only exposes the global context, without unexpectedly enabling workspace or terminal shortcuts.
 #[test]
 fn app_scope_contains_only_app_context() {
     let stack = context_stack(KeybindingFocusScope::App).expect("app focus has a context");
@@ -36,7 +36,7 @@ fn app_scope_contains_only_app_context() {
     assert!(!stack[0].contains(KeybindingContext::TextInput.as_gpui_identifier()));
 }
 
-/// 验证工作区和终端上下文按父子顺序组成，匹配已编译绑定的层级 predicate。
+/// Verify that the workspace and terminal context are organized in a parent-child order, and that they match the compiled binding hierarchy predicate.
 #[test]
 fn workspace_and_terminal_scopes_preserve_context_hierarchy() {
     let workspace =
@@ -53,7 +53,7 @@ fn workspace_and_terminal_scopes_preserve_context_hierarchy() {
     assert!(terminal[2].contains(KeybindingContext::Terminal.as_gpui_identifier()));
 }
 
-/// 验证编辑器上下文带有输入控件标记，应用快捷键 resolver 会让位给文本和 IME 输入。
+/// It has been verified that the editor context contains input control markers. Applying the shortcut key resolver will prioritize text and IME input over other operations.
 #[test]
 fn editor_scope_is_marked_as_text_input() {
     let stack = context_stack(KeybindingFocusScope::Editor).expect("editor focus has a context");
@@ -63,13 +63,13 @@ fn editor_scope_is_marked_as_text_input() {
     assert!(!stack[2].contains(KeybindingContext::Terminal.as_gpui_identifier()));
 }
 
-/// 验证模态弹层不进入应用 keymap 分发链，避免全局快捷键抢占确认和取消操作。
+/// Verify that the popover does not enter the application keymap distribution chain, to avoid global shortcuts interfering with confirmation and cancel operations.
 #[test]
 fn modal_scope_disables_application_keymap_dispatch() {
     assert!(context_stack(KeybindingFocusScope::Modal).is_none());
 }
 
-/// 按 Root 运行时验证匹配动作返回给调用方，而未匹配键保持原样透传。
+/// When running based on the Root, the matching actions are returned to the caller. Keys that do not match remain unchanged and pass through directly.
 #[test]
 fn runtime_dispatches_only_registered_actions() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -101,7 +101,7 @@ fn runtime_dispatches_only_registered_actions() {
     assert_eq!(plain, KeybindingDispatch::Unhandled);
 }
 
-/// 确认 Shift+字符仍作为文本透传，而无需修饰键的导航键仍可绑定。
+/// Confirm that Shift + character still pass through as text, and that the navigation key without modifier keys can still be bound.
 #[test]
 fn runtime_does_not_consume_shifted_text_strokes() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -132,7 +132,7 @@ fn runtime_does_not_consume_shifted_text_strokes() {
     );
 }
 
-/// 原生导航键以无字符 keystroke 到达；只有真实 IME 预编辑状态才能阻止其快捷键。
+/// The native navigation keys can be accessed through characterless keystrokes; only in the actual IME preview mode can their shortcut functions be prevented from being activated.
 #[test]
 fn runtime_dispatches_native_tab_and_enter_but_yields_during_composition() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -170,7 +170,7 @@ fn runtime_dispatches_native_tab_and_enter_but_yields_during_composition() {
     }
 }
 
-/// 多 stroke 绑定只暂存有效前缀，完成 chord 后返回动作，焦点变化则清除前缀。
+/// The multi-stroke binding only temporarily stores valid prefixes. After the chord is completed, the corresponding action is executed; if the focus changes, the prefixes are cleared.
 #[test]
 fn runtime_tracks_and_clears_chord_prefixes() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -219,7 +219,7 @@ fn runtime_tracks_and_clears_chord_prefixes() {
     assert_eq!(text_focus, KeybindingDispatch::Unhandled);
 }
 
-/// chord 前缀不匹配时，当前按键仍可独立触发其它动作，避免吞掉有效快捷键。
+/// When the prefix of “chord” does not match, the current key still can be used to trigger other actions independently, thereby avoiding the situation where valid shortcut keys are ignored.
 #[test]
 fn runtime_retries_mismatched_chord_stroke_as_a_new_shortcut() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -254,7 +254,7 @@ fn runtime_retries_mismatched_chord_stroke_as_a_new_shortcut() {
     );
 }
 
-/// IME 组合、重复按键和文本编辑焦点都不执行快捷键，保证系统输入与编辑语义优先。
+/// Shortcuts for combining keys, repeating presses, and text editing operations do not take effect. This ensures that system-based input and editing mechanisms are given priority over shortcuts.
 #[test]
 fn runtime_yields_to_ime_text_fields_and_repeats() {
     let mut runtime = RootKeybindingRuntime::default();
@@ -277,7 +277,7 @@ fn runtime_yields_to_ime_text_fields_and_repeats() {
     }
 }
 
-/// 插件动作进入同一解析表，并共享输入门禁；用户绑定及其组合键前缀优先于插件声明。
+/// The plugin actions enter the same parsing table and share the input gate; the user binding and their combination key prefixes take precedence over the plugin declarations.
 #[test]
 fn plugin_shortcuts_share_focus_ime_repeat_and_conflict_gates() {
     use super::super::plugin_commands::{PluginCommand, PluginCommandId};
@@ -345,7 +345,7 @@ fn plugin_shortcuts_share_focus_ime_repeat_and_conflict_gates() {
     );
 }
 
-/// 已注册的应用、工作区、插件和 chord 快捷键在远端捕获时都不进入 Root 分发。
+/// Registered applications, workpaces, plugins, and chord shortcuts do not enter the Root distribution when captured remotely.
 #[test]
 fn root_keybindings_rdp_captured_passes_workspace_app_plugin_and_chord_shortcuts_through() {
     use super::super::plugin_commands::{PluginCommand, PluginCommandId};
@@ -426,7 +426,7 @@ fn root_keybindings_rdp_captured_passes_workspace_app_plugin_and_chord_shortcuts
     }
 }
 
-/// 切入远端捕获必须清除普通和编辑器两份 chord，返回本地后不能拼接旧前缀。
+/// When making cuts at the remote end, it is necessary to remove both the “normal” and “editor” versions of the chord. After returning to the local directory, the old prefixes cannot be reused.
 #[test]
 fn root_keybindings_rdp_captured_clears_pending_chords_before_passthrough() {
     let mut runtime = RootKeybindingRuntime::default();

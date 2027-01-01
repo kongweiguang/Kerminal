@@ -1,4 +1,4 @@
-//! 原生工作区根视图与应用服务边界。
+//! The root view of the native workspace and the boundary between applications.
 //!
 //! @author kongweiguang
 
@@ -269,25 +269,25 @@ const RECOVERY_BANNER_HEADER_HEIGHT: f32 = 32.0;
 const RECOVERY_ISSUE_ROW_HEIGHT: f32 = 16.0;
 const KEY_TEXT_COMMIT_WINDOW: Duration = Duration::from_millis(120);
 
-/// GPUI 原生终端工作区；每个标签保留自己的 session ID 和不可变渲染快照。
+/// GPUI is a native terminal workspace. Each tab retains its own session ID and non-modifiable render snapshots.
 pub struct RootView {
-    /// 异步 session ACK 需要回到 Root 所属窗口，以便安装带窗口上下文的 follow-up UI。
+    /// Asynchronous session ACK requires returning to the window where the Root is located, in order to display the follow-up UI with the window context.
     window_handle: AnyWindowHandle,
-    /// 角色决定会话持久化和关闭范围；所有窗口仍复用同一组应用服务。
+    /// The role determines the persistence and closing scope of the session; all windows still reuse the same set of application services.
     window_role: WindowRole,
-    /// 桌面宿主注入的窗口集合只用于协调关闭，不持有应用运行时。
+    /// The set of windows injected by the host is only used for coordination during shutdown and does not hold any state during application operation.
     window_coordinator: Option<std::rc::Rc<std::cell::RefCell<WindowCoordinator>>>,
-    /// 预订订阅和实际转移期间保留源身份及唯一载荷，禁止重入同一窗口事务。
+    /// During the reservation and actual transfer process, the source identity and unique payload should be retained. Reentrancy of the same window transactions is prohibited.
     window_transfer_preparing: Option<TabId>,
     pending_window_transfer: Option<DetachedTabTransfer>,
-    /// 本窗口独立关闭时保留选择与全局退出轮次，不关闭共享运行时。
+    /// When this window is closed independently, the selection process and the overall exit mechanism remain active. The shared runtime does not close.
     secondary_close: Option<window_coordination::SecondaryCloseState>,
-    /// 全屏只属于原 RDP 标签与该窗口的生命周期。
+    /// The full-screen mode is associated with the lifecycle of the original RDP tab and that window.
     rdp_fullscreen: Option<rdp_fullscreen::RdpFullscreenState>,
     rdp_fullscreen_generation: u64,
-    /// 每个独立窗口仍由原内容实例拥有，标签身份是唯一索引。
+    /// Each independent window still retains its original content instance. The label identity serves as the unique identifier for that window.
     rdp_detached: std::collections::HashMap<TabId, rdp_detach::DetachedRdpState>,
-    /// 记录异步打开中的独立 RDP 窗口及其内容代次，防止连续触发拆出或过期回执误清状态。
+    /// Record the generation of independent RDP windows that are opened asynchronously, along with their contents. This helps prevent accidental clearing of receipts due to continuous triggering or expiration of notifications.
     rdp_detaching:
         std::collections::HashMap<TabId, crate::plugins::content::ContentInstanceIdentity>,
     services: AppServices,
@@ -296,108 +296,110 @@ pub struct RootView {
     is_creating_session: bool,
     pending_terminal_creation_owner: Option<PendingTerminalCreationOwner>,
     status: Option<SharedString>,
-    /// 短提示按已观察消息分代，迟到的自动关闭不能清除之后的提示。
+    /// Short notifications are categorized based on the messages that have been observed. Auto-closing of overdue notifications does not affect subsequent notifications.
     status_toast_revision: u64,
     status_toast_observed: Option<String>,
     configuration_recovery: ConfigurationRecoveryState,
-    /// 只缓存已通过 PreferencesService 加载或保存的 typed 快照，供绘制和交互共享。
+    /// Only the typed snapshots that have been loaded or saved through PreferencesService are cached for drawing and interactive sharing purposes.
     settings_snapshot: Option<SettingsSnapshot>,
     window_appearance: WindowAppearance,
-    /// 每个 SessionId 独立 FIFO，慢 SSH 写入不会阻塞其它会话的键盘与控制操作。
+    /// Each SessionId has an independent FIFO. Slow SSH writes do not block the keyboard and control operations of other sessions.
     session_commands: session_queue::SessionCommandQueues,
-    /// 高精度滚轮余量按不可变 pane binding 保存，关闭或换代时清除。
+    /// The high-precision rollage values are stored using immutable pane binding. They will be cleared when the window is closed or replaced.
     terminal_wheels: terminal_wheel::TerminalWheelState,
-    /// 快速选择仅持有当前可见快照及短暂提示前缀。
+    /// Quick selection only includes the currently visible snapshots and those with a brief prefix.
     quick_select: Option<quick_select::QuickSelectState>,
-    /// Vi 复制模式随输入 owner 失焦、关闭或换代而撤销。
+    /// The Vi copy mode is revoked when the input owner experiences blur, disconnection, or replacement.
     copy_mode: Option<copy_mode::KeyboardCopyMode>,
-    /// 串口控件保留精确 binding 与原设备句柄，关闭后立即释放。
+    /// The serial port control retains the exact binding and original device handle. It will be released immediately after the connection is terminated.
     serial_toolbars: HashMap<SessionId, serial_toolbar::BoundSerialToolbar>,
-    /// 工具条随设备解绑，已发出的设备操作仍须消费一次回执。
+    /// The tool bar is detached from the device. For devices that have already been activated, a confirmation message still needs to be processed once.
     serial_requests: serial_toolbar::SerialRequests,
-    /// 关键词触发只保留有界会话水位，不保存终端正文。
+    /// When keywords trigger, only the bounded session state is retained, and the terminal text is not saved.
     keyword_triggers: keyword_triggers::KeywordTriggerRuntime,
-    /// SSH 拖放气泡只持有用户刚选择的固定会话与路径。
+    /// The SSH drag-and-drop interface only retains the fixed session and path that the user has just selected.
     pending_ssh_drop: Option<ssh_file_drop::PendingSshDrop>,
-    /// 指纹确认和写入回执共用代次，旧对话框不能续接新目标。
+    /// Fingerprint verification and writing receipts share the same generation. The old dialog boxes cannot continue to new targets.
     host_key_generation: u64,
-    /// Ready pane 的 snapshot watcher 与 pane 共享取消边界；关闭开始时立即停止后续更新。
+    /// The snapshot watcher in the Ready pane shares the cancel boundary with the pane; any subsequent updates will stop immediately when the cancel button is clicked.
     session_watch_cancellations: HashMap<SessionId, CancellationToken>,
     zmodem_ui: zmodem::ZmodemUiState,
-    /// 只复用与真实 owner 和 generation 完全一致的输入 handler。
+    /// Only those input handlers that completely match the actual owner and generation numbers are used again.
     pane_input_handlers: HashMap<SessionId, PaneInputRegistration>,
-    /// 只读绑定在 shell 退出后保留，输入 handler 的撤销不应丢弃历史操作归属。
+    /// The read-only binding remains intact after the shell exits. Entering a handler for cancellation should not cause any historical operations to be lost.
     terminal_view_bindings: HashMap<SessionId, UiSessionBinding>,
     pane_input_binding_requests: HashMap<SessionId, terminal_open::PaneInputBindingRequest>,
     pane_input_binding_failures: HashSet<SessionId>,
     pane_input_binding_request_generation: u64,
-    /// 输入绑定异步完成后，只有原 pane 意图和焦点仍成立才允许恢复焦点。
+    /// After the input binding is completed asynchronously, the focus can only be restored if both the original pane intention and focus conditions are still met.
     pending_pane_focus_intent: Option<PendingPaneFocusIntent>,
     pane_focus_intent_generation: u64,
-    /// Rail 显式居中保存只保留一次来源；复用用户导航代次，不为配置重投影建立另一套焦点状态。
+    /// The Rail function explicitly centers the content, retaining the source only once. It reuses the user’s navigation generation, and does not create another focus state for the configured refocusing process.
     pending_tool_rail_placement_focus: Option<tool_panels::ToolRailPlacementFocusIntent>,
-    /// 按键复用上一帧真正采用的紧凑布局与活动工具；只是绘制事实，不另算预算、不保存用户设置。
+    /// Reuse the compact layout and active tools used in the previous frame when pressing buttons; it only draws the facts, without involving any budgeting or saving user settings.
     tool_rail_rendered_compact: (bool, Option<ToolRailToolId>),
     #[cfg(feature = "right-rail-acceptance")]
     right_rail_acceptance_active_override: bool,
-    /// 广播目标保留校验时的完整 UI binding，重连后旧输入必须由 SessionService CAS 拒绝。
+    /// The complete UI binding is retained during the reconnection process. After reconnection, any old inputs must be rejected by the SessionService CAS.
     broadcast_session_ids: Option<Vec<UiSessionBinding>>,
     broadcast_generation: u64,
     pending_broadcast_generation: Option<u64>,
-    /// 群发草稿、目标和可见性按 Tab 保活，不与 Agent 或后台会话共用选区。
+    /// The bulk draft, targets, and visibility are kept alive using Tab. They do not share the selection with the Agent or background sessions.
     workspace_broadcast: workspace_broadcast::WorkspaceBroadcastRuntime,
     pending_key_commits: VecDeque<PendingKeyCommit>,
     key_commit_generation: u64,
-    /// 只保留当前设置编译的 keymap；配置替换时会清除未完成的 chord 前缀。
+    /// Only the keymap generated by current settings will be retained. Any incomplete chord prefixes will be cleared during configuration replacement.
     keybinding_runtime: keybindings::RootKeybindingRuntime,
-    /// 命令与标签通知由窗口持有取消资源，导航不改变已经捕获的调用目标。
+    /// The command and tag notifications are held by the window, and the cancel resource is not changed. The navigation does not alter the captured target.
     plugin_commands: plugin_commands::PluginCommandState,
-    /// chord 前缀绑定到具体的 GPUI 焦点句柄，防止同一 scope 的控件之间串接。
+    /// The "chord" prefix is used to bind to a specific GPUI focus handle, preventing connections between controls within the same scope.
     keybinding_focus: keybinding_focus::KeybindingFocusTracker<FocusHandle>,
-    /// 输入建议候选只由桥接 controller 持有；缓存 context 仅用于绑定和 CAS 版本校验。
+    /// The suggested candidates are only stored in the bridging controller. The cached context is used solely for binding purposes and verifying the CAS version.
     terminal_command_suggestions: command_suggestions::TerminalCommandSuggestionBridge,
-    /// 等待会话 FIFO 空闲再发起只读 Shell 探测，避免探测按键插入尚未完成的用户输入。
+    /// Wait for the session FIFO to become idle before initiating a read-only Shell detection, to avoid detecting user inputs that have not yet been completed.
     pending_suggestion_snapshot: Option<(command_suggestions::TerminalSuggestionSnapshotJob, bool)>,
     terminal_command_contexts: HashMap<SessionId, CachedTerminalCommandContext>,
-    /// 命令正文仅由同 binding 的 FIFO 输入 ACK 推进，不从终端渲染内容反推。
+    /// The command text is only advanced by the ACK from the FIFO that has the same binding. It does not derive the rendered content from the terminal.
     command_line_projection: command_line_projection::CommandLineProjection,
     suggestion_menu: Option<Entity<command_suggestions::TerminalCommandSuggestionMenu>>,
     suggestion_menu_binding: Option<UiSessionBinding>,
     _suggestion_menu_subscription: Option<gpui_kit::Subscription>,
     focus_handle: FocusHandle,
-    /// 窄窗口工作台抽屉的独立焦点边界；打开前焦点保存在 Root 以便关闭后精确恢复。
+    /// The independent focus boundary of the narrow window workbench drawer; the previous focus is saved in the “Root” directory, allowing for precise restoration after closing the drawer.
     compact_drawer_focus_handle: FocusHandle,
     compact_drawer_return_focus: Option<FocusHandle>,
     compact_host_drawer_open: bool,
     compact_tool_drawer_open: bool,
-    /// 短窗中焦点终端工具的临时抽屉态，不修改用户手动折叠偏好。
-    /// 当前窗口单例设置临时标签身份；与共享 SFTP 工作台标签对称，不持久化到工作区快照。
+    /// In the short window, the focus terminal tool is in a temporary drawer state. The user's
+    /// manual folding preferences are not modified. The current window singleton setting is used to
+    /// maintain a temporary label identity; this is symmetric to the shared SFTP workbench label.
+    /// It does not persist to the workspace snapshot.
     preferences_tab_id: TabId,
     preferences_tab_open: bool,
     preferences_tab_generation: u64,
-    /// 批量关闭包含设置标签时记录待完成的持久批次，待持久标签全部关闭后再触发设置关闭门禁。
+    /// Batchly disable the persistent batches that have been recorded with the specified tags. Only after all the persistent tags are disabled can the gate control be triggered to be turned off.
     preferences_close_after_batch: Option<Vec<TabId>>,
-    /// 打开或切入设置标签前是否正处于共享 SFTP 工作台，关闭设置时据此优先回退到原工作台而不是误切回终端。
+    /// Whether the user is currently using the shared SFTP workspace before opening or navigating to the settings tab. When the settings are closed, it is recommended to revert back to the original workspace instead of accidentally returning to the terminal.
     preferences_return_to_sftp_workbench: bool,
-    /// 主机编辑器独立使用模态焦点边界；关闭只恢复焦点，不切换工作区或重建会话。
+    /// The host editor uses a separate modal focus boundary; disabling this option only restores the focus, without switching the workspace or re-establishing the session.
     connections_modal_focus_handle: FocusHandle,
     connections_modal_open: bool,
-    /// 从主机编辑弹框跳转至设置（如 Profile 管理）时临时挂起弹框，保留表单草稿并在返回/关闭设置后恢复。
+    /// When navigating from the host-side editing interface to the settings section (such as Profile Management), the interface will temporarily pause. The form draft remains intact until the user returns to the settings section or closes the interface.
     connections_modal_suspended_for_preferences: bool,
-    /// 外部认证提示和主机编辑共用单一 Root 遮罩与焦点边界，不留在左栏子树里。
+    /// External authentication notifications and host editing share the same root mask and focus boundary. They are not displayed in the left sidebar subtree.
     connection_prompt_modal_open: bool,
     connections_modal_return_focus: Option<FocusHandle>,
     connections_modal_generation: u64,
-    /// 分组重命名开始时的中心工作区；离开连接页或显式导航后立即作废，防止迟到保存回执劫持导航。
+    /// The central workspace at the beginning of the group renaming process; it becomes invalid immediately after leaving the connection page or explicit navigation, to prevent late save receipt from hijacking the navigation.
     group_rename_return_surface: Option<CenterPanel>,
-    /// 操作/文件危险确认只保存当前 feature owner；表单基线与提交仍由该 Entity 持有。
+    /// The confirmation for operations/files is only valid for the current feature owner. The form template and its submission remain owned by that entity.
     root_confirmation_owner: Option<RootConfirmationOwner>,
     root_confirmation_operations_view: Option<Entity<crate::features::operations::OperationsView>>,
     root_confirmation_file_pane: Option<Entity<crate::features::files::FilesPane>>,
     root_confirmation_editor: Option<Entity<FileEditorWorkspace>>,
     root_confirmation_return_focus: Option<FocusHandle>,
     root_confirmation_generation: u64,
-    /// 片段编辑器弹层只保存焦点生命周期；草稿和保存状态仍由唯一 CommandsView 持有。
+    /// The popover of the clip editor only saves the focus lifecycle; the draft and saved states are still held by the unique CommandsView.
     snippet_editor_modal_focus_handle: FocusHandle,
     snippet_editor_modal_open: bool,
     snippet_editor_modal_return_focus: Option<FocusHandle>,
@@ -410,7 +412,7 @@ pub struct RootView {
     _focus_out_subscription: gpui_kit::Subscription,
     _floating_drag_focus_lost_subscription: gpui_kit::Subscription,
     terminal_tools_runtime: terminal_tools_runtime::TerminalToolsRuntime,
-    /// 命令块的异步快照与正文读取按工具 Entity 和 pane generation 隔离。
+    /// The asynchronous snapshot of command blocks is isolated from the text reading process, based on the tool entity and pane generation.
     command_block_runtime: command_blocks::CommandBlockRuntime,
     center_panel: CenterPanel,
     theme_mode: ThemeMode,
@@ -418,7 +420,7 @@ pub struct RootView {
     terminal_scrollback: usize,
     files_pane: Option<Entity<crate::features::files::FilesPane>>,
     sftp_panel: Option<Entity<crate::features::files::FilesPane>>,
-    /// 跨标签记忆用户偏好的右栏文件视图模式（列表或树形），避免新建 SFTP 面板总是回退到列表。
+    /// The right rail provides a file view mode (list or tree) that reflects users' preferences, thereby avoiding the situation where creating a new SFTP panel always reverts to the list view.
     preferred_files_view_mode: crate::features::files::FilesViewMode,
     preferences_panel: Entity<PreferencesPanel>,
     file_editor_workspace: Option<Entity<FileEditorWorkspace>>,
@@ -431,34 +433,34 @@ pub struct RootView {
     connections_panel: Option<Entity<crate::features::connections::ConnectionsPanel>>,
     operations_view: Option<Entity<crate::features::operations::OperationsView>>,
     _operations_event_subscription: Option<gpui_kit::Subscription>,
-    /// 代理面板只读取真实 UI SSH pane 绑定，不从运维页或当前 Tab 猜目标。
+    /// The proxy panel only reads the information associated with the actual UI SSH panel. It does not attempt to determine the target from the operation page or any other tabs.
     proxy_panel: Option<Entity<crate::features::operations::proxy_panel::ProxyApplicationPanel>>,
     _proxy_panel_event_subscription: Option<gpui_kit::Subscription>,
     proxy_runtime: proxy_runtime::ProxyRuntime,
-    /// 首次 SSH 自动代理结论保留原绑定；显式重试只消费应用签发的一次性能力。
+    /// For the first-time use of SSH automatic proxy, it is recommended to keep the original binding. Explicit retries will only be applied to those cases where the application issues a one-time permission.
     initial_proxy_notice: Option<proxy_runtime::InitialProxyNotice>,
-    /// 每个一次性 exec pane 绑定原始容器目标，终态或确认关闭后才刷新该目标。
+    /// Each disposable exec pane is associated with a specific container target. The target is only refreshed after the process reaches a final state or is confirmed to have been closed.
     container_exec_refresh_targets: HashMap<PaneId, ContainerExecRefreshTarget>,
     agents_panel: Option<Entity<crate::features::agents::AgentsPanel>>,
-    /// 标签仅拥有面板状态；PTY 和 Agent 目标不随普通切换重建或重绑。
+    /// Tags only reflect the current state of the panel; PTY and Agent targets do not regenerate or rebind upon changes in the configuration.
     agent_panel_tab_id: Option<TabId>,
     retained_agent_panels: HashMap<Option<TabId>, tab_agent_panels::RetainedAgentPanel>,
-    /// 仅在候选语义发生变化时通知 Agent panel，避免终端输出刷新造成候选面板重绘风暴。
+    /// Only notify the Agent Panel when there are changes to the candidate semantics, afin to avoid unnecessary redrawing of the candidate panel due to updates in the terminal display.
     agent_target_candidate: CachedAgentTargetCandidate,
-    /// Agent 面板固定在右栏；折叠只隐藏视图，不销毁会话或实体。
+    /// The Agent panel is located on the right rail. Folding only hides the view, without terminating the session or entities.
     right_dock_collapsed: bool,
     agent_terminal_tools: Option<Entity<crate::features::terminal_tools::TerminalToolsView>>,
     _agent_terminal_tools_event_subscription: Option<gpui_kit::Subscription>,
-    /// 搜索表单位于工具实体外的画布宿主；局部显隐变化必须同步刷新 Root 的挂载投影。
+    /// Search for canvas hosts outside of the tool entities; any changes in local visibility must be synchronized with the refresh of the Root’s mount projections.
     _agent_terminal_tools_observer_subscription: Option<gpui_kit::Subscription>,
-    /// Agent 右栏工具区独立折叠，避免联动中央终端工具的可见状态。
+    /// The tools in the right rail are folded independently, to avoid interfering with the visibility of the central terminal tools.
     updates_panel: Entity<crate::features::updates::UpdatesPanel>,
     _updates_observer_subscription: gpui_kit::Subscription,
     /// Quick Open overlay is always mounted; its view owns modal focus and renders zero-size while closed.
     quick_open_view: Option<Entity<crate::features::quick_open::QuickOpenView>>,
-    /// Quick Open 在子 Entity 事件回调期间不可安全 read；Root 用镜像状态阻断迟到的终端输入。
+    /// Quick Open cannot be safely read during the sub-entity event callbacks. The Root uses mirror states to block any late-generated inputs from reaching the destination.
     quick_open_modal_open: bool,
-    /// 非终端发起控件独立于命令目标；终端焦点仍通过 session incarnation 门禁恢复。
+    /// The control initiated by a non-terminal is independent of the command target; the terminal focus is still restored through the session incarnation gate.
     quick_open_return_focus: Option<FocusHandle>,
     _quick_open_event_subscription: Option<gpui_kit::Subscription>,
     /// MCP panel only observes and controls the desktop composition root's shared runtime owner.
@@ -467,23 +469,25 @@ pub struct RootView {
     agent_terminal_session_id: Option<SessionId>,
     agent_terminal_snapshot: Option<RenderSnapshot>,
     agent_terminal_size: Option<TerminalSize>,
-    /// 从 SessionService 投影读取真实生命周期；None 表示新绑定仍在确认中。
+    /// The actual lifecycle is retrieved from the SessionService projection. “None” indicates that the new binding is still being confirmed.
     agent_terminal_lifecycle: Option<SessionLifecycle>,
-    /// Agent PTY 点击后明确保留焦点身份，不借用中央工作区当前 Pane。
+    /// After clicking on the Agent PTY, the focus identity is retained, and the current Pane in the central workspace is not borrowed.
     focused_agent_terminal: bool,
     agent_terminal_visible: bool,
-    /// 显式新建的单次焦点意图；异步首帧必须仍匹配用户原焦点和目标才能消费。
+    /// It’s an explicit, one-time focus intention. The asynchronous first frame must still match the user’s original focus and target before it can be consumed.
     pending_agent_focus_intent: Option<agent_terminal::PendingAgentFocusIntent>,
-    /// 底部工具折叠仅隐藏 Entity；会话、事件订阅和后台任务继续由 Root 保活。
-    /// 记录已入队但尚未确认的 Agent 尺寸，避免布局重绘时重复排入同尺寸 RPC。
+    /// The bottom tools are only hidden for the Entity; sessions, event subscriptions, and
+    /// background tasks continue to be maintained by the Root. The dimensions of agents that have
+    /// been added to the queue but not yet confirmed are recorded to avoid re-enqueueing RPCs of
+    /// the same size during layout repainting.
     pending_agent_resizes: HashMap<SessionId, TerminalSize>,
-    /// 同一失败尺寸不随重绘自动重试；尺寸改变或输入归属换代后解除，关闭时随 handler 清理。
+    /// The same failure size will not be retried automatically upon redrawing. Any changes in size or changes in the assigned handler will cause this setting to be reset. It will be cleared when the application is closed, along with the associated handler.
     failed_session_resizes: HashMap<SessionId, TerminalSize>,
     agent_watch_generation: u64,
     agent_watch_cancellation: CancellationToken,
     agent_needs_snapshot: bool,
     selected_host_id: Option<HostId>,
-    /// 扩展主机选择不进入只支持内置 SSH 的运维投影，工具贡献仍可读取其稳定身份。
+    /// For extended host options, it is not necessary to select those that only support built-in SSH. Tool contributions can still be used to maintain their stable status.
     selected_plugin_host_id: Option<HostId>,
     _files_pane_subscriptions: Option<workspace_files::FilesPaneSubscriptions>,
     _sftp_panel_subscriptions: Option<workspace_files::FilesPaneSubscriptions>,
@@ -493,225 +497,230 @@ pub struct RootView {
     _connections_editor_observer: Option<gpui_kit::Subscription>,
     host_navigation: Option<Entity<HostNavigation>>,
     _host_navigation_event_subscription: Option<gpui_kit::Subscription>,
-    /// 唯一 Root 校验来源身份并接收资源 ACK，选择器本身不启动会话。
+    /// The unique Root verifies the identity and receives resource acknowledgments. The selector itself does not initiate sessions.
     split_target_picker: Entity<split_target_picker::SplitTargetPicker>,
-    /// 每次打开使用独立请求身份，旧弹层的关闭和选择不得影响同来源的新请求。
+    /// Each time it is opened, a separate request identity is used. The closing and selection of old popovers should not affect new requests from the same source.
     split_target_picker_generation: u64,
-    /// 多选分屏按 ACK 串行启动；一次只占用 controller 的单个候选资源槽位。
+    /// Multiple split pane options can be initiated in serial mode based on ACK; only one candidate resource slot of the controller is occupied at a time.
     split_open_batch: Option<split_target_picker::PendingSplitBatch>,
-    /// 批量分屏中止后写入的摘要；失败候选被自动丢弃时据此精确清理，避免残留状态。
+    /// The summary of the data written after the batch split pane termination; failures are automatically discarded, allowing for precise cleanup to avoid residual states.
     split_batch_abort_status: Option<SharedString>,
     _split_target_picker_event_subscription: gpui_kit::Subscription,
     _agent_event_subscription: Option<gpui_kit::Subscription>,
     _updates_event_subscription: gpui_kit::Subscription,
     workspace_session_state: Option<kerminal_application::workspace::WorkspaceSessionLoad>,
     workspace_session_error: Option<SharedString>,
-    /// 保留保存或只读核对失败，避免普通短时提示消失后失去恢复入口。
+    /// Failed to save or verify the data as read-only. It’s important to prevent this situation from occurring, so that we can still restore the data if necessary.
     workspace_persistence_error: Option<SharedString>,
-    /// 用户显式收起当前保存恢复浮层；新的保存故障或退出阻断会自动重新展开。
+    /// The user can explicitly hide the currently saved recovery layer. If there is a new save failure or exit occurs, this layer will automatically reappear.
     workspace_persistence_notice_dismissed: bool,
-    /// 只允许一笔只读核对；回执仍须匹配发起时的持久化状态。
+    /// Only one read-only check is allowed; the receipt must still match the persistent state at the time of initiation.
     workspace_persistence_readback_in_flight: bool,
-    /// 已验证的 v3 typed reducer 与运行态 pane 映射共同决定恢复、布局和持久化。
+    /// The verified v3 typed reducer and the running state pane jointly determine recovery, layout, and persistence.
     workspace_controller: Option<WorkspaceController>,
     workspace_runtime: WorkspaceRuntime,
-    /// 非终端 workspace tab 按稳定 TabId 持有文件面板和恢复状态。
+    /// For non-terminal workspace tabs, the file panel and restoration state are maintained based on the specified TabId.
     workspace_files: workspace_files::WorkspaceFileRuntime,
-    /// 资源或退出确认占用期间合并编辑器投影，解除门禁后再协调主导航。
+    /// Merge the editor’s projection during the period when resources are occupied or when the gate is released. Then, coordinate the main navigation after the gate is re-enabled.
     editor_navigation_sync_pending: bool,
-    /// 文件入口保存明确的展示来源，活动传输标签不会抢占共享 SFTP 工作台。
+    /// The file entry includes clear information about the source of the files. The activity transfer tags will not interfere with the functionality of the shared SFTP interface.
     files_workspace_selection: workspace_files::FilesWorkspaceSelection,
-    /// 共享 SFTP 工作台使用窗口内固定身份，不进入工作区文档或独立传输资源生命周期。
+    /// The shared SFTP workbench maintains identity within the usage window, without accessing workspace documents or independently transferring resource lifecycle.
     sftp_workbench_tab_id: TabId,
     sftp_workbench_tab_open: bool,
-    /// 只在批量持久标签全部收到成功回执后关闭工作台；失败批次保留此意图供原目标重试。
+    /// The workbench will only be closed after all batch operations have received successful responses. Any failed batches will be retained for reattempts by the original target.
     sftp_workbench_close_after_batch: Option<Vec<TabId>>,
-    /// 中央导航或 picker 新建表单推进意图代次；连接确认模态的焦点变化保留本次 SFTP 意图。
+    /// The intention of creating a new form is handled by the central navigation or picker. The focus change in the connection confirmation modal retains this SFTP intention.
     surface_navigation_generation: u64,
-    /// 仅在侧栏显式请求后保留 host 与 pane 身份；导航变化或请求替换立即失效。
+    /// The host and panel credentials are retained only after an explicit request is made in the sidebar. Any changes in navigation or replacements of requests will immediately render these credentials ineffective.
     pending_sidebar_container: Option<sidebar_containers::SidebarContainerRequest>,
     pending_sftp_navigation: Option<connections::SftpNavigationRequest>,
     pending_plugin_host_open: Option<plugin_hosts::PendingPluginHostOpen>,
-    /// 共享打开与独立传输共用最新意图身份，旧预检不得覆盖后续请求状态。
+    /// Shared access involves sharing the latest intentions and identities with independent transmissions. Old pre-checks cannot override the status of subsequent requests.
     latest_sftp_request_id: Option<String>,
     pending_sftp_transfer_navigation: Option<connections::SftpNavigationRequest>,
-    /// 仅工作台选择器的专用创建流程可在保存后回投；窗口重建不恢复此一次性意图。
+    /// The special creation process for the Workbench selector can be carried out after the selection is made; however, this one-time action will not be restored upon window reconstruction.
     pending_sftp_host_creation: Option<connections::PendingSftpHostCreation>,
-    /// 双侧选择各自冻结来源；复用连接面板的单个连接确认通道依次处理。
+    /// Both sides select their respective frozen sources; the individual connection confirmation channels on the reuse connection panel are processed in sequence.
     pending_file_sftp_selections: VecDeque<connections::FileSftpSelectionRequest>,
     active_file_sftp_selection: Option<connections::FileSftpSelectionRequest>,
-    /// orphan session 的可见重试入口只投影 WorkspaceRuntime 中保留的实际资源 owner。
+    /// The visible retry entry for orphan sessions only reflects the actual resource owners retained in the WorkspaceRuntime.
     workspace_orphan_cleanup_panel:
         Option<Entity<workspace_orphan_cleanup::WorkspaceOrphanCleanupPanel>>,
     _workspace_orphan_cleanup_subscription: Option<gpui_kit::Subscription>,
-    /// 工作区标签和递归分屏 Entity 按稳定 TabId 持有，保存/切换只更新其投影。
+    /// Workplace tags and recursive split pane entities are held based on stable TabIds. Saving or switching only updates their projections.
     workspace_tabs_view: Entity<WorkspaceTabs>,
     _workspace_tabs_subscription: gpui_kit::Subscription,
     _workspace_tabs_create_subscription: gpui_kit::Subscription,
-    /// 名称编辑不发业务事件；观察标签实体变更，让工作台按编辑态即时调整标题栏宽度。
+    /// The name editing does not trigger any business events. We should observe any changes in the tag entities, and ensure that the dashboard automatically adjusts the title bar width according to the edited state.
     _workspace_tabs_observer_subscription: gpui_kit::Subscription,
-    /// 视觉进度独立于终端与面板布局，短帧不会改变持久化的尺寸意图。
+    /// The visual progress is independent of the terminal and panel layout. Short frames will not change the persisted size intentions.
     workbench_motion: Entity<workbench_motion::WorkbenchMotion>,
-    /// 尺寸 Entity 只负责窗口布局；持久意图仍交给 Preferences 的唯一 settings CAS owner。
+    /// The Size Entity is only responsible for window layout; the persistence of settings is still handled by the sole settings CAS owner in Preferences.
     workbench_sidebar_resizable_state: Entity<ResizableState>,
-    /// 侧栏宽度参与标题栏定位；只在 Kit 确认一次 resize 后通知 Root 重新读取像素宽度。
+    /// The width of the side panel is taken into consideration when determining the position of the title bar. Only after confirming the resizing once in the Kit phase will the Root be notified to recalculate the pixel widths.
     _workbench_sidebar_resize_subscription: gpui_kit::Subscription,
-    /// 侧栏折叠前的面板宽度；展开时在新布局完成测量后恢复，避免外层分组重算比例。
+    /// The width of the panel before the side bar is folded; it will be restored after the new layout is measured when it is unfolded, to avoid recalculating the proportions of the outer groups.
     workbench_sidebar_restore_width: Option<gpui_kit::Pixels>,
-    /// 侧栏切换前的右 Dock 宽度；Dock 暂时卸载时仍保留目标值。
+    /// The width of the right Dock before the sidebar switch; the target value is retained when the Dock is unmounted temporarily.
     workbench_dock_restore_width: Option<gpui_kit::Pixels>,
     workbench_sidebar_restore_pending: bool,
     workbench_dock_restore_pending: bool,
     workbench_layout_restore_generation: u64,
-    /// 仅关联最新用户意图与收据，不复制 settings revision 或写入状态机。
+    /// Only the latest user intentions and relevant data are associated with the results. No changes are made to the settings or any state machines involved.
     workbench_layout_intent: Option<workbench::PendingWorkbenchLayout>,
-    /// 独立保留旧请求失败；普通状态消息与 watcher 不能隐藏未解决的布局写入。
+    /// Failed to retain the old request independently; messages in normal status and watchers cannot hide unresolved layout writes.
     workbench_layout_save_error: Option<SharedString>,
-    /// 上边恢复保留逻辑高度，窄窗有效高度不替换目标；隐藏时等重新挂载。
+    /// The logical height remains unchanged when mounted. The effective height of the narrow window is not replaced with the target height. It needs to be re-mounted when hidden.
     workbench_top_restore_height: Option<gpui_kit::Pixels>,
     workbench_top_restore_pending: bool,
-    /// 底部恢复保留逻辑高度，窄窗有效高度不替换目标；隐藏时等重新挂载。
+    /// The logical height for restoring at the bottom is retained. The effective height of the narrow window is not replaced with the target value. It will be re-mounted when hidden.
     workbench_bottom_restore_height: Option<gpui_kit::Pixels>,
     workbench_bottom_restore_pending: bool,
-    /// 折叠只隐藏主机列表，展开时继续使用同一个 ResizableState 恢复用户宽度。
+    /// Folding only hides the list of hosts. When expanded, the same ResizableState is used to restore the user-friendly layout.
     host_sidebar_collapsed: bool,
-    /// 副窗口一旦发生本窗侧栏折叠或面板尺寸手势，即独立维护运行态布局，不被首次迟到或主窗口广播覆盖。
+    /// Once the secondary window experiences a folding of its sidebar or a gesture related to panel size, it will maintain its own layout independently, and will not be overwritten by the initial delay or the main window's broadcast.
     secondary_workbench_layout_customized: bool,
-    /// 右侧 dock 折叠时暂不渲染分组，但继续保留其尺寸状态与工具 Entity。
+    /// When the right-side dock is folded, the group is not rendered temporarily, but its size and tool entity remain intact.
     workbench_dock_resizable_state: Entity<ResizableState>,
-    /// 左侧工具与终端共享一组可恢复尺寸，偏好只在真实 resize 回调中提交。
+    /// The tools and terminals on the left side share a set of recoverable sizes. Preferences are only submitted during actual resizing operations.
     workbench_left_tool_resizable_state: Entity<ResizableState>,
-    /// 上边工具拖动高度归 Root 持有，窗口变矮时临时夹紧不替换用户原始尺寸。
+    /// The height of the upper tool is retained by Root. When the window becomes shorter, it temporarily clamps down without replacing the user’s original dimensions.
     workbench_top_resizable_state: Entity<ResizableState>,
-    /// 底部工具拖动高度归 Root 持有，窗口变矮时临时夹紧不替换用户原始尺寸。
+    /// The height of the tools at the bottom is retained by Root. When the window becomes shorter, these tools temporarily clamp down on the window without replacing the user’s original dimensions.
     workbench_bottom_resizable_state: Entity<ResizableState>,
-    /// 每个宿主的工具状态由同一 Root 持有，停靠变化不会复制/重建 feature Entity。
+    /// The tool status of each host is held by the same Root. Any changes in the docking mechanism do not replicate/rebuild the feature entity.
     tool_rail_state: workbench::ToolRailPanelState,
-    /// 工作台 `+` 新建/导入菜单的受控开关与活跃弹出菜单实例，兼容实景拖拽与点击展开。
+    /// Workbench `+` allows for the creation/import of controlled switches and active pop-up menu items. This feature supports both drag-and-drop operations and direct click-based interaction.
     create_host_menu_open: bool,
     suppress_next_create_host_click: bool,
     create_host_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
-    /// 实景工具栏拖拽中的源项、预览实体弱引用与释放订阅；
-    /// 拖拽正常结束或被取消时立即随预览实体释放回收，避免污染后续标签、主机或分屏拖拽。
+    /// During the drag-and-drop operation of the real-time toolbar, the source items, weak
+    /// references to preview entities, and subscriptions are released. When the drag-and-drop
+    /// operation ends normally or is canceled, these elements are immediately reclaimed along with
+    /// the preview entities, preventing contamination of subsequent tags, hosts, or split pane
+    /// drag-and-drop operations.
     active_toolbar_drag: Option<workbench::ActiveToolbarDrag>,
     context_panel: Option<Entity<crate::features::context::ContextPanel>>,
     _context_panel_event_subscription: Option<gpui_kit::Subscription>,
     logs_view: Option<Entity<crate::features::commands::LogsView>>,
     _logs_fill_subscription: Vec<gpui_kit::Subscription>,
-    /// 记录正在异步导出输出的 pane，防止快速连点写出重复快照文件。
+    /// Record the pane where the output is being exported asynchronously, to prevent the creation of duplicate snapshot files due to rapid consecutive writes.
     export_in_flight: HashSet<PaneId>,
-    /// 无头首绘回归只读记录实际交给 LogsView 的目标，不参与调度或生产行为。
-    /// 常驻字段配合 `cfg!(test)` 写入，避免 `src` 出现测试专属属性；生产不读取该记录。
+    /// The headless first draw regression only records the targets actually handed over to
+    /// LogsView, and does not participate in scheduling or production processes. The resident
+    /// fields are written in conjunction with `cfg!(test)` to prevent `src` from having
+    /// test-specific attributes; this record is not read during production.
     #[cfg_attr(not(test), allow(dead_code))]
     projected_logs_target_for_test: Option<crate::features::commands::LogsTarget>,
     tool_rail_operations_views:
         BTreeMap<ToolRailToolId, Entity<crate::features::operations::OperationsView>>,
     _tool_rail_operations_subscriptions: BTreeMap<ToolRailToolId, gpui_kit::Subscription>,
-    /// 运行期经由 tmux 面板附加到普通终端 pane 的会话记录；不写入持久工作区快照。
+    /// The session records during operation are attached to the regular terminal pane via the tmux panel; no persistent workspace snapshots are written.
     runtime_tmux_attachments: HashMap<PaneId, operations::RuntimeTmuxAttachment>,
-    /// 固定 Ports 面板持有独立代理投影，避免与完整运维页共享选择和操作回执。
+    /// The Fixed Ports panel maintains its own independent proxy server, thereby avoiding any sharing of selection and operation details with the full operations page.
     tool_rail_proxy_panels: BTreeMap<
         ToolRailToolId,
         Entity<crate::features::operations::proxy_panel::ProxyApplicationPanel>,
     >,
     _tool_rail_proxy_panel_subscriptions: BTreeMap<ToolRailToolId, gpui_kit::Subscription>,
-    /// 右栏内容按稳定 TabId 换挂，抽屉宽度仍由共享状态持有。
+    /// The content on the right rail is switched based on the stable TabId, and the width of the drawer is still held by the shared state.
     tab_tool_contents_tab_id: Option<TabId>,
     retained_tab_tool_contents: HashMap<Option<TabId>, tab_tool_contents::RetainedTabToolContents>,
-    /// 手动终端重连按 pane incarnation 持有尝试和迟到回执门禁。
+    /// The manual terminal reconnects by using the pane incarnation, attempting to hold onto the receipt for late arrivals at the gate.
     session_reconnect: session_reconnect::SessionReconnectController,
     workspace_renders: HashMap<TabId, Entity<workspace_render::WorkspaceRender>>,
-    /// 内容视图按 Page/Tab 身份保活，关闭失败仍由此宿主持有资源。
+    /// The content view is kept alive based on the Page/Tab identity. The failure to close still occurs due to the resources owned by the host.
     content_host: crate::plugins::content::ContentHost,
-    /// 扩展重启确认链只保留一个进行中的会话快照，页面实体已由设置弹框持有。
+    /// The extended restart confirmation chain only retains one ongoing session snapshot. The page entity is now held by the settings dialog box.
     extensions_restart_pending: bool,
     plugin_tools: crate::plugins::tools::PluginTools,
     plugin_tab_close_deadlines: BTreeMap<TabId, std::time::Instant>,
     active_content_scope: Option<crate::plugins::content::ContentScope>,
     content_window_active: bool,
-    /// 原生验收用：窗口激活 observer 实际触发的激活/失活次数；普通生产不读取。
+    /// For native acceptance purposes: It indicates the number of times the observer is activated or deactivated during the window’s operation. This data is not used for regular production processes.
     #[cfg_attr(not(any(test, feature = "right-rail-acceptance")), allow(dead_code))]
     acceptance_activation_events: usize,
     #[cfg_attr(not(any(test, feature = "right-rail-acceptance")), allow(dead_code))]
     acceptance_deactivation_events: usize,
     content_failures: BTreeMap<crate::plugins::content::ContentScope, SharedString>,
-    // Page 没有标签控制器的恢复回执，必须独立确认激活、显示与焦点后才能挂载。
+    // The page does not have a label controller for recovery receipts. It must be independently confirmed to be activated, displayed, and focused on before it can be mounted.
     ready_content_pages: HashSet<String>,
     workspace_render_subscriptions: HashMap<TabId, gpui_kit::Subscription>,
-    /// 每个真实 pane 使用自己的工具视图，避免拖选/链接事件借用活动 Tab 的临时状态。
+    /// Each real pane uses its own tool view, to avoid dragging/saving events that borrow the temporary state of the Tab.
     workspace_tools: HashMap<SessionId, Entity<crate::features::terminal_tools::TerminalToolsView>>,
     workspace_tool_subscriptions: HashMap<SessionId, gpui_kit::Subscription>,
-    /// 链接索引只随已接受的可见 pane 快照更新；关闭 pane 时随运行态一起回收。
+    /// The link index is updated only when the visible pane snapshot is accepted. When the pane is closed, it is reclaimed along with the running state.
     terminal_link_discovery_caches: HashMap<PaneId, TerminalLinkDiscoveryCache>,
-    /// 重试或关闭同一 PaneId 时递增代次，使旧异步回执不能重新绑定已经替换的资源。
+    /// Increasing the generation when retrying or closing the same PaneId prevents the old asynchronous notification from re-binding to the replaced resources.
     workspace_restore_generations: HashMap<PaneId, u64>,
-    /// 只为当前验收进程中新建的本地 pane 暂存一次性 echo probe 身份；普通恢复不会生成标记。
+    /// It only serves to temporarily store the Echo Probe identity for the newly created local pane during the current acceptance process. Normal restores will not generate any markers.
     #[cfg(feature = "acceptance-metrics")]
     pending_fresh_terminal_probes: HashMap<PaneId, u64>,
     workspace_restore_cancellations: HashMap<PaneId, CancellationToken>,
-    /// Split/close reducer 的单个 pending resource operation 以稳定 pane 身份关联。
+    /// Each pending resource operation associated with the Split/Close Reducer is identified as a “panel” entity.
     workspace_resource_operations: HashMap<PaneId, WorkspaceResourceOperationEntry>,
-    /// 终端 Tab 确认弹层前捕获一次焦点；取消或成功 Close 事件会消费同一请求代次。
+    /// Before confirming the popover, the terminal tab captures the focus once. Canceling or a successful Close event will consume the same request generation.
     pending_close_tab_confirmation_focus: Option<workspace_close::PendingCloseTabConfirmationFocus>,
-    /// 批量确认的焦点票据按冻结 intent 保留至最后一个资源 ACK，失败重试不重捕。
+    /// For those batch confirmations whose focus tickets are retained according to the freeze intent, they will be kept until the last resource is acknowledged. If the attempt fails, the process will be retried without re-capturing the resources involved.
     pending_close_batch_confirmation_focus:
         Option<workspace_close::PendingCloseBatchConfirmationFocus>,
     pending_close_batch_focus: Option<workspace_close::PendingCloseBatchFocus>,
-    /// 工作区关闭来源核对只保留一个冻结请求；代次使迟到查询不能回投旧意图。
+    /// The workspace only retains one frozen request after the source verification is completed; generation prevents late queries from being re-issued to the original intent.
     transfer_close_guard_generation: u64,
     pending_transfer_close_guard: Option<workspace_close::PendingTransferCloseGuard>,
-    /// 有仓储时先等待初次分类读取，避免用户新建覆盖尚未加载的 workspace。
+    /// When there is available storage, it is advisable to wait for the initial classification and sorting process to complete before proceeding. This prevents users from creating new workspaces that might overwrite already loaded data.
     workspace_load_pending: bool,
-    /// 一个外部 activation 同一时刻只跑一次，避免 IPC 重投并发创建重复临时连接。
+    /// An external activation can only execute once at a time, thereby avoiding the need for repeated temporary connections due to concurrent executions.
     pending_external_activations: Vec<ExternalActivation>,
     external_ssh_attempts: HashMap<PaneId, external_auth::ExternalSshAttempt>,
     pending_external_password_offers: VecDeque<(PaneId, u64)>,
     pending_external_password_retry: Option<external_auth::ExternalPasswordRetryTicket>,
     pending_quit_intent: Option<QuitIntent>,
-    /// 准备失败仍属可用工作台；独立保存原错，直到用户取消或真正派发收尾。
+    /// The prepared version is still usable; the original errors can be saved independently until the user cancels or the cleanup is actually performed.
     quit_preparation_failure: Option<SharedString>,
     quit_ready_emitted: bool,
     quit_ready_intent: Option<QuitIntent>,
     host_lifecycle: RootHostLifecycle,
-    /// 只在向 desktop 派发收尾事件时置位；Stopping 也用于仍可取消的 workspace 保存准备阶段。
+    /// It is set only when canceling cleanup events for the desktop. The “Stopping” method is also used for workpaces that can still be canceled during the saving preparation phase.
     host_shutdown_requested: bool,
-    /// 停止投影首次出现时撤销旧输入焦点，此后保留重试按钮的键盘焦点。
+    /// When the projection stops for the first time, the previous input focus is reset. After that, the keyboard focus remains on the “Retry” button.
     host_shutdown_view_shown: bool,
-    /// 宿主失败原因独立于普通任务状态，迟到回执不能抹掉安全退出所需的原始诊断。
+    /// The reason for the host failure is independent of the status of regular tasks. The late receipt cannot erase the original diagnostic information required for safe exit.
     host_failure_message: Option<SharedString>,
-    /// executor 只投影 intake 与受管任务数量；任务清零不能替代宿主资源清理回执。
+    /// The executor only reflects the number of tasks being processed and the number of managed tasks. Clearing tasks cannot replace the host resource cleanup process.
     application_task_snapshot: kerminal_application::executor::ApplicationTaskSnapshot,
     failed_quit_intent: Option<QuitIntent>,
     update_install_guard: UpdateInstallGuard,
     pending_update_install: Option<UpdateInstallRequest>,
-    /// 副窗口转交的安装句柄没有主窗口面板状态，失败重试需要直接使用原句柄。
+    /// The installation handle for the secondary window does not have the main window panel status. If it fails, you need to use the original handle directly for retrying.
     delegated_update_install: bool,
     terminal_color_scheme: TerminalColorScheme,
     cursor_blink_enabled: bool,
     cursor_blink_phase_visible: bool,
-    /// 宿主信号监听和视觉响铃与窗口同寿命；代次防止旧计时器关闭较新的反馈。
+    /// Host signal monitoring and visual alerts have the same lifespan as windows; generation prevents older timers from being closed when newer feedback is available.
     host_signal_task: Option<gpui_kit::Task<()>>,
     visual_bells: HashMap<SessionId, u64>,
     visual_bell_generation: u64,
-    /// 按会话保活的独立终端窗格实体，隔离闪烁、响铃与单窗格快照的重绘半径。
+    /// Independent terminal pane entities that are kept alive per session, isolating the rendering radius of flashing, ringing, and single-pane snapshots.
     terminal_pane_views: HashMap<SessionId, Entity<crate::terminal_canvas::TerminalPaneView>>,
-    /// 唯一窗口级时钟随 Root 释放，失焦时保持可见且不触发无效重绘。
+    /// The unique window-level clock is released along with the Root. It remains visible during blur conditions and does not trigger invalid repaints.
     cursor_blink_task: Option<gpui_kit::Task<()>>,
-    /// 窗口释放时取消插件 UI 接收循环，防止后台请求等待已关闭窗口。
+    /// Cancel the plugin UI receiving loop when the window is released, to prevent background requests from waiting for a closed window.
     plugin_ui_task: Option<gpui_kit::Task<()>>,
     pending_palette_update: Option<(TerminalPalette, usize, u64)>,
     palette_update_running: bool,
-    /// 只让最新设置请求发布错误状态，旧重配失败不能覆盖后来成功的用户操作。
+    /// Only the most recent settings are allowed to be published, while previous modifications fail and cannot override subsequent successful changes made by users.
     palette_update_generation: u64,
     _appearance_subscription: gpui_kit::Subscription,
-    /// 原生窗口失活立即结束拖选和组合，不依赖下一次鼠标事件或重绘才能停止后台手势。
+    /// When a native window becomes inactive, the dragging and combining operations immediately stop. This does not depend on future mouse events or repaints, allowing the background gestures to terminate properly.
     _terminal_activation_subscription: gpui_kit::Subscription,
-    /// 窗口几何改变时在下一帧之前核对共享片段实体的宿主。
+    /// When the window geometry changes, it is necessary to check the host of the shared segment entities before the next frame.
     _window_bounds_subscription: gpui_kit::Subscription,
 }
 
 impl RootView {
-    /// 在原始容器 exec 目标上记脏；面板切换目标后也不会刷新另一个容器。
+    /// Dirty records are stored on the original container’s execution target. Even after switching to another target, the data from the original container still does not get updated.
     pub(super) fn mark_container_exec_target_dirty(
         &mut self,
         pane_id: &PaneId,
@@ -725,7 +734,7 @@ impl RootView {
         });
     }
 
-    /// 为一次 pane 恢复/重试分配唯一代次；替换前先协作取消旧任务，迟到成功由调用方清理。
+    /// Assign a unique generation for each cancel operation; coordinate with the caller to cancel the old tasks before replacing them. Successful retries will be handled by the caller.
     pub(super) fn begin_workspace_restore(&mut self, pane_id: &PaneId) -> (u64, CancellationToken) {
         if let Some(previous) = self.workspace_restore_cancellations.remove(pane_id) {
             previous.cancel();
@@ -742,7 +751,7 @@ impl RootView {
         (generation, cancellation)
     }
 
-    /// 只接受仍拥有同一恢复令牌的异步回执，防止关闭/重试后的旧 PTY 被重新发布。
+    /// Only asynchronous acknowledgments with the same recovery token are accepted. This prevents the re-release of old PTYs after they have been closed or retried.
     pub(super) fn workspace_restore_is_current(&self, pane_id: &PaneId, generation: u64) -> bool {
         self.workspace_restore_generations.get(pane_id) == Some(&generation)
             && self
@@ -751,7 +760,7 @@ impl RootView {
                 .is_some_and(|token| !token.is_cancelled())
     }
 
-    /// 关闭或放弃 pane 时使所有未完成恢复失效，并释放其 executor 子任务；只清除与被取消代次一致的验收标记。
+    /// When the pane is canceled or abandoned, all unfinished tasks are invalidated, and their executor subtasks are released. Only the acceptance markers corresponding to the canceled generation are cleared.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_workspace_restore(&mut self, pane_id: &PaneId) {
@@ -798,21 +807,21 @@ impl RootView {
             .or_insert(1);
     }
 
-    /// 窗口身份供桌面关闭路由读取，避免从持久化服务是否存在推测窗口角色。
+    /// The window identity is used for reading the routing information when the desktop is closed, thereby avoiding any speculation regarding the window’s role based on persistent services.
     ///
     /// @author kongweiguang
     pub fn window_role(&self) -> WindowRole {
         self.window_role
     }
 
-    /// 新窗口沿用主窗口当前主题策略，避免初始化时把全局主题暂时改成默认值。
+    /// The new window will follow the same theme settings as the main window, thereby avoiding the need to temporarily change the global theme to its default value during initialization.
     ///
     /// @author kongweiguang
     pub fn window_theme_mode(&self) -> ThemeMode {
         self.theme_mode
     }
 
-    /// 供新建副窗口在首帧前继承主窗口已生效的设置快照与最新布局基线，避免首帧闪烁与多余重算。
+    /// The snapshot of the settings that have been applied to the main window before the first frame is inherited by the new sub-window. This ensures that the latest layout baseline is used, thereby avoiding flickering at the first frame and unnecessary recalculations.
     ///
     /// @author kongweiguang
     pub fn window_settings_snapshot(&self) -> Option<SettingsSnapshot> {
@@ -821,7 +830,7 @@ impl RootView {
         Some(snapshot)
     }
 
-    /// 注入同一窗口协调器；状态只由 GPUI 线程访问，不引入第二个运行时。
+    /// injected into the same window coordinator. The state is accessible only by the GPUI thread, without introducing any additional runtime components.
     ///
     /// @author kongweiguang
     pub fn set_window_coordinator(
@@ -831,7 +840,7 @@ impl RootView {
         self.window_coordinator = Some(coordinator);
     }
 
-    /// 供多窗口桌面协调调用：接收其它窗口提交的设置变更，刷新本窗口快照与 revision，不覆盖本窗口脏草稿。
+    /// For coordinated use by multiple windows: Receives setting changes submitted by other windows, refreshes the snapshot and revision of this window, without overwriting the dirty drafts in this window.
     ///
     /// @author kongweiguang
     pub fn sync_external_preferences(&mut self, cx: &mut Context<Self>) {
@@ -842,7 +851,7 @@ impl RootView {
             .update(cx, |panel, cx| panel.sync_from_peer_window(cx));
     }
 
-    /// 供多窗口桌面协调调用：接收其它窗口提交的主机/分组变更，刷新主机导航与未编辑中的连接面板。
+    /// For coordinated use by multiple windows: It receives changes to hosts/group submitted by other windows, and updates the host navigation panel as well as the connection panel that hasn’t been edited yet.
     ///
     /// @author kongweiguang
     pub fn sync_external_host_directory(&mut self, cx: &mut Context<Self>) {
@@ -857,8 +866,10 @@ impl RootView {
         }
     }
 
-    /// 只把真实 Canvas 网格放入 pane FIFO；运行态尺寸要等 PTY ACK 才能提交。
-    /// 同一失败尺寸等待用户调整布局或重新绑定后再尝试，避免失败通知引起无界重绘重试。
+    /// Only the actual Canvas grid is placed in the pane FIFO; the running state size can only be
+    /// submitted after receiving a PTY ACK. If the same failed size persists, the system will ask
+    /// the user to adjust the layout or rebind it before attempting again, to avoid endless redraws
+    /// caused by failure notifications.
     ///
     /// @author kongweiguang
     pub(crate) fn resize_workspace_pane_from_canvas(
@@ -887,7 +898,7 @@ impl RootView {
         self.enqueue_session_command(SessionCommand::Resize { session_id, size }, cx);
     }
 
-    /// Agent 的 Canvas 也以 PTY ACK 为准；失败尺寸不由重绘自动重发，换尺寸或换代才解除。
+    /// The Canvas of the Agent also follows the rules set by PTY ACK. Failed operations are not automatically resent through repainting; only when the size or model is changed can the issue be resolved.
     ///
     /// @author kongweiguang
     pub(crate) fn resize_agent_terminal_from_canvas(
@@ -913,7 +924,7 @@ impl RootView {
         self.enqueue_session_command(SessionCommand::Resize { session_id, size }, cx);
     }
 
-    /// 偏好只需触发重绘；真正的行列数必须由每个可见 Canvas 的 bounds 计算。
+    /// It’s sufficient to simply trigger the repaint mechanism. The actual number of rows and columns should be determined based on the bounds of each visible Canvas object.
     pub(super) fn resize_active_terminal(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
     }
@@ -922,7 +933,7 @@ impl RootView {
 impl EventEmitter<RootViewEvent> for RootView {}
 
 impl Drop for RootView {
-    /// 根视图销毁时取消所有仍由它持有的订阅令牌，避免后台等待绑定到已关闭窗口。
+    /// When the root view is destroyed, all subscription tokens still held by it are canceled, preventing the backend from waiting for windows that have been closed.
     fn drop(&mut self) {
         self.plugin_commands.cancel();
         self.agent_watch_cancellation.cancel();
@@ -933,13 +944,19 @@ impl Drop for RootView {
 }
 
 impl Render for RootView {
-    /// 实际派发宿主收尾后只绘制停止投影，避免普通子视图每帧重新提交任务；确认和保存准备阶段仍保留原交互。
-    /// Workspace 与 Agent 搜索分别挂在自身 Canvas 上；仅真实画布焦点覆盖 Kit Tab 导航。
-    /// Agent 面板按活动标签换挂已保活的实体，避免跨标签串用草稿和 CLI 选择。
-    /// 其它右栏工具也按标签换挂；停用隐藏运维视图，保留其筛选与选择状态。
-    /// 群发栏与终端共用左右缩进；发送结果只进弹层，候选与现有 pane 从稳定剩余高度测量 PTY。
-    /// 容器只由固定右栏挂载；退出准备失败提示保留在工作台，不伪造服务已停止。
-    /// 中央正文委派给内容宿主；全屏与独立窗口占位都保留原 RDP 实体。
+    /// After the actual distribution, only the stop projection is drawn, to avoid re-submitting
+    /// tasks for each frame in regular sub-views. The confirmation and saving preparation phase
+    /// retains the original interaction. The workspace and agent search are both displayed on their
+    /// respective canvases; only the focus of the real canvas covers the Kit Tab navigation. The
+    /// agent panel swaps the displayed entities based on active labels, preventing the use of
+    /// drafts and CLI across different labels. Other tools in the right rail also switch displays
+    /// based on labels. The hidden operation view is disabled, but its filtering and selection
+    /// features remain intact. The group message bar shares the left and right indentation with the
+    /// terminal; the sending results are only displayed in a popover, while candidates and existing
+    /// panes are measured from the remaining stable height. Containers are only mounted via the
+    /// fixed right rail; any failure in exiting preparation prompts are retained in the workspace,
+    /// without falsifying the service has stopped. The central text is delegated to the content
+    /// host; both full-screen and independent window placeholders retain the original RDP entities.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -948,7 +965,7 @@ impl Render for RootView {
             self.reconcile_tab_tool_contents(window, cx);
             self.sync_pending_root_confirmation(window, cx);
         }
-        // 单次收敛 RDP 独占全屏状态：关机路径立即退出，常规路径同时覆盖确认弹层刚打开的情形。
+        // Single-convergence RDP mode with full-screen status: Shuts down immediately, while the normal mode covers the situation where the popover has just been opened.
         self.reconcile_rdp_fullscreen(window, cx);
         if let Some(stopping) = self.render_host_shutdown(window, cx) {
             return stopping;
@@ -971,7 +988,7 @@ impl Render for RootView {
             && !window.has_active_prompt()
             && window.focused(cx).is_none()
         {
-            // 空工作区才借用 Root 的 Workspace focus handle；已有输入、菜单或终端焦点一律保留。
+            // Only empty workpaces can borrow the Workspace focus handle of Root; any existing input, menu, or terminal focuses will remain intact.
             window.focus(&self.focus_handle, cx);
         }
 
@@ -1063,7 +1080,7 @@ impl Render for RootView {
                         root.handle_workbench_key_down(event, window, cx);
                     }))
                     .on_key_up(cx.listener(|root, event: &KeyUpEvent, _, cx| {
-                        // 只读历史没有 pane 输入实体，释放由工作台收尾；活动终端已在子级处理。
+                        // The read-only history does not have a pane input entity. The cleanup tasks have been completed by the workbench. The active terminals have been processed at the sub-level.
                         if root
                             .keybinding_runtime
                             .release_terminal_shortcut_key(&event.keystroke)
@@ -1112,7 +1129,7 @@ impl Render for RootView {
             .size_full()
             .relative()
             .overflow_hidden()
-            // 捕获阶段先于 Editor/File 子控件；仅组件确认其仍拥有 Tab/Group drag 时截断 Escape。
+            // The capture phase occurs before the Editor/File sub-control. It stops the Escape action only when the component confirms that it still has control over the Tab/Group drag operations.
             .capture_key_down(
                 cx.listener(|root, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if !event.is_held

@@ -1,4 +1,4 @@
-//! 工作区 v3 恢复、交互 reducer 与持久化状态协调；不持有 GPUI 或会话资源。
+//! The workspace v3 restores, interacts with reducers, and coordinates persistent states; it does not hold GPUI or session resources.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use super::{
     },
 };
 
-/// Root 恢复 workspace 时的每个独立业务资源；pane/tab 身份保留，运行时 SessionId 不进入快照。
+/// The Root restores each independent business resource during the workspace process; panes/tabs are retained, and the SessionId does not become part of the snapshot during runtime.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceRestoreItem {
     TerminalPane {
@@ -49,14 +49,14 @@ pub enum WorkspaceRestoreItem {
     },
 }
 
-/// 恢复资源的稳定键允许 Root 在异步完成后只更新对应 pane 或 tab 的状态。
+/// The stable key for restoring resources allows the Root to update the state of the corresponding pane or tab only after the asynchronous process is completed.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum WorkspaceRestoreItemId {
     Pane(PaneId),
     Tab(TabId),
 }
 
-/// 恢复错误采用稳定分类；连接细节由 Root 按现有安全错误策略单独显示。
+/// Recovery errors are categorized systematically; details regarding connections are displayed separately by Root, in accordance with existing security error policies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkspaceRestoreFailure {
     MissingTarget,
@@ -66,7 +66,7 @@ pub enum WorkspaceRestoreFailure {
     ResourceFailure,
 }
 
-/// 按资源显示创建中、就绪或可重试失败，不把临时连接状态写回旧 session。
+/// Resources are displayed as either “creating”, “ready”, or “failed to be retried”. The temporary connection status is not saved back to the old session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkspaceRestoreStatus {
     Pending,
@@ -74,7 +74,7 @@ pub enum WorkspaceRestoreStatus {
     Failed(WorkspaceRestoreFailure),
 }
 
-/// Root 执行资源创建/关闭后回传结果；只有成功回传才提交候选布局。
+/// After the Root executes the creation/closure of resources, it returns the results. Only when the results are successfully returned will the candidate layout be submitted.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceResourceOperation {
     CreatePane {
@@ -96,7 +96,7 @@ pub enum WorkspaceResourceOperation {
     },
 }
 
-/// Root 对本机临时容器给出的窄同步凭据；tab/pane/container 必须与候选快照完整一致。
+/// The snapshot provides narrow synchronization credentials for the temporary containers on this machine. The tab/pane/container must be completely consistent with the candidate snapshot.
 #[derive(Clone, Copy)]
 struct TransientLocalContainerBinding<'a> {
     tab_id: &'a TabId,
@@ -104,7 +104,7 @@ struct TransientLocalContainerBinding<'a> {
     container_id: &'a str,
 }
 
-/// 分屏选择器只持有可显示的目标摘要与 typed ID，不复制认证、路由或 Profile 启动正文。
+/// The split pane selector only holds the visible target summaries and typed IDs, without copying any authentication, routing, or Profile startup text.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq)]
@@ -115,11 +115,11 @@ pub struct WorkspaceSplitTargetOption {
     pub group_id: Option<String>,
 }
 
-/// 多目标分屏的一次追加：位置、方向和目标成组传递，避免资源入口参数膨胀。
+/// One-time addition of multiple target split panes: Position, direction, and targets are transmitted in groups to avoid expanding the resource entry parameters.
 ///
 /// @author kongweiguang
 pub struct WorkspaceSplitInsertion {
-    /// 新 pane 的相邻兄弟；before=false 时通常是上一次创建的新 pane。
+    /// The adjacent panel of the new panel; when before=false, it refers to the last created panel.
     pub neighbor_pane_id: PaneId,
     pub target: WorkspaceTargetRef,
     pub title: String,
@@ -128,7 +128,7 @@ pub struct WorkspaceSplitInsertion {
 }
 
 impl WorkspaceResourceOperation {
-    /// 所有异步资源结果都以唯一操作 ID 关联，防止迟到完成提交另一项候选工作区。
+    /// All asynchronous resource results are associated with a unique operation ID, preventing late completion of submitting another candidate workspace.
     pub fn operation_id(&self) -> &str {
         match self {
             Self::CreatePane { operation_id, .. }
@@ -138,7 +138,7 @@ impl WorkspaceResourceOperation {
     }
 }
 
-/// Reducer 的结果区分本地快照变更和必须由 Root 先完成的真实资源操作。
+/// The results of the reducer distinguish between changes to local snapshots and real resource operations that must be completed by the Root first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceControllerEffect {
     Unchanged,
@@ -146,7 +146,7 @@ pub enum WorkspaceControllerEffect {
     ResourceOperation(WorkspaceResourceOperation),
 }
 
-/// 一次保存携带完整 CAS 基线和不可变候选，Root 可安全交给 application service 异步执行。
+/// By saving the complete CAS baseline and non-changeable candidates at once, the Root can be safely handed over to the application service for asynchronous execution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceSaveRequest {
     pub request_id: String,
@@ -154,13 +154,13 @@ pub struct WorkspaceSaveRequest {
     pub base_document: WorkspaceSessionDocument,
     pub expected_revision: WorkspaceSessionExpectedRevision,
     pub base_snapshot: WorkspaceSessionSnapshot,
-    /// 保存开始时的完整 UI 状态；回执只在 UI 仍等于此快照时才能清除后续变更。
+    /// Saves the complete UI state at the start of the process. The receipt can only be cleared if the UI still matches this snapshot.
     pub source_snapshot: WorkspaceSessionSnapshot,
     pub desired_snapshot: WorkspaceSessionSnapshot,
     pub candidate_document: WorkspaceSessionDocument,
 }
 
-/// 保存状态显式区分冲突和结果未知，避免以重试掩盖文件可能已提交的事实。
+/// The saving status explicitly indicates whether there are any conflicts or the results are unknown. This helps prevent the situation where repeated attempts to save the file may actually cover up the fact that the file has already been saved.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspacePersistenceState {
     Clean,
@@ -172,13 +172,13 @@ pub enum WorkspacePersistenceState {
     Failed,
 }
 
-/// 纯工作区状态机；Root 保留运行时 session/target 映射并执行所有连接副作用。
+/// A pure workspace state machine; The Root retains the runtime session/target mapping and executes all connected side effects.
 pub struct WorkspaceController {
     base_document: WorkspaceSessionDocument,
     base_revision: WorkspaceSessionExpectedRevision,
     base_snapshot: WorkspaceSessionSnapshot,
     snapshot: WorkspaceSessionSnapshot,
-    /// 最近一次与持久化基线对应的完整 UI 状态，允许 transient 仍留在界面而不被误判为 dirty。
+    /// The last complete UI state corresponding to the persistent baseline. This allows transient elements to remain on the interface without being mistakenly identified as “dirty”.
     clean_working_snapshot: WorkspaceSessionSnapshot,
     generation: u64,
     save_state: WorkspacePersistenceState,
@@ -186,13 +186,13 @@ pub struct WorkspaceController {
     pending_resource: Option<PendingResourceChange>,
     close_batch: Option<PendingTabCloseBatch>,
     restore_status: BTreeMap<WorkspaceRestoreItemId, WorkspaceRestoreStatus>,
-    /// 副窗口只维护运行态快照；即使误走持久化入口也不能生成磁盘写入请求。
+    /// The secondary window only maintains snapshot in the running state; even if the persistent entry is accidentally accessed, no disk write request will be generated.
     memory_only: bool,
-    /// 标签所有权尚在桌面交接期间，阻止磁盘保存和其它结构操作。
+    /// The ownership of the label is still being transferred during the desktop handover process. Therefore, disk saving and other structural operations are currently prohibited.
     transfer_pending: bool,
 }
 
-/// 标签及其全部 pane 元数据作为一个事务单元保存；源位置与选择仅用于失败回滚。
+/// The metadata of the tag and its entire pane is stored as a single transaction unit; the source location and selection are only used for failed rollbacks.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DetachedWorkspaceTab {
     pub(crate) tab: WorkspaceSessionTab,
@@ -205,14 +205,14 @@ pub(crate) struct DetachedWorkspaceTab {
     restore_status: BTreeMap<WorkspaceRestoreItemId, WorkspaceRestoreStatus>,
 }
 
-/// 资源副作用完成前暂存候选；失败保留操作本身供显式重试或放弃。
+/// Candidates are temporarily stored until the resource-related side effects are resolved. If the attempt fails, the corresponding operations can be retained for explicit retrying or abandonment.
 struct PendingResourceChange {
     operation: WorkspaceResourceOperation,
     candidate: WorkspaceSessionSnapshot,
     failed: Option<WorkspaceRestoreFailure>,
 }
 
-/// 批量关闭只保存点击时的目标和下一项索引，不复制工作区 tab 或资源 owner。
+/// Batch closing only saves the target and the next index, without copying the workspace tab or resource owner.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingTabCloseBatch {
     intent: WorkspaceCloseBatchIntent,
@@ -220,7 +220,7 @@ struct PendingTabCloseBatch {
 }
 
 impl WorkspaceController {
-    /// 从已验证的 v3 文档创建基线；controller 不重新读取磁盘或猜测缺失目标。
+    /// Create a baseline based on the verified v3 documentation. The controller will not re-read the disk contents or attempt to guess missing targets.
     pub fn from_loaded(
         document: WorkspaceSessionDocument,
         revision: WorkspaceSessionRevision,
@@ -231,7 +231,7 @@ impl WorkspaceController {
         )
     }
 
-    /// 缺失状态使用明确的 no-clobber revision，不将首次创建伪装成已存在文档。
+    /// In the case of missing states, a clear “no-clobber” revision is used. Documents that are created for the first time are not treated as existing documents at all.
     pub fn from_missing() -> AppResult<Self> {
         Self::from_baseline(
             WorkspaceSessionDocument::empty_v3(),
@@ -239,7 +239,7 @@ impl WorkspaceController {
         )
     }
 
-    /// 两种 load 状态共享初始化路径，确保 snapshot 与 CAS 基线来自同一已验证文档。
+    /// Both load states share the same initialization path, ensuring that the snapshot and CAS baseline originate from the same verified document.
     ///
     /// @author kongweiguang
     fn from_baseline(
@@ -265,7 +265,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 副窗口使用独立空基线，并在控制器内部阻止任何 CAS 请求，避免调用方遗漏持久化门禁。
+    /// The secondary window uses a separate empty baseline, and any CAS requests are blocked within the controller, preventing the caller from missing the persistent gatekeeping process.
     ///
     /// @author kongweiguang
     pub(crate) fn from_memory() -> AppResult<Self> {
@@ -274,7 +274,7 @@ impl WorkspaceController {
         Ok(controller)
     }
 
-    /// 先核对完整布局和所有 pane，再一次性摘取；在途资源操作或保存回执不能与转移交错。
+    /// First, check the entire layout and all panes, then extract them all at once. Operations related to resources in transit or saving receipts cannot be interleaved with the transfer process.
     ///
     /// @author kongweiguang
     pub(crate) fn detach_terminal_tab(
@@ -342,7 +342,7 @@ impl WorkspaceController {
         Ok(detached)
     }
 
-    /// 目标先验证完整候选再提交；回滚保留源顺序和选择，新窗口则激活移交的标签。
+    /// The target should first verify the complete candidates before submitting them. The rollback retains the original order and selections, while the new window activates the transferred tags.
     ///
     /// @author kongweiguang
     pub(crate) fn insert_detached_terminal_tab(
@@ -435,7 +435,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 接收方确认后才开放源窗口保存；无匹配事务时不能误解除其它门禁。
+    /// The source window can only be saved after the recipient confirms it. If there is no matching transaction, other gateways should not be accidentally disabled.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_terminal_tab_transfer(&mut self) -> bool {
@@ -446,7 +446,7 @@ impl WorkspaceController {
         true
     }
 
-    /// 源窗口必须等待 CAS 结束；目标可在保存期间接收完整候选，旧回执只确认原快照。
+    /// The source window must wait for the CAS to finish; the target can receive all candidates during the saving process. The old receipts only confirm the original snapshot.
     ///
     /// @author kongweiguang
     fn ensure_transfer_available(&self, rollback: bool, receiving: bool) -> AppResult<()> {
@@ -469,12 +469,12 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 返回只读 typed 快照供 Root 建立每个 pane 的独立运行时资源。
+    /// Return a read-only snapshot for the Root to create independent runtime resources for each pane.
     pub fn snapshot(&self) -> &WorkspaceSessionSnapshot {
         &self.snapshot
     }
 
-    /// 文件宿主与内部文档共用文件恢复身份但不伪造 pane；扩展内容保留自己的提供方身份。
+    /// The file host shares the file recovery identity with internal documents, but does not forge the pane; extended content retains its own provider identity.
     /// @author kongweiguang
     pub fn tab_projections(&self) -> Vec<WorkspaceTabProjection> {
         ordered_tab_indices(&self.snapshot)
@@ -517,7 +517,7 @@ impl WorkspaceController {
             .collect()
     }
 
-    /// 返回完整标签组目录，包括尚未分配标签的组，供 UI 生成可靠拖放目标。
+    /// Returns the complete list of tag groups, including those without any tags assigned yet. This information is used by the UI to generate reliable drag-and-drop targets.
     pub fn tab_group_projections(&self) -> Vec<WorkspaceTabGroupProjection> {
         ordered_tab_group_ids(&self.snapshot)
             .into_iter()
@@ -537,7 +537,7 @@ impl WorkspaceController {
             .collect()
     }
 
-    /// 文件宿主等待目标恢复回执，不为内部目录制造会话；扩展标签仍按提供者身份恢复。
+    /// The file host waits for the target to restore the receipt, and does not create a session for internal directories; the extended tag is still restored based on the provider's identity.
     /// @author kongweiguang
     pub fn restore_plan(&self) -> Vec<WorkspaceRestoreItem> {
         let panes = self
@@ -585,7 +585,7 @@ impl WorkspaceController {
         items
     }
 
-    /// Root 回报每项实际恢复结果；失败保留稳定错误分类以支持重试和可见提示。
+    /// Root reports the results of each successful recovery operation. Failed operations are categorized for easy troubleshooting and provide clear error messages.
     pub fn record_restore_result(
         &mut self,
         item_id: WorkspaceRestoreItemId,
@@ -602,7 +602,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 查询单个资源的恢复状态，不把临时连接情况写入 session 文件。
+    /// Query the recovery status of a specific resource, without recording any temporary connection information in the session file.
     pub fn restore_status(
         &self,
         item_id: &WorkspaceRestoreItemId,
@@ -610,12 +610,12 @@ impl WorkspaceController {
         self.restore_status.get(item_id).copied()
     }
 
-    /// 查询保存闭环状态供 Root 显示 dirty、保存中、冲突或待回读提示。
+    /// Query the saved end-to-end status to let the Root know whether it is in a "dirty" state, being saved, in conflict, or requires a read-back.
     pub fn persistence_state(&self) -> &WorkspacePersistenceState {
         &self.save_state
     }
 
-    /// dirty、异步资源操作及未知提交都阻止普通退出快路清空工作区。
+    /// Dirty operations, asynchronous resource operations, and unknown submissions all prevent the normal exit path from clearing the workspace.
     pub fn has_unsaved_or_pending_work(&self) -> bool {
         self.snapshot != self.clean_working_snapshot
             || self.transfer_pending
@@ -630,8 +630,10 @@ impl WorkspaceController {
             )
     }
 
-    /// Root 仅在实际资源创建或变更成功后同步 typed 快照；未显式绑定的新增 pane 必须有可恢复目标。
-    /// 在途 CAS 请求保持不可变，旧回执只确认它自己的 source snapshot；后到资源仍会留在 Dirty 状态。
+    /// The Root only syncs the typed snapshot after the actual resource is successfully created or
+    /// changed. New panes that are not explicitly bound must have a recoverable target. In-progress
+    /// CAS requests remain immutable; old receipts only confirm their own source snapshot.
+    /// Resources that arrive later will still remain in the Dirty state.
     ///
     /// @author kongweiguang
     pub fn synchronize_snapshot(
@@ -641,7 +643,7 @@ impl WorkspaceController {
         self.synchronize_snapshot_inner(snapshot, None)
     }
 
-    /// 提取的插件草稿先进入同一工作区状态机，使在途 CAS 和未知提交继续由原门禁处理。
+    /// The extracted plugin drafts are first placed in the same workspace state machine, allowing ongoing CAS processes and unknown submissions to continue to be handled by the original gate.
     /// @author kongweiguang
     pub fn update_plugin_tab_state(
         &mut self,
@@ -672,7 +674,7 @@ impl WorkspaceController {
         Ok(true)
     }
 
-    /// 只为 Root 已核实的本机临时容器放行目标为空的 UI snapshot；该 pane 仍由运行态 owner 绑定。
+    /// Only the UI snapshot with an empty target is allowed for the temporary containers on this machine, as verified by the Root. This panel is still bound to the running owner.
     ///
     /// @author kongweiguang
     pub(crate) fn synchronize_snapshot_for_transient_local_container(
@@ -692,7 +694,7 @@ impl WorkspaceController {
         )
     }
 
-    /// 复用唯一快照 CAS/reducer 门禁，例外只绑定一次 Root 明确给出的本机 transient container。
+    /// Reuse the unique snapshot with the CAS/reducer gate. Exceptionally, it can be bound only once to the Root explicitly specified local transient container.
     ///
     /// @author kongweiguang
     fn synchronize_snapshot_inner(
@@ -721,23 +723,27 @@ impl WorkspaceController {
         })
     }
 
-    /// 标签交互在纯快照内更新选择/顺序/分组；拖放落点由 UI 明确给出并由 reducer 按稳定身份提交。
-    /// 末尾空白投放以一个 reducer 意图同时解组和追加，避免拆成两次保存。
-    /// 关闭操作仍先等待 Root 释放真实资源。
+    /// Tag interactions are updated in the snapshot regarding selection/order/grouping. The
+    /// drop-point is clearly defined by the UI and submitted by the reducer with stable identities.
+    /// The final blank placement allows one reducer to simultaneously disassemble and append data,
+    /// avoiding the need for two separate saves. The close operation still waits for the Root to
+    /// release the actual resources before proceeding.
     ///
     /// @author kongweiguang
     pub fn apply_tab_event(
         &mut self,
         event: WorkspaceTabEvent,
     ) -> AppResult<WorkspaceControllerEffect> {
-        // 失败的分屏候选或关闭操作仍占用资源槽，但用户必须能切换标签查看失败原因；
-        // 只放行纯选择事件，布局、关闭、分组等结构性变更继续等待重试或放弃。
+        // Failed split pane candidates or close operations still occupy resource slots, but users
+        // must be able to switch tabs to view the reasons for the failures. Only pure selection
+        // events are allowed to proceed; structural changes such as layout adjustments, closures,
+        // and grouping still wait for retrying or abandonment.
         self.ensure_selection_allowed_during_failed_resource(matches!(
             &event,
             WorkspaceTabEvent::Activate(_)
         ))?;
         let effect = match event {
-            // 文件标签的剪贴板、导航与编辑器读回属于 Root 的 UI 能力，不写入快照 reducer。
+            // The clipboard, navigation, and editor functions related to file tags are UI features that belong to the Root layer. These features are not stored in the snapshot reducer.
             WorkspaceTabEvent::FileAction { .. } => Ok(WorkspaceControllerEffect::Unchanged),
             WorkspaceTabEvent::TransferWindow(_) => {
                 Err(AppError::unsupported("窗口转移必须由工作区根层完成"))
@@ -798,8 +804,11 @@ impl WorkspaceController {
         Ok(effect)
     }
 
-    /// Pane 交互按父 tab 明确定位；分屏生成新稳定 IDs，Root 只在会话创建成功后提交树。
-    /// 键盘关闭的控件来源必须先在 Root 归一成 Close；群发只影响运行态选区，不进入布局持久化 reducer。
+    /// The split pane interacts with the parent tab for precise positioning; a new stable ID is
+    /// generated in the split pane. The Root only submits the tree after a session is successfully
+    /// created. Controls whose keyboards are turned off must first be categorized as "Close" in the
+    /// Root. Mass sending only affects the active selection and does not persist to the layout
+    /// reducer.
     ///
     /// @author kongweiguang
     pub fn apply_pane_event(
@@ -841,14 +850,14 @@ impl WorkspaceController {
         Ok(effect)
     }
 
-    /// 返回尚未完成的资源操作，使 Root 可在失败提示后以相同 ID 显式重试。
+    /// Returns the incomplete resource operations, allowing the Root to retry with the same ID after receiving failure notifications.
     pub fn pending_resource_operation(&self) -> Option<&WorkspaceResourceOperation> {
         self.pending_resource
             .as_ref()
             .map(|pending| &pending.operation)
     }
 
-    /// 只读返回精确 CreatePane 操作持有的候选快照；测量预览不得提前改动持久工作区。
+    /// The read-only return value contains the candidate snapshots held by the CreatePane operation. The measurement preview cannot be modified in advance, and the persistent workspace should not be changed either.
     ///
     /// @author kongweiguang
     pub fn pending_create_pane_candidate(
@@ -867,7 +876,7 @@ impl WorkspaceController {
         Some(&pending.candidate)
     }
 
-    /// 只有与当前 pending ID 完全一致的资源回执才能提交候选工作区。
+    /// Only resource receipts that completely match the current pending ID can be submitted as candidate workspaces.
     pub fn complete_resource_operation(
         &mut self,
         operation_id: &str,
@@ -898,9 +907,12 @@ impl WorkspaceController {
                     .take()
                     .ok_or_else(|| AppError::conflict("工作区资源操作状态已变化"))?;
                 let mut candidate = pending.candidate;
-                // 关闭失败期间仍放行选择，用户可能在重试前切到其它标签或 pane；
-                // 直接回放关闭开始时克隆的候选会把选择拉回旧位置并再次持久化。
-                // 这里只修正选择字段，候选布局与已移除 pane 仍由关闭操作自身决定。
+                // During the failure to close, the selected items can still be displayed. Users may
+                // switch to other tabs or panes before retrying. Replaying the candidate layout
+                // cloned at the start of the close operation will bring the selected items back to
+                // their original positions and persist them again. Only the selection fields are
+                // corrected here; the candidate layouts and the removed panes are still determined
+                // by the close operation itself.
                 if matches!(
                     &pending.operation,
                     WorkspaceResourceOperation::ClosePane { .. }
@@ -933,9 +945,11 @@ impl WorkspaceController {
         }
     }
 
-    /// 分屏打开任务已结束并失败时必须写回候选；否则重试入口拿不到失败项，
-    /// 资源槽也会永久拒绝后续标签与新建终端。只匹配同一 tab 与候选 pane。
-    /// 返回值不再暴露“是否命中”，生产调用方只关心候选最终状态。
+    /// When splitting the pane, it is necessary to write back the candidates after a task has been
+    /// completed and failed. Otherwise, if the retry entry fails to retrieve the failed items, the
+    /// resource slot will permanently refuse subsequent tags and new terminals. Only the same tab
+    /// and candidate pane are matched. The return value no longer indicates whether a match was
+    /// found; the producer only cares about the final state of the candidates.
     /// @author kongweiguang
     pub fn fail_pending_create_pane(
         &mut self,
@@ -960,9 +974,11 @@ impl WorkspaceController {
         let _ = self.complete_resource_operation(&operation_id, Err(failure));
     }
 
-    /// Ready 收尾失败后 CreatePane 不会再产生资源 ACK；把精确失败候选替换为 ClosePane，
-    /// 让 retained session/orphan 走既有关闭生命周期，避免 deferred close 等待不存在的回执。
-    /// 所有身份字段必须同时匹配，防止替换掉并发的另一项资源操作。
+    /// Ready. After the cleanup fails, CreatePane will no longer generate resource ACKs. Replace
+    /// the precise failure candidates with ClosePane, ensuring that retained sessions/orphans have
+    /// a closed lifecycle, thereby avoiding deferred closes due to non-existent acknowledgments.
+    /// All identity fields must match simultaneously to prevent replacing another concurrent
+    /// resource operation.
     /// @author kongweiguang
     pub fn replace_failed_create_pane_with_close(
         &mut self,
@@ -1000,8 +1016,9 @@ impl WorkspaceController {
         Some(operation)
     }
 
-    /// 准入失败没有可重试的真实资源；只有精确 operation 的候选可以被丢弃，
-    /// 避免误清后来的资源操作或批量关闭状态。
+    /// If the admission fails, there are no real resources available for retrying. Only candidates
+    /// with precise operations can be discarded to avoid accidentally clearing subsequent resource
+    /// operations or closing them in batches.
     /// @author kongweiguang
     pub fn discard_pending_resource_operation_if(&mut self, operation_id: &str) {
         if !self
@@ -1014,7 +1031,7 @@ impl WorkspaceController {
         self.discard_pending_resource_operation();
     }
 
-    /// 再次返回原资源请求；Root 可在用户确认后重试，不会悄悄换 target 或重新生成 ID。
+    /// Return to the original resource request. The Root can retry after confirmation by the user, without accidentally changing the target or re-generating IDs.
     pub fn retry_pending_resource_operation(&self) -> Option<WorkspaceResourceOperation> {
         self.pending_resource
             .as_ref()
@@ -1022,9 +1039,11 @@ impl WorkspaceController {
             .map(|pending| pending.operation.clone())
     }
 
-    /// 重试已经派发、真实回执尚未返回时清除失败标记，让占位立即回到“等待回执”，
-    /// 避免在途操作仍显示 Retry/Keep 并被用户重复派发或误保留。
-    /// 只匹配精确 operation ID，不影响后来换代的操作。
+    /// Clear the failure flag when the dispatched items have been sent but the actual receipts have
+    /// not yet been returned. This ensures that the placeholder items immediately return to the
+    /// "waiting for receipts" state, preventing ongoing operations from still showing as
+    /// "Retry/Keep" and avoiding unnecessary re-sending or misretention by users. Only exact
+    /// operation IDs are matched, without affecting subsequent replacements.
     ///
     /// @author kongweiguang
     pub fn mark_resource_operation_retrying(&mut self, operation_id: &str) -> bool {
@@ -1037,7 +1056,7 @@ impl WorkspaceController {
         pending.failed.take().is_some()
     }
 
-    /// 用户取消失败操作时丢弃候选，保留原布局和仍运行的 session。
+    /// When the user cancels a failed operation, the candidates are discarded, but the original layout and the still-running session are retained.
     pub fn discard_pending_resource_operation(&mut self) -> bool {
         let discarded = self.pending_resource.take().is_some();
         if discarded {
@@ -1046,7 +1065,7 @@ impl WorkspaceController {
         discarded
     }
 
-    /// 失败批次只接受同一意图及其尚未处理的 ID 快照重试，已关闭项不会重新加入。
+    /// Failed batches only accept snapshots with the same intent and those whose IDs have not been processed yet. Closed items will not be re-added.
     pub fn retry_pending_close_batch(
         &self,
         intent: &WorkspaceCloseBatchIntent,
@@ -1060,7 +1079,7 @@ impl WorkspaceController {
         self.retry_pending_resource_operation()
     }
 
-    /// 报告失败批次从当前失败项开始剩余的固定目标数，Root 用于说明未继续关闭的范围。
+    /// The report shows the remaining fixed number of failed batches, starting from the current batch that failed. The “Root” field indicates the range for which further elimination will not be carried out.
     pub fn pending_close_batch_remaining_count(&self) -> Option<usize> {
         self.close_batch.as_ref().map(|batch| {
             batch
@@ -1071,7 +1090,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 当前关闭项成功提交后才启动快照中的下一项；无剩余目标时结束批次。
+    /// The next item in the snapshot will only start after the current closed items are successfully submitted. The batch ends when there are no remaining targets.
     pub fn advance_close_batch(&mut self) -> AppResult<Option<WorkspaceResourceOperation>> {
         if self.pending_resource.is_some() {
             return Ok(None);
@@ -1089,17 +1108,19 @@ impl WorkspaceController {
         }
     }
 
-    /// 兼容无运行态投影的保存调用；含临时资源的 Root 应调用 begin_save_projected。
+    /// Compatible with save calls for projections in non-running state; the Root containing temporary resources should call begin_save_projected.
     pub fn begin_save(&mut self) -> AppResult<Option<WorkspaceSaveRequest>> {
         let snapshot = self.snapshot.clone();
         self.begin_save_projected(snapshot)
     }
 
-    /// 在建立 CAS in-flight 前接收持久化投影，保证回执状态与实际提交文档使用同一快照。
+    /// Before establishing a CAS in-flight, it is necessary to receive the persistent projection. This ensures that the receipt status matches the actual document submission using the same snapshot.
     ///
-    /// UI 的完整快照始终保留在 controller 中；只有 candidate 和 CAS desired 使用投影。
-    /// 若投影已等于持久化基线，则无需磁盘 I/O，并把当前完整 UI 状态记为已清洁。
-    /// 内存控制器始终拒绝生成写入请求，避免副窗口持久化覆盖主工作区。
+    /// The complete snapshot of the UI is always stored in the controller; only candidates and CAS
+    /// desired use projections. If the projection equals the persistent baseline, no disk I/O is
+    /// required, and the current complete UI state is marked as cleaned. The memory controller
+    /// always refuses to generate write requests to prevent the secondary window from overwriting
+    /// the main workspace.
     ///
     /// @author kongweiguang
     pub fn begin_save_projected(
@@ -1155,7 +1176,7 @@ impl WorkspaceController {
         Ok(Some(request))
     }
 
-    /// 只接受与提交意图一致的实际文档作为基线；无效回执进入未知门禁，避免丢弃外部扩展或盲写。
+    /// Only actual documents that match the submission intent will be accepted as the baseline. Invalid receipts will be sent to unknown gateways to avoid discarding external extensions or blind writing.
     ///
     /// @author kongweiguang
     pub fn finish_save(
@@ -1200,7 +1221,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 确定失败/取消只恢复 dirty 状态；提交未知必须调用 resolve_unknown_readback。
+    /// If it fails, the cancel operation will only restore the dirty state. For submissions that are unknown, it is necessary to call resolve_unknown_readback.
     pub fn finish_save_failure(&mut self, request_id: &str) -> AppResult<()> {
         let active = self
             .in_flight_save
@@ -1214,7 +1235,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 未知提交后按投影 desired 显式回读；确认只更新磁盘基线，不替换界面中的完整运行态。
+    /// After submission, a read-back of the desired data is performed explicitly. It is confirmed that only the disk baseline is updated, without replacing the complete running state in the interface.
     pub fn resolve_unknown_readback(&mut self, latest: WorkspaceSessionLoad) -> AppResult<()> {
         let WorkspacePersistenceState::OutcomeUnknown { request } = &self.save_state else {
             return Err(AppError::conflict("当前没有待确认的工作区提交结果"));
@@ -1262,7 +1283,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 外部文件修复或再次变化后仅更新冲突证据，不替换当前快照或擅自解除写入门禁。
+    /// After the external file is repaired or changes again, only the conflicting evidence will be updated. The current snapshot will not be replaced, and the write access to the gate will not be revoked without permission.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_conflicting_readback(
@@ -1281,7 +1302,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 用户确认覆盖冲突时采用最新 revision 作 CAS 基线，仍不会绕过并发竞态检查。
+    /// When a user confirms a coverage conflict, using the latest revision as the CAS baseline still does not bypass the concurrent race condition check.
     pub fn confirm_overwrite_latest(&mut self) -> AppResult<()> {
         let latest = match &self.save_state {
             WorkspacePersistenceState::Conflict { latest }
@@ -1308,7 +1329,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 用户显式放弃当前变更并重载完整有效快照，不将未知字段从旧基线带回磁盘。
+    /// The user explicitly cancels the current changes and redefines the entire snapshot to be valid. Unknown fields are not brought back to the disk from the old baseline.
     pub fn reload_latest(&mut self) -> AppResult<()> {
         let latest = match &self.save_state {
             WorkspacePersistenceState::Conflict { latest }
@@ -1339,7 +1360,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 确认已回读未提交后显式允许用户发起下一次 CAS，不在 OutcomeUnknown 分支自动重试。
+    /// After confirming that the read-back has been completed without being submitted, it is explicitly allowed for the user to initiate the next CAS operation. No automatic retries will occur at the OutcomeUnknown branch.
     pub fn retry_after_readback(&mut self) -> AppResult<()> {
         if !matches!(
             &self.save_state,
@@ -1351,7 +1372,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 从已确认的最新文档重设 CAS 基线，工作状态可保留以供显式覆盖。
+    /// Reset the CAS baseline based on the latest confirmed documentation. The current state of the system can be preserved, allowing for explicit overrides if necessary.
     fn adopt_baseline(
         &mut self,
         document: WorkspaceSessionDocument,
@@ -1363,7 +1384,7 @@ impl WorkspaceController {
         self.base_snapshot = snapshot;
     }
 
-    /// 用户选择 Tab 后同步 selectedMachine 和 terminal focus；文件类 tab 不保留陈旧 pane focus。
+    /// When the user selects the Tab button, both selectedMachine and the current terminal focus will be synchronized. For file-related tabs, the focus is not retained after the tab is closed.
     fn activate_tab(&mut self, tab_id: &TabId) -> AppResult<WorkspaceControllerEffect> {
         let tab = self
             .snapshot
@@ -1381,7 +1402,7 @@ impl WorkspaceController {
         self.changed_if_selection_differs(old)
     }
 
-    /// 用户聚焦 pane 时同时选中其 Tab 和 machine，避免 Tab/Pane/目标指向不同会话。
+    /// When a user focuses on the pane, it selects both the tab and the machine at the same time, preventing the tab/pane/destination from pointing to different sessions.
     fn activate_pane(
         &mut self,
         tab_id: &TabId,
@@ -1406,8 +1427,10 @@ impl WorkspaceController {
         self.changed_if_selection_differs(old)
     }
 
-    /// 同目标分屏优先冻结 Root 提供的实时目录；只改新 pane，不能污染来源参数或跨主机复制。
-    /// 未观测到目录时沿用已保存参数，失败重试继续使用同一候选而不重新读取来源。
+    /// For the same target split pane, prioritize freezing the real-time directory provided by the
+    /// Root. Only the new pane should be changed; the source parameters should not be corrupted,
+    /// and cross-host replication should be avoided. If the directory is not found, use the saved
+    /// parameters. If it fails, continue using the same candidate without rereading the source.
     ///
     /// @author kongweiguang
     pub fn begin_split(
@@ -1449,7 +1472,7 @@ impl WorkspaceController {
         self.begin_split_with_pane(tab_id, source_pane_id, source, direction, before, None)
     }
 
-    /// 分屏目标由 Root 显式确认；仅接受当前恢复管线能无歧义解析的本地 Profile 或终端主机。
+    /// The split pane target must be explicitly confirmed by the Root; only local Profiles or terminal hosts that can be unambiguously resolved by the current restore pipeline are accepted.
     ///
     /// @author kongweiguang
     pub fn begin_split_for_target(
@@ -1474,11 +1497,15 @@ impl WorkspaceController {
         self.begin_split_with_pane(tab_id, source_pane_id, pane, direction, before, None)
     }
 
-    /// 多目标分屏沿用同一 CreatePane ACK；新 pane 作为现有同方向 split 的兄弟平铺，
-    /// 避免反复二分来源导致后续 pane 越开越窄。
+    /// The multi-target split pane continues to use the same CreatePane ACK. The new pane acts as a
+    /// sibling panel of the existing split pane in the same direction, thereby avoiding the issue
+    /// of repeatedly dividing the source data, which could result in the subsequent panes becoming
+    /// narrower and narrower.
     ///
-    /// `insert_neighbor` 由 Root 按批次位置给出：目标已在来源右侧时取最近一次创建的 pane，
-    /// 保证视觉顺序与选择顺序一致；找不到可复用 split 时自动退回普通二分。
+    /// `insert_neighbor` is determined by the Root based on the batch positions. When the target is
+    /// already located to the right of the source, the most recently created pane is used, ensuring
+    /// that the visual order matches the selection order. If no reusable split can be found, the
+    /// system automatically reverts to the standard binary division method.
     ///
     /// @author kongweiguang
     pub fn append_split_for_target(
@@ -1517,7 +1544,7 @@ impl WorkspaceController {
         )
     }
 
-    /// 两种分屏意图共用相同的 stable ID、布局候选和 CreatePane ACK 门禁，避免重复资源状态机。
+    /// Both split pane layouts share the same stable ID, layout candidates, and CreatePane ACK gateways, avoiding duplicate resource state machines.
     ///
     /// @author kongweiguang
     fn begin_split_with_pane(
@@ -1544,7 +1571,7 @@ impl WorkspaceController {
         let new_pane_id = PaneId::new();
         let next_layout = match insert_neighbor {
             Some(neighbor) => {
-                // 同方向父 split 已存在时平铺兄弟并保留比例；否则退回普通二分，保持与单击分屏一致。
+                // When a parent split in the same direction already exists, the sibling splits will be tiled while maintaining the aspect ratio. Otherwise, it will revert to the standard two-part split, maintaining the same layout as when the split pane is clicked.
                 match self.workspace_service().add_sibling_pane(
                     layout,
                     neighbor,
@@ -1604,7 +1631,7 @@ impl WorkspaceController {
         Ok(WorkspaceControllerEffect::ResourceOperation(operation))
     }
 
-    /// 新目标不沿用来源 pane 的 shell、cwd、tmux 或输出正文，避免把旧连接参数施加到另一主机。
+    /// The new target should not use the same shell, CWD, TMUX, or output format as the old one. This helps prevent the transmission of outdated connection parameters to another host.
     ///
     /// @author kongweiguang
     fn pane_for_explicit_split_target(
@@ -1675,7 +1702,7 @@ impl WorkspaceController {
         Ok(pane)
     }
 
-    /// 关闭标签候选先移除全部 pane/目标引用，等 Root 释放 tab 的 live 资源后才应用。
+    /// To close a tag candidate, all related panes/target references must be removed first. This operation will only be performed after the Root releases the resources associated with that tab.
     fn begin_close_tab(&mut self, tab_id: &TabId) -> AppResult<WorkspaceControllerEffect> {
         let index = self
             .snapshot
@@ -1706,7 +1733,7 @@ impl WorkspaceController {
         Ok(WorkspaceControllerEffect::ResourceOperation(operation))
     }
 
-    /// 关闭 pane 先通过领域 layout 校验；最后一个 pane 等价关闭整个终端标签。
+    /// To close a panel, first verify it using the domain layout criteria. For the last panel, it is necessary to close the entire terminal tab.
     fn begin_close_pane(
         &mut self,
         tab_id: &TabId,
@@ -1758,7 +1785,7 @@ impl WorkspaceController {
         Ok(WorkspaceControllerEffect::ResourceOperation(operation))
     }
 
-    /// 重排目标索引定义为移动完成后的全局数组索引，保留 v3 数组作为唯一顺序来源。
+    /// The rearranged target index refers to the global array index after the movement is completed. The v3 array remains as the sole source of order determination.
     fn reorder_tab(
         &mut self,
         tab_id: &TabId,
@@ -1786,8 +1813,10 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 根据稳定 TabId 与捕获组 ID 交换相邻成员，避免菜单延迟把索引动作施加到新目标。
-    /// 仅改持久标签顺序，不触碰 active/focused 状态、PaneId、SessionId 或 Agent target。
+    /// By swapping adjacent members based on the stable TabId and capture group ID, we can avoid
+    /// delays in menu operations. This approach applies the necessary actions to the new target
+    /// without affecting the active/focused state, PaneId, SessionId, or Agent target. Only the
+    /// persistent label order is changed, while other aspects remain unchanged.
     ///
     /// @author kongweiguang
     fn move_tab_within_group(
@@ -1835,8 +1864,11 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 按稳定目标身份和显式前后落点完成重排；移除源标签后重新解析目标，避免旧索引偏移。
-    /// 跨组时继承目标归属并仅清理失去最后成员的源组，不触碰活动选择或 Root 持有的会话资源。
+    /// Reorganize according to the stable target identity and explicit pre- and post-drop points.
+    /// After removing the source tag, re-parse the target to avoid old index offsets. During
+    /// cross-group operations, inherit the target's affiliation and only clean up the source group
+    /// that has lost its last member. Do not affect the session resources held by the active
+    /// selection or Root.
     ///
     /// @author kongweiguang
     fn drop_tab_on_tab(
@@ -1904,8 +1936,10 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 将标签原子移入未分组区末尾；基于投影顺序重建快照，只改组归属和顺序。
-    /// 尾部未分组源视为无操作，空源组随最后成员离开而清理；资源与选择身份保持快照原值。
+    /// Move the tag atoms to the end of the ungrouped area; reconstruct the snapshot based on the
+    /// projection order, only reorganizing the ownership and order. Ungrouped sources at the end
+    /// are considered unchanged, and empty source groups are cleared when the last member leaves
+    /// them; resources and selected identities remain with their original snapshot values.
     ///
     /// @author kongweiguang
     fn move_tab_to_ungrouped_end(
@@ -1941,8 +1975,11 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 移入目标分组时把源标签追加到目标组末尾（不让目标组反向跳位）；移出分组时尽量就近退出并保持连续，
-    /// 原组变空后统一清理，避免菜单路径残留空组。
+    /// When moving into a target group, add the source group's tags at the end of the target group
+    /// (to prevent the target group from having an inverted structure). When leaving a group, try
+    /// to exit as close to the edge of the group as possible, maintaining continuity. Once the
+    /// original group becomes empty, it can be cleared together, to avoid leaving any empty groups
+    /// in the menu structure.
     ///
     /// @author kongweiguang
     fn move_tab_to_group(
@@ -1994,7 +2031,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 新组在源标签原位创建并自动轮选高区分度预设色；若源标签原属的旧组因此变空，一并清理。
+    /// The new group is created in place of the original tag, and automatically selects high-purity preset colors for coloring. If the original group becomes empty as a result, it will also be removed accordingly.
     ///
     /// @author kongweiguang
     fn create_tab_group_for_tab(
@@ -2039,7 +2076,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 标签改名只改 v3 已知 title 字段，组、布局和其他类型专属元数据保持原样。
+    /// The renaming of tags only applies to the v3 known title field. Groups, layouts, and other types of exclusive metadata remain unchanged.
     fn rename_tab(
         &mut self,
         tab_id: &TabId,
@@ -2064,7 +2101,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 组改名沿用唯一名称规则并保留颜色、折叠状态和未知 v3 原始字段。
+    /// The group’s name will follow the same unique naming conventions, while retaining its colors, fold status, and all original fields from version V3.
     fn rename_tab_group(
         &mut self,
         raw_group_id: &str,
@@ -2088,7 +2125,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 颜色只在显式选择时改写 v3 color 字段，自定义色统一校验为 `#rrggbb` 小写，重命名不会擦除未知颜色。
+    /// The color is only updated in cases where it is explicitly selected. For custom colors, the value is uniformly set to `#rrggbb` (in lowercase). Renaming of colors does not result in the elimination of unknown colors.
     ///
     /// @author kongweiguang
     fn set_tab_group_color(
@@ -2119,7 +2156,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 折叠状态属于现有 v3 字段，视图更新不会重建标签或会话资源。
+    /// The folded state belongs to the existing v3 fields. View updates do not re-create tag or session resources.
     fn set_tab_group_collapsed(
         &mut self,
         raw_group_id: &str,
@@ -2141,7 +2178,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 组顺序按顶层块重排，保留周边普通标签与其他分组的相对位置；只移动非空组并保留成员顺序。
+    /// The groups are arranged in a hierarchical order, with the surrounding common labels and other groups maintaining their relative positions. Only those empty groups are moved, while the order of their members remains unchanged.
     ///
     /// @author kongweiguang
     fn move_tab_group(
@@ -2196,7 +2233,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 横向相邻移动整组：允许与相邻普通标签或其它分组交换位置，满足穿插排布下的菜单/键盘重排。
+    /// Horizontal relocation of entire groups: Allows swapping positions with adjacent regular tags or other groups, enabling rearrangement of menus/keys when necessary.
     ///
     /// @author kongweiguang
     fn move_tab_group_step(
@@ -2230,7 +2267,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 拖动组头投放到任意标签时按目标所在顶层块落位：落到普通标签两侧则穿插其旁，落到其它组成员则放该组两侧。
+    /// When dragging the group head to any tag, it will be placed next to the top-level block where the target is located. If it falls on either side of a regular tag, it will be placed next to that tag; if it falls next to other group members, it will be placed alongside them.
     ///
     /// @author kongweiguang
     fn drop_group_on_tab(
@@ -2283,7 +2320,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 解组会同时去除成员关联和组元数据，空组也可用同一显式动作删除。
+    /// During the disassembly process, not only the members’ associations with the group are removed, but also all group metadata is deleted. Empty groups can also be deleted using the same explicit action.
     fn ungroup_tabs(&mut self, raw_group_id: &str) -> AppResult<WorkspaceControllerEffect> {
         let group_id = WorkspaceTabGroupId::parse(raw_group_id)?;
         if !self.snapshot.tab_groups.contains_key(&group_id) {
@@ -2301,7 +2338,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 批量关闭拒绝重复、过期或不符合点击时语义的目标，之后只逐项复用 CloseTab ACK。
+    /// Batchly closes those targets that are rejected due to being duplicate, expired, or not meeting the requirements for activation. After that, only individual tabs need to be closed using the “CloseTab” API.
     fn begin_close_batch(
         &mut self,
         intent: WorkspaceCloseBatchIntent,
@@ -2345,7 +2382,7 @@ impl WorkspaceController {
         }
     }
 
-    /// Resize 仅提交领域 layout 接受的直接 child 比例，组件的瞬时拖动值不直接写文件。
+    /// The Resize function only processes direct child elements whose proportions have been specified in the layout. The instantaneous movement values of components are not directly written to the file.
     fn resize_split(
         &mut self,
         tab_id: &TabId,
@@ -2371,7 +2408,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 交换仅改变布局叶子映射，pane 对应的 session 和 target 仍由 Root 原样保留。
+    /// The exchange only changes the layout leaf mapping. The session and target corresponding to the pane are still retained as originally by the Root.
     fn swap_panes(
         &mut self,
         tab_id: &TabId,
@@ -2395,7 +2432,7 @@ impl WorkspaceController {
         self.commit_local_change(candidate)
     }
 
-    /// 激活非终端标签时清除陈旧 pane 焦点；实例的实际激活由宿主负责。
+    /// When activating a non-terminal tag, the outdated pane focus is cleared; the actual activation of the instance is handled by the host.
     /// @author kongweiguang
     fn select_tab(&mut self, tab: &WorkspaceSessionTab) {
         self.snapshot.active_tab_id = Some(tab.id().clone());
@@ -2437,7 +2474,7 @@ impl WorkspaceController {
         }
     }
 
-    /// 统一同步本地候选，codec 的全量 schema 验证在任何持久化前再次执行。
+    /// All local candidates are synchronized together. The full schema verification of the codec is performed again before any persistence occurs.
     fn commit_local_change(
         &mut self,
         candidate: WorkspaceSessionSnapshot,
@@ -2455,7 +2492,7 @@ impl WorkspaceController {
         })
     }
 
-    /// 选择字段变化即属于持久化状态，避免重启后活动标签退回旧位置。
+    /// The selection of fields during this process is considered a persistent change. This ensures that, after a restart, the active tags will not revert to their previous states.
     fn changed_if_selection_differs(
         &mut self,
         old: (Option<TabId>, Option<PaneId>, Option<String>),
@@ -2475,8 +2512,10 @@ impl WorkspaceController {
         })
     }
 
-    /// 每次已提交的本地 reducer 变更增加 generation，并解除上一次确定失败的保存状态。
-    /// 内存工作区不产生未保存状态，但仍递增代次供窗口内部拒绝过期回执。
+    /// Each time a local reducer change is submitted, it increments the generation and cancels the
+    /// previously confirmed failed save state. The memory workspace does not generate unsaved
+    /// states, but still increments the generation to allow for rejection of expired receipts
+    /// within the window.
     ///
     /// @author kongweiguang
     fn mark_changed(&mut self) {
@@ -2501,7 +2540,7 @@ impl WorkspaceController {
         };
     }
 
-    /// 保存回执后比较当前完整快照和请求时快照，避免清掉保存期间产生的新变更。
+    /// After saving the receipt, compare the current complete snapshot with the snapshot at the time of the request. This helps prevent the deletion of any new changes that occurred during the saving process.
     fn refresh_save_state(&mut self) {
         if self.snapshot == self.clean_working_snapshot {
             self.save_state = WorkspacePersistenceState::Clean;
@@ -2510,9 +2549,12 @@ impl WorkspaceController {
         }
     }
 
-    /// 失败的 CreatePane/ClosePane/CloseTab 都会保留资源槽等待显式重试；把整个工作区锁死
-    /// 会让用户看不到失败标签或无法发起重试。因此仅在已收到失败回执时放行纯选择，
-    /// 保存冲突等其它门禁照旧生效，布局、关闭、分组等结构性事件仍由原资源门禁拒绝。
+    /// Failed CreatePane/ClosePane/CloseTab operations will retain the resource slot until an
+    /// explicit retry is performed. Locking the entire workspace prevents users from seeing the
+    /// failure status or initiating a retry. Therefore, only pure selection operations are allowed
+    /// after receiving a failure response. Other gatekeeping mechanisms, such as saving conflicts,
+    /// still take effect. Structural events like layout changes, tab closures, and grouping remain
+    /// rejected by the original resource gatekeeper.
     fn ensure_selection_allowed_during_failed_resource(
         &self,
         selection_event: bool,
@@ -2531,15 +2573,16 @@ impl WorkspaceController {
         self.ensure_no_pending_resource()
     }
 
-    /// 只认已收到失败回执的资源操作；仍在等待 ACK 的候选不能放行选择，
-    /// 避免把尚未收敛的真实资源误当成可重试状态。
+    /// Only resource operations for which failure receipts have been received can be carried out.
+    /// Candidates still waiting for acknowledgment cannot be selected, to avoid mistakenly marking
+    /// unreconciled resources as retryable.
     fn failed_resource_operation_pending(&self) -> bool {
         self.pending_resource
             .as_ref()
             .is_some_and(|pending| pending.failed.is_some())
     }
 
-    /// 只识别已完成失败回执的分屏候选；仍等待 ACK 的候选不能放行选择，避免提交错位布局。
+    /// Only those split pane candidates whose failure receipts have been completed are recognized; candidates still waiting for ACK cannot be selected to avoid incorrect layout submission.
     fn failed_create_pane_pending(&self) -> bool {
         self.pending_resource.as_ref().is_some_and(|pending| {
             pending.failed.is_some()
@@ -2550,10 +2593,14 @@ impl WorkspaceController {
         })
     }
 
-    /// 用户切走失败候选后，重试成功应提交用户当前所在位置，而不是把视图拉回失败发生时的标签；
-    /// CreatePane 的候选布局可即时镜像选择；ClosePane/CloseTab 的候选只含已关闭结构，
-    /// 选择在 `complete_resource_operation` 提交时按候选内仍然有效的资源重新收敛，避免两侧互相覆盖。
-    /// 只镜像三个选择字段，布局与候选 pane 仍由原操作独占。
+    /// After the user fails to switch away from the candidate, a retry should be successful. The
+    /// system should then submit the current location of the user, rather than bringing the view
+    /// back to the tag where the failure occurred. The candidate layout for CreatePane can be
+    /// selected instantly. The candidates for ClosePane/CloseTab only include the closed
+    /// structures. When selecting a candidate during `complete_resource_operation`, the system
+    /// should re-converge using resources that are still valid within the candidate, to avoid
+    /// overlapping between the two options. Only three selection fields are mirrored; the layout
+    /// and candidate panes remain exclusive to the original operation.
     fn mirror_selection_into_failed_split_candidate(&mut self) {
         if !self.failed_create_pane_pending() {
             return;
@@ -2566,7 +2613,7 @@ impl WorkspaceController {
         pending.candidate.selected_machine_id = self.snapshot.selected_machine_id.clone();
     }
 
-    /// 资源变更只允许一个 in-flight 候选；内部文档关闭也须在释放缓冲前复用此门禁，避免描述仍保留却丢失正文。
+    /// Resource changes allow only one in-flight candidate; internal documents must also be reused before releasing the buffer, to avoid situations where the description remains intact but the actual content is lost.
     /// @author kongweiguang
     pub(crate) fn ensure_no_pending_resource(&self) -> AppResult<()> {
         if self.transfer_pending {
@@ -2586,7 +2633,7 @@ impl WorkspaceController {
         Ok(())
     }
 
-    /// 限定 pane 查找范围在持久化表，避免组件凭空发明 session target。
+    /// Limit the search scope to the persistent tables, preventing components from creating session targets out of thin air.
     fn pane(&self, pane_id: &PaneId) -> AppResult<&WorkspaceSessionPane> {
         self.snapshot
             .terminal_panes
@@ -2595,7 +2642,7 @@ impl WorkspaceController {
             .ok_or_else(|| AppError::not_found("工作区 pane 不存在"))
     }
 
-    /// 限定 layout 命令只应用到确有递归树的 terminal tab。
+    /// The layout command can only be applied to those terminals that indeed have a recursive tree structure.
     fn terminal_tab(&self, tab_id: &TabId) -> AppResult<&WorkspaceSessionTab> {
         self.snapshot
             .terminal_tabs
@@ -2604,12 +2651,12 @@ impl WorkspaceController {
             .ok_or_else(|| AppError::not_found("工作区标签不存在"))
     }
 
-    /// WorkspaceService 不持状态，临时实例只负责领域 split/resize/close 校验。
+    /// The WorkspaceService does not maintain any state. Temporary instances are only responsible for verifying the necessary checks related to domain splitting, resizing, and closing operations.
     fn workspace_service(&self) -> kerminal_application::workspace::WorkspaceService {
         kerminal_application::workspace::WorkspaceService::new()
     }
 
-    /// 成功创建新 pane 后标为 ready，资源失败或关闭后删除对应的旧状态键。
+    /// After the new pane is successfully created, it will be marked as “ready”. If the resource fails or is disabled, the corresponding old state will be deleted.
     fn sync_restore_status_after_change(&mut self, completed: &WorkspaceResourceOperation) {
         self.reconcile_restore_status_after_runtime_sync();
         if let WorkspaceResourceOperation::CreatePane { pane, .. } = completed {
@@ -2620,7 +2667,7 @@ impl WorkspaceController {
         }
     }
 
-    /// 同步 Root 已确认的运行态时保留旧项状态，并将新建且受支持的资源标为 Ready。
+    /// When the synchronized root state is confirmed to be in the running state, the old state of the items will be retained. Additionally, any newly created and supported resources will be marked as “Ready”.
     fn reconcile_restore_status_after_runtime_sync(&mut self) {
         let previous = std::mem::take(&mut self.restore_status);
         self.restore_status = initial_restore_status(&self.snapshot);
@@ -2636,7 +2683,7 @@ impl WorkspaceController {
     }
 }
 
-/// 扩展恢复等待工厂回执；未知协议或缺少目标明确不可用，不回退到其他资源。
+/// Fallback is used for waiting for the factory response. If the protocol is unknown or the target is not available, no fallback to other resources will occur.
 /// @author kongweiguang
 fn initial_restore_status(
     snapshot: &WorkspaceSessionSnapshot,
@@ -2682,7 +2729,7 @@ fn initial_restore_status(
     status
 }
 
-/// Local 和插件主机目标均需由 Root 完成真实恢复；缺失或不可用目标不能伪装成待启动会话。
+/// Both the local and plugin host targets must be restored by the Root. Missing or unavailable targets cannot be disguised as sessions that are about to be launched.
 ///
 /// @author kongweiguang
 fn restore_status_for_target(target: Option<&WorkspaceTargetRef>) -> WorkspaceRestoreStatus {
@@ -2700,7 +2747,7 @@ fn restore_status_for_target(target: Option<&WorkspaceTargetRef>) -> WorkspaceRe
     }
 }
 
-/// 新文件宿主与文档同样要求明确目标，避免普通同步把不可恢复资源伪装成 Ready。
+/// For new file hosts, just like for documents, it is necessary to clearly define the target. This helps prevent ordinary synchronization from disguising irrecoverable resources as being in a Ready state.
 /// @author kongweiguang
 fn validate_new_runtime_targets(
     previous: &WorkspaceSessionSnapshot,
@@ -2750,7 +2797,7 @@ fn validate_new_runtime_targets(
     Ok(())
 }
 
-/// 只接受由 Root 指定且归属一致的本机临时容器 pane；其它 target=None 新资源仍拒绝同步。
+/// It only accepts temporary containers that are specified by the Root and belong to the same machine. Any other resources with a value of “target=None” will still be refused for synchronization.
 ///
 /// @author kongweiguang
 fn transient_local_container_matches(
@@ -2772,7 +2819,7 @@ fn transient_local_container_matches(
         })
 }
 
-/// 关闭当前标签后选择同一索引的后继；所有 pane 记录只从被关闭 layout 派生删除。
+/// After closing the current tab, select the next instance of the same index. All pane records will be deleted only from the layout that was closed.
 fn remove_tab_from_snapshot(snapshot: &mut WorkspaceSessionSnapshot, index: usize) {
     let tab = snapshot.terminal_tabs.remove(index);
     if let Some(layout) = tab.terminal_layout() {
@@ -2807,11 +2854,15 @@ fn remove_tab_from_snapshot(snapshot: &mut WorkspaceSessionSnapshot, index: usiz
     }
 }
 
-/// 关闭候选在失败等待期间允许用户切换标签与 pane；提交时若整体回放候选，会把选择
-/// 拉回关闭发起时刻并再次持久化。此纯函数以当前快照中仍指向候选资源的选择为准，
-/// 同时保证 focused pane 属于最终 active tab、selected machine 跟随最终焦点：
-/// active tab 必须仍存在于候选，focused pane 必须属于该 tab 布局或候选中仍有该 pane，
-/// 否则回退候选自身的有效焦点或该 tab 的首个 pane，避免提交不可验证的快照。
+/// When the candidate is closed, users are allowed to switch between tabs and panes during the
+/// waiting period. When submitting the entire playback candidate, the selected items will be
+/// brought back to the state they were in at the time of closing the candidate, and then persisted
+/// again. This pure function is based on the selections that still point to the candidate resources
+/// in the current snapshot. It also ensures that the focused pane belongs to the final active tab,
+/// and the selected machine follows the final focus: the active tab must still be among the
+/// candidates, and the focused pane must belong to the layout of that tab or still exist among the
+/// candidates. Otherwise, the valid focus of the candidate itself or the first pane of that tab
+/// will be used for fallback, to avoid submitting an invalid snapshot.
 ///
 /// @author kongweiguang
 fn reconciled_close_candidate_selection(
@@ -2867,7 +2918,7 @@ fn reconciled_close_candidate_selection(
     (active_tab_id, focused_pane_id, selected_machine_id)
 }
 
-/// 非终端标签没有 pane 焦点，机器选择跟随标签自身；扩展与未知标签不保留机器归属。
+/// Non-terminal tags do not have a focus panel; the machine is assigned based on the tag itself. Extended or unknown tags do not determine the machine’s ownership.
 /// @author kongweiguang
 fn tab_selected_machine_id(tab: &WorkspaceSessionTab) -> Option<String> {
     match tab {
@@ -2879,7 +2930,7 @@ fn tab_selected_machine_id(tab: &WorkspaceSessionTab) -> Option<String> {
     }
 }
 
-/// 激活后继 tab 时重新绑定焦点到其第一 pane，扩展标签不继承前一终端焦点。
+/// When activating a subsequent tab, the focus will be reattached to its first panel. Extended tabs do not inherit the focus from the previous tab.
 /// @author kongweiguang
 fn set_active_tab(snapshot: &mut WorkspaceSessionSnapshot, tab: &WorkspaceSessionTab) {
     snapshot.active_tab_id = Some(tab.id().clone());
@@ -2913,7 +2964,7 @@ fn set_active_tab(snapshot: &mut WorkspaceSessionSnapshot, tab: &WorkspaceSessio
     }
 }
 
-/// 更新标签的组引用而不触及布局、扩展状态或运行中的资源。
+/// Update the group references for tags without affecting the layout, expansion status, or running resources.
 /// @author kongweiguang
 fn set_tab_group(tab: &mut WorkspaceSessionTab, group_id: Option<WorkspaceTabGroupId>) {
     match tab {
@@ -2926,7 +2977,7 @@ fn set_tab_group(tab: &mut WorkspaceSessionTab, group_id: Option<WorkspaceTabGro
     }
 }
 
-/// 把 persisted group 顺序固定为各组在 v3 tabs 中首次出现的位置；空组按 ID 稳定追加。
+/// The order of the persisted groups is fixed to the positions where they first appear in the v3 tabs. Empty groups are added sequentially based on their IDs.
 fn ordered_tab_group_ids(snapshot: &WorkspaceSessionSnapshot) -> Vec<WorkspaceTabGroupId> {
     let mut ordered = Vec::with_capacity(snapshot.tab_groups.len());
     let mut seen = BTreeSet::new();
@@ -2945,7 +2996,7 @@ fn ordered_tab_group_ids(snapshot: &WorkspaceSessionSnapshot) -> Vec<WorkspaceTa
     ordered
 }
 
-/// 顶层标签栏块：普通未分组标签独立成块，同组连续成员合并为一块，供穿插重排统一处理。
+/// Top-level tag bar: Ungrouped tags are displayed as separate blocks. Tags within the same group are combined into one block, allowing for flexible arrangement and unified handling.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2957,7 +3008,7 @@ enum TabBarBlock {
     },
 }
 
-/// 生成与 Chrome/Edge 穿插式标签栏一致的平铺顺序：普通标签原地保留，同组标签在首次出现处连续聚合。
+/// Created a tiling order that matches the tab bar layout used in Chrome/Edge: regular tabs remain in their original positions, while tabs from the same group are grouped together at the first occurrence of that group.
 ///
 /// @author kongweiguang
 fn ordered_tab_indices(snapshot: &WorkspaceSessionSnapshot) -> Vec<usize> {
@@ -2980,7 +3031,7 @@ fn ordered_tab_indices(snapshot: &WorkspaceSessionSnapshot) -> Vec<usize> {
     indices
 }
 
-/// 把规范化后的标签索引折叠为顶层块序列，保证整组移动不会拆分同组成员或破坏周边普通标签顺序。
+/// The standardized tag indices are folded into top-level block sequences, ensuring that the entire group movement does not disrupt the order of other tags or affect the arrangement of surrounding tags.
 ///
 /// @author kongweiguang
 fn ordered_tab_blocks(snapshot: &WorkspaceSessionSnapshot) -> Vec<TabBarBlock> {
@@ -3008,7 +3059,7 @@ fn ordered_tab_blocks(snapshot: &WorkspaceSessionSnapshot) -> Vec<TabBarBlock> {
     blocks
 }
 
-/// 将顶层块序列还原为平铺索引序列，供整组移动提交前判断是否发生真实重排。
+/// Restore the top-level block sequence into a flat index sequence. This allows us to determine whether there has been any actual rearrangement before submitting the entire group of movements.
 ///
 /// @author kongweiguang
 fn flatten_tab_blocks(blocks: &[TabBarBlock]) -> Vec<usize> {
@@ -3025,7 +3076,7 @@ fn flatten_tab_blocks(blocks: &[TabBarBlock]) -> Vec<usize> {
     indices
 }
 
-/// 组归属变化后按 `ordered_tab_indices` 规范化持久化数组，保证落盘顺序与 UI 连续显示一致。
+/// After the group affiliation changes, the persistence array is standardized according to `ordered_tab_indices`, ensuring that the order of persistence on disk is consistent with the continuous display on the UI.
 ///
 /// @author kongweiguang
 fn normalize_contiguous_tab_order(snapshot: &mut WorkspaceSessionSnapshot) {
@@ -3039,7 +3090,7 @@ fn normalize_contiguous_tab_order(snapshot: &mut WorkspaceSessionSnapshot) {
     }
 }
 
-/// 组内最后一个成员离开、关闭或拆出后统一清理该空组，杜绝不同操作路径残留空组。
+/// After the last member in the group leaves, closes their account, or exits the group, the empty group should be cleaned up accordingly. This helps to prevent the existence of empty groups that may result from different operation paths.
 ///
 /// @author kongweiguang
 fn prune_empty_tab_group(
@@ -3058,7 +3109,7 @@ fn prune_empty_tab_group(
     }
 }
 
-/// 新建分组从高区分度预设色中优先挑最少使用的颜色，避免多个分组一片灰或连续撞色。
+/// When creating new groups, the system will prioritize choosing the color that is used least among the available colors. This helps to prevent situations where multiple groups appear uniformly grayed out, or where contrasting colors are used consecutively.
 ///
 /// @author kongweiguang
 fn next_auto_tab_group_color(
@@ -3085,7 +3136,7 @@ fn next_auto_tab_group_color(
         .unwrap_or(WorkspaceTabGroupColor::Blue)
 }
 
-/// 组和标签标题在 controller 边界再拒绝空白及控制字符，免得其他 caller 绕过表单校验。
+/// The group and tag titles are also filtered to remove any blank or control characters at the controller boundary, afin of preventing other users from bypassing the form validation checks.
 fn validate_workspace_title(raw_title: &str) -> AppResult<String> {
     let title = raw_title.trim();
     if title.is_empty() {
@@ -3097,7 +3148,7 @@ fn validate_workspace_title(raw_title: &str) -> AppResult<String> {
     Ok(title.to_owned())
 }
 
-/// 新建和重命名组共享大小写不敏感的唯一性规则，可排除当前正在改名的组。
+/// You can create or rename group-specific rules that are insensitive to case sensitivity. This function allows you to exclude groups that are currently being renamed from these rules.
 fn ensure_unique_group_title(
     snapshot: &WorkspaceSessionSnapshot,
     title: &str,
@@ -3112,7 +3163,7 @@ fn ensure_unique_group_title(
     Ok(())
 }
 
-/// 只改标签标题，保留目标、布局与插件提供者的状态。
+/// Only the tag title is changed. The status of the target, layout, and plugin provider remains unchanged.
 /// @author kongweiguang
 fn set_tab_title(tab: &mut WorkspaceSessionTab, title: String) {
     match tab {
@@ -3125,7 +3176,7 @@ fn set_tab_title(tab: &mut WorkspaceSessionTab, title: String) {
     }
 }
 
-/// 关闭批次重试只允许同一锚点语义，不把其他用户操作误认为原批次继续。
+/// Disabling batch retries ensures that only operations involving the same anchor point are allowed. Other user actions will not be considered as part of the same batch, preventing confusion between different operations.
 ///
 /// @author kongweiguang
 fn same_close_batch_intent(
@@ -3191,7 +3242,7 @@ fn same_close_batch_intent(
     }
 }
 
-/// 逐项关闭前校验目标与保留组/锚点都仍对应点击时快照，防止确认期间成员变化扩大范围。
+/// Close each item one by one. Ensure that the target and the retention group/anchor point still correspond to the snapshot when clicked, to prevent the scope of changes during confirmation from expanding.
 ///
 /// @author kongweiguang
 fn validate_close_batch_intent(

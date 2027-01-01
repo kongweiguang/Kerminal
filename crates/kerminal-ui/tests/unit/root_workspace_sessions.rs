@@ -1,4 +1,4 @@
-//! Root 工作区目标恢复与持久化边界测试。
+//! Root workspace target recovery and persistence boundary testing.
 //!
 //! @author kongweiguang
 
@@ -72,7 +72,7 @@ use crate::{
     },
 };
 
-/// 新终端 owner 必须完整匹配，旧恢复代次不得解除后续创建请求的忙状态。
+/// The new terminal owner must match exactly, and the old generation status cannot be changed for subsequent creation requests.
 ///
 /// @author kongweiguang
 #[test]
@@ -91,7 +91,7 @@ fn pending_terminal_creation_owner_rejects_stale_generation() {
     assert!(!owner.matches(&TabId::new(), &pane_id, 7));
 }
 
-/// 首个 generation 冲突静默重绑，重复冲突才允许把真实失败呈现给用户。
+/// For the first generation, conflicts are resolved through silent re-binding. Only in cases of repeated conflicts will the actual failure be reported to users.
 ///
 /// @author kongweiguang
 #[test]
@@ -110,7 +110,7 @@ fn snapshot_conflict_recovery_is_bounded_to_the_first_cas_race() {
     ));
 }
 
-/// 失败新建 reservation 只清理当前 owner；旧代次回执不能删除后续复用同身份的 pane。
+/// If a new reservation fails to create, only the current owner will be cleared. The reply forms from the old generation cannot be deleted, as they can still be reused by panes with the same identity.
 ///
 /// @author kongweiguang
 #[test]
@@ -223,7 +223,7 @@ fn unpublished_terminal_creation_rollback_removes_ghost_and_rejects_stale_genera
     assert!(pending_focus.is_some());
 }
 
-/// 回滚拒绝已发布 tab、分屏布局、session 与 orphan cleanup owner，避免把真实工作区资源误删。
+/// Rollback rejects published tabs, split pane layouts, sessions, and orphan cleanup owners, to avoid accidentally deleting real workspace resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -402,7 +402,7 @@ fn unpublished_terminal_rollback_preserves_published_split_and_cleanup_resources
     assert!(!cleanup_token.is_cancelled());
 }
 
-/// 恢复活动文件标签时选中其中央工作区，并尊重既有启动用户导航代次。
+/// When restoring the activity file tag, select the central workspace and respect the existing startup user navigation generation.
 ///
 /// @author kongweiguang
 #[test]
@@ -459,7 +459,7 @@ fn startup_workspace_file_tab_respects_existing_navigation_generation() {
     );
 }
 
-/// 目录宿主与文档共用 Editor，首次启动可恢复但后台安装和显式导航不抢中央传输台。
+/// The host and documents share the Editor. It can be restored upon initial startup, but background installations and explicit navigation do not interfere with the central transfer mechanism.
 /// @author kongweiguang
 #[test]
 fn file_workspace_startup_uses_editor_without_overriding_transfer_navigation() {
@@ -499,7 +499,7 @@ fn file_workspace_startup_uses_editor_without_overriding_transfer_navigation() {
     );
 }
 
-/// 成功读取不长期占用工作区高度，分类异常和读取错误仍明确提示且保留原数据边界。
+/// Successfully read data without occupying the workspace for a long time. Abnormal classifications and reading errors are still clearly indicated, and the original data boundaries are retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -538,7 +538,7 @@ fn workspace_session_notice_silences_only_missing_or_valid_loaded_state() {
     assert!(read_error.contains("读取失败样本"));
 }
 
-/// 新建 Profile 的预留与解析虽使用不同恢复代次，但原用户焦点与导航代次必须保持不变。
+/// Although the reservation and resolution for creating a new Profile use different recovery generations, the original user focus and navigation generations must remain unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -582,7 +582,7 @@ fn new_profile_focus_intent_follows_only_its_reserved_restore_generation() {
     );
 }
 
-/// 用户已导航、已取消、目标已换或 session 已绑定时，解析不能注入或复活初始焦点。
+/// When the user has navigated, canceled, changed the target, or the session is already bound, it is not possible to inject or revive the initial focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -626,7 +626,7 @@ fn new_profile_focus_handoff_rejects_missing_changed_or_bound_intent() {
     assert_eq!(intent.restore_generation, Some(1));
 }
 
-/// 启动自动焦点仅覆盖首次、前台、Terminal 中仍由启动焦点拥有的活动 terminal pane。
+/// Enabling automatic focus will only apply to the active terminal pane that was originally focused on, and remains so in the foreground or Terminal mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -696,7 +696,7 @@ fn startup_terminal_focus_gate_rejects_late_or_user_owned_focus() {
     }
 }
 
-/// 停止期间的取消回执仍更新真实 controller/runtime，保留原目标且不新增 live session 或修改持久快照。
+/// The cancellation receipts during the stop period still update the real controller/runtime. The original target is retained, and neither new live sessions are created nor persistent snapshots are modified.
 ///
 /// @author kongweiguang
 #[test]
@@ -745,7 +745,7 @@ fn shutdown_cancelled_restore_records_resource_accounting_and_retains_target() {
     assert_eq!(controller.snapshot(), &snapshot);
 }
 
-/// 真实失败类型不能因宿主收尾而被压成成功或通用取消，controller 必须保留可核对的原始分类。
+/// The real failure type cannot be marked as a success or canceled due to the host's cleanup. The controller must retain the original classification that can be verified.
 ///
 /// @author kongweiguang
 #[test]
@@ -783,7 +783,7 @@ fn shutdown_restore_failure_keeps_its_actual_failure_class() {
     assert_eq!(controller.snapshot(), &snapshot);
 }
 
-/// 重命名标签后分屏必须提交原用户标题，并用同一 CAS 基线保存已确认的新布局。
+/// After renaming the tag, the split pane must submit the original user's title, and the confirmed new layout should be saved using the same CAS baseline.
 ///
 /// @author kongweiguang
 #[test]
@@ -829,7 +829,7 @@ fn renamed_tab_split_ack_saves_committed_layout_and_rejects_conflicts() {
         .expect("the renamed snapshot is valid for CAS")
         .expect("renaming changes the persisted snapshot");
 
-    // 真实重复 pane ID 仍须拒绝，且不能替换已接受的快照。
+    // The real duplicate pane ID still needs to be rejected, and cannot replace the already accepted snapshot.
     let mut conflicting_snapshot = renamed_snapshot.clone();
     conflicting_snapshot
         .terminal_panes
@@ -862,7 +862,7 @@ fn renamed_tab_split_ack_saves_committed_layout_and_rejects_conflicts() {
     let created_pane_id = created_pane.id.clone();
     assert_ne!(created_pane_id, source_pane_id);
 
-    // 迟到的资源回执不能提交候选布局，也不能清除当前 pending 操作。
+    // Late resource receipts cannot be submitted to the candidate layout, nor can they be cleared from the current pending operations.
     assert!(
         controller
             .complete_resource_operation("stale-split-ack", Ok(()))
@@ -898,7 +898,7 @@ fn renamed_tab_split_ack_saves_committed_layout_and_rejects_conflicts() {
     assert!(committed_pane_ids.contains(&created_pane_id));
     assert_eq!(committed.terminal_panes.len(), 2);
 
-    // Split ACK 到达时旧的重命名 CAS 仍在途；Root 的立即保存请求应保留待重试状态。
+    // When the old renamed CAS receives the Split ACK, it is still in transit. The request from Root to save the data immediately should remain in a pending state until retried.
     let persisted = without_transient_resources(committed, &transient_tabs, &transient_panes)
         .expect("the committed split has a valid persistence projection");
     assert!(
@@ -934,7 +934,7 @@ fn renamed_tab_split_ack_saves_committed_layout_and_rejects_conflicts() {
         "the split save uses the revision returned by the rename CAS"
     );
 
-    // 在应用保存 ACK 前，通过正式 workspace document codec 读回 CAS 候选。
+    // Before saving the application, read the CAS candidates back using the official workspace document codec.
     let readback = split_save
         .candidate_document
         .workspace_snapshot()
@@ -963,7 +963,7 @@ fn renamed_tab_split_ack_saves_committed_layout_and_rejects_conflicts() {
     ));
 }
 
-/// 同一已恢复 tab 的 A/B SSH pane 各用自身目标，不能因共享 tab 元数据拒绝 B pane。
+/// The same A/B SSH panel for the restored tab can use its own target. There is no need to reject Panel B due to shared tab metadata issues.
 ///
 /// @author kongweiguang
 #[test]
@@ -1088,7 +1088,7 @@ fn mixed_ssh_split_ready_sync_matches_pane_identity_and_preserves_tab_metadata()
     }
 }
 
-/// 为 SSH 投影测试构造显式目标，分别验证可保存 shell 文本与仅留运行态的 argv。
+/// An explicit target is created for the SSH projection test. It is verified that both the shell text and the argv values during execution can be saved.
 fn ssh_target(command: Option<SshInitialCommand>) -> SessionTarget {
     SessionTarget::Ssh(SshSessionTarget {
         host_id: HostId::new(),
@@ -1097,7 +1097,7 @@ fn ssh_target(command: Option<SshInitialCommand>) -> SessionTarget {
     })
 }
 
-/// 将生产 projector 生成的 pane 放入可供 controller 和 CAS codec 使用的 v3 快照。
+/// Place the pane generated by the production projector into the v3 snapshot, which can be used by the controller and CAS codec.
 fn workspace_snapshot_from_pane(pane: WorkspaceSessionPane) -> (TabId, WorkspaceSessionSnapshot) {
     let tab_id = TabId::new();
     let layout = TerminalLayoutNode::pane(pane.id.clone());
@@ -1119,8 +1119,10 @@ fn workspace_snapshot_from_pane(pane: WorkspaceSessionPane) -> (TabId, Workspace
     (tab_id, snapshot)
 }
 
-/// 测试样本只保留容器命令编码所需字段，其他持久字段使用安全空值。
-/// TelnetSessionTarget 不含 HostId；投影必须保留来源主机，才能让新 pane 通过工作区校验。
+/// The test samples only retain the fields required for container command encoding. Other
+/// persistent fields are set to safe null values. TelnetSessionTarget does not contain HostId; the
+/// projection must retain the source host in order for the new pane to pass the verification
+/// through the workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -1154,7 +1156,7 @@ fn telnet_pane_projection_keeps_saved_host_identity() {
         .expect("the newly created Telnet pane must pass the same target gate as SSH");
 }
 
-/// SerialSessionTarget 不含 HostId；显式来源身份使 pane 可恢复并被 controller 接受。
+/// SerialSessionTarget does not contain HostId; explicitly specifying the source identity allows the pane to be restored and accepted by the controller.
 ///
 /// @author kongweiguang
 #[test]
@@ -1185,7 +1187,7 @@ fn serial_pane_projection_keeps_saved_host_identity() {
         .expect("the newly created serial pane must pass the same target gate as SSH");
 }
 
-/// 测试样本只保留容器命令编码所需字段，其他持久字段使用安全空值。
+/// The test samples only include the fields required for encoding container commands. All other persistent fields are set to safe, empty values.
 fn container_pane(shell: &str, args: Vec<String>) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id: PaneId::new(),
@@ -1211,7 +1213,7 @@ fn container_pane(shell: &str, args: Vec<String>) -> WorkspaceSessionPane {
     }
 }
 
-/// 构造携带显式本地 profile 的 tmux pane，供结构化身份匹配测试复用。
+/// Create tmux panes that carry explicit local profiles, for reuse in structured identity matching tests.
 fn tmux_pane(profile_id: &str) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
         id: PaneId::new(),
@@ -1239,7 +1241,7 @@ fn tmux_pane(profile_id: &str) -> WorkspaceSessionPane {
     }
 }
 
-/// 确认真实 pane projector 到 CAS 文档保留原样 shell 文本，不把它改写成 argv。
+/// It is ensured that the real pane projector remains as it is in the CAS document, without any changes to its shell text. It is not converted into argv at all.
 #[test]
 fn ssh_shell_command_round_trips_without_rewriting() {
     let command = "cd '/srv/app' && ./run";
@@ -1278,7 +1280,7 @@ fn ssh_shell_command_round_trips_without_rewriting() {
     );
 }
 
-/// 确认结构化 SSH argv 仅留在 transient 运行态，真实 CAS 候选不会包含可重放命令。
+/// It has been confirmed that the structured SSH argv is only stored during the transient execution phase. Actual CAS candidates will not contain replayable commands.
 #[test]
 fn ssh_process_argv_is_transient_and_not_written_to_workspace_v3() {
     let target = ssh_target(Some(SshInitialCommand::Process {
@@ -1373,7 +1375,7 @@ fn ssh_process_argv_is_transient_and_not_written_to_workspace_v3() {
     );
 }
 
-/// 确认容器工作目录和 argv 经 shell quote 后仍保留边界，单引号不能注入命令。
+/// It has been confirmed that the container’s working directory and argv remain well-defined, even after being quoted by the shell. Single quotes cannot be used within commands.
 #[test]
 fn container_exec_quotes_workdir_and_arguments() {
     let pane = container_pane("echo", vec!["hello world".to_owned()]);
@@ -1391,7 +1393,7 @@ fn container_exec_quotes_workdir_and_arguments() {
     );
 }
 
-/// 确认控制字符不会进入 shell 命令串，调用方可显示失败并让用户修正目标。
+/// Confirmed that control characters will not be included in the shell command string. The caller can then report the failure and ask the user to correct the issue.
 #[test]
 fn container_exec_rejects_control_characters() {
     let pane = container_pane("echo\nunsafe", Vec::new());
@@ -1400,7 +1402,7 @@ fn container_exec_rejects_control_characters() {
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
 }
 
-/// 同一旧 targetRef 的 profile/socket 两种组合仍按真实结构化目标区分，且合法 `|` 不被拒绝。
+/// Both combinations of the same old targetRef, in terms of profile/socket, are still distinguished based on the actual structured target. Additionally, any valid `|` values will not be rejected.
 #[test]
 fn tmux_binding_uses_structured_target_fields_for_ambiguous_legacy_reference() {
     let legacy_target_ref = "local:work|L:dev".to_owned();
@@ -1465,7 +1467,7 @@ fn tmux_binding_uses_structured_target_fields_for_ambiguous_legacy_reference() {
     ));
 }
 
-/// 模拟 transient PTY 成功 ACK 后的运行态同步，确认 UI 保留完整标签而 CAS 投影剔除它。
+/// After the simulated transient PTY successfully receives an ACK, it proceeds to synchronize with the running state. It is confirmed that the UI retains all necessary tags, while the CAS removes those tags from the projection process.
 #[test]
 fn transient_terminal_ack_stays_visible_but_is_filtered_from_saved_snapshot() {
     let pane_id = PaneId::new();
@@ -1555,7 +1557,7 @@ fn transient_terminal_ack_stays_visible_but_is_filtered_from_saved_snapshot() {
     assert_eq!(controller.snapshot(), &snapshot);
 }
 
-/// 构造本机容器的目标缺省 pane；真实容器身份只由创建后的 SessionTarget 提供。
+/// The target panel for constructing the local container is displayed here. The actual identity of the container is only provided by the SessionTarget after it is created.
 ///
 /// @author kongweiguang
 fn local_transient_container_snapshot() -> (TabId, PaneId, WorkspaceSessionSnapshot) {
@@ -1601,7 +1603,7 @@ fn local_transient_container_snapshot() -> (TabId, PaneId, WorkspaceSessionSnaps
     (tab_id, pane_id, snapshot)
 }
 
-/// 只有精确 transient owner 可在 UI snapshot 中保留本机容器目标缺省 pane，普通新增缺目标仍失败。
+/// Only precise transient owners can retain the default panel for local container targets in the UI snapshot. Other attempts to add new targets will still fail.
 ///
 /// @author kongweiguang
 #[test]
@@ -1704,7 +1706,7 @@ fn local_transient_container_sync_requires_exact_owner_and_is_filtered_from_cas(
     assert!(persisted.validate().is_ok());
 }
 
-/// 仅新建本机 transient ContainerExec 可进入失败清理分支，不能把 SSH 或普通终端误分类。
+/// Only those transient ContainerExec instances created on this machine can access the failed cleanup branch. Do not confuse them with normal SSH or terminal instances.
 ///
 /// @author kongweiguang
 #[test]
@@ -1747,7 +1749,7 @@ fn unpublished_container_exec_classifier_requires_local_transient_new_tab() {
     );
 }
 
-/// 清理失败先转移到可见 orphan owner，再删除精确的空 transient reservation；已绑定 pane 必须保留。
+/// If the cleanup fails, first move the orphaned resources to a visible state, then delete those empty transient reservations. The panes that have been bound to these resources must be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -1831,7 +1833,7 @@ fn unpublished_local_container_cleanup_removes_only_exact_empty_reservation() {
     assert!(runtime.tab_layout(&tab_id).is_some());
 }
 
-/// orphan 转移只接纳同一 UI owner 与容器身份，拒绝迟到或错绑 session 的回执。
+/// The orphan transfer mechanism only accepts sessions that belong to the same UI owner as the container. Sessions that are late or incorrectly bound will be rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -1898,7 +1900,7 @@ fn failed_container_cleanup_requires_exact_session_owner_and_target() {
     ));
 }
 
-/// 待清理 session 先获得独立 owner，原空 pane 才能移除；清理入口仍能按原目标找到 session。
+/// To clean up a session, it’s necessary to assign a separate “owner” to that session first. Only then can the empty panel be removed. The cleanup process still allows for the session to be found as intended.
 ///
 /// @author kongweiguang
 #[test]
@@ -1956,9 +1958,9 @@ fn failed_transient_container_session_survives_reservation_removal() {
     assert!(cleanup.transient);
 }
 
-/// 协议禁用复用现有不可用恢复项，避免把插件启停误报成目标被删除。
+/// The protocol disables the use of existing, unavailable recovery options. This prevents false alarms regarding the activation or deactivation of plugins, as these could potentially indicate that the target has been deleted.
 ///
-/// 未注入插件服务的测试与离线宿主仍放行；生产禁用分支由应用服务的冻结视图测试覆盖。
+/// Tests that have not been integrated with the plugin service and offline hosts are still allowed; production-disabled branches are covered by frozen view tests conducted by application services.
 ///
 /// @author kongweiguang
 #[test]
@@ -1980,8 +1982,10 @@ fn disabled_workspace_protocol_reuses_unavailable_restore_failure() {
     }
 }
 
-/// 容器/tmux 恢复只有在对应冻结单元启用时才放行；禁用结果沿用不可用目标类别，
-/// 保留原标签和状态供重新启用后重试，不影响已有本地会话的关闭与回收。
+/// The reclamation of containers/tmux is only allowed when the corresponding frozen units are
+/// enabled. The disabled results will continue to be categorized as unavailable, while the original
+/// tags and states will be retained for retry after re-enabling. This does not affect the closure
+/// and reclaim of existing local sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -2018,8 +2022,10 @@ fn workspace_restore_gates_reject_disabled_ssh_containers_and_tmux() {
     assert!(error.public_message().contains("原标签和状态仍保留"));
 }
 
-/// 冻结视图只在能力已注册且所属提供方禁用时拒绝；空目录代表测试/离线宿主未接入插件，
-/// 与既有 Rail 门禁一致保持放行，生产组合根始终注入完整内置快照。
+/// The freeze view only refuses when the capability is registered and the corresponding provider is
+/// disabled. An empty directory indicates that the test/offline host has not connected to any
+/// plugins. This behavior is consistent with the existing Rail gate settings, which always allows
+/// access. The production combination root always contains a complete built-in snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -2042,7 +2048,7 @@ fn frozen_plugin_view_blocks_only_registered_disabled_units() {
     assert!(tmux_restore_gate(frozen_tool_enabled(&registry, "tmux")).is_err());
 }
 
-/// 只关闭指定测试能力的冻结目录；核心内建提供方 `kerminal` 始终启用，被关闭项归属到停用提供方。
+/// Only the frozen directories for the specified testing capabilities are disabled. The core-based provider `kerminal` remains enabled at all times. The items that are disabled are categorized under the “disabled providers”.
 ///
 /// @author kongweiguang
 fn gated_workspace_plugins(disabled: &[&str]) -> PluginRegistry {
@@ -2089,8 +2095,10 @@ fn gated_workspace_plugins(disabled: &[&str]) -> PluginRegistry {
     builder.freeze().expect("valid gated registry")
 }
 
-/// 插件终端打开意图构造的工作区 pane 必须只保存 `WorkspaceTargetRef::PluginHost`，
-/// 且清空 `env`/`shell`/`args`/`cwd`/`remote_command` 以防运行态凭据或环境变量落盘。
+/// The workspace pane where the plugin terminal opens for intent construction must only save
+/// `WorkspaceTargetRef::PluginHost`, and `env`/`shell`/`args`/`cwd`/`remote_command` should be
+/// cleared to prevent credentials or environment variables from persisting to disk during
+/// operation.
 ///
 /// @author kongweiguang
 #[test]
@@ -2306,8 +2314,10 @@ impl kerminal_application::connections::host_types::HostTypeProvider
     }
 }
 
-/// 冷启动恢复 `WorkspaceTargetRef::PluginHost` 时重新调用 `PluginHostService::open`，
-/// 返回终端意图时直接建立会话；缺失服务或非终端意图必须显式失败而不伪造目标。
+/// When cold startup recovery occurs for `WorkspaceTargetRef::PluginHost`,
+/// `PluginHostService::open` should be called again. When returning to the terminal, a session
+/// should be established directly. If the service is missing or it is not a terminal intent, an
+/// explicit failure must be reported without attempting to fake the target.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2399,7 +2409,7 @@ async fn plugin_host_workspace_restore_reinvokes_host_open_and_rejects_invalid_o
     ));
     assert_eq!(runtime_target, resolved_target);
 
-    // 若插件返回非终端意图（如 Content），工作区终端恢复必须明确拒绝
+    // If the plugin returns a non-terminal intention (such as Content), the workspace terminal must explicitly reject the restoration.
     let content_provider = Arc::new(TestPluginHostOpenProvider {
         intent: PluginHostOpenIntent::Content {
             provider_id: "acme.plugin".into(),

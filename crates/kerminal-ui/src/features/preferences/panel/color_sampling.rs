@@ -1,4 +1,4 @@
-//! 色盘采样请求归属于当前规则编辑会话，关闭和取消后不接受迟到结果。
+//! Color-well sampling requests belong to the current rule editing session; late results are rejected after close or cancel.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ pub(super) struct ScreenColorSamplingState {
 }
 
 impl ScreenColorSamplingState {
-    /// 取消只撤销当前临时采样，复用 `RequestGate` 递增代次以拒绝迟到结果写入新规则。
+    /// Cancel only revokes the current in-flight sample, reusing the `RequestGate` generation bump to reject late results from writing into a new rule.
     ///
     /// @author kongweiguang
     pub(super) fn cancel(&mut self) -> bool {
@@ -31,7 +31,7 @@ impl ScreenColorSamplingState {
 }
 
 impl PreferencesPanel {
-    /// 组合根注入一次性能力；缺少平台支持时不自行构造替代系统服务。
+    /// The composition root injects the one-shot capability; without platform support, no substitute system service is constructed locally.
     pub(crate) fn attach_screen_color_sampler(
         &mut self,
         service: Option<Arc<dyn ScreenColorSampler>>,
@@ -39,7 +39,7 @@ impl PreferencesPanel {
         self.screen_color_sampling.service = service;
     }
 
-    /// 取色请求冻结规则身份，平台只返回 RGB；最终变更沿用色盘原有草稿事件链。
+    /// The pick request freezes the rule identity and the platform only returns RGB; the final change still follows the color well's original draft event chain.
     pub(in crate::features::preferences) fn sample_keyword_screen_color(
         &mut self,
         picker: Entity<ColorPickerState>,

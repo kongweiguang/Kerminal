@@ -1,4 +1,4 @@
-//! Context inspector 的绑定筛选与来源状态回归。
+//! The binding filtering of the Context Inspector has returned to its original state.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ use crate::features::context::{
     ContextTerminalLinkIndex, ContextWorkspaceProjection, associated_agent_summaries,
 };
 
-/// 构造完整业务模型和显式目标绑定；上下文投影不推断恢复能力，默认保持未核实。
+/// Construct a complete business model and establish explicit goals for the system. Context-based projections do not consider recovery capabilities; by default, these aspects remain unverified.
 ///
 /// @author kongweiguang
 fn agent_view(binding: AgentTargetBinding, status: AgentSessionStatus) -> AgentSessionView {
@@ -69,7 +69,7 @@ fn agent_view(binding: AgentTargetBinding, status: AgentSessionStatus) -> AgentS
     }
 }
 
-/// 本机专用 ID 显示为本机名称，未知及远程标识保持原样而不猜测名称。
+/// The dedicated ID for this device is displayed as the device’s name. Unknown and remote identifiers remain unchanged, without any guessed names being assigned.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn machine_display_localizes_only_the_known_local_identity() {
     );
 }
 
-/// 同时固定活动 pane 与目标快照，避免测试依赖 Root 窗口或真实 transport。
+/// At the same time, fix the active pane and the target snapshot to avoid testing dependencies on the Root window or real transport.
 fn projection(session_id: Option<SessionId>) -> ContextWorkspaceProjection {
     let pane_id = PaneId::new();
     let tab_id = TabId::new();
@@ -142,7 +142,7 @@ fn projection(session_id: Option<SessionId>) -> ContextWorkspaceProjection {
     }
 }
 
-/// 绑定必须命中同一个 live session，不因其它 Tab 或相似 target 而回退。
+/// The fallback must be matched to the same live session, and should not fall back to other tabs or similar targets.
 fn binding(
     pane_id: PaneId,
     tab_id: TabId,
@@ -164,7 +164,7 @@ fn binding(
     }
 }
 
-/// Ready 绑定只匹配明确 session/pane/tab；另一个 session 不会被当前 pane 冒领。
+/// The “Ready” binding only applies to explicitly defined sessions/panes/tabs. Another session will not be occupied by the current pane.
 #[test]
 fn ready_agent_matches_only_exact_live_session_binding() {
     let session_id = SessionId::new();
@@ -195,7 +195,7 @@ fn ready_agent_matches_only_exact_live_session_binding() {
     assert_eq!(summaries[0].association, ContextAgentAssociation::Bound);
 }
 
-/// Stale 绑定只作为旧 pane 的诊断显示，CLI 生命周期仍可独立处于可继续状态。
+/// The Stale binding is only used for diagnosing issues related to the old panel. The CLI lifecycle can still remain in a “continuously available” state independently.
 #[test]
 fn stale_agent_target_is_shown_without_rebinding_or_changing_lifecycle() {
     let projection = projection(Some(SessionId::new()));
@@ -223,7 +223,7 @@ fn stale_agent_target_is_shown_without_rebinding_or_changing_lifecycle() {
     );
 }
 
-/// 归档 Agent 与其它 pane 的绑定都从当前列表隐藏，不能因标题相同进入当前上下文。
+/// The binding between the Archive Agent and other panels is hidden from the current list. Users cannot switch to the current context just because the titles of these components are similar.
 #[test]
 fn archived_and_other_tab_agents_are_not_associated() {
     let projection = projection(Some(SessionId::new()));
@@ -250,7 +250,7 @@ fn archived_and_other_tab_agents_are_not_associated() {
     assert!(associated_agent_summaries(&projection, &[archived, other_tab]).is_empty());
 }
 
-/// 未接入索引与已读取后的真实空结果必须保持不同状态。
+/// The state of unindexed data and the actual empty results after they have been read must remain separate.
 #[test]
 fn discovery_index_distinguishes_unconnected_from_available_empty() {
     let mut projection = ContextWorkspaceProjection::unavailable();
@@ -267,7 +267,7 @@ fn discovery_index_distinguishes_unconnected_from_available_empty() {
     assert!(projection.terminal_links.entries.is_empty());
 }
 
-/// 旧 viewport 的部分结果仍标记过期，不能以 partial 为由恢复点击能力。
+/// Some results from the old viewport are still marked as expired. Therefore, it’s not possible to restore the ability to click on these elements on a partial basis.
 #[test]
 fn stale_link_snapshot_state_takes_precedence_over_partial_scan() {
     assert_eq!(
@@ -347,7 +347,7 @@ fn terminal_link_identity_requires_binding_revision_scroll_and_size_match() {
     ));
 }
 
-/// 链接和命令块保留独立来源状态，刷新其中一侧不会覆盖另一侧的结果。
+/// Links and command blocks remain independent of each other. Refreshing one side does not overwrite the results of the other side.
 #[test]
 fn link_and_command_discovery_states_are_independent() {
     let mut projection = ContextWorkspaceProjection::unavailable();
@@ -368,7 +368,7 @@ fn link_and_command_discovery_states_are_independent() {
     assert!(command_artifacts.entries.is_empty());
 }
 
-/// OSC 133 只投影块状态和退出码，已捕获命令正文也不会进入 Context 标签。
+/// OSC 133 only reports the status of the projection blocks and the exit code. The actual command text captured during the process is not included in the Context tag.
 #[test]
 fn command_block_projection_never_exposes_command_text() {
     let snapshot = CommandBlockSnapshot {
@@ -420,7 +420,7 @@ struct WaitForCancellation {
 impl Future for WaitForCancellation {
     type Output = AppResult<Vec<AgentSessionView>>;
 
-    /// 仅在应用服务确认协作取消后结束，模拟仍有自身收尾工作的列表查询。
+    /// It will only be completed after the application service confirms the cancellation of the collaboration. This simulates a list query where there is still work to be done by oneself.
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Self::Output> {
         if self.cancellation.is_cancelled() {
             Poll::Ready(Ok(Vec::new()))
@@ -431,18 +431,18 @@ impl Future for WaitForCancellation {
 }
 
 impl Drop for WaitForCancellation {
-    /// 标记原查询 future 最终释放，确认 UI 等待桥没有提前 drop 它。
+    /// The originally marked query “future” has finally been released. Please wait for the UI to confirm that the bridge has not dropped it prematurely.
     fn drop(&mut self) {
         self.dropped.store(true, Ordering::SeqCst);
     }
 }
 
-/// 手动推进一次 future，不引入 Tokio runtime 或其它测试执行器。
+/// Manually advance the process by one step using the “future” mechanism. No Tokio Runtime or other testing frameworks are involved in this process.
 fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-/// UI 隐藏触发协作取消后，仍等待服务查询结束并完成其自身清理。
+/// After the UI is hidden and collaboration is canceled, it still waits for the service to complete its query and clean up process.
 #[test]
 fn hiding_context_waits_for_agent_query_cleanup() {
     let service_cancellation = CancellationToken::new();
@@ -470,7 +470,7 @@ fn hiding_context_waits_for_agent_query_cleanup() {
     assert!(dropped.load(Ordering::SeqCst));
 }
 
-/// 应用 executor 停止时同样通知查询取消，并保留其 future 到 cleanup acknowledgement。
+/// When the executor stops executing the application, it also notifies that the query should be canceled. Additionally, its future is retained until a cleanup acknowledgment is received.
 #[test]
 fn executor_shutdown_waits_for_agent_query_cleanup() {
     let service_cancellation = CancellationToken::new();
@@ -497,7 +497,7 @@ fn executor_shutdown_waits_for_agent_query_cleanup() {
     assert!(dropped.load(Ordering::SeqCst));
 }
 
-/// 查询先完成时保留真实结果，不被随后已经置位的取消信号覆盖。
+/// The actual result will be retained until the query is completed, and will not be overwritten by the subsequent cancel signal.
 #[test]
 fn completed_agent_query_wins_before_cancellation() {
     let service_cancellation = CancellationToken::new();

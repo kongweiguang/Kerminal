@@ -1,4 +1,4 @@
-//! 内置工厂按稳定身份渲染，且不能把一种工作区误当成另一种。
+//! The built-in factory renders with stable identities, and it is not possible to mistake one workspace for another.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::{BuiltinContentInput, BuiltinPageRoute, FACTORIES, page_route, render
 use crate::features::rdp::content::RDP_SESSION_CONTENT_ID;
 use gpui_kit::{IntoElement, div};
 
-/// 真实入口必须能创建元素，未知身份和错误输入应返回明确失败。
+/// The real entry must be able to create elements. If the user has an unknown identity or makes incorrect inputs, a clear failure message should be displayed.
 #[test]
 fn registered_factories_render_only_their_matching_workspace() {
     for id in ["files", "sftpTransfer"] {
@@ -100,13 +100,13 @@ fn registered_factories_render_only_their_matching_workspace() {
     );
 }
 
-/// 每个内置声明必须由直接绘制或内容宿主工厂唯一覆盖，防止漏接线或重复注册。
+/// Each built-in declaration must be uniquely covered by the direct rendering or content host factory, to prevent missing connections or duplicate registrations.
 ///
 /// @author kongweiguang
 #[test]
 fn every_builtin_content_declaration_has_one_render_factory() {
     let registry = kerminal_application::plugins::PluginRegistry::builtin().unwrap();
-    // RdpContentFactory 由内容宿主管理，只支持标签，不能加入直接绘制和页面路由表。
+    // RdpContentFactory is managed by the content host. It only supports tags and cannot be used for direct drawing or page routing tables.
     let hosted_factories = [RDP_SESSION_CONTENT_ID];
     assert_eq!(
         registry.content_types().len(),
@@ -130,7 +130,7 @@ fn every_builtin_content_declaration_has_one_render_factory() {
     }
 }
 
-/// 直接绘制的内置内容保留 typed 导航意图，宿主管理的 RDP 标签不得伪装成页面。
+/// The directly rendered embedded content retains the typed navigation intent. The RDP tags managed by the host must not be disguised as pages.
 ///
 /// @author kongweiguang
 #[test]

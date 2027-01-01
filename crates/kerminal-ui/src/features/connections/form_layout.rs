@@ -1,4 +1,4 @@
-//! 主机编辑器共享尺寸和响应式字段；把缩放与窄窗规则集中，避免每个协议各自修补像素。
+//! The host editor supports sharing dimensions and responsive fields. By focusing on scaling and narrow window rules, it’s possible to avoid the need for separate fixes for each protocol, thereby saving time and effort.
 //!
 //! @author kongweiguang
 
@@ -10,29 +10,29 @@ use gpui_kit::{
 use crate::theme::ThemeTokens;
 
 const EDITOR_WIDTH_REM: f32 = 54.0;
-// 1280×800 默认窗口下完整容纳常规分区（含备注框底边与底部留白），更矮窗口由 viewport 钳制并纵向滚动。
+// At a default window size of 1280×800, regular partitions can be fully displayed, with enough space left at the bottom of the remarks box and along the sides. For smaller windows, the viewport mechanism is used to constrain the window’s size and prevent it from scrolling vertically.
 const EDITOR_HEIGHT_REM: f32 = 42.0;
 const COMPACT_WINDOW_WIDTH_REM: f32 = 54.0;
 const STACKED_FIELD_WINDOW_WIDTH_REM: f32 = 36.0;
 
-/// 标签轴按 8 个全角字符预留，避免“默认目录（可选）”等中文标签在固定列内折行。
+/// Eight characters are reserved for labels, to prevent Chinese-label text like “Default Directory (optional)” from breaking across multiple lines in fixed-width columns.
 pub(super) const FORM_FIELD_LABEL_WIDTH_REM: f32 = 8.0;
-/// 控件列与侧栏、标签列和校验槽共同约束弹框宽度，单行与多行字段共享右缘。
+/// The control columns, sidebar columns, label columns, and validation fields together determine the width of the pop-up window. Single-line and multi-line fields share the right-side margin.
 pub(super) const FORM_FIELD_CONTROL_MAX_WIDTH_REM: f32 = 30.0;
-/// 标签与控件间距；提示卡复用该值，使正文右缘和输入右缘落在同一条线上。
+/// Spacing between labels and controls. This value is used for the reminder cards, ensuring that both the right edge of the text and the right edge of the input fields lie on the same line.
 pub(super) const FORM_FIELD_GAP_REM: f32 = 0.75;
 
-/// 表单行最大宽度由标签轴、间距和控件上限组成，非字段元素据此共享同一结束线。
+/// The maximum width of a form row is determined by the label spacing, padding, and the maximum size of controls. Non-field elements share the same ending line based on these parameters.
 pub(super) fn form_field_row_max_width_rems() -> f32 {
     FORM_FIELD_LABEL_WIDTH_REM + FORM_FIELD_GAP_REM + FORM_FIELD_CONTROL_MAX_WIDTH_REM
 }
 
-/// 外边距和弹窗随同一 rem 缩放；实际窗口较小时收缩正文，不让 footer 离开可见范围。
+/// The margin and pop-up windows scale proportionally with the parent element. When the window is small, the text content is adjusted so that the footer remains within the visible range.
 pub(crate) fn host_editor_size(window: &Window) -> Size<Pixels> {
     host_editor_dimensions(window.viewport_size(), window.rem_size())
 }
 
-/// 弹框大小由同一组上限约束，切换分区时固定外框，长表单把溢出交给正文滚动。
+/// The size of the pop-up window is constrained by the upper limit of the same group. When switching between different partitions, the outer border remains fixed. For long forms, any overflowing content is handled by the text scrolling mechanism.
 fn host_editor_dimensions(viewport: Size<Pixels>, base: Pixels) -> Size<Pixels> {
     size(
         (viewport.width - base * 2.0)
@@ -48,12 +48,12 @@ fn host_editor_dimensions(viewport: Size<Pixels>, base: Pixels) -> Size<Pixels> 
 #[path = "../../../tests/unit/connections_layout.rs"]
 mod tests;
 
-/// 根据可用窗口与界面缩放决定表单形态，避免只按物理宽度判断而在大字体下挤压字段。
+/// The form’s layout is determined based on the available window size and the desired zoom level. This ensures that fields are not compressed when used with large fonts, as would be the case if the decision is made solely based on the physical width of the interface.
 pub(super) fn compact_editor(window: &Window) -> bool {
     window.viewport_size().width < window.rem_size() * COMPACT_WINDOW_WIDTH_REM
 }
 
-/// 字段保留值式渲染，仅由窗口决定标签方向；输入实体仍归原编辑器持有。
+/// The field value is rendered in a retained manner, with the direction of the label determined solely by the window. The input entities remain owned by the original editor.
 #[derive(IntoElement)]
 pub(super) struct EditorField {
     label: SharedString,
@@ -64,7 +64,7 @@ pub(super) struct EditorField {
 }
 
 impl EditorField {
-    /// 标签与控件作为一组进入布局，让不同协议复用相同对齐轴及窄窗退化规则。
+    /// Tags and controls are grouped together in the layout, allowing different protocols to reuse the same alignment axes and narrow window degradation rules.
     pub(super) fn new(
         label: impl Into<SharedString>,
         input: impl IntoElement,
@@ -80,7 +80,7 @@ impl EditorField {
         }
     }
 
-    /// 每行持有自己的焦点范围，确保 Tab 到屏外字段时只滚动该字段所属正文。
+    /// Each row has its own focus range. This ensures that when the cursor moves to fields located outside the screen, only the text within those fields will be scrolled.
     /// @author kongweiguang
     pub(super) fn reveal_in(
         mut self,
@@ -93,7 +93,7 @@ impl EditorField {
 }
 
 impl RenderOnce for EditorField {
-    /// 分类菜单释放侧栏空间后仍保留横排标签，只有窄到容不下地址与端口时才堆叠字段。
+    /// Even after freeing up space in the sidebar, the horizontal labels are still retained. Fields are only stacked when there isn’t enough space to display both the address and port simultaneously.
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let compact = compact_editor(window);
         let stacked =
@@ -134,7 +134,7 @@ impl RenderOnce for EditorField {
     }
 }
 
-/// 复用同一焦点范围机制包裹没有标签列的按钮行，例如传输开关与串口设备候选。
+/// Use the same focus-range mechanism to enclose buttons that do not have labels. For example, buttons related to transmission switches and serial port devices should be enclosed in this manner.
 /// @author kongweiguang
 #[derive(IntoElement)]
 pub(super) struct EditorFocusReveal {
@@ -145,7 +145,7 @@ pub(super) struct EditorFocusReveal {
 }
 
 impl EditorFocusReveal {
-    /// 显式接收正文滚动句柄和稳定身份，避免跨编辑器复用焦点订阅。
+    /// Explicitly receive the handle of the text scrolling and maintain a stable identity, avoiding cross-editor reuse of focus subscriptions.
     /// @author kongweiguang
     pub(super) fn new(
         content: impl IntoElement,
@@ -160,7 +160,7 @@ impl EditorFocusReveal {
         }
     }
 
-    /// 提供稳定的可观测行标识，生产结构不另建测试专用状态接口。
+    /// Provide stable and observable row identifiers. No separate state interfaces are required for testing purposes in the production architecture.
     /// @author kongweiguang
     pub(super) fn debug_selector(mut self, selector: impl Into<SharedString>) -> Self {
         self.debug_selector = Some(selector.into());
@@ -168,7 +168,7 @@ impl EditorFocusReveal {
     }
 }
 
-/// 一份编辑器作用域显式携带正文句柄，字段 key 再叠加协议项或跳板的稳定身份。
+/// The editor's scope explicitly carries the text handle, and the field key is further supplemented with protocol items or a stable identity for redirection.
 /// @author kongweiguang
 #[derive(Clone)]
 pub(super) struct EditorFieldScope {
@@ -177,7 +177,7 @@ pub(super) struct EditorFieldScope {
 }
 
 impl EditorFieldScope {
-    /// 每个编辑器实例使用独立前缀，避免 keyed focus state 跨弹窗或跳板复用。
+    /// Each editor instance uses a unique prefix, ensuring that the keyed focus state is not reused across different windows or proxies.
     /// @author kongweiguang
     pub(super) fn new(scroll: ScrollHandle, prefix: impl Into<SharedString>) -> Self {
         Self {
@@ -186,13 +186,13 @@ impl EditorFieldScope {
         }
     }
 
-    /// label 仅作同作用域行区分；重复控件需由调用者提供实体 ID 作为额外 scope。
+    /// The “label” element is used solely for distinguishing between rows within the same scope. For repeated controls, the caller needs to provide a unique identifier as an additional scope parameter.
     /// @author kongweiguang
     pub(super) fn identity(&self, field: impl AsRef<str>) -> SharedString {
         format!("{}:{}", self.prefix, field.as_ref()).into()
     }
 
-    /// 非标签控件也可沿用同一焦点状态，按钮簇通过独立身份成为一个可滚入区域。
+    /// Non-label controls can also maintain the same focus state. Button clusters, due to their independent identity, can be treated as part of a scrollable area.
     /// @author kongweiguang
     pub(super) fn wrap(
         &self,
@@ -202,7 +202,7 @@ impl EditorFieldScope {
         EditorFocusReveal::new(content, self.scroll.clone(), self.identity(identity))
     }
 
-    /// 为每个表单控件行分配 stable key 与同一正文滚动句柄。
+    /// Assign a stable key to each form control row, along with the same text scroll handle.
     /// @author kongweiguang
     pub(super) fn scroll(&self) -> ScrollHandle {
         self.scroll.clone()
@@ -210,7 +210,7 @@ impl EditorFieldScope {
 }
 
 impl RenderOnce for EditorFocusReveal {
-    /// keyed state 随行身份复用；仅在焦点行越出正文视口时按真实 bounds 做最小滚动。
+    /// The keyed state uses the accompanying identity for reuse; only when the focus row exceeds the main text viewport, the actual bounds are used for minimal scrolling.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.identity, cx, |window, cx| {
             FieldRevealState::new(self.scroll, window, cx)
@@ -231,7 +231,7 @@ impl RenderOnce for EditorFocusReveal {
     }
 }
 
-/// 单行订阅只记录所属行 bounds，避免逐个输入实体维护重复生命周期与控件清单。
+/// Single-row subscriptions only record the bounds of the corresponding rows, eliminating the need to manually enter entities one by one to maintain duplicate lifecycle information and control lists.
 /// @author kongweiguang
 struct FieldRevealState {
     focus_handle: FocusHandle,
@@ -241,7 +241,7 @@ struct FieldRevealState {
 }
 
 impl FieldRevealState {
-    /// 首帧测量前 bounds 无效时跳过；后续焦点变化读取最近一帧的真实行位置。
+    /// Skip the first frame if the bounds values are invalid before measurement begins. For subsequent frame updates, the actual row position from the most recent frame will be used.
     /// @author kongweiguang
     fn new(scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle().tab_stop(false);
@@ -256,8 +256,11 @@ impl FieldRevealState {
         }
     }
 
-    /// 保留当前可见位置；越界时最小移动，过高多行字段按顶部对齐且 offset 始终受限。
-    /// 焦点回调在绘制中触发，只有 offset 真正改变才将 refresh 延后到下一帧。
+    /// The current visible position is retained. When the position exceeds the boundaries, the
+    /// minimum movement distance is applied. Fields that are too high are aligned to the top of the
+    /// screen, and the offset is always limited. The focus callback is triggered during the drawing
+    /// process. Only when the offset actually changes will the refresh action be postponed to the
+    /// next frame.
     /// @author kongweiguang
     fn reveal_focused_row(&mut self, window: &mut Window) {
         let Some(row) = self.bounds else { return };

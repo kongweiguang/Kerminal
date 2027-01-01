@@ -1,6 +1,6 @@
 #![cfg(feature = "right-rail-acceptance")]
 
-//! 固定右栏 SSH 隧道验收桥；每次调用都重新绑定活动 fixture pane。
+//! The right rail contains the SSH tunnel acceptance bridge. Each time it is called, the active fixture pane needs to be re-bound.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use crate::features::operations::{OperationsView, proxy_panel::ProxyCurrentSessi
 use super::RootView;
 
 impl RootView {
-    /// 读取实际 Ports 面板的忙碌和恢复动作，仍核对原 fixture 的 session 与 generation。
+    /// Read the status of active and recovered ports on the Ports panel. Still need to verify the sessions and generations associated with the original fixture.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_proxy_action(
@@ -42,7 +42,7 @@ impl RootView {
             .right_rail_acceptance_proxy_action(expected, forward_id, binding, cx)
     }
 
-    /// 只检查生产列表是否真正进入 Loading；测试不伪造或注入刷新状态。
+    /// Only check whether the production list has actually entered the “Loading” state. The test does not involve any fake operations or attempts to manipulate the refresh status.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_loading(
@@ -62,7 +62,7 @@ impl RootView {
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())
     }
 
-    /// 只在原 fixture 的生产表单中设置可恢复的无效输入，返回真实 Input 标识供几何核对。
+    /// Only those recoverable invalid inputs are set in the production form of the original fixture. The actual Input value is returned for verification by the geometry system.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_invalid_forward_port(
@@ -77,7 +77,7 @@ impl RootView {
         })
     }
 
-    /// 每次校验前清空旧 toast，以证明新反馈来自当前表单动作。
+    /// Before each verification, clear the old toast messages to ensure that the new feedback actually comes from the current form action.
     ///
     /// @author kongweiguang
     pub fn clear_right_rail_acceptance_forward_form_status(
@@ -93,7 +93,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 反馈和表单都必须归属于当前 fixture；不能把后台其它面板的提示当成本次校验结果。
+    /// Both feedback and form submissions must be associated with the current fixture. Do not consider the prompts displayed on other backend panels as part of this verification process.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_form_status(
@@ -104,7 +104,7 @@ impl RootView {
         Ok(self.status.as_ref().map(ToString::to_string))
     }
 
-    /// 验收允许在该弹层打开时读写原视图，但拒绝切换到其他确认或会话。
+    /// Acceptance allows reading and writing of the original view when the popover is opened, but switching to other confirmations or sessions is not allowed.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_forward_form_view(
@@ -132,7 +132,7 @@ impl RootView {
         Ok(view)
     }
 
-    /// 将代理投影限定到仍活动的 fixture pane；原隧道删除后也保留对同一 binding 的核对能力。
+    /// The proxy projection is limited to the still-active fixture pane. Even after the original tunnel is removed, the ability to check the same binding remains intact.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_proxy_session(
@@ -175,7 +175,7 @@ impl RootView {
         Ok(state)
     }
 
-    /// 测试读回只检查当前 fixture 的右下角反馈，防止复用前一次操作的残留消息。
+    /// The read-back test only checks the feedback in the lower-right corner of the current fixture, to prevent the reuse of residual messages from previous operations.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_status(
@@ -186,7 +186,7 @@ impl RootView {
         Ok(self.status.as_ref().map(ToString::to_string))
     }
 
-    /// 隔离 fixture 执行动作前清除旧反馈，确保新 toast 来自该次菜单操作。
+    /// Before performing any actions, the isolation fixture clears any old feedback to ensure that the new toast results are indeed caused by this specific menu operation.
     ///
     /// @author kongweiguang
     pub fn clear_right_rail_acceptance_forward_status(
@@ -200,7 +200,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 检查 shell 探针执行后的真实提示符状态，不能借旧投影提交下一次验收操作。
+    /// Check the actual prompt status after the shell probe executes. It is not possible to use the old projection for the next acceptance operation.
     ///
     /// @author kongweiguang
     pub fn refresh_right_rail_acceptance_proxy(
@@ -213,7 +213,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 只读取原 fixture 窗格可见网格，供验收判断受管命令是否污染终端显示。
+    /// Only the grid visible in the original fixture panel is read, to determine whether the commands processed have contaminated the terminal display during acceptance testing.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_terminal_text(
@@ -241,7 +241,7 @@ impl RootView {
             }))
     }
 
-    /// 通过当前活动 fixture SSH pane 的生产表单创建精确配置的四类隧道。
+    /// By using the production form in the current active fixture’s SSH panel, four types of tunnels with precise configurations can be created.
     ///
     /// @author kongweiguang
     pub fn create_right_rail_acceptance_forward(
@@ -261,7 +261,7 @@ impl RootView {
         })
     }
 
-    /// 从当前 fixture host 的生产转发清单回读保存配置的稳定 ID。
+    /// Read-back the stable ID of the saved configuration from the production forwarding list of the current fixture host.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_id(
@@ -282,7 +282,7 @@ impl RootView {
             .right_rail_acceptance_forward_id(expected)
     }
 
-    /// 只对完整配置和稳定 ID 同时匹配的 fixture 定义调用正式启动动作。
+    /// Only those fixture definitions that match both the complete configuration requirements and the stable ID will be called to execute the corresponding actions.
     ///
     /// @author kongweiguang
     pub fn start_right_rail_acceptance_forward(
@@ -302,7 +302,7 @@ impl RootView {
         })
     }
 
-    /// 当前状态只从活动 Ports 面板绑定的 fixture host 生产清单回读。
+    /// The current status is only read-back from the production list of the fixture host bound to the Active Ports panel.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_state(
@@ -324,7 +324,7 @@ impl RootView {
             .right_rail_acceptance_forward_state(expected, forward_id)
     }
 
-    /// 状态只有来自同一 fixture 配置及 ID 时才可结束等待。
+    /// The status can only be changed after it comes from the same fixture configuration and has the same ID.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_state_ready(
@@ -340,7 +340,7 @@ impl RootView {
         )
     }
 
-    /// 停止时复核原配置和 ID，覆盖活动或失败的同一运行实例。
+    /// Upon termination, the original configuration and ID will be reviewed. This process will override any active or failed running instances.
     ///
     /// @author kongweiguang
     pub fn stop_right_rail_acceptance_forward(
@@ -360,7 +360,7 @@ impl RootView {
         })
     }
 
-    /// 删除必须经过生产确认入口，测试同样冻结原配置和稳定 ID。
+    /// Deletion must be confirmed through the production environment. Testing also requires freezing the original configuration and stabilizing the IDs.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_forward_delete(
@@ -382,7 +382,7 @@ impl RootView {
         })
     }
 
-    /// 确认弹层在 Root 挂载期间仍可回读原视图，不受新操作的弹层互斥门禁阻挡。
+    /// Confirm that the popover can still be read-back during the Root mount process, and that it is not blocked by the new operation’s popover gate.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_delete_confirmation_ready(
@@ -412,7 +412,7 @@ impl RootView {
             .right_rail_acceptance_forward_delete_confirmation_ready(expected, forward_id)
     }
 
-    /// 取消走生产关闭动作，随后由测试回读原定义仍然存在且未执行删除。
+    /// Cancel the production shutdown action, and then perform the read-back of the original definition, which still exists and has not been deleted.
     ///
     /// @author kongweiguang
     pub fn cancel_right_rail_acceptance_forward_delete(
@@ -436,7 +436,7 @@ impl RootView {
         })
     }
 
-    /// 只有同一稳定 ID 的停止定义和已打开的确认可提交生产删除动作。
+    /// Only those stop definitions and confirmation actions with the same stable ID can be submitted for deletion from the production environment.
     ///
     /// @author kongweiguang
     pub fn delete_right_rail_acceptance_forward(
@@ -458,7 +458,7 @@ impl RootView {
         })
     }
 
-    /// 只在当前 fixture host 的 Ready 清单不含本轮 ID 和唯一名称时确认删除完成。
+    /// Deletion will be confirmed only when the Ready list of the current fixture host contains neither this ID nor a unique name.
     ///
     /// @author kongweiguang
     pub fn right_rail_acceptance_forward_deleted(
@@ -480,7 +480,7 @@ impl RootView {
             .right_rail_acceptance_forward_deleted(expected, forward_id)
     }
 
-    /// 每个写入动作重核验 Ports 面板、Root 确认所有者和活动 fixture pane。
+    /// Each write operation requires re-validation of the Ports panel, as well as confirmation by the Root node regarding the ownership and status of the relevant fixtures.
     ///
     /// @author kongweiguang
     fn validate_right_rail_acceptance_forward_fixture(
@@ -504,7 +504,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 状态读取只等待活动 Ports 工具和明确 fixture binding，不投递到其它 pane。
+    /// State reading only processes tasks related to active ports and proper fixture bindings. No data is sent to other panels.
     ///
     /// @author kongweiguang
     fn right_rail_acceptance_forward_fixture_ready(

@@ -1,10 +1,10 @@
-//! 右栏预览的 Fill 门禁与 trim 后命令正文规则。
+//! The Fill function in the right rail and the rules for the command text after trimming.
 //!
 //! @author kongweiguang
 
 use super::{terminal_fill_command_is_multiline, terminal_fill_command_is_valid};
 
-/// 首尾空白按应用层 trim 语义移除，行内 Tab 不改变单行命令的可填入状态。
+/// If a line starts or ends with blanks, it will be removed according to the trimming semantics at the application level. Changing the tab character within a line does not affect the availability of that line for further commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -15,7 +15,7 @@ fn terminal_fill_gate_matches_trimmed_single_line_rules() {
     assert!(!terminal_fill_command_is_valid("echo first\r\necho second"));
 }
 
-/// 仅 trim 后正文的 CR/LF 触发与 main 相同的多行提示。
+/// Only when the CR/LF characters in the main text are adjusted, will the same multi-line prompts as those in the main text be displayed.
 ///
 /// @author kongweiguang
 #[test]

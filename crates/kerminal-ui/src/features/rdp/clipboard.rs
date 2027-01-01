@@ -1,4 +1,4 @@
-//! RDP 剪贴板异步读写、回声抑制和短暂反馈。
+//! Asynchronous RDP clipboard read/write, echo suppression, and transient feedback.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_application::{
 
 use super::{RdpSessionView, RdpViewPhase};
 
-/// 系统剪贴板操作跨 await 串行，等待者按首次轮询顺序排队且可随时取消。
+/// System clipboard operations serialize across awaits; waiters queue in first-poll order and can cancel at any time.
 #[derive(Default)]
 pub(super) struct ClipboardLock {
     state: Mutex<ClipboardLockState>,
@@ -43,7 +43,7 @@ pub(super) struct ClipboardLockGuard<'a> {
 }
 
 impl ClipboardLock {
-    /// 短暂持有同步锁保护队列；等待系统剪贴板时不会阻塞执行器线程。
+    /// A synchronous lock held briefly guards the queue; waiting on the system clipboard never blocks executor threads.
     pub(super) fn lock(&self) -> ClipboardLockFuture<'_> {
         ClipboardLockFuture {
             lock: self,
@@ -51,7 +51,7 @@ impl ClipboardLock {
         }
     }
 
-    /// 队列不包含外部数据，意外 panic 后仍可取回状态并让等待者继续。
+    /// The queue contains no external data, so state can still be recovered after an unexpected panic and waiters can continue.
     fn state(&self) -> MutexGuard<'_, ClipboardLockState> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
@@ -60,7 +60,7 @@ impl ClipboardLock {
 impl<'a> Future for ClipboardLockFuture<'a> {
     type Output = ClipboardLockGuard<'a>;
 
-    /// 已排队任务只能从队首取得锁，重新轮询时更新其执行器唤醒句柄。
+    /// A queued task may only acquire the lock at the queue head; re-polling updates its executor wake handle.
     fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         let mut state = this.lock.state();
@@ -98,7 +98,7 @@ impl<'a> Future for ClipboardLockFuture<'a> {
 }
 
 impl Drop for ClipboardLockFuture<'_> {
-    /// 被取消的队首不能占据空闲锁；移除后在同步锁外唤醒下一位。
+    /// A cancelled queue head must not occupy the idle lock; after removal the next waiter is woken outside the synchronous lock.
     fn drop(&mut self) {
         let Some(waiter) = self.waiter.take() else {
             return;
@@ -127,7 +127,7 @@ impl Drop for ClipboardLockFuture<'_> {
 }
 
 impl Drop for ClipboardLockGuard<'_> {
-    /// 释放与选择队首在同一临界区内完成，唤醒则放在临界区外避免重入。
+    /// Releasing and selecting the queue head happen in the same critical section; waking happens outside it to avoid reentrancy.
     fn drop(&mut self) {
         let wake = {
             let mut state = self.lock.state();
@@ -140,12 +140,12 @@ impl Drop for ClipboardLockGuard<'_> {
     }
 }
 
-/// 只保留小型摘要，避免视图长期持有可能很大的图片和文件列表。
+/// Only small digests are kept, so the view never holds potentially large images or file lists long-term.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RdpClipboardDigest(u64);
 
 impl RdpClipboardDigest {
-    /// 文件按路径排序以消除系统枚举顺序差异；计算在后台进行，不读取文件元数据。
+    /// Files are sorted by path to eliminate system enumeration order differences; hashing runs in the background without reading file metadata.
     fn of(content: &RdpClipboardContent) -> Self {
         let mut hasher = DefaultHasher::new();
         match content {
@@ -167,7 +167,7 @@ impl RdpClipboardDigest {
         Self(hasher.finish())
     }
 
-    /// Windows 全局剪贴板内存可能多于原始 PNG 长度，只对 IEND 结束前的字节计算回声摘要。
+    /// Windows global clipboard memory may exceed the original PNG length; the echo digest is computed only over bytes up to the IEND terminator.
     fn png_payload(bytes: &[u8]) -> &[u8] {
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return bytes;
@@ -193,14 +193,14 @@ impl RdpClipboardDigest {
     }
 }
 
-/// 远端事件保留原始数量，用于文件准备成功后的准确反馈。
+/// Remote events keep the original count, used for accurate feedback after file preparation succeeds.
 pub(super) enum RemoteClipboard {
     Text(String),
     Image(Arc<[u8]>),
     Files { count: usize, paths: Vec<PathBuf> },
 }
 
-/// 视图拥有当前代次，锁跨重连保留，避免旧写入与新写入并发覆盖系统剪贴板。
+/// The view owns the current generation and the lock survives reconnects, so old writes never race new writes over the system clipboard.
 pub(super) struct ClipboardState {
     generation: u64,
     epoch: u64,
@@ -215,7 +215,7 @@ pub(super) struct ClipboardState {
 }
 
 impl Default for ClipboardState {
-    /// 异步读写共用锁，但不把剪贴板内容或任务所有权泄露到其他视图。
+    /// Async reads and writes share the lock without leaking clipboard contents or task ownership to other views.
     fn default() -> Self {
         Self {
             generation: 0,
@@ -233,14 +233,14 @@ impl Default for ClipboardState {
 }
 
 impl RdpSessionView {
-    /// 失焦时撤销未完成的读取与键盘队列，避免迟到结果重新按下远端按键。
+    /// On blur, revoke pending reads and the keyboard queue so late results never re-press remote keys.
     pub(super) fn cancel_clipboard_read(&mut self) {
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.pending_keys = None;
         self.clipboard.sync_after_write = false;
     }
 
-    /// 拖放已改变远端剪贴板；作废旧读取并重新驱动已排队的粘贴，保留远端写入。
+    /// Drag-and-drop already changed the remote clipboard; stale reads are invalidated and queued pastes re-driven while remote writes are preserved.
     pub(in crate::features::rdp) fn invalidate_clipboard_digest(&mut self, cx: &mut Context<Self>) {
         self.clipboard.digest = None;
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
@@ -249,7 +249,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 重连和关闭清除可见反馈及摘要；已开始的系统写入仍由执行器等待收尾。
+    /// Reconnect and close clear visible feedback and digests; in-progress system writes are still awaited to completion by the executor.
     pub(super) fn reset_clipboard(&mut self) {
         self.cancel_clipboard_read();
         self.clipboard.epoch = self.clipboard.epoch.wrapping_add(1);
@@ -259,12 +259,12 @@ impl RdpSessionView {
         self.clipboard.notice_generation = self.clipboard.notice_generation.wrapping_add(1);
     }
 
-    /// 只向画布提供短提示的只读副本，状态和计时仍归视图所有。
+    /// Only a read-only copy of the short hint is handed to the canvas; state and timing stay owned by the view.
     pub(in crate::features::rdp) fn clipboard_message(&self) -> Option<SharedString> {
         self.clipboard.notice.clone()
     }
 
-    /// 状态浮层绝对定位并按代次自动消失，不改变画布或工具栏尺寸。
+    /// The status overlay is absolutely positioned and auto-dismisses by generation, without changing canvas or toolbar size.
     pub(in crate::features::rdp) fn clipboard_notice(
         &mut self,
         message: impl Into<SharedString>,
@@ -289,7 +289,7 @@ impl RdpSessionView {
         .detach();
     }
 
-    /// 粘贴先等待异步读取；期间所有键盘事件排队，保持 Ctrl 和 V 的原始顺序。
+    /// Paste waits for the asynchronous read first; all keyboard events queue meanwhile, preserving the original order of Ctrl and V.
     pub(in crate::features::rdp) fn sync_clipboard_for_paste(&mut self, cx: &mut Context<Self>) {
         if !self.is_connected() || self.session.is_none() {
             return;
@@ -303,7 +303,7 @@ impl RdpSessionView {
         self.sync_clipboard(cx);
     }
 
-    /// 只延迟键盘输入；有界队列溢出时释放修饰键并取消粘贴，避免远端卡键。
+    /// Only keyboard input is delayed; on bounded-queue overflow the modifiers are released and the paste cancelled, avoiding stuck remote keys.
     pub(super) fn queue_paste_input(
         &mut self,
         command: &RdpInputCommand,
@@ -338,7 +338,7 @@ impl RdpSessionView {
         true
     }
 
-    /// 读取经共享执行器和锁进行，代次同时隔离新读取、断开及新会话。
+    /// Reads go through the shared executor and lock, and the generation also isolates newer reads, disconnects, and new sessions.
     pub(in crate::features::rdp) fn sync_clipboard(&mut self, cx: &mut Context<Self>) {
         if !self.is_connected() || self.session.is_none() {
             return;
@@ -393,7 +393,7 @@ impl RdpSessionView {
         .detach();
     }
 
-    /// 无平台端口时仅处理 GPUI 文本，不要求测试宿主访问系统剪贴板。
+    /// Without platform ports only GPUI text is handled; test hosts are not required to access the system clipboard.
     fn publish_clipboard(&mut self, content: Option<RdpClipboardContent>, cx: &mut Context<Self>) {
         if let Some(content) = content {
             let digest = RdpClipboardDigest::of(&content);
@@ -403,7 +403,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 只有发送成功才记住摘要，否则下次操作仍能重试。
+    /// The digest is remembered only when the send succeeds, so the next operation can still retry.
     fn publish_digest(
         &mut self,
         content: RdpClipboardContent,
@@ -432,7 +432,7 @@ impl RdpSessionView {
         self.finish_paste(cx);
     }
 
-    /// 同步完成后依次投递等待中的键盘事件，不让粘贴早于剪贴板更新。
+    /// After synchronization completes, queued keyboard events are delivered in order, so the paste never precedes the clipboard update.
     fn finish_paste(&mut self, cx: &mut Context<Self>) {
         if let Some(commands) = self.clipboard.pending_keys.take() {
             for command in commands {
@@ -441,7 +441,7 @@ impl RdpSessionView {
         }
     }
 
-    /// 读取或发送失败时不把旧内容当作新的粘贴结果，修饰键仍须释放。
+    /// When read or send fails, old content is never treated as the new paste result; modifiers must still be released.
     fn clipboard_error(&mut self, error: AppError, cx: &mut Context<Self>) {
         if self.clipboard.pending_keys.is_some()
             && let Err(release_error) = self.release_capture()
@@ -457,7 +457,7 @@ impl RdpSessionView {
         );
     }
 
-    /// 握手期间也可能收到远端剪贴板；终态和关闭中的句柄不能继续写系统。
+    /// Remote clipboard events can also arrive during handshake; handles in terminal or closing states must not write to the system.
     fn accepts_remote_clipboard(&self) -> bool {
         !self.is_closing()
             && self.session.is_some()
@@ -474,7 +474,7 @@ impl RdpSessionView {
             )
     }
 
-    /// 远端数据使在途读取失效；串行发布确保后到的远端内容最终获胜。
+    /// Remote data invalidates in-flight reads; serialized publishing ensures later remote content ultimately wins.
     pub(super) fn receive_clipboard(&mut self, content: RemoteClipboard, cx: &mut Context<Self>) {
         if !self.accepts_remote_clipboard() {
             return;
@@ -485,7 +485,7 @@ impl RdpSessionView {
         self.write_next_clipboard(cx);
     }
 
-    /// GPUI 文本立即发布；图片和文件通过应用执行器串行写入系统。
+    /// GPUI text is published immediately; images and files are written to the system serially through the application executor.
     fn write_next_clipboard(&mut self, cx: &mut Context<Self>) {
         if self.clipboard.writing || !self.accepts_remote_clipboard() {
             return;

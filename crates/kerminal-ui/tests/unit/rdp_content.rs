@@ -1,10 +1,10 @@
-//! RDP 标签持久状态只包含可恢复的非秘密偏好。
+//! The RDP tag’s persistent state only includes non-secret preferences that can be restored.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 首次打开的瞬时标记可读取，但无论取值如何都不能写回工作区快照。
+/// The instant markers created when the workspace is opened can be read, but no matter what the value is, they cannot be written back to the workspace snapshot.
 #[test]
 fn rdp_saved_state_never_serializes_auto_connect_or_unknown_secrets() {
     let state: RdpSavedState = serde_json::from_value(serde_json::json!({
@@ -25,7 +25,7 @@ fn rdp_saved_state_never_serializes_auto_connect_or_unknown_secrets() {
     );
 }
 
-/// 旧恢复快照没有瞬时标记时必须保持空闲，并保持原生缩放偏好。
+/// The old recovery snapshot must remain idle without any instant markers, and should maintain its native scaling preferences.
 #[test]
 fn rdp_saved_state_cold_restore_defaults_to_no_auto_connect() {
     let state: RdpSavedState = serde_json::from_value(serde_json::json!({

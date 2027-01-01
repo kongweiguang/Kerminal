@@ -1,10 +1,10 @@
-//! 应用配色单选组的稳定枚举映射。
+//! Stable enumeration mapping for the color selection group in applications.
 //!
 //! @author kongweiguang
 
 use super::{AppColorScheme, color_scheme_name};
 
-/// 展示名称与配置身份使用同一枚举顺序，避免点击与保存映射到不同色板。
+/// The display name follows the same enumeration order as the configured identity names. This ensures that clicks and saves are not mapped to different color palettes.
 ///
 /// @author kongweiguang
 #[test]

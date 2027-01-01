@@ -1,4 +1,4 @@
-//! 宿主容器列表、分组投影、搜索筛选与统一容器行渲染。
+//! Host container list, grouped projections, search filtering, and unified container row rendering.
 //!
 //! @author kongweiguang
 
@@ -40,7 +40,7 @@ use super::{
     header_icon_button,
 };
 
-/// 宿主列表只展示当前 binding/runtime 的数据；顶栏与筛选保持紧凑对齐且不插入绿条抖动。
+/// The host list only displays data related to the current binding/runtime. The top bar and filters are arranged in a compact layout, without any green bars indicating jitter.
 ///
 /// @author kongweiguang
 pub(super) fn render_host_list(
@@ -622,7 +622,7 @@ pub(super) fn render_host_list(
     .into_any_element()
 }
 
-/// 统一渲染“刷新/重试 + 切换另一运行时”恢复按钮组，避免错误态与空态重复拼接。
+/// Unify the "refresh/repeat + switch to another runtime" recovery button group, to avoid duplicate combinations of error states and empty states.
 ///
 /// @author kongweiguang
 fn render_host_runtime_recovery_actions(
@@ -671,7 +671,7 @@ fn render_host_runtime_recovery_actions(
         .into_any_element()
 }
 
-/// 无可用快照且读取失败时展示清晰错误原因，并提供重试与切换另一运行时的直接恢复入口。
+/// When no snapshot is available and the read operation fails, the exact reason for the error will be displayed. Additionally, direct access to retry the operation or switch to another runtime for recovery is provided.
 ///
 /// @author kongweiguang
 fn render_host_read_error_state(
@@ -706,7 +706,7 @@ fn render_host_read_error_state(
     .into_any_element()
 }
 
-/// 尚无快照且查询被取消时展示可重试的结构化空态。
+/// When there is no snapshot and the query is canceled, a structured empty state that can be retried is displayed.
 ///
 /// @author kongweiguang
 fn render_host_cancelled_state(
@@ -740,7 +740,7 @@ fn render_host_cancelled_state(
     .into_any_element()
 }
 
-/// 区分无匹配筛选与运行时确实无容器两类空态，分别给出清除筛选或刷新/切运行时入口。
+/// It is necessary to distinguish between two states: those with no matching filters, and those where there are indeed no containers available at runtime. In the latter case, it’s appropriate to clear the filters or refresh/rise the runtime entries accordingly.
 ///
 /// @author kongweiguang
 fn render_host_empty_state(
@@ -804,7 +804,7 @@ fn render_host_empty_state(
     .into_any_element()
 }
 
-/// 列表可能因状态刷新重新排序，控件身份必须随完整项目而不是行序号移动。
+/// The list may be reordered due to updates related to the status. The identity of each control should remain consistent, regardless of whether it moves along with the row numbers or not.
 ///
 /// @author kongweiguang
 pub(super) fn compose_project_element_key(target: &ComposeProjectTarget) -> String {
@@ -820,7 +820,7 @@ pub(super) fn compose_project_element_key(target: &ComposeProjectTarget) -> Stri
     )
 }
 
-/// 按搜索词与停止容器开关筛选已保留的 Compose 项目，支持匹配项目名、工作目录和配置路径。
+/// Filter the retained Compose projects based on the search terms and stop/start options. It is possible to match the project name, working directory, and configuration paths.
 ///
 /// @author kongweiguang
 pub(super) fn filter_compose_projects(
@@ -849,7 +849,7 @@ pub(super) fn filter_compose_projects(
         .collect()
 }
 
-/// 按 Compose、状态与平铺模式投影分组，完整 Compose target 才能进入项目详情。
+/// Projections are grouped based on the Compose method, status, and tiling mode. Only when the Compose target is complete can it be displayed in the project details page.
 ///
 /// @author kongweiguang
 fn host_container_groups(
@@ -924,7 +924,7 @@ fn host_container_groups(
     }
 }
 
-/// 选择器显式继承工具栏文字尺度，避免 Kit 紧凑按钮覆盖共享密度和界面缩放。
+/// The selector explicitly inherits the toolbar’s text scaling behavior, ensuring that the compacted button layout does not override the shared density and interface scaling settings.
 ///
 /// @author kongweiguang
 fn container_selector_label(label: impl Into<SharedString>, theme: ThemeTokens) -> AnyElement {
@@ -940,8 +940,10 @@ fn container_selector_label(label: impl Into<SharedString>, theme: ThemeTokens) 
         .into_any_element()
 }
 
-/// 顶部摘要始终基于权威快照与已保留 Compose 项目计算，与当前列表分组方式彻底解耦。
-/// 筛选生效时在前缀标明匹配数与总数，保持所有分组口径一致。
+/// The top summary is always based on authoritative snapshots and calculated for retained Compose
+/// projects, completely decoupled from the current list grouping method. When filters are applied,
+/// the number of matches and the total number are indicated in the prefix, ensuring consistency
+/// across all groups.
 ///
 /// @author kongweiguang
 pub(super) fn container_summary(
@@ -1010,7 +1012,7 @@ pub(super) fn container_summary(
     parts.join(" · ")
 }
 
-/// 固定宿主列表的 Compose/独立容器分区头采用轻量无框层级，避免与列表卡片形成双重套框。
+/// The Compose/independent container partition headers that store the fixed host list use a lightweight, frame-free layout to avoid creating double frames with the list cards.
 ///
 /// @author kongweiguang
 fn container_section_heading(
@@ -1050,7 +1052,7 @@ fn container_section_heading(
         .into_any_element()
 }
 
-/// 状态/平铺分组标题沿用轻量化扫描层级，只显示当前分组内的运行数和总数。
+/// The title of each group/panel follows the hierarchical structure of lightweight scanning. Only the number of processes currently running and the total number of instances within that group are displayed.
 ///
 /// @author kongweiguang
 pub(super) fn container_group_heading(
@@ -1094,7 +1096,7 @@ pub(super) fn container_group_heading(
         .into_any_element()
 }
 
-/// 计算容器行主副标题；项目容器优先显示 Compose service 名并在副标题去重，避免容器名重复出现。
+/// Calculate the main and subheadings for each container. For project containers, prioritize displaying the name of the Compose service in the subheading, to avoid duplicate container names.
 ///
 /// @author kongweiguang
 pub(super) fn container_row_titles(
@@ -1133,8 +1135,10 @@ pub(super) fn container_row_titles(
     (primary, secondary)
 }
 
-/// 容器行统一主动作（运行中→进终端 / 已停止→启动）与更多菜单及取消按钮，列表与 Compose 项目保持一致。
-/// 去掉彩色圆点+大胶囊重复表达，保留语义状态点 + 副行文字状态与完整 Tooltip。
+/// The container row integrates active actions (running → entering terminal / stopped → starting),
+/// as well as additional menu options and cancel buttons. The list is consistent with the Compose
+/// items. The redundant representation of colored dots and large capsules has been removed, and
+/// semantic status indicators along with detailed Tooltips are retained.
 ///
 /// @author kongweiguang
 pub(super) fn render_host_container_row(

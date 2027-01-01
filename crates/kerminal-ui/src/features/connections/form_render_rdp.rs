@@ -1,11 +1,11 @@
-//! RDP 客户端模式、显示设置与共享目录控件。
+//! RDP client mode, display settings, and sharing directory controls.
 //!
 //! @author kongweiguang
 
 use super::*;
 use gpui_kit::{base::TestSupportExt as _, component::tooltip::Tooltip};
 
-/// 模式由编辑器持有；切换时撤销旧探测和可能迟到的目录选择回执。
+/// The mode is held by the editor. When switching modes, any previous detections and possibly delayed notifications related to directory selections will be canceled.
 /// @author kongweiguang
 pub(super) fn render_rdp_client_mode(
     editor: &HostEditor,
@@ -76,7 +76,7 @@ pub(super) fn render_rdp_client_mode(
         )
 }
 
-/// 显示模式互斥，宽高分别定位错误；全屏禁用尺寸草稿，成对校验仍由应用层执行。
+/// Display mode is mutually exclusive; incorrect positioning of width and height. Full-screen mode disables the use of draft sizes. Pair verification still occurs at the application layer.
 ///
 /// @author kongweiguang
 pub(super) fn render_rdp_display(
@@ -169,7 +169,7 @@ pub(super) fn render_rdp_display(
         .when(embedded, |section| section.child(render_rdp_shared_folders(editor, disabled, theme, cx)))
 }
 
-/// 共享目录按名称保持控件身份，切换只读与移除都直接更新当前协议草稿。
+/// Shared directories maintain their ownership based on their names. Changing the status to “read-only” or removing a directory will directly update the current draft protocol.
 /// @author kongweiguang
 fn render_rdp_shared_folders(
     editor: &HostEditor,

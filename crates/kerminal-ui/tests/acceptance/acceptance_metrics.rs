@@ -1,8 +1,10 @@
 #![cfg(feature = "acceptance-metrics")]
-//! GPUI 窗口帧与隔离单字符输入的验收适配器。
+//! GPUI window frames and adapters for handling isolated character input.
 //!
-//! 原始直方图只覆盖 GPUI 的失效到平台呈现调用、窗口绘制与动画呈现间隔；
-//! 它不测量操作系统合成器、扫描输出或光子级可见延迟。
+//! The original histogram only covers the period from when the GPUI becomes ineffective until the
+//! platform initiates rendering operations, as well as the intervals between window drawing and
+//! animation rendering. It does not measure any delays related to the operating system synthesizer,
+//! scan output, or photon-level delays.
 //!
 //! @author kongweiguang
 
@@ -25,7 +27,7 @@ const MAX_TERMINAL_ECHO_PHASE_EVENTS_PER_PROBE: usize = 64;
 const TERMINAL_ECHO_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 pub const TERMINAL_ECHO_TEST_CHARACTER: &str = "x";
 
-/// Root writer ACK 与 Canvas paint 共用这一时限，避免一个阶段提前丢弃另一个阶段仍需的清理状态。
+/// The Root Writer ACK shares this time limit with the Canvas paint process. This ensures that one stage does not need to discard the cleanup operations required by another stage prematurely.
 ///
 /// @author kongweiguang
 pub const fn terminal_echo_probe_timeout() -> std::time::Duration {
@@ -34,7 +36,7 @@ pub const fn terminal_echo_probe_timeout() -> std::time::Duration {
 pub const TERMINAL_ECHO_EXPECTED_SESSIONS_ENV: &str =
     "KERMINAL_ACCEPTANCE_METRICS_TERMINAL_ECHO_EXPECTED_SESSIONS";
 
-/// expectedTotal 配置值无效时返回的稳定错误类别，不附带原始环境变量正文。
+/// The stable error category returned when the expectedTotal configuration value is invalid. No original environment variable text is provided.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,7 +44,7 @@ pub enum TerminalEchoExpectedSessionsConfigError {
     InvalidValue,
 }
 
-/// 只接受三个 workload 总会话规模；缺省保留原有无数量门禁的采样行为。
+/// Only three workload session sizes are accepted; by default, the sampling behavior of the original number of gateways is retained.
 ///
 /// @author kongweiguang
 pub fn parse_terminal_echo_expected_sessions(
@@ -57,7 +59,7 @@ pub fn parse_terminal_echo_expected_sessions(
     }
 }
 
-/// 单 ASCII 字符的验收探针只携带目标 cell，不缓存命令或终端文本。
+/// The probe for accepting a single ASCII character only carries the target cell, without caching any commands or terminal text.
 #[derive(Clone)]
 pub struct TerminalEchoProbe {
     probe_id: String,
@@ -66,7 +68,7 @@ pub struct TerminalEchoProbe {
     target: TerminalEchoTarget,
 }
 
-/// Canvas 与 writer ACK 必须关联到同一网格 cell；行列为终端 cell 坐标。
+/// The Canvas and writer ACK must be associated with the same grid cell. The row and column coordinates refer to the coordinates of the terminal cell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEchoTarget {
@@ -74,7 +76,7 @@ pub struct TerminalEchoTarget {
     pub column: u16,
 }
 
-/// Canvas 只向 registry 提供单 cell 匹配和成功 paint 的布尔证据，不传入行文本。
+/// Canvas only provides boolean indications of whether a single cell has been successfully matched and painted to the registry. It does not send any row text values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalEchoPaintObservation {
     pub target_cell_is_character: bool,
@@ -83,26 +85,26 @@ pub struct TerminalEchoPaintObservation {
     pub cursor_row: u16,
     pub cursor_column: u16,
     pub at_bottom: bool,
-    /// 与同次 paint 的几何事实一起记录，不参与探针准入或延迟边界。
+    /// Recorded together with the geometric facts of the same paint, not participating in probe admission or delay boundaries.
     pub window_active_at_paint: bool,
 }
 
 impl TerminalEchoProbe {
-    /// 暴露不包含输入正文的随机探针标识，供验收驱动记录提交状态。
+    /// The probe that does not contain the random identifier of the input text is used to record the submission status for acceptance purposes.
     ///
     /// @author kongweiguang
     pub fn probe_id(&self) -> &str {
         &self.probe_id
     }
 
-    /// 返回与随机探针绑定的输入代次，便于 Root 在发送前再次核对连接生命周期。
+    /// Returns the input generation bound to the random probe, allowing Root to verify the connection lifecycle again before sending it.
     ///
     /// @author kongweiguang
     pub fn session_generation(&self) -> u64 {
         self.session_generation
     }
 
-    /// 固定目标 cell 供 Root 请求和 Canvas paint 复用同一坐标证据。
+    /// Fixed-target cells are used for both Root requests and Canvas painting operations, allowing reuse of the same coordinate system between these processes.
     ///
     /// @author kongweiguang
     pub const fn target(&self) -> TerminalEchoTarget {
@@ -111,7 +113,7 @@ impl TerminalEchoProbe {
 }
 
 impl fmt::Debug for TerminalEchoProbe {
-    /// 调试日志只展示探针和会话关联，绝不输出合成字符或终端正文。
+    /// The debugging logs only display information related to the probe and session, and never output any combined characters or terminal text.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -125,7 +127,7 @@ impl fmt::Debug for TerminalEchoProbe {
     }
 }
 
-/// 有界 echo 路径阶段；仅覆盖 UI 可见边界，不能解释为 PTY 内部阶段。
+/// Finite echo path phase; only covers the areas visible on the UI interface. It cannot be considered as an internal PTY phase.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -154,7 +156,7 @@ pub struct TerminalEchoPhaseEvent {
     pub offset_ns: u64,
 }
 
-/// 单字符 FIFO→Canvas 实测结果；保留会话、snapshot revision 与 paint 时窗口状态，不保存绘制文本或字符。
+/// Single-character FIFO→Canvas actual results; retains session, snapshot revisions, and window state during painting, but does not save text or character rendering.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -164,16 +166,16 @@ pub struct TerminalEchoSample {
     pub session_id: String,
     pub session_generation: u64,
     pub revision: u64,
-    /// Root FIFO 入队尝试到 GPUI Canvas 实际文字绘制提交的耗时，不代表 OS 屏幕呈现延迟。
+    /// The time taken for the Root FIFO to submit actual text rendering to the GPUI Canvas does not reflect the real-time performance of the OS’s screen rendering capabilities.
     pub latency_ns: u64,
-    /// 仅记录文字实际 paint 回调时的窗口状态，不代表测量区间内始终有焦点。
+    /// It only records the window state during the actual painting process, and does not indicate that the focus remains fixed throughout the entire measurement period.
     pub window_active_at_paint: bool,
     /// Feature-only phase stamps; absent infrastructure stages are intentionally not inferred.
     pub phase_events: Vec<TerminalEchoPhaseEvent>,
     pub phase_events_dropped: u32,
 }
 
-/// 固定的 probe admission 拒绝类别；值不包含 session 文本、命令或输入正文。
+/// A fixed category for rejecting requests. The value does not include any session text, commands, or other input details.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalEchoAdmissionRejection {
@@ -211,7 +213,7 @@ pub enum TerminalEchoAdmissionRejection {
     QueueRejected,
 }
 
-/// 清理只能依赖当前 writer ACK 投影；状态未知时固定停机，不猜测或重试 Backspace。
+/// Cleanup can only be performed based on the current writer’s ACK information. When the status is unknown, the system will automatically shut down without attempting any guesses or retries.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalEchoCleanupStopReason {
@@ -225,7 +227,7 @@ pub enum TerminalEchoCleanupStopReason {
     MeasurementEndedBeforeCleanupAck,
 }
 
-/// 供报告序列化的有限 probe 状态计数；拒绝原因只存固定枚举与次数。
+/// The limited number of probes available for serialization in reports is recorded. The reasons for refusal are stored as a fixed enumeration and count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEchoProbeDiagnostics {
@@ -245,7 +247,7 @@ pub struct TerminalEchoProbeDiagnostics {
     pub startup_admission_rejections: BTreeMap<TerminalEchoAdmissionRejection, u64>,
 }
 
-/// Canvas wheel callback 的入口计数；只保留阶段和非零原始 delta 事件数，不含坐标或会话信息。
+/// The count of Canvas wheel callback entries; only the number of stage-related and non-zero original delta events is retained, excluding coordinates or session information.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -259,7 +261,7 @@ pub struct TerminalWheelDiagnostics {
     pub raw_nonzero_delta_events: u64,
 }
 
-/// 完结一次测量时同时取走样本和状态计数，避免 pending probe 静默丢失。
+/// When ending a measurement, both the samples and status counts should be removed to prevent any pending probes from being lost silently.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TerminalEchoProbeMeasurement {
     pub samples: Vec<TerminalEchoSample>,
@@ -296,18 +298,18 @@ struct TerminalEchoProbeState {
     terminal_wheel: TerminalWheelDiagnostics,
 }
 
-/// 仅在 `acceptance-metrics` 构建中存在的短期、限量字符探针关联器。
+/// A short-term, limited-use character probe associator that exists only during the `acceptance-metrics` build.
 ///
-/// 样本必须同时具备严格递增的 writer ACK 与匹配 cell 的成功 Canvas text-paint 提交；普通输入正文从不进入状态。
+/// The sample must satisfy two conditions simultaneously: the writer ACK must be in a strictly increasing order, and the Canvas text-paint submission for the corresponding cell must be successful. Regular input texts never reach this state.
 #[derive(Clone, Default)]
 pub struct TerminalEchoProbeRegistry {
     state: Arc<Mutex<TerminalEchoProbeState>>,
 }
 
 impl TerminalEchoProbeRegistry {
-    /// 统计 Canvas 收到的原始 wheel callback 阶段与非零 delta；计数位于处理/命中/路由之前。
+    /// Count the number of original wheel callback stages received by Canvas, along with those with a non-zero delta. This count is calculated before processing/matchmaking/routing decisions are made.
     ///
-    /// 非有限分量不算有效非零 delta；这里不换算行数，也不据此推断 Root 已处理滚动。
+    /// Non-limited components do not count as valid non-zero deltas. No row counts are performed here, nor is any inference made regarding whether the Root has processed the scrolling operations.
     ///
     /// @author kongweiguang
     pub fn record_canvas_wheel_callback(&self, phase: TouchPhase, delta: &ScrollDelta) {
@@ -339,7 +341,7 @@ impl TerminalEchoProbeRegistry {
         }
     }
 
-    /// 为隔离会话签发唯一票据；票据只保存目标坐标，不保存合成字符或用户输入。
+    /// Issuing a unique ticket for isolating the session; the ticket only stores the target coordinates, without storing any combined characters or user inputs.
     ///
     /// @author kongweiguang
     pub fn issue_probe(
@@ -362,7 +364,7 @@ impl TerminalEchoProbeRegistry {
         }
     }
 
-    /// 只接受签发探针在其绑定会话上的真实提交，并固定输入前 revision 作为迟到帧下界。
+    /// It only accepts real submissions made on the sessions to which the probe is bound, and fixes the input revision as the lower limit for late frames.
     ///
     /// @author kongweiguang
     pub fn record_submission(
@@ -414,7 +416,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 统计一次已执行上下文轮询；窗口采集器关闭时 registry 仍只保留进程内汇总。
+    /// The execution context is polled once at a time. When the window collector is closed, only the summaries from within the process are retained in the registry.
     ///
     /// @author kongweiguang
     pub fn record_poll(&self) {
@@ -425,7 +427,7 @@ impl TerminalEchoProbeRegistry {
         state.diagnostics.polls = state.diagnostics.polls.saturating_add(1);
     }
 
-    /// 仅记录已有 probe 的 Root FIFO、SessionService、subscription、snapshot 与 Canvas 回调边界；不推断 PTY 内部阶段。
+    /// Only the Root FIFO, SessionService, subscription, snapshot, and Canvas callback boundaries of existing probes are recorded. The internal stages of the PTY process are not inferred.
     ///
     /// @author kongweiguang
     pub fn record_phase_for_probe(
@@ -448,9 +450,9 @@ impl TerminalEchoProbeRegistry {
         }
     }
 
-    /// 把没有 probe DTO 的 session subscription/snapshot 回调关联到同一 session generation 的活动 probe。
+    /// Associate the callback functions for sessions without a DTO, such as session subscriptions/snapshots, with the activity probes that belong to the same session generation.
     ///
-    /// watch 与 snapshot 事件按有界 revision 日志保留，分析时必须对照 Canvas 最终 paint revision。
+    /// Events related to “watch” and “snapshot” are stored in bounded revision logs. During analysis, it’s necessary to compare these events with the final paint revision of the Canvas interface.
     ///
     /// @author kongweiguang
     pub fn record_phase_for_session(
@@ -476,7 +478,7 @@ impl TerminalEchoProbeRegistry {
         }
     }
 
-    /// 保留 fresh hook 是否到达 Root 的证据，即使它发生在 desktop warmup reset 之前。
+    /// Retain evidence that the “fresh hook” actually reached the Root node, even if it occurred before the desktop warmup reset process.
     ///
     /// @author kongweiguang
     pub fn record_hook_invocation(&self) {
@@ -487,7 +489,7 @@ impl TerminalEchoProbeRegistry {
         state.diagnostics.hook_invocations = state.diagnostics.hook_invocations.saturating_add(1);
     }
 
-    /// 以固定拒绝码记录 context 或生命周期门禁，不把异常文本带入原生报告。
+    /// Record the context or lifecycle of the gate using a fixed rejection code, without including any abnormal text in the native report.
     ///
     /// @author kongweiguang
     pub fn record_admission_rejection(&self, rejection: TerminalEchoAdmissionRejection) {
@@ -504,7 +506,7 @@ impl TerminalEchoProbeRegistry {
         *count = count.saturating_add(1);
     }
 
-    /// 只在 Root FIFO 明确接受请求后标记 enqueued，Canvas 即使很快绘制也不能伪造该阶段。
+    /// It is only marked as “enqueued” after being explicitly accepted by the Root FIFO. Even if the drawing happens quickly, it’s still impossible to forge this stage.
     ///
     /// @author kongweiguang
     pub fn record_enqueued(&self, probe: &TerminalEchoProbe) -> bool {
@@ -533,7 +535,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// FIFO 拒绝与绘制超时分开计数；无写入 ACK 时不生成可清理票据。
+    /// The timeout of FIFO rejection is counted separately from the timeout of rendering; no cleanable tickets are generated when there is no write ACK.
     ///
     /// @author kongweiguang
     pub fn record_queue_rejected(&self, probe: &TerminalEchoProbe) -> bool {
@@ -559,7 +561,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 超时只关闭 Canvas 计时，不自动删除待清理状态；Root 仍须按 exact writer ACK 决定安全清理。
+    /// The timeout only closes the Canvas timer, and does not automatically delete items in the pending cleanup state. The Root still needs to decide on a safe cleanup method based on the exact writer ACK.
     ///
     /// @author kongweiguang
     pub fn expire_probes(&self, now: Instant) -> u64 {
@@ -582,7 +584,7 @@ impl TerminalEchoProbeRegistry {
         expired
     }
 
-    /// 返回当前 session/generation 唯一待验的 cell；Canvas 只检查该坐标而不复制任意正文。
+    /// Returns the only cell in the current session/generation that needs to be verified. Canvas only checks this coordinate, without copying any text content.
     ///
     /// @author kongweiguang
     pub fn paint_target(
@@ -604,7 +606,7 @@ impl TerminalEchoProbeRegistry {
             .map(|pending| pending.target)
     }
 
-    /// 只有普通 UI writer ACK、预期版本、精确投影和空闲 FIFO 全部一致才允许认定字符输入完成。
+    /// Only when all of the following conditions are met can it be determined that the character input is complete: the UI interface is normal, the expected version matches the actual version, the projection is accurate, and the FIFO is not empty.
     ///
     /// @author kongweiguang
     pub fn record_writer_ack(
@@ -651,8 +653,11 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 在任何异步写入前，拒绝不同 session、旧 revision、错 cell、错光标或滚离底部的 paint。
-    /// 活动状态只与成功匹配的 paint 一起记录，不改变 admission、延迟边界或清理准入。
+    /// Before any asynchronous writes occur, paint operations involving different sessions, old
+    /// revisions, incorrect cells, incorrect cursors, or those that move away from the bottom are
+    /// rejected. The active status is only recorded for successfully matched paint operations; it
+    /// does not affect the admission level, delay boundaries, or the process of clearing
+    /// admissions.
     ///
     /// @author kongweiguang
     pub fn record_canvas_character_paint(
@@ -702,7 +707,7 @@ impl TerminalEchoProbeRegistry {
         record_completed_sample(&mut state, &probe_id);
     }
 
-    /// Root 重新核对同一 writer ACK context、单字符投影和空闲 FIFO 后才拿到清理准入。
+    /// After rechecking the same writer ACK context, single-character projection, and idle FIFO, the Root can obtain the admission for cleanup.
     ///
     /// @author kongweiguang
     pub fn authorize_cleanup(
@@ -734,7 +739,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 只有已授权的 cleanup work 被 Root FIFO 接纳后才累计清理提交数。
+    /// Only those authorized cleanup tasks that are accepted by the Root FIFO will be counted towards the total number of tasks completed.
     ///
     /// @author kongweiguang
     pub fn record_cleanup_enqueued(&self, probe: &TerminalEchoProbe) -> bool {
@@ -757,7 +762,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// Backspace 只有在同一 generation/prompt 的下一输入代次、空行投影及 FIFO 空闲都获 ACK 时才闭环。
+    /// The backspace operation will only complete the end-to-end process when the next generation of inputs, empty lines, and FIFO availability all receive acknowledgments.
     ///
     /// @author kongweiguang
     pub fn record_cleanup_ack(
@@ -801,7 +806,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 任何未知写入结果、绑定变化或投影不符都会结束该探针，不能重复发送或猜测删除字符。
+    /// Any unknown write results, changes in bindings, or discrepancies in projections will cause the probe to terminate. No repeated transmissions or attempts to guess deleted characters are allowed.
     ///
     /// @author kongweiguang
     pub fn record_cleanup_stop(
@@ -831,7 +836,7 @@ impl TerminalEchoProbeRegistry {
         true
     }
 
-    /// 查询单次探针是否同时具备真实 writer ACK 和有效 Canvas paint；完成后仍等待清理 ACK。
+    /// Check whether a single probe simultaneously possesses both a valid writer ACK and a functioning Canvas paint function; continue waiting for the cleanup of the ACK after completion.
     ///
     /// @author kongweiguang
     pub fn sample_is_ready(&self, probe: &TerminalEchoProbe) -> bool {
@@ -843,14 +848,14 @@ impl TerminalEchoProbeRegistry {
             .any(|pending| pending.probe_id == probe.probe_id && pending.sample_recorded)
     }
 
-    /// 读取并清空当前测量区间的有限样本，避免跨次验收串联结果。
+    /// Reads and clears the limited samples from the current measurement range, preventing cross-validation of results across different iterations.
     ///
     /// @author kongweiguang
     pub fn take_samples(&self) -> Vec<TerminalEchoSample> {
         self.take_measurement().samples
     }
 
-    /// 测量窗口结束时显式记下未完成 paint/cleanup，并原子取走 echo 与 Canvas wheel 计数。
+    /// When the measurement window ends, any unfinished tasks related to painting/cleanup are explicitly recorded. Additionally, the counts associated with Echo and Canvas Wheel are also cleared.
     ///
     /// @author kongweiguang
     pub fn take_measurement(&self) -> TerminalEchoProbeMeasurement {
@@ -889,7 +894,7 @@ impl TerminalEchoProbeRegistry {
         }
     }
 
-    /// 在窗口基线后清除预热或上一轮残留，重置 wheel 计数并记下测量区间的共同起点。
+    /// Clear any remaining residues from the previous cycle after the window baseline is established. Reset the wheel counter, and mark the common starting point of the measurement range.
     ///
     /// @author kongweiguang
     pub fn reset(&self) {
@@ -911,7 +916,7 @@ impl TerminalEchoProbeRegistry {
         state.measurement_started_at = Some(Instant::now());
     }
 
-    /// 返回 desktop warmup 基线清理时刻，使 Root probe 与同一测量窗口对齐。
+    /// Return to the desktop warmup baseline cleaning moment, ensuring that the Root probe is aligned with the same measurement window.
     ///
     /// @author kongweiguang
     pub fn measurement_started_at(&self) -> Option<Instant> {
@@ -922,7 +927,7 @@ impl TerminalEchoProbeRegistry {
     }
 }
 
-/// 仅当同一探针已获得 writer ACK 与成功绘制的目标 cell 时产出一次样本，并保留 pending 直到清理闭环。
+/// A sample is produced only when the same probe has received both a writer ACK and successfully mapped the target cell. The sample remains in the pending state until the end-to-end process is completed.
 ///
 /// @author kongweiguang
 fn record_completed_sample(state: &mut TerminalEchoProbeState, probe_id: &str) {
@@ -966,7 +971,7 @@ fn record_completed_sample(state: &mut TerminalEchoProbeState, probe_id: &str) {
     state.diagnostics.paint_matched = state.diagnostics.paint_matched.saturating_add(1);
 }
 
-/// 按提交基准追加有界诊断时点；超出预算显式计数，避免高频刷新让诊断内存无界增长。
+/// Add bounded diagnostic points based on the submitted benchmarks. Explicitly count any instances where budgets are exceeded, to prevent the diagnostic memory from growing indefinitely due to frequent refreshes.
 ///
 /// @author kongweiguang
 fn push_terminal_echo_phase(
@@ -1011,7 +1016,7 @@ fn push_terminal_echo_phase(
     });
 }
 
-/// Root、Canvas 与 desktop 报告共用同一个 feature-only registry，不改变生产默认路径。
+/// The Root, Canvas, and desktop reports share the same feature-only registry. This does not affect the default paths used in production environments.
 ///
 /// @author kongweiguang
 pub fn terminal_echo_probe_registry() -> &'static TerminalEchoProbeRegistry {
@@ -1019,17 +1024,17 @@ pub fn terminal_echo_probe_registry() -> &'static TerminalEchoProbeRegistry {
     REGISTRY.get_or_init(TerminalEchoProbeRegistry::default)
 }
 
-/// 指标使用的时间范围；基线快照允许剔除预热帧。
+/// The time range for using the metrics; the baseline snapshot allows for the exclusion of preheated frames.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasurementInterval {
-    /// 累计窗口 profiler 创建后的全部样本。
+    /// It represents all the samples generated by the cumulative window profiler after its creation.
     WindowLifetimeCumulative,
-    /// 只统计传入基线之后新增的样本。
+    /// Only those samples that are added after the baseline is updated are counted.
     SinceBaseline,
 }
 
-/// 由验收驱动明确标注的实际渲染后端类别。
+/// The actual render backend category is clearly marked, driven by acceptance criteria.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RendererKind {
@@ -1038,24 +1043,24 @@ pub enum RendererKind {
     Unknown,
 }
 
-/// 便于与原始验收报告关联的无机器隐私环境标识。
+/// A machine-independent privacy environment identifier, which facilitates association with the original acceptance report.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FrameMetricsEnvironment {
-    /// 由验收运行者提供的稳定环境名称，不自动读取主机名。
+    /// It represents the name of the stable environment provided by the person responsible for acceptance testing. The host name is not automatically retrieved from the system.
     pub environment_id: String,
-    /// 负载名称，例如 terminal_output_10_sessions。
+    /// Load name, for example, terminal_output_10_sessions.
     pub workload: String,
-    /// Rust 编译目标操作系统。
+    /// Rust is used for compiling the target operating system.
     pub os: String,
-    /// Rust 编译目标架构。
+    /// Rust compiles the target architecture.
     pub architecture: String,
-    /// 运行者根据实际 GPU/CPU 后端证据填写，采集器不猜测。
+    /// The executor should fill in the values based on actual GPU/CPU backend information; the collector does not make any assumptions.
     pub renderer: RendererKind,
 }
 
 impl FrameMetricsEnvironment {
-    /// 固定编译目标信息，并要求调用方显式提供环境、负载和渲染器标识。
+    /// It fixes the compilation target information and requires the caller to explicitly provide the environment, load, and renderer identifiers.
     pub fn new(
         environment_id: impl Into<String>,
         workload: impl Into<String>,
@@ -1071,28 +1076,28 @@ impl FrameMetricsEnvironment {
     }
 }
 
-/// 一个 GPUI 直方图的样本数、95 分位和差分桶。
+/// An example of a GPUI histogram, including the number of bars, the 95th percentile, and the difference between consecutive bars.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistogramSummary {
     pub sample_count: u64,
-    /// 纳秒分布为纳秒，事件批量分布为事件数；单位由所属字段确定。
+    /// The duration of the event is measured in nanoseconds, while the quantity of events involved is indicated by the number of events. The unit is determined by the field to which it belongs.
     pub p95: Option<u64>,
     pub unit: HistogramUnit,
-    /// HDR 桶的上界按字段说明的单位排列；末尾 `None` 表示高于最后一个上界。
+    /// The upper limits of the HDR buckets are arranged according to the units specified in the field description. The suffix `None` indicates that the value should be greater than the last upper limit.
     pub buckets: Vec<HistogramBucket>,
 }
 
-/// 一个差分 HDR 直方图桶；保留聚合分布，避免误把分位数差当作样本差。
+/// A differential HDR histogram bucket; retains the aggregated distribution, preventing the incorrect interpretation of percentile differences as actual sample differences.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistogramBucket {
-    /// 纳秒指标为纳秒，事件批量指标为事件数；`None` 是溢出桶。
+    /// The nanosecond metric refers to the number of nanoseconds, while the event batch metric indicates the number of events. `None` represents the overflow bucket.
     pub upper_bound: Option<u64>,
     pub sample_count: u64,
 }
 
-/// 汇总直方图分位数的单位，避免把每帧输入个数误标成时间。
+/// The unit used to represent the percentile of the histogram; this helps prevent mislabeling the number of frames per frame as a measure of time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistogramUnit {
@@ -1100,34 +1105,34 @@ pub enum HistogramUnit {
     EventsPerFrame,
 }
 
-/// 独立记录 GPUI 全局输入到窗口帧的统计，不代表特定终端的 PTY 回显延迟。
+/// The independent recording of statistics related to global input events to windows does not reflect the PTY echo delay for a specific terminal.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowInputMetrics {
     pub interval: MeasurementInterval,
-    /// GPUI 输入事件到平台帧提交的延迟；不是本地终端输入回显。
+    /// GPUI: The delay between the submission of input events to the platform and their actual display on the screen. This does not include the time taken for input data to be processed by the local terminal.
     pub gpui_input_to_frame: HistogramSummary,
-    /// 每个响应帧合并的 GPUI 输入事件数。
+    /// The number of GPUI input events merged into each response frame.
     pub gpui_input_events_per_frame: HistogramSummary,
-    /// profiler 排除的 draw 中到达输入事件总数差分。
+    /// The difference between the total number of input events processed by the profiler and those excluded during the drawing process.
     pub mid_draw_events_dropped: u64,
 }
 
-/// 单个窗口的一次 GPUI 帧采样结果。
+/// The result of sampling GPUI frames from a single window at one time.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowFrameMetrics {
     pub interval: MeasurementInterval,
     pub environment: FrameMetricsEnvironment,
-    /// 从首次失效到 GPUI 调用平台 draw/present 的间隔，不代表 OS 屏幕呈现延迟。
+    /// The interval between the first failure and the time when GPUI calls the draw/present function of the platform does not represent the actual screen rendering delay caused by the OS.
     pub gpui_dirty_to_present: HistogramSummary,
-    /// GPUI Window::draw 本身的处理时长。
+    /// The processing time taken by GPUI Window::draw itself.
     pub gpui_window_draw: HistogramSummary,
-    /// 窗口处于动画状态时相邻平台呈现调用的间隔。
+    /// When the window is in an animated state, there will be a gap between adjacent platforms during the process of calling functions.
     pub gpui_animated_present_interval: HistogramSummary,
 }
 
-/// 直方图基线与当前快照不匹配时停止生成结果。
+/// The generation of results stops when the histogram baseline does not match the current snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameMetricsError {
     DirtyToPresent,
@@ -1135,7 +1140,7 @@ pub enum FrameMetricsError {
     PresentInterval,
 }
 
-/// 输入快照计数无法扣除时返回的具体差分错误。
+/// The specific difference error returned when the snapshot count cannot be deducted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputMetricsError {
     InputLatency,
@@ -1144,7 +1149,7 @@ pub enum InputMetricsError {
 }
 
 impl fmt::Display for InputMetricsError {
-    /// 为窗口级输入统计保留稳定、可检索且不混淆 PTY 回显的错误名称。
+    /// For window-level input statistics, it’s important to maintain stable, searchable error names that aren’t confused with those related to PTY output.
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let metric = match self {
@@ -1159,7 +1164,7 @@ impl fmt::Display for InputMetricsError {
 impl std::error::Error for InputMetricsError {}
 
 impl fmt::Display for FrameMetricsError {
-    /// 给每种直方图差分失败提供稳定、可检索的说明。
+    /// Provide stable and understandable explanations for any failures related to histogram differencing.
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let histogram = match self {
@@ -1173,11 +1178,13 @@ impl fmt::Display for FrameMetricsError {
 
 impl std::error::Error for FrameMetricsError {}
 
-/// 从两个同一窗口的 GPUI 快照计算原始时序指标。
+/// Calculate the original timing metrics based on snapshots from two GPUI instances within the same window.
 ///
-/// 传入的基线应在预热完成后读取；基线和当前快照必须来自同一窗口。
-/// 省略基线时保留窗口生命周期累计口径。所有差分在本地直方图克隆上执行，
-/// 一项差分失败会整体返回错误，避免输出部分或伪造的性能结果。
+/// The input baseline should be read after the preheating is completed; both the baseline and the
+/// current snapshot must come from the same window. If the baseline is omitted, the cumulative data
+/// of the window lifecycle will be retained. All differences are processed on a local histogram
+/// clone. If one difference fails, the entire process will return an error, thereby avoiding the
+/// output of partial or fabricated performance results.
 ///
 /// @author kongweiguang
 pub fn summarize_frame_metrics(
@@ -1234,7 +1241,7 @@ pub fn summarize_frame_metrics(
     })
 }
 
-/// 对同一窗口的 GPUI 输入快照单独差分，避免将全局输入帧统计标成终端回显。
+/// For snapshots of the same window, perform separate differencing on GPUI input snapshots to avoid confusing global input frame statistics with terminal echoes.
 ///
 /// @author kongweiguang
 pub fn summarize_input_metrics(
@@ -1283,7 +1290,7 @@ pub fn summarize_input_metrics(
     })
 }
 
-/// 在空直方图时不取分位数，并转成不依赖第三方序列化类型的稳定报告 DTO。
+/// When the histogram is empty, no quantiles are calculated. Instead, a stable report DTO is generated that does not rely on any third-party serialization formats.
 ///
 /// @author kongweiguang
 fn histogram_summary(
@@ -1311,9 +1318,9 @@ fn histogram_summary(
     }
 }
 
-/// 从 GPUI 窗口读取一次 profiler 快照，再复用纯快照转换路径。
+/// Read the profiler snapshot once from the GPUI window, and then use the pure snapshot conversion path again.
 ///
-/// 不注册逐帧回调，也不主动制造重绘；调用方应在负载结束后读取。
+/// Neither frame-by-frame callbacks are registered, nor are any active requests for repainting. The caller should read the data after the load is completed.
 ///
 /// @author kongweiguang
 pub fn capture_window_frame_metrics(
@@ -1325,7 +1332,7 @@ pub fn capture_window_frame_metrics(
     summarize_frame_metrics(&current, baseline, environment)
 }
 
-/// 从真实 GPUI 窗口获取通用输入快照；该指标不关联 SessionId 或 PTY 输出。
+/// Obtain a snapshot of the general input from the actual GPUI window; this metric is not associated with SessionId or PTY output.
 ///
 /// @author kongweiguang
 pub fn capture_window_input_metrics(

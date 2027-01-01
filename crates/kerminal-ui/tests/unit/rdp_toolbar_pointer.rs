@@ -1,10 +1,10 @@
-//! RDP 工具栏菜单和指针事件的窗口交互回归。
+//! Window-interaction regression for RDP toolbar menus and pointer events.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 各阶段只保留必要操作；证书摘要跟随主机状态，窄窗不会挤走三个会话控件。
+/// Each stage keeps only necessary actions; the certificate digest follows host state, and narrow windows must not squeeze out the three session controls.
 #[gpui_kit::test]
 fn rdp_toolbar_phases_and_certificate_summary(app: &mut TestAppContext) {
     use gpui_kit::{ElementId, px, size};
@@ -108,7 +108,7 @@ fn rdp_toolbar_phases_and_certificate_summary(app: &mut TestAppContext) {
     }
 }
 
-/// 通过真实菜单项和窗口命中执行操作，避免只验证菜单构造的字符串。
+/// Executes actions through real menu items and window hit-testing, avoiding verifying only the constructed menu strings.
 fn click_rdp_menu_item(visual: &mut gpui_kit::VisualTestContext, label: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
     let bounds = visual.update(|window, _| {
@@ -124,7 +124,7 @@ fn click_rdp_menu_item(visual: &mut gpui_kit::VisualTestContext, label: &str) {
     visual.run_until_parked();
 }
 
-/// 控件先重绘再点击，确保测试读取当前布局而不是先前帧的坐标。
+/// Controls repaint before clicking, ensuring the test reads the current layout rather than prior-frame coordinates.
 fn click_rdp_toolbar(visual: &mut gpui_kit::VisualTestContext, id: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
     let bounds = visual.update(|window, _| {
@@ -136,7 +136,7 @@ fn click_rdp_toolbar(visual: &mut gpui_kit::VisualTestContext, id: &str) {
     visual.run_until_parked();
 }
 
-/// 锁定按钮必须能在真实焦点切换后再次解锁，不能被失焦回调反向打开。
+/// The lock button must be able to unlock again after real focus switches, and must not be re-opened in reverse by blur callbacks.
 #[gpui_kit::test]
 fn rdp_lock_shortcuts_button_toggles_capture(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -157,7 +157,7 @@ fn rdp_lock_shortcuts_button_toggles_capture(app: &mut TestAppContext) {
     visual.update(|_, app| assert!(!view.read(app).capturing));
 }
 
-/// 分辨率立即发送且取消旧防抖；菜单切换本地缩放不会额外改变远端尺寸。
+/// Resolution sends immediately and cancels the old debounce; menu-driven local scaling must not additionally change remote size.
 #[gpui_kit::test]
 fn rdp_display_menu_selects_fixed_adaptive_and_local_scale(app: &mut TestAppContext) {
     let (_runtime, view, visual, _) = mount(app, false);
@@ -248,7 +248,7 @@ fn rdp_display_menu_selects_fixed_adaptive_and_local_scale(app: &mut TestAppCont
     );
 }
 
-/// 两个 Windows 组合键通过实际菜单产生扩展 Win 和普通字母扫描码，并按逆序释放。
+/// Two Windows combos produce extended-Win and plain-letter scancodes through the actual menu and release in reverse order.
 #[gpui_kit::test]
 fn rdp_shortcuts_menu_sends_windows_combinations(app: &mut TestAppContext) {
     use kerminal_application::connections::rdp_session::RdpScancodeKind;

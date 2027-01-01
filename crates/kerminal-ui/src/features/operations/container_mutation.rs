@@ -1,4 +1,4 @@
-//! 容器写入与权威刷新之间的状态，不以按钮点击或命令回执代替最终列表。
+//! The state between container writes and authoritative updates is not represented by button clicks or command responses. The final list is not derived from these mechanisms.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::{
     },
 };
 
-/// 按完整对象记录动作，避免同名项目或切换宿主后把反馈挂到另一行。
+/// Record actions for complete objects to avoid misplacing feedback due to projects with the same name or switching hosts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ContainerOperation {
     Container {
@@ -23,7 +23,7 @@ pub(super) enum ContainerOperation {
 }
 
 impl ContainerOperation {
-    /// 一次宿主列表回读能核对该宿主和运行时的所有容器变更。
+    /// A read-back of the host list can verify all changes to hosts and containers during operation.
     ///
     /// @author kongweiguang
     fn matches_scope(&self, host: &Option<HostId>, runtime: ContainerRuntime) -> bool {
@@ -34,7 +34,7 @@ impl ContainerOperation {
     }
 }
 
-/// 未知结果在刷新前始终阻止再次写入同一宿主，避免意外重复执行。
+/// Unknown results should always prevent further writes to the same host before refreshing, to avoid unexpected re-executions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ContainerOperationOutcome {
     Applied,
@@ -57,14 +57,14 @@ struct PendingOperation {
     outcome: Option<ContainerOperationOutcome>,
 }
 
-/// 不同宿主可以分别保留待核对结果；同一宿主仍按现有 busy 策略串行。
+/// Different hosts can retain the results to be verified separately; the same host still follows the existing busy policy in a serial manner.
 #[derive(Default)]
 pub(super) struct ContainerMutationTracker {
     pending: Vec<PendingOperation>,
 }
 
 impl ContainerMutationTracker {
-    /// 同一宿主在上次结果核对前不接受新写操作，避免基于陈旧状态重复执行。
+    /// The same host does not accept new write operations before the last result is checked, to avoid repeated executions based on outdated states.
     ///
     /// @author kongweiguang
     pub(super) fn begin(&mut self, operation: ContainerOperation) -> bool {
@@ -87,7 +87,7 @@ impl ContainerMutationTracker {
         true
     }
 
-    /// 命令返回后仍保留对象直到其宿主列表回读，取消和异常不能直接解锁重试。
+    /// After the command is returned, the object remains retained until its host list is read-back. Canceling and exceptions cannot directly unlock and retry.
     ///
     /// @author kongweiguang
     pub(super) fn complete(
@@ -105,7 +105,7 @@ impl ContainerMutationTracker {
         }
     }
 
-    /// 同宿主写入可能影响项目及其容器，因此以宿主和运行时作为串行边界。
+    /// Writing to the same host may affect the project and its containers. Therefore, the host and runtime are considered as serial boundaries.
     ///
     /// @author kongweiguang
     pub(super) fn blocks_scope(&self, host: &Option<HostId>, runtime: ContainerRuntime) -> bool {
@@ -114,7 +114,7 @@ impl ContainerMutationTracker {
             .any(|pending| pending.operation.matches_scope(host, runtime))
     }
 
-    /// 回读必须在命令回执之后发起；更早发出的读取即使晚到也不能核对该次写入。
+    /// The read-back must be initiated after the command acknowledgment. Any read requests sent earlier cannot be verified even if they are delayed.
     ///
     /// @author kongweiguang
     pub(super) fn needs_refresh(&self, host: &Option<HostId>, runtime: ContainerRuntime) -> bool {
@@ -124,7 +124,7 @@ impl ContainerMutationTracker {
         })
     }
 
-    /// 只有执行和等待回读阶段显示动画，失败后的静态提示允许用户主动刷新。
+    /// Only the execution and waiting for the read-back phase to display animations are required. The static prompts after failure allow users to refresh manually.
     ///
     /// @author kongweiguang
     pub(super) fn container_loading(&self, target: &ContainerTarget) -> bool {
@@ -134,7 +134,7 @@ impl ContainerMutationTracker {
         })
     }
 
-    /// 取消只能指向仍在执行的对象，等待刷新不能借用其它宿主的取消令牌。
+    /// The cancel function can only be used on objects that are still being executed. Wait tokens cannot be borrowed from other hosts.
     ///
     /// @author kongweiguang
     pub(super) fn container_executing(&self, target: &ContainerTarget) -> bool {
@@ -144,7 +144,7 @@ impl ContainerMutationTracker {
         })
     }
 
-    /// 项目动画绑定完整 Compose 身份，不按显示名称推断。
+    /// The project animation binds to the entire Compose identity, without relying on the displayed name for inference.
     ///
     /// @author kongweiguang
     pub(super) fn compose_loading(&self, target: &ComposeProjectTarget) -> bool {
@@ -154,7 +154,7 @@ impl ContainerMutationTracker {
         })
     }
 
-    /// 项目取消按钮只绑定原项目尚未返回的命令，刷新阶段没有可取消的写入。
+    /// The cancel button is only bound to commands that have not yet been returned from the original project. There are no write operations that can be canceled during the refresh phase.
     ///
     /// @author kongweiguang
     pub(super) fn compose_executing(&self, target: &ComposeProjectTarget) -> bool {
@@ -164,7 +164,7 @@ impl ContainerMutationTracker {
         })
     }
 
-    /// 只消费命令返回之后的同宿主权威读取；失败时保留门禁和原始结果。
+    /// Only consume data after the command returns, and read it from the host's authoritative data. If there is a failure, retain the gate information and the original result.
     ///
     /// @author kongweiguang
     pub(super) fn finish_refresh(

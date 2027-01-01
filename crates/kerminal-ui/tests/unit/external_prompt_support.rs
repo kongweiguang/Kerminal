@@ -1,7 +1,8 @@
-//! 外部启动凭据卡片的测试入口。
+//! This is the test interface for accessing the external startup credential card.
 //!
-//! 生产模块只保留真实界面行为，测试所需的读取与提交入口集中在此，避免架构门禁因
-//! `src/` 内的测试专用实现报错；这些方法仅在 `cfg(test)` 下编译。
+//! The production module only retains the actual interface behaviors. The entry points for testing
+//! are centralized here, to avoid errors caused by special implementations for testing within
+//! `src/` due to gate issues. These methods are compiled only under `cfg(test)`.
 //!
 //! @author kongweiguang
 
@@ -10,7 +11,7 @@ use gpui_kit::{Context, SharedString, Window};
 use super::super::panel::{ConnectionsPanel, ExternalPromptMessage};
 
 impl ConnectionsPanel {
-    /// Root 级回归读取卡片专用消息，验证 prompt-only 下错误/进度真实发布而不是只写普通 status。
+    /// The root-level regression is used to read messages specific to cards. It verifies that errors/progresses are actually reported under the prompt-only mode, rather than just writing general status information.
     ///
     /// @author kongweiguang
     pub(crate) fn external_prompt_message(&self) -> Option<(SharedString, bool)> {
@@ -19,7 +20,7 @@ impl ConnectionsPanel {
             .map(|message: &ExternalPromptMessage| (message.text.clone(), message.is_error))
     }
 
-    /// 测试直接填充密码输入，避免依赖无障碍快照是否暴露 mask 后的值。
+    /// Test by directly filling in the password, to avoid relying on whether the accessible snapshot exposes the values after masking.
     ///
     /// @author kongweiguang
     pub(crate) fn seed_external_password_for_test(
@@ -32,14 +33,14 @@ impl ConnectionsPanel {
             .update(cx, |state, cx| state.set_value(value, window, cx));
     }
 
-    /// 读取认证中布尔值，验证密码输入禁用与取消门禁使用同一状态。
+    /// Reading the boolean value during authentication, verifying that the password input disables and cancels the use of the gate.
     ///
     /// @author kongweiguang
     pub(crate) fn external_authenticating_for_test(&self) -> bool {
         self.external_authenticating
     }
 
-    /// 诊断测试断言失败时的提示归属，不暴露给生产界面。
+    /// The prompts for failure in diagnostic tests are not displayed on the production interface.
     ///
     /// @author kongweiguang
     pub(crate) fn debug_external_prompt_state(&self) -> (bool, bool, Option<String>) {
@@ -50,7 +51,7 @@ impl ConnectionsPanel {
         )
     }
 
-    /// Root 级测试需要直接触发提交以观察同帧进度状态，不改变生产可见性。
+    /// For root-level testing, it is necessary to directly trigger the submission process in order to observe the progress of each frame. The visibility of these tests does not affect the production environment.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_external_username_for_test(
@@ -61,7 +62,7 @@ impl ConnectionsPanel {
         self.submit_external_username(window, cx);
     }
 
-    /// 密码提交测试入口与用户名入口同一约束。
+    /// The password submission interface follows the same rules as the username input interface.
     ///
     /// @author kongweiguang
     pub(crate) fn submit_external_password_for_test(

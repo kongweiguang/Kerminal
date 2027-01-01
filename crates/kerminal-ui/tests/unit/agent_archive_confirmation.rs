@@ -1,4 +1,4 @@
-//! Agent 归档确认 owner、busy 门禁与异步回执归属。
+//! The agent confirms the ownership of the gate, as well as the attribution of busy gate operations and asynchronous notifications.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use super::{
 use kerminal_application::agents::AgentHistoryMode;
 use kerminal_domain::{agents::AgentSessionScope, identity::AgentSessionId};
 
-/// 固定同一会话的其他上下文，仅通过 generation 区分先后打开的确认框。
+/// Fix the other context of the same session, and distinguish the confirmed boxes that were opened in sequence only through generation.
 ///
 /// @author kongweiguang
 fn owner(generation: u64) -> AgentArchiveConfirmationOwner {
@@ -23,7 +23,7 @@ fn owner(generation: u64) -> AgentArchiveConfirmationOwner {
     }
 }
 
-/// 同 owner 的普通失败仍可显式重试，提交中的重复点击由共享 busy 状态拒绝。
+/// Normal failures involving the same owner can still be explicitly retried. Duplicate clicks during submission will be rejected due to the shared busy state status.
 ///
 /// @author kongweiguang
 #[test]
@@ -50,7 +50,7 @@ fn archive_confirmation_retries_failures_but_blocks_while_busy() {
     ));
 }
 
-/// 只有当前 generation 对同一会话收到 Archived 回执时才允许关闭确认框。
+/// The confirmation box can be closed only when the current generation receives Archived receipts for the same session.
 ///
 /// @author kongweiguang
 #[test]
@@ -80,7 +80,7 @@ fn archive_confirmation_closes_only_for_matching_archived_receipt() {
     ));
 }
 
-/// 迟到的旧 generation 回执不能关闭后来打开的同一会话确认框。
+/// The confirmation box for the late-old-generation session cannot be closed when the same session is opened later.
 ///
 /// @author kongweiguang
 #[test]

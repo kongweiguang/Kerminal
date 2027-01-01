@@ -1,8 +1,9 @@
-//! 偏好设置 Tab 页的共享布局度量与无状态界面原语。
+//! Prefer the shared layout metrics and stateless interface primitives on the Tab page.
 //!
-//! 统一全高分栏骨架、限宽表单画布、扁平分组容器、标准左右设置行与折叠区，
-//! 消除各分类页重复的卡片模板与过期弹框像素假设，同时保持 `ScrollHandle::scroll_to_top_of_item`
-//! 所需的直接子项结构不变。
+//! Unified layout for all high-score columns, form canvas with fixed width, rectangular grouping
+//! containers, standard left/right layout for rows and fold areas. Eliminate duplicate card
+//! templates and outdated popup messages across different pages. At the same time, maintain the
+//! necessary direct sub-item structure required by `ScrollHandle::scroll_to_top_of_item`.
 //!
 //! @author kongweiguang
 
@@ -24,18 +25,19 @@ use crate::theme::ThemeTokens;
 
 use super::render_settings::{settings_choice_variant_fill, settings_ghost_variant};
 
-/// 左侧全高导航栏宽度（随 `rem` 缩放），兼顾 14 个分类标签与中英文搜索结果。
+/// The width of the left-side navigation bar is adjustable according to `rem`; it includes 14 categories, as well as search results in both Chinese and English.
 pub(super) const SETTINGS_SIDEBAR_WIDTH_REMS: f32 = 13.75;
-/// 表单类设置页的最大可读内容宽度，避免超宽显示器横向拉成稀疏长条。
+/// This setting determines the maximum width of the content that can be displayed on the form-related settings page. This helps prevent issues where wide monitors display the content as sparse, horizontal bars.
 pub(crate) const SETTINGS_CONTENT_MAX_WIDTH_REMS: f32 = 56.0;
-/// 表单类页面正文水平留白（每侧）。
+/// Horizontal padding on the body of form-based pages (on both sides).
 pub(crate) const SETTINGS_PAGE_PAD_X_REMS: f32 = 2.0;
-/// 表单类页面正文垂直留白（顶底）。
+/// Vertical spacing on the text area of form-based pages (at the top and bottom).
 pub(crate) const SETTINGS_PAGE_PAD_Y_REMS: f32 = 1.5;
 
-/// 计算设置右侧内容区的真实可用宽度（逻辑像素）。
-/// 优先取 `content_scroll` 上一帧已测得的视口宽度；首帧尚未绘制时扣除左侧导航栏估算，
-/// 彻底摆脱旧版 1152px 模态弹框假设。
+/// Calculate the actual available width of the content area on the right side (in logical pixels).
+/// Prioritize using the viewport width measured in the previous frame. If the first frame has not
+/// been rendered yet, then the estimated width of the left-side navigation bar will be deducted.
+/// This eliminates the need to rely on the outdated assumption of 1152px for modal pop-ups.
 ///
 /// @author kongweiguang
 pub(super) fn settings_content_width(scroll: &ScrollHandle, window: &Window) -> f32 {
@@ -48,8 +50,10 @@ pub(super) fn settings_content_width(scroll: &ScrollHandle, window: &Window) -> 
     (viewport - rem * SETTINGS_SIDEBAR_WIDTH_REMS).max(rem * 20.0)
 }
 
-/// 表单页面内部可读列的有效宽度（扣除左右留白并按 `SETTINGS_CONTENT_MAX_WIDTH_REMS` 封顶），
-/// 用于在宽窄窗口下稳定决策 1/2/3 列网格断点。
+/// The effective width of readable columns within the form page, after deducting any left/right
+/// margins and reaching a maximum limit set by `SETTINGS_CONTENT_MAX_WIDTH_REMS`. This value is
+/// used to determine the appropriate placement of grid breakpoints for columns in both wide and
+/// narrow windows.
 ///
 /// @author kongweiguang
 pub(super) fn settings_readable_width(scroll: &ScrollHandle, window: &Window) -> f32 {
@@ -59,8 +63,9 @@ pub(super) fn settings_readable_width(scroll: &ScrollHandle, window: &Window) ->
     inner.min(rem * SETTINGS_CONTENT_MAX_WIDTH_REMS)
 }
 
-/// 左侧导航栏表面：不透明窗口使用侧栏语义色拉开层级；壁纸或透明窗口退化为轻衬底，
-/// 避免实色块遮挡底层材质。
+/// In the left-side navigation bar, opaque windows use sidebars with semantic colors to create a
+/// hierarchical structure. Wallpapers or transparent windows function as lightweight backgrounds,
+/// preventing solid color areas from covering up the underlying materials.
 ///
 /// @author kongweiguang
 pub(super) fn settings_sidebar_surface(theme: ThemeTokens) -> Hsla {
@@ -71,8 +76,10 @@ pub(super) fn settings_sidebar_surface(theme: ThemeTokens) -> Hsla {
     }
 }
 
-/// 标准表单设置页的滚动画布：滚动条紧贴右侧面板边缘，直接子项通过 `settings_block` 限宽居中，
-/// 从而同时兼顾超宽屏可读性、贴边滚动条与 `scroll_to_top_of_item(index)` 搜索跳转索引。
+/// Scrollable layout on the standard form settings page: The scroll bar is positioned close to the
+/// edge of the right-side panel. Sub-items are centered using `settings_block`, ensuring
+/// readability on wide screens. Additionally, the scroll bar is placed at the edge of the panel,
+/// and `scroll_to_top_of_item(index)`-based search functionality is also included.
 ///
 /// @author kongweiguang
 pub(super) fn settings_scroll_page(
@@ -96,7 +103,7 @@ pub(super) fn settings_scroll_page(
         .gap(theme.metrics.section_gap)
 }
 
-/// 表单页滚动画布中的单个直接分段包装器，复用 `primitives::SETTINGS_CONTENT_MAX_WIDTH` 约束最大可读宽度。
+/// In the form page scrolling animation, each individual segment wrapper uses `primitives::SETTINGS_CONTENT_MAX_WIDTH` to define the maximum readable width.
 ///
 /// @author kongweiguang
 pub(crate) fn settings_block() -> Div {
@@ -108,7 +115,7 @@ pub(crate) fn settings_block() -> Div {
         .flex_col()
 }
 
-/// 统一设置页页头：左侧呈现页面标题与可选简短说明，右侧可选挂载页级局部操作（如恢复默认、平台切换）。
+/// Unified settings page header: The page title and optional brief descriptions are displayed on the left side. On the right side, you can choose to perform local operations on the mount page (such as restoring defaults or switching between platforms).
 ///
 /// @author kongweiguang
 pub(crate) fn settings_page_header(
@@ -161,7 +168,7 @@ pub(crate) fn settings_page_header(
         })
 }
 
-/// 分组区块标题行（位于扁平分组容器上方），用于清晰切分同页不同职责块，避免把标题和正文塞进双层卡片。
+/// The group block title row (located above the flat-divided blocks) helps to clearly separate different sections of content on the same page. This prevents the situation where titles and text are crammed into double-layer cards.
 ///
 /// @author kongweiguang
 pub(super) fn settings_section_heading(
@@ -190,15 +197,15 @@ pub(super) fn settings_section_heading(
         })
 }
 
-/// 计算分组容器内部悬停行或折叠触发器的同心圆角（`外圆角 − 1px 边框`），
-/// 避免 GPUI 直角裁剪导致首尾行悬停底色溢出圆角外框或展开态底角出现缺口。
+/// Computes the concentric corner radius (`outer_radius - 1px border`) for hovered rows or collapse triggers inside a group container,
+/// preventing GPUI square clipping from bleeding hover fills outside the rounded frame or leaving gaps at expanded bottom corners.
 ///
 /// @author kongweiguang
 pub(super) fn settings_group_inner_radius(theme: ThemeTokens) -> gpui_kit::Pixels {
     (theme.radius_panel - px(1.)).max(px(0.))
 }
 
-/// 单层扁平分组容器：承载多条细线分隔的设置行或对齐表单网格，不产生卡片套卡片。
+/// Single-layer flat partition containers: These containers allow for the separation of multiple lines or forms by aligning their grids together. No card-packing or card-replacing mechanisms are required.
 ///
 /// @author kongweiguang
 pub(crate) fn settings_group(theme: ThemeTokens) -> Div {
@@ -213,7 +220,7 @@ pub(crate) fn settings_group(theme: ThemeTokens) -> Div {
         .rounded(theme.radius_panel)
 }
 
-/// 扁平分组内部带统一内边距的表单区（适合多列输入/选择网格）。
+/// The flat grouping structure includes form areas with uniform internal margins, making it suitable for multi-column input/selection grids.
 ///
 /// @author kongweiguang
 pub(super) fn settings_group_body(theme: ThemeTokens) -> Div {
@@ -226,8 +233,10 @@ pub(super) fn settings_group_body(theme: ThemeTokens) -> Div {
         .gap(theme.metrics.gap * 1.5)
 }
 
-/// 分组内的标准左右设置行：左侧可选图标、标题与简短说明，右侧承载开关、按钮或紧凑控件。
-/// `divider` 控制顶部 1px 细线，保证首行不重复画边框、其余行严格对齐。
+/// Standard layout for rows within a group: On the left side, you can choose icons, titles, and
+/// brief descriptions. On the right side, you can place switches, buttons, or other control
+/// elements. The `divider` symbol serves as a 1-pixel thin line at the top, ensuring that the first
+/// row has a consistent border, while the remaining rows are perfectly aligned.
 ///
 /// @author kongweiguang
 pub(crate) fn settings_row(
@@ -297,7 +306,7 @@ pub(crate) fn settings_row(
         )
 }
 
-/// 带次级标签与可选就近帮助/报错的标准表单字段容器，供 1/2/3 列网格统一消费。
+/// It consists of standard form field containers with secondary tags, along with optional proximity-based assistance/error reporting functions. These containers can be used uniformly in 1/2/3-column grids.
 ///
 /// @author kongweiguang
 pub(super) fn settings_field(
@@ -326,7 +335,7 @@ pub(super) fn settings_field(
         })
 }
 
-/// 统一折叠展开卡片的静态展示规格，避免高参数列表与位置错配。
+/// Standardized layout for displaying folded and unfolded cards, ensuring that high-parameter lists are properly positioned without any confusion.
 ///
 /// @author kongweiguang
 pub(super) struct SettingsDisclosureSpec {
@@ -337,8 +346,10 @@ pub(super) struct SettingsDisclosureSpec {
     pub(super) disabled: bool,
 }
 
-/// 统一折叠展开卡片（用于高级参数、配置目录与密钥恢复等低频区域）：
-/// 箭头 + 标题居左，当前配置摘要居右，展开后以 1px 顶细线无缝衔接正文。
+/// Unified layout for folding and expanding cards (used for advanced parameters, configuration
+/// directories, key restoration, etc.): Arrows are positioned on the left side of the title, while
+/// the summary of current settings is placed on the right side. After expansion, a 1-pixel thin
+/// line connects the text seamlessly with the rest of the content.
 ///
 /// @author kongweiguang
 pub(super) fn settings_disclosure(
@@ -433,7 +444,7 @@ pub(super) fn settings_disclosure(
         })
 }
 
-/// 紧凑型横向选项卡片的参数规格，供外观主题、密度、背景铺放等互斥选项复用。
+/// The parameter specifications for the compact lateral layout option cards are used to reuse mutually exclusive options such as appearance themes, density, and background patterns.
 ///
 /// @author kongweiguang
 pub(super) struct SettingsChoiceTileSpec {
@@ -446,8 +457,10 @@ pub(super) struct SettingsChoiceTileSpec {
     pub(super) disabled: bool,
 }
 
-/// 紧凑型横向选择卡片：以内容与语义内边距驱动高度（不再写死 80px/96px），
-/// 选中态使用 `surface_selected()` 与细强调边框，并显式开启键盘 `focus_ring`。
+/// Compact horizontal selection card: The height of the card is determined by the content and
+/// semantic margins (no fixed value of 80px/96px is used). When the card is selected,
+/// `surface_selected()` is used for highlighting, and a subtle border is applied. Additionally,
+/// `focus_ring` on the keyboard is explicitly enabled.
 ///
 /// @author kongweiguang
 pub(super) fn settings_choice_tile(
@@ -553,7 +566,7 @@ pub(super) fn settings_choice_tile(
         )
 }
 
-/// 克制的页内状态/提示条（支持警告、错误或中性语义），替代各页面散落的自定义提示盒。
+/// Controlled status/warning messages within pages (supporting warning, error, or neutral semantics). Replace the custom warning boxes that are scattered across various pages.
 ///
 /// @author kongweiguang
 pub(super) fn settings_inline_notice(
@@ -590,7 +603,7 @@ pub(super) fn settings_inline_notice(
         )
 }
 
-/// 统一设置页字段标签样式，确保表单控件前缘与字重保持同一定义源。
+/// The field labels on the configuration page are set uniformly, ensuring that the font weight before each control element remains consistent with that of other elements.
 ///
 /// @author kongweiguang
 pub(super) fn settings_field_label(label: impl Into<SharedString>, theme: ThemeTokens) -> Div {
@@ -603,7 +616,7 @@ pub(super) fn settings_field_label(label: impl Into<SharedString>, theme: ThemeT
         .child(label.into())
 }
 
-/// 统一设置页中性与语义状态胶囊徽标，替代各页重复的圆角描边徽标构建。
+/// The neutral and semantic status icons on the homepage are set uniformly, replacing the repeated rounded-bordering icons found on individual pages.
 ///
 /// @author kongweiguang
 pub(super) fn settings_badge(
@@ -635,7 +648,7 @@ pub(super) fn settings_badge(
     badge.child(label.into())
 }
 
-/// 计算互斥选择卡/按钮的统一填充、边框与前景配色，避免各模块各自重复 `opacity(0.45)` 与补偿逻辑。
+/// Calculate the uniform filling, border colors, and foreground colors for mutually exclusive options/buttons. This helps prevent redundancy among different modules `opacity(0.45)`, as well as ensuring proper compensation logic is applied.
 ///
 /// @author kongweiguang
 pub(super) fn settings_choice_style(
@@ -667,7 +680,7 @@ pub(super) fn settings_choice_style(
     (border, fg, variant)
 }
 
-/// 统一扁平分组内的整行开关规格，支持可选前导图标、说明文案、调试选择器及同心首尾圆角。
+/// The row-level switches within the unified panel grouping have standardized specifications. Optional front icons, description texts, debugging options, and rounded corners at both ends of the panel are also supported.
 ///
 /// @author kongweiguang
 pub(super) struct SettingsSwitchRowSpec {
@@ -684,8 +697,9 @@ pub(super) struct SettingsSwitchRowSpec {
     pub(super) last: bool,
 }
 
-/// 扁平分组整行开关：整行与 Switch 共用回调并阻断冒泡，禁用时不注册行点击，
-/// 避免重复提交与焦点误落。
+/// Flat grouping for entire row selection: Enables the use of shared callbacks for entire rows,
+/// thereby preventing unnecessary notifications. When this option is disabled, row selection events
+/// are not registered, avoiding duplicate submissions and misalignment of focus.
 ///
 /// @author kongweiguang
 pub(super) fn settings_switch_row(

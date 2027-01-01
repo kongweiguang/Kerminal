@@ -1,4 +1,4 @@
-//! 共享 SFTP 工作区的主机选择状态与连接流程事件。
+//! Status of host selection and connection process events for sharing SFTP workpaces.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use crate::{
 
 use super::{FilesPane, FilesPaneEvent, SftpHostChoice, localized_error};
 
-/// 两个浏览区域有独立请求与端点身份，不能用活动侧推断异步回执去向。
+/// The two browsing areas have separate requests and endpoints. It’s not possible to determine the destination of asynchronous notifications based on the active side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FilePaneSide {
     Left,
@@ -25,7 +25,7 @@ pub enum FilePaneSide {
 }
 
 impl FilePaneSide {
-    /// 固定索引与渲染顺序一致，不让调用方传入越界的任意整数。
+    /// The fixed index is consistent with the render order, ensuring that any out-of-bounds integer values are not passed in by the caller.
     ///
     /// @author kongweiguang
     pub(crate) fn index(self) -> usize {
@@ -35,7 +35,7 @@ impl FilePaneSide {
         }
     }
 
-    /// 将现有双栏组件索引转换为具名侧别，未知索引显式拒绝。
+    /// Converting the existing double-column component indexes to named side types resulted in an explicit rejection for unknown indexes.
     ///
     /// @author kongweiguang
     pub(crate) fn from_index(index: usize) -> Option<Self> {
@@ -47,7 +47,7 @@ impl FilePaneSide {
     }
 }
 
-/// Root 负责消费事件并走既有主机连接流程，FilesPane 不直接建连。
+/// The Root component is responsible for handling event consumption and establishing connections to existing hosts. The FilesPane component does not establish direct connections.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SftpHostRequested {
     pub host_id: HostId,
@@ -55,14 +55,14 @@ pub struct SftpHostRequested {
     pub generation: u64,
 }
 
-/// 请求 Root 打开现有连接管理创建流程，不在文件工作区直接编辑主机配置。
+/// Request the Root to open the existing connection management process, rather than editing the host configuration directly in the file workspace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CreateSftpHostRequested {
     pub side: FilePaneSide,
     pub generation: u64,
 }
 
-/// 主机目录读取独立于当前两个文件 endpoint，且列表只缓存非凭据展示投影。
+/// The reading of host directories is independent of the current two file endpoints. The list only caches information that does not involve credentials.
 #[derive(Default)]
 pub(super) struct HostPickerState {
     pub(super) enabled: bool,
@@ -90,7 +90,7 @@ pub(super) struct HostPickerState {
 }
 
 impl Drop for HostPickerState {
-    /// Pane 关闭或 picker 禁用时取消仍在途的配置目录读取。
+    /// When Pane is closed or the picker is disabled, the reading of the configuration directory that is still in progress will be canceled.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -101,7 +101,7 @@ impl Drop for HostPickerState {
 }
 
 impl HostPickerState {
-    /// 语言切换只更新占位，不重建输入实体或覆盖当前搜索和焦点。
+    /// Language switching only updates the placeholder, without re-creating the input entities or overriding the current search and focus.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut Context<FilesPane>) {
@@ -118,7 +118,7 @@ impl HostPickerState {
 }
 
 impl FilesPane {
-    /// 仅中央工作区启用主机选择；恢复标签的本机端点不能误判成共享工作台的未选占位。
+    /// Host selection is only available in the central workspace. The local endpoint with a restored label should not be misidentified as a placeholder for a shared workspace.
     ///
     /// @author kongweiguang
     pub(crate) fn set_host_picker_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -163,7 +163,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 懒创建搜索输入，保留输入法与焦点管理；点击已展开输入时不重复重启目录读取。
+    /// Avoid creating search inputs unnecessarily. Keep track of input methods and focus management. Avoid reloading the directory list when the input field is already expanded.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_host_search_input(
@@ -205,7 +205,7 @@ impl FilesPane {
         Some(input)
     }
 
-    /// 独立键盘状态同时服务搜索框和结果列表，左右不会争用高亮或滚动。
+    /// In the standalone keyboard mode, both the search box and the result list can be displayed simultaneously. There is no need for conflict between highlighting or scrolling operations.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_host_keyboard_state(
@@ -222,7 +222,7 @@ impl FilesPane {
         state
     }
 
-    /// 主机列表重试使用代次和协作取消拒绝迟到回执，不把配置读取放在 render 阶段。
+    /// The host list uses the generation for retries and collaborative cancels to reject late receipts. The configuration reading is not placed in the render phase.
     ///
     /// @author kongweiguang
     pub(super) fn reload_sftp_hosts(&mut self, cx: &mut Context<Self>) {
@@ -278,7 +278,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 双侧共享主机目录但各自保留搜索；旧关闭事件不能关闭另一侧弹层。
+    /// Both sides share the same host directory, but each retains its own search function; the old closed event cannot be closed on the other side of the popover.
     ///
     /// @author kongweiguang
     pub(super) fn set_host_picker_open(
@@ -303,13 +303,13 @@ impl FilesPane {
         }
         self.host_picker.expanded_side = next;
         if open {
-            // 保存主机由 Root 表单完成；重新展开刷新而不覆盖输入中的搜索草稿。
+            // Saving the host information is handled by the Root form. Please refresh the page without overwriting any search criteria that have been entered.
             self.reload_sftp_hosts(cx);
         }
         cx.notify();
     }
 
-    /// 选择结果后清空搜索；Kit 的 set_value 不发送 Change，不会重新展开弹层。
+    /// After selecting the result, clear the search; the set_value of Kit does not trigger a change, and the popover will not be re-opened.
     ///
     /// @author kongweiguang
     pub(super) fn clear_host_search(
@@ -325,7 +325,7 @@ impl FilesPane {
         }
     }
 
-    /// 主机预检前撤销相关侧尚未提交的传输；原浏览目标保留到连接成功。
+    /// Before the host performs a pre-check, any transmissions that have not yet been sent will be revoked. All data from the original source will remain retained until the connection is established successfully.
     ///
     /// @author kongweiguang
     pub(super) fn request_sftp_host(
@@ -348,7 +348,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 创建流程先撤销相关侧未提交的传输；主机配置仍由 Root 连接管理弹窗负责。
+    /// In the creation process, it’s necessary to cancel any transmissions that haven’t been submitted yet. The configuration of the host will still be managed by the Root Connection Management window.
     ///
     /// @author kongweiguang
     pub(super) fn request_create_sftp_host(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
@@ -360,7 +360,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 同侧的新选择取代旧请求；另一侧代次不受影响。
+    /// The new choice on the same side replaces the old request; the generation on the other side is not affected.
     ///
     /// @author kongweiguang
     fn begin_host_selection(&mut self, side: FilePaneSide) -> u64 {
@@ -375,7 +375,7 @@ impl FilesPane {
         generation
     }
 
-    /// 清除该侧待完成的选择并推进代次，外部连接回执不能再覆盖后续导航。
+    /// Clear the selections that are still to be completed in this generation, and advance to the next generation. External notifications cannot override subsequent navigations anymore.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_host_selection(&mut self, side: FilePaneSide) {
@@ -387,7 +387,7 @@ impl FilesPane {
         self.host_picker.requested_hosts[index] = None;
     }
 
-    /// 用户改变该侧意图时通知 Root 取消对应预检，避免旧连接确认阻塞新目标。
+    /// When the user changes their intention on this side, it will notify the Root to cancel the corresponding pre-check, thereby avoiding the old connection from blocking the new target.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending_host_selection(
@@ -404,7 +404,7 @@ impl FilesPane {
         }
     }
 
-    /// Root 在连接预检或新建主机回执前查询同侧身份，避免关闭标签后的回投。
+    /// Before connecting to a pre-checked host or creating a new host record, the Root component will query the identity of the host on the same side, thereby avoiding any issues caused by the host being disconnected from the network.
     ///
     /// @author kongweiguang
     pub(crate) fn host_selection_is_current(&self, side: FilePaneSide, generation: u64) -> bool {
@@ -414,8 +414,11 @@ impl FilesPane {
             && self.host_picker.target_generations[index] == generation
     }
 
-    /// 预检只允许绑定原侧原代次；第一次右侧选主机可沿用既有本机默认目录约定。
-    /// 默认本机起点变化仍是导航重绑，必须拒绝先前目录写入的迟到展示。
+    /// Pre-check only allows binding to the same generation as the original side. For the first
+    /// time, if a host on the right side is selected, the existing default directory conventions
+    /// can be used. By default, any changes to the starting point of the local machine still result
+    /// in re-binding to the navigation system. Any late writes to the previous directory must be
+    /// rejected.
     ///
     /// @author kongweiguang
     pub(crate) fn complete_host_selection(
@@ -487,7 +490,7 @@ impl FilesPane {
         true
     }
 
-    /// 失败只结束同代预检，原目录与另一侧选择保持可用。
+    /// Failure only terminates the pre-check process for that particular generation. The original directory and the files on the other side remain available.
     ///
     /// @author kongweiguang
     pub(crate) fn fail_host_selection(
@@ -508,7 +511,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 用户取消预检或关闭创建表单时只撤销对应侧的未提交选择。
+    /// When a user cancels a preview check or closes the created form, only the unsubmitted selections on the corresponding side are revoked.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_host_selection(
@@ -523,7 +526,7 @@ impl FilesPane {
         }
     }
 
-    /// 本机选择不需要连接预检，但仍推进该侧代次以撤销之前的远端请求。
+    /// This machine chooses not to connect for pre-checking, but still proceeds with this generation to cancel the previous remote request.
     ///
     /// @author kongweiguang
     pub(super) fn request_local_host(&mut self, side: FilePaneSide, cx: &mut Context<Self>) {
@@ -536,7 +539,7 @@ impl FilesPane {
         self.bind_selected_endpoint(side, endpoint, cx);
     }
 
-    /// 每次添加远端都建立独立标签；本机复用本侧已有标签，避免重复创建本机入口。
+    /// Each time a remote endpoint is added, a new tag is created. The local machine uses the existing tags to avoid creating duplicate entries for the same resource.
     ///
     /// @author kongweiguang
     pub(super) fn bind_selected_endpoint(
@@ -548,7 +551,7 @@ impl FilesPane {
         self.add_host_tab(side, endpoint, cx);
     }
 
-    /// 发布去重后的活动目标与明确的右侧空态，持久化由 Root 负责。
+    /// The deduplicated activity targets have been published, along with clear instructions for how to implement them. The persistence of these settings is handled by Root.
     ///
     /// @author kongweiguang
     pub(super) fn emit_transfer_endpoints_changed(&mut self, cx: &mut Context<Self>) {
@@ -570,8 +573,10 @@ impl FilesPane {
         });
     }
 
-    /// 共享工作区初始右侧本机占位不是远端目标，因此不加载或保留重复的本机目录清单。
-    /// 占位失效也撤销写入回执展示资格，但后台写入仍持有自己的 busy 到完成。
+    /// In the shared workspace, the placeholder on the right side is not a remote target.
+    /// Therefore, duplicate local directory lists are not loaded or retained. The invalidation of
+    /// the placeholder also revokes the ability to display write acknowledgments, but the backend
+    /// still maintains its own status from busy to completed.
     ///
     /// @author kongweiguang
     fn invalidate_unselected_right_target(&mut self) {

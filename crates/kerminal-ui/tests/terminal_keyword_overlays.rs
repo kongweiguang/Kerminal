@@ -1,4 +1,4 @@
-//! 关键词覆盖投影契约，验证 UTF-8、宽字符、软换行与首条规则优先级。
+//! The key terms cover the contract, verifying UTF-8, wide characters, soft line wrapping, and the priority of the first rule.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_terminal::snapshot::{
 };
 use kerminal_ui::features::terminal_tools::KeywordOverlayProjector;
 
-/// 使用真实 cell span 构造单 run 行，测试不以 Unicode 字符数猜测终端列宽。
+/// Use the actual cell span to determine the width of the terminal column. The test does not rely on guessing the column width based on the number of Unicode characters.
 fn test_row(line: i64, wrapped: bool, text: &str, spans: Vec<TerminalTextCellSpan>) -> TerminalRow {
     let end_column = spans
         .iter()
@@ -27,7 +27,7 @@ fn test_row(line: i64, wrapped: bool, text: &str, spans: Vec<TerminalTextCellSpa
     test_row_with_runs(line, wrapped, vec![test_run(0, end_column, text, spans)])
 }
 
-/// 把多段样式 run 放入同一逻辑行，供匹配跨 run 边界测试复用。
+/// Place multiple runs of the same style into the same logical line, so that tests that cross the boundaries between these runs can be reused.
 fn test_row_with_runs(line: i64, wrapped: bool, runs: Vec<TerminalRun>) -> TerminalRow {
     TerminalRow {
         viewport_row: 0,
@@ -37,7 +37,7 @@ fn test_row_with_runs(line: i64, wrapped: bool, runs: Vec<TerminalRun>) -> Termi
     }
 }
 
-/// 创建带真实列边界的测试 run，测试样式切分不改变文本位置。
+/// Create a test run with real column boundaries. The test pattern should not change the text positions at all.
 fn test_run(
     start_column: u16,
     end_column: u16,
@@ -62,7 +62,7 @@ fn test_run(
     }
 }
 
-/// 构造无目录信号的最小快照；固定坐标世代，使关键词测试只覆盖 cache key 与 session 绑定。
+/// Construct a snapshot that contains no directories; fix the coordinate generation so that keyword tests only cover cache keys and sessions.
 ///
 /// @author kongweiguang
 fn test_snapshot(rows: Vec<TerminalRow>) -> RenderSnapshot {
@@ -96,14 +96,14 @@ fn test_snapshot(rows: Vec<TerminalRow>) -> RenderSnapshot {
     }
 }
 
-/// 建立可组合的单规则设置，保留应用层规则身份生成契约。
+/// Establish a composite single rule setting, retaining the application layer rules for generating contracts.
 fn rule(pattern: &str, mode: TerminalKeywordHighlightMatchMode) -> TerminalKeywordHighlightRule {
     let mut rule = TerminalKeywordHighlightRule::new(pattern, "fixture");
     rule.match_mode = mode;
     rule
 }
 
-/// 宽字的三个 UTF-8 字节必须投影到引擎给出的两列区间。
+/// The three UTF-8 bytes of a wide character must project onto the two-column span reported by the engine.
 #[test]
 fn wide_character_uses_engine_cell_span() {
     let row = test_row(
@@ -140,7 +140,7 @@ fn wide_character_uses_engine_cell_span() {
     );
 }
 
-/// 相同设置不重编译、不失效缓存，避免 Root 每帧同步设置时产生额外绘制。
+/// The same settings will not be recompiled, and the cache will not become invalid. This helps prevent additional rendering operations when the Root’s settings are synchronized at each frame.
 #[test]
 fn identical_rule_update_reports_no_projection_change() {
     let snapshot = test_snapshot(vec![test_row(
@@ -175,7 +175,7 @@ fn identical_rule_update_reports_no_projection_change() {
     assert!(Arc::ptr_eq(&before, &after));
 }
 
-/// 编译失败不能覆盖有效规则或缓存；相同坏输入复用安全错误而不重编译。
+/// Compilation failed. No valid rules or caches can be overwritten. A security error occurred due to the reuse of the same invalid input, and no recompilation was performed.
 #[test]
 fn invalid_rule_keeps_last_valid_projection_and_cached_error() {
     let snapshot = test_snapshot(vec![test_row(
@@ -211,7 +211,7 @@ fn invalid_rule_keeps_last_valid_projection_and_cached_error() {
     assert!(Arc::ptr_eq(&after_failure, &projector.project(&snapshot)));
 }
 
-/// 匹配跨越软换行和样式 run 后，按两条绝对行分别返回半开 cell 区间。
+/// After matching across soft line breaks and style settings, two semi-open cell regions are returned for each of the two lines.
 #[test]
 fn match_spans_soft_wrapped_rows() {
     let first = test_row(
@@ -273,7 +273,7 @@ fn match_spans_soft_wrapped_rows() {
     assert_eq!(matches[1].range.end.column, 5);
 }
 
-/// Unicode 字母和数字边界必须阻止部分词命中，仅输出独立的关键词单元格。
+/// The boundaries between Unicode letters and numbers must be respected, ensuring that only individual keywords are displayed in separate cells.
 #[test]
 fn whole_word_respects_unicode_letters_and_numbers() {
     let text = "x警告 警告2 警告";
@@ -336,7 +336,7 @@ fn whole_word_respects_unicode_letters_and_numbers() {
     assert_eq!(matches[0].range.end.column, 16);
 }
 
-/// 有序规则中首条命中占有对应字节，后续重叠关键词不能覆盖其颜色。
+/// The first keyword in the ordered rules list will take up a certain number of bytes. Subsequent overlapping keywords will not cover up the color of the first keyword.
 #[test]
 fn first_rule_wins_overlapping_matches() {
     let row = test_row(
@@ -373,7 +373,7 @@ fn first_rule_wins_overlapping_matches() {
     );
 }
 
-/// 样式 run 边界不能中断一个词的查找或扩展到旁边未命中的 cell。
+/// The boundaries of the style “run” must not interrupt the search for a particular word, nor should they extend to cells that have not been hit during the search.
 #[test]
 fn match_spans_adjacent_style_runs() {
     let row = test_row_with_runs(
@@ -417,7 +417,7 @@ fn match_spans_adjacent_style_runs() {
     assert_eq!(matches[0].range.end.column, 5);
 }
 
-/// 相同 revision 复用 Arc 结果，输出 revision 改变后重新投影以清除过期命中。
+/// The same revision is reused to generate the Arc result. After the output revision changes, the projection is re performed to remove any outdated hits.
 #[test]
 fn cached_projection_is_invalidated_by_snapshot_revision() {
     let row = test_row(
@@ -461,7 +461,7 @@ fn cached_projection_is_invalidated_by_snapshot_revision() {
     assert!(updated.is_empty());
 }
 
-/// 备用屏期间不返回任何关键词覆盖，回到主屏后恢复；搜索/选区不属于该投影范围。
+/// During the standby screen mode, no keyword overrides will be applied. The functionality will resume once you return to the main screen. Searches/selected items that fall outside the projection range will not be processed.
 ///
 /// @author kongweiguang
 #[test]
@@ -504,7 +504,7 @@ fn alternate_screen_suppresses_keyword_projection_and_restores_on_primary() {
     assert_eq!(matches[0].range.start.line, 70);
 }
 
-/// 即使 revision 相同，grid_epoch 或 screen_epoch 变化也必须让旧投影缓存失效。
+/// Even if the revision number remains the same, any changes to grid_epoch or screen_epoch must cause the old projection cache to become invalid.
 ///
 /// @author kongweiguang
 #[test]
@@ -539,7 +539,7 @@ fn projection_cache_is_isolated_by_grid_and_screen_epoch() {
     let base_projection = projector.project(&base);
     assert_eq!(base_projection.len(), 1);
 
-    // 备用屏提前返回空投影时不得污染之前已经缓存的主屏结果。
+    // When the backup screen returns before a clean projection is available, it must not overwrite the results stored in the main screen.
     let mut alternate = base.clone();
     alternate.modes.alternate_screen = true;
     alternate.modes.screen_epoch += 1;
@@ -547,13 +547,13 @@ fn projection_cache_is_isolated_by_grid_and_screen_epoch() {
     assert!(projector.project(&alternate).is_empty());
     assert!(Arc::ptr_eq(&base_projection, &projector.project(&base)));
 
-    // 同 revision 仅 grid_epoch 变化时不能复用旧命中，必须重新投影当前行。
+    // When there are only changes in grid_epoch between revisions, the old hit information cannot be reused. It is necessary to project the current row again.
     let mut grid_changed = base.clone();
     grid_changed.grid_epoch += 1;
     grid_changed.rows = Arc::from([clean_row.clone()]);
     assert!(projector.project(&grid_changed).is_empty());
 
-    // 同 revision 仅 screen_epoch 变化时也不能命中另一屏幕的缓存。
+    // Even when there are only changes in screen_epoch, it still cannot hit the cache on the other screen.
     let mut screen_base = base.clone();
     screen_base.grid_epoch += 2;
     assert_eq!(projector.project(&screen_base).len(), 1);

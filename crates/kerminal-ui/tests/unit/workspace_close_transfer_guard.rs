@@ -1,4 +1,4 @@
-//! 工作区关闭门禁覆盖所有传输来源与迟到回执身份。
+//! The workspace disables the gate, covering all transmission sources and late receipts.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::{
     workspace::TerminalLayoutNode,
 };
 
-/// 构造真实 SFTP descriptor，验证门禁按稳定 TabId 绑定来源。
+/// Construct a valid SFTP descriptor and verify that the gate is bound to the source based on the stable TabId.
 ///
 /// @author kongweiguang
 fn transfer_tab(id: TabId, title: &str) -> WorkspaceSessionTab {
@@ -39,7 +39,7 @@ fn transfer_tab(id: TabId, title: &str) -> WorkspaceSessionTab {
     }
 }
 
-/// 文件 tab 用独立 WorkspaceFile origin，不能与同主机 SFTP 历史合并。
+/// The “File” tab uses a separate WorkspaceFile origin, and cannot be merged with the SFTP history of the same host.
 ///
 /// @author kongweiguang
 fn workspace_file_tab(id: TabId, title: &str) -> WorkspaceSessionTab {
@@ -56,7 +56,7 @@ fn workspace_file_tab(id: TabId, title: &str) -> WorkspaceSessionTab {
     }
 }
 
-/// 批次预检包含每个终端 pane、SFTP transfer 和 workspace file 来源，并跳过共享工作台。
+/// The batch pre-check includes the analysis of each terminal panel, SFTP transfers, and the source of workspace files. The shared workbench is skipped during this process.
 ///
 /// @author kongweiguang
 #[test]
@@ -137,7 +137,7 @@ fn batch_close_freezes_all_persistent_transfer_origins() {
     );
 }
 
-/// 宿主关闭必须沿用请求时冻结的来源集合，包含旧别名且不依赖之后的运行态投影。
+/// The host must continue to use the source collection frozen during the request, which includes old aliases and does not depend on subsequent runtime projections.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ fn file_workspace_close_uses_frozen_owner_and_aliases() {
     )));
 }
 
-/// 异步回执只有同一代次与仍存在的完整 descriptor 才能继续关闭。
+/// Asynchronous acknowledgment can only be completed when it involves the same generation and the existing complete descriptor.
 ///
 /// @author kongweiguang
 #[test]

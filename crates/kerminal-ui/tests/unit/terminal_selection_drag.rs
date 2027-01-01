@@ -12,14 +12,14 @@ use kerminal_terminal::snapshot::{
 };
 use std::sync::Arc;
 
-/// 创建固定的 UI session 标识，令回归只验证拖动回执策略而不依赖存储或窗口。
+/// Create a fixed UI session identifier, so that regression testing only validates the drag-and-drop confirmation strategy, without relying on storage or windows.
 ///
 /// @author kongweiguang
 fn fixture_session() -> SessionId {
     SessionId::parse("selection-clear-test-session").expect("fixture session ID is valid")
 }
 
-/// 用稳定 UI owner 和 generation 测试旧拖动回调不能作用于重连后的新目标。
+/// It was tested that the old drag callback does not work for new targets after a reconnect. This issue requires fixing the stable UI owner and generation settings to ensure the callback functions still work properly.
 ///
 /// @author kongweiguang
 fn fixture_binding(session_id: SessionId, session_generation: u64) -> UiSessionBinding {
@@ -33,7 +33,7 @@ fn fixture_binding(session_id: SessionId, session_generation: u64) -> UiSessionB
     }
 }
 
-/// 用真实行文本与列跨度构造 viewport 证据，覆盖持续输出但鼠标仍停在同一 cell 的情况。
+/// Use real-world text and column spans to create viewport evidence, covering situations where the mouse remains stuck in a certain cell despite continuous output.
 ///
 /// @author kongweiguang
 fn fixture_selection_viewport(
@@ -72,7 +72,7 @@ fn fixture_selection_viewport(
     }
 }
 
-/// 确认点、viewport 代次和行证据取自同一快照，并按该尺寸夹住列坐标。
+/// The confirmation point, viewport generation, and row coordinates are taken from the same snapshot, and the column coordinates are clamped according to that size.
 ///
 /// @author kongweiguang
 #[test]
@@ -140,7 +140,7 @@ fn terminal_point_projection_keeps_its_viewport_metadata() {
     assert_eq!(&*witness.text, "");
 }
 
-/// 空白普通单击仅在 MouseUp 完成同点手势后才形成清理决定。
+/// For blank ordinary clicks, a cleanup decision is only made after the MouseUp event has been completed.
 ///
 /// @author kongweiguang
 #[test]
@@ -162,7 +162,7 @@ fn blank_plain_single_click_completes_deferred_clear_intent() {
     assert!(completed.clear_selection);
 }
 
-/// 从空白起拖入文本必须只提交新范围，不能再发可能覆盖它的旧选择清除。
+/// When dragging text into the blank space, only new selections should be applied. Any old selections that might overwrite the new ones should be cleared away.
 ///
 /// @author kongweiguang
 #[test]
@@ -188,7 +188,7 @@ fn dragging_from_blank_cell_keeps_selection_and_suppresses_clear() {
     assert!(!completed.clear_selection);
 }
 
-/// release 出现修饰键或按下时没有核准清除意图时，普通 selection 不被清空。
+/// When the release key is pressed, or there is no confirmation of intention to clear the selected items, the normal selection will not be cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -217,7 +217,7 @@ fn modified_release_or_unqualified_press_suppresses_deferred_clear() {
     assert!(!unqualified_press.clear_selection);
 }
 
-/// 旧 pane 的按下意图不能在目标 session 已切换后完成或清除新 pane 的选择。
+/// The previous panel’s pressing intention cannot be completed after the target session has been switched, nor can the selection of the new panel be cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -232,7 +232,7 @@ fn selection_drag_rejects_a_different_session_at_release() {
     assert!(drag.finish_after_release(&other, point, true).is_none());
 }
 
-/// 双击词、三击行与 Alt 矩形即便端点相同也必须形成可提交的非字符选择。
+/// Double-clicking a word, or making three clicks, along with using the Alt key—even if the endpoints of the rectangles are identical—is necessary to create a non-character selection that can be submitted.
 ///
 /// @author kongweiguang
 #[test]
@@ -261,7 +261,7 @@ fn semantic_click_and_rectangular_gestures_keep_their_selection_kind() {
             clear_selection_on_click: false,
         });
         let viewport = fixture_selection_viewport(0, 1, 1, "semantic");
-        // 首次观察当前投影建立去重基线；后续同点同 viewport 不重复发事件。
+        // For the first observation of the current projection, a deduplication baseline is established. In subsequent instances, events with the same point and viewport will not be sent again.
         assert!(drag.update(point, cell, 0, &viewport).is_some());
         assert!(drag.update(point, cell, 0, &viewport).is_none());
         let completed = drag
@@ -274,7 +274,7 @@ fn semantic_click_and_rectangular_gestures_keep_their_selection_kind() {
     }
 }
 
-/// 实时端点变化只记录最新 cell 和边缘方向，并继续保留绝对起点供 scrollback 重映射。
+/// Real-time endpoint changes only record the latest cells and edge directions. The absolute starting point is also retained, allowing for proper remapping in case of scrollbacks.
 ///
 /// @author kongweiguang
 #[test]
@@ -321,7 +321,7 @@ fn live_gesture_tracks_absolute_endpoint_and_edge_direction() {
     );
 }
 
-/// 同一 cell 的连续输出会改变 endpoint 投影，必须重发；稳定帧随后恢复去重。
+/// Continuous output from the same cell will cause changes in the projection of the endpoint. Therefore, it’s necessary to re-send the data. After a stable frame is received, the re-sending process can be stopped.
 ///
 /// @author kongweiguang
 #[test]
@@ -347,23 +347,23 @@ fn same_cell_continuous_output_refreshes_projection_without_repeating_stable_fra
     assert!(drag.update(point, cell, 0, &initial).is_some());
     assert!(drag.update(point, cell, 0, &initial).is_none());
 
-    // 输出推进 scroll origin，但绝对 point 和鼠标 cell 均未变化。
+    // The output advancement value of the scroll origin has been adjusted, but both the absolute point and the mouse position remain unchanged.
     let advanced_origin = fixture_selection_viewport(3, 31, 5, "prompt$");
     assert!(drag.update(point, cell, 0, &advanced_origin).is_some());
     assert!(drag.update(point, cell, 0, &advanced_origin).is_none());
 
-    // 同一坐标槽的新行内容也必须提交，避免 engine 以旧 row witness 拒绝后 UI 永久停住。
+    // The contents of the new rows in the same coordinate slots also need to be submitted. This is necessary to prevent the engine from refusing to process these rows due to outdated row witnesses, thereby causing the UI to become unresponsive permanently.
     let overwritten_row = fixture_selection_viewport(3, 31, 5, "output$");
     assert!(drag.update(point, cell, 0, &overwritten_row).is_some());
     assert!(drag.update(point, cell, 0, &overwritten_row).is_none());
 
-    // resize/reflow 会推进 grid epoch；即使 endpoint 仍同坐标，也要用新快照重新投影。
+    // The resize/reflow operation will advance the grid epoch; even if the endpoint remains at the same coordinates, the projection must be re-done using the new snapshot.
     let reflowed = fixture_selection_viewport(3, 31, 6, "output$");
     assert!(drag.update(point, cell, 0, &reflowed).is_some());
     assert!(drag.update(point, cell, 0, &reflowed).is_none());
 }
 
-/// 指针在同一帧来回跨过边缘时，保留原回调的预约，避免一个手势积累多条滚动链。
+/// When the pointer moves back and forth across the edge during the same frame, the original callback is retained to avoid having one gesture generate multiple scrolling chains.
 #[gpui_kit::test]
 fn selection_autoscroll_keeps_one_callback_until_it_finishes(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
@@ -419,7 +419,7 @@ fn selection_autoscroll_keeps_one_callback_until_it_finishes(cx: &mut gpui_kit::
     });
 }
 
-/// 验证滚动 ACK 必须匹配手势的完整 owner/generation，并保留最新指针 cell 供确认后映射。
+/// It must be verified that the scrolling ACK matches the complete owner/generation of the gesture. Additionally, the latest pointer cell should be retained for subsequent mapping after confirmation.
 ///
 /// @author kongweiguang
 #[test]
@@ -441,7 +441,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
         clear_selection_on_click: false,
     });
     let requested_at = Instant::now();
-    // 同 session/pane 的旧 generation 才是应被拒绝的异步回调；原 fixture 参数完全相同。
+    // The asynchronous callbacks from the same session/pane as the old version should be rejected. The parameters of the original fixture remain exactly the same.
     let stale_generation_binding = fixture_binding(binding.session_id.clone(), 20);
     assert_ne!(stale_generation_binding, binding);
     assert!(
@@ -467,7 +467,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
     );
     assert!(!drag.acknowledge_pending_scroll(&binding, 501, 2, 42));
     assert!(!drag.acknowledge_pending_scroll(&binding, 999, request_id, 42));
-    // 当前完整 binding 的 request ACK 必须允许；相同 session/pane 的旧 generation 才拒绝。
+    // The request ACK for the current complete binding must be allowed; older versions of the same session/pane cannot be rejected.
     assert!(!drag.acknowledge_pending_scroll(&stale_generation_binding, 501, request_id, 42));
     assert!(drag.acknowledge_pending_scroll(&binding, 501, request_id, 42));
     let moved_cell = ViewportCell { row: 0, column: 9 };
@@ -486,7 +486,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
     assert_eq!(pending.request_id, request_id);
     assert!(!pending.is_acknowledged_by(41));
     assert!(pending.is_acknowledged_by(42));
-    // 之后输出可改变当前 offset；只有匹配请求的 ACK revision 决定何时映射当前快照。
+    // After that, the output can change the current offset; only the ACK revision that matches the request determines when the current snapshot is mapped.
     assert!(pending.is_acknowledged_by(43));
 
     drag.clear_pending_scroll();
@@ -515,7 +515,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
     assert_eq!(released_frame.edge_direction, 0);
 }
 
-/// 半格 Side 结算支持单字符正反框选、过滤跨格边 1px 点击抖动并识别持续输出后的非空选区。
+/// The semi-grid Side settlement supports single-character positive and negative selection, filtering across grid boundaries by 1px. It also allows for jittering after continuous non-empty selections are identified.
 ///
 /// @author kongweiguang
 #[test]
@@ -531,7 +531,7 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
         ..fixture_selection_viewport(0, scroll_origin, 1, "root")
     };
 
-    // 1) 单字符 Left -> Right 形成有效选区，不触发点击清除。
+    // 1) If a single character is dragged from left to right, it creates a valid selection area. However, this does not trigger any click-to-clear action.
     let single_char_drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding: binding.clone(),
         generation: 1,
@@ -554,7 +554,7 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(completed.selection.is_some());
     assert!(!completed.clear_selection);
 
-    // 2) 相邻格边 1px 抖动（col 0 Right -> col 1 Left）判空，普通单击触发清理。
+    // 2) Adjacent cells have a 1px jitter (from col 0 on the right to col 1 on the left). If it is empty, a normal click will trigger cleanup.
     let jitter_click = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding: binding.clone(),
         generation: 2,
@@ -577,7 +577,7 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(jitter_completed.selection.is_none());
     assert!(jitter_completed.clear_selection);
 
-    // 3) 持续输出推进 scroll_origin 后，即便停在同一视口格同侧释放也代表已跨行选中。
+    // 3) Once the scrolling is continued, even if the release occurs within the same viewport, it still means that the selection has been extended to other rows.
     let output_scrolled = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding: binding.clone(),
         generation: 3,
@@ -600,7 +600,7 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(scrolled_completed.selection.is_some());
     assert!(!scrolled_completed.clear_selection);
 
-    // 4) Block 模式同列同侧为零宽点击，同列 Left -> Right 为有效单列块选区。
+    // 4) In the Block mode, clicking on the same column but on the same side will create a zero-width selection. Clicking from Left to Right within the same column will also create a valid single-column selection area.
     let empty_block = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding: binding.clone(),
         generation: 4,

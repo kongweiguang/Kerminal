@@ -1,4 +1,4 @@
-//! ZMODEM 分屏交互的会话身份和取消门禁回归。
+//! The session identity for ZMODEM split pane interaction, as well as the cancel and regression of the gate, are processed.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
 
 use super::ZmodemUiState;
 
-/// 真实领域 ID 与代次共同决定选择器结果归属。
+/// The real domain ID and generation together determine the ownership of the selector’s results.
 fn binding() -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::new(),
@@ -24,7 +24,7 @@ fn binding() -> UiSessionBinding {
     }
 }
 
-/// 精简投影保留影响取消和选择权限的字段，避免测试依赖文件 I/O。
+/// Simplify the projection by retaining only those fields that affect cancelation and selection permissions, thereby avoiding testing dependencies on file I/O.
 fn transfer(id: u64, phase: ZmodemPhase) -> ZmodemStatus {
     ZmodemStatus {
         id,
@@ -39,7 +39,7 @@ fn transfer(id: u64, phase: ZmodemPhase) -> ZmodemStatus {
     }
 }
 
-/// 对话框返回时重新校验代次、传输身份和阶段，旧结果不能落到新连接。
+/// When the dialog box returns, it will re-check the generation, transmit the identity, and stage. The old results cannot be applied to the new connection.
 #[test]
 fn picker_result_requires_original_binding_transfer_and_phase() {
     let mut state = ZmodemUiState::default();
@@ -67,7 +67,7 @@ fn picker_result_requires_original_binding_transfer_and_phase() {
     assert!(!state.accepts_selection(&current, 7));
 }
 
-/// Enter 仅对原绑定的等待选择状态开放，换代和其他阶段继续保持终端原有行为。
+/// The “Enter” option is only available during the initial binding phase where a choice needs to be made. In subsequent stages, the terminal will continue to behave as it did in the initial phase.
 #[test]
 fn selection_shortcut_requires_waiting_original_binding() {
     let mut state = ZmodemUiState::default();
@@ -91,7 +91,7 @@ fn selection_shortcut_requires_waiting_original_binding() {
     assert_eq!(state.selection(&current), None);
 }
 
-/// 对话框在释放后才能打开，按住、切换分屏和丢失释放时不会把旧动作交给新目标。
+/// The dialog box can only be opened after it is released. Holding down the button, switching between split panes, or losing the release will not transfer the previous actions to the new target.
 #[test]
 fn enter_claim_survives_focus_change_and_fresh_press_clears_it() {
     let mut state = ZmodemUiState::default();
@@ -116,7 +116,7 @@ fn enter_claim_survives_focus_change_and_fresh_press_clears_it() {
     assert!(!state.claim_enter(&original));
 }
 
-/// Windows 能取消失效原生对话框；其他平台保留在途任务直到系统对话框结束。
+/// Windows can dismiss native dialog boxes; other platforms retain ongoing tasks until the system dialog box ends.
 #[test]
 fn stale_picker_lifetime_matches_platform_cancellation() {
     let mut state = ZmodemUiState::default();
@@ -134,7 +134,7 @@ fn stale_picker_lifetime_matches_platform_cancellation() {
     );
 }
 
-/// 取消按键只在选择或传输阶段生效，成功、失败和重连状态保留普通键盘操作。
+/// The cancel button only takes effect during the selection or transmission phase. The success, failure, and reconnection states remain as they are with regular keyboard operations.
 #[test]
 fn cancellation_keyboard_gate_only_claims_active_transfer() {
     let mut state = ZmodemUiState::default();

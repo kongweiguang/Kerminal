@@ -1,6 +1,6 @@
-//! RootView 的终端建议运行态桥接；输入投影和候选校验仍由唯一 controller 持有。
+//! It is recommended to use running-state bridging in RootView’s terminal environment. The input of projections and candidate values should still be handled by a single controller.
 //!
-//! Root 只传递可信 context、明确输入和当前设置；本模块统一连接取消、查询、ghost 与 CAS 接受。
+//! Root only transmits trusted contexts, explicit inputs, and current settings. This module integrates functions for canceling, querying, ghosting, and accepting CAS requests.
 //!
 //! @author kongweiguang
 
@@ -37,14 +37,14 @@ pub use menu::{
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// 一次 provider 查询及其 UI 代次取消源；新输入或 context 失效时由 controller 取消。
+/// The first provider query and its UI level are canceled by default; they are also canceled by the controller when new inputs or contexts become invalid.
 pub struct TerminalSuggestionJob {
     query: TerminalSuggestionQuery,
     request_cancellation: CancellationToken,
     snapshot: Option<ShellEditingSnapshot>,
 }
 
-/// 一次尚未完成的只读 Shell 探测；代次用于拒绝切 pane 和继续输入后的迟到读回。
+/// A read-only shell probe that has not been completed yet; the generation is used to reject late reads and continue with the input after it has been completed.
 pub struct TerminalSuggestionSnapshotJob {
     pub binding: UiSessionBinding,
     pub request_generation: u64,
@@ -59,7 +59,7 @@ struct PendingSnapshot {
     previous_input: Option<DismissedSuggestionInput>,
 }
 
-/// 只保存关闭时已确认的最小身份；不使用会因无效按键而变化的输入代次。
+/// Only the minimum identity confirmed at the time of closure will be saved; using it without proper input will cause changes in the input generation due to invalid key presses.
 #[derive(Clone, Eq, PartialEq)]
 struct DismissedSuggestionInput {
     binding: UiSessionBinding,
@@ -69,7 +69,7 @@ struct DismissedSuggestionInput {
 }
 
 impl DismissedSuggestionInput {
-    /// 身份必须来自已校验的 Shell 读回，正文不进入 Debug 或诊断日志。
+    /// The identity must come from a verified Shell read-back operation. The actual content is not logged in either the debug or diagnostic logs.
     fn from_snapshot(snapshot: &ShellEditingSnapshot) -> Self {
         Self {
             binding: snapshot.binding.clone(),
@@ -85,46 +85,46 @@ enum DismissedSuggestion {
     PendingInput(UiSessionBinding),
 }
 
-/// 可安全绘制的 inline ghost；session 与 prompt 代次用于避免跨 pane 复用视觉状态。
+/// Inline ghosts that can be safely rendered; generation and prompt generations are used to avoid reusing visual states across panes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InlineSuggestionGhost {
     pub binding: kerminal_application::sessions::UiSessionBinding,
     pub expected_context: TerminalCommandContextVersion,
     pub request_generation: u64,
     pub candidate_id: String,
-    /// 仅包含当前 Unicode 光标之后可接受的普通文本，不含终端控制序列。
+    /// It only contains the regular text that can be entered after the current Unicode cursor position. No terminal control sequences are included in this text.
     pub text: String,
 }
 
-/// 接受候选的单个输入回执状态；下一事件只在前一事件成功并更新 context 后才可取出。
+/// Accept a single input receipt status of the candidate. The next event can only be retrieved after the previous event is successful and the context has been updated.
 pub enum AcceptanceInputProgress {
-    /// 当前事件已写入，调用方可以从 returned context 请求下一个事件。
+    /// The current event has been written to the system. The caller can retrieve the next event from the returned context.
     Next { event_index: usize },
-    /// 全部事件成功；仅为存在的后续查询分配空间，避免放大常见回执。
+    /// All events were successfully processed. Only the space required for ongoing queries was allocated, thereby avoiding the need to handle excessive amounts of feedback messages.
     Complete {
         follow_up: Option<Box<TerminalSuggestionJob>>,
     },
-    /// 绑定、代次、事件次序或终端状态失效，调用方必须停止接受队列。
+    /// If the binding, generation, event order, or terminal state becomes invalid, the caller must stop accepting messages from the queue.
     Invalidated,
 }
 
-/// 当前建议查询在 UI 中的可见状态；错误只暴露通用状态，不把 provider 错误细节带入菜单。
+/// It is recommended to display the query results in the UI. Errors are only indicated as general issues, without revealing any detailed information about the specific errors encountered.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TerminalSuggestionQueryState {
-    /// 没有打开的查询或菜单。
+    /// No queries or menus have been opened.
     #[default]
     Closed,
-    /// 可信输入已提交查询，尚未收到本代次结果。
+    /// The query has been submitted, but the results for this generation have not yet been received.
     Loading,
-    /// 查询成功且至少有一个可呈现候选。
+    /// The query was successful, and there is at least one candidate that can be displayed.
     Ready,
-    /// 查询成功但没有符合安全策略的候选。
+    /// The query was successful, but there were no candidates that meet the security policies.
     Empty,
-    /// 当前代次查询失败，可由后续输入或再次打开菜单重试。
+    /// The query for the current generation failed. You can try again by entering the information again or opening the menu once more.
     Failed,
-    /// 当前 Shell 不能响应探测；保留关闭入口和具体恢复指引，不承诺原样重试有效。
+    /// The Shell currently cannot respond to the detection request. It is recommended to disable the entry and follow the specific recovery instructions provided. No promise can be made regarding whether the process will be retried as originally planned.
     Unavailable(ShellEditingUnavailableReason),
-    /// 输入超限只影响这一行；由缩短后的真实输入触发恢复，不让用户反复提交同一超限探测。
+    /// Entering an excessive amount only affects that specific line. The recovery mechanism is triggered by the reduced actual input value, preventing users from repeatedly encountering such errors.
     InputTooLong,
 }
 
@@ -135,7 +135,7 @@ struct PendingAcceptance {
     input_in_flight: bool,
 }
 
-/// 让 Root 通过同一 controller 管理建议生命周期；关闭标记只保存必要的短期输入身份。
+/// Let Root manage the recommended lifecycle through the same controller. Marking system will only save necessary short-term identity information.
 #[derive(Default)]
 pub struct TerminalCommandSuggestionBridge {
     controller: InlineSuggestionController,
@@ -151,7 +151,7 @@ pub struct TerminalCommandSuggestionBridge {
 }
 
 impl TerminalCommandSuggestionBridge {
-    /// 原生验收失败仅暴露状态与长度，不输出用户输入或候选正文。
+    /// The native acceptance test fails, only revealing the status and length of the text. No user input or candidate text is displayed.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn acceptance_diagnostic(&self) -> String {
         format!(
@@ -167,12 +167,12 @@ impl TerminalCommandSuggestionBridge {
         )
     }
 
-    /// 首帧没有可信偏好快照时保持关闭，避免设置尚未载入就向用户输入附加行为。
+    /// The first frame will remain closed if there are no trusted preference snapshots, to avoid setting additional behaviors for the user before the necessary data has been loaded.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Settings 变化时取消旧查询；缺失或禁用设置立即清除 ghost 和可接受候选。
+    /// When settings change, the old queries are canceled. Missing or disabled settings immediately clear the ghost and acceptable candidates.
     pub fn set_settings(&mut self, settings: Option<TerminalInlineSuggestionSettings>) {
         let changed = self.settings != settings;
         self.settings = settings;
@@ -181,7 +181,7 @@ impl TerminalCommandSuggestionBridge {
         }
     }
 
-    /// Session 切换、关闭或未可信 runtime context 会取消查询；输入投影状态由 controller 单独维护。
+    /// If the session is switched, closed, or the runtime context is not trusted, the query will be canceled. The input projection status is maintained separately by the controller.
     ///
     /// @author kongweiguang
     pub fn observe_context(&mut self, context: Option<&TerminalCommandContext>) -> bool {
@@ -220,7 +220,7 @@ impl TerminalCommandSuggestionBridge {
         self.controller.observe_context(context)
     }
 
-    /// 只有明确允许的呈现模式和最新可信输入能创建请求；可信 context 决定当前提示符是否可查询。
+    /// Only those presentation modes that are explicitly allowed, along with the most up-to-date valid inputs, can be used to generate requests. The validity of the context determines whether the current prompt can be queried or not.
     ///
     /// @author kongweiguang
     pub fn request(
@@ -252,7 +252,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 手动菜单允许重开已关闭状态；仅保留仍可归因的上一份真实快照作为关闭基线。
+    /// The manual menu allows reopening of previously closed states; only the last real snapshot that is still attributable is retained as the baseline for closing.
     pub fn begin_snapshot(
         &mut self,
         binding: UiSessionBinding,
@@ -285,7 +285,7 @@ impl TerminalCommandSuggestionBridge {
         self.partial_failure = false;
         self.progress_final = false;
         self.next_snapshot_generation = self.next_snapshot_generation.wrapping_add(1).max(1);
-        // 快照等待态与 controller 的候选代次分属不同命名空间，避免重开菜单时复用高亮。
+        // The snapshot waiting state and the candidate generation of the controller belong to different namespaces, preventing the reuse of highlighted items when the menu is reopened.
         let generation = self.next_snapshot_generation | (1_u64 << 63);
         let cancellation = CancellationToken::new();
         self.pending_snapshot = Some(PendingSnapshot {
@@ -303,7 +303,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 只接受仍在当前 pane 且没有被新输入撤销的探测结果。
+    /// Only those detection results that are still present in the current pane and have not been revoked by new inputs will be accepted.
     pub fn snapshot_is_current(&self, generation: u64, binding: &UiSessionBinding) -> bool {
         self.pending_snapshot.as_ref().is_some_and(|pending| {
             pending.generation == generation
@@ -312,7 +312,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 先校验真实读回，再按正文、光标及 prompt 抑制已关闭的自动提示。
+    /// First, verify the actual read-back results. Then, disable the automatic prompts that are currently disabled, based on the text, cursor position, and prompt information.
     pub fn snapshot_received(
         &mut self,
         generation: u64,
@@ -363,8 +363,11 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 仅主动菜单解释能力降级；未收到握手不等于来源查询失败，不能诱导无效重试。
-    /// 此处不改变连接能力，稍后启动完成仍可重新请求；旧绑定的失败不能覆盖当前输入。
+    /// Only the interpretation capabilities of the active menu have been reduced in quality. Not
+    /// receiving a response from the source does not mean that the query failed; thus, it is not
+    /// possible to induce invalid retries. The connection capabilities remain unchanged; you can
+    /// still request a new attempt after the process is completed. Any previous failures related to
+    /// bindings cannot be overwritten by the current inputs.
     pub fn snapshot_failed(
         &mut self,
         generation: u64,
@@ -397,7 +400,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 超限响应已完成并排空本次探测，保留连接能力；只有主动菜单解释缩短输入即可恢复。
+    /// The over-limit response has been completed, and this detection has been cleared. Connection capabilities will remain available. You can restore them by simply providing the necessary information in the active menu.
     pub fn snapshot_input_too_long(&mut self, generation: u64, binding: &UiSessionBinding) -> bool {
         if !self.snapshot_failed(generation, binding, None) {
             return false;
@@ -408,7 +411,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 为自动刷新保留已打开菜单的交互模式，避免继续输入时菜单跳回行内模式。
+    /// Keep the interactive mode enabled for automatically refreshing menus, so that the menu doesn’t jump back to the line when further input occurs.
     pub fn active_mode(&self) -> SuggestionQueryMode {
         if self.menu_is_open() {
             SuggestionQueryMode::Menu
@@ -417,7 +420,7 @@ impl TerminalCommandSuggestionBridge {
         }
     }
 
-    /// 打开菜单时基于 controller 已跟踪的文本和 cursor 查询，防止 Root 再维护一份输入副本。
+    /// When the menu is opened, the system relies on the text and cursor positions tracked by the controller to perform queries. This prevents the Root component from having to maintain a separate copy of the input data.
     pub fn request_current(
         &mut self,
         context: &TerminalCommandContext,
@@ -433,7 +436,7 @@ impl TerminalCommandSuggestionBridge {
         self.request(context, input.to_owned(), cursor, mode)
     }
 
-    /// 识别菜单快捷键不依赖旧输入投影；按键被接管后再异步读取真实 Shell 行。
+    /// The identification of menu shortcuts does not rely on the old input method for projecting commands; after the keys are captured, the actual shell commands are read asynchronously.
     pub fn is_menu_shortcut(&self, event: TerminalKeyEvent) -> bool {
         let Some(settings) = self.settings.as_ref() else {
             return false;
@@ -458,7 +461,7 @@ impl TerminalCommandSuggestionBridge {
         ctrl_space || alt_slash || tab
     }
 
-    /// 菜单只在有效菜单查询代次内绘制，Loading/Empty/Failed 由 query_state 单独表达。
+    /// The menu is only displayed within the valid generation range. The states of Loading/Empty/Failed are indicated separately by query_state.
     pub fn menu_is_open(&self) -> bool {
         (self
             .pending_snapshot
@@ -471,7 +474,7 @@ impl TerminalCommandSuggestionBridge {
             && self.query_state != TerminalSuggestionQueryState::Closed
     }
 
-    /// 菜单读取 controller 的唯一候选列表，非 Ready 状态不暴露可能过期的行。
+    /// It’s the only candidate for selecting the menu reader controller. Lines that are not in a “Ready” state will not be displayed, as they may have expired.
     pub fn menu_candidates(&self) -> &[CommandSuggestionCandidate] {
         if self.menu_is_open() && self.query_state == TerminalSuggestionQueryState::Ready {
             self.controller.candidates()
@@ -480,7 +483,7 @@ impl TerminalCommandSuggestionBridge {
         }
     }
 
-    /// 为 GPUI 菜单生成短期只读快照；候选仍以 controller 当前 batch 为唯一业务来源。
+    /// Generate a short-term read-only snapshot for the GPUI menu; the candidate still relies on the current batch of controllers as the sole source of business information.
     pub fn menu_projection(&self) -> Option<TerminalSuggestionMenuProjection> {
         if let Some(pending) = self.pending_snapshot.as_ref()
             && pending.mode == SuggestionQueryMode::Menu
@@ -524,7 +527,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 关闭菜单时保留关闭身份而非接受权限，手动重开仍会请求新的 Shell 快照。
+    /// When the menu is closed, the identity that was used to close the menu is retained, rather than accepting the permissions. Reopening the menu manually will still request a new Shell snapshot.
     pub fn dismiss_menu(&mut self) -> bool {
         if !self.menu_is_open() {
             return false;
@@ -537,7 +540,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 行内提示只在确实存在可绘制候选时关闭，普通 Escape 仍留给终端。
+    /// The internal prompts are only turned off when there are actually valid candidates for rendering. Normal escape sequences remain available for use by the terminal.
     pub fn dismiss_inline(&mut self) -> bool {
         if self.inline_ghost().is_none() {
             return false;
@@ -549,7 +552,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 可见菜单代次与活动 provider 代次分离，使暂停或加载中的菜单仍能关闭。
+    /// It can be seen that the generation of menus is separated from the generation of activity providers, allowing menus that are paused or loading to still be closed.
     pub fn is_menu_projection_current(&self, request_generation: u64) -> bool {
         if !self.menu_is_open() {
             return false;
@@ -565,7 +568,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 只把当前请求的失败标为 Failed，迟到的旧请求不能覆盖新菜单或新输入状态。
+    /// Only the failed requests are marked as “Failed”. Old requests that were submitted too late cannot overwrite the new menu entries or updated states.
     pub fn fail_request(&mut self, request_generation: u64) -> bool {
         if !self.is_request_current(request_generation) || self.progress_final {
             return false;
@@ -580,7 +583,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 仅在共享 executor 中查询；Shell 快照同时固定目录、Shell 身份和增量结果代次。
+    /// Queries are only performed within the shared executor; the Shell snapshot also fixes the directory, Shell identity, and incremental result generation.
     pub async fn run(
         job: TerminalSuggestionJob,
         executor: ApplicationTaskExecutor,
@@ -619,7 +622,7 @@ impl TerminalCommandSuggestionBridge {
             .await
     }
 
-    /// 增量结果只能更新同一真实快照；最终结果提交后，排队的旧增量不得倒退界面。
+    /// Incremental results can only be updated for the same real snapshot. After the final results are submitted, any old incremental results queued cannot be reversed.
     pub fn apply_progress(&mut self, progress: TerminalSuggestionProgress, is_final: bool) -> bool {
         if self.progress_final
             || self.confirmed_snapshot.as_ref().is_none_or(|snapshot| {
@@ -653,7 +656,7 @@ impl TerminalCommandSuggestionBridge {
         true
     }
 
-    /// 只把未取消的请求视为活动代次，已暂停菜单可以关闭但不能触发接受或重试。
+    /// Only the requests that have not been canceled are considered active generations. The menu that has been paused can be closed, but it cannot trigger acceptance or retrying.
     pub fn is_request_current(&self, request_generation: u64) -> bool {
         self.pending_snapshot.as_ref().is_some_and(|pending| {
             pending.generation == request_generation && !pending.cancellation.is_cancelled()
@@ -664,8 +667,10 @@ impl TerminalCommandSuggestionBridge {
                 .is_some_and(|query| query.request_generation == request_generation)
     }
 
-    /// 输入入队立即撤销旧候选；未知关闭边界以首次排空后的快照为准，旧 ACK 不能撤销 Esc。
-    /// 无法证明正文变化时保持关闭，之后的新快照或显式菜单才恢复候选。
+    /// The old candidate will be revoked immediately after being entered into the queue. The
+    /// closing boundary is unknown, and it is based on the snapshot after the first emptying. The
+    /// old ACK cannot be revoked. It cannot be proven that the state remains closed during changes;
+    /// only new snapshots or explicit menus can restore the candidate status.
     pub fn suspend_for_pending_input(&mut self) {
         let menu_open = self.menu_is_open();
         if let Some(pending) = self.pending_snapshot.as_ref() {
@@ -683,7 +688,7 @@ impl TerminalCommandSuggestionBridge {
         };
     }
 
-    /// 未知原生预测交由渲染网格门禁判断；Shell 明确报告已绘制时始终让位。
+    /// The unknown native predictions are determined by the render grid gate. Shell explicitly reports that it always gives way when rendering is completed.
     pub fn inline_ghost(&self) -> Option<InlineSuggestionGhost> {
         if !self.mode_enabled(SuggestionQueryMode::Inline) {
             return None;
@@ -711,7 +716,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 右方向键完整接受，显式启用时 Alt+右方向分段接受；其他按键继续交给 Shell。
+    /// When the right arrow key is used to accept the command completely, it will explicitly enable the functionality. In this case, Alt+right arrow key combination will be used for further processing. Other keys will continue to be handled by the Shell.
     pub fn accept_on_key(
         &mut self,
         event: TerminalKeyEvent,
@@ -744,7 +749,7 @@ impl TerminalCommandSuggestionBridge {
         Some(acceptance)
     }
 
-    /// 菜单项接受仍经相同 controller 验证候选，调用方不得用候选 ID 重查或重新路由 session。
+    /// Menu items are still validated using the same controller. The caller should not use the candidate IDs to re-check or reroute the session.
     pub fn accept_candidate(
         &mut self,
         candidate_id: &str,
@@ -765,7 +770,7 @@ impl TerminalCommandSuggestionBridge {
         Some(acceptance)
     }
 
-    /// 菜单点击绑定查询代次，拒绝关闭、重开或切换输入后迟到的候选事件。
+    /// Click on the menu to bind and query the generation. Reject any attempts to close, reopen, or switch between candidate events that are delayed after input.
     pub fn accept_candidate_for_generation(
         &mut self,
         request_generation: u64,
@@ -779,7 +784,7 @@ impl TerminalCommandSuggestionBridge {
         self.accept_candidate(candidate_id, partial_accept, context)
     }
 
-    /// 按当前 context、接受代次和事件序号生成下一笔 CAS 写入，拒绝跨 pane 或乱序重放。
+    /// Generate the next CAS write based on the current context, the received generation, and the event sequence number. Reject cross-pane operations or disordered replay.
     pub fn acceptance_input_request(
         &mut self,
         acceptance: &TerminalSuggestionAcceptance,
@@ -814,7 +819,7 @@ impl TerminalCommandSuggestionBridge {
         })
     }
 
-    /// 只在同一接受计划的上一事件产生精确新版本时推进序号，失败清掉剩余写入；后续查询按需装箱。
+    /// The serial number is only incremented when an exact new version of the previous event in the acceptance process is generated. Any remaining writes will be cleared in case of failure. Subsequent queries can be processed as needed.
     pub fn acceptance_input_written(
         &mut self,
         acceptance: &TerminalSuggestionAcceptance,
@@ -858,7 +863,7 @@ impl TerminalCommandSuggestionBridge {
             self.clear();
             return AcceptanceInputProgress::Invalidated;
         }
-        // 接受动作包含多个编辑事件；中间态不触发 provider 查询，避免每个退格都启动远端探测。
+        // The acceptance action involves multiple editing events. The intermediate state does not trigger any provider queries, thereby avoiding the need to initiate remote probes for each step of the process.
         self.controller.cancel_query();
         let Some(pending) = self.pending_acceptance.as_mut() else {
             self.clear();
@@ -878,7 +883,7 @@ impl TerminalCommandSuggestionBridge {
         }
     }
 
-    /// 队列拒收或服务写入失败时使本次接受及其余输入全部失效，避免重放未知结果。
+    /// If the queue rejection occurs, or the service fails to process the request, all incoming requests will be discarded to prevent the occurrence of unexpected results.
     pub fn acceptance_input_failed(
         &mut self,
         acceptance: &TerminalSuggestionAcceptance,
@@ -894,7 +899,7 @@ impl TerminalCommandSuggestionBridge {
         }
     }
 
-    /// 显式清除临时输入和候选；运行态 context 与 controller 投影共同决定后续是否能重建。
+    /// Explicitly clears any temporary entries and candidates. Whether the context can be restored later depends on the combined decisions made by the running state and the controller’s projections.
     ///
     /// @author kongweiguang
     pub fn clear(&mut self) {
@@ -908,7 +913,7 @@ impl TerminalCommandSuggestionBridge {
         self.query_state = TerminalSuggestionQueryState::Closed;
     }
 
-    /// 接受只在服务回读与预期正文、prompt 和新修订一致时确认；任何不确定结果均停止。
+    /// Accepting only when the service’s read-back matches the expected text, prompts, and any revised changes; any uncertain results will be stopped.
     pub fn confirm_shell_acceptance(
         &mut self,
         acceptance: &TerminalSuggestionAcceptance,
@@ -943,14 +948,14 @@ impl TerminalCommandSuggestionBridge {
         valid
     }
 
-    /// 取消探测只发协作取消，底层任务仍须自行收尾并释放 Shell 请求资源。
+    /// The cancel detection only triggers for collaborative cancellations. The underlying tasks still need to be completed manually, and the Shell resources must be released accordingly.
     fn cancel_pending_snapshot(&mut self) {
         if let Some(pending) = self.pending_snapshot.take() {
             pending.cancellation.cancel();
         }
     }
 
-    /// 没有可靠正文时只等待已在途输入的首次读回，绝不把旧投影冒充当前 Shell 状态。
+    /// When there is no reliable text available, it simply waits for the first readback from the input that has already been processed. It never attempts to use old projections as the current shell state.
     fn remember_dismissed_input(&mut self) {
         let binding = self
             .pending_snapshot
@@ -979,7 +984,7 @@ impl TerminalCommandSuggestionBridge {
         self.dismissed_suggestion = dismissed;
     }
 
-    /// 固定一次 controller 接受结果；无输入事件的动作（例如打开片段面板）不占用终端写入序列。
+    /// The controller receives results once, regardless of whether there are any input events occurring. Actions that involve no input (such as opening the clip panel) do not require any additional write operations from the terminal.
     fn begin_acceptance(&mut self, acceptance: TerminalSuggestionAcceptance) {
         self.query_state = TerminalSuggestionQueryState::Closed;
         self.pending_acceptance = (!acceptance.events.is_empty()).then_some(PendingAcceptance {
@@ -990,7 +995,7 @@ impl TerminalCommandSuggestionBridge {
         });
     }
 
-    /// 判断当前设置是否允许 inline 或用户主动打开的菜单查询。
+    /// Determine whether the current settings allow for the use of inline menus, or whether users can manually open menus directly.
     fn mode_enabled(&self, mode: SuggestionQueryMode) -> bool {
         let Some(settings) = self.settings.as_ref() else {
             return false;
@@ -1011,7 +1016,7 @@ impl TerminalCommandSuggestionBridge {
         )
     }
 
-    /// 区分尚未加载设置与已启用设置，避免设置未载入时产生后台任务。
+    /// It is necessary to distinguish between settings that have not been loaded yet, and those that have already been enabled. This helps prevent background tasks from being executed when certain settings are not yet available.
     fn is_enabled(&self) -> bool {
         self.settings.as_ref().is_some_and(|settings| {
             settings.enabled && settings.presentation != TerminalCommandSuggestionPresentation::Off
@@ -1020,13 +1025,13 @@ impl TerminalCommandSuggestionBridge {
 }
 
 impl Drop for TerminalCommandSuggestionBridge {
-    /// Root 退出时取消仍在 executor 中运行的建议查询，避免留存 provider 请求。
+    /// When Root exits, any ongoing recommended queries in the executor will be canceled to avoid leaving any provider requests unresolved.
     fn drop(&mut self) {
         self.clear();
     }
 }
 
-/// 在 Root 边界复制可信运行态身份，避免依赖 commands feature 的私有投影实现。
+/// Copy the trusted running identity at the Root boundary, to avoid relying on private projections implemented through the commands feature.
 fn binding_for_context(context: &TerminalCommandContext) -> UiSessionBinding {
     UiSessionBinding {
         session_id: context.session_id.clone(),
@@ -1036,13 +1041,13 @@ fn binding_for_context(context: &TerminalCommandContext) -> UiSessionBinding {
 }
 
 impl TerminalSuggestionJob {
-    /// 返回此 job 的单调请求代次，异步错误回到 Root 后用它过滤过期状态。
+    /// Return the number of monotonous requests for this job. For asynchronous errors, return to Root and use it to filter out expired statuses.
     pub const fn request_generation(&self) -> u64 {
         self.query.request_generation
     }
 }
 
-/// 仅从已确认的原始快照和固定目标构造反馈；敏感内容仍由 application 统一过滤。
+/// Only based on confirmed original snapshots and fixed target construction feedback; sensitive content is still filtered by the application.
 pub(super) fn accepted_feedback_request(
     acceptance: &TerminalSuggestionAcceptance,
     target: &SessionTarget,

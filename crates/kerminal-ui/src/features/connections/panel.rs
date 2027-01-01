@@ -1,4 +1,4 @@
-//! 连接导航状态、异步用例与主机生命周期事件。
+//! Connect to navigation status, asynchronous use cases, and host lifecycle events.
 //!
 //! @author kongweiguang
 
@@ -44,34 +44,34 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 主机保存成功后推进目录代次，使保存前启动的异步快照不能回写旧列表。
+/// After the host saves successfully, the directory generation is advanced, ensuring that the asynchronous snapshots started before saving cannot be overwritten with the old list.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct HostSnapshotReadGeneration(u64);
 
 impl HostSnapshotReadGeneration {
-    /// 开始读取时捕获当前代次；完成时只有仍为当前代次的数据可以进入 UI 快照。
+    /// When reading starts, the current generation is captured; only data that still belongs to the current generation can be displayed in the UI snapshot when the reading is completed.
     ///
     /// @author kongweiguang
     fn capture(&self) -> u64 {
         self.0
     }
 
-    /// 仅在收到已确认保存回执后推进，阻止更早读取覆盖本地注入的提交结果。
+    /// Only proceeds after receiving confirmation that the save operation has been successfully completed. This prevents earlier readings from overwriting the locally injected commit results.
     ///
     /// @author kongweiguang
     fn invalidate_after_confirmed_save(&mut self) {
         self.0 = self.0.wrapping_add(1);
     }
 
-    /// 定向读回是当前 HostId 的权威快照，保存前启动的整目录读取不得覆盖它。
+    /// The directed read-back is an authoritative snapshot of the current HostId. Any directory reads that are initiated before saving cannot overwrite it.
     /// @author kongweiguang
     fn invalidate_after_authoritative_readback(&mut self) {
         self.0 = self.0.wrapping_add(1);
     }
 
-    /// 保存前开始的读取只允许丢弃并重读，不能更新主机、分组或其 revision。
+    /// The reads that start before saving can only be discarded and reread. Updates to the host, group, or their revisions are not allowed.
     ///
     /// @author kongweiguang
     fn accepts(&self, read_generation: u64) -> bool {
@@ -79,7 +79,7 @@ impl HostSnapshotReadGeneration {
     }
 }
 
-/// 同一 HostId 的确认保存替换旧行，新建主机则追加到当前可见快照供后续预检使用。
+/// The confirmation of the same HostId will replace the old entry. For new hosts, the entries will be added to the currently visible snapshot for subsequent pre-checking purposes.
 ///
 /// @author kongweiguang
 fn upsert_saved_host_row(rows: &mut Vec<ManagedHost>, saved_host: ManagedHost) {
@@ -87,7 +87,7 @@ fn upsert_saved_host_row(rows: &mut Vec<ManagedHost>, saved_host: ManagedHost) {
     rows.push(saved_host);
 }
 
-/// 仅让当前读取提交完整主机/分组快照；迟到读取不得短暂覆盖保存注入的主机行。
+/// Only the snapshot of the currently reading complete host/group will be committed; late readings cannot briefly overwrite the rows saved in the host.
 ///
 /// @author kongweiguang
 fn apply_host_snapshot_read_if_current(
@@ -119,7 +119,7 @@ use super::{
 };
 use crate::primitives::RequestGate;
 
-/// 字段类别与真实输入句柄一一对应，宽高和目录错误不得都落到分区首项。
+/// The field categories correspond one-to-one with the actual input handles. Errors in width, height, and directory names should not be attributed to the same partition.
 /// @author kongweiguang
 fn editor_validation_focus_handle(
     editor: &HostEditor,
@@ -163,7 +163,7 @@ fn editor_validation_focus_handle(
     Some(focus)
 }
 
-/// 连接面板只发布带明确 host/target 的事件，Root 不得从当前 Tab 猜测连接目标。
+/// The connection panel only displays events with clearly defined host/source identifiers. The Root cannot make assumptions about the connection target based on the current tab displayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionsEvent {
     OpenProfileSettings,
@@ -210,17 +210,17 @@ pub enum ConnectionsEvent {
         endpoint: FileEndpoint,
         initial_local_directory: Option<std::path::PathBuf>,
     },
-    /// 文件面板选择只回投明确请求，不改变共享工作台或侧栏所选主机。
+    /// The file panel only allows for the re-entry of explicit requests. The host selected in the shared workspace or sidebar remains unchanged.
     SftpSelectionReady {
         request_id: String,
         endpoint: FileEndpoint,
         initial_local_directory: Option<PathBuf>,
     },
-    /// 请求的取消与失败都必须释放 Root 队列；空原因表示显式取消。
+    /// Both the cancellation and failure of the request must release the Root queue; an empty reason indicates an explicit cancellation.
     SftpSelectionFinished {
         request_id: String,
         message: Option<String>,
-        /// 另一个连接意图已接管预检通道，队列不能立即覆盖该意图。
+        /// Another connection intent has taken over the pre-check channel, and the queue cannot immediately overwrite that intent.
         interrupted: bool,
     },
     CreateSftpTransferTabRequested {
@@ -229,7 +229,7 @@ pub enum ConnectionsEvent {
         title: String,
         initial_local_directory: Option<PathBuf>,
     },
-    /// 明确指定主机身份，工作区负责打开属于该主机的内置会话标签。
+    /// It clearly specifies the host identity, and the workspace is responsible for opening the built-in session tag associated with that host.
     RdpSessionRequested {
         host_id: HostId,
         title: String,
@@ -264,7 +264,7 @@ pub enum ConnectionsEvent {
     },
 }
 
-/// 只有确认写入或明确采用读回时才发布导航选中意图，普通列表刷新不改变用户选择。
+/// The intention to select a navigation item is only announced when it is confirmed to be written to the database, or when a read-back operation is explicitly performed. Refreshing an ordinary list does not affect the user’s selection.
 /// @author kongweiguang
 pub(super) fn saved_selection_event(target: SavedSelectionTarget) -> ConnectionsEvent {
     match target {
@@ -275,7 +275,7 @@ pub(super) fn saved_selection_event(target: SavedSelectionTarget) -> Connections
     }
 }
 
-/// 保存完成后需要选择的稳定导航目标；远端 HostId 与本地 ProfileId 保持类型区分。
+/// After saving, it’s necessary to select a stable navigation target. The remote HostId should be of the same type as the local ProfileId.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SavedSelectionTarget {
@@ -283,7 +283,7 @@ pub(super) enum SavedSelectionTarget {
     LocalProfile(String),
 }
 
-/// 文件选择的业务用途由编辑器声明，Root 只负责系统对话框，不自行猜测写回字段。
+/// The intended use of the selected file is specified by the editor. The Root only handles the system dialog boxes, and does not make any assumptions regarding the fields to be filled in.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum HostFilePickerTarget {
     PrivateKey,
@@ -293,7 +293,7 @@ pub enum HostFilePickerTarget {
     RdpSharedFolder,
 }
 
-/// 从原生目录选择结果生成稳定且无重复的共享名；目录根或非法名称使用通用名称。
+/// Select stable and unique shared names from the results presented in the original directory. Use common names for the root of the directory or those with valid names.
 /// @author kongweiguang
 fn rdp_shared_folder_from_path(
     path: PathBuf,
@@ -337,7 +337,7 @@ fn rdp_shared_folder_from_path(
     None
 }
 
-/// 本地与远程共用一个编辑弹层，但草稿各自独立保存以免切换协议覆盖输入。
+/// The local and remote versions share the same popover, but the drafts are saved separately to avoid overwriting each other when switching protocols.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ConnectionsEditorKind {
@@ -345,7 +345,7 @@ pub(super) enum ConnectionsEditorKind {
     Local,
 }
 
-/// 冲突重读只携带稳定实体 ID；不保存列表快照或表单实体的可变别名。
+/// Conflict rereading only carries the stable entity ID; it does not save the variable aliases of list snapshots or form entities.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ConflictReloadTarget {
@@ -353,13 +353,13 @@ pub(super) enum ConflictReloadTarget {
     Local(String),
 }
 
-/// 分组内联创建结束后恢复到原主机表单，分组弹层不取得或复制主机草稿所有权。
+/// After the creation of inline groups is completed, the original host form is restored. The popover for the group does not obtain or copy the ownership of the host draft.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct GroupEditorReturn {
     editor_kind: ConnectionsEditorKind,
 }
 
-/// 通过面板按钮发起的连接动作；完成主机存在性、协议与目标校验后直接交给 Root。
+/// The connection is initiated via the panel buttons. After verifying the existence of the host, as well as the protocol and target details, the request is directly sent to Root for processing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PendingAction {
     Terminal {
@@ -383,7 +383,7 @@ pub(super) enum PendingAction {
     External(ExternalRoutedTarget),
 }
 
-/// 仅保存安全、稳定的设备枚举反馈类别，不把底层错误路径透传到面板。
+/// Only save the feedback categories related to safe and stable device enumeration, and do not pass through any underlying error paths to the panel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SerialPortScanIssue {
     ServiceUnavailable,
@@ -391,7 +391,7 @@ pub(super) enum SerialPortScanIssue {
     EnumerationFailed,
 }
 
-/// 主机删除确认绑定原 revision，列表刷新或外部编辑后不会误删另一版本。
+/// After confirmation of host deletion, the original version will still be retained. List refreshing or external editing will not cause the deletion of the other version.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingHostDeletion {
     pub(super) host_id: HostId,
@@ -399,7 +399,7 @@ pub(super) struct PendingHostDeletion {
     pub(super) error: Option<String>,
 }
 
-/// 分组删除确认保留原 groups.toml revision；默认同时删除组内主机，用户也可在确认卡中切换为仅删除分组。
+/// After confirmation of group deletion, the original groups.toml file will be retained. By default, all hosts within the group are deleted simultaneously. However, users can also choose to delete only the groups, as indicated in the confirmation screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingGroupDeletion {
     pub(super) group_id: String,
@@ -408,8 +408,11 @@ pub(super) struct PendingGroupDeletion {
     pub(super) error: Option<String>,
 }
 
-/// 当左栏刚创建/移动对象或面板正在刷新时触发删除，待最新目录回执到达后再打开确认卡，
-/// 避免用过期缓存误报“对象不存在”或展示错误主机数量。
+/// The deletion operation will be triggered only when objects or panels are being created/moved in
+/// the left column, or when the panel list is being updated. Wait until the latest directory
+/// response has been received before attempting to confirm the deletion. This prevents false
+/// reports of “object not found” due to expired cache data, or displaying incorrect quantities of
+/// hosts.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -418,7 +421,7 @@ enum PendingDeleteLookup {
     Group(String),
 }
 
-/// 未知分组写入只允许读回并由用户确认后再发起新的保存，不把刷新伪装成提交成功。
+/// For unknown groups, writes are only allowed after reading back the data and obtaining user confirmation before proceeding with the next save operation. Refresh operations cannot be disguised as successful commits.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GroupSaveReconciliation {
@@ -426,7 +429,7 @@ pub(super) enum GroupSaveReconciliation {
     AwaitingUserDecision,
 }
 
-/// 只有成功读回才从“待核对”转入等待用户判断；任何读失败都维持写入封锁。
+/// Only when the read operation is successful will it transition from the “pending verification” state to the state where it awaits user judgment. In case of any read failure, the write operation remains blocked.
 /// @author kongweiguang
 fn group_save_reconciliation_after_readback(
     current: Option<GroupSaveReconciliation>,
@@ -441,7 +444,7 @@ fn group_save_reconciliation_after_readback(
     }
 }
 
-/// 只在编辑器仍显示读回结果时解除未知写入门禁，不把确认动作当作保存回执。
+/// The unknown write operation to the gate will only be canceled when the editor still displays the read-back results. The confirmation action is not considered as a save receipt.
 /// @author kongweiguang
 fn group_save_reconciliation_after_acknowledgement(
     current: Option<GroupSaveReconciliation>,
@@ -454,7 +457,7 @@ fn group_save_reconciliation_after_acknowledgement(
     }
 }
 
-/// 未知主机保存只保留非明文候选与旧 revision；凭据动作保留槽位语义，不复制秘密。
+/// For unknown hosts, only non-plaintext candidates and old revisions are saved. Secrets are not copied; instead, a storage slot is created to store them.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingHostSaveRecovery {
@@ -465,7 +468,7 @@ struct PendingHostSaveRecovery {
     credential_cleanup: Option<HostSaveRecoveryToken>,
 }
 
-/// 读回只允许比较明确的替换/清除结果，未列出的凭据引用必须原样匹配候选。
+/// Only those replacement/clearing operations that are clearly defined can be performed during the read-back process. Credentials not listed in the list must be matched exactly with their corresponding candidates.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HostCredentialRecoveryAction {
@@ -473,7 +476,7 @@ enum HostCredentialRecoveryAction {
     Clear,
 }
 
-/// 成功读回可能确认未提交、确认提交，或需要用户显式采用第三方/凭据状态。
+/// Successful reading back may indicate that the submission was not completed, or that the user needs to explicitly adopt a third-party/credentials-based approach.
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HostSaveReadbackDecision {
@@ -482,7 +485,7 @@ enum HostSaveReadbackDecision {
     RequiresAdoption,
 }
 
-/// 入口替换门禁只由写入进行中或尚未核对的 typed recovery 驱动。
+/// The entry replacement gate is only driven by typed recovery processes that are in the process of being written or have not yet been verified.
 /// @author kongweiguang
 fn host_editor_replacement_blocked(
     saving: bool,
@@ -492,19 +495,19 @@ fn host_editor_replacement_blocked(
     saving || outcome_unknown || recovery_present
 }
 
-/// 重读按钮只在冲突有稳定目标且没有在途操作、确认弹层或未知结果时开放。
+/// The reread button is only available when there is a stable target in the conflict, no ongoing operations, the popover has been confirmed, or the result is unknown.
 /// @author kongweiguang
 fn conflict_editor_reload_enabled(has_conflict: bool, has_target: bool, busy: bool) -> bool {
     has_conflict && has_target && !busy
 }
 
-/// 重读确认或读回进行时锁定编辑操作，避免有效回执覆盖用户新输入。
+/// Re-read the confirmation message or read back the ongoing operations to lock in the editing changes. This prevents any valid acknowledgments from overwriting the user’s new inputs.
 /// @author kongweiguang
 fn conflict_reload_blocks_editor_mutation(pending_confirmation: bool, in_progress: bool) -> bool {
     pending_confirmation || in_progress
 }
 
-/// 远程定向重读仅接受同一 HostId 和 generation 的当前请求，拒绝迟到读取回执。
+/// Remote directed rereads only accept current requests with the same HostId and generation. Late read receipts will be rejected.
 /// @author kongweiguang
 fn conflict_reload_response_matches(
     request_generation: u64,
@@ -515,7 +518,7 @@ fn conflict_reload_response_matches(
     request_generation == current_generation && active_target == Some(expected_target)
 }
 
-/// 丢弃旧 HostId、旧代次或已解除的请求回执，避免迟到读取解锁另一份表单。
+/// Discard old HostIds, outdated generations, or requests that have been canceled, to avoid late reads and unlock another copy of the form.
 /// @author kongweiguang
 fn host_save_readback_matches_pending(
     generation: u64,
@@ -529,7 +532,7 @@ fn host_save_readback_matches_pending(
         && recovery.is_some_and(|recovery| &recovery.host_id == host_id)
 }
 
-/// 只保存最新一次显式核对结果，包含缺失快照以区分新建尚未落盘和读取未完成。
+/// It only saves the results of the most recent explicit verification, including any missing snapshots to distinguish between newly created files that have not yet been persisted to disk and those whose reading is still incomplete.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HostSaveReadback {
@@ -539,7 +542,7 @@ struct HostSaveReadback {
     decision: HostSaveReadbackDecision,
 }
 
-/// 供用户审阅的读回摘要只包含连接标识和非秘密配置字段。
+/// The read-back summary provided for user review only includes connection identifiers and non-secret configuration fields.
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HostSaveReadbackSummary {
@@ -553,7 +556,7 @@ pub(super) struct HostSaveReadbackSummary {
     pub(super) note: Option<String>,
 }
 
-/// 仅为当前显式核对代次生成只读摘要，避免渲染层接触候选秘密或凭据引用。
+/// Only a read-only summary is generated for the current generation, to prevent the render layer from accessing candidate secrets or credential references.
 /// @author kongweiguang
 fn host_save_readback_summary(
     readback: &HostSaveReadback,
@@ -585,7 +588,7 @@ fn host_save_readback_summary(
     })
 }
 
-/// 将受控保存输入的动作转换为不含 SecretValue 的恢复意图。
+/// Convert the actions involved in controlled saving into a recovery operation that does not include the SecretValue.
 /// @author kongweiguang
 fn host_credential_recovery_actions(
     changes: &[HostCredentialChange],
@@ -601,8 +604,10 @@ fn host_credential_recovery_actions(
         .collect()
 }
 
-/// 保存门禁按认证模式核对凭据动作；NoAuth 与 Agent 只需结构模式，不要求秘密输入。
-/// 密码留空或私钥来源缺失仍必须拦截，避免创建无法认证的连接配置。
+/// Save the gate settings based on the authentication mode and verify the credentials. For NoAuth
+/// and Agent, only structural mode is required, and no secret input is necessary. Even if the
+/// password is left blank or the private key source is missing, it is still necessary to intercept
+/// the connection to avoid creating unauthenticated configurations.
 /// @author kongweiguang
 fn host_authentication_save_issue(
     draft: &HostDraft,
@@ -645,8 +650,11 @@ fn host_authentication_save_issue(
     }
 }
 
-/// 保存前按本次凭据动作判断有效私钥来源；新粘贴材料尚无 Vault 引用，不能被旧引用检查误拒。
-/// 显式清除已有正文时仍需文件或新正文，避免把待删除引用当成可用密钥。
+/// Before saving, determine the source of the private key based on the actions taken regarding this
+/// credential. The newly inserted material currently has no references in the vault, so it cannot
+/// be mistakenly rejected by older references. When explicitly clearing existing content, it is
+/// still necessary to provide either an existing file or new content. This helps prevent
+/// accidentally marking references that should not be deleted as valid keys.
 /// @author kongweiguang
 fn private_key_save_has_material(
     authentication: Option<&SshAuthentication>,
@@ -675,8 +683,10 @@ fn private_key_save_has_material(
     path.is_some() || replacement || (secret.is_some() && !cleared)
 }
 
-/// 比较候选与同 HostId 的读回；replace ref 无法证明底层字节归属，因此转交显式采用。
-/// baseline revision 未变或新建 ID 仍缺失时，安全地允许用户明确重试现有草稿。
+/// Compare the candidate with the read back values from the same HostId. Since replace-ref cannot
+/// determine the ownership of underlying bytes, this approach is explicitly used instead. When the
+/// baseline revision remains unchanged or new IDs are still missing, it’s safe to allow users to
+/// explicitly retry using the existing drafts.
 /// @author kongweiguang
 fn host_save_readback_decision(
     recovery: &PendingHostSaveRecovery,
@@ -719,7 +729,7 @@ fn host_save_readback_decision(
     }
 }
 
-/// 在恢复比较中只接受引用槽位与用户明确动作一致的变化，其它候选字段继续做全量相等比较。
+/// In the restoration comparison process, only those changes that match the user’s explicit actions are considered valid. All other candidate fields continue to be compared for full equality.
 /// @author kongweiguang
 fn reconcile_candidate_credential_reference(
     expected: &mut HostDraft,
@@ -740,7 +750,7 @@ fn reconcile_candidate_credential_reference(
     }
 }
 
-/// 读回模型暂投影成同一草稿结构，使持久化结果与提交候选用一个明确相等契约比较。
+/// The read-back model is temporarily projected into the same draft structure, ensuring that the persistent result is exactly equivalent to the contract compared with the candidate submitted for submission.
 /// @author kongweiguang
 fn host_draft_from_managed_host(host: &ManagedHost) -> HostDraft {
     HostDraft {
@@ -765,7 +775,7 @@ fn host_draft_from_managed_host(host: &ManagedHost) -> HostDraft {
     }
 }
 
-/// 取某个凭据槽位的引用；秘密内容不进入恢复状态或相等比较。
+/// Extract the reference of a specific credential slot; the secret content does not become part of the restored state or undergo any comparison operations.
 /// @author kongweiguang
 fn draft_credential_reference(
     draft: &HostDraft,
@@ -810,7 +820,7 @@ fn draft_credential_reference(
     }
 }
 
-/// 将已核对的引用写入候选副本；结构不匹配时拒绝声称读回完整匹配。
+/// Write the verified references to the candidate copies. If there are any structural mismatches, requests for read-back of fully matched data will be rejected.
 /// @author kongweiguang
 fn set_draft_credential_reference(
     draft: &mut HostDraft,
@@ -894,8 +904,10 @@ fn set_draft_credential_reference(
     }
 }
 
-/// 将核对事实限定到当前草稿，避免用无关分组列表暗示未知提交结果。
-/// 创建按仓储实际的大小写不敏感重名规则匹配；编辑按稳定 ID 匹配，结果仅是当前事实。
+/// Limit the verification of facts to the current draft, avoiding the use of irrelevant group lists
+/// that could imply unknown submission results. Create rules that match based on the actual
+/// case-insensitive names of storage locations; edit the matching criteria to be based on stable
+/// IDs, with the result being solely based on current facts.
 /// @author kongweiguang
 pub(super) fn group_save_review_facts(
     groups: &[HostGroup],
@@ -949,7 +961,7 @@ pub(super) fn group_save_review_facts(
     .to_string()
 }
 
-/// 连接面板只区分普通主机选择与分组编辑，主机目录始终由独立左侧导航维护。
+/// The connection panel only handles the selection of ordinary hosts and group editing. Host directories are always managed through a separate left-side navigation menu.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum ConnectionsPresentation {
     #[default]
@@ -958,7 +970,7 @@ pub(super) enum ConnectionsPresentation {
 }
 
 impl ConnectionsPresentation {
-    /// 普通主机选择恢复默认展示态，不关闭分组编辑器，避免未提交名称随导航消失。
+    /// For ordinary hosts, it is recommended to restore the default display settings. Do not disable the group editor, to prevent unsubmitted names from disappearing along with the navigation interface.
     ///
     /// @author kongweiguang
     fn show_host_selection(&mut self) {
@@ -967,14 +979,14 @@ impl ConnectionsPresentation {
         }
     }
 
-    /// 创建与重命名共用全宽分组编辑器；退出后回到普通展示态。
+    /// Created and renamed the shared full-width group editor. Now, return to the normal display mode after exiting this mode.
     ///
     /// @author kongweiguang
     fn show_group_editor(&mut self) {
         *self = Self::GroupRename;
     }
 
-    /// 关闭分组编辑器统一恢复普通展示态；Root generation 决定是否返回原中心工作区。
+    /// Close the group editor to restore the normal display state; Root generation decides whether to return to the original work area.
     ///
     /// @author kongweiguang
     fn finish_group_editor(&mut self) {
@@ -983,7 +995,7 @@ impl ConnectionsPresentation {
         }
     }
 
-    /// 专用重命名状态不绘制左侧目录，让名称编辑使用完整工作区宽度。
+    /// The dedicated rename state does not display the left-side directory, allowing name editing to use the full width of the workspace.
     ///
     /// @author kongweiguang
     pub(super) fn shows_group_editor(self) -> bool {
@@ -991,19 +1003,19 @@ impl ConnectionsPresentation {
     }
 }
 
-/// 连接预检把面板取消和应用关闭两种来源合并到同一个底层令牌。
+/// Cancel the combination of two sources—panel cancellation and application closure—into a single underlying token.
 pub(super) struct ConnectionRequestCancellation {
     state: Arc<Mutex<ConnectionRequestCancellationState>>,
 }
 
-/// 保留任务令牌，使面板切换目标时能取消已经进入 application executor 的请求。
+/// Retain the task token so that requests already in the application executor can be canceled when the panel switches targets.
 struct ConnectionRequestCancellationState {
     cancelled: bool,
     operation_token: Option<CancellationToken>,
 }
 
 impl Clone for ConnectionRequestCancellation {
-    /// 异步回调持有同一取消状态，目标切换后可以中止正在运行的远端握手。
+    /// Asynchronous callbacks maintain the same cancel status. After the target switch, the ongoing remote handshake can be terminated.
     fn clone(&self) -> Self {
         Self {
             state: self.state.clone(),
@@ -1012,7 +1024,7 @@ impl Clone for ConnectionRequestCancellation {
 }
 
 impl ConnectionRequestCancellation {
-    /// 新请求从未取消状态开始，避免不同主机或重试共享旧连接令牌。
+    /// The new request never starts in a canceled state, preventing different hosts from retrying with the same old connection token.
     fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(ConnectionRequestCancellationState {
@@ -1022,7 +1034,7 @@ impl ConnectionRequestCancellation {
         }
     }
 
-    /// 将面板请求令牌绑定为 executor 令牌的子项，同时保留两侧独立取消能力。
+    /// Bind the panel request token as a sub-item of the executor token, while maintaining the ability to cancel independently on both sides.
     pub(super) fn bind_to(&self, executor_token: &CancellationToken) -> CancellationToken {
         let operation_token = executor_token.child_token();
         let mut state = self
@@ -1036,7 +1048,7 @@ impl ConnectionRequestCancellation {
         operation_token
     }
 
-    /// 取消具体预检任务；若任务尚未启动，后续绑定也会得到已取消令牌。
+    /// Cancel the specific pre-check task. If the task has not yet been initiated, subsequent bindings will still receive the canceled tokens.
     fn cancel(&self) {
         let mut state = self
             .state
@@ -1048,7 +1060,7 @@ impl ConnectionRequestCancellation {
         }
     }
 
-    /// 检查面板或 executor 任一侧是否已取消该请求，以拒绝迟到结果。
+    /// Check whether the request has been canceled on either the panel or executor side, in order to reject late results.
     pub(super) fn is_cancelled(&self) -> bool {
         let state = self
             .state
@@ -1062,14 +1074,14 @@ impl ConnectionRequestCancellation {
     }
 }
 
-/// 每次新目标或取消都会使旧结果失效，防止慢速 SSH 预检覆盖当前面板状态。
+/// Each new goal or cancel will invalidate the old results, preventing slow SSH pre-checks from overwriting the current panel state.
 pub(super) struct ConnectionRequestEpoch {
     generation: u64,
     cancellation: ConnectionRequestCancellation,
 }
 
 impl ConnectionRequestEpoch {
-    /// 初始状态没有在途任务，首个请求会创建独立 generation 和令牌。
+    /// In the initial state, there are no ongoing tasks. The first request will create a separate “generation” and token.
     fn new() -> Self {
         Self {
             generation: 0,
@@ -1077,7 +1089,7 @@ impl ConnectionRequestEpoch {
         }
     }
 
-    /// 开始新请求前取消旧任务，并返回本次请求唯一的 generation/取消状态。
+    /// Cancel the old task before starting a new request, and return the unique generation/cancel status of this request.
     fn begin(&mut self) -> (u64, ConnectionRequestCancellation) {
         self.cancellation.cancel();
         self.generation = self.generation.wrapping_add(1);
@@ -1085,13 +1097,13 @@ impl ConnectionRequestEpoch {
         (self.generation, self.cancellation.clone())
     }
 
-    /// 使当前任务失效；即使其 future 尚未开始，后续也不会把旧结果交回面板。
+    /// Disables the current task. Even if its future operations have not yet begun, the old results will not be returned to the panel.
     pub(super) fn cancel(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.cancellation.cancel();
     }
 
-    /// 仅接受同一请求世代且两侧均未取消的完成结果。
+    /// Only complete results from the same request generation that have not been canceled on either side are accepted.
     pub(super) fn is_current(
         &self,
         generation: u64,
@@ -1103,7 +1115,7 @@ impl ConnectionRequestEpoch {
     }
 }
 
-/// 探测、用户确认和仓储回执共用一次请求身份，不持有编辑器或凭据。
+/// The processes of detection, user confirmation, and storage confirmation all use the same request identifier. They do not require an editor or credentials.
 #[derive(Clone)]
 struct ProbeAttempt {
     generation: u64,
@@ -1112,7 +1124,7 @@ struct ProbeAttempt {
 }
 
 impl ProbeAttempt {
-    /// 世代识别输入修改和取消，地址控件身份另外区分重开或切换协议后的编辑器。
+    /// Generation identification, input modification, and cancellation. The address control panel’s identity is also distinguished from the editor after reopening or switching protocols.
     /// @author kongweiguang
     fn is_current(&self, panel: &ConnectionsPanel) -> bool {
         panel
@@ -1125,8 +1137,10 @@ impl ProbeAttempt {
     }
 }
 
-/// 外部凭据提示卡内的独立消息，避免 root prompt-only 只绘制确认层时普通面板 status 被遮住。
-/// 错误与进行中文案共用同一字段但区分样式，提交结束后只由本次提示世代清理。
+/// Independent messages displayed in the external credential dialog box prevent the root
+/// prompt-only interface from obscuring the status of regular panels. Errors and other errors are
+/// stored in the same field, but are distinguished by different styles. These messages are only
+/// cleared during the generation of this prompt.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1135,7 +1149,7 @@ pub(super) struct ExternalPromptMessage {
     pub(super) is_error: bool,
 }
 
-/// 主机目录和分组快照通过 application 读取；UI 状态只含可安全展示的类型数据。
+/// Host directories and group snapshots are read through the application; the UI status only includes data of types that can be safely displayed.
 pub struct ConnectionsPanel {
     pub(super) hosts: HostManagementService,
     window_handle: gpui_kit::AnyWindowHandle,
@@ -1154,11 +1168,11 @@ pub struct ConnectionsPanel {
     pub(super) serial_ports_loading: bool,
     pub(super) serial_ports_issue: Option<SerialPortScanIssue>,
     pub(super) rows: Vec<ManagedHost>,
-    /// 标记是否已至少完成一次有效目录快照读取，用于区分冷启动空缓存与真实删空后的目录。
+    /// Mark whether the effective directory snapshot reading has been performed at least once. This is used to distinguish between cold startup with an empty cache and directories that have actually been emptied.
     catalog_loaded: bool,
-    /// 本地主机的分组归属投影，用于删除分组确认时准确统计组内全部主机数量。
+    /// It indicates the projection to which local hosts belong. This is useful for accurately counting the number of hosts within a group during the deletion process.
     pub(super) extra_group_memberships: Vec<String>,
-    /// 插件主机标识与分组归属投影，用于统计组内主机数及删除后清理 Root 过期选中态。
+    /// The plugin host identifier and group affiliation projection are used to count the number of hosts within a group, as well as to clean up any outdated or unused entries in the Root database after deletions.
     pub(super) plugin_host_memberships: Vec<(HostId, Option<String>)>,
     pub(super) groups: Vec<HostGroup>,
     pub(super) group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
@@ -1181,7 +1195,7 @@ pub struct ConnectionsPanel {
     pub(super) discard_focus: FocusHandle,
     pub(super) editor_fields_focus: FocusHandle,
     editor_discard_return_focus: Option<FocusHandle>,
-    /// 仅 Files 选择器发起的 SFTP 新建流程可在明确保存回执后回投工作台。
+    /// Only those SFTP creation processes initiated through the Files selector can be reverted to the workbench after the confirmation message has been saved.
     sftp_host_creation_flow_id: Option<String>,
     pub(super) save_outcome_unknown: bool,
     pending_host_save_recovery: Option<PendingHostSaveRecovery>,
@@ -1197,7 +1211,7 @@ pub struct ConnectionsPanel {
     pub(super) probe_error: Option<String>,
     probe_request: ConnectionRequestEpoch,
     pub(super) connection_request: ConnectionRequestEpoch,
-    /// 活动选择必须在被普通连接替换时回报，不能遗留 Root 队列中的悬挂项。
+    /// Activity selections must be reported when they are replaced by regular connections. There should be no lingering items in the Root queue after their replacement.
     pub(super) sftp_selection_request_id: Option<String>,
     sidebar_container_intent: Option<String>,
     sidebar_container_failure: Option<(String, String)>,
@@ -1210,7 +1224,7 @@ pub struct ConnectionsPanel {
     pub(super) pending_external_password: Option<ExternalRoutedTarget>,
     pub(super) external_authenticating: bool,
     pub(super) external_auth_gate: RequestGate,
-    /// Root prompt-only 仅渲染确认层，凭据失败/进度必须随卡片自己的专用字段发布。
+    /// Only the confirmation layer is rendered. Success/failure status and progress must be displayed through the card's own dedicated fields.
     pub(super) external_prompt_message: Option<ExternalPromptMessage>,
     pub(super) loading: bool,
     pub(super) saving: bool,
@@ -1233,7 +1247,7 @@ pub struct ConnectionsPanel {
     pub(super) conflict_reload_in_progress: Option<ConflictReloadTarget>,
     conflict_reload_gate: RequestGate,
     editor_group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
-    /// 最近一次由用户显式选定的主机分组；新建主机表单只把它当默认值，不写配置、不标记脏状态。
+    /// It refers to the host group explicitly selected by the user in the most recent instance. In the new host form, this group is used as the default value. No configurations are applied to this group, and it is not marked as being in a “dirty” state.
     last_selected_group: Option<String>,
     host_file_picker_gate: RequestGate,
     pending_host_file_picker: Option<(u64, HostFilePickerTarget)>,
@@ -1242,7 +1256,7 @@ pub struct ConnectionsPanel {
 impl EventEmitter<ConnectionsEvent> for ConnectionsPanel {}
 
 impl ConnectionsPanel {
-    /// 注入主机用例和应用 runtime；中央只承载编辑器与本地主机操作，不重复绘制目录。
+    /// Inject use cases into the host and application runtime; the central system only handles operations related to the editor and local host, without duplicating directory structures.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -1377,13 +1391,13 @@ impl ConnectionsPanel {
         panel
     }
 
-    /// 由桌面组合根注入可选导入服务；缺省保持主机目录可用且不执行导入。
+    /// Optional import services can be enabled through the desktop integration settings. By default, the host directory remains available, and no imports are performed.
     /// @author kongweiguang
     pub fn set_ssh_config_import_service(&mut self, service: Arc<dyn SshConfigImportService>) {
         self.ssh_config_import_service = Some(service);
     }
 
-    /// 只根据导入回执推进目录代次，结果未知时冻结后续导入并保留当前目录。
+    /// Only the generation is advanced based on the imported confirmation. If the result is unknown, the subsequent imports will be frozen, and the current directory will be retained.
     /// @author kongweiguang
     pub(super) fn ssh_config_import_finished(
         &mut self,
@@ -1402,14 +1416,14 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 用户明确按原主机 ID 完成读回后才解除未知写入门禁，后续导入仍需重新扫描并手动提交。
+    /// The user must explicitly complete the read-back process using the original host ID before the unknown write operation can be canceled. Subsequent imports will require re-scanning and manual submission.
     /// @author kongweiguang
     pub(super) fn ssh_config_import_reconciled(&mut self, cx: &mut Context<Self>) {
         self.ssh_config_import_unknown = false;
         self.reload(cx);
     }
 
-    /// 刷新面板仍持有的编辑输入占位，不重建实体以免语言切换丢失焦点或草稿。
+    /// The refresh panel still retains the placeholder for editing inputs. No actual entities are recreated to avoid losing focus during language switching or when working with drafts.
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         set_input_placeholder(
@@ -1436,13 +1450,13 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 保存 desktop 注入的共享 watcher；订阅延迟至首次绘制，避免测试和非托管面板重复监听。
+    /// Save the shared watcher configured for the desktop environment. Subscription will be initiated only after the first rendering occurs, thereby avoiding duplicate monitoring by test environments and unmanaged panels.
     pub fn with_configuration_changes(mut self, service: ConfigurationChangeService) -> Self {
         self.configuration_changes = Some(service);
         self
     }
 
-    /// 持久本地主机与临时终端使用不同存储语义；这里只注入既有 Profile 用例并异步加载列表。
+    /// The persistent local host and temporary terminal use different storage semantics; only the existing Profile use cases are injected here, with the list being loaded asynchronously.
     /// @author kongweiguang
     pub fn with_profiles(mut self, profiles: ProfileService, cx: &mut Context<Self>) -> Self {
         self.local_hosts.set_service(profiles);
@@ -1450,34 +1464,34 @@ impl ConnectionsPanel {
         self
     }
 
-    /// 注入只读串口目录用例；面板本身不依赖平台驱动或枚举 crate。
+    /// Use case for injecting a read-only serial port directory; the panel itself does not rely on platform drivers or enumeration crates.
     /// @author kongweiguang
     pub fn with_serial_port_service(mut self, service: Arc<SerialPortService>) -> Self {
         self.serial_port_service = Some(service);
         self
     }
 
-    /// 注入未保存连接探测用例；缺少服务时不绘制无效的测试按钮。
+    /// Inserting a use case for unsaved connection detection; failing to draw invalid test buttons when the service is unavailable.
     /// @author kongweiguang
     pub fn with_connection_probe_service(mut self, service: Arc<ConnectionProbeService>) -> Self {
         self.probe_service = Some(service);
         self
     }
 
-    /// 探测与真实握手共用同一信任仓储，只有能写入并严格回读时才提供首次信任。
+    /// The detection process and the actual handshake share the same trust repository. Only when the data can be written to and read-back strictly can initial trust be provided.
     /// @author kongweiguang
     pub fn with_known_hosts(mut self, repository: Arc<dyn KnownHostsRepository>) -> Self {
         self.known_hosts = Some(repository);
         self
     }
 
-    /// 生产连接通过同一主机目录的运行提供方；未注入的隔离测试沿用原预检流程。
+    /// Production connections are established through the same host directory used by the service provider. For isolation tests that were not injected into the system, the original pre-check process will still be followed.
     pub fn with_plugin_hosts(mut self, service: PluginHostService) -> Self {
         self.plugin_hosts = Some(service);
         self
     }
 
-    /// 供 Root 选择是否把同一面板实体投影为编辑弹层内容。
+    /// The Root can choose whether to project the same panel entity as a popover for editing its contents.
     /// @author kongweiguang
     pub fn editor_open(&self) -> bool {
         self.editor.is_some()
@@ -1486,19 +1500,19 @@ impl ConnectionsPanel {
             || self.plugin_forms.is_open()
     }
 
-    /// 文件选择器发起的创建会在确认保存后继续原选择流程，按钮文案必须体现这一步。
+    /// The creation process initiated by the file selector will continue with the original selection process after confirmation of saving. The text accompanying the button must clearly indicate this step.
     /// @author kongweiguang
     pub(super) fn is_sftp_host_creation_flow(&self) -> bool {
         self.sftp_host_creation_flow_id.is_some()
     }
 
-    /// 外层 Root 焦点陷阱在嵌套确认或分组弹层打开期间应暂停，焦点由最上层表单拥有。
+    /// The outer Root focus popover should pause during nested confirmation or group popover opening, with the focus belonging to the topmost form.
     /// @author kongweiguang
     pub fn nested_editor_open(&self) -> bool {
         self.pending_editor_discard || self.presentation.shows_group_editor()
     }
 
-    /// 返回当前编辑器是否绑定已保存身份；复制和新建仍可切换协议，避免 UI 与提交策略分叉。
+    /// Returns whether the current editor is bound to a saved identity. It’s still possible to switch protocols when copying or creating new entries, thereby avoiding conflicts between the UI interface and the submission strategy.
     /// @author kongweiguang
     pub(super) fn editor_protocol_locked(&self) -> bool {
         if self.plugin_forms.active_is_existing() {
@@ -1521,7 +1535,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 发起带 generation 的原生文件选择请求；Root 只处理当前活动编辑器声明的目标。
+    /// A request for selecting native files with generation is initiated. The Root only processes those targets specified by the currently active editor.
     /// @author kongweiguang
     pub(super) fn request_host_file_picker(
         &mut self,
@@ -1538,7 +1552,7 @@ impl ConnectionsPanel {
         Some(generation)
     }
 
-    /// 仅接受仍绑定当前表单、协议和目标字段的原生选择回执；取消不会清空既有输入。
+    /// Only original form, agreement, and target field-based selections that are still bound to the current form will be accepted. Canceling the operation will not clear any existing inputs.
     /// @author kongweiguang
     pub(crate) fn set_host_file_path(
         &mut self,
@@ -1625,7 +1639,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// Root 在对话框失败时先询问当前 generation，过期错误不能覆盖新表单状态。
+    /// If the dialog box fails, Root will first ask for the current generation. Errors that occur after this step cannot be overwritten by new forms.
     /// @author kongweiguang
     pub(crate) fn set_host_file_picker_error(
         &mut self,
@@ -1643,7 +1657,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 供 Root 的取消/错误回执检查使用；generation、目标和活动表单必须全部一致。
+    /// Used for checking cancelations/error receipts for the root. The generation, targets, and activity forms must all be consistent.
     /// @author kongweiguang
     pub(super) fn is_pending_host_file_picker(
         &self,
@@ -1655,7 +1669,7 @@ impl ConnectionsPanel {
             && self.host_file_target_is_available(target)
     }
 
-    /// 校验 picker 意图与可见编辑器协议相符，异步完成不能写入已切换到的另一表单。
+    /// Verified that the intentions of the picker are consistent with the rules of the visible editor. The process will be performed asynchronously, and no data should be written to the other form that was switched to.
     /// @author kongweiguang
     fn host_file_target_is_available(&self, target: HostFilePickerTarget) -> bool {
         match (self.active_editor_kind, target) {
@@ -1686,14 +1700,14 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 关闭、替换或切换编辑器时使 native dialog 的迟到结果立即失效。
+    /// When the editor is closed, replaced, or switched between, any delayed results from the native dialog interface becomes ineffective immediately.
     /// @author kongweiguang
     pub(super) fn invalidate_host_file_picker(&mut self) {
         self.host_file_picker_gate.cancel();
         self.pending_host_file_picker = None;
     }
 
-    /// 仅聚焦当前分区实际可编辑的字段；无可输入项时留在分区容器，避免焦点落入隐藏表单。
+    /// Only the fields that can be edited in the current partition are focused. When there are no input items available, they remain in the partition container to prevent the focus from falling onto hidden forms.
     /// @author kongweiguang
     pub fn focus_editor_primary_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugin_forms.focus_active(window, cx) {
@@ -1758,7 +1772,7 @@ impl ConnectionsPanel {
         window.focus(focus.as_ref().unwrap_or(&self.editor_fields_focus), cx);
     }
 
-    /// 确认层夺取焦点前保留当前分区内的实际控件，连续关闭请求不能把确认层当成返回目标。
+    /// Before the confirmation layer takes over the focus, it’s necessary to keep the actual controls within the current partition intact. Continued closure of requests will not allow the confirmation layer to become the target for returning results.
     /// @author kongweiguang
     pub(super) fn begin_editor_discard_confirmation(
         &mut self,
@@ -1774,7 +1788,7 @@ impl ConnectionsPanel {
         window.focus(&self.discard_focus, cx);
     }
 
-    /// Root 的 Escape/遮罩关闭请求复用面板自己的脏草稿保护，不直接丢弃表单。
+    /// The "Escape/Mask" option in Root disables the reuse of form data, preventing the panel from storing dirty drafts directly. Forms are not discarded in this way.
     /// @author kongweiguang
     pub fn request_editor_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.presentation.shows_group_editor() {
@@ -1788,7 +1802,7 @@ impl ConnectionsPanel {
         self.cancel_editor(window, cx);
     }
 
-    /// 退出检查跨越当前可见表单，避免切换到另一协议后遗留的脏草稿或未知写入被窗口关闭丢弃。
+    /// The exit check covers the currently visible form. This prevents any dirty drafts or unknown data from being discarded due to the window being closed after switching to another protocol.
     /// @author kongweiguang
     pub fn quit_block_reason(&self, cx: &gpui_kit::App) -> Option<String> {
         let unresolved_write = self.saving
@@ -1833,7 +1847,7 @@ impl ConnectionsPanel {
         })
     }
 
-    /// 复用平台 launcher 的只读状态服务，面板只观察状态而不控制客户端或临时文件所有权。
+    /// The launcher of the reuse platform operates in a read-only mode. The panel only monitors the status, without having control over the client or temporary files.
     pub fn with_rdp_launch_status_service(
         mut self,
         service: Arc<dyn RdpLaunchStatusService>,
@@ -1842,13 +1856,13 @@ impl ConnectionsPanel {
         self
     }
 
-    /// 注入共享外部启动用例；密码提示只写入本次进程内目标，不进入 vault 或 host 文件。
+    /// Inject shared external startup use cases; password hints are only written to the target within this process, and do not enter the vault or host file.
     pub fn with_external_launch_service(mut self, service: ExternalLaunchService) -> Self {
         self.external_launch = Some(service);
         self
     }
 
-    /// 首次绘制或由 Root 组装后订阅共享配置事件，借用面板取消令牌管理监听任务生命周期。
+    /// After the first rendering or assembly by Root, the subscription to the shared configuration event is initiated. The borrowing panel then cancels the token management monitoring task lifecycle.
     ///
     /// @author kongweiguang
     pub(crate) fn start_configuration_watch(&mut self, cx: &mut Context<Self>) {
@@ -1883,7 +1897,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 更新外部恢复门禁；主机文件变更时保留脏草稿并重读干净快照。
+    /// Update the external recovery gate; retain the dirty drafts when the host file changes and reread the clean snapshot.
     fn apply_configuration_change(
         &mut self,
         event: ConfigurationChangeEvent,
@@ -1905,7 +1919,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 通道溢出时按共享仓储恢复态刷新完整主机快照，不猜测丢失的路径集合。
+    /// When the channel overflows, refresh the complete host snapshot in the shared storage recovery state, without guessing the set of lost paths.
     fn apply_configuration_rescan(
         &mut self,
         recovery: ConfigurationRecoveryState,
@@ -1916,7 +1930,7 @@ impl ConnectionsPanel {
         self.reload_local_hosts(cx);
     }
 
-    /// 外部改动保留脏输入和旧 revision，让下一次保存经 CAS 返回明确冲突。
+    /// Any external changes will retain the dirty inputs and old revisions. This ensures that the next save operation will encounter clear conflicts due to the explicit warnings returned by CAS.
     fn refresh_for_external_change(&mut self, cx: &mut Context<Self>) {
         if self.saving
             || self
@@ -1935,12 +1949,12 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 向运维栏查询当前选择，返回副本以免外部保存可变借用或推断工作区当前 Tab。
+    /// Query the current selection in the operation and maintenance section to retrieve copies, so that variable borrowings or inferred workspace states can be avoided.
     pub fn selected_host_id(&self) -> Option<HostId> {
         self.selected_host.clone()
     }
 
-    /// 订阅当前启动身份；状态写入 Root 全局反馈，取消 watcher 不关闭外部客户端或清理其文件。
+    /// Cancel the subscription of the currently running identity; write the status to the Root global feedback. Cancel the watcher without closing any external clients or cleaning their files.
     fn watch_rdp_status(
         &mut self,
         launch_id: RdpLaunchId,
@@ -2010,7 +2024,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 外部快照仅重建干净表单并保留元信息区手动开关；脏表单保留旧 revision 交由 CAS 决定冲突。
+    /// The external snapshot only recreates the clean form and retains the manual switches in the metadata area. Dirty forms retain the old revisions, and whether to conflict or not is determined by CAS.
     /// @author kongweiguang
     pub(super) fn refresh_clean_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.save_outcome_unknown {
@@ -2074,7 +2088,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 仅把当前带外部冲突标记且仍有稳定身份的编辑表单作为重读目标。
+    /// Only those edit forms that currently have external conflicts marked and still have a stable identity will be targeted for rereading.
     /// @author kongweiguang
     fn conflicted_editor_reload_target(&self) -> Option<ConflictReloadTarget> {
         match self.active_editor_kind {
@@ -2095,7 +2109,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 重读入口在任何保存、探测、恢复、删除或配置事务中关闭，避免竞争写入和目标切换。
+    /// The re-entry point is disabled during any save, detection, recovery, deletion, or configuration operations. This helps prevent competitive writes and unnecessary target switching.
     /// @author kongweiguang
     pub(super) fn can_reload_conflicted_host_editor(&self) -> bool {
         let target = self.conflicted_editor_reload_target();
@@ -2119,7 +2133,7 @@ impl ConnectionsPanel {
         conflict_editor_reload_enabled(target.is_some(), target.is_some(), busy)
     }
 
-    /// 脏表单先进入既有 discard 确认；确认后按稳定 ID 重读，失败则保留原 Entity 和秘密。
+    /// The dirty form first enters the existing discard queue. After confirmation, it is reread using the stable ID. If the attempt fails, the original entity and secrets will be retained.
     /// @author kongweiguang
     pub(super) fn reload_conflicted_host_editor(
         &mut self,
@@ -2162,13 +2176,13 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 远程读回期间只保留请求身份；表单替换必须等相同 HostId 的有效回执。
+    /// During remote read-back operations, only the request identifier is retained; form replacement must be performed after receiving a valid response with the same HostId.
     /// @author kongweiguang
     pub(super) fn conflicted_host_editor_reload_in_progress(&self) -> bool {
         self.conflict_reload_in_progress.is_some()
     }
 
-    /// 清除确认/读取意图并推进代次；关闭编辑器后旧回执不能重开或替换新目标。
+    /// Clear the confirmation/read intention and advance to the next generation. After closing the editor, the old feedback cannot be reopened or replaced with a new target.
     /// @author kongweiguang
     fn invalidate_conflicted_host_reload(&mut self) {
         self.conflict_reload_gate.cancel();
@@ -2176,7 +2190,7 @@ impl ConnectionsPanel {
         self.conflict_reload_in_progress = None;
     }
 
-    /// 仅在用户确认丢弃或当前表单干净后读取远程 HostId，错误时不改动旧编辑器。
+    /// The remote HostId is only read after the user confirms that the form has been discarded or that it is now empty. In case of an error, the old editor remains unchanged.
     /// @author kongweiguang
     fn start_remote_conflict_reload(&mut self, host_id: HostId, cx: &mut Context<Self>) {
         if !self.can_reload_conflicted_host_editor() {
@@ -2222,7 +2236,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 只有同 HostId/generation 的成功读取替换远程表单；NotFound 与错误保留草稿供处理。
+    /// Only successful reads of records with HostId/generation can be used to replace remote forms. Records with errors or that cannot be found are kept in a draft state for further processing.
     /// @author kongweiguang
     fn finish_remote_conflict_reload(
         &mut self,
@@ -2312,7 +2326,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// Local 冲突读取复用 ProfileService 的 stable-ID 编辑加载路径，不提前丢弃原 Entity。
+    /// In local conflicts, the stable ID of ProfileService is reused for editing the loading path. The original entity is not discarded in advance.
     /// @author kongweiguang
     fn start_local_conflict_reload(
         &mut self,
@@ -2348,13 +2362,13 @@ impl ConnectionsPanel {
         );
     }
 
-    /// 重读主机与分组完整快照；任一配置错误会显示恢复提示而不呈现部分成功列表。
+    /// Re-read the complete snapshot of the host and group. Any configuration errors will display recovery prompts instead of showing a partial success list.
     /// @author kongweiguang
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_with_group_save_review(false, cx);
     }
 
-    /// 供多窗口广播调用：在未处于保存或编辑表单态时刷新主机与分组目录，防止跨窗口 CAS revision 冲突。
+    /// For use in multi-window broadcasting: Updates the host and group directories when the form is not in save or edit mode, to prevent conflicts with different CAS revisions across windows.
     ///
     /// @author kongweiguang
     pub(crate) fn sync_from_peer_window(&mut self, cx: &mut Context<Self>) {
@@ -2363,8 +2377,10 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 主机与分组共享一份读代次；已确认主机保存会使此前启动的读取失效并触发同意图重读。
-    /// 仅明确发起的分组核对回执可推进未知分组保存状态，过期读取不承担确认语义。
+    /// The host and the group share one read generation. Confirming that the host saves data will
+    /// invalidate previous reads and trigger a reread of the agreed-upon graph. Only the explicitly
+    /// initiated group checks can advance the status of unknown group saves. Expired reads do not
+    /// carry any confirmation semantics.
     /// @author kongweiguang
     fn reload_with_group_save_review(
         &mut self,
@@ -2447,8 +2463,11 @@ impl ConnectionsPanel {
                             {
                                 panel.status_after_reload = Some(status);
                             }
-                            // 若已有新的重读排队（reload_pending），说明本次回执仍是请求前的旧快照，
-                            // 必须等到最新一轮读取落定后再解析待删目标，避免用旧缓存误报“已不存在”。
+                            // If there is a new reload pending, it means that the acknowledgment still
+                            // refers to the old snapshot from before the request. It is necessary to
+                            // wait until the latest round of reads is completed before resolving the
+                            // target to be deleted, to avoid false reports of “no longer existing” due
+                            // to using the old cache.
                             if !panel.reload_pending
                                 && let Some(lookup) = panel.pending_delete_lookup.take()
                             {
@@ -2503,7 +2522,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 丢弃失效读取并立即重读；显式分组核对标记随重试保留，旧回执不参与核对推进。
+    /// Invalid read requests will be discarded, and new reads will be performed immediately. Explicit grouping markers are retained during retries, while old acknowledgments are not used for further processing.
     ///
     /// @author kongweiguang
     fn restart_stale_host_snapshot_read(
@@ -2512,12 +2531,12 @@ impl ConnectionsPanel {
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
-        // 这轮强制重读已覆盖在途期间排队的普通刷新请求，避免旧代次回执再启动第三轮。
+        // This round of forced rereading covers all ordinary refresh requests that are currently in transit, preventing the old generation of receipts from triggering another round of rereading.
         self.reload_pending = false;
         self.reload_with_group_save_review(explicitly_requested_review, cx);
     }
 
-    /// 普通主机选择会接管连接通道，因此先通知传输选择队列取消，避免后续请求覆盖新连接。
+    /// The selection of a regular host will take over the connection channel. Therefore, it is necessary to notify the transmission selection queue to cancel the operation, so that subsequent requests do not overwrite the new connection.
     ///
     /// @author kongweiguang
     pub(super) fn select_host(&mut self, host_id: HostId, cx: &mut Context<Self>) {
@@ -2528,19 +2547,19 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 新连接独占新的请求世代，旧请求即使稍后返回也不能发布连接结果。
+    /// New connections allocate new generations for handling requests. Even if old requests are returned later, they cannot yet release their connection results.
     fn begin_connection_request(&mut self) -> (u64, ConnectionRequestCancellation) {
         self.connection_request.begin()
     }
 
-    /// 选择、取消或替换目标时报告文件选择的取消，确保另一侧等待的意图能继续处理。
+    /// When selecting, canceling, or replacing the target, report the cancellation of the file selection to ensure that the intended processing for the other side can continue.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_connection_request(&mut self, cx: &mut Context<Self>) {
         self.cancel_connection_request_with_reason(true, cx);
     }
 
-    /// 区分用户取消与其他连接抢占，防止文件队列重新覆盖刚发起的终端连接。
+    /// It is necessary to distinguish between user cancellations and other connection attempts, to prevent the file queue from overwriting the newly initiated terminal connection.
     ///
     /// @author kongweiguang
     fn cancel_connection_request_with_reason(&mut self, interrupted: bool, cx: &mut Context<Self>) {
@@ -2556,11 +2575,14 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 文件选择不改写侧栏选中主机，主机存在性与协议校验通过后直接交给 Root。
+    /// After selecting the file, do not modify the side panel. Simply select the host you want to use. Once the host existence is confirmed and the protocol verification is successful, the file will be directly sent to the Root node.
     ///
-    /// SFTP 单元关闭后即便旧行仍留在列表中，也不能再读取远端目录；SSH 主机还依赖 SSH
-    /// 连接能力，必须一并核对冻结启用视图。拒绝统一走原回执出口并刷新目录，避免把
-    /// 失效主机行当成可继续排队的目标。
+    /// Even if the SFTP unit is disabled, the old entries will still remain in the list. In such
+    /// cases, it becomes impossible to read the remote directories anymore. The SSH host also
+    /// relies on the SSH connection mechanism, so it’s necessary to check both aspects carefully
+    /// before enabling or disabling it. It’s important to avoid using the same exit point for both
+    /// operations, as this could lead to mistakenly marking invalid hosts as still eligible for
+    /// processing.
     ///
     /// @author kongweiguang
     pub(crate) fn request_sftp_selection(
@@ -2642,8 +2664,10 @@ impl ConnectionsPanel {
         );
     }
 
-    /// 被门禁拒绝的选择只回投失败并刷新主机目录；不写入 `sftp_selection_request_id`，
-    /// 因此 Root 队列会立即推进，后续连接意图不会被一个从未真正开始的预检占住。
+    /// The choices rejected by the gate only result in failed rejections and the host directory is
+    /// refreshed. Since `sftp_selection_request_id` is not written, the Root queue will be advanced
+    /// immediately, and subsequent connection attempts will not be blocked by a pre-check that
+    /// never actually starts.
     ///
     /// @author kongweiguang
     fn reject_sftp_selection(
@@ -2660,7 +2684,7 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 取消指定选择只结束同一请求身份，迟到结果不会再进入工作台。
+    /// Canceling the specified selection will only terminate the same request identity. Late results will no longer be displayed in the workbench.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_sftp_selection(&mut self, request_id: &str, cx: &mut Context<Self>) {
@@ -2671,13 +2695,13 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 由独立主机导航请求连接时复用当前协议映射与主机校验流程。
+    /// When requesting a connection via an independent host navigation system, the current protocol mapping and host verification processes are reused.
     pub fn request_connect_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
         self.select_host(host_id.clone(), cx);
         self.connect_selected(false, cx);
     }
 
-    /// Root 已核对提供方意图时只执行原连接流程，避免再次分派导致递归。
+    /// When the Root verifies the provider’s intentions, it only proceeds with the original connection process, avoiding any potential recursive assignments.
     pub(crate) fn request_connect_builtin_host(
         &mut self,
         host_id: &HostId,
@@ -2696,7 +2720,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 保留侧栏容器请求的独立身份交给 Root；主机存在性与 SSH 协议在此同步校验。
+    /// The request for maintaining a separate identity for the sidebar container is handed over to Root. The existence of the host and the SSH protocol are verified simultaneously here.
     ///
     /// @author kongweiguang
     pub(crate) fn request_connect_host_for_container(
@@ -2713,7 +2737,7 @@ impl ConnectionsPanel {
             return false;
         }
         self.select_host(host_id.clone(), cx);
-        // 同步发出后不再有后续预检回执；保留意图让 Root 仍按原 ID 绑定成功/失败结果。
+        // After the synchronization is completed, there will be no further acknowledgment messages. The intention is to keep the Root bound to its original ID, with results indicating success or failure.
         self.sidebar_container_failure = None;
         self.sidebar_container_intent = Some(intent_id.clone());
         self.emit_action(
@@ -2731,13 +2755,13 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 组合根只需知道原请求是否仍有效；取消或失败后立即释放续接意图。
+    /// For combined roots, it is sufficient to know whether the original request is still valid. Once the cancel or failure occurs, the intention to continue the process will be released immediately.
     /// @author kongweiguang
     pub(crate) fn sidebar_container_intent_is_current(&self, intent_id: &str) -> bool {
         self.sidebar_container_intent.as_deref() == Some(intent_id)
     }
 
-    /// 错误只回投原侧栏请求；普通连接或后来请求不能借用旧失败，也不向 Root 暴露私有诊断。
+    /// Errors only re-trigger the original request; normal connections or subsequent requests cannot borrow from the old failures, nor are private diagnostics exposed to the Root.
     /// @author kongweiguang
     pub(crate) fn sidebar_container_failure(&self, intent_id: &str) -> Option<&str> {
         self.sidebar_container_failure
@@ -2746,8 +2770,11 @@ impl ConnectionsPanel {
             .map(|(_, message)| message.as_str())
     }
 
-    /// 使用菜单打开时捕获的协议校验当前面板快照，防止异步重载后同一 HostId 被解释为另一协议。
-    /// 匹配后同步复用既有连接流程；目标缺失或协议变化时不修改选择，也不触发连接。
+    /// When using the menu to open a snapshot, it captures the protocol verification of the current
+    /// panel. This prevents the same HostId from being interpreted as another protocol after
+    /// asynchronous reloading. After matching, the existing connection is reused synchronously. If
+    /// the target is missing or the protocol changes, neither the selection is modified nor a new
+    /// connection is initiated.
     /// @author kongweiguang
     pub fn request_connect_host_for_protocol(
         &mut self,
@@ -2766,7 +2793,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 临时切换客户端只影响这次请求，并继续经过主机提供方和协议启用校验。
+    /// The temporary switch of the client only affects this particular request. After that, the request will continue to be processed through the host provider and will still undergo protocol validation.
     ///
     /// @author kongweiguang
     pub fn request_connect_rdp_with_mode(
@@ -2794,13 +2821,13 @@ impl ConnectionsPanel {
         self.connect_selected_with_destination(false, false, None, Some(mode), cx);
     }
 
-    /// 由独立主机导航请求 SFTP 时复用现有协议与主机校验，且不从活动终端推断目标。
+    /// When requesting SFTP from an independent host, the existing protocols and host verification mechanisms can be reused. Additionally, the target is determined without relying on information provided by active terminals.
     pub fn request_open_sftp_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
         self.select_host(host_id.clone(), cx);
         self.connect_selected(true, cx);
     }
 
-    /// 创建 transfer tab 仍使用同一连接校验，只有最终消费端不同于右栏文件面板。
+    /// Creating a transfer tab still uses the same connection verification method. Only the final consumer is different from the file panel on the right rail.
     ///
     /// @author kongweiguang
     pub fn request_create_sftp_transfer_tab_host(
@@ -2812,8 +2839,9 @@ impl ConnectionsPanel {
         self.connect_selected_for_transfer_tab(cx);
     }
 
-    /// 从左栏事件选择主机，并让运维目标继续接收显式选择的 HostId。
-    /// 提交在途的删除事务不能因普通选择而被清掉待确认上下文。
+    /// Select the host from the left-hand column. Ensure that the Ops target continues to receive
+    /// the explicitly selected HostId. Deletion transactions that are currently in progress cannot
+    /// be canceled due to ordinary selection processes.
     /// @author kongweiguang
     fn select_saved_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
         if !self.configuration_mutation_busy {
@@ -2824,7 +2852,7 @@ impl ConnectionsPanel {
         self.select_host(host_id.clone(), cx);
     }
 
-    /// 左栏编辑动作复用当前列表快照与同一 revision CAS 表单。
+    /// In the left column, edit actions reuse the snapshot of the current list and the same revision CAS form.
     /// @author kongweiguang
     pub fn edit_saved_host(
         &mut self,
@@ -2839,7 +2867,7 @@ impl ConnectionsPanel {
         self.edit_host(host_id, window, cx);
     }
 
-    /// 复制只复用可公开编辑字段；表单立即断开源 aggregate 和所有 vault 引用。
+    /// The replication process only involves the reuse of those fields that can be edited publicly. The form will then be disconnected from the source aggregate and all related vaults.
     /// @author kongweiguang
     pub fn duplicate_saved_host(
         &mut self,
@@ -2850,7 +2878,7 @@ impl ConnectionsPanel {
         self.duplicate_saved_host_with_protocol(host_id, None, window, cx);
     }
 
-    /// SFTP 可显式派生 SSH 新草稿，复用地址/分组等字段但不继承源凭据或覆盖源主机。
+    /// SFTP can explicitly derive new SSH drafts, reusing fields such as addresses and groups. However, it does not inherit any credentials from the source host, nor does it override those credentials.
     /// @author kongweiguang
     pub fn duplicate_saved_host_as_ssh(
         &mut self,
@@ -2861,7 +2889,7 @@ impl ConnectionsPanel {
         self.duplicate_saved_host_with_protocol(host_id, Some(RemoteProtocol::Ssh), window, cx);
     }
 
-    /// 两类复制共享草稿替换、只读与存在性门禁；协议转换在构造干净基线前完成。
+    /// Two types of replication sharing: draft replacement, read-only, and existence-based gatekeeping; protocol conversion should be completed before constructing a clean baseline.
     /// @author kongweiguang
     fn duplicate_saved_host_with_protocol(
         &mut self,
@@ -2895,8 +2923,10 @@ impl ConnectionsPanel {
             self.reload(cx);
             return;
         };
-        // 复制会创建一个待保存的新主机，目标协议同样不能绕过新建门禁；即使原主机仍在，
-        // 禁用协议下的副本也无法连接，因此拒绝打开编辑器而不复制凭据材料。
+        // Copying will create a new host that needs to be saved. The target protocol cannot bypass
+        // the newly created gate either. Even if the original host is still available, the copy
+        // under the disabled protocol cannot connect. Therefore, it is not possible to open the
+        // editor without copying the credentials.
         let copy_protocol = protocol.unwrap_or(host.protocol);
         if !self.hosts.protocol_enabled(copy_protocol) {
             let label = super::host_navigation::host_protocol_label(copy_protocol);
@@ -2945,8 +2975,10 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 从具体行或分组入口创建主机：命中分组（含未分组）作为干净草稿初值，不是持久化副作用。
-    /// 替换被拒绝时保留原表单，不预选也不改写用户的草稿分组。
+    /// Create hosts based on specific rows or groups: Groups (including those that are not yet
+    /// grouped) are used as initial values for clean drafts. This approach does not have any
+    /// permanent effects on the data. If the replacement fails, the original form will be retained;
+    /// neither the user’s draft group will be changed nor anything else modified.
     /// @author kongweiguang
     pub fn begin_create_host_in_group(
         &mut self,
@@ -2973,26 +3005,26 @@ impl ConnectionsPanel {
         if let Some(editor) = self.editor.as_mut() {
             editor.preselect_group(group_id.map(str::to_owned), window, cx);
         }
-        // 从具体行新建等同于用户显式选定该目标，后续“添加主机”沿用同一默认值。
+        // Creating a new instance from a specific row effectively means the user explicitly selects that target. Subsequent operations such as “adding hosts” will use the same default values.
         self.last_selected_group = group_id.map(str::to_owned);
         cx.notify();
     }
 
-    /// 是否已至少完成一次有效目录快照加载；Root 仅在目录就绪后同步清理过期选中态。
+    /// Has the effective directory snapshot loading been completed at least once? The Root only synchronizes and cleans up expired selected states after the directory is ready.
     ///
     /// @author kongweiguang
     pub(crate) fn catalog_loaded(&self) -> bool {
         self.catalog_loaded
     }
 
-    /// 判断当前已加载目录快照中是否仍存在指定远端主机，用于删除后及时清理 Root 过期选中态。
+    /// Determine whether the specified remote host still exists in the loaded directory snapshot. This is necessary to clean up the Root expired selected state promptly after deletion.
     ///
     /// @author kongweiguang
     pub(crate) fn contains_remote_host(&self, host_id: &HostId) -> bool {
         self.rows.iter().any(|host| &host.id == host_id)
     }
 
-    /// 判断当前已加载目录快照中是否仍存在指定插件主机，用于分组级联删除后清理 Root 过期选中态。
+    /// Determine whether the specified plugin host still exists in the loaded directory snapshot. This is necessary for cleaning up the Root expired selected state after group cascading deletion.
     ///
     /// @author kongweiguang
     pub(crate) fn contains_plugin_host(&self, host_id: &HostId) -> bool {
@@ -3001,7 +3033,7 @@ impl ConnectionsPanel {
             .any(|(id, _)| id == host_id)
     }
 
-    /// 删除确认打开前的共用门禁：防止只读恢复、提交在途、异步核对或叠开第二个删除确认。
+    /// Delete the shared gate before confirmation: To prevent read-only recovery, submission while in transit, asynchronous verification, or simultaneous deletion of the second confirmation.
     ///
     /// @author kongweiguang
     fn guard_deletion_request(&mut self, cx: &mut Context<Self>) -> bool {
@@ -3027,7 +3059,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 目录异步刷新完成后继续打开挂起的删除确认；若最新快照中仍不存在该目标，再给出明确提示。
+    /// After the asynchronous refresh of the directory is completed, continue to open the suspended deletion confirmation. If the target still does not exist in the latest snapshot, a clear prompt will be given.
     ///
     /// @author kongweiguang
     fn resolve_pending_delete_lookup(
@@ -3096,8 +3128,10 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 绑定主机删除确认到列表中的 revision；若当前正在刷新或目标刚变更尚未进入缓存，
-    /// 先完成一次最新目录读取再打开确认卡，且不取消其它主机的在途连接请求。
+    /// Confirm the deletion of the bound host and update it in the list. If the system is currently
+    /// refreshing or the target has just been changed and has not yet entered the cache, complete a
+    /// read of the latest directory first before opening the confirmation card. Do not cancel any
+    /// ongoing connection requests for other hosts.
     /// @author kongweiguang
     pub fn request_delete_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
         self.start_configuration_watch(cx);
@@ -3136,8 +3170,9 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 面板是否停在一个尚未提交的删除确认上。
-    /// Root 用它判断 Escape 的归属，避免按键穿透到终端或全局快捷键。
+    /// Is the panel currently stuck on a deletion confirmation that has not been processed yet? The
+    /// Root uses this information to determine the location of Escape, thereby preventing any key
+    /// presses from being sent to the terminal or global shortcuts.
     ///
     /// @author kongweiguang
     pub(crate) fn has_pending_deletion_confirmation(&self) -> bool {
@@ -3146,7 +3181,7 @@ impl ConnectionsPanel {
             || self.local_hosts.pending_delete.is_some()
     }
 
-    /// 面板是否存在任意已打开或异步核对中的删除流程；作为全部互斥门禁、退出阻断与导入阻断的单一定义源。
+    /// Does the panel have any deleted processes that are already open or in asynchronous verification? It serves as a single definition source for all mutually exclusive gate controls, exit blockages, and import blockages.
     ///
     /// @author kongweiguang
     pub(crate) fn has_active_or_pending_deletion(&self) -> bool {
@@ -3155,8 +3190,10 @@ impl ConnectionsPanel {
             || self.local_hosts.delete_checking
     }
 
-    /// 取消最上层的删除确认；写入门禁、未知回执和只读恢复仍由各取消入口裁决。
-    /// Root 模态 Escape、面板 Escape 与遮罩点击统一复用此入口，避免多处取消反馈漂移。
+    /// Cancel the deletion confirmation at the top level; writing to the gate, unknown receipts,
+    /// and read-only recovery still require judgment by each cancelation entry. The root modal
+    /// escape, panel escape, and mask click are all unified through this entry to avoid
+    /// inconsistencies in cancellation feedback.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_pending_deletion_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -3241,9 +3278,12 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 重载成功后核对待删目标是否仍在最新快照里；目标消失时必须走既有取消路径清 pending
-    /// 和 Root return surface，避免 active=true 但确认层为空。写入在途时保留确认，
-    /// 由回执收尾，同时给出可见原因。
+    /// After the reload is successful, check whether the target to be deleted is still in the
+    /// latest snapshot. If the target disappears, it is necessary to follow the existing cancel
+    /// path: cleanup of pending items and Root return surface. This prevents the situation where
+    /// active=true while the confirmation layer is empty. Keep the confirmation during the writing
+    /// process, and let the acknowledgment handle the cleanup. Also, provide a reason for the
+    /// issue.
     ///
     /// @author kongweiguang
     fn reconcile_pending_deletions_after_reload(
@@ -3294,7 +3334,7 @@ impl ConnectionsPanel {
         status
     }
 
-    /// 撤销尚未提交的删除确认；无后台删除任务时不会触碰持久数据。
+    /// Revokes the deletion confirmation that has not yet been submitted. When there are no background deletion tasks occurring, no persistent data will be affected.
     /// @author kongweiguang
     pub fn cancel_host_deletion(&mut self, cx: &mut Context<Self>) {
         if !self.configuration_mutation_busy {
@@ -3304,7 +3344,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 用户确认后只提交一次原 revision 删除，后续密文清理由 application 安全检查。
+    /// After confirmation by the user, only one submission of the original revision is required. Any subsequent deletions will be handled through security checks conducted by the application.
     /// @author kongweiguang
     pub fn confirm_host_deletion(&mut self, cx: &mut Context<Self>) {
         if self.configuration_mutation_busy
@@ -3337,7 +3377,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 统计分组内全部主机数量（远端、本地与插件主机），确保删除确认展示真实影响范围。
+    /// Count the total number of hosts within the specified group (including remote, local, and plugin hosts). This ensures that the confirmed deletion effect accurately reflects the actual scope of impact.
     ///
     /// @author kongweiguang
     pub(super) fn affected_hosts_in_group(&self, group_id: &str) -> usize {
@@ -3359,7 +3399,7 @@ impl ConnectionsPanel {
         remote + local + plugin
     }
 
-    /// 切换分组删除是否连同组内主机一并删除；提交进行中禁止更改语义。
+    /// Determines whether the group should be deleted along with all its hosts. This parameter cannot be changed once it has been submitted.
     ///
     /// @author kongweiguang
     pub fn set_group_deletion_include_hosts(&mut self, delete_hosts: bool, cx: &mut Context<Self>) {
@@ -3373,8 +3413,11 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 分组删除确认捕获当前文件 revision；默认勾选级联删除组内主机，并允许用户切换为仅删分组。
-    /// 若面板正在刷新或分组刚创建尚未进入缓存，先等待最新快照再打开确认卡，避免误报“分组已不存在”。
+    /// When confirming the deletion of a group, the current file revision is captured. By default,
+    /// cascading deletion of hosts within the group is enabled, and users can choose to delete only
+    /// the group. If the panel is refreshing or the group has just been created and has not yet
+    /// been cached, wait for the latest snapshot before opening the confirmation card to avoid
+    /// false reports stating that the group no longer exists.
     /// @author kongweiguang
     pub fn request_delete_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
         self.start_configuration_watch(cx);
@@ -3412,7 +3455,7 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// 取消分组删除弹层时保留原组和主机归属，不执行配置写入。
+    /// When canceling the group deletion of the popover, the original group and host ownership will be retained, and no configuration will be written.
     /// @author kongweiguang
     pub fn cancel_group_deletion(&mut self, cx: &mut Context<Self>) {
         if !self.configuration_mutation_busy {
@@ -3421,8 +3464,10 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 按确认卡选定策略在单次原子配置事务中删除分组：默认连同组内主机一并删除并清理无引用凭据，
-    /// 取消勾选时仅删除分组并将组内主机归入未分组。
+    /// Cancel the selection of policies to delete groups in a single atomic configuration
+    /// transaction. By default, both the hosts within the group and any reference credentials will
+    /// be deleted and cleared. If canceled, only the groups will be deleted, and the hosts within
+    /// the groups will remain ungrouped.
     /// @author kongweiguang
     pub fn confirm_group_deletion(&mut self, cx: &mut Context<Self>) {
         if self.configuration_mutation_busy
@@ -3476,13 +3521,13 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 左栏的新建入口复用完整宽度编辑器；配置写入仍由已有 save_group/CAS 按钮执行。
+    /// In the left-hand column, there is an editor for creating new entries. The configuration is still applied using the existing “save_group/CAS” button.
     /// @author kongweiguang
     pub fn begin_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.begin_create_group_internal(false, window, cx)
     }
 
-    /// 主机编辑器内创建分组仅暂借 presentation，原主机 Entity 和草稿始终留在 panel 中。
+    /// The groups created in the host editor are only temporary solutions for presentations. The original entities and drafts remain in the panel permanently.
     /// @author kongweiguang
     pub(super) fn begin_create_group_for_editor(
         &mut self,
@@ -3514,7 +3559,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 统一普通入口与编辑器内入口的配置/删除/未知结果门禁，调用方只能选择是否保留主机表单。
+    /// Configure, delete, or handle unknown results related to the gate between regular entry points and editor entries. The caller can only choose whether to keep the host form or not.
     /// @author kongweiguang
     fn begin_create_group_internal(
         &mut self,
@@ -3547,7 +3592,7 @@ impl ConnectionsPanel {
             return false;
         }
         if self.group_save_reconciliation.is_some() {
-            // 未知事务期间重入只恢复原草稿与核对界面，不替换名字或自动重放。
+            // During reentrancy, only the original draft and verification interface are restored, without replacing the name or automatically replaying the process.
             self.presentation.show_group_editor();
             self.group_name_input
                 .update(cx, |input, cx| input.focus(window, cx));
@@ -3593,7 +3638,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 显式核对只读回当前分组快照；读回完成后仍需用户另行决定是否提交新请求。
+    /// Explicitly verify the snapshot of the current group; after reading back the snapshot, the user still needs to decide whether to submit a new request or not.
     /// @author kongweiguang
     pub fn verify_group_save_outcome(&mut self, cx: &mut Context<Self>) {
         if self.configuration_mutation_busy
@@ -3610,7 +3655,7 @@ impl ConnectionsPanel {
         self.reload_with_group_save_review(true, cx);
     }
 
-    /// 用户看过成功读回的配置后才解除重试封锁；这里只准许新点击，不自动重放旧事务。
+    /// Users will only release the retry lock after successfully reading back the configured data. Only new operations are allowed here; old transactions are not automatically replayed.
     /// @author kongweiguang
     pub fn acknowledge_group_save_review(&mut self, cx: &mut Context<Self>) {
         if !self.presentation.shows_group_editor()
@@ -3632,7 +3677,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 验证分组稳定 ID 后进入全宽重命名编辑；共享草稿只在取消或保存回执时结束。
+    /// After verifying the group stability ID, proceed to full renaming editing. The shared draft will only end when the cancel or save actions are completed.
     /// @author kongweiguang
     pub fn begin_rename_group(
         &mut self,
@@ -3732,7 +3777,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 紧凑抽屉收起并归还前置焦点后，重新把焦点落回分组名称输入框，保证键盘输入立即可用。
+    /// After the compact drawer is closed and returned to its original position, focus can be reverted back to the input field for the group name. This ensures that keyboard input can be used immediately.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_group_name_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3742,7 +3787,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 取消创建/重命名均不写配置；未知提交时保留草稿供用户离开后重新核对。
+    /// Neither the cancellation nor the renaming of the configuration is specified; when submitting, the draft remains intact for the user to review after leaving the system.
     /// @author kongweiguang
     pub fn cancel_group_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.configuration_mutation_busy || !self.presentation.shows_group_editor() {
@@ -3774,7 +3819,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 关闭内联分组层后把焦点交回原表单的分组选项，避免焦点落到已卸载的分组输入。
+    /// After closing the inline grouping layer, move the focus back to the grouping options of the original form. This prevents the focus from falling onto the grouped fields that have been unmounted.
     /// @author kongweiguang
     fn focus_host_group_control(
         &mut self,
@@ -3800,7 +3845,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 删除回执区分已删除配置和凭据清理状态；未知提交刷新读取但不会自动重试。
+    /// The deletion confirmation message indicates whether the object has been deleted or still needs to be cleaned up. For submissions that are unknown or not yet processed, reading the information will not trigger automatic retries.
     fn finish_host_deletion(
         &mut self,
         result: Result<HostDeletionReceipt, AppError>,
@@ -3849,7 +3894,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 分组删除与级联删除共用的冲突/未知结果收尾，清理待确认状态并触发双列表刷新。
+    /// Clean up the conflicts/unknown results shared by group deletion and cascading deletion. Clear the pending status and trigger the double list refresh.
     /// @author kongweiguang
     fn complete_group_deletion_refresh(
         &mut self,
@@ -3867,7 +3912,7 @@ impl ConnectionsPanel {
         cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
     }
 
-    /// 事务回执只更新分组快照和未分组提示；结果未知时由上层读取恢复，不补发事务。
+    /// The transaction acknowledgment only updates the grouped snapshots and ungrouped prompts; when the result is unknown, it is read back from the upper layer, and no additional transactions are issued.
     ///
     /// @author kongweiguang
     fn finish_group_deletion(
@@ -3921,7 +3966,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 级联删除分组及组内主机的回执处理；区分已删除数量与凭据延迟清理，未知结果只刷新不重试。
+    /// Cascading deletion of groups and handling of acknowledgments from hosts within those groups; distinguishing between the number of deleted items and delayed cleanup of credentials. For unknown results, only refreshing is performed, without attempting to retry.
     ///
     /// @author kongweiguang
     fn finish_group_cascade_deletion(
@@ -3984,21 +4029,21 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 主机默认目录只用于新工作区，禁用的 SFTP 在预检前拒绝；现存面板位置不在此重置。
+    /// The default directory of the host is only used for new workpaces. Disabled SFTP will be rejected during pre-checking. The existing panel locations are not reset here.
     ///
     /// @author kongweiguang
     pub(super) fn connect_selected(&mut self, sftp: bool, cx: &mut Context<Self>) {
         self.connect_selected_with_destination(sftp, false, None, None, cx);
     }
 
-    /// 保留现有协议和连接准备，仅将 SSH 新传输意图记入待连接动作而非共享右栏面板。
+    /// Keep the existing protocols and connections intact. Only record the new SSH transmission intentions in the “Pending Connection Actions” section, rather than in the right rail panel.
     ///
     /// @author kongweiguang
     fn connect_selected_for_transfer_tab(&mut self, cx: &mut Context<Self>) {
         self.connect_selected_with_destination(true, true, None, None, cx);
     }
 
-    /// 先由注册提供方核对主机，再交给原连接预检；取消和目标切换使迟到结果失效。
+    /// First, the registration provider will verify the host machine. Then, it will be handed over to the original connection for pre-checking. Canceling and switching the target will render the late results ineffective.
     ///
     /// @author kongweiguang
     fn connect_selected_with_destination(
@@ -4119,7 +4164,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 复用旧入口时不覆盖已保存模式，供内置协议和既有调用保持相同行为。
+    /// When reusing an existing entry, the saved state is not overwritten, ensuring that both the built-in protocols and existing calls continue to behave in the same way.
     /// @author kongweiguang
     fn connect_selected_with_destination_direct(
         &mut self,
@@ -4131,7 +4176,7 @@ impl ConnectionsPanel {
         self.connect_selected_with_rdp_override(sftp, create_transfer_tab, intent_id, None, cx);
     }
 
-    /// 保留原协议、SFTP 与容器意图；客户端覆盖只属于当前明确请求。
+    /// The original protocol, SFTP, and container settings remain unchanged. Any client-side overrides are only applicable to the specific request being processed at that moment.
     /// @author kongweiguang
     fn connect_selected_with_rdp_override(
         &mut self,
@@ -4250,8 +4295,10 @@ impl ConnectionsPanel {
                 }
             },
             (RemoteProtocol::Rdp, false) => {
-                // 面板内直接启动 RDP 不经过 Root 的 ConnectRequested 门禁；这里必须在创建
-                // 请求与平台进程前复查启用视图，禁用时只复用现有状态反馈。
+                // The RDP is directly initiated within the panel, without going through the Root’s
+                // ConnectRequested gate. It is necessary to review and enable the view before
+                // creating the request and platform process. When disabled, only the existing state
+                // feedback will be used.
                 if !self.hosts.protocol_enabled(RemoteProtocol::Rdp) {
                     self.status = Some(
                         crate::locale::text(
@@ -4360,9 +4407,12 @@ impl ConnectionsPanel {
         self.emit_action(action, cx);
     }
 
-    /// 创建一个纯表单草稿；已有凭据只显示关联状态，不从加密 vault 回填。
-    /// 返回是否真正打开新草稿，供调用方在替换被拒绝时保留原表单状态。
-    /// 默认协议取第一个启用项，避免新建表单展示被禁用的协议；全部禁用时不打开表单。
+    /// A new, empty draft form is created. Existing credentials are only displayed in their
+    /// associated states, and no data from the encrypted vault is used to populate the draft form.
+    /// This function determines whether a new draft form should actually be opened, allowing the
+    /// caller to retain the original form state in case the current form is rejected. By default,
+    /// the first enabled protocol is used to create the form, ensuring that disabled protocols are
+    /// not displayed. If all protocols are disabled, the form will not be opened at all.
     /// @author kongweiguang
     pub(super) fn create_host(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.refuse_host_editor_replacement(cx) {
@@ -4385,8 +4435,10 @@ impl ConnectionsPanel {
         self.create_host_with_protocol(protocol, window, cx)
     }
 
-    /// 复用通用表单构造，只允许明确的 picker 入口覆盖新主机协议默认值。
-    /// 显式协议同样受启用视图约束，禁用时不打开表单并保留原编辑器状态。
+    /// It uses a generic form-based structure, allowing only explicit picker interfaces to override
+    /// the default values of the new host protocol. The explicit protocol options are also subject
+    /// to the constraints of the enabled/disabled state; when disabled, the form will not be
+    /// displayed, and the original editor state will remain intact.
     ///
     /// @author kongweiguang
     fn create_host_with_protocol(
@@ -4428,8 +4480,11 @@ impl ConnectionsPanel {
             window,
             cx,
         ));
-        // 下拉默认回填上次显式选定的分组，让连续添加减少一次选择；未分组仍是最外层呈现，
-        // 预选只写入表单初值并重置基线，不改变配置，也不会让新表单一开始就是脏状态。
+        // By default, the dropdown list will populate with the last selected group. This helps
+        // reduce the number of selections required for consecutive additions. Groups that aren’t
+        // selected remain at the outermost level. The default values are only written into the form
+        // and reset to their initial state, without any changes to the configuration. This ensures
+        // that new groups aren’t created in a dirty state from the beginning.
         let remembered_group = self
             .last_selected_group
             .clone()
@@ -4446,13 +4501,13 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 为 Root 左栏底部的真实新增入口打开同一连接编辑器，避免暴露或复制草稿构造逻辑。
+    /// Open the same connection editor for the actual new entry at the bottom of the left-hand column. This will help prevent the draft construction logic from being exposed or copied.
     /// @author kongweiguang
     pub fn begin_create_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.create_host(window, cx);
     }
 
-    /// 从共享文件选择器创建 SFTP 主机；拒绝覆盖现有草稿并携带一次性 Root 回投身份。
+    /// Create an SFTP host using the shared file selector. It is recommended to avoid overwriting existing drafts, and instead use a one-time root identity for authentication.
     ///
     /// @author kongweiguang
     pub fn begin_create_sftp_host(
@@ -4472,7 +4527,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 放弃专用创建草稿时通知 Root 撤销回投资格，迟到成功只能保留已保存主机。
+    /// When canceling the creation of a dedicated instance, notifications will be sent to the root account for revoking the investment. If the operation is successful despite being late, only the saved hosts will be retained.
     ///
     /// @author kongweiguang
     fn cancel_sftp_host_creation_intent(&mut self, cx: &mut Context<Self>) {
@@ -4481,7 +4536,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 未知保存与冲突重读期间拒绝替换编辑目标，保持原表单和恢复请求身份稳定。
+    /// During the process of saving unknown data and resolving conflicts, the target editing operation is not allowed to be replaced. This ensures that the original form remains intact, and the requested identity is maintained.
     /// @author kongweiguang
     pub(super) fn refuse_host_editor_replacement(&mut self, cx: &mut Context<Self>) -> bool {
         if self.plugin_forms.write_blocked() {
@@ -4513,7 +4568,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 冲突重读确认或读回期间拒绝保存、探测及目标切换，防止有效回执覆盖当前操作。
+    /// During the process of rereading conflicts, it is necessary to prevent the saving of changes, detection of errors, and switching between targets. This ensures that any valid acknowledgments do not override the current operations being performed.
     /// @author kongweiguang
     pub(super) fn refuse_conflict_reload_mutation(&mut self, cx: &mut Context<Self>) -> bool {
         if !conflict_reload_blocks_editor_mutation(
@@ -4530,7 +4585,7 @@ impl ConnectionsPanel {
         true
     }
 
-    /// 取消编辑时先清空输入框中的短生命周期秘密，再丢弃尚未保存的草稿。
+    /// When canceling the edit, first clear the short-lived secrets in the input box, and then discard any drafts that have not been saved yet.
     /// @author kongweiguang
     pub(super) fn cancel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugin_forms.write_blocked() {
@@ -4586,7 +4641,7 @@ impl ConnectionsPanel {
         self.close_unified_editor(window, cx);
     }
 
-    /// 优先继续显式冲突重读，其次才处理本地导航或整体关闭；普通丢弃只在确认后清秘密。
+    /// Priority is given to continuing to display explicit conflicts. Local navigation or overall closure will be handled only in cases where necessary. Ordinary messages are discarded after confirmation.
     /// @author kongweiguang
     pub(super) fn confirm_discard_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending_editor_discard {
@@ -4618,7 +4673,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 继续编辑恢复仍挂载在当前分区的原焦点；目标失效时使用当前分区字段而非隐藏名称。
+    /// Continue editing to restore the original focus that is still mounted in the current partition. When the target becomes invalid, use the current partition field instead of the hidden name.
     /// @author kongweiguang
     pub(super) fn keep_editor_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cancelled_reload = self.pending_conflict_reload_after_discard.is_some()
@@ -4654,7 +4709,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 结束统一表单时使冲突重读失效并清理所有协议草稿与发现任务，避免迟到快照复活表单。
+    /// When the unified form is terminated, conflicts are reread, and all protocol drafts and discovery tasks are cleared to prevent late snapshot resurrection of the form.
     /// @author kongweiguang
     pub(super) fn close_unified_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugin_forms.write_blocked() {
@@ -4704,7 +4759,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 编辑指定主机的当前 revision 快照；保存时仓储以该 revision 执行 CAS。
+    /// Edit the current revision snapshot of the specified host; when saving, the storage system will use this revision for CAS processing.
     /// @author kongweiguang
     pub(super) fn edit_host(
         &mut self,
@@ -4754,14 +4809,14 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 取消旧的主机凭据解密回填任务并推进代次，避免迟到回执写入新打开的表单。
+    /// Cancel the old host credential decryption task and advance to the next generation, so that late receipt entries can be written into the newly opened form.
     /// @author kongweiguang
     fn cancel_editor_credentials_load(&mut self) {
         self.editor_credentials_generation = self.editor_credentials_generation.wrapping_add(1);
         self.editor_credentials_cancellation.cancel();
     }
 
-    /// 编辑已有主机时通过应用执行器异步解密已保存的密码与私钥正文并回填到对应输入框。
+    /// When editing an existing host, the application executor is used to asynchronously decrypt the saved password and private key data, then populate these values into the corresponding input fields.
     /// @author kongweiguang
     fn load_editor_credentials(
         &mut self,
@@ -4837,7 +4892,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 取消旧的设备快照请求并使它的迟到结果失效。
+    /// Cancel the old device snapshot request and invalidate its delayed results.
     /// @author kongweiguang
     fn cancel_serial_port_scan(&mut self) {
         self.serial_port_scan_generation = self.serial_port_scan_generation.wrapping_add(1);
@@ -4845,7 +4900,7 @@ impl ConnectionsPanel {
         self.serial_ports_loading = false;
     }
 
-    /// 刷新只替换成功快照；扫描期间或失败时保留旧候选和手工路径，避免列表闪空。
+    /// Refresh only replaces successfully created snapshots; during scanning or in case of failure, the old candidates and manual paths are retained to prevent the list from becoming empty.
     /// @author kongweiguang
     pub(super) fn refresh_serial_ports(&mut self, cx: &mut Context<Self>) {
         if !self
@@ -4907,7 +4962,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 只选择当前枚举快照中的名称；设备路径输入仍允许直接编辑。
+    /// Only the names in the currently enumerated snapshots are selected; direct editing of the device path is still allowed.
     /// @author kongweiguang
     pub(super) fn select_serial_port(
         &mut self,
@@ -4930,7 +4985,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 仅用当前未保存草稿执行短生命周期 probe，不创建主机记录、会话 Tab 或 vault 写入。
+    /// Only execute the short-lifecycle probe without saving the current draft, without creating host records, session tabs, or performing vault writes.
     /// @author kongweiguang
     pub(super) fn test_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuse_conflict_reload_mutation(cx) {
@@ -4939,7 +4994,7 @@ impl ConnectionsPanel {
         self.run_connection_probe(false, window, cx);
     }
 
-    /// 用户取消是中性终态，撤销当前世代并保留表单，迟到结果不能冒充成功或失败。
+    /// The user cancellation is a neutral state. It cancels the current generation while retaining the form. Late results cannot be labeled as successful or failed.
     /// @author kongweiguang
     pub(super) fn cancel_connection_probe(&mut self, cx: &mut Context<Self>) {
         if !self.probe_running {
@@ -4953,7 +5008,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 以当前草稿启动一次探测，首次信任后的探测仍执行严格握手，但不会再次征求信任。
+    /// Start a detection process using the current draft configuration. After gaining initial trust, the detection process will continue with strict handshaking procedures, but no further trust requests will be made.
     /// @author kongweiguang
     fn run_connection_probe(
         &mut self,
@@ -5057,7 +5112,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 展示本次握手返回的端点和指纹。变化密钥只能查看拒绝原因，首次未知密钥才可写入。
+    /// Displays the endpoints and fingerprints returned during this handshake. Only those with changed keys can be viewed; keys that are new for the first time cannot be stored.
     /// @author kongweiguang
     fn present_probe_host_key_issue(
         &mut self,
@@ -5131,7 +5186,7 @@ impl ConnectionsPanel {
         });
     }
 
-    /// 确认后在共享执行器写入并回读原公钥，只有仍指向同一草稿的成功回执可触发一次重试。
+    /// After confirmation, write the original public key into the shared executor and read-back it. Only successful acknowledgments that still point to the same draft can trigger a retry.
     /// @author kongweiguang
     fn verify_probe_host_key(
         &mut self,
@@ -5176,7 +5231,7 @@ impl ConnectionsPanel {
         .detach();
     }
 
-    /// 输入或目标变化时取消旧 probe，并清除它或旧校验对应的草稿反馈。
+    /// When the input or target changes, cancel the old probe and clear the draft feedback corresponding to it.
     /// @author kongweiguang
     pub(super) fn reset_connection_probe(&mut self) {
         self.probe_request.cancel();
@@ -5193,7 +5248,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 把稳定公开的输入错误放回对应控件；未知错误仍留在状态区，不做猜测。
+    /// The errors related to unstable or incorrect inputs have been corrected and are now displayed in the corresponding controls. Unknown errors, however, remain in the status area, and no guesses will be made regarding their causes.
     /// @author kongweiguang
     fn set_editor_validation_error(
         &mut self,
@@ -5218,7 +5273,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 按字段错误挂载的同一 ScrollAnchor 先滚动到可见坐标，再聚焦对应控件。
+    /// First, scroll to the visible coordinates for the same ScrollAnchor that was incorrectly mounted by field, and then focus on the corresponding control.
     /// @author kongweiguang
     pub(super) fn focus_editor_validation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor.as_ref() else {
@@ -5255,7 +5310,7 @@ impl ConnectionsPanel {
         });
     }
 
-    /// 提交只接受一次在途事务，包含键盘重复触发；凭据和 CAS 仍由 application 编排。
+    /// Submissions can only be processed once, and keyboard input may be triggered repeatedly. The handling of credentials and CAS-related operations remains the responsibility of the application framework.
     /// @author kongweiguang
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
@@ -5313,8 +5368,10 @@ impl ConnectionsPanel {
                 return;
             }
         };
-        // 保存前再次核对冻结启用视图：表单打开后协议可能被外部禁用，不能在提交时才暴露
-        // 一个永远无法连接的配置，也不能提前分配新主机 ID 或触碰凭据。
+        // Check the frozen/activated status of the view again before saving: After the form is
+        // opened, the protocol may be disabled by external parties. It’s important to avoid
+        // exposing configurations that might never be accessible, as well as assigning new host IDs
+        // or accessing credentials at an early stage.
         if !self.hosts.protocol_enabled(draft.protocol) {
             let label = super::host_navigation::host_protocol_label(draft.protocol);
             self.status = Some(
@@ -5384,8 +5441,11 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 只有已知 host CAS 成功后才关闭表单；先使旧目录读取失效并注入回执主机，避免自动回投读到旧行。
-    /// Conflict 保留用户字段供刷新后重新应用。
+    /// The form will only be closed after the known host CAS has successfully completed its task.
+    /// First, disable the read function for the old directory, and inject a response message into
+    /// the corresponding host, thereby preventing any automatic re-transmission of data that might
+    /// lead to the preservation of outdated information. The conflict-related fields will be
+    /// retained for reapplication after refreshing the system.
     /// @author kongweiguang
     fn finish_save(
         &mut self,
@@ -5421,7 +5481,7 @@ impl ConnectionsPanel {
                     kerminal_application::connections::management::CredentialCleanupStatus::Complete => crate::locale::text("主机和凭据已保存。", "Host and credentials saved.").to_string(),
                     kerminal_application::connections::management::CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(format!("主机已保存；{} 个旧凭据待安全清理。", remaining), format!("Host saved; {} old credentials still need secure cleanup.", remaining)).to_string(),
                 };
-                // 用已确认的保存回执短暂补齐当前行，供 Root 在重读完成前安全启动同一 HostId 预检。
+                // Use the confirmed save receipt to temporarily fill in the current row. This allows the Root to safely initiate verification for the same HostId before rereading the data.
                 self.host_snapshot_generation
                     .invalidate_after_confirmed_save();
                 upsert_saved_host_row(&mut self.rows, saved_host.clone());
@@ -5469,7 +5529,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 只按本次保存捕获的 HostId 定向读回；普通列表刷新和旧回执都不能解除未知结果门禁。
+    /// Only the HostId captured during this save operation is used for directed read-back; neither regular list refreshing nor old acknowledgments can eliminate unknown results related to the gate.
     /// @author kongweiguang
     pub(super) fn review_unknown_host_save(
         &mut self,
@@ -5514,13 +5574,13 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 渲染层只读核对进度，不访问或复制恢复快照。
+    /// The render layer only checks the progress, without accessing or copying the restored snapshot.
     /// @author kongweiguang
     pub(super) fn unknown_host_save_review_in_progress(&self) -> bool {
         self.save_outcome_unknown && self.host_save_readback_in_progress
     }
 
-    /// 只有本次恢复代次读到且仍绑定同一 HostId 的冲突快照才允许显式采用。
+    /// Only those conflicting snapshots that are read from the current generation and still bound to the same HostId are allowed to be explicitly used.
     /// @author kongweiguang
     pub(super) fn unknown_host_save_readback_available(&self) -> bool {
         let Some(recovery) = self.pending_host_save_recovery.as_ref() else {
@@ -5535,7 +5595,7 @@ impl ConnectionsPanel {
             })
     }
 
-    /// 只向渲染层提供当前恢复快照的非秘密摘要，且只允许审阅需要用户采用的读回。
+    /// Only the non-secret digest of the current restore snapshot is provided to the render layer, and only read-back operations that require user intervention are allowed.
     /// @author kongweiguang
     pub(super) fn unknown_host_save_readback_summary(&self) -> Option<HostSaveReadbackSummary> {
         if !self.unknown_host_save_readback_available() {
@@ -5550,7 +5610,7 @@ impl ConnectionsPanel {
         )
     }
 
-    /// 用户明确采用当前读回快照后才丢弃旧草稿与秘密；缺失快照代表该 HostId 已不存在。
+    /// Users must explicitly use the current snapshot before discarding the old drafts and secrets. The absence of a snapshot indicates that the HostId no longer exists.
     /// @author kongweiguang
     pub(super) fn use_host_save_readback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.unknown_host_save_readback_available() {
@@ -5604,7 +5664,7 @@ impl ConnectionsPanel {
         self.reload(cx);
     }
 
-    /// Vault 清理回执绑定同一次定向读回；清理失败继续保留 token 和未知门禁供显式重试。
+    /// The vault cleanup receipt is bound to the same directed read operation. If the cleanup fails, the token and the unknown gate will be retained for explicit retrying.
     /// @author kongweiguang
     fn finish_unknown_host_credential_cleanup(
         &mut self,
@@ -5650,8 +5710,10 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 丢弃迟到回执；只有仍处于同一未知保存和显式读回代次的结果可以影响恢复状态。
-    /// 先让应用层保护已引用凭据并清理本次孤立引用，完成后才允许重试、确认提交或采用快照。
+    /// Discard late acknowledgments; only results from the same unknown save and explicit read-back
+    /// generations can affect the recovery status. First, ensure that the application layer
+    /// protects the referenced credentials and clears any isolated references. Only after this is
+    /// done can retrying, confirming submission, or using snapshots be allowed.
     /// @author kongweiguang
     fn finish_unknown_host_save_readback(
         &mut self,
@@ -5784,8 +5846,11 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 创建分组由 application 写入整份 groups.toml 并按 revision CAS，UI 不写配置文件。
-    /// 返回结果只有在该编辑器仍可见且草稿未变时才结束视图；隐藏旧编辑器不得继续提交。
+    /// Creating a group involves having the application write the entire groups.toml file, with
+    /// each revision being assigned a unique CAS number. The UI does not need to modify the
+    /// configuration file itself. The view is only displayed if it is still visible in the editor
+    /// and the draft remains unchanged. If the old editor is hidden, further submissions cannot be
+    /// made.
     /// @author kongweiguang
     pub(super) fn create_group(&mut self, cx: &mut Context<Self>) {
         if !self.presentation.shows_group_editor() {
@@ -5904,7 +5969,7 @@ impl ConnectionsPanel {
                                         .map(|group| group.id.clone());
                                     if let Some(group_id) = created_group_id {
                                         panel.presentation.finish_group_editor();
-                                        // 表单内新建分组就是用户显式指定的目标，后续新建主机默认沿用它。
+                                        // The newly created groups within the form are those explicitly specified by the user as targets. Any subsequent creation of hosts will automatically use these targets as default.
                                         panel.last_selected_group = Some(group_id.clone());
                                         match inline_return.editor_kind {
                                             ConnectionsEditorKind::Remote => {
@@ -5969,7 +6034,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 只让活跃编辑器中 ID 与名称均匹配的成功回执关闭视图；创建也不能仅凭 None ID 结束。
+    /// Only those success receipts with both the ID and name matching those in the editor will be displayed. Additionally, creation cannot be completed simply by using an “None” ID.
     ///
     /// @author kongweiguang
     fn should_finish_group_editor(
@@ -5986,7 +6051,7 @@ impl ConnectionsPanel {
             && submitted_name == current_name
     }
 
-    /// 协议草稿替换输入实体后立即交接焦点，避免按键仍派发给已卸载字段；重复选择保留焦点。
+    /// Replace the input entity immediately after drafting the protocol, to avoid sending keys to already unmounted fields. Keep the focus selected repeatedly.
     /// @author kongweiguang
     pub(super) fn set_protocol(
         &mut self,
@@ -6042,7 +6107,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 跨编辑器类型时恢复草稿焦点和滚动起点；模板列表沿用配置目录的刷新机制。
+    /// When switching between different editors, the focus and scrolling origin of the draft state are retained. The template list uses the same refresh mechanism as the configuration directory.
     ///
     /// @author kongweiguang
     pub(super) fn activate_local_host_editor(
@@ -6080,7 +6145,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 切出 Local 保留默认目标意图，并将焦点交给远程可见字段；重复协议点击不打断浏览。
+    /// When cutting out the “Local” section, keep the default target intent unchanged, and focus on the fields that are visible to remote parties. If the protocol is repeated, the browsing process will not be interrupted.
     /// @author kongweiguang
     pub(super) fn activate_remote_protocol(
         &mut self,
@@ -6113,7 +6178,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 分区真实切换后同步滚动与可见焦点，保证 Esc、Tab 继续从当前表单派发；重复选择不变。
+    /// After the real-time switching between partitions, the synchronized scrolling and visible focus are updated accordingly. This ensures that actions like Esc and Tab continue to function as expected within the current form. The selected options remain unchanged throughout the process.
     /// @author kongweiguang
     pub(super) fn select_editor_section(
         &mut self,
@@ -6133,7 +6198,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 认证字段卸载前交接到新模式的可见来源；Agent 没有秘密字段时保留表单按键路径。
+    /// The authentication fields are transferred to the new mode before unmounting. When the Agent does not have secret fields, the form button paths remain unchanged.
     /// @author kongweiguang
     pub(super) fn set_authentication_mode(
         &mut self,
@@ -6163,8 +6228,11 @@ impl ConnectionsPanel {
         self.reset_connection_probe();
     }
 
-    /// 用户显式切换分组时只改变草稿归属，不立即写文件或覆盖另一个配置 revision。
-    /// 同时记住这次选择：下次新建主机时用它做下拉默认值，未分组（None）同样被记住。
+    /// When a user explicitly changes the group assignment, only the draft status is modified. No
+    /// actual file is written to disk, nor does any existing configuration revision get
+    /// overwritten. This choice will be remembered for future use: when creating a new host, this
+    /// option will be used as the default value in the drop-down menu. The option “None” is also
+    /// remembered during this process.
     /// @author kongweiguang
     pub(super) fn select_editor_group(&mut self, group_id: Option<String>, cx: &mut Context<Self>) {
         self.last_selected_group = group_id
@@ -6177,7 +6245,7 @@ impl ConnectionsPanel {
         self.reset_connection_probe();
     }
 
-    /// 新跳板输入同样订阅测试失效；只有显式保存才经 CAS 发布路由及凭据作用域。
+    /// The new entry point also fails during the subscription testing phase. Only when the settings are explicitly saved can the routes and credentials be published through the CAS system.
     /// @author kongweiguang
     pub(super) fn add_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.host_editor_fields_disabled() {
@@ -6203,7 +6271,7 @@ impl ConnectionsPanel {
         self.reset_connection_probe();
     }
 
-    /// 删除跳板后释放秘密并聚焦相邻路由，避免保留已卸载字段焦点或跳回列表首项。
+    /// After deleting the jump host, release the secrets and focus on the adjacent routes. Avoid keeping the unmounted fields focused or returning to the first item in the list.
     /// @author kongweiguang
     pub(super) fn remove_jump(
         &mut self,
@@ -6232,7 +6300,7 @@ impl ConnectionsPanel {
         self.reset_connection_probe();
     }
 
-    /// 顺序调整移动原实体及其凭据，不克隆秘密；焦点跟随被移动项，旧测试随路由变化失效。
+    /// The original entity and its credentials are adjusted in order. Secrets are not cloned; the focus follows the moved items, and old tests become invalid due to changes in the routing mechanism.
     /// @author kongweiguang
     pub(super) fn move_jump(
         &mut self,
@@ -6264,7 +6332,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 测试不锁住整张表单；修改输入会取消旧测试，仅持久化和恢复事务需要禁用编辑。
+    /// The test does not lock the entire form; modifying inputs will cancel the previous tests. Only when editing is disabled can transactions be persisted and resumed.
     /// @author kongweiguang
     pub(super) fn host_editor_fields_disabled(&self) -> bool {
         self.recovery.mode == ConfigurationMode::ReadOnlyRecovery
@@ -6273,8 +6341,11 @@ impl ConnectionsPanel {
             || self.save_outcome_unknown
     }
 
-    /// 把已验证的目标事件交给 Root，并随传输目标保留其 HostId；SFTP 工作台和传输标签共用首轮
-    /// 预检前分配的请求 ID，本地起点仍只作为初始建议，不改现存目录或隐式终端目标。
+    /// Transfer the verified target events to Root, and keep their HostId intact during
+    /// transmission. The SFTP workstation and transmission labels share the same request ID
+    /// assigned during the initial verification process. The local starting point remains merely a
+    /// preliminary suggestion; no existing directories are modified, and implicit terminal targets
+    /// are not used.
     ///
     /// @author kongweiguang
     pub(super) fn emit_action(&mut self, action: PendingAction, cx: &mut Context<Self>) {
@@ -6345,7 +6416,7 @@ impl ConnectionsPanel {
 }
 
 impl PendingAction {
-    /// 两种 SFTP 去向都在交给 Root 前发布稳定 ID，后续流程不得新建请求身份。
+    /// Both SFTP destinations require a stable ID to be assigned before being handed over to the Root. No new requests for identity assignment are allowed during this process.
     /// @author kongweiguang
     fn sftp_started_event(&self) -> Option<ConnectionsEvent> {
         match self {
@@ -6363,7 +6434,7 @@ impl PendingAction {
 }
 
 impl Drop for ConnectionsPanel {
-    /// 关闭面板时取消观察、远端请求并使迟到的用户名续接结果失效。
+    /// When the panel is closed, observation and remote requests are canceled, and the results of delayed username connections become invalid.
     /// @author kongweiguang
     fn drop(&mut self) {
         self.configuration_watch_cancellation.cancel();
@@ -6381,7 +6452,7 @@ impl Drop for ConnectionsPanel {
     }
 }
 
-/// 将只读 RDP 运行态翻译成准确提示；系统委派完成不表示外部客户端已启动或登录。
+/// Translate the read-only RDP operation state into a more accurate error message. The completion of system delegation does not mean that the external client has been launched or logged in.
 fn rdp_status_text(status: RdpLaunchStatus, lifecycle: RdpClientLifecycle) -> (String, bool) {
     match status {
         RdpLaunchStatus::Requested => match lifecycle {
@@ -6437,7 +6508,7 @@ mod rdp_routing_tests;
 #[path = "../../../tests/unit/rdp_status.rs"]
 mod rdp_status_tests;
 
-/// 把已脱敏的服务端方法名转换为可读说明，并保留原始 protocol token 便于核对服务器配置。
+/// Convert the names of server methods that have been masked into more readable descriptions. Keep the original protocol tokens intact, so as to facilitate verification of server configurations.
 /// @author kongweiguang
 fn localized_authentication_methods(methods: &[String]) -> String {
     methods
@@ -6468,7 +6539,7 @@ fn localized_authentication_methods(methods: &[String]) -> String {
         .join(", ")
 }
 
-/// 只翻译受控错误文案，让用户从连接详情恢复，同时避免显示凭据、路径或底层错误。
+/// Only translate those error messages that are related to controlled errors. This helps users recover from the connection details, while avoiding the display of credentials, paths, or other underlying errors.
 /// @author kongweiguang
 pub(super) fn localized_error(error: &AppError) -> String {
     if error.public_code() == PublicErrorCode::AuthenticationFailed
@@ -6656,7 +6727,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
     crate::locale::text(message, english).to_string()
 }
 
-/// 只刷新主机配置对应的目录文档；完整重扫事件始终刷新全部 host/group 快照。
+/// Only the directory documents corresponding to the host configuration are refreshed; a full re-scroll of events always refreshes all host/group snapshots.
 fn host_configuration_changed(paths: &[String], full_rescan_required: bool) -> bool {
     full_rescan_required
         || paths.iter().any(|path| {
@@ -6665,7 +6736,7 @@ fn host_configuration_changed(paths: &[String], full_rescan_required: bool) -> b
         })
 }
 
-/// 本地主机文件与 Host 使用同一外部配置 watcher；全量重扫必须同时刷新两类导航快照。
+/// The local host file and the Host use the same external configuration watcher. A full re-scroll must refresh both types of navigation snapshots simultaneously.
 /// @author kongweiguang
 fn profile_configuration_changed(paths: &[String], full_rescan_required: bool) -> bool {
     full_rescan_required
@@ -6675,7 +6746,7 @@ fn profile_configuration_changed(paths: &[String], full_rescan_required: bool) -
         })
 }
 
-/// 分组及组内主机级联删除结果分开表达配置删除数量和凭据清理状态，避免凭据保留诱发重复操作。
+/// The results of group and individual host deletion are reported separately. The number of deletions and the status of credentials cleanup are also displayed, thereby avoiding unnecessary operations due to retained credentials.
 ///
 /// @author kongweiguang
 fn group_cascade_deletion_notice(receipt: &HostGroupCascadeDeletionReceipt) -> String {
@@ -6706,7 +6777,7 @@ fn group_cascade_deletion_notice(receipt: &HostGroupCascadeDeletionReceipt) -> S
     }
 }
 
-/// 主机文件删除成功与凭据清理结果分开呈现，避免清理延迟诱发重复删除。
+/// The success status of the host file deletion is displayed separately from the credentials cleanup results. This ensures that duplicate deletions are avoided due to delayed cleanup processes.
 /// @author kongweiguang
 fn host_deletion_notice(receipt: HostDeletionReceipt) -> String {
     match receipt.credential_cleanup {
@@ -6729,7 +6800,7 @@ fn host_deletion_notice(receipt: HostDeletionReceipt) -> String {
     }
 }
 
-/// 只接受同一快照中 ID 与协议均匹配的行，避免主机配置异步重载造成目标身份漂移。
+/// Only rows with matching IDs and protocols within the same snapshot are accepted, to avoid identity drift caused by asynchronous reloading of host configurations.
 /// @author kongweiguang
 pub(super) fn host_rows_contain_protocol<'a>(
     rows: impl IntoIterator<Item = (&'a HostId, RemoteProtocol)>,
@@ -6740,7 +6811,7 @@ pub(super) fn host_rows_contain_protocol<'a>(
         .any(|(row_id, protocol)| row_id == host_id && protocol == expected_protocol)
 }
 
-/// 仅接收原目标和协议的内置意图，扩展类型不能冒充已经解析的内置主机。
+/// It only accepts the intentions specified by the original target and protocol. Extended types cannot impersonate already parsed hosts.
 fn builtin_host_intent_matches(
     intent: &PluginHostOpenIntent,
     host_id: &HostId,
@@ -6757,7 +6828,7 @@ fn builtin_host_intent_matches(
         if &intent.host_id == host_id && intent.configuration_type == expected_type)
 }
 
-/// 目录快照必须仍是请求开始时的版本，防止旧路由参与连接准备。
+/// The snapshot must still be the version at the beginning of the request, to prevent old routes from being involved in connection preparation.
 fn builtin_host_snapshot_matches(
     host: &ManagedHost,
     host_id: &HostId,
@@ -6767,7 +6838,7 @@ fn builtin_host_snapshot_matches(
     &host.id == host_id && host.protocol == protocol && &host.revision == revision
 }
 
-/// 统一编辑器只要任一缓存表单仍 dirty 或远程保存结果未知，就必须先经过丢弃确认。
+/// The unified editor requires confirmation of discarding before any cached forms remain “dirty” or the results are saved remotely.
 /// @author kongweiguang
 pub(super) fn unified_editor_requires_discard(
     remote_dirty: bool,
@@ -6777,7 +6848,7 @@ pub(super) fn unified_editor_requires_discard(
     remote_dirty || local_dirty || remote_outcome_unknown
 }
 
-/// 只有本地表单的脏导航确认继续原动作；普通取消确认必须结束整个统一表单。
+/// Only for local forms, dirty navigation confirmation continues the original action; for general cancellations, the entire unified form must be terminated.
 /// @author kongweiguang
 pub(super) fn should_continue_local_host_action_after_discard(
     local_editor_active: bool,
@@ -6786,8 +6857,10 @@ pub(super) fn should_continue_local_host_action_after_discard(
     local_editor_active && pending_local_action
 }
 
-/// 新主机表单按固定优先级选择首个启用协议；顺序保持既有 SSH 默认，同时让禁用协议
-/// 不再成为无法连接的表单初值，全部禁用时由调用方拒绝打开表单。
+/// For new host forms, the first protocol available will be selected based on a fixed priority. The
+/// order remains consistent with the current default behavior for SSH protocols. As a result,
+/// disabling certain protocols no longer results in form opening being impossible. When all
+/// protocols are disabled, the form will be rejected by the caller.
 ///
 /// @author kongweiguang
 pub(super) fn first_enabled_new_host_protocol(
@@ -6804,14 +6877,14 @@ pub(super) fn first_enabled_new_host_protocol(
     .find(|protocol| enabled(*protocol))
 }
 
-/// SFTP-only 的文件能力由协议保证；SSH 才受可选开关约束，与配置和队列共用同一规则。
+/// The ability to access files using only SFTP is guaranteed by the protocol itself. SSH, on the other hand, is subject to optional settings, and shares the same rules as configurations and queues.
 ///
 /// @author kongweiguang
 pub(super) fn host_sftp_capable(protocol: RemoteProtocol, enabled: bool) -> bool {
     kerminal_application::connections::management::HostSftpOptions::enabled_for(protocol, enabled)
 }
 
-/// 仅 picker 专用创建流程回传保存成功；通用侧栏新增主机不会隐式绑定文件工作台。
+/// Only the creation process specifically designed for pickers will return successful save notifications. The new host entries in the general sidebar will not automatically be linked to the file management interface.
 ///
 /// @author kongweiguang
 pub(super) fn sftp_host_creation_saved_event(

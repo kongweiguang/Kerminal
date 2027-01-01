@@ -1,9 +1,12 @@
-//! 终端画布持久行布局缓存与零分配 scratch 缓冲区。
+//! The terminal canvas maintains a persistent row layout cache and zero-allocation scratch buffer.
 //!
-//! 稳态帧下每行以 `(viewport_row -> Arc::ptr_eq(&row.runs))` 走 O(1) 数组索引命中，
-//! 滚动时再回退到按 `Arc::as_ptr` 建立的指针表，从而消除重复 text shaping 与逐段堆分配。
-//! 每个缓存槽强引用 `Arc<[TerminalRun]>`，从根源杜绝释放后地址复用造成的 ABA 误命中。
-//! 光标闪烁、视觉响铃与快捷提示位于独立轻量覆盖层，不进入行缓存键，因此闪烁帧完全跳过行循环。
+//! Under the steady-state frame, each row is accessed using array indexing at O(1), and during
+//! scrolling, it reverts to the pointer table established by `Arc::as_ptr` to eliminate duplicate
+//! text shaping and segment-based heap allocation. Each cache slot has a strong reference to
+//! `Arc<[TerminalRun]>`, thereby preventing ABA false hits caused by address reuse after release.
+//! Cursor blinking, visual alerts, and quick tips are located in an independent lightweight overlay
+//! layer, which does not affect the row cache keys. Therefore, blinking frames completely skip the
+//! row loop.
 //!
 //! @author kongweiguang
 
@@ -26,12 +29,12 @@ use super::selection_geometry::SelectionRowSpan;
 use crate::acceptance_metrics::TerminalEchoTarget;
 use crate::terminal_metrics::TerminalMetrics;
 
-/// 行缓存最大容量上限；避免异常大窗口或剧烈滚动时长期持有过多已塑形字形。
+/// The maximum capacity of the cache is limited. This prevents the need to retain too many shaped characters for long periods of time, especially during situations where there are large windows or rapid scrolling actions.
 const MAX_ROW_CACHE_ENTRIES: usize = 512;
-/// 最小保留槽位，覆盖常见 24–64 行终端并给 1 行滚动留出完整复用空间。
+/// The minimum number of reserved slots allows for covering up to 24–64 lines of text, while still leaving enough space for one additional line of scrolling.
 const MIN_ROW_CACHE_ENTRIES: usize = 128;
 
-/// 字体度量与缩放的精确缓存键；任一影响塑形或网格几何的参数变化都必须失效旧行布局。
+/// A precise cache key for font size and scaling; any changes to parameters that affect shape or grid geometry must invalidate the previous layout.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MetricsCacheKey {
     pub font_family: SharedString,
@@ -47,7 +50,7 @@ pub(crate) struct MetricsCacheKey {
 }
 
 impl MetricsCacheKey {
-    /// 从当前帧度量与真实设备缩放提取不可变键，避免浮点 NaN/负零导致误命中。
+    /// Extract immutable keys based on the metrics from the current frame and the actual device scaling settings. This helps prevent false hits caused by floating-point NaN/negative zeros.
     ///
     /// @author kongweiguang
     pub(crate) fn from_metrics(
@@ -70,17 +73,17 @@ impl MetricsCacheKey {
     }
 }
 
-/// 行级缓存共享的全局环境键；仅在字体、调色板、选区配色或可见列数变化时清空行缓存。
+/// It is a global environment key that is shared among rows. The row cache is only cleared when there are changes to the font, palette, selected colors, or the number of visible columns.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RowCacheEpoch {
     pub metrics: MetricsCacheKey,
     pub palette: TerminalPalette,
-    /// 直接保存 `(background, foreground_fallback)` 满足 `Eq` 且不改动共享 `theme/terminal.rs`。
+    /// Directly save `(background, foreground_fallback)`, satisfying `Eq` conditions, without modifying the shared `theme/terminal.rs`.
     pub selection_style_rgb: (TerminalRgb, TerminalRgb),
     pub visible_columns: u16,
 }
 
-/// 整层行绘制快照键；光标闪烁与视觉响铃不进入此键，命中后直接跳过整轮行迭代。
+/// The snapshot of the entire row is drawn; the cursor blinks and a visual alert is triggered. This key does not affect the current iteration. After hitting this key, the entire row iteration is skipped directly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RowLayerCacheKey {
     pub session_id: SessionId,
@@ -96,7 +99,7 @@ pub(crate) struct RowLayerCacheKey {
     pub palette: TerminalPalette,
 }
 
-/// 相对内容左上角与单行顶部的局部矩形；垂直滚动与窗格平移时无需重新塑形。
+/// The rectangular area located at the upper left corner of the content, as well as at the top of a single line of text. This area does not need to be re-shaped during vertical scrolling or panegging.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LocalRect {
     pub x: f32,
@@ -104,7 +107,7 @@ pub(crate) struct LocalRect {
 }
 
 impl LocalRect {
-    /// 将行局部横向矩形投影到当前帧屏幕坐标，并夹紧到内容区右底边界。
+    /// The horizontal rectangular region of the row is projected onto the screen coordinates of the current frame, and then positioned at the right-bottom boundary of the content area.
     ///
     /// @author kongweiguang
     #[inline]
@@ -126,7 +129,7 @@ impl LocalRect {
     }
 }
 
-/// 行局部已塑形文本 run；保存原始列范围供 `acceptance-metrics` 精确匹配探针字符。
+/// Run the local shaped text; save the original column range for precise matching of probe characters by `acceptance-metrics`.
 #[derive(Clone, Debug)]
 pub(crate) struct LocalPaintedRun {
     pub origin_offset_x: f32,
@@ -138,7 +141,7 @@ pub(crate) struct LocalPaintedRun {
     pub columns: Range<u16>,
 }
 
-/// 单行缓存条目；强持有 `runs_arc` 阻止 ABA 指针复用，同时保留完整覆盖区间做精确校验。
+/// It’s a single-line cache entry. The `runs_arc` flag ensures that ABA pointer reuse is prevented, while also maintaining a complete coverage of the relevant area for accurate validation purposes.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedRowLayout {
     pub runs_arc: Arc<[TerminalRun]>,
@@ -147,14 +150,14 @@ pub(crate) struct CachedRowLayout {
     pub terminal_backgrounds: Vec<(LocalRect, Hsla)>,
     pub overlay_backgrounds: Vec<(LocalRect, Hsla)>,
     pub painted_runs: Vec<LocalPaintedRun>,
-    /// Linux 缩放 PUA 图标会按绝对基线做设备像素对齐；仅此类行额外记录原点相位。
+    /// In Linux, the scaling of PUA icons is performed with absolute baseline alignment based on device pixels. Only these lines include additional information regarding the origin phase.
     pub has_fitted_icon: bool,
     pub icon_origin_phase_bits: Option<(u32, u32)>,
     pub last_used_frame: u64,
 }
 
 impl CachedRowLayout {
-    /// 判断该条目是否与目标行内容及覆盖状态完全一致；`ptr_eq` 为最常见 O(1) 快路径。
+    /// Determine whether the content of this entry is completely consistent with that of the target row, as well as its coverage status. `ptr_eq` represents the most common O(1) fast path approach.
     ///
     /// @author kongweiguang
     #[inline]
@@ -173,9 +176,9 @@ impl CachedRowLayout {
         Arc::ptr_eq(&self.runs_arc, &row.runs)
     }
 
-    /// 当引擎未复用 `Arc` 但文本与样式字节未变时，仍可复用已塑形结果并刷新强引用指针。
+    /// When the engine is not reused for `Arc`, but the text and formatting remain unchanged, it’s still possible to reuse the transformed results and refresh the strong reference pointers.
     ///
-    /// 字节比对远快于 HarfBuzz/DirectWrite 塑形，因此即便上游暂未共享 `Arc` 也能避免重塑。
+    /// Byte-level comparison is much faster than what HarfBuzz/DirectWrite can do. Therefore, it’s possible to avoid the need for reshaping even when `Arc` isn’t yet shared between parties.
     ///
     /// @author kongweiguang
     #[inline]
@@ -195,7 +198,7 @@ impl CachedRowLayout {
     }
 }
 
-/// 缓存命中与重建计数，供单测和基准量化验证稳态零重塑特性。
+/// Cache hit and reconstruction counts are used for unit testing and benchmark validation to ensure that the zero-resculpting behavior remains consistent under stable conditions.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RowCacheStats {
     pub row_layer_hits: u64,
@@ -210,7 +213,7 @@ pub(crate) struct RowCacheStats {
     pub epoch_resets: u64,
 }
 
-/// 持久行布局缓存：先查 `viewport_row` 平铺槽（零哈希），未命中再查 `Arc` 指针表以复用滚动行。
+/// Persistent row layout caching: First, check the `viewport_row` tile slot (zero hash). If it is not hit, then check the `Arc` pointer table to reuse the scrolling rows.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -225,7 +228,7 @@ pub(crate) struct RowLayoutCache {
 }
 
 impl RowLayoutCache {
-    /// 开始新一帧：若全局字体、调色板、选区配色或列数改变，则清空全部行条目。
+    /// Start a new frame: If the global font settings, color palette, selection colors, or number of columns change, all row entries will be cleared.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_frame(&mut self, epoch: &RowCacheEpoch) {
@@ -237,7 +240,7 @@ impl RowLayoutCache {
         }
     }
 
-    /// 清空全部缓存条目但保留底层 `Vec`/`HashMap` 容量，防止切换主题时产生瞬时内存抖动。
+    /// Clear all cache entries while retaining the underlying `Vec`/`HashMap` capacity, to prevent instantaneous memory fluctuations when switching themes.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_entries(&mut self) {
@@ -247,16 +250,16 @@ impl RowLayoutCache {
         self.by_runs_ptr.clear();
     }
 
-    /// 返回当前已驻留的有效行缓存条目数，供淘汰决策与有界性回归测试共用。
+    /// Returns the number of valid row cache entries currently resident, which is used for eviction decisions and bounded regression testing.
     ///
     /// @author kongweiguang
     pub(crate) fn live_entry_count(&self) -> usize {
         self.entries.len().saturating_sub(self.free_slots.len())
     }
 
-    /// 先按 `viewport_row` 做 O(1) 指针命中，再按 `Arc::as_ptr` 查找滚动行，最后做内容比对回退。
+    /// First, perform an O(1) pointer hit using `viewport_row`, then search for the scrolling row using `Arc::as_ptr`, and finally perform a content comparison and fallback.
     ///
-    /// 命中时直接更新 `last_used_frame` 并返回槽位索引，避免任何拷贝或哈希分配。
+    /// Upon hit, the value of `last_used_frame` is updated directly, and the slot index is returned. This avoids any need for copying or hash-based allocation processes.
     ///
     /// @author kongweiguang
     pub(crate) fn lookup_row(
@@ -308,7 +311,7 @@ impl RowLayoutCache {
         None
     }
 
-    /// 按槽位借用已命中的行布局；仅在 `lookup_row` 或 `insert_row` 返回有效槽位后调用。
+    /// Borrow the row layout that has been hit according to the slot position; only call this function after returning valid slots in `lookup_row` or `insert_row`.
     ///
     /// @author kongweiguang
     #[inline]
@@ -316,7 +319,7 @@ impl RowLayoutCache {
         self.entries.get(slot).and_then(Option::as_ref)
     }
 
-    /// 写入新塑形的行布局，并在超出窗口自适应上限时淘汰最久未访问的槽位。
+    /// Write new shaped row layouts, and eliminate the slot that has not been accessed for a long time when it exceeds the window's adaptive limit.
     ///
     /// @author kongweiguang
     pub(crate) fn insert_row(
@@ -347,7 +350,7 @@ impl RowLayoutCache {
         slot
     }
 
-    /// 记录指定行已关联的 `viewport_row`，必要时扩张平铺槽数组。
+    /// Record that the specified row is associated with `viewport_row`. Expand the tiled array if necessary.
     ///
     /// @author kongweiguang
     fn bind_viewport(&mut self, viewport_index: usize, slot: usize) {
@@ -357,7 +360,7 @@ impl RowLayoutCache {
         self.by_viewport[viewport_index] = Some(slot);
     }
 
-    /// 从指针索引表中移除旧槽位，避免错误删除新条目已覆写的同地址记录。
+    /// Remove old slots from the pointer index table to prevent accidental deletion of new entries that overwrite records with the same address.
     ///
     /// @author kongweiguang
     fn remove_ptr_binding(&mut self, slot: usize, runs_arc: &Arc<[TerminalRun]>) {
@@ -367,7 +370,7 @@ impl RowLayoutCache {
         }
     }
 
-    /// 超出容量上限时仅淘汰非当前帧访问的最旧条目，保证同帧内不会相互驱逐。
+    /// When the capacity limit is exceeded, only the oldest entries that are not accessed by the current frame will be removed. This ensures that no two frames expel each other from their respective frames.
     ///
     /// @author kongweiguang
     fn evict_if_needed(&mut self, max_entries: usize) {
@@ -406,7 +409,7 @@ impl RowLayoutCache {
     }
 }
 
-/// 连续选区路径缓存；仅在选区区间或画布几何变更时重建 `PathBuilder`。
+/// Continuous cache of the selection path; only recreated when the selection area or the canvas geometry changes. `PathBuilder`
 #[derive(Default)]
 pub(crate) struct CachedSelectionPaths {
     spans: Vec<SelectionRowSpan>,
@@ -418,7 +421,7 @@ pub(crate) struct CachedSelectionPaths {
     pub(crate) paths: Vec<(Path, Hsla)>,
 }
 
-/// 连续选区路径的几何与配色键；打包后消除长参数列表并确保判等与更新同源。
+/// Geometric and color scheme parameters for continuous electoral districts; after packaging, long parameter lists are eliminated to ensure accurate comparison and updates across the same origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectionPathStyle {
     pub bounds: Bounds<Pixels>,
@@ -429,7 +432,7 @@ pub(crate) struct SelectionPathStyle {
 }
 
 impl CachedSelectionPaths {
-    /// 判断现有路径是否可零分配复用；相同几何与区间直接保留 `Arc<[PathCurve]>`。
+    /// Determine whether the existing path can be reused with zero allocation; paths with identical geometry and interval values will be retained directly `Arc<[PathCurve]>`.
     ///
     /// @author kongweiguang
     pub(crate) fn matches(&self, spans: &[SelectionRowSpan], style: SelectionPathStyle) -> bool {
@@ -441,7 +444,7 @@ impl CachedSelectionPaths {
             && self.spans.as_slice() == spans
     }
 
-    /// 写入新构建的路径集合，并复用 `spans` 缓冲区容量。
+    /// The newly constructed path collection is written to the buffer, utilizing the capacity of the `spans` buffer.
     ///
     /// @author kongweiguang
     pub(crate) fn update(
@@ -460,7 +463,7 @@ impl CachedSelectionPaths {
         self.paths = paths;
     }
 
-    /// 清空当前选区路径但保留 `spans` 容量。
+    /// Clear the current selection range, but retain a capacity of `spans`.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
@@ -471,7 +474,7 @@ impl CachedSelectionPaths {
     }
 }
 
-/// 块光标反色字形缓存；光标闪烁切换时零文本塑形。
+/// The block cursor’s font color is cached; when the cursor flashes, the text is updated accordingly.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedCursorGlyph {
     pub cell: TerminalCursorCell,
@@ -486,7 +489,7 @@ pub(crate) struct CachedCursorGlyph {
     pub origin_offset: Point<Pixels>,
 }
 
-/// 滚动回底箭头缓存；避免每帧重复塑形固定符号 `"↓"`。
+/// Scroll back to the bottom arrow for caching purposes; this prevents the need to re-apply the shape of symbols like `"↓"` every frame.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedScrollArrow {
     pub font_family: SharedString,
@@ -494,7 +497,7 @@ pub(crate) struct CachedScrollArrow {
     pub line: ShapedLine,
 }
 
-/// 快捷选择标签字形缓存；前缀高亮切换或静止帧不重复塑形相同标签。
+/// Quickly select tag styles for caching purposes; highlight prefixes for easy switching, or avoid duplicate shaping of the same tags.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedHintGlyph {
     pub text: String,
@@ -504,7 +507,7 @@ pub(crate) struct CachedHintGlyph {
     pub line: ShapedLine,
 }
 
-/// 已定位到屏幕坐标的运行态绘制条目，与行布局分离以便覆盖层独立刷新。
+/// The running state drawing entries that have been positioned to the screen coordinates are separated from the row layout, allowing the overlay layer to be refreshed independently.
 pub(crate) struct PaintedRun {
     pub origin: Point<Pixels>,
     pub clip: Bounds<Pixels>,
@@ -514,7 +517,7 @@ pub(crate) struct PaintedRun {
     pub echo_target: Option<TerminalEchoTarget>,
 }
 
-/// 可跨帧复用的稳定行层（背景、高亮、连续选区轮廓、正文 runs）；闪烁/响铃帧直接借用。
+/// Stable line layers that can be reused across frames (background, highlighted areas, continuous selection outlines, text runs); flickering/sounding frames can be directly borrowed.
 #[derive(Default)]
 pub(crate) struct CachedRowLayer {
     pub key: Option<RowLayerCacheKey>,
@@ -525,7 +528,7 @@ pub(crate) struct CachedRowLayer {
 }
 
 impl CachedRowLayer {
-    /// 清空各数组但保留容量，供增量重建复用。
+    /// Clear all arrays, but retain the capacity for incremental reconstruction and reuse.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
@@ -536,7 +539,7 @@ impl CachedRowLayer {
     }
 }
 
-/// 独立于行缓存的轻量覆盖层；光标闪烁、视觉响铃、提示徽标与滚动条每帧在此轻量刷新。
+/// A lightweight overlay layer that operates independently of the row caching mechanism. Features such as cursor blinking, visual alerts, status icons, and scroll bars are all refreshed at each frame.
 #[derive(Default)]
 pub(crate) struct VolatileOverlayState {
     pub cursor_backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
@@ -547,12 +550,12 @@ pub(crate) struct VolatileOverlayState {
     pub hints: Vec<super::paint_overlay::TerminalHintPaint>,
     pub visual_bell_active: bool,
     pub scroll_chrome: Option<super::paint_overlay::TerminalScrollChromePaint>,
-    /// 独立持有滚动条 prompt 刻度缓冲，即便本帧因裁剪跳过 `paint()` 也能保留堆容量。
+    /// Independently holding the scroll bar prompt scale buffer ensures that even if the frame is skipped due to clipping `paint()`, the heap capacity will still be preserved.
     pub prompt_markers: Vec<(Bounds<Pixels>, Hsla)>,
 }
 
 impl VolatileOverlayState {
-    /// 清空轻量覆盖层但保留 `Vec` 容量，确保高频闪烁周期零堆分配。
+    /// Clear the lightweight overlay layer, but retain `Vec` bytes of space. This ensures that there is no heap allocation during high-frequency flashing periods.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
@@ -568,7 +571,7 @@ impl VolatileOverlayState {
     }
 }
 
-/// 跨帧复用的临时计算缓冲；每次 `prepare_frame` 只执行 `.clear()`，稳态零 `Vec::new`。
+/// Temporary calculation buffer for frame-wide sharing; each time `prepare_frame` is executed, only `.clear()` is performed. In steady-state conditions, `Vec::new` is zero.
 #[derive(Default)]
 pub(crate) struct TerminalCanvasScratch {
     pub selection_spans: Vec<SelectionRowSpan>,
@@ -579,7 +582,7 @@ pub(crate) struct TerminalCanvasScratch {
 }
 
 impl TerminalCanvasScratch {
-    /// 统一重置单帧工作缓冲，保留已预热的堆容量。
+    /// Resets the working buffer for each frame uniformly, maintaining the capacity reserved for already preheated frames.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
@@ -591,7 +594,7 @@ impl TerminalCanvasScratch {
     }
 }
 
-/// 绑定到 GPUI `ElementState` 的画布持久状态；随 pane 卸载自动释放，绝不产生全局泄露。
+/// The canvas is bound to GPUI `ElementState` and has a persistent state. It will be automatically released when the pane is unmounted, ensuring no global leaks occur.
 #[derive(Default)]
 pub(crate) struct TerminalCanvasPersistentState {
     pub row_cache: RowLayoutCache,
@@ -606,7 +609,7 @@ pub(crate) struct TerminalCanvasPersistentState {
     pub echo_candidate: Option<super::paint::TerminalPaintEchoCandidate>,
 }
 
-/// 判断给定行覆盖区间切片是否包含选区；用于跳过无选区行的选区收集。
+/// Determine whether the coverage interval of a given row includes the selected regions. This is useful for skipping rows that do not contain any selected regions during the collection process.
 ///
 /// @author kongweiguang
 #[inline]
@@ -617,7 +620,7 @@ pub(crate) fn first_selection_span(spans: &[CellOverlaySpan]) -> Option<(u16, u1
         .map(|span| (span.start_column, span.end_column))
 }
 
-/// 将 GPUI `Bounds<Pixels>` 转成可精确判等的位模式元组，避免浮点误差误命中缓存。
+/// Convert GPUI `Bounds<Pixels>` into a bit pattern that allows for precise comparisons, thereby avoiding false hits in the cache due to floating-point errors.
 ///
 /// @author kongweiguang
 #[inline]

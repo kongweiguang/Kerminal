@@ -1,4 +1,4 @@
-//! 终端背景投影与平铺预算的边界测试。
+//! Boundary testing for terminal background projection and tiling budgets.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::{
     tile_plan,
 };
 
-/// 构造时固定空白路径和越界 alpha，避免路径投影探测当前目录；alpha 仍由 theme material 统一处理。
+/// During construction, it is necessary to fix the blank paths and those that exceed the boundary limits. This helps prevent issues related to path projection detecting the current directory. The value of alpha is still handled uniformly by the theme material.
 ///
 /// @author kongweiguang
 #[test]
@@ -32,7 +32,7 @@ fn settings_projection_preserves_empty_path_and_clamps_opacity() {
     assert_eq!(projected.fit, BackgroundFit::Cover);
 }
 
-/// 小图按原尺寸平铺时不改变图像比例，且能覆盖 viewport 的边缘区域。
+/// When the small image is stretched to its original size, the aspect ratio of the image remains unchanged. Additionally, the small image can cover the edges of the viewport.
 #[test]
 fn normal_tile_plan_covers_viewport_without_resizing_source_tiles() {
     let plan = tile_plan(10.0, 6.0, 3.0, 2.0).expect("positive dimensions should be drawable");
@@ -45,7 +45,7 @@ fn normal_tile_plan_covers_viewport_without_resizing_source_tiles() {
     assert!(plan.tile_height * plan.rows as f32 >= 6.0);
 }
 
-/// 极小图片会在保证等比的前提下放大平铺尺寸，限定每帧的图像绘制调用数。
+/// For extremely small images, the size will be enlarged to a larger dimension while maintaining the same ratio. Additionally, the number of times each image is drawn per frame is limited.
 #[test]
 fn tiny_tile_plan_bounds_draw_calls_and_preserves_aspect_ratio() {
     let plan = tile_plan(1920.0, 1080.0, 1.0, 1.0).expect("positive dimensions should be drawable");
@@ -55,14 +55,14 @@ fn tiny_tile_plan_bounds_draw_calls_and_preserves_aspect_ratio() {
     assert!(plan.columns.saturating_mul(plan.rows) <= MAX_TILE_PAINTS);
 }
 
-/// 无效尺寸不创建无限循环或非法 GPUI 绘制矩形。
+/// Invalid dimensions will not result in the creation of infinite loops or any illegal GPUI rendering of rectangles.
 #[test]
 fn tile_plan_rejects_non_positive_or_non_finite_dimensions() {
     assert_eq!(tile_plan(100.0, 100.0, 0.0, 10.0), None);
     assert_eq!(tile_plan(f32::INFINITY, 100.0, 10.0, 10.0), None);
 }
 
-/// 动画平铺使用一个共享帧时钟，超时前不重绘，超时后按帧间隔推进并循环。
+/// Animated tiling uses a shared frame clock. It does not repaint before the timeout occurs, but advances at frame intervals after the timeout and loops accordingly.
 #[test]
 fn tile_animation_advances_and_wraps_at_frame_delay() {
     let path = PathBuf::from("C:/Pictures/animated.gif");
@@ -113,7 +113,7 @@ fn tile_animation_advances_and_wraps_at_frame_delay() {
     assert!(first.request_frame && third.request_frame);
 }
 
-/// 非活动窗口和系统减弱动态效果时暂停动画；恢复后的首帧重置时钟，完整等待一帧间隔再推进。
+/// Animated effects are paused when inactive windows or system-related animations are disabled. After resuming, the first frame resets the clock, and the animation proceeds after waiting for a full frame interval.
 #[test]
 fn tile_animation_pauses_without_losing_frame_position() {
     let path = PathBuf::from("C:/Pictures/animated.webp");
@@ -174,7 +174,7 @@ fn tile_animation_pauses_without_losing_frame_position() {
     assert!(scheduled.request_frame);
 }
 
-/// 切换动画文件时重置帧索引，静态或空图不申请动画帧调度。
+/// When switching between animation files, the frame index is reset. Static or empty images do not require animation frame scheduling.
 #[test]
 fn tile_animation_resets_for_new_resource_and_skips_static_images() {
     let first_path = PathBuf::from("C:/Pictures/first.gif");
@@ -225,7 +225,7 @@ fn tile_animation_resets_for_new_resource_and_skips_static_images() {
     assert!(!empty.request_frame);
 }
 
-/// 固定图片路径与平铺偏好，其余沿用默认值；数据投影不应在 UI 初始化时探测文件系统。
+/// Fix the image path and tiling preferences; all other settings will use default values. Data projection should not be detected during UI initialization.
 ///
 /// @author kongweiguang
 #[test]

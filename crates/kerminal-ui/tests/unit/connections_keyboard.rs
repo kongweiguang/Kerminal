@@ -1,10 +1,10 @@
-//! 快捷保存不得打断文本与嵌套编辑任务。
+//! Quick save operations should not interrupt ongoing text editing or nested editing tasks.
 //!
 //! @author kongweiguang
 
 use super::shortcut_may_save;
 
-/// 保存必须由一次明确按键触发；文本编辑与最上层弹层的输入优先。
+/// Saving must be triggered by a single clear button press; text editing takes precedence over input in the top popover layer.
 /// @author kongweiguang
 #[test]
 fn save_shortcut_respects_text_and_nested_owners() {

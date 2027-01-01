@@ -1,4 +1,4 @@
-//! 偏好编辑草稿状态和快捷键规则的独立回归测试。
+//! It is recommended to perform independent regression tests while maintaining the draft status and using shortcut keys for editing rules.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::validation::{
 };
 use super::{InterfaceLanguage, KeybindingScope, ProfileDraft, ThemeMode};
 
-/// 构造最小可用的表单快照，保留其余字段默认值且避免先默认后覆盖。
+/// Construct a snapshot of the form that is the smallest possible. Keep the default values of the remaining fields, and avoid setting them as defaults first and then overwriting them later.
 ///
 /// @author kongweiguang
 fn settings_draft() -> SettingsDraft {
@@ -21,7 +21,7 @@ fn settings_draft() -> SettingsDraft {
     }
 }
 
-/// 构造可直接比较的按键条目，避免各测试独立伪造作用域语义。
+/// Key entries can be organized in a way that allows for direct comparison, thereby avoiding the need for separate tests to handle different domain semantics.
 fn keybinding(action: &str, scope: KeybindingScope, windows: &str, mac: &str) -> KeybindingDraft {
     KeybindingDraft {
         action: action.to_string(),
@@ -36,7 +36,7 @@ fn keybinding(action: &str, scope: KeybindingScope, windows: &str, mac: &str) ->
     }
 }
 
-/// 关闭提示取消只收起弹框，确认丢弃才恢复打开时的快照。
+/// Cancel the prompt to only show the pop-up window. Only after confirmation of discarding will the snapshot be restored to its original state.
 #[test]
 fn dirty_close_cancel_preserves_draft_and_discard_resets_it() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -59,7 +59,7 @@ fn dirty_close_cancel_preserves_draft_and_discard_resets_it() {
     assert_eq!(draft.value().theme_mode, ThemeMode::System);
 }
 
-/// CAS 冲突保留编辑值，并要求重载后才允许下一次保存。
+/// In case of CAS conflicts, the current edit value is retained. Only after reloading can the next save operation be performed.
 #[test]
 fn save_conflict_keeps_draft_and_requires_reload_before_another_save() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -88,7 +88,7 @@ fn save_conflict_keeps_draft_and_requires_reload_before_another_save() {
     assert!(!draft.is_dirty());
 }
 
-/// 冲突草稿可被明确丢弃，但仍须重载后才接受新编辑以更新 CAS 版本。
+/// The conflicting draft can be explicitly discarded. However, new edits are still required to update the CAS version.
 #[test]
 fn discarding_conflicted_draft_does_not_clear_reload_requirement() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -108,7 +108,7 @@ fn discarding_conflicted_draft_does_not_clear_reload_requirement() {
     );
 }
 
-/// 普通失败允许重试，只有服务端成功快照能更新 revision。
+/// Normal failures allow retries. Only successful snapshots on the server can update the revision.
 #[test]
 fn failed_save_keeps_editable_draft_and_only_success_updates_revision() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -131,7 +131,7 @@ fn failed_save_keeps_editable_draft_and_only_success_updates_revision() {
     assert!(!draft.is_dirty());
 }
 
-/// 保存中的后续输入不改变提交快照；成功回执只推进基线和 revision。
+/// Subsequent inputs during the saving process will not affect the submitted snapshot; only the baseline and revision will be advanced with successful acknowledgments.
 #[test]
 fn successful_save_preserves_edits_made_after_submission() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -161,7 +161,7 @@ fn successful_save_preserves_edits_made_after_submission() {
     assert!(draft.is_dirty());
 }
 
-/// 未知提交结果必须读回才能恢复编辑，禁止再次提交、丢弃或关闭页面。
+/// Since the submission result is unknown, it must be read back before editing can continue. Submission, discarding, or closing the page is prohibited.
 #[test]
 fn outcome_unknown_requires_explicit_readback_before_any_followup_action() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -199,7 +199,7 @@ fn outcome_unknown_requires_explicit_readback_before_any_followup_action() {
     assert_eq!(*draft.revision(), 2);
 }
 
-/// watcher 三方合并后以 remote revision 为基线，并保留合并结果中的本地字段。
+/// After the third-party merge, Watcher will use the remote revision as the baseline, while retaining the local fields from the merged results.
 #[test]
 fn settings_rebase_accepts_remote_revision_and_keeps_merged_value() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -224,7 +224,7 @@ fn settings_rebase_accepts_remote_revision_and_keeps_merged_value() {
     assert!(draft.is_dirty());
 }
 
-/// 未知写入仅在读回提交值相同后确认，并把提交后的继续输入保留为 dirty。
+/// Unknown writes are only confirmed after reading back and verifying that the values are the same. Any further inputs after this point are still considered “dirty”.
 #[test]
 fn unknown_save_readback_confirms_only_the_submitted_value() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -254,7 +254,7 @@ fn unknown_save_readback_confirms_only_the_submitted_value() {
     assert!(draft.is_dirty());
 }
 
-/// 外部文件变更保留 dirty 输入并阻止保存，避免 watcher 静默覆盖用户草稿。
+/// For changes to external files, keep the dirty state and prevent saving. This prevents the watcher from silently overwriting the user’s drafts.
 #[test]
 fn external_change_marks_editable_dirty_drafts_as_conflicted() {
     let mut draft = ConfigDraft::new(DraftSnapshot {
@@ -270,7 +270,7 @@ fn external_change_marks_editable_dirty_drafts_as_conflicted() {
     assert!(!draft.mark_external_change());
 }
 
-/// 字体范围和 modifier 顺序归一化后的全局快捷键冲突都能被发现。
+/// Conflicts caused by the different font sizes and the ordered arrangement of modifiers can be detected.
 #[test]
 fn settings_validation_reports_font_limits_and_shortcut_collisions() {
     let mut settings = settings_draft();
@@ -303,7 +303,7 @@ fn settings_validation_reports_font_limits_and_shortcut_collisions() {
     assert_eq!(collision.actions, ["terminal.closeTab", "settings.open"]);
 }
 
-/// 背景材质透明度沿用旧配置的 35–100 可调范围，边界可保存而范围外值必须先修正。
+/// The transparency of the background material remains within the 35–100 range used in the previous configuration. Values outside this range need to be corrected accordingly.
 #[test]
 fn window_opacity_validation_accepts_supported_bounds_and_rejects_outside() {
     let mut settings = settings_draft();
@@ -327,7 +327,7 @@ fn window_opacity_validation_accepts_supported_bounds_and_rejects_outside() {
     }
 }
 
-/// Workspace 与 Terminal context 会同时出现在 GPUI context stack，编译器必须报告冲突。
+/// Both Workspace and Terminal contexts can exist in the GPUI context stack at the same time, which results in conflicts that must be reported by the compiler.
 #[test]
 fn nested_scopes_report_shadowing_and_mac_uses_its_own_binding() {
     let mut settings = settings_draft();
@@ -359,7 +359,7 @@ fn nested_scopes_report_shadowing_and_mac_uses_its_own_binding() {
     );
 }
 
-/// 多笔画快捷键由 GPUI 解析器支持，单笔画包含多个普通键则报告真实解析错误。
+/// Multi-stroke shortcuts are supported by the GPUI parser. If a single stroke involves multiple regular keys, it will be reported as a real parsing error.
 #[test]
 fn keybinding_validation_uses_gpui_chords_and_parser_errors() {
     let mut settings = settings_draft();
@@ -384,7 +384,7 @@ fn keybinding_validation_uses_gpui_chords_and_parser_errors() {
     );
 }
 
-/// 三平台绑定按各自字段校验；旧 Linux 缺省沿用 Windows 值，显式空值则关闭该平台绑定。
+/// For the three platforms, binding is performed based on the values of respective fields. In the case of old Linux systems, the default values from Windows are used. If a null value is specified explicitly, the binding for that platform will be disabled.
 ///
 /// @author kongweiguang
 #[test]
@@ -423,7 +423,7 @@ fn platform_shortcut_fields_keep_legacy_fallback_and_explicit_disable() {
             .any(|issue| issue.kind == SettingsIssueKind::KeybindingCollision)
     );
 
-    // Linux 显式空值关闭该平台绑定，Windows 主键冲突保持不变。
+    // In Linux, the explicit null value is used to disable the platform binding. In Windows, the primary key conflict remains unchanged.
     settings.keybindings[0].linux_binding = Some(String::new());
     assert!(
         !validate_settings(&settings, KeyboardPlatform::Linux)
@@ -436,7 +436,7 @@ fn platform_shortcut_fields_keep_legacy_fallback_and_explicit_disable() {
             .any(|issue| issue.kind == SettingsIssueKind::KeybindingCollision)
     );
 
-    // windowsBinding 为空时，旧 Linux 仍回退到通用 binding，而不是被视为无绑定。
+    // When windowsBinding is empty, the old Linux version will still fall back to the universal binding, rather than being considered as having no binding at all.
     settings.keybindings[0].linux_binding = None;
     settings.keybindings[0].windows_binding.clear();
     settings.keybindings[1].linux_binding = Some("Ctrl+V".to_owned());
@@ -447,7 +447,7 @@ fn platform_shortcut_fields_keep_legacy_fallback_and_explicit_disable() {
     );
 }
 
-/// Linux 平台绑定仍遵守已有 128 字节上限，避免绕过平台键位校验。
+/// The binding of the Linux platform still adheres to the existing 128-byte limit, preventing any attempts to bypass the platform-specific key validation mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -469,7 +469,7 @@ fn optional_platform_shortcut_bindings_obey_length_limit() {
     );
 }
 
-/// 修改其它设置时保留旧 Linux 缺省与显式空绑定，避免草稿重建时抹掉兼容语义。
+/// When modifying other settings, it’s important to keep the old Linux defaults and explicit null bindings intact. This helps prevent any compatibility issues that might occur during the reconfiguration process.
 ///
 /// @author kongweiguang
 #[test]
@@ -504,7 +504,7 @@ fn shortcut_option_states_survive_unrelated_settings_draft_edit() {
     assert_eq!(legacy.linux_binding, None);
 }
 
-/// 未知 action 与精确 GPUI 诊断一起显示，但保留兼容配置且不阻止其它设置保存。
+/// The unknown actions are displayed along with precise GPUI diagnostics. This approach ensures compatibility with other settings while not preventing the saving of any additional configurations.
 #[test]
 fn unknown_keybinding_action_is_visible_but_non_blocking() {
     let mut settings = settings_draft();
@@ -524,7 +524,7 @@ fn unknown_keybinding_action_is_visible_but_non_blocking() {
     assert!(!diagnostic.blocks_save());
 }
 
-/// 已保存的终端保留键必须按当前平台的有效值给出诊断；非终端作用域只提示，不阻断保存。
+/// For terminals that have already saved their settings, the retention keys must be specified according to the valid values of the current platform. For systems outside the terminal domain, only notifications will be provided, without any blocking of the saved settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -562,7 +562,7 @@ fn reserved_terminal_bindings_are_diagnosed_from_effective_platform_values() {
         .expect("global Ctrl+C still works outside the terminal");
     assert!(!global.blocks_save());
 
-    // macOS 的粘贴动作使用 Cmd+V，Windows/Linux 字段在该平台不生效，不能继续报告终端作用域错误。
+    // In macOS, the paste action is performed using Cmd+V. In Windows/Linux systems, this key combination isn’t valid, so we can’t report any errors related to the terminal’s functionality.
     let mac = validate_settings(&settings, KeyboardPlatform::Mac);
     assert!(!mac.iter().any(|issue| {
         issue.kind == SettingsIssueKind::InvalidKeybinding
@@ -573,7 +573,7 @@ fn reserved_terminal_bindings_are_diagnosed_from_effective_platform_values() {
     }));
 }
 
-/// Ctrl+Insert 只是未配置时的默认复制手势；显式保存到终端动作后应可直接执行。
+/// Ctrl+Insert is just the default copy gesture when nothing is configured. This gesture can be used directly after the action of saving the content to the terminal.
 ///
 /// @author kongweiguang
 #[test]
@@ -602,7 +602,7 @@ fn configured_ctrl_insert_remains_saveable_on_windows_and_linux() {
     }
 }
 
-/// 恢复缺失动作只补齐默认目录中不存在的 action，未知行和显式清空的已有行都不被替换。
+/// Restoring missing actions only updates those actions that do not exist in the default directory. Unknown lines and those explicitly cleared from the directory will not be replaced.
 ///
 /// @author kongweiguang
 #[test]
@@ -637,7 +637,7 @@ fn missing_default_keybindings_keep_existing_and_unknown_rows() {
     );
 }
 
-/// Profile 校验拒绝不能启动的空 shell 和不可表示的环境变量，同时允许参数空格。
+/// The profile checks for empty shells and environment variables that prevent the program from starting. Parameter spaces are also allowed.
 #[test]
 fn profile_validation_checks_launch_fields_without_reparsing_arguments() {
     let mut profile = ProfileDraft {
@@ -669,7 +669,7 @@ fn profile_validation_checks_launch_fields_without_reparsing_arguments() {
     );
 }
 
-/// 环境变量编辑按首个等号分隔，允许空值和包含等号的 value，并拒绝歧义行。
+/// Environment variables should be separated by equal signs. It is allowed to have empty values or values containing equal signs. Lines with ambiguous values will be rejected.
 #[test]
 fn profile_environment_parser_preserves_equals_and_rejects_duplicates() {
     let parsed = parse_environment("TOKEN=a=b\r\nEMPTY=\r\n\r\n").unwrap();

@@ -1,4 +1,4 @@
-//! Quick Open 模态的真实 Tab 边界与取消后焦点恢复回归。
+//! In the Quick Open mode, the actual Tab boundary is restored after cancellation, and the focus regresses to its original state.
 //!
 //! @author kongweiguang
 
@@ -14,8 +14,10 @@ use crate::features::quick_open::QuickOpenMode;
 use kerminal_application::connections::management::HostManagementService;
 use kerminal_domain::identity::HostId;
 
-/// 使用真实 Root 控件和 Command 查询框，确保模态内 Tab 不泄漏到被遮挡的工作台。
-/// Escape 走生产事件订阅，并验证面板内丢失的终端 keyup 不会影响恢复后的长按。
+/// Use the actual Root control and Command query boxes. Ensure that tab navigation within the modal
+/// window does not leak to the obscured workspace. Abandon subscription to production events, and
+/// verify that any lost terminal keyup events during recovery do not affect subsequent long
+/// presses.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -75,8 +77,9 @@ fn quick_open_tab_stays_modal_and_escape_restores_trigger(app: &mut TestAppConte
     }
 }
 
-/// 搜索真实内存主机并按 Enter，覆盖只更新导航选择而不打开新页面的关闭分支。
-/// 焦点不能留在已卸载的查询框，且不得为了恢复焦点自动建立 SSH 会话。
+/// Search for the actual memory host and press Enter. This will update the navigation selection
+/// without opening a new page. The focus should not remain on the unmounted query box, and no SSH
+/// session should be established automatically to restore the focus.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -121,7 +124,7 @@ fn quick_open_host_selection_restores_trigger_without_connecting(app: &mut TestA
     );
 }
 
-/// 真实 Root 与 QuickOpenView 链路下，点击面板内部保持打开，点击遮罩外部关闭并归还原焦点。
+/// Under the real Root and QuickOpenView links, clicking on the inner part of the panel will keep it open; clicking on the outer part of the mask will close it and restore focus to the original element.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

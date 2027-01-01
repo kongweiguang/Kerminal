@@ -1,4 +1,4 @@
-//! 真实 Canvas 尺寸换算与 resize 绑定失效边界测试。
+//! Realistic conversion of Canvas sizes and the effectiveness of resize functionality were tested against various boundary conditions.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_domain::{
 use kerminal_terminal::snapshot::TerminalRow;
 use std::sync::Arc;
 
-/// 构造稀疏快照中的简单 viewport row，只验证共享几何而不重复终端文本映射。
+/// Construct a simple viewport row in the sparse snapshot, verifying only the shared geometry without duplicating the terminal text mapping.
 ///
 /// @author kongweiguang
 fn viewport_row(viewport_row: u16) -> TerminalRow {
@@ -23,7 +23,7 @@ fn viewport_row(viewport_row: u16) -> TerminalRow {
     }
 }
 
-/// 用尺寸快照计算完整 cell 数，并保留传给 PTY 的真实可用像素面积。
+/// Calculate the total number of cells using the snapshot, while retaining the actual available pixel area that is transmitted to PTY.
 ///
 /// @author kongweiguang
 #[test]
@@ -37,7 +37,7 @@ fn canvas_bounds_produce_the_drawable_terminal_grid() {
     assert_eq!(size.pixel_height(), 336);
 }
 
-/// 不完整 cell 向下取整，避免分屏和字体度量的小数余量导致列行溢出。
+/// For incomplete cells, round down to the nearest integer to avoid overflow in columns and rows caused by fractional amounts in split pane and font measurements.
 ///
 /// @author kongweiguang
 #[test]
@@ -51,7 +51,7 @@ fn partial_cells_are_excluded_from_the_grid() {
     assert_eq!(size.pixel_height(), 338);
 }
 
-/// 非整数 DPI 只缩放 PTY 像素面积；列行仍由逻辑像素和字体度量决定。
+/// Non-integer DPIs only scale the pixel area of PTY elements; the number of columns and rows remains determined by logical pixels and font metrics.
 ///
 /// @author kongweiguang
 #[test]
@@ -65,7 +65,7 @@ fn fractional_dpi_scales_drawable_pixels_without_changing_the_grid() {
     assert_eq!(size.pixel_height(), 48);
 }
 
-/// 隐藏或最小化后不足一个 cell 的画布不应把仍在运行的 PTY resize 到 1×1。
+/// After being hidden or minimized, the canvas should not have its size reduced to less than one cell. Additionally, any still-running PTY processes should not have their size changed to 1×1.
 ///
 /// @author kongweiguang
 #[test]
@@ -80,7 +80,7 @@ fn hidden_or_too_small_canvas_does_not_request_resize() {
     );
 }
 
-/// 不可信浮点布局结果不向 PTY 或领域尺寸构造器传播 NaN 和无穷值。
+/// The layout results are not reliable. NaN and infinite values are not propagated to the PTY or domain dimension constructor.
 ///
 /// @author kongweiguang
 #[test]
@@ -103,7 +103,7 @@ fn invalid_layout_metrics_are_ignored() {
     }
 }
 
-/// 极大窗口受 PTY u16 尺寸限制，领域边界仍返回最大合法列行和像素尺寸。
+/// The maximum window size is limited by the PTY u16 dimensions. Nevertheless, the domain boundaries still return the maximum permissible column and row sizes, along with the maximum pixel size that can be used.
 ///
 /// @author kongweiguang
 #[test]
@@ -117,7 +117,7 @@ fn oversized_canvas_is_clamped_to_pty_limits() {
     assert_eq!(size.pixel_height(), u16::MAX);
 }
 
-/// 鼠标 cell 命中与 IME 使用同一 cell_origin/point_to_cell inset 变换，不因坐标入口分叉。
+/// The mouse click uses the same cell_origin/point_to_cell transformation as IME. This transformation ensures that the coordinate entry does not split into multiple branches.
 ///
 /// @author kongweiguang
 #[test]
@@ -150,7 +150,7 @@ fn pointer_cell_inverse_matches_ime_cell_origin_and_clamps_at_grid_edges() {
     );
 }
 
-/// 指针水平半区在左外边距夹为第 0 列 Left，末列右外夹为末列 Right，格内按中点切分。
+/// The horizontal half region of the pointer is defined by the left margin at row 0, and the right margin at the last row. The cells within this region are divided evenly along the middle line.
 ///
 /// @author kongweiguang
 #[test]
@@ -164,7 +164,7 @@ fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
     );
     let cell_width = gpui_kit::px(8.0);
     let rows = [viewport_row(0), viewport_row(1)];
-    // 内容左边界 = 100 + 12 = 112，5 列覆盖 [112, 152)；行 0 中心 y = 50 + 12 + 4 = 66。
+    // The left boundary of the content is 100 + 12 = 112. Therefore, 5 columns are covered between 112 and 152. The y-coordinate at the center of row 0 is 50 + 12 + 4 = 66.
     let y = gpui_kit::px(66.0);
     let cases = [
         (40.0, 0, TerminalSelectionSide::Left),
@@ -202,8 +202,10 @@ fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
     }
 }
 
-/// 非二次幂 cell_width/line_height 与小数 origin 下，左/上外边距、末列与末行仍能精准命中，
-/// 不会因 f32 像素回夹舍入误差丢失选区或跳过最后一行/列。
+/// For non-second-order powers, when cell_width/line_height and decimal coordinates are used, the
+/// left/top margin, as well as the last column and row, can still be accurately determined. There
+/// will be no loss of the selected area due to rounding errors caused by converting to f32 pixels.
+/// Additionally, skipping the last row or column will not occur.
 ///
 /// @author kongweiguang
 #[test]
@@ -218,7 +220,7 @@ fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
     let rows: Vec<_> = (0..24).map(viewport_row).collect();
     let cell_width = gpui_kit::px(6.6);
 
-    // 1) 小数 origin 左侧/上方越界不会因 (origin+inset)-origin-inset < 0 返回 None。
+    // 1) If the left/upper side of the decimal origin exceeds the boundary, it will not return None, as long as (origin + inset) – origin – inset < 0.
     assert_eq!(
         canvas_pointer_to_cell_and_side(
             &rows,
@@ -234,7 +236,7 @@ fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
         ))
     );
 
-    // 2) 末列 (col=99) 与末行 (row=23) 在 6.6px 列宽与默认 18.9px 行高下可准确命中。
+    // 2) The last column (col=99) and the last row (row=23) can be accurately positioned within a column width of 6.6px and a row height of 18.9px, respectively.
     let last_col_right_x = origin.x.as_f32() + metrics.inset + 6.6 * 99.7;
     let last_row_y = origin.y.as_f32() + metrics.inset + metrics.line_height * 23.5;
     assert_eq!(
@@ -255,7 +257,7 @@ fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
         ))
     );
 
-    // 3) 右下越界外拖仍准确夹到末行末列 Right。
+    // 3) Even when dragging beyond the right-hand border, it still manages to accurately capture the last row and column. Right.
     assert_eq!(
         canvas_pointer_to_cell_and_side(
             &rows,
@@ -275,7 +277,7 @@ fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
     );
 }
 
-/// 滚动条按总历史与 viewport 比例缩放，底部/顶部锚点和拖动反向关系保持一致。
+/// The scroll bar is scaled according to the overall historical data and the viewport size. The relationship between the bottom/top anchors and the direction of scrolling remains consistent.
 ///
 /// @author kongweiguang
 #[test]
@@ -294,7 +296,7 @@ fn scrollbar_geometry_maps_bottom_top_and_drag_offsets() {
     assert_eq!(scrollbar_drag_offset(0, f32::NAN, 75, 75.0), None);
 }
 
-/// 构造具有稳定身份的 resize 请求，确保会话代次和资源 owner 都参与相等判断。
+/// Construct a resize request with a stable identity, ensuring that both the session generation and resource owner are involved in the comparison.
 fn resize_request(binding: UiSessionBinding) -> CanvasResizeRequest {
     CanvasResizeRequest {
         binding,
@@ -302,7 +304,7 @@ fn resize_request(binding: UiSessionBinding) -> CanvasResizeRequest {
     }
 }
 
-/// UI pane resize 请求只能在其完整会话、pane 和连接代次仍然一致时通过。
+/// The UI pane resizing request can only be executed when the entire session, pane, and connection generation remain consistent.
 #[test]
 fn resize_request_rejects_replaced_session_owner_or_generation() {
     let original = UiSessionBinding {
@@ -342,7 +344,7 @@ fn resize_request_rejects_replaced_session_owner_or_generation() {
     ));
 }
 
-/// Agent Canvas 用同一绑定校验，不会因切换右栏 Agent 而把旧尺寸发给新会话。
+/// Agent Canvas uses the same binding verification, so it will not send the old dimensions to the new session when switching to the right rail.
 #[test]
 fn resize_request_preserves_agent_owner_identity() {
     let first = UiSessionBinding {

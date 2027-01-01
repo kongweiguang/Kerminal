@@ -1,10 +1,10 @@
-//! Agent 终端首帧的主题代次与 watcher 所有权回归。
+//! Theme-generation and watcher-ownership regression for the Agent terminal first frame.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 失焦时可见画布仍接受本代快照；隐藏或重新挂载后不能提交旧投影的结果。
+/// While unfocused the visible canvas still accepts this generation's snapshot; after hiding or remounting, stale projection results must not be committed.
 ///
 /// @author kongweiguang
 #[test]
@@ -44,7 +44,7 @@ fn agent_snapshot_requires_the_same_visible_projection_regardless_of_window_focu
     assert!(!agent_snapshot_projection_is_current(background, remounted));
 }
 
-/// 用户切换 compact 工具或主机时即使共享句柄未变，迟到 Ready 也不能越过已推进的导航代次。
+/// When the user switches compact tool or host, a late Ready must not cross the advanced navigation generation even if the shared handle is unchanged.
 ///
 /// @author kongweiguang
 #[test]
@@ -55,7 +55,7 @@ fn creation_focus_rejects_compact_navigation_with_unchanged_shared_handle() {
     assert!(!agent_creation_focus_source_is_current(7, 8, false));
 }
 
-/// Agent 终态只把仍由精确旧 PTY 占有的焦点交回父宿主；其它导航、模态和非终态均不抢焦点。
+/// Agent terminal state only returns focus to the parent host when still owned by the exact old PTY; other navigation, modals, and non-terminal states never steal focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -96,7 +96,7 @@ fn exited_agent_returns_focus_only_to_the_current_parent_surface() {
     );
 }
 
-/// 关闭竞态核对仅接受同 owner/PTY 的 Exited；运行冲突、其它 Agent 及旧会话不能被吞掉。
+/// Close-race reconciliation only accepts Exited with the same owner/PTY; run conflicts, other Agents, and stale sessions must not be swallowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -152,7 +152,7 @@ fn input_context_conflict_needs_exact_agent_and_terminal_exit() {
     ));
 }
 
-/// Root 只允许与请求一致的 Agent/PTY 固定 binding 消费焦点意图，不能转投其它会话或 owner。
+/// Root only lets the fixed binding matching the requested Agent/PTY consume the focus intent, never diverting to other sessions or owners.
 ///
 /// @author kongweiguang
 #[test]
@@ -201,7 +201,7 @@ fn creation_focus_binding_requires_exact_agent_and_terminal() {
     ));
 }
 
-/// 异步创建期间的重复旧选择投影不丢焦点意图；用户切换或就绪后选错目标必须撤销。
+/// Duplicate stale selection projections during async creation must not drop the focus intent; user switches or wrong targets after ready must be revoked.
 ///
 /// @author kongweiguang
 #[test]
@@ -246,7 +246,7 @@ fn creation_focus_ignores_replayed_baseline_selection_but_not_user_switches() {
     ));
 }
 
-/// 首帧同步配色；稳定主题下连续输出帧只同步一次，主题 revision 改变后再同步一次。
+/// The first frame syncs colors; under a stable theme consecutive output frames sync once, and once more after the theme revision changes.
 ///
 /// @author kongweiguang
 #[test]
@@ -266,7 +266,7 @@ fn stable_output_frames_sync_palette_once_and_new_revision_resyncs() {
     assert_eq!(writes, 1);
 }
 
-/// 读取期间主题变更时旧代次快照不得提交，使用新代次重新读取后才允许进入面板。
+/// When the theme changes during a read, the stale-generation snapshot must not commit; only a re-read with the new generation may enter the panel.
 ///
 /// @author kongweiguang
 #[test]
@@ -281,7 +281,7 @@ fn palette_change_during_frame_read_rejects_stale_snapshot_and_accepts_retry() {
     );
 }
 
-/// 即使 Root 代次未变，快照中仍是旧 palette 时也必须重写并重读，防止并行旧更新覆写引擎。
+/// Even if the Root generation is unchanged, a snapshot still holding the old palette must be rewritten and re-read, preventing parallel stale updates overwriting the engine.
 ///
 /// @author kongweiguang
 #[test]
@@ -292,7 +292,7 @@ fn snapshot_with_stale_palette_retries_even_when_root_generation_matches() {
     );
 }
 
-/// Agent 或 PTY 选择代次切换后，即使配色相同也禁止旧 watcher 发布其迟到帧。
+/// After the Agent or PTY selection generation switches, old watchers are forbidden from publishing late frames even with identical colors.
 ///
 /// @author kongweiguang
 #[test]
@@ -307,7 +307,7 @@ fn changed_watch_owner_stops_before_palette_comparison() {
     );
 }
 
-/// 主题与 watcher 均未变化时，读取到的快照可进入 Agent 面板投影。
+/// When neither theme nor watcher changed, the read snapshot may enter the Agent panel projection.
 ///
 /// @author kongweiguang
 #[test]
@@ -320,7 +320,7 @@ fn matching_watch_and_palette_revision_accept_frame() {
     );
 }
 
-/// Exited 只允许刷新已保存画布；输入仍停用，避免恢复时重建 PTY 命令上下文。
+/// Exited only permits refreshing the saved canvas; input stays disabled, avoiding rebuilding the PTY command context on recovery.
 ///
 /// @author kongweiguang
 #[test]
@@ -333,7 +333,7 @@ fn exited_keeps_snapshot_refresh_but_never_restores_input() {
     );
 }
 
-/// 只有 Running 可交互；Closed、Failed 与过渡态都不刷新画布或重新建立输入。
+/// Only Running is interactive; Closed, Failed, and transitional states neither refresh the canvas nor re-establish input.
 ///
 /// @author kongweiguang
 #[test]

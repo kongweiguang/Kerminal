@@ -1,4 +1,4 @@
-//! 历史填入与终端录制管理复用统一应用服务；焦点返回、目录打开与内置编辑器打开由 Root 核对。
+//! Historical data is integrated into the unified application service used for terminal recording and management. Functions such as focus return, directory opening, and use of built-in editors are handled by the Root module.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use crate::features::{
 use super::{AppServices, CenterPanel, RootView};
 
 impl RootView {
-    /// 每个标签独立保留历史与录制列表状态，但填入和录制管理均使用共享应用服务。
+    /// Each tag retains its own history and recording list status. However, both the filling process and recording management rely on the shared application service.
     ///
     /// @author kongweiguang
     pub(super) fn create_logs_view(
@@ -42,7 +42,7 @@ impl RootView {
         }))
     }
 
-    /// 订阅随历史 Entity 在标签缓存间转移，同时承接历史填入焦点归还与录制文件动作。
+    /// Subscriptions are transferred between tag caches along with historical entities. They also handle actions such as returning focus to the previous state and managing recording files.
     ///
     /// @author kongweiguang
     pub(super) fn subscribe_logs_view(
@@ -162,7 +162,7 @@ impl RootView {
         vec![fill_sub, recording_sub]
     }
 
-    /// 响应右栏历史行“保存为片段…”菜单：校验片段能力可用后打开片段编辑器并预填命令。
+    /// Respond to the "Save as Fragment..." menu in the right rail: Once the fragment capabilities are verified to be available, open the fragment editor and pre-fill the commands.
     ///
     /// @author kongweiguang
     fn open_new_snippet_from_history(
@@ -193,7 +193,7 @@ impl RootView {
         });
     }
 
-    /// 把停止录制的完成或失败回执同步回发起方与当前可见的 `LogsView`，避免忙态永久挂死。
+    /// Synchronize the completion or failure notifications related to the paused recording with the initiating party and the currently visible `LogsView` status. This helps prevent the system from becoming permanently stuck in a busy state.
     ///
     /// @author kongweiguang
     pub(super) fn finish_recording_stop_for_logs(
@@ -219,7 +219,7 @@ impl RootView {
         }
     }
 
-    /// 确保右侧“命令历史 / 终端录制”面板处于可见状态并切到“终端录制”页；已打开时不误关闭。
+    /// Make sure that the “Command History / Terminal Recording” panel on the right side is visible. Also, switch to the “Terminal Recording” page. Make sure that this function is not turned off when it is enabled.
     ///
     /// @author kongweiguang
     pub(super) fn open_recordings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -259,7 +259,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 录制启停或终端导出完成后通知右侧录制管理列表异步刷新，保持红点与文件列表同步。
+    /// Once the recording process is completed or the terminal exports the data, notify the recording management list on the right side to refresh asynchronously. This ensures that the red indicators remain synchronized with the file list.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_recordings_panel(&mut self, cx: &mut Context<Self>) {
@@ -270,7 +270,7 @@ impl RootView {
         }
     }
 
-    /// 经固定配置目录端口在系统文件管理器中打开 `logs/sessions` 目录。
+    /// Open the `logs/sessions` directory in the system file manager by specifying the corresponding port from the configuration file.
     ///
     /// @author kongweiguang
     pub(super) fn open_session_logs_directory(&mut self, cx: &mut Context<Self>) {
@@ -301,7 +301,7 @@ impl RootView {
         .detach();
     }
 
-    /// 经固定目录端口在系统文件管理器中定位单条录制/导出文件，仅传递单段文件名。
+    /// By using the fixed directory port, you can locate individual recording/export files within the system file manager. Only the file name is transmitted during this process.
     ///
     /// @author kongweiguang
     pub(super) fn reveal_session_log_file(&mut self, file_name: String, cx: &mut Context<Self>) {

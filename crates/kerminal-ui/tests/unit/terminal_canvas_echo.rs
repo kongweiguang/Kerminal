@@ -1,4 +1,4 @@
-//! Canvas 单字符验收只接受快照 cell span 与成功绘制列一致的 `x`。
+//! For Canvas single-character acceptance, only snapshots with cell spans consistent with successfully rendered columns are accepted. `x`
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::acceptance_metrics::TerminalEchoTarget;
 
-/// 为候选 probe 构造一个含真实字节到 cell 映射的行，不依赖字体 shaping 或原生窗口。
+/// Create a row in the candidate probe that contains a mapping between actual bytes and cells. This row does not rely on any font shaping or native windowing mechanisms.
 ///
 /// @author kongweiguang
 fn row_with_cell_spans(
@@ -60,7 +60,7 @@ fn row_with_cell_spans(
     }
 }
 
-/// 中文前缀可与 probe 同属一 run；只有目标 cell 的 span 字节恰为 `x` 才算输入字符。
+/// Chinese prefixes can belong to the same run as probes. Only when the span bytes of the target cell match exactly `x`, can it be considered as an input character.
 ///
 /// @author kongweiguang
 #[test]
@@ -72,7 +72,7 @@ fn probe_cell_matches_ascii_x_after_wide_unicode_prefix() {
     assert!(!snapshot_cell_is_probe_character(&row, 1));
 }
 
-/// 整段、多字节、隐藏或错列的 span 不能冒充单 ASCII 目标 cell。
+/// Spans that are entire segments, multiple bytes in length, hidden or arranged in incorrect patterns cannot be used to replace single ASCII-target cells.
 ///
 /// @author kongweiguang
 #[test]
@@ -87,7 +87,7 @@ fn probe_cell_rejects_non_exact_or_hidden_spans() {
     assert!(!snapshot_cell_is_probe_character(&hidden, u16::MAX));
 }
 
-/// 只把目标行列所覆盖的 terminal text run 关联到 probe，边界列和其他行均拒绝。
+/// Only the terminal text rows that cover the target areas will be associated with probes. All other rows, including boundary columns, will be rejected.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 真实原生列表验收只调整正式滚动句柄；数据仍经脚本运行服务分页返回。
+//! The real native list acceptance only adjusts the official scrolling handle; the data is still returned through script-driven service pagination.
 //! @author kongweiguang
 
 use super::*;
@@ -42,14 +42,17 @@ use zeroize::Zeroizing;
 const HOST_LIST_ID: &str = "acceptance.host-list";
 const HOST_LIST_TOTAL: usize = 100_000;
 const HOST_LIST_GENERATION: u64 = 1;
-/// 正式 RPC 列表的内容、来源插件和视图是同一轮采样的固定身份，验收快照与报告都按它校验，
-/// 不能让宿主 fixture 或其它插件列表以相同形状冒充。
+/// The content of the official RPC list, the source plugins, and the views all belong to the same
+/// fixed identity from the same sampling process. The acceptance snapshots and reports are all
+/// verified based on this identity. It is not allowed for the host fixture or other plugin lists to
+/// impersonate each other in the same manner.
 const LIST_PERFORMANCE_CONTENT_ID: &str = "test.list-performance/records";
 const LIST_PERFORMANCE_PLUGIN_ID: &str = "test.list-performance";
 const LIST_PERFORMANCE_VIEW: &str = "records";
 
-/// 来源绑定只依赖标签、作用域、注册表提供方和内容身份，不读取窗口或渲染实体，
-/// 因此可以在无窗口单测中验证“活动标签即本轮外部内容标签”的判定本身。
+/// The source binding depends only on tags, scopes, registry providers, and content identities. It
+/// does not read any window or render entities. Therefore, the judgment that "the active tag is the
+/// external content tag for this round" can be verified in windowless tests.
 fn list_source_binding(
     expected_tab: &TabId,
     active_tab: Option<&TabId>,
@@ -72,7 +75,7 @@ fn list_source_binding(
 }
 
 impl RootView {
-    /// 使用生产内容工厂和标签路由，不用验收renderer替身承载列表。
+    /// Use the production content factory and tag routing mechanisms. There is no need to use the acceptance renderer surrogate list.
     pub fn plugin_list_performance_open(
         &mut self,
         window: &mut Window,
@@ -90,8 +93,10 @@ impl RootView {
         )
     }
 
-    /// 采样快照必须绑定打开时返回的外部内容标签：活动标签、内容作用域、内容提供方和
-    /// renderer 身份同时一致才暴露列表；否则显式给出绑定错误，避免采到其它标签或宿主 fixture。
+    /// The snapshot must be bound to the external content tags returned when it is opened. The
+    /// activity tag, content scope, content provider, and renderer identity must all be consistent
+    /// for the list to be exposed. Otherwise, a binding error will be reported to avoid capturing
+    /// other tags or host fixtures.
     pub fn plugin_list_performance_snapshot_for_tab(
         &self,
         expected_tab: &TabId,
@@ -106,8 +111,10 @@ impl RootView {
             .plugins
             .content_type(LIST_PERFORMANCE_CONTENT_ID);
         let provider = descriptor.map(|entry| entry.provider.as_str().to_owned());
-        // 内容注册表证明该内容确实由正式外部插件贡献；renderer 的 external 标志证明
-        // 活动内容实体来自外部插件工厂，两者缺一都不能当作同一条来源证据。
+        // The content registration table ensures that the content is indeed contributed by a
+        // legitimate external plugin. The “external” flag associated with the renderer indicates
+        // that the content originates from an external plugin factory. Neither of these elements
+        // can be used independently as evidence of the same source.
         let (active_binding, registry_external, binding_error) = list_source_binding(
             expected_tab,
             active_tab.as_ref(),
@@ -132,7 +139,7 @@ impl RootView {
             .as_ref()
             .and_then(|entry| entry["external"].as_bool())
             .unwrap_or(false);
-        // 先取出所有权字符串，避免来源字段借用与随后把 list 移入快照的所有权冲突。
+        // First, retrieve the ownership string to avoid conflicts between the source field being borrowed and the subsequent transfer of the list into the snapshot’s ownership.
         let list_plugin = list
             .as_ref()
             .and_then(|entry| entry["plugin"].as_str())
@@ -164,7 +171,7 @@ impl RootView {
         })
     }
 
-    /// 只绑定活动内容，标签消失立即失败，不换用其他列表实例。
+    /// Only the content items are bound to the tag. If the tag is removed, the operation will fail immediately. No other list instances can be used instead.
     fn plugin_list_performance_renderer(&self) -> AppResult<Entity<NativeRenderer>> {
         self.active_content_scope
             .as_ref()
@@ -173,12 +180,12 @@ impl RootView {
             .ok_or_else(|| AppError::not_found("原生列表验收实例"))
     }
 
-    /// 采样读取实际render可见行，工作区尚未准备好时保留显式未就绪状态。
+    /// Sample and read the actual renderable lines. Retain the explicit unready state when the workspace is not yet ready.
     pub fn plugin_list_performance_snapshot(&self, cx: &Context<Self>) -> Value {
         json!({"workspaceReady": self.workspace_controller.is_some(), "settingsReady":self.settings_snapshot.is_some(), "list":self.plugin_list_performance_renderer().ok().map(|view|view.read(cx).external_plugin_list_performance_snapshot("records",cx))})
     }
 
-    /// 仅将索引交给正式虚拟列表滚动句柄，不直接请求或写入期望数据。
+    /// The index is only passed to the formal virtual list scroll handle, without directly requesting or writing the desired data.
     pub fn plugin_list_performance_scroll(
         &mut self,
         index: usize,
@@ -190,10 +197,10 @@ impl RootView {
             })
     }
 
-    /// 宿主贡献与外部插件身份分离，两组必须使用同一个冻结目录键。
+    /// The host's contribution should be separated from the external plugins. Both groups must use the same frozen directory key.
     pub const HOST_LIST_PERFORMANCE_CONTENT_ID: &'static str = HOST_LIST_ID;
 
-    /// 工厂使用组合根的执行器；遥测只记录真实请求，不把宿主数据源计作插件。
+    /// The executor used by the factory is a composite root; telemetry only records actual requests, and does not count the host data source as a plugin.
     pub fn host_list_performance_factory(
         executor: ApplicationTaskExecutor,
     ) -> AppResult<(Arc<dyn ContentFactory>, Arc<Mutex<Value>>)> {
@@ -242,7 +249,7 @@ impl RootView {
         Ok((Arc::new(factory), telemetry))
     }
 
-    /// 只有实际活动的宿主验收页面才能作为共同负载，不能误采其他插件列表。
+    /// Only the actual active host acceptance page can be used as a common load. Do not mistakenly include other plugin lists.
     pub fn host_list_performance_snapshot(&self, cx: &Context<Self>) -> Value {
         if self.active_content_scope.as_ref() != Some(&ContentScope::Page(HOST_LIST_ID.into())) {
             return json!({"workspaceReady": self.workspace_controller.is_some(), "settingsReady": self.settings_snapshot.is_some(), "list": null});
@@ -250,7 +257,7 @@ impl RootView {
         self.plugin_list_performance_snapshot(cx)
     }
 
-    /// 页面经冻结声明和内容宿主打开；不能直接设置 ready 或冒充外部插件标签。
+    /// The page has been frozen and declared to be open by the content host. It cannot directly set the "ready" status or impersonate an external plugin tag.
     pub fn host_list_performance_open(
         &mut self,
         window: &mut Window,
@@ -260,15 +267,17 @@ impl RootView {
     }
 }
 
-/// 创建占位与回滚共享同一遥测；挂载失败或并发创建都不能留下不可重试的“已创建”状态。
+/// The placeholder and the rollback share the same telemetry. If the mount fails or concurrent creation occurs, there should be no “created” status that cannot be retried.
 struct HostListCreation {
     telemetry: Arc<Mutex<Value>>,
 }
 
 impl HostListCreation {
-    /// 全新状态与正常关闭后的状态可以占位；并发创建仍必须在挂载前拒绝。
-    /// 返回本次占位分配的单调实例世代：重开时递增，旧 runtime 的回执因此在
-    /// creating/created 窗口也无法命中新实例，而不只是比较各自 identity。
+    /// The state after being reset to a new status or after being shut down normally can serve as a
+    /// placeholder. Concurrent creation still must be rejected before mounting. The instance
+    /// generation assigned as a placeholder is returned: it increases when the system is restarted.
+    /// Therefore, the receipts from the old runtime cannot be matched in the creating/created
+    /// window, rather than just comparing their identities.
     fn reserve(&self, instance: &str) -> AppResult<u64> {
         let mut telemetry = self
             .telemetry
@@ -279,14 +288,18 @@ impl HostListCreation {
         if phase != "new" && !reopening {
             return Err(AppError::conflict("宿主列表实例已创建"));
         }
-        // 世代只增不减：即使挂载失败回滚到 new，下一次占位也不会复用之前的世代，
-        // 这样任何迟到的旧 runtime 请求都不会被误认为当前实例。
+        // The generations will only increase, not decrease: Even if the mount fails and we roll
+        // back to the new state, the next placeholder will not reuse the previous generation. This
+        // ensures that any outdated runtime requests will not be mistakenly considered as being
+        // from the current instance.
         let epoch = telemetry["instanceEpoch"]
             .as_u64()
             .unwrap_or(0)
             .saturating_add(1);
-        // 内容宿主在 finalize 后允许同一页面重新打开，但旧实例的分页和显隐证据
-        // 不能带入新实例；占位回滚后的重试同样不能继承挂载失败前的迟到证据。
+        // After the host performs a rollback, the same page can be reopened. However, the
+        // pagination and visibility settings from the old instance cannot be transferred to the new
+        // instance. Similarly, the retry mechanism after a placeholder rollback cannot inherit the
+        // evidence from the failed mount operation.
         if reopening || phase == "new" {
             telemetry["fetches"] = json!([]);
             telemetry["visibility"] = Value::Null;
@@ -297,8 +310,10 @@ impl HostListCreation {
         Ok(epoch)
     }
 
-    /// 挂载成功后推进占位；打开请求可能先于此处到达，因此已打开也视为确认。
-    /// 世代必须与占位一致，防止旧创建流程在重开后误确认新实例。
+    /// After the mount is successful, the placeholder is moved to the correct position. The request
+    /// may arrive before this point, so any confirmation made at this stage is considered valid.
+    /// The generation number must match the placeholder to prevent incorrect confirmation of new
+    /// instances after the process is restarted.
     fn confirm(&self, instance: &str, epoch: u64) -> AppResult<()> {
         let mut telemetry = self
             .telemetry
@@ -315,7 +330,7 @@ impl HostListCreation {
         Ok(())
     }
 
-    /// 只回滚仍由本实例和本世代持有的占位；挂载失败后必须恢复到可重试的新状态。
+    /// Only the placeholders that are still held by this instance and generation will be rolled back. If the mount fails, it is necessary to restore them to a new state where retrying is possible.
     fn rollback(&self, instance: &str, epoch: u64) -> AppResult<()> {
         let mut telemetry = self
             .telemetry
@@ -332,7 +347,7 @@ impl HostListCreation {
     }
 }
 
-/// 每个验收窗口只注册一个工厂；资源和状态仍由内容宿主实例持有。
+/// Each acceptance window allows only one factory to be registered; resources and status are still held by the content host instance.
 struct HostListFactory {
     prepared: Arc<PreparedPlugin>,
     view: Arc<NativeView>,
@@ -341,17 +356,17 @@ struct HostListFactory {
 }
 
 impl ContentFactory for HostListFactory {
-    /// 该身份只在受控验收目录中声明，不能覆盖正式插件贡献。
+    /// This identity is only indicated in the controlled acceptance directory. It cannot override the contributions made by official plugins.
     fn content_id(&self) -> &str {
         HOST_LIST_ID
     }
 
-    /// 验收页面不进入可持久化标签，避免污染隔离根的工作区恢复数据。
+    /// Do not enter the acceptance page for the persistent tag to avoid contaminating the data recovered from the isolated workspace.
     fn supports(&self, kind: ContentKind) -> bool {
         kind == ContentKind::Page
     }
 
-    /// 每次创建生成独立身份，并使用真实 renderer 和其正常异步分页状态机。
+    /// Each time an instance is created, it generates a unique identity, and the real renderer along with its asynchronous pagination mechanism are utilized.
     fn create(
         &self,
         scope: &ContentScope,
@@ -396,7 +411,7 @@ impl ContentFactory for HostListFactory {
         ) {
             Ok(renderer) => renderer,
             Err(error) => {
-                // 挂载失败先恢复占位；否则后续重试会被误判为实例已存在。
+                // If the mount fails, restore the placeholder first. Otherwise, subsequent retries will be misinterpreted as an instance already existing.
                 if creation.rollback(&identity.instance, epoch).is_err() {
                     return Err(AppError::conflict("宿主列表创建失败且状态无法恢复"));
                 }
@@ -413,12 +428,12 @@ struct HostListInstance {
 }
 
 impl ContentInstance for HostListInstance {
-    /// 保留真实实体，使分页缓存和虚拟滚动句柄跨重绘一致。
+    /// Retain the actual entities to ensure that the paging cache and virtual scrolling handle are consistent across redraws.
     fn view(&self) -> AnyView {
         self.renderer.clone().into()
     }
 
-    /// 页面不持久化插件状态，但仍要求已确认的宿主实例可用。
+    /// The plugin status for the page is not persisted, but it still requires that the confirmed host instance is available.
     fn snapshot(&self, cx: &App) -> AppResult<ContentSavedState> {
         let state = self
             .renderer
@@ -431,7 +446,7 @@ impl ContentInstance for HostListInstance {
         })
     }
 
-    /// 显隐由内容宿主决定，而不是由采样脚本猜测。
+    /// Whether to display or hide content is determined by the content host, rather than guessed by the sampling script.
     fn visibility_changed(&mut self, visible: bool, active: bool, cx: &mut App) -> AppResult<()> {
         self.renderer.update(cx, |renderer, cx| {
             renderer.visibility_changed(visible, visible && active, cx)
@@ -439,30 +454,33 @@ impl ContentInstance for HostListInstance {
         Ok(())
     }
 
-    /// 等待 renderer 的真实关闭回执，失败时内容宿主继续持有实例。
+    /// Wait for the real closure receipt from the renderer. If it fails, the content host will continue to hold the instance.
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ContentCloseFuture> {
         Ok(self.renderer.read(cx).close(deadline))
     }
 }
 
-/// 此适配器只实现宿主内存分页，绝不创建脚本进程或注册外部插件。
+/// This adapter only implements host memory paging; it never creates script processes or registers external plugins.
 struct HostListRuntime {
     identity: PluginViewIdentity,
-    /// 创建时分配的共享实例世代；与 identity 一起构成旧回执的防护。
+    /// The generation of the shared instance assigned during creation; it works together with the identity to provide protection against old versions of the reply message.
     epoch: u64,
     telemetry: Arc<Mutex<Value>>,
 }
 
 impl HostListRuntime {
-    /// 共享遥测可能已被重开的新实例接管。只比较自身 identity 时，旧 runtime 的
-    /// open/close 会命中新实例的 creating/created/open 阶段；因此每个入口都必须
-    /// 同时核对当前实例身份与单调世代，任一不符即视为过期实例。
+    /// The shared telemetry data may have been taken over by new instances that have been
+    /// re-enabled. When only the current instance’s identity is compared, the operations related to
+    /// opening/closing of the old runtime will be processed during the creating/created/open phase
+    /// of the new instance. Therefore, every entry must consider both the current instance identity
+    /// and its generation number. Any discrepancy between these two values indicates that the
+    /// instance is no longer valid.
     fn owns_state(identity: &PluginViewIdentity, epoch: u64, state: &Value) -> bool {
         state["instance"].as_str() == Some(identity.instance.as_str())
             && state["instanceEpoch"].as_u64() == Some(epoch)
     }
 
-    /// 同步入口复用同一判定；异步入口捕获身份与世代后调用 `owns_state`。
+    /// Synchronous entries reuse the same criteria for determination; asynchronous entries capture the identity and generation, then invoke `owns_state`.
     fn owns(&self, state: &Value) -> bool {
         Self::owns_state(&self.identity, self.epoch, state)
     }
@@ -470,7 +488,7 @@ impl HostListRuntime {
 
 struct HostListSubscription;
 impl RuntimeSubscription for HostListSubscription {
-    /// 数据源不主动推送；订阅保留至 renderer 协作取消，不能立即伪报断开。
+    /// The data source does not push data actively; subscriptions are retained until the renderer collaboration is canceled, and disconnection cannot be falsely reported immediately.
     fn recv(&mut self, cancellation: CancellationToken) -> RuntimeEventFuture<'_> {
         Box::pin(async move {
             cancellation.cancelled().await;
@@ -480,7 +498,7 @@ impl RuntimeSubscription for HostListSubscription {
 }
 
 impl AsyncViewRuntime for HostListRuntime {
-    /// 打开、分页和关闭严格核对身份、代次、期限和状态；仅生成请求的行。
+    /// Open, paginate, and close with strict verification of identity, generation, duration, and status; only generate rows for requests that meet the criteria.
     fn request(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply> {
         let identity = self.identity.clone();
         let epoch = self.epoch;
@@ -498,8 +516,10 @@ impl AsyncViewRuntime for HostListRuntime {
             let mut state = telemetry
                 .lock()
                 .map_err(|_| AppError::conflict("宿主列表遥测不可用"))?;
-            // 重开后的新实例由同一遥测承载；旧 runtime 即使身份字段自洽也不能
-            // 读写当前阶段，否则旧 open 可在 creating/created 窗口污染新实例。
+            // The newly created instances will continue to use the same telemetry mechanism. Even
+            // if the identity fields of the old runtime are valid, they still cannot access the
+            // current state of the instances. Otherwise, the old instances could potentially
+            // corrupt the new instances during the “creating/created” phase.
             if !HostListRuntime::owns_state(&identity, epoch, &state) {
                 return Err(AppError::not_found("宿主列表实例"));
             }
@@ -567,7 +587,7 @@ impl AsyncViewRuntime for HostListRuntime {
         })
     }
 
-    /// 仅接受当前已打开实例的显隐通知，防止过期实例影响新实例。
+    /// Only notifications related to currently active instances are accepted, to avoid issues caused by outdated information affecting new instances.
     fn notify(&self, request: RuntimeRequest) -> RuntimeFuture<()> {
         let identity = self.identity.clone();
         let epoch = self.epoch;
@@ -588,7 +608,7 @@ impl AsyncViewRuntime for HostListRuntime {
             let mut state = telemetry
                 .lock()
                 .map_err(|_| AppError::conflict("宿主列表遥测不可用"))?;
-            // 旧实例的迟到显隐通知不能写入新实例；世代核对在阶段检查之前。
+            // Notifications related to the late arrival of old instances cannot be written to the new instance. Generation verification should occur before stage checks.
             if !HostListRuntime::owns_state(&identity, epoch, &state) {
                 return Err(AppError::not_found("宿主列表实例"));
             }
@@ -600,7 +620,7 @@ impl AsyncViewRuntime for HostListRuntime {
         })
     }
 
-    /// 订阅必须先验证完整身份和当前共享世代，且不会生成虚构的插件事件。
+    /// Subscriptions must involve verified identities and valid generations. No fake plugin events will be generated.
     fn subscribe(&self, identity: &PluginViewIdentity) -> AppResult<Box<dyn RuntimeSubscription>> {
         if identity != &self.identity {
             return Err(AppError::not_found("宿主列表实例"));
@@ -615,7 +635,7 @@ impl AsyncViewRuntime for HostListRuntime {
         Ok(Box::new(HostListSubscription))
     }
 
-    /// 无草稿的固定快照仅在当前实例打开期间有效。
+    /// The snapshot is only valid during the current instance’s operation.
     fn cached_state(
         &self,
         identity: &PluginViewIdentity,
@@ -636,7 +656,7 @@ impl AsyncViewRuntime for HostListRuntime {
         }))
     }
 
-    /// 空对象是真实宿主视图的数据快照，分页行由单独请求生成。
+    /// An empty object is a data snapshot of the real host view, and the pagination rows are generated by separate requests.
     fn cached_data(&self, identity: &PluginViewIdentity) -> AppResult<Option<Value>> {
         if identity != &self.identity {
             return Err(AppError::not_found("宿主列表实例"));
@@ -651,7 +671,7 @@ impl AsyncViewRuntime for HostListRuntime {
         Ok((state["phase"] == "open").then(|| json!({})))
     }
 
-    /// 列表不接受秘密写入，不能用占位成功掩盖意外调用。
+    /// The list does not support secret writes, and unexpected calls cannot be masked by placeholder operations.
     fn store_secret(
         &self,
         _: PluginViewIdentity,

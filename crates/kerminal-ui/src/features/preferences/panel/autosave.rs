@@ -1,15 +1,15 @@
-//! 设置防抖保存的代次与单飞协调，不持有 UI 或应用服务。
+//! Generation and single-flight coordination for debounced settings saving; holds no UI or application services.
 //!
 //! @author kongweiguang
 
-/// 一次已启动 settings 写入的身份，拒绝重载前任务的迟到回执。
+/// Identity of a started settings write, rejecting late receipts from pre-reload tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SettingsSaveTicket {
     request_id: u64,
     edit_generation: u64,
 }
 
-/// 防抖到期或显式 flush 请求的处理结果。
+/// Outcome of a debounce expiry or explicit flush request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsSaveRequest {
     Started(SettingsSaveTicket),
@@ -17,19 +17,19 @@ pub(super) enum SettingsSaveRequest {
     Stale,
 }
 
-/// 用单调代次丢弃旧防抖任务，以单飞 ticket 串行复用同一 CAS revision。
+/// Discard stale debounce tasks with monotonic generations and serialize reuse of the same CAS revision with a single-flight ticket.
 #[derive(Debug, Default)]
 pub(super) struct SettingsAutosaveState {
     edit_generation: u64,
     request_generation: u64,
     in_flight: Option<SettingsSaveTicket>,
     queued_generation: Option<u64>,
-    /// 仍持有防抖计时器的编辑代次；主动保存接手同一代次后即清除。
+    /// The editing generation still holding the debounce timer; cleared once a manual save takes over the same generation.
     debounce_generation: Option<u64>,
 }
 
 impl SettingsAutosaveState {
-    /// 每次有效编辑推进代次并使旧计时器、旧排队请求失效，同时为本次编辑登记新的防抖计时器。
+    /// Each effective edit advances the generation and invalidates old timers and queued requests, while registering a new debounce timer for this edit.
     pub(super) fn edited(&mut self) -> u64 {
         self.edit_generation = next_generation(self.edit_generation);
         self.queued_generation = None;
@@ -37,17 +37,17 @@ impl SettingsAutosaveState {
         self.edit_generation
     }
 
-    /// 返回当前编辑代次，供主动保存和关闭时的立即 flush 使用。
+    /// Return the current editing generation for manual saves and immediate flush on close.
     pub(super) const fn current_generation(&self) -> u64 {
         self.edit_generation
     }
 
-    /// 只接受最近一次编辑且尚未被主动保存接手的计时器，快速失败或重载后旧任务不再提交草稿。
+    /// Only accept timers from the most recent edit not yet taken over by a manual save; after fast failure or reload, old tasks never submit drafts.
     pub(super) fn is_current(&self, generation: u64) -> bool {
         self.edit_generation == generation && self.debounce_generation == Some(generation)
     }
 
-    /// watcher 或未知结果回读后作废旧防抖请求；安全确认的 dirty 草稿可立即用新代次续存。
+    /// Invalidate stale debounce requests after watcher or unknown-outcome read-backs; safely-confirmed dirty drafts may continue saving immediately with a new generation.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pending(&mut self) {
@@ -56,8 +56,8 @@ impl SettingsAutosaveState {
         self.debounce_generation = None;
     }
 
-    /// 同一时间只允许一个 CAS 请求；保存期间到期的较新编辑只排队最新代次。
-    /// 主动保存接管当前代次时清除其防抖计时器，避免已知失败后计时器静默重试。
+    /// Only one CAS request is allowed at a time; newer edits expiring during a save only queue the latest generation.
+    /// When a manual save takes over the current generation, clear its debounce timer so a known failure is not silently retried by the timer.
     pub(super) fn request_save(&mut self, generation: u64) -> SettingsSaveRequest {
         if generation != self.edit_generation {
             return SettingsSaveRequest::Stale;
@@ -81,12 +81,12 @@ impl SettingsAutosaveState {
         SettingsSaveRequest::Started(ticket)
     }
 
-    /// 确认回执仍属于当前请求，避免旧响应完成新一轮保存。
+    /// Confirm the receipt still belongs to the current request, avoiding an old response completing a newer save round.
     pub(super) fn is_active(&self, ticket: SettingsSaveTicket) -> bool {
         self.in_flight == Some(ticket)
     }
 
-    /// 完成当前请求后只释放已到期的最新排队编辑；冲突或未知结果可关闭续写。
+    /// After finishing the current request, only release the latest queued edit that has expired; conflicts or unknown outcomes may close continued writing.
     pub(super) fn finish_save(
         &mut self,
         ticket: SettingsSaveTicket,
@@ -108,7 +108,7 @@ impl SettingsAutosaveState {
         }
     }
 
-    /// 草稿状态拒绝启动保存时释放预留 ticket，避免协调器永久停在单飞状态。
+    /// Release the reserved ticket when the draft state refuses to start saving, avoiding the coordinator being stuck in the single-flight state forever.
     pub(super) fn cancel_save(&mut self, ticket: SettingsSaveTicket) {
         if self.is_active(ticket) {
             self.in_flight = None;
@@ -116,7 +116,7 @@ impl SettingsAutosaveState {
         }
     }
 
-    /// 新配置安装后失效旧任务；保留请求序号，防止迟到回执与新请求身份重合。
+    /// Invalidate old tasks after new configuration installation; keep the request sequence so a late receipt cannot coincide with a new request identity.
     pub(super) fn reset(&mut self) {
         self.edit_generation = next_generation(self.edit_generation);
         self.debounce_generation = None;
@@ -125,7 +125,7 @@ impl SettingsAutosaveState {
     }
 }
 
-/// 代次从 1 开始且不回到哨兵 0，便于默认状态和有效编辑区分。
+/// Generations start at 1 and never return to the sentinel 0, distinguishing the default state from effective edits.
 fn next_generation(current: u64) -> u64 {
     current.wrapping_add(1).max(1)
 }

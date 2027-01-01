@@ -31,7 +31,7 @@ use crate::{
     root::{CenterPanel, RootView, terminal_tool_actions},
 };
 
-/// 共享工具栏只持有各 Tab 的交互状态，不拥有可见 UI pane 之外的会话。
+/// The shared toolbar only holds the interaction status of each tab and does not possess any information related to sessions beyond the visible UI panes.
 pub(super) struct WorkspaceBroadcastRuntime {
     pub(super) bar: Entity<WorkspaceBroadcastBar>,
     _bar_subscription: Subscription,
@@ -86,7 +86,7 @@ struct ActiveWorkspaceCommand {
 }
 
 impl WorkspaceBroadcastTabState {
-    /// 默认全选以自然纳入新分屏；用户改选时再转为固定的自选集合。
+    /// By default, all items are selected to automatically include the new split pane. When users make changes to their selections, they will revert back to a fixed set of selected items.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -104,7 +104,7 @@ impl WorkspaceBroadcastTabState {
         }
     }
 
-    /// 短暂操作状态与发送回执分开保存，避免同步提示或输入校验覆盖仍可追溯的结果。
+    /// The temporary operation status is stored separately from the receipt sent back, thereby avoiding any conflicts with synchronization notifications or input validation processes. This ensures that the results can still be traced back.
     ///
     /// @author kongweiguang
     fn set_status(&mut self, message: impl Into<String>, is_error: bool) {
@@ -112,7 +112,7 @@ impl WorkspaceBroadcastTabState {
         self.status_is_error = is_error;
     }
 
-    /// 清除短暂状态时保留发送回执，结果只在下一次发送真正开始时失效。
+    /// If the temporary status is cleared, the receipt will still be retained. However, the effectiveness of this receipt will only resume at the next actual transmission attempt.
     ///
     /// @author kongweiguang
     fn clear_status(&mut self) {
@@ -120,7 +120,7 @@ impl WorkspaceBroadcastTabState {
         self.status_is_error = false;
     }
 
-    /// 新发送开始时原子更新请求代次并清除旧回执，避免迟到结果或编辑状态混淆当前发送。
+    /// When a new transmission starts, the generation of atomic update requests is updated, and old receipts are cleared to avoid confusion between late results or edited states during the current transmission.
     ///
     /// @author kongweiguang
     fn begin_command(&mut self, request_id: u64, progress: &str) {
@@ -129,7 +129,7 @@ impl WorkspaceBroadcastTabState {
         self.set_status(progress, false);
     }
 
-    /// 超限粘贴保留原文供修正；合法编辑结束短暂错误，但保留上次发送结果供用户复查。
+    /// For cases where the text exceeds the allowed limit, the original text will be retained for further editing. After legal editing is completed, any minor errors may need to be corrected. However, the previous submission results will still be kept available for users to review.
     ///
     /// @author kongweiguang
     fn replace_draft(&mut self, draft: String, progress: Option<&str>) {
@@ -143,7 +143,7 @@ impl WorkspaceBroadcastTabState {
     }
 }
 
-/// 外层执行失败也保留冻结目标；空回执代表结果未知，编辑状态不能清除它。
+/// Even if the outer layer execution fails, the frozen target will still be retained. An empty reply indicates unknown results, and the edited status cannot remove it.
 ///
 /// @author kongweiguang
 fn finish_workspace_broadcast_error(
@@ -159,7 +159,7 @@ fn finish_workspace_broadcast_error(
 }
 
 impl WorkspaceBroadcastResult {
-    /// 按发送时冻结的目标集合统计回执；缺失、重复或外来回执都不能伪装成完整成功。
+    /// The receipt status is determined based on the target set at the time of sending. Missing, duplicate, or invalid receipts cannot be claimed as successfully processed.
     ///
     /// @author kongweiguang
     fn summary(&self) -> Option<String> {
@@ -217,7 +217,7 @@ impl WorkspaceBroadcastResult {
 }
 
 impl PendingSyncValidation {
-    /// 撤销校验同时结束对应 Tab 的进度反馈；迟到回执不会再负责替用户收敛状态。
+    /// The cancellation of the verification process also terminates the progress feedback for the corresponding tab. The late receipt will no longer be responsible for updating the user’s status.
     ///
     /// @author kongweiguang
     fn cancel(self, state: Option<&mut WorkspaceBroadcastTabState>) {
@@ -230,7 +230,7 @@ impl PendingSyncValidation {
 }
 
 impl RootView {
-    /// 群发草稿和未确认回执只归原 Tab；同步输入或在途发送不能跨窗口隐式停止。
+    /// All group emails and unconfirmed receipts still belong to the original tab. Synchronized input or ongoing deliveries cannot be implicitly stopped across windows.
     ///
     /// @author kongweiguang
     pub(super) fn window_transfer_broadcast_blocked(&self, tab_id: &TabId) -> bool {
@@ -259,7 +259,7 @@ impl RootView {
                 .is_some_and(|active| &active.tab_id == tab_id)
     }
 
-    /// 在实际 GPUI Window 中创建输入实体，避免后台构造 InputState 导致焦点和 IME 状态无效。
+    /// Create input entities within the actual GPUI window. This prevents issues where the InputState is constructed in the background, which could result in invalid focus and IME states.
     ///
     /// @author kongweiguang
     pub(super) fn init_workspace_broadcast(
@@ -281,7 +281,7 @@ impl RootView {
         }
     }
 
-    /// 只返回同一 Tab 中仍属 Ready pane 且 owner/generation 未变化的输入绑定。
+    /// Only those input bindings that remain in the “Ready” state within the same tab, and whose owner/version have not changed, will be returned.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_broadcast_input_binding(
@@ -306,7 +306,7 @@ impl RootView {
         .then(|| binding.clone())
     }
 
-    /// 页头只接收模式投影，不自行推断会话身份或运行状态。
+    /// The header only receives session projections; it does not infer the session identity or operational status on its own.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_broadcast_header_projection(
@@ -338,7 +338,7 @@ impl RootView {
         }
     }
 
-    /// 按候选布局同步显隐和生命周期；状态未变化时不触发额外重绘。
+    /// Synchronize the display and lifecycle according to the selected layout. No additional repainting will occur if the state remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_workspace_broadcast(
@@ -489,7 +489,7 @@ impl RootView {
         self.sync_bar_projection(&snapshot, active_tab.as_ref(), _window, cx);
     }
 
-    /// 首次绘制前复用候选布局决定工具栏显隐，保证测量时已包含其占用空间。
+    /// Before the first rendering, the candidate layout is reused to determine whether the toolbar should be displayed or hidden. This ensures that the space occupied by the layout is already accounted for during measurement.
     ///
     /// @author kongweiguang
     fn workspace_broadcast_view_layout(
@@ -515,7 +515,7 @@ impl RootView {
         Some((layout, focused))
     }
 
-    /// 仅在当前终端 Tab 的候选分屏布局上方渲染共享工具栏。
+    /// The shared toolbar is rendered only above the candidate split pane layout in the current terminal tab.
     ///
     /// @author kongweiguang
     pub(super) fn render_workspace_broadcast_bar(
@@ -545,7 +545,7 @@ impl RootView {
         Some(self.workspace_broadcast.bar.clone().into_any_element())
     }
 
-    /// 页头与菜单共用目标集合；工具栏随多分屏自动显示，页头入口只负责聚焦命令输入。
+    /// The page header and menu share the same target collection; the toolbar automatically displays with multiple split panes, while the page header entrance is only responsible for handling command input.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_broadcast_header_event(
@@ -593,7 +593,7 @@ impl RootView {
         }
     }
 
-    /// 将工具面板 Stop 与队列失败同步回工具栏，避免再次调用 Root Stop 形成递归。
+    /// Sync the “Stop” tool panel with the queue failures, so that it is displayed on the toolbar. This prevents the need to call “Root Stop” again, thereby avoiding any recursive operations.
     ///
     /// @author kongweiguang
     pub(super) fn on_root_broadcast_stopped(&mut self) {
@@ -603,7 +603,7 @@ impl RootView {
         }
     }
 
-    /// 菜单与页头共用精确绑定下的选中集合；结果异常与短暂状态分别投影。
+    /// The menu and header share the same selected items, which are precisely bound together. Any unexpected errors or temporary issues will be displayed separately.
     ///
     /// @author kongweiguang
     fn bar_projection(
@@ -680,7 +680,7 @@ impl RootView {
         }
     }
 
-    /// 将选择模式解析为稳定 pane ID；标题只用于显示，不作为目标身份。
+    /// The selection mode is parsed into a stable pane ID; the title is used only for display purposes, and does not serve as a valid identity.
     fn selected_workspace_pane_ids(
         &self,
         tab_id: &TabId,
@@ -703,7 +703,7 @@ impl RootView {
         )
     }
 
-    /// 菜单与页头改选都只冻结当下可输入目标，候选 pane 不会在就绪后悄悄加入自选。
+    /// Both the menu and header areas only freeze the currently selectable items. The candidate list will not be added unexpectedly once everything is ready.
     ///
     /// @author kongweiguang
     fn toggle_workspace_broadcast_target(
@@ -749,7 +749,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 用户改选后使旧校验和固定目标失效，避免同步路由沿用过期集合。
+    /// After the user makes a change in their selection, the old checksum and fixed targets become invalid. This prevents the synchronization process from using outdated data sets.
     fn stop_workspace_broadcast_for_selection_change(&mut self, tab_id: &TabId) {
         self.cancel_active_workspace_command_for_tab(
             Some(tab_id),
@@ -771,7 +771,7 @@ impl RootView {
         }
     }
 
-    /// Tab、目标或 pane 生命周期使冻结绑定失效时，停止同步并取消仍在运行的命令。
+    /// When the lifecycle of the tab, target, or pane becomes invalid due to freezing binding, synchronization will be stopped, and any ongoing commands will be canceled.
     fn stop_workspace_broadcast_for_lifecycle(&mut self, message: &str) {
         if self.broadcast_session_ids.is_some() || self.pending_broadcast_generation.is_some() {
             let _ = self.stop_broadcast();
@@ -786,7 +786,7 @@ impl RootView {
         }
     }
 
-    /// 忙碌提示保留每个 Tab 的草稿，等待当前逐目标回执收敛后再操作。
+    /// Please keep the drafts for each tab active, waiting until the current feedback data is stabilized before proceeding with any actions.
     ///
     /// @author kongweiguang
     fn report_workspace_broadcast_busy(&mut self, tab_id: &TabId) {
@@ -795,7 +795,7 @@ impl RootView {
         }
     }
 
-    /// 只收敛匹配代次的同步校验，避免迟到回执取消更新一轮的广播启动。
+    /// Only the synchronization verification for matching generations is performed, to avoid canceling the broadcast for updates in case of late receipts.
     ///
     /// @author kongweiguang
     fn reject_pending_workspace_broadcast_sync(&mut self, generation: u64, message: &str) {
@@ -817,7 +817,7 @@ impl RootView {
         }
     }
 
-    /// 同步路由必须精确等于当前模式选出的完整集合；集合或任一 binding 变化都停止输入扇出。
+    /// The synchronized route must exactly match the entire set selected in the current mode. Any changes to the set or any individual binding will cause the input fan-out to stop.
     ///
     /// @author kongweiguang
     fn workspace_broadcast_targets_are_current(
@@ -848,7 +848,7 @@ impl RootView {
             })
     }
 
-    /// 目标集合只从已提交的终端布局解析，候选分屏不会提前成为同步输入目标。
+    /// The target collection is only parsed from the submitted terminal layout. The candidate split pane will not be automatically made into a synchronization input target.
     ///
     /// @author kongweiguang
     fn workspace_broadcast_committed_bindings(
@@ -866,7 +866,7 @@ impl RootView {
         Some(self.selected_workspace_bindings(tab_id, layout))
     }
 
-    /// Root 以投影驱动工具栏；普通切 Tab 保留每个 Tab 的草稿和请求状态。
+    /// Root uses a projection-based toolbar for navigation; while for regular tabs, the draft and request states of each tab are retained.
     fn sync_bar_projection(
         &mut self,
         snapshot: &WorkspaceSessionSnapshot,
@@ -887,7 +887,7 @@ impl RootView {
         });
     }
 
-    /// 工具栏和快捷键共用事件入口，先校验捕获的 Tab，避免旧投影或异步操作写入当前 Tab。
+    /// The toolbar and shortcut keys share the same event handling mechanism. We first check for any captured tabs, to prevent old projections or asynchronous operations from affecting the current tab.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_broadcast_bar_event(
@@ -946,7 +946,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 切入自选保留当前已勾选的可输入集合；未就绪候选不视为用户已经选中。
+    /// The function will keep the currently selected inputable items in the selection list. Candidates that are not yet ready will not be considered as selected by the user.
     ///
     /// @author kongweiguang
     fn set_workspace_broadcast_mode(
@@ -988,7 +988,7 @@ impl RootView {
         self.stop_workspace_broadcast_for_selection_change(tab_id);
     }
 
-    /// 用户操作后只更新工具栏投影，不唤醒无关工作区渲染。
+    /// After the user's operations, only the toolbar projection is updated, and the renderings of unrelated workpaces are not awakened.
     fn sync_bar_projection_for_current_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab_id) = self.workspace_broadcast.last_active_tab_id.clone() else {
             return;
@@ -1011,7 +1011,7 @@ impl RootView {
         }
     }
 
-    /// 按已选择的 UI panes 捕获精确 owner/generation；后台 Session 和 Agent CLI 不进入此集合。
+    /// Capture precise ownership/generation information based on the selected UI panes. Backend sessions and Agent CLI do not belong to this collection.
     ///
     /// @author kongweiguang
     fn selected_workspace_bindings(
@@ -1025,7 +1025,7 @@ impl RootView {
             .collect()
     }
 
-    /// 从已绑定 UI pane 的真实 SessionTarget 生成应用广播三元组，不从标题或终端文本推测类型。
+    /// Generate the application broadcast triplet based on the actual SessionTarget associated with the bound UI pane. The type of the SessionTarget is determined neither from the title nor from the terminal text.
     ///
     /// @author kongweiguang
     fn freeze_workspace_broadcast_request(
@@ -1094,7 +1094,7 @@ impl RootView {
         })
     }
 
-    /// 新发送开始时清除旧回执并冻结命令和目标，校验 owner/generation 后才允许进入服务发送流程。
+    /// When new messages are sent, old reply messages are cleared, and commands and targets are frozen. Only after verifying the owner/generation information can operations proceed to the actual sending phase of the message.
     ///
     /// @author kongweiguang
     fn send_workspace_broadcast_command(&mut self, tab_id: &TabId, cx: &mut Context<Self>) {
@@ -1244,7 +1244,7 @@ impl RootView {
         .detach();
     }
 
-    /// 校验通过后按冻结目标顺序发送，并保留每个目标的确定性回执与取消状态。
+    /// After the verification is passed, the messages will be sent in the order specified for freezing the targets. Each target’s confirmation receipt and cancellation status will be retained.
     ///
     /// @author kongweiguang
     fn execute_workspace_broadcast_request(
@@ -1352,7 +1352,7 @@ impl RootView {
         .detach();
     }
 
-    /// 默认关闭同步路由；启动时复用既有 owner/generation 校验并等待 UI 路由激活成功。
+    /// Synchronization of routes is disabled by default. When the system starts up, it will reuse the existing ownership/generation verification mechanisms, and wait for the UI-based routing to be successfully activated.
     ///
     /// @author kongweiguang
     fn toggle_workspace_broadcast_sync(&mut self, tab_id: &TabId, cx: &mut Context<Self>) {
@@ -1561,7 +1561,7 @@ impl RootView {
         .detach();
     }
 
-    /// 只有仍然注册在同一个 pane 的 UI owner 才能继续用于校验后的发送。
+    /// Only those who are still registered as part of the same UI owner can be used for the final sending process.
     ///
     /// @author kongweiguang
     fn workspace_broadcast_request_bindings_are_current(
@@ -1591,7 +1591,7 @@ impl RootView {
             })
     }
 
-    /// 同步目标的校验请求被 Stop、切 Tab 或生命周期变化撤销时，令它的异步回执失效。
+    /// When the synchronization request for a target is stopped, the tab is switched, or there are changes to its lifecycle, the asynchronous acknowledgment associated with that target becomes invalid.
     ///
     /// @author kongweiguang
     fn cancel_pending_sync_validation(&mut self) {
@@ -1601,7 +1601,7 @@ impl RootView {
         }
     }
 
-    /// 取消指定 Tab 的广播执行；应用服务保留已完成目标的结果并停止继续派发。
+    /// Cancel the broadcast execution specified for the tab; the application service will retain the completed results and stop further distribution.
     ///
     /// @author kongweiguang
     fn cancel_active_workspace_command_for_tab(&mut self, tab_id: Option<&TabId>, message: &str) {
@@ -1617,7 +1617,7 @@ impl RootView {
         }
     }
 
-    /// 请求代次单调递增，防止迟到回执覆盖较新的草稿或请求状态。
+    /// The generation numbers should increase monotonically to prevent late acknowledgments from overwriting newer drafts or request states.
     fn next_workspace_broadcast_request_id(&mut self) -> u64 {
         self.workspace_broadcast.next_request_id = self
             .workspace_broadcast
@@ -1629,7 +1629,7 @@ impl RootView {
 }
 
 impl Drop for WorkspaceBroadcastRuntime {
-    /// Root 实体销毁时同步撤销未完成的校验和发送，避免后台任务保留陈旧 UI 目标。
+    /// When a Root entity is destroyed, any unfinished checksum transmissions will be canceled to prevent outdated UI targets from remaining in the background.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -1642,7 +1642,7 @@ impl Drop for WorkspaceBroadcastRuntime {
     }
 }
 
-/// 同一目标枚举映射给历史 DTO 与 CommandsService，避免分屏功能复制目标含义。
+/// The same target is mapped to both the historical DTO and CommandsService, ensuring that the split pane function does not duplicate the meaning of the target.
 ///
 /// @author kongweiguang
 fn history_target_for_session(target: &SessionTarget) -> CommandHistoryTarget {
@@ -1655,7 +1655,7 @@ fn history_target_for_session(target: &SessionTarget) -> CommandHistoryTarget {
     }
 }
 
-/// 逐目标回执区分确定送达、未尝试取消和已经尝试但状态未知的写入。
+/// Canceled receipts are categorized into those that have been delivered, those that were not attempted to be canceled, and those that have been attempted but their status is unknown.
 ///
 /// @author kongweiguang
 fn delivery_state_label(delivery: &BroadcastDeliveryResult) -> String {
@@ -1674,7 +1674,7 @@ fn delivery_state_label(delivery: &BroadcastDeliveryResult) -> String {
     }
 }
 
-/// 只把唯一匹配的回执当作目标结果，重复回执对该目标保持未知状态。
+/// Only the uniquely matching confirmation messages are considered as the target results. Duplicate confirmation messages remain unknown for this target.
 ///
 /// @author kongweiguang
 fn unique_broadcast_delivery<'a>(
@@ -1688,7 +1688,7 @@ fn unique_broadcast_delivery<'a>(
     matching.next().is_none().then_some(delivery)
 }
 
-/// 结果明细始终按发送时冻结的目标顺序生成；不完整或重复回执显示为未确认。
+/// The detailed results are always generated in the order in which they were sent. Any incomplete or duplicate receipts will be marked as unconfirmed.
 ///
 /// @author kongweiguang
 fn result_delivery_details(
@@ -1716,7 +1716,7 @@ fn result_delivery_details(
         .collect()
 }
 
-/// 只有每个冻结目标恰有一条成功回执且没有外来回执时才允许清空草稿。
+/// Only when each frozen target has only one successful acknowledgment, and there are no additional acknowledgments from external sources, is it possible to clear the draft.
 ///
 /// @author kongweiguang
 fn result_all_targets_sent(
@@ -1735,7 +1735,7 @@ fn result_all_targets_sent(
         })
 }
 
-/// 按布局顺序应用全选、当前和自选模式；是否可输入仍由调用方的 exact binding 过滤。
+/// Apply the full selection, current selection, and custom selection modes according to the layout order. Whether input is allowed still depends on the exact binding of the caller.
 ///
 /// @author kongweiguang
 fn select_workspace_broadcast_panes(
@@ -1755,7 +1755,7 @@ fn select_workspace_broadcast_panes(
         .collect()
 }
 
-/// 比较完整 binding 集合而不依赖布局顺序，禁止 All 扩容后沿用旧的较小路由。
+/// It uses a more complete binding collection without relying on the layout order. It prevents the use of older, smaller routes after All expansion occurs.
 ///
 /// @author kongweiguang
 fn workspace_broadcast_bindings_match_selection(
@@ -1767,7 +1767,7 @@ fn workspace_broadcast_bindings_match_selection(
         && selected.iter().all(|binding| active.contains(binding))
 }
 
-/// 按候选布局更新自动展开边界并移除已关闭 pane，保留其余用户显式设置。
+/// Update the automatically expanded boundaries according to the selected layout, remove any closed panes, and retain the explicit settings set by other users.
 ///
 /// @author kongweiguang
 fn reconcile_workspace_broadcast_tab_state(
@@ -1786,7 +1786,7 @@ fn reconcile_workspace_broadcast_tab_state(
     state.previous_view_pane_count = pane_count;
 }
 
-/// Tab 改变、工具栏收起或目标绑定失效时取消命令的后续目标。
+/// Cancel the subsequent targets of the command when the tab changes, the toolbar is collapsed, or the target binding becomes invalid.
 ///
 /// @author kongweiguang
 fn should_cancel_active_workspace_command(
@@ -1798,7 +1798,7 @@ fn should_cancel_active_workspace_command(
     active_tab != Some(command_tab) || !bar_visible || !bindings_current
 }
 
-/// 同步启动的迟到校验只在原 Tab 仍活动且群发栏仍可见时有效。
+/// The late-checking mechanism only takes effect when the original tab is still active and the notification bar is still visible.
 ///
 /// @author kongweiguang
 fn should_cancel_pending_sync_validation(
@@ -1810,7 +1810,7 @@ fn should_cancel_pending_sync_validation(
     active_tab != Some(validation_tab) || !bar_visible || !bindings_current
 }
 
-/// 只有全部冻结目标成功且草稿仍保持发送时快照，回执才能清空当前输入。
+/// Only when the entire freezing target is successful and the draft remains sent, can the receipt be cleared.
 ///
 /// @author kongweiguang
 fn should_clear_workspace_broadcast_draft(

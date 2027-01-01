@@ -1,10 +1,10 @@
-//! 文件目录内的纯选择模型；导航刷新后由列表投影裁剪，不把选择写入远端状态。
+//! The pure selection model within the file directory; after the navigation is refreshed, the list is projected and cliped, without saving the selection in the remote state.
 //!
 //! @author kongweiguang
 
 use std::collections::BTreeSet;
 
-/// 鼠标修饰键映射为稳定的选择意图，模型本身不依赖 GPUI 事件类型。
+/// The mouse modifier keys are mapped to stable selection intentions. The model itself does not rely on GPUI event types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SelectionGesture {
     Replace,
@@ -13,7 +13,7 @@ pub(super) enum SelectionGesture {
     AddRange,
 }
 
-/// 保存当前目录中的名称集合与范围锚点；文件 endpoint 由所属 BrowserPanel 隔离。
+/// Saves the set of names and range anchors in the current directory. The file endpoint is isolated from the associated BrowserPanel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FileSelection {
     names: BTreeSet<String>,
@@ -21,7 +21,7 @@ pub(super) struct FileSelection {
 }
 
 impl FileSelection {
-    /// 用恢复或显式定位的单项目重置目录选择，锚点与可视集合保持一致。
+    /// Use a single item for resetting the directory selection, with the anchor point aligned with the visible collection. This ensures consistency between the selected items and the actual visual representation of the collection.
     ///
     /// @author kongweiguang
     pub(super) fn select_only(&mut self, name: &str) {
@@ -30,7 +30,7 @@ impl FileSelection {
         self.anchor = Some(name.to_owned());
     }
 
-    /// 根据当前可见行顺序应用单选、修饰键切换或连续范围选择。
+    /// Apply the selection based on the order of the currently visible rows. You can use the single-choice or modifier keys to make selections, or choose by continuous range selection.
     ///
     /// @author kongweiguang
     pub(super) fn apply(
@@ -81,7 +81,7 @@ impl FileSelection {
         }
     }
 
-    /// 只选择当前过滤并排序后的项目，避免隐藏项或过期列表项被批量操作带入。
+    /// Only select the items that have been filtered and sorted. Avoid performing bulk operations on hidden or outdated items.
     ///
     /// @author kongweiguang
     pub(super) fn select_all(&mut self, ordered_names: &[String]) {
@@ -95,7 +95,7 @@ impl FileSelection {
         }
     }
 
-    /// 列表刷新或隐藏过滤变化后移除已不可见项，避免把旧目录选择误用于新端点。
+    /// The list is refreshed periodically, or items that are no longer visible are removed after any changes occur. This helps prevent the misuse of old directories when selecting new endpoints.
     ///
     /// @author kongweiguang
     pub(super) fn retain_visible(&mut self, ordered_names: &[String]) {
@@ -110,7 +110,7 @@ impl FileSelection {
         }
     }
 
-    /// 清空目录级选择与范围锚点，供成功导航、关闭与显式清除复用。
+    /// Clear the directory-level selections and range anchors, allowing for successful navigation, closing, and explicit removal of reused elements.
     ///
     /// @author kongweiguang
     pub(super) fn clear(&mut self) {
@@ -118,14 +118,14 @@ impl FileSelection {
         self.anchor = None;
     }
 
-    /// 查询一行是否位于当前目录选择集合。
+    /// Check whether a line is located in the current directory’s selection set.
     ///
     /// @author kongweiguang
     pub(super) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
 
-    /// 供虚拟列表行回调按需读取选择快照；空选区直接返回 `None` 实现零分配。
+    /// For virtual list row callbacks, select the snapshot to be read as needed; for empty selections, directly return `None` to achieve zero allocation.
     ///
     /// @author kongweiguang
     pub(super) fn snapshot_names(&self) -> Option<std::sync::Arc<BTreeSet<String>>> {

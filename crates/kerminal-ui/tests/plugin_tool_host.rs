@@ -1,4 +1,4 @@
-//! 工具上下文和关闭回执的真实 GPUI 实例契约。
+//! Real GPUI instance contract for tool contexts and close receipts.
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ enum Event {
 struct FixtureView;
 
 impl Render for FixtureView {
-    /// 保留实体身份，使重复导航能证明复用了同一实例。
+    /// Retain entity identity so repeated navigation can prove the same instance is reused.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -51,28 +51,28 @@ struct FixtureFactory {
 }
 
 impl ToolFactory for FixtureFactory {
-    /// 工厂与冻结目录使用同一稳定身份。
+    /// Factory and frozen directory use the same stable identity.
     ///
     /// @author kongweiguang
     fn tool_id(&self) -> &str {
         self.id
     }
 
-    /// 界面元数据与上下文状态独立。
+    /// Interface metadata and context state are independent.
     ///
     /// @author kongweiguang
     fn presentation(&self) -> ToolPresentation {
         ToolPresentation::new(self.id, "fixture", gpui_kit::assets::IconName::FileText)
     }
 
-    /// 测试分别覆盖窗口和标签的保留边界。
+    /// Tests cover window and tab retention boundaries separately.
     ///
     /// @author kongweiguang
     fn scope(&self) -> ToolScope {
         self.scope
     }
 
-    /// 每次创建新实体，使跨标签误共享能够被观察。
+    /// Create a new entity each time so accidental cross-tab sharing can be observed.
     ///
     /// @author kongweiguang
     fn create(
@@ -100,14 +100,14 @@ struct FixtureInstance {
 }
 
 impl ToolInstance for FixtureInstance {
-    /// 始终返回已有句柄，避免测试把重建视图误判为上下文更新。
+    /// Always return the existing handle, avoiding tests mistaking a rebuilt view for a context update.
     ///
     /// @author kongweiguang
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 允许一次注入失败，验证宿主只能缓存已确认的上下文。
+    /// Allow one injected failure, verifying the host only caches confirmed contexts.
     ///
     /// @author kongweiguang
     fn context_changed(&mut self, context: &ToolContext, _: &mut App) -> AppResult<()> {
@@ -122,7 +122,7 @@ impl ToolInstance for FixtureInstance {
         }
     }
 
-    /// 记录真实通知顺序，验证失败的旧上下文不会保持可见。
+    /// Record the real notification order, verifying a failed stale context does not stay visible.
     ///
     /// @author kongweiguang
     fn visibility_changed(&mut self, visible: bool, active: bool, _: &mut App) -> AppResult<()> {
@@ -137,7 +137,7 @@ impl ToolInstance for FixtureInstance {
         }
     }
 
-    /// 使用立即完成的回执核对关闭确认和最终释放是两个步骤。
+    /// Use an immediately completing receipt to verify close confirmation and final release are two separate steps.
     ///
     /// @author kongweiguang
     fn begin_close(&mut self, _: Instant, _: &mut App) -> AppResult<ToolCloseFuture> {
@@ -145,7 +145,7 @@ impl ToolInstance for FixtureInstance {
     }
 }
 
-/// 窗口实例接收活动上下文，后台标签保留原上下文；失败不提交并且可以重试。
+/// The window instance receives the active context while background tabs keep their original context; failure does not commit and can be retried.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

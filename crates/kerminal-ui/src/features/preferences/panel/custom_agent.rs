@@ -1,4 +1,4 @@
-//! 自定义 Agent 管理器经偏好面板的唯一 Settings CAS owner 保存和核对。
+//! The custom Agent manager saves and verifies through the preferences panel's single Settings CAS owner.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use crate::features::preferences::{DraftStatus, validate_settings};
 
 use super::{PreferencesEvent, PreferencesPanel, keyboard_platform, localized_error};
 
-/// 管理器版本链只由自身确认的 CAS/读回推进；恢复读回不能擅自重置共享偏好草稿。
+/// The manager's version chain only advances through CAS it confirmed itself or exact read-backs; recovery read-backs must not reset the shared preferences draft on their own.
 #[derive(Default)]
 pub(super) struct AgentLauncherManagerState {
     confirmed_baseline: Option<VersionedSettings>,
@@ -25,21 +25,21 @@ pub(super) struct AgentLauncherManagerState {
 }
 
 impl AgentLauncherManagerState {
-    /// Root 保持打开时的原始基线；仅管理器自己确认的写入或精确读回能推进当前版本。
+    /// Root keeps the original baseline from open time; only writes confirmed by the manager itself or exact read-backs advance the current version.
     ///
     /// @author kongweiguang
     fn baseline_for<'a>(&'a self, opening: &'a VersionedSettings) -> &'a VersionedSettings {
         self.confirmed_baseline.as_ref().unwrap_or(opening)
     }
 
-    /// 记录与管理器已确认结果同源的完整 Settings/revision，供下一次 CAS 延续版本链。
+    /// Record the full Settings/revision sharing the same source as the manager's confirmed result, for the next CAS to continue the version chain.
     ///
     /// @author kongweiguang
     fn confirm_baseline(&mut self, versioned: VersionedSettings) {
         self.confirmed_baseline = Some(versioned);
     }
 
-    /// 只有提交值与 CAS 后已安装的干净快照一致时，才用其真实 revision 推进管理器版本链。
+    /// Only when the submitted value matches the clean snapshot installed after CAS does the manager's version chain advance with its real revision.
     ///
     /// @author kongweiguang
     fn confirm_save_baseline(
@@ -58,7 +58,7 @@ impl AgentLauncherManagerState {
         }
     }
 
-    /// 管理器关闭后丢弃局部版本链，下次打开必须重新捕获 Root 提供的当前基线。
+    /// Discard the local version chain when the manager closes; the next open must recapture the current baseline provided by Root.
     ///
     /// @author kongweiguang
     fn release_confirmed_baseline(&mut self) {
@@ -66,7 +66,7 @@ impl AgentLauncherManagerState {
     }
 }
 
-/// 一次正在写入的管理器请求，完整快照用于识别是否混入了其它偏好改动。
+/// One in-flight manager write request; the full snapshot identifies whether other preference changes got mixed in.
 #[derive(Clone)]
 struct AgentLauncherPendingSave {
     baseline: SettingsSnapshot,
@@ -74,7 +74,7 @@ struct AgentLauncherPendingSave {
     submitted: SettingsSnapshot,
 }
 
-/// 提交失败或同步拒绝后的核对状态；没有精确读回前不允许管理器再次提交。
+/// Verification state after a submit failure or sync rejection; the manager may not submit again before an exact read-back.
 #[derive(Clone)]
 struct AgentLauncherRecovery {
     baseline: SettingsSnapshot,
@@ -85,7 +85,7 @@ struct AgentLauncherRecovery {
     readback: Option<AgentLauncherReadBackReceipt>,
 }
 
-/// 读回启动时的完整草稿、revision 和状态；异步完成时据此识别并行编辑。
+/// The complete draft, revision, and state at read-back start; parallel edits are identified from these when async completion arrives.
 #[derive(Clone)]
 struct AgentLauncherReadBackContext {
     settings: SettingsSnapshot,
@@ -95,7 +95,7 @@ struct AgentLauncherReadBackContext {
     recovery: AgentLauncherRecovery,
 }
 
-/// 回读快照和 revision 同源；重试必须与当前干净草稿逐字值和版本一致。
+/// Read-back snapshot and revision share one source; retries must match both the current clean draft's exact values and version.
 #[derive(Clone)]
 struct AgentLauncherReadBackReceipt {
     versioned: VersionedSettings,
@@ -103,7 +103,7 @@ struct AgentLauncherReadBackReceipt {
 }
 
 impl PreferencesPanel {
-    /// 固定打开时的完整快照与版本，防止 watcher 更新主偏好后让独立管理器草稿悄悄重定位。
+    /// Freeze the complete snapshot and version at open time, preventing watcher updates to main preferences from silently rebasing the independent manager draft.
     ///
     /// @author kongweiguang
     pub(crate) fn agent_launcher_settings_for_manager(&self) -> Result<VersionedSettings, String> {
@@ -127,7 +127,7 @@ impl PreferencesPanel {
             })
     }
 
-    /// 首次提交匹配 Root 打开版本，后续只沿管理器确认的版本继续；外部 revision 仍进入读回门禁。
+    /// The first submit matches the Root open version; afterwards the chain only continues along manager-confirmed versions; external revisions still enter the read-back gate.
     ///
     /// @author kongweiguang
     pub(crate) fn apply_agent_launcher_change(
@@ -213,7 +213,7 @@ impl PreferencesPanel {
         self.submit_agent_launcher_change(original, settings, cx)
     }
 
-    /// 未读回确认前沿用打开或最近一次自有确认版本；共享草稿另行保留以识别并行编辑。
+    /// Before read-back confirmation, keep using the open or most recent self-confirmed version; the shared draft is retained separately to identify parallel edits.
     ///
     /// @author kongweiguang
     pub(crate) fn read_back_agent_launcher_for_manager(
@@ -277,7 +277,7 @@ impl PreferencesPanel {
         Ok(())
     }
 
-    /// 关闭时释放局部确认版本；未知提交仍保留原恢复门禁，未完成请求期间不提前清理。
+    /// Release the local confirmed version on close; unknown submissions keep the original recovery gate and no early cleanup happens during unfinished requests.
     ///
     /// @author kongweiguang
     pub(crate) fn release_agent_launcher_manager_after_close(&mut self) {
@@ -292,7 +292,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 把验证后的候选安装进现有草稿后复用普通保存 owner；即时失败时恢复原快照。
+    /// After installing verified candidates into the existing draft, reuse the ordinary save owner; restore the original snapshot on immediate failure.
     ///
     /// @author kongweiguang
     fn submit_agent_launcher_change(
@@ -373,7 +373,7 @@ impl PreferencesPanel {
         Err(message)
     }
 
-    /// 根据应用最终回执区分 CAS 冲突、结果未知和普通失败，并保留该次请求供后续读回。
+    /// Distinguish CAS conflict, outcome unknown, and ordinary failure by the application's final receipt, keeping that request for later read-back.
     ///
     /// @author kongweiguang
     pub(super) fn finish_agent_launcher_save_failed(
@@ -395,7 +395,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 仅专属 CAS 回执与已安装的 clean Settings/revision 一致时推进版本链，普通 SettingsSaved 不算收据。
+    /// Only advance the version chain when the dedicated CAS receipt matches the installed clean Settings/revision; ordinary SettingsSaved does not count as a receipt.
     ///
     /// @author kongweiguang
     pub(super) fn finish_agent_launcher_save_succeeded(
@@ -423,7 +423,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 真实读回只在精确确认管理器提交时推进版本链；安装共享草稿仍要求无并行编辑。
+    /// A real read-back only advances the version chain when it exactly confirms the manager submission; installing into the shared draft still requires no parallel edits.
     ///
     /// @author kongweiguang
     fn finish_agent_launcher_readback(
@@ -458,8 +458,8 @@ impl PreferencesPanel {
                     && context.status == DraftStatus::Ready
                     && !context.dirty
                     && self.agent_launcher_preferences_ready_for_write().is_ok();
-                // 只在当前脏草稿与本次提交完全相同且仅 manager 改过 agent_launcher 时，
-                // 才把读回快照安装为新基线；这样可清除管理器自己造成的 CAS 状态而不覆盖旁支编辑。
+                // Only when the current dirty draft is exactly identical to this submission and only the manager changed agent_launcher,
+                // install the read-back snapshot as the new baseline; this clears the manager's own CAS state without overwriting collateral edits.
                 let manager_only_draft = no_pending_write
                     && recovery.submitted_write
                     && current_unchanged
@@ -508,7 +508,7 @@ impl PreferencesPanel {
                         )
                     });
                 if confirmed_submission {
-                    // 当前 Agent launcher 已与本次提交一致，未知/冲突状态已由读回最终核实。
+                    // The current Agent launcher already matches this submission; unknown/conflict states have been finally verified by read-back.
                     self.agent_launcher_manager.recovery = None;
                 } else {
                     recovery.readback = Some(AgentLauncherReadBackReceipt {
@@ -533,7 +533,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 复用主偏好草稿的写门禁；这里不自动清理输入错误、dirty 值或冲突状态。
+    /// Reuse the main preferences draft's write gate; input errors, dirty values, or conflict states are never auto-cleaned here.
     ///
     /// @author kongweiguang
     fn ensure_agent_launcher_manager_ready(&self) -> Result<(), String> {
@@ -551,7 +551,7 @@ impl PreferencesPanel {
         Ok(())
     }
 
-    /// 共享“可写”条件供管理器入口和读回重试判断，完整字段校验仍由普通保存 owner 执行。
+    /// The shared "writable" condition serves both the manager entry and read-back retry judgment; full field validation is still performed by the ordinary save owner.
     ///
     /// @author kongweiguang
     fn agent_launcher_preferences_ready_for_write(&self) -> Result<(), String> {
@@ -603,7 +603,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 同步拒绝可能早于保存恢复记录；此时仍固定打开版本，避免首次读回借用 watcher 的新 Agent 基线。
+/// Sync rejection may precede the save recovery record; the open version stays frozen in that case, avoiding the first read-back borrowing the watcher's new Agent baseline.
 ///
 /// @author kongweiguang
 fn agent_launcher_readback_recovery(
@@ -620,7 +620,7 @@ fn agent_launcher_readback_recovery(
     })
 }
 
-/// 即使 watcher 已安装新版本，旧管理器也不能借用新 revision 覆盖磁盘；同步拒绝必须标记为未写入。
+/// Even if the watcher already installed a new version, the old manager must not borrow the new revision to overwrite disk; sync rejection must be marked as not written.
 ///
 /// @author kongweiguang
 fn stale_agent_launcher_change(
@@ -643,7 +643,7 @@ fn stale_agent_launcher_change(
     })
 }
 
-/// 读回只允许在 Agent 基线未被外部改动时重试；外部目录变更须核对并重开管理器，不能一键覆盖整份列表。
+/// Read-back only allows retry when the Agent baseline has no external changes; external directory changes must be verified with the manager reopened, never one-click overwriting the whole list.
 ///
 /// @author kongweiguang
 fn agent_launcher_readback_preserves_baseline(
@@ -653,7 +653,7 @@ fn agent_launcher_readback_preserves_baseline(
     recovery.baseline.agent_launcher == *readback
 }
 
-/// 只有确实发起过持久化写入时，读回相同 Agent 值才可确认该次提交。
+/// Only when a persistent write was actually initiated may a read-back with identical Agent values confirm that submission.
 ///
 /// @author kongweiguang
 fn agent_launcher_readback_confirms_write(
@@ -663,7 +663,7 @@ fn agent_launcher_readback_confirms_write(
     recovery.submitted_write && recovery.submitted.agent_launcher == *readback
 }
 
-/// 重试收据必须与 Preferences 当前 clean Ready 全量快照和 revision 同时一致。
+/// The retry receipt must match both the Preferences current clean Ready full snapshot and the revision at the same time.
 ///
 /// @author kongweiguang
 fn readback_matches_clean_preferences(
@@ -683,7 +683,7 @@ fn readback_matches_clean_preferences(
 #[path = "../../../../tests/unit/preferences_agent_launcher_recovery.rs"]
 mod tests;
 
-/// 面向调用方返回本地化且不含文件路径的门禁原因。
+/// Return localized gate reasons free of file paths for callers.
 ///
 /// @author kongweiguang
 fn manager_message(zh_cn: &str, en_us: &str) -> String {

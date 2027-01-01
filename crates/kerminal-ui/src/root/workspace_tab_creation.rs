@@ -1,4 +1,4 @@
-//! 标签栏的新建入口复用已有连接目录与会话创建流程。
+//! The tab bar's new-terminal entry reuses the existing connection catalog and session creation flow.
 //!
 //! @author kongweiguang
 
@@ -6,8 +6,8 @@ use super::*;
 use kerminal_domain::connections::RemoteProtocol;
 
 impl RootView {
-    /// 菜单只携带稳定目标，执行前重查当前目录；新建入口始终创建新会话，不借用现存主机 Tab。
-    /// 本地 Profile 交给统一 resolver，远程主机继续经过既有连接准备流程。
+    /// Menus only carry stable targets and re-check the current catalog before execution; the new-terminal entry always creates a fresh session, never borrowing an existing host tab.
+    /// Local profiles go through the unified resolver, while remote hosts continue through the existing connection preparation flow.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workspace_tabs_create_event(
@@ -47,7 +47,7 @@ impl RootView {
             self.create_terminal_for_target(TerminalTargetRequest::ProfileDefaultLocal, window, cx);
             return;
         };
-        // 菜单可能来自刷新前快照；目录之外再按当前启用视图拒绝禁用协议，避免误建会话。
+        // The menu may come from a pre-refresh snapshot; beyond the catalog, disabled protocols are rejected again against the current enabled view, avoiding wrongly created sessions.
         let requested_protocol = match target {
             WorkspaceTargetRef::Ssh { .. } => Some(RemoteProtocol::Ssh),
             WorkspaceTargetRef::Telnet { .. } => Some(RemoteProtocol::Telnet),

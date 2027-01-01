@@ -1,11 +1,11 @@
-//! 验证窗口迁移时旧 atlas、最新 CPU 瓦片和失焦订阅的所有权。
+//! Verify the ownership of the old atlas, the latest CPU slice, and the blur subscriptions during the window migration process.
 //!
 //! @author kongweiguang
 
 use super::*;
 use gpui_kit::VisualTestContext;
 
-/// 每次迁移均先释放旧纹理，再重建首帧并在新窗口响应失焦。
+/// Each migration process first releases the old textures, then re-creates the first frame, and finally responds to the blur in the new window.
 #[gpui_kit::test]
 fn rdp_window_transfer_rebuilds_tiles_and_rebinds_blur(app: &mut TestAppContext) {
     let (_runtime, view, main, _) = mount(app, false);
@@ -52,7 +52,7 @@ fn rdp_window_transfer_rebuilds_tiles_and_rebinds_blur(app: &mut TestAppContext)
         view.update(app, |view, cx| {
             view.prepare_window_transfer(window, cx).unwrap()
         });
-        // gpui 0.3.0 通过 ImageAtlasCache::request_drop 延迟到下一帧不再绘制该图后才回收图集条目。
+        // gpui 0.3.0 delays the reclaiming of atlas entries until the next frame, after the image is no longer drawn through ImageAtlasCache::request_drop.
         window.draw(app).clear(app);
         assert!(!window.has_image_atlas_entry(&old));
     });
@@ -118,7 +118,7 @@ fn rdp_window_transfer_rebuilds_tiles_and_rebinds_blur(app: &mut TestAppContext)
     );
 }
 
-/// 主窗口隐藏标签时内容宿主不能暂停已转到独立窗口的瓦片处理。
+/// When the main window hides tabs, the content of the host cannot pause the processing of tiles that have been transferred to a separate window.
 #[gpui_kit::test]
 fn rdp_detached_content_ignores_main_window_visibility(app: &mut TestAppContext) {
     use crate::features::rdp::content::RdpContentFactory;

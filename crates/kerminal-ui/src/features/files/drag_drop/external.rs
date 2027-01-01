@@ -1,4 +1,4 @@
-//! 操作系统文件管理器拖入路径的检查与上传队列流程。
+//! The operating system’s file manager allows for the dragging of files into the path, as well as the processing of these files in the upload queue.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::super::{
 use crate::locale;
 
 impl FilesPane {
-    /// 操作系统路径只进入可见的远端或容器目录，并经 FileService 检查后创建上传任务。
+    /// The operating system path is only allowed to access the visible remote or container directories. After verification through FileService, a upload task will be created and executed.
     ///
     /// @author kongweiguang
     pub(in crate::features::files) fn handle_external_paths_drop(

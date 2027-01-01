@@ -1,4 +1,4 @@
-//! 外部启动目标的用户名续接、密码提示与消费者移交。
+//! Username authentication, password verification, and transfer of responsibilities to the consumer for managing external launch targets.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use crate::theme::ThemeTokens;
 use super::panel::{ConnectionsEvent, ConnectionsPanel, PendingAction};
 
 impl ConnectionsPanel {
-    /// 凭据卡片的失败/进度只写专用字段；普通面板 status 在 prompt-only 模式下不可见。
+    /// The failure/progress information in the credential card is only displayed in the dedicated fields. The normal panel status is not visible in prompt-only mode.
     ///
     /// @author kongweiguang
     fn set_external_prompt_error(&mut self, text: impl Into<gpui_kit::SharedString>) {
@@ -34,7 +34,7 @@ impl ConnectionsPanel {
         });
     }
 
-    /// 进行中消息使用普通文本色，避免用户把“正在验证”误读成失败。
+    /// For messages that are still being processed, use plain text colors. This helps prevent users from misunderstanding “verification in progress” as a failure.
     ///
     /// @author kongweiguang
     fn set_external_prompt_progress(&mut self, text: impl Into<gpui_kit::SharedString>) {
@@ -44,14 +44,14 @@ impl ConnectionsPanel {
         });
     }
 
-    /// 打开、取消、成功移交或关闭提示时清空，避免下一条请求继承上一条错误。
+    /// When the button is clicked, canceled, successfully transferred, or closed, the message will be cleared to prevent the next request from inheriting the previous errors.
     ///
     /// @author kongweiguang
     fn clear_external_prompt_message(&mut self) {
         self.external_prompt_message = None;
     }
 
-    /// 远端主机删除只在目标行仍可见时提升为模态；配置重载移除该行后不能留下不可见 modal。
+    /// The "Remote Host Deletion" option becomes a modal dialog only when the target row is still visible. If this setting is changed, the row will no longer remain visible after deletion.
     ///
     /// @author kongweiguang
     pub(super) fn host_deletion_confirmation_visible(&self) -> bool {
@@ -60,7 +60,7 @@ impl ConnectionsPanel {
             .is_some_and(|pending| self.rows.iter().any(|host| host.id == pending.host_id))
     }
 
-    /// 分组删除同样需要当前分组快照仍包含目标，避免被替换后的确认层保持不可见。
+    /// Group deletion also requires that the current group snapshot still contains the target, to avoid the confirmation layer becoming invisible after replacement.
     ///
     /// @author kongweiguang
     pub(super) fn group_deletion_confirmation_visible(&self) -> bool {
@@ -69,7 +69,7 @@ impl ConnectionsPanel {
             .is_some_and(|pending| self.groups.iter().any(|group| group.id == pending.group_id))
     }
 
-    /// Root 观察同一面板的待确认事实，把一次性认证和本地主机删除提升到全工作区 modal。
+    /// Root observes the facts to be confirmed on the same panel, and elevates one-time authentication and local host deletion to a full workspace modal.
     ///
     /// @author kongweiguang
     pub(crate) fn root_confirmation_active(&self) -> bool {
@@ -80,7 +80,7 @@ impl ConnectionsPanel {
             || self.local_hosts.pending_delete.is_some()
     }
 
-    /// 全屏 modal 先获得 Root trap 焦点；需要输入时再把焦点交给当前唯一认证字段。
+    /// The full-screen modal initially gains the focus of the Root trap component. When input is required, the focus is then transferred to the currently authenticated field.
     ///
     /// @author kongweiguang
     pub(crate) fn focus_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -98,7 +98,7 @@ impl ConnectionsPanel {
         window.focus(&focus, cx);
     }
 
-    /// Escape 只调用当前确认所有者的取消路径；删除写入中或结果未知时保留原确认快照供核对。
+    /// The Escape method only calls the cancel path of the current owner. When a write operation is in progress or the result is unknown, the original confirmed snapshot is retained for verification purposes.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -111,7 +111,7 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 保存未物化的外部请求，要求用户显式给出用户名，避免猜当前账户或注册半成品目标。
+    /// Save unprocessed external requests. It is required that users provide their usernames explicitly, to prevent guessing the current account or registering with incomplete information.
     pub fn request_external_username(
         &mut self,
         request: ExternalLaunchRequest,
@@ -184,8 +184,11 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 校验显式账号后用原解析请求续接应用路由，再交给现有密码与移交流程。
-    /// 普通账号在受理期间保留且禁止编辑，失败可直接重试；仅成功移交或取消清空，避免丢稿或串到下一请求。
+    /// After verifying the explicit account, continue the application routing using the original
+    /// parsing request. Then, proceed with the existing password and migration process. Regular
+    /// accounts will be retained during the processing period and cannot be edited. If it fails, it
+    /// can be retried directly. Only when the transfer is successful or canceled, will the data be
+    /// cleared to avoid losing any information or causing errors in the next request.
     /// @author kongweiguang
     pub(super) fn submit_external_username(
         &mut self,
@@ -246,7 +249,7 @@ impl ConnectionsPanel {
                     }
                     let outcome = service.supply_username(request, username).await?;
                     if cancellation.is_cancelled() {
-                        // 路由可能已注册临时目标；丢弃未移交结果会按 RAII 释放其 lease。
+                        // The route may already have registered temporary targets. Discarding the failed transfers will cause the leases to be released according to RAII principles.
                         drop(outcome);
                         return Err(kerminal_application::AppError::cancelled(
                             "外部连接用户名补齐已取消",
@@ -315,7 +318,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 取消用户名提示并使在途续接结果失效；请求尚未持有临时目标 lease。
+    /// Cancel the username prompt and invalidate the ongoing connection results; the request does not currently hold a temporary target lease.
     pub(super) fn cancel_external_username(
         &mut self,
         window: &mut gpui_kit::Window,
@@ -337,7 +340,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 外部目标需要密码时先收齐一次性凭据；一个未结束请求独占面板提示以免口令串到其他目标。
+    /// When external targets require a password, it’s necessary to collect all relevant credentials at once. If a request is not completed within a certain time, the panel should be locked automatically, ensuring that the password doesn’t get passed to other targets.
     pub fn request_external_target(
         &mut self,
         target: ExternalRoutedTarget,
@@ -399,7 +402,7 @@ impl ConnectionsPanel {
         self.emit_action(PendingAction::External(target), cx);
     }
 
-    /// 只有同一 SSH agent 目标可进入密码重试；面板忙时返回未受理以保留上层待处理请求。
+    /// Only targets that belong to the same SSH agent can attempt to retrieve the password. When the panel is busy, no requests are processed to free up resources for pending tasks.
     ///
     /// @author kongweiguang
     pub(crate) fn request_external_password_retry(
@@ -430,7 +433,7 @@ impl ConnectionsPanel {
         self.pending_external_password.is_some()
     }
 
-    /// 只将一次性输入交给同一外部启动服务；应用入口负责立即零化，失败时保留目标供用户重输。
+    /// Only one-time inputs are provided to the same external startup service. The application entry is responsible for immediately canceling the operation; if it fails, the target data is retained for the user to re-enter later.
     pub(super) fn submit_external_password(
         &mut self,
         window: &mut gpui_kit::Window,
@@ -527,7 +530,7 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 内存凭据提交期间不能取消，避免提交结果迟到后悄然改变仍持有的外部目标。
+    /// The submission of memory credentials cannot be canceled during the process, to avoid changes to external targets that are still in use after the submission results are delayed.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_external_password(
@@ -561,7 +564,7 @@ impl ConnectionsPanel {
     }
 }
 
-/// 输入框只接受显式、非空且无控制字符的账号名；应用用例仍重复执行业务校验。
+/// The input field only accepts explicit, non-empty account names that contain no control characters. The business validation process is still executed repeatedly for each use case.
 fn validate_external_username(value: &str) -> Result<String, kerminal_application::AppError> {
     let username = value.trim();
     if username.is_empty() || username.chars().any(char::is_control) {
@@ -572,7 +575,7 @@ fn validate_external_username(value: &str) -> Result<String, kerminal_applicatio
     Ok(username.to_owned())
 }
 
-/// 只把当前提示世代的异步结果交回界面；过期结果在此释放其 RAII 临时目标租约。
+/// Only the asynchronous results of the current generation are returned to the interface. The temporary resources associated with these results are then released using RAII mechanisms.
 fn take_current_external_username_result(
     expected_generation: u64,
     current_generation: u64,
@@ -581,7 +584,7 @@ fn take_current_external_username_result(
     (expected_generation == current_generation).then_some(result)
 }
 
-/// 判断协议和启动动作是否成对；不允许把输入转成另一协议或静默忽略参数。
+/// Determine whether the protocols and initialization actions are paired correctly. It is not allowed to convert input data into another protocol, or to simply ignore certain parameters.
 fn external_intent_supported(protocol: RemoteProtocol, intent: &ExternalLaunchIntent) -> bool {
     matches!(
         (protocol, intent),
@@ -595,8 +598,11 @@ fn external_intent_supported(protocol: RemoteProtocol, intent: &ExternalLaunchIn
     )
 }
 
-/// 显示未注册目标的显式用户名步骤；没有默认账户、保存凭据或临时连接目标可继承，卡片宽度受根 modal 视口约束。
-/// 外部用户名/密码弹框共享的卡片外壳参数，确保遮罩、排版、消息槽与动作区保持单一来源。
+/// Displays the explicit username for targets that are not registered. There is no default account,
+/// and saving credentials or making temporary connections to targets is not supported. The width of
+/// the card is limited by the root modal viewport. The parameters used in the dialog box for
+/// external usernames/passwords ensure that masking, layout, message slots, and action areas all
+/// have a consistent source.
 /// @author kongweiguang
 struct ExternalPromptModal<'a> {
     id: &'static str,
@@ -617,8 +623,9 @@ struct ExternalPromptModal<'a> {
     theme: ThemeTokens,
 }
 
-/// 绘制外部凭据确认弹框共享外壳；遮罩与宽度使用主题令牌和 `rems`，
-/// 避免用户名与密码两类提示各自复制布局或散落硬编码字号。
+/// Draw a dialog box to confirm external credentials and share it with the shell. Use theme tokens
+/// and `rems` for masking and width settings, to avoid having both username and password prompts
+/// using the same layout or scattered hardcoded font sizes.
 /// @author kongweiguang
 fn render_external_prompt_modal(
     spec: ExternalPromptModal<'_>,
@@ -721,8 +728,10 @@ fn render_external_prompt_modal(
         )
 }
 
-/// 遮罩使用应用决策层令牌，保持浅深和自定义内置色板中的一致层次。
-/// 续接期间冻结账号编辑，保留原输入供明确失败后继续；取消仍使该请求代次失效。
+/// The mask uses the application decision layer token, maintaining consistent levels with the
+/// built-in color palettes for lightness and custom colors. Account editing is frozen during the
+/// continuation process, and the original input remains available in case of a failure; canceling
+/// still renders the request generation ineffective.
 ///
 /// @author kongweiguang
 pub(super) fn render_external_username_prompt(
@@ -765,8 +774,10 @@ pub(super) fn render_external_username_prompt(
     ))
 }
 
-/// 绘制一次性密码提示并说明保存匹配分类仅用于安全提示、不继承旧 Vault 凭据；卡片宽度受根 modal 视口约束。
-/// 遮罩与同级确认共用主题令牌，不把单一主题的黑色强度写入业务视图。
+/// The one-time password prompt is displayed, and it is noted that the saved credentials are only
+/// used for security purposes and do not carry over from previous vaults. The width of the card is
+/// limited by the root modal viewport. The mask and other confirmation elements share the same
+/// theme tokens, and the dark intensity of the theme is not applied to the business view.
 ///
 /// @author kongweiguang
 pub(super) fn render_external_password_prompt(
@@ -806,7 +817,7 @@ pub(super) fn render_external_password_prompt(
     ))
 }
 
-/// 把 route classification 转成不会误示为凭据授权的本地化说明。
+/// Convert the “route classification” into a localized description that avoids misleading users regarding credentials authorization.
 pub(super) fn external_classification_text(
     classification: &ExternalTargetClassification,
 ) -> gpui_kit::SharedString {

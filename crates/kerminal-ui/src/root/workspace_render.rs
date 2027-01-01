@@ -1,4 +1,4 @@
-//! Root 使用的递归分屏渲染适配器；只消费投影并转发布局意图。
+//! The recursive split pane rendering adapter used by Root; it only consumes the projection and converts it into a layout intention.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use crate::{
     theme::ThemeTokens,
 };
 
-/// 一片叶子的只读运行态；动作只携带经 service 查询确认的 session binding。
+/// A single leaf node operates in a read-only mode; all actions involve sessions that are confirmed through service queries.
 #[derive(Clone)]
 pub(super) struct WorkspacePaneProjection {
     pub pane_id: PaneId,
@@ -46,30 +46,30 @@ pub(super) struct WorkspacePaneProjection {
     pub snapshot: Option<RenderSnapshot>,
     pub status: Option<SharedString>,
     pub is_closing: bool,
-    /// 仅未准入恢复的候选 pane 显示可取消分屏入口。
+    /// Only the candidate pane that has not been admitted can be displayed with a split pane cancel button.
     pub split_candidate_cancelable: bool,
-    /// ClosePane/CloseTab 已拥有该 pane 时禁止把同一错误状态误呈现为恢复重试。
+    /// When ClosePane/CloseTab already has the pane in its possession, it prevents the same error state from being presented as an opportunity for retry.
     pub close_operation_pending: bool,
-    /// 已收到失败回执的关闭范围；只有该范围显示“重试关闭”，在途关闭仍只显示等待占位。
+    /// The range for closing with failed receipts has been received. Only in this range will "Retry Closing" be displayed. For closures that are still in progress, only the status of "Waiting for Placeholder" will be shown.
     pub close_operation_failure: Option<CloseOperationFailureScope>,
-    /// 换代目录未确认时保持动作槽位，防止复制上一进程的目录。
+    /// When the replacement directory has not been confirmed, keep the directory in the action slot to prevent copying the directory of the previous process.
     pub split_enabled: bool,
-    /// 当前 pane 唯一的重新连接动作；稳定态来自服务观察，进行中携带同一 attempt。
+    /// The only action required for reconnection in the current pane. The stable state is derived from service observations, while ongoing operations still use the same attempt.
     pub session_action: Option<SessionActionProjection>,
-    /// 服务观察确认会话已退出或失败；正文只读，标题栏必须给出可见的重连入口。
+    /// Service observation confirms that the session has been terminated or failed. The text is read-only, and the title bar must indicate a visible way to reconnect.
     pub session_disconnected: bool,
     pub broadcast: PaneBroadcastProjection,
     pub recording: PaneRecordingProjection,
 }
 
-/// 失败关闭的精确范围决定占位动作：pane 级保留终端，tab 级保留整个标签。
+/// The precise range of failed closures determines the placeholder actions: retaining the terminal at the pane level, and retaining the entire tab at the tab level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CloseOperationFailureScope {
     Pane,
     Tab,
 }
 
-/// 只向 Root 返回需要业务处理的 pane 意图，不在渲染层创建或关闭会话。
+/// Only the pane intentions that require business processing are returned to the Root. Sessions are not created or closed at the render layer.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum WorkspaceRenderEvent {
     Pane {
@@ -80,12 +80,12 @@ pub(super) enum WorkspaceRenderEvent {
         tab_id: TabId,
         pane_id: PaneId,
     },
-    /// 已收到失败回执的 ClosePane 可被用户明确放弃；保留真实 session，只释放关闭门禁。
+    /// The ClosePane that has received a failure receipt can be explicitly abandoned by the user. The actual session remains intact, and only the gate is closed.
     KeepPane {
         tab_id: TabId,
         pane_id: PaneId,
     },
-    /// 失败 CloseTab 在任意 pane 占位上提供标签级出口，保留全部 tab/session。
+    /// Failure. CloseTab provides a tab-level exit on any placeholder, preserving all tabs/sessions.
     KeepTab {
         tab_id: TabId,
         pane_id: PaneId,
@@ -99,19 +99,19 @@ pub(super) enum WorkspaceRenderEvent {
         tab_id: TabId,
         pane_id: PaneId,
         binding: UiSessionBinding,
-        /// 手动重连携带对应 attempt_id；后台自动重连为 None。
+        /// Reconnect manually with the corresponding attempt_id; automatic reconnection in the background is set to None.
         attempt_id: Option<u64>,
     },
     CancelSplitCandidate {
         preview: SplitCandidatePreview,
     },
-    /// 页头“更多终端操作”菜单发出的动作，固定触发时的 tab 与 pane，由 Root 先聚焦确认再分发。
+    /// The actions triggered by the "More Terminal Operations" menu at the page header, including the tab and pane that are fixed to be triggered at certain times. These actions are confirmed by the Root before being distributed to other components.
     TerminalAction {
         tab_id: TabId,
         pane_id: PaneId,
         action: PaneMoreAction,
     },
-    /// 页头录制按钮发出的启停/格式/目录/记录面板动作，固定触发时的 tab 与 pane。
+    /// The Record button triggers actions such as start/stop, format selection, directory navigation, and access to the recording panel. These actions also cause the tab and pane to change accordingly when triggered.
     RecordingAction {
         tab_id: TabId,
         pane_id: PaneId,
@@ -119,7 +119,7 @@ pub(super) enum WorkspaceRenderEvent {
     },
 }
 
-/// 每个叶子的内容由 Root 按明确的 PaneId、SessionId 和快照创建。
+/// The content of each leaf is created by Root using specific PaneId, SessionId, and snapshot.
 type PaneContentRenderer = dyn for<'a> Fn(
         &WorkspacePaneProjection,
         Option<SplitCandidateProbeContext>,
@@ -128,21 +128,21 @@ type PaneContentRenderer = dyn for<'a> Fn(
     ) -> AnyElement
     + 'static;
 
-/// 将 pane 内重试按钮发送回 WorkspaceRender，而不让叶子访问 Root 服务。
+/// Send the retry button from the pane back to WorkspaceRender, so that leaf nodes cannot access the Root service.
 type RetryEmitter = dyn for<'a> Fn(TabId, PaneId, &mut Context<'a, WorkspacePanes>) + 'static;
 
-/// 把显式重连动作返回 Root；视图只携带实时服务查询得到的身份绑定。
+/// Return the explicit reconnection action to Root; the view only carries the identity bindings obtained from real-time service queries.
 type ReconnectEmitter =
     dyn for<'a> Fn(WorkspaceRenderEvent, &mut Context<'a, WorkspacePanes>) + 'static;
 
-/// 候选身份、来源测量与交互锁作为同批只读投影传递，避免更新调用遗漏或串用旧帧。
+/// Candidates, source measurements, and interactive locks are all processed as read-only projections within the same batch. This ensures that updates are not missed, and old frames are not used repeatedly.
 pub(super) struct SplitCandidateRenderContext {
     pub preview: Option<SplitCandidatePreview>,
     pub source_bounds: Option<(u64, Bounds<Pixels>)>,
     pub interaction_locked: bool,
 }
 
-/// 布局、会话和锚定弹层来自同一次 Root 快照，创建与刷新共用整批投影以免遗漏身份。
+/// The layout, session, and anchored popovers originate from the same root snapshot. Creating and refreshing them share the same batch of projections to avoid missing any identities.
 pub(super) struct WorkspaceRenderProjection {
     pub layout: TerminalLayoutNode,
     pub focused_pane: PaneId,
@@ -151,7 +151,7 @@ pub(super) struct WorkspaceRenderProjection {
     pub host_picker: Option<HostPickerPopoverProjection>,
 }
 
-/// 将根布局与每 pane 的只读数据接到既有 WorkspacePanes，不复制递归 split 或 resize 逻辑。
+/// Connect the root layout and the read-only data of each pane to the existing WorkspacePanes. Do not replicate the recursive split or resize logic.
 pub(super) struct WorkspaceRender {
     tab_id: TabId,
     projections: Rc<RefCell<ProjectionIndex>>,
@@ -166,8 +166,10 @@ pub(super) struct WorkspaceRender {
 impl EventEmitter<WorkspaceRenderEvent> for WorkspaceRender {}
 
 impl WorkspaceRender {
-    /// 创建稳定的 pane 事件桥；标题、分屏可用性和内容共用同一投影，避免旧目录帧留下可操作入口。
-    /// 候选上下文按批传递，持久 pane Entity 保留焦点与布局身份。
+    /// Create a stable pane event bridge; the title, split pane functionality, and content share
+    /// the same projection, avoiding any operational entrances left by old directory frames.
+    /// Candidate contexts are transferred in batches, and persistent pane entities retain their
+    /// focus and layout identity.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -360,7 +362,7 @@ impl WorkspaceRender {
         }
     }
 
-    /// 候选上下文与布局一起替换；保留 pane Entity，避免快照刷新重置 resizer 或错配测量。
+    /// The candidate context is replaced together with the layout. The pane entity is retained to avoid resetting the resizer or causing misalignment during snapshot refresh.
     pub(super) fn set_projection(
         &mut self,
         projection: WorkspaceRenderProjection,
@@ -389,7 +391,7 @@ impl WorkspaceRender {
         cx.notify();
     }
 
-    /// 临时终端绘制状态改变时唤醒持有 Canvas 的 pane 实体，避免只重绘外层 Root。
+    /// When the state of the temporary terminal changes, the pane entity holding the Canvas will be awakened, preventing only the outer layer from being redrawn.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pane_contents(&mut self, cx: &mut Context<Self>) {
@@ -397,7 +399,7 @@ impl WorkspaceRender {
             .update(cx, |panes, cx| panes.invalidate_pane_contents(cx));
     }
 
-    /// 在标签自身的 pane 视图内切换临时放大，不修改 reducer 或持久化快照。
+    /// Switch the temporary zoom in within the pane view of the tag itself, without modifying the reducer or persisting the snapshot.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_pane_zoom(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) -> bool {
@@ -405,7 +407,7 @@ impl WorkspaceRender {
             .update(cx, |panes, cx| panes.toggle_pane_zoom(pane_id, cx))
     }
 
-    /// 仅在 reducer 接受键盘比例后刷新控件缓存，普通拖拽仍保留原生状态。
+    /// The control's cache is only refreshed after the reduction factor is received via the keyboard. For normal dragging operations, the original state remains intact.
     ///
     /// @author kongweiguang
     pub(super) fn reset_resizable_after_keyboard(&mut self, cx: &mut Context<Self>) {
@@ -413,7 +415,7 @@ impl WorkspaceRender {
             .update(cx, |panes, cx| panes.reset_resizable_after_keyboard(cx));
     }
 
-    /// Root 在变更 topology 前读取 source 的同代真实 slot Bounds，供 candidate resizer 首帧定尺寸。
+    /// Before changing the topology, Root reads the actual slot bounds of the source device, which are used by the candidate resizer to determine the size of the first frame.
     ///
     /// @author kongweiguang
     pub(super) fn measured_pane_bounds(
@@ -424,7 +426,7 @@ impl WorkspaceRender {
         self.panes.read(cx).measured_pane_bounds(pane_id)
     }
 
-    /// 对 deferred measurement 做精确候选和布局代次比对，避免仅凭新 pane ID 接受迟到帧。
+    /// Perform precise candidate selection and layout generation comparisons for deferred measurements, to avoid accepting late frames based solely on the new pane ID.
     ///
     /// @author kongweiguang
     pub(super) fn split_candidate_matches(
@@ -440,7 +442,7 @@ impl WorkspaceRender {
 }
 
 impl Render for WorkspaceRender {
-    /// 同步展示投影提示；分屏画布与占位状态各自绘制唯一一层表面，中间容器保持透明不重复累加。
+    /// Synchronously display projection prompts; the split pane and placeholder states each draw a unique surface, while the intermediate container remains transparent without any duplicate accumulation.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -474,7 +476,7 @@ impl Render for WorkspaceRender {
     }
 }
 
-/// 把 layout 和运行态列表按 PaneId 建立一一映射；重复或多余数据不得误画到其他叶子。
+/// Map the layout and running state lists to their corresponding PaneIds. Any duplicate or redundant data should not be assigned to other leaf nodes.
 struct ProjectionIndex {
     by_pane: BTreeMap<PaneId, WorkspacePaneProjection>,
     expected: BTreeSet<PaneId>,
@@ -486,7 +488,7 @@ struct ProjectionIndex {
 }
 
 impl ProjectionIndex {
-    /// 丢弃重复与非布局成员，防止列表顺序变化把旧 session 快照画进错误 pane。
+    /// Discard duplicate entries and those that do not belong to any layout, to prevent changes in the list order. Do not include old session snapshots in the error pane.
     fn build(
         layout: &TerminalLayoutNode,
         focused_pane: &PaneId,
@@ -531,7 +533,7 @@ impl ProjectionIndex {
         }
     }
 
-    /// 检查 Root 投影与当前布局是否完整，异常时提示用户而不猜测缺失资源。
+    /// Check whether the root projection and the current layout are complete. If there are any abnormalities, notify the user instead of guessing about missing resources.
     fn has_issues(&self) -> bool {
         !self.layout_valid
             || !self.focus_valid
@@ -540,7 +542,7 @@ impl ProjectionIndex {
             || self.unexpected_count != 0
     }
 
-    /// 查找与叶子身份精确关联的投影；未知或歧义项按失败状态呈现。
+    /// Search for projections that are precisely associated with the “leaf” identity. Unknown or ambiguous items will be reported as failed.
     ///
     /// @author kongweiguang
     fn lookup(&self, pane_id: &PaneId) -> Result<WorkspacePaneProjection, ProjectionLookupError> {
@@ -557,7 +559,7 @@ impl ProjectionIndex {
     }
 }
 
-/// 查询错误区分重复身份与尚未到达的数据；成功投影由 Result 的 Ok 携带，避免人为的大枚举。
+/// The query mechanism distinguishes between duplicate identities and data that has not yet been processed. Successful projections are indicated by the “Ok” status in the Result object, thereby avoiding unnecessary manual processing of large amounts of data.
 ///
 /// @author kongweiguang
 enum ProjectionLookupError {
@@ -565,9 +567,9 @@ enum ProjectionLookupError {
     Duplicate,
 }
 
-/// 将服务观察折叠到标题栏唯一“重新连接”槽位；进行中同槽位转为取消。
+/// Fold the service observation into a single “Reconnect” slot in the title bar; convert ongoing tasks in the same slot to cancel.
 ///
-/// 手动重连与后台自动重连均允许取消；取消收尾或非可取消的启动态只显示忙碌。
+/// Both manual reconnection and automatic reconnection in the background allow cancellation. Only those cleanup tasks that cannot be canceled will be displayed as being busy.
 ///
 /// @author kongweiguang
 fn pane_session_action_projection(
@@ -592,7 +594,7 @@ fn pane_session_action_projection(
     })
 }
 
-/// 点击回执必须对应当前渲染批次与 attempt，防止旧动作穿透到后续连接。
+/// Clicking the receipt must correspond to the current render batch and attempt, to prevent old actions from affecting subsequent connections.
 ///
 /// @author kongweiguang
 fn validated_pane_session_action(
@@ -622,7 +624,7 @@ fn validated_pane_session_action(
     }
 }
 
-/// 只有真实会话 ID 与同 ID 的终端快照配对时，Root 才能绘制该 pane 的交互画布。
+/// Only when the real session ID is paired with the terminal snapshot of the same ID, can Root draw the interaction canvas for that pane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PaneSurfaceState {
     Ready,
@@ -632,8 +634,10 @@ enum PaneSurfaceState {
     Closing,
 }
 
-/// status 在 surface 分类中代表失败；未准入 Pending 只应走 Restoring 文案与测量，不生成伪错误。
-/// 已记录的真实错误和失败/关闭兜底仍保留，不能为启动探针而吞掉资源失败。
+/// In the surface category, "status" represents failure; "Pending without admission" should only
+/// undergo Restoring and measurement processes, without generating false errors. Any recorded real
+/// errors, failures, or closures that are marked as fallback should be retained, and resources
+/// should not be wasted to start the probe.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_pane_projection_status(
@@ -656,14 +660,14 @@ pub(super) fn workspace_pane_projection_status(
     })
 }
 
-/// 只有仍在执行的关闭才覆盖 pane 文案；CloseFailed 必须保留失败原因与重试提示。
+/// Only those close operations that are still ongoing will have their messages displayed. The “CloseFailed” status must still include information about the failure reasons and hints for retrying.
 ///
 /// @author kongweiguang
 pub(super) const fn workspace_pane_is_closing(phase: Option<RuntimePanePhase>) -> bool {
     matches!(phase, Some(RuntimePanePhase::Closing))
 }
 
-/// 关闭中的临时提示可覆盖状态；失败态必须显示保留的错误与重试说明。
+/// Temporary prompts that are disabled can be overridden; in case of failures, it’s necessary to display any remaining errors and instructions for retrying.
 ///
 /// @author kongweiguang
 fn workspace_pane_status_banner(
@@ -677,7 +681,7 @@ fn workspace_pane_status_banner(
     }
 }
 
-/// 根据可见资源状态分类面板，避免显示其他会话的迟到快照或伪造重试完成态。
+/// Based on the visible resource status classification panel, it is necessary to avoid displaying late snapshots or fake retry completion states from other sessions.
 fn pane_surface_state(projection: &WorkspacePaneProjection) -> PaneSurfaceState {
     classify_surface_state(
         projection.session_id.as_ref(),
@@ -690,7 +694,7 @@ fn pane_surface_state(projection: &WorkspacePaneProjection) -> PaneSurfaceState 
     )
 }
 
-/// 纯状态转换供渲染和单测共用；关闭状态优先于快照，身份不匹配不得显示。
+/// The pure state transition is shared for render and unit testing purposes. The closed state takes precedence over the snapshot, and displays should not be shown if the identities do not match.
 fn classify_surface_state(
     session_id: Option<&SessionId>,
     snapshot_session_id: Option<&SessionId>,
@@ -710,7 +714,7 @@ fn classify_surface_state(
     }
 }
 
-/// 同一组 `WorkspacePanes` 共享渲染依赖，避免每个 pane 重复传递整组上下文。
+/// The same group of `WorkspacePanes` shares rendering dependencies, avoiding the need to repeatedly pass the entire context for each pane.
 ///
 /// @author kongweiguang
 struct PaneProjectionContext {
@@ -721,7 +725,7 @@ struct PaneProjectionContext {
     reconnect_emitter: Rc<ReconnectEmitter>,
 }
 
-/// 以精确 pane 投影绘制 Root 注入的 canvas；关闭操作拥有的失败必须先停在占位层，避免复用成恢复或候选测量。
+/// The canvas injected by Root is drawn using the precise pane projection method. Any failures in the closing operation must be stopped at the placeholder layer to prevent reusing it for recovery or candidate measurements.
 ///
 /// @author kongweiguang
 fn render_pane_projection(
@@ -770,8 +774,10 @@ fn render_pane_projection(
     };
 
     if close_operation_blocks_retry_or_measurement(&projection, probe_context.is_some()) {
-        // 失败 ClosePane/CloseTab 显示真实失败原因并同时提供“重试关闭”和保留出口；
-        // 仍在途的关闭没有失败回执，继续保持不可重试的等待占位。
+        // Failure. Show the actual reason for the failure, and provide options for "retrying the
+        // closure" or keeping the exit option available. Closures that are still in progress do not
+        // have a failure report, so they continue to wait in a non-retryable state as a
+        // placeholder.
         let message = projection.status.clone().unwrap_or_else(|| {
             crate::locale::text(
                 "此分屏仍由关闭操作处理，请从关闭/清理入口继续。",
@@ -845,16 +851,21 @@ fn render_pane_projection(
                 cx,
             );
         }
-        // 失败候选可能已保留 session/orphan；此时必须显示运行态的真实失败原因，
-        // 不能继续用“正在校验”覆盖用户已经看到的错误。
+        // Failed candidates may still have retained their session IDs or be in an orphaned state.
+        // In such cases, it’s essential to clearly indicate the actual reasons for the failures. We
+        // cannot continue using the “verifying” status to conceal the errors that users have
+        // already seen.
         let message = projection.status.clone().unwrap_or_else(|| {
             crate::locale::text(
                 "正在校验分屏布局；持续未完成时可取消后重试。",
                 "Checking the split layout; cancel and retry if it does not finish.",
             )
         });
-        // 无论测量是否已经准入，待创建分屏都必须留一个可见出口：未准入直接撤销候选，
-        // 已准入则走正常关闭入口，由 Root 取消在途创建并等待清理回执，避免占位页无法收尾。
+        // Regardless of whether the measurement has been admitted or not, a visible exit must be
+        // left when creating a split pane: for those that have not been admitted, the candidate
+        // should be immediately canceled; for those that have been admitted, the entrance should be
+        // closed normally. The Root will cancel the ongoing creation and wait for the cleanup
+        // receipt to ensure that placeholder pages can be properly cleaned up.
         let cancel = Some(PlaceholderCancel {
             pane_id: pane_id.clone(),
             preview: probe_context.preview.clone(),
@@ -938,8 +949,10 @@ fn render_pane_projection(
     }
 }
 
-/// 关闭操作拥有失败 pane 时禁止恢复重试；候选测量也不能在关闭 owner 未收敛时启动。
-/// 已收到失败回执的关闭即使仍保留 session/快照也进入失败占位，否则重试/保留动作会被正常终端正文遮住。
+/// When the close operation has a failure pane, recovery retries are prohibited; candidate
+/// measurements cannot be initiated when the owner has not converged. Closes that have received
+/// failure receipts will enter the placeholder state even if the session/snapshot is still
+/// retained. Otherwise, retry/reservation actions will be obscured by the normal terminal text.
 ///
 /// @author kongweiguang
 fn close_operation_blocks_retry_or_measurement(
@@ -952,7 +965,7 @@ fn close_operation_blocks_retry_or_measurement(
             || pane_surface_state(projection) == PaneSurfaceState::Failed)
 }
 
-/// 将关闭操作与 pane 精确关联，避免它的暂态失败覆盖成另一个恢复/分屏操作。
+/// Precisely associate the shutdown operation with the split pane to avoid its transient failure overwriting another recovery/split pane operation.
 ///
 /// @author kongweiguang
 pub(super) fn close_operation_targets_pane(
@@ -971,7 +984,7 @@ pub(super) fn close_operation_targets_pane(
     }
 }
 
-/// 失败关闭按 pane 归属决定保留范围；仍在途的关闭没有失败回执，不能显示放弃入口。
+/// Failed closures are retained based on the pane to which they belong. Closures that are still in progress do not have any failure notifications, so there is no way to display an exit option for such closures.
 ///
 /// @author kongweiguang
 pub(super) fn close_operation_failure_scope(
@@ -995,7 +1008,7 @@ pub(super) fn close_operation_failure_scope(
     }
 }
 
-/// 只给失败的真实恢复或分屏创建重试；Close owner 必须沿关闭/清理入口收敛。
+/// Only retry the actual recovery or split pane creation in case of failure; the Close owner must converge along the close/cleanup path.
 ///
 /// @author kongweiguang
 fn candidate_retry_pane(
@@ -1004,13 +1017,13 @@ fn candidate_retry_pane(
 ) -> Option<PaneId> {
     (projection.pane_id == *candidate_pane_id
         && !projection.close_operation_pending
-        // 已保留 session/orphan 的候选只能关闭回收，重试恢复会绕过真实资源状态。
+        // The candidates that have been retained in the session/orphan category can only be closed and reclaimed. Retrying to restore them will bypass the actual resource status.
         && projection.session_id.is_none()
         && pane_surface_state(projection) == PaneSurfaceState::Failed)
         .then(|| candidate_pane_id.clone())
 }
 
-/// 给有效的单 pane 数据委托给 Root；会话状态只使用窄标题栏操作，不额外占用终端正文。
+/// Assign valid single-pane data to Root; session status is managed using a narrow title bar, without consuming additional terminal space.
 ///
 /// @author kongweiguang
 fn render_ready_pane(
@@ -1049,7 +1062,7 @@ fn render_ready_pane(
         .into_any_element()
 }
 
-/// 待创建分屏的退出动作；决定是撤销未准入候选还是走关闭入口取消在途创建。
+/// The exit action for the split pane is pending creation. It needs to be decided whether to cancel the unadmitted candidates or close the entrance and cancel the ongoing creation.
 ///
 /// @author kongweiguang
 struct PlaceholderCancel<'a> {
@@ -1059,7 +1072,7 @@ struct PlaceholderCancel<'a> {
     emitter: &'a Rc<ReconnectEmitter>,
 }
 
-/// 将测量状态卡、候选身份与取消事件桥成组传递，避免拆分参数后发生目标串用。
+/// Group together the measurement status cards, candidate identities, and cancel events to avoid splitting parameters, which could lead to issues with the target string.
 ///
 /// @author kongweiguang
 struct PlaceholderProbePresentation<'a> {
@@ -1070,7 +1083,7 @@ struct PlaceholderProbePresentation<'a> {
     retry_emitter: &'a Rc<RetryEmitter>,
 }
 
-/// 按统一展示上下文渲染惰性测量画布及其可选的精确取消动作。
+/// Cancel the context-render rendering inertia measurement canvas and its optional precise cancellation actions.
 ///
 /// @author kongweiguang
 fn render_placeholder_with_probe(
@@ -1105,7 +1118,7 @@ fn render_placeholder_with_probe(
     body.into_any_element()
 }
 
-/// 失败关闭占位的一组不可变输入，避免渲染函数参数过多并与测量占位保持同构。
+/// Failed to close the placeholder for a set of immutable inputs. This prevents excessive parameters in the render function and maintains isomorphism with the measured placeholders.
 struct PlaceholderCloseFailure<'a> {
     pane_id: &'a PaneId,
     message: SharedString,
@@ -1115,8 +1128,10 @@ struct PlaceholderCloseFailure<'a> {
     event_emitter: &'a Rc<ReconnectEmitter>,
 }
 
-/// 失败关闭占位必须同时给出“重试关闭”和真实的保留出口；用户不能被持续失败锁在无法保存/新建的状态。
-/// 保留动作只发事件，不在这里触碰 controller 或 session。
+/// When the placeholder fails to close, both "retry to close" and the actual retention action must
+/// be provided simultaneously. Users should not be left locked in a state where they cannot save or
+/// create new items due to repeated failures. The retention action only generates events; it does
+/// not involve touching the controller or session.
 ///
 /// @author kongweiguang
 fn render_close_failure_placeholder(
@@ -1188,7 +1203,7 @@ fn render_close_failure_placeholder(
         .into_any_element()
 }
 
-/// 占位卡片公共布局输入；测量取消按钮与普通重试共用同一组参数，避免长参数列表。
+/// The placeholder card's public layout is entered here; the cancel button for measurement shares the same set of parameters as the regular retry function, to avoid long parameter lists.
 struct PlaceholderBody<'a> {
     pane_id: &'a PaneId,
     message: SharedString,
@@ -1198,8 +1213,10 @@ struct PlaceholderBody<'a> {
     retry_emitter: &'a Rc<RetryEmitter>,
 }
 
-/// 缺失或失败状态占据真实 pane 边界；背景沿用 workspace 材料以免遮住根 underlay。
-/// 仅在目标仍可恢复时发布重试意图。
+/// Missing or failed states are indicated by markings along the boundaries of the actual panel. The
+/// background uses the same materials as those in the workspace, so that they don’t cover up the
+/// underlying structure. The intention to retry is only announced when it’s still possible to
+/// recover from the situation.
 ///
 /// @author kongweiguang
 fn render_placeholder(
@@ -1225,7 +1242,7 @@ fn render_placeholder(
     )
 }
 
-/// 占位卡片公共布局；测量取消按钮紧随居中说明文字渲染，避免固定在底部时被右下角提示浮层遮挡。
+/// The placeholder card has a default layout. The cancel button for measurement is positioned right next to the centered description text, so that it doesn’t get obscured by the floating layer in the bottom right corner when it’s fixed at the bottom.
 ///
 /// @author kongweiguang
 fn render_placeholder_body(
@@ -1284,7 +1301,7 @@ fn render_placeholder_body(
                         preview: cancel.preview.clone(),
                     }
                 } else {
-                    // 已准入的创建必须经关闭入口取消，Root 才能收回在途资源并保留关闭意图。
+                    // The creation of admitted resources must be canceled by closing the entrance. Only the Root can reclaim the resources in transit and retain the intention to close it.
                     WorkspaceRenderEvent::Pane {
                         tab_id: tab_id.clone(),
                         event: WorkspacePaneEvent::Close(cancel.pane_id.clone()),

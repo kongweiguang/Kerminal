@@ -1,11 +1,11 @@
-//! 左栏容器请求的目标和导航身份回归。
+//! The targets and navigation identities for the requests in the left-hand column have regressed.
 //!
 //! @author kongweiguang
 
 use super::*;
 use kerminal_domain::sessions::{SshInitialCommand, SshSessionTarget};
 
-/// 多个同宿主 pane 不能按遍历顺序猜选；活动 pane 是用户已明确选定的目标。
+/// Multiple panes belonging to the same host cannot be selected in a sequential manner; the active pane is the target that the user has explicitly chosen.
 /// @author kongweiguang
 #[test]
 fn existing_host_pane_requires_unique_or_current_target() {
@@ -39,7 +39,7 @@ fn existing_host_pane_requires_unique_or_current_target() {
     );
 }
 
-/// 请求身份、导航代次与 SSH host 均要精确匹配，旧回执及单次命令不能续接容器面板。
+/// The requested identity, navigation generation, and SSH host must all match exactly. Old receipts and single commands cannot be used to continue the container panel.
 /// @author kongweiguang
 #[test]
 fn preflight_rejects_stale_or_different_connection_intents() {

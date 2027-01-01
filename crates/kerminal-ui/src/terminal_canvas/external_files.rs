@@ -1,4 +1,4 @@
-//! 画布文件落放的会话绑定与 shell 转义边界。
+//! Session binding and shell escaping boundaries for file drops onto the canvas.
 //!
 //! @author kongweiguang
 
@@ -14,18 +14,21 @@ use kerminal_terminal::input::TerminalInputEvent;
 
 use crate::root::pane_input::PaneTerminalInputHandler;
 
-/// 远端处理器接收原始本地路径和固定 binding；执行前由宿主复核会话代次并负责上传或远端动作。
+/// The remote handler receives the raw local path and the pinned binding; before execution the host re-verifies the session generation and performs the upload or remote action.
 pub(crate) type RemoteFileDropCallback =
     Arc<dyn Fn(&ExternalPaths, &UiSessionBinding, &mut Window, &mut App) + 'static>;
 
-/// 必须由宿主提供已确认的本地 shell 方言或远端处理器；不能根据操作系统猜测 shell。
-#[allow(dead_code, reason = "由后续工作区接入真实会话方言和 SSH 落放菜单")]
+/// The host must provide a confirmed local shell dialect or a remote handler; the shell must never be guessed from the operating system.
+#[allow(
+    dead_code,
+    reason = "wired to real session dialects and the SSH drop menu by follow-up workspace work"
+)]
 pub(crate) enum ExternalFileDropHandler {
     Local(RemoteShellDialect),
     Remote(RemoteFileDropCallback),
 }
 
-/// 输入失效与路径编码失败分开返回，调用方须给用户可见反馈。
+/// Input invalidation and path encoding failure are returned separately; callers must surface visible feedback to the user.
 #[derive(Debug)]
 pub(crate) enum ExternalFileDropError {
     Unavailable,
@@ -33,7 +36,7 @@ pub(crate) enum ExternalFileDropError {
 }
 
 impl ExternalFileDropError {
-    /// 不回显本地文件名，避免把敏感路径带入状态栏。
+    /// Does not echo local file names back, avoiding sensitive paths in the status bar.
     ///
     /// @author kongweiguang
     pub(crate) fn message(&self) -> &'static str {
@@ -52,7 +55,7 @@ impl ExternalFileDropError {
     }
 }
 
-/// 只有调用方确认目标为本地 shell 后才能调用；复用剪贴板编码与 pane 固定 binding。
+/// May only be called after the caller has confirmed the target is a local shell; reuses clipboard encoding and the pane-pinned binding.
 ///
 /// @author kongweiguang
 pub(crate) fn paste_external_files(

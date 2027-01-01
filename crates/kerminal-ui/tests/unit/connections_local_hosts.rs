@@ -1,4 +1,4 @@
-//! 持久本地主机字段投影与输入解析的无窗口回归。
+//! A persistent local host field projection, combined with a windowless regression derived from the input parsing.
 //!
 //! @author kongweiguang
 
@@ -51,7 +51,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::panel::ConnectionsPanel;
 
-/// 列表与编辑器必须保留主机自己的身份与配置，只有编辑器读回才携带环境值。
+/// The list and editor must retain the host’s identity and configuration. Only the editor carries the environment values when reading them back.
 /// @author kongweiguang
 #[test]
 fn local_host_projection_keeps_host_identity_and_explicit_environment() {
@@ -84,7 +84,7 @@ fn local_host_projection_keeps_host_identity_and_explicit_environment() {
     assert_eq!(draft.args, vec!["-NoLogo"]);
 }
 
-/// 候选经可逆格式投影后保留空参数和多行参数，同时拒绝 OS 不可启动的空字符。
+/// After being projected in a reversible format, the candidate parameters can retain empty parameters and multiple-line parameters. Additionally, any characters that cannot be recognized by the operating system are rejected.
 /// @author kongweiguang
 #[test]
 fn local_shell_candidate_fields_preserve_special_argv_and_reject_nulls() {
@@ -140,7 +140,7 @@ fn local_shell_candidate_fields_preserve_special_argv_and_reject_nulls() {
     assert!(local_shell_candidate_fields(&null_argument).is_err());
 }
 
-/// 共享可执行文件的开发者环境以 argv 区分，不能把其他参数变体显示为已选中。
+/// The developer environment used to share executable files is distinguished by the argv parameter. Other variations of parameters cannot be selected as valid options.
 /// @author kongweiguang
 #[test]
 fn shell_candidate_selection_matches_program_and_arguments() {
@@ -176,7 +176,7 @@ fn shell_candidate_selection_matches_program_and_arguments() {
     ));
 }
 
-/// Shell 扫描的空结果、失败与取消使用不同状态，且失败不得丢掉上次可用候选。
+/// The empty results, failures, and cancellations scanned by Shell use different statuses, and failed results should not be discarded along with previously available candidates.
 /// @author kongweiguang
 #[test]
 fn local_shell_discovery_distinguishes_empty_failure_and_cancellation() {
@@ -215,7 +215,7 @@ fn local_shell_discovery_distinguishes_empty_failure_and_cancellation() {
     assert!(state.shell_discovery_error.is_none());
 }
 
-/// 取消会停止当前 adapter token 并使在途 generation 失效，但保留已扫描候选。
+/// Canceling will stop the current adapter token and invalidate the ongoing generation process. However, the scanned candidates will remain intact.
 /// @author kongweiguang
 #[test]
 fn cancelling_local_shell_discovery_invalidates_the_request_and_keeps_candidates() {
@@ -246,7 +246,7 @@ fn cancelling_local_shell_discovery_invalidates_the_request_and_keeps_candidates
     assert_eq!(state.shell_candidates.len(), 1);
 }
 
-/// 零参数 Shell 候选被显式选择后，迟到的系统默认目标不得再补入其它 Shell 的参数。
+/// After the zero-parameter shells are explicitly selected, any remaining parameters for other shells cannot be added to the system’s default targets.
 /// @author kongweiguang
 #[test]
 fn explicit_zero_argument_shell_choice_rejects_a_late_default_target_projection() {
@@ -289,7 +289,7 @@ fn explicit_zero_argument_shell_choice_rejects_a_late_default_target_projection(
     assert!(!state.accepts_default_target_generation(stale_generation));
 }
 
-/// 给每个本地主机字段构造一致的原始输入快照，验证默认值异步到达时的保护规则。
+/// Construct a consistent original input snapshot for each local host field, and verify the protection rules when default values are delivered asynchronously.
 fn baseline(name: &str, shell: &str, cwd: &str, args: &str, env: &str) -> LocalHostInputBaseline {
     LocalHostInputBaseline {
         name: name.to_owned(),
@@ -302,7 +302,7 @@ fn baseline(name: &str, shell: &str, cwd: &str, args: &str, env: &str) -> LocalH
 }
 
 #[test]
-/// 默认目标晚于参数编辑时，不另换 Shell 造成命令混用；目录和环境仍按各自基线保护。
+/// By default, the target time is later than the time specified during parameter editing. This prevents any confusion regarding which shell should be used for executing commands. The directories and environments continue to be protected according to their respective baselines.
 /// @author kongweiguang
 fn late_default_result_only_projects_fields_unchanged_since_editor_opened() {
     let original = baseline("本地主机", "", "", "", "");
@@ -328,7 +328,7 @@ fn late_default_result_only_projects_fields_unchanged_since_editor_opened() {
     assert_ne!(current.name, original.name);
 }
 
-/// 手动输入和文件选择都只改程序字段；默认及主动 Profile 回执均不得把其它 Shell 参数混入。
+/// Both manual input and file selection only affect the program’s parameters. By default, no other shell parameters should be mixed into the results of the Profile retrieval process.
 /// @author kongweiguang
 #[test]
 fn late_profile_command_projection_keeps_program_and_arguments_together() {
@@ -355,7 +355,7 @@ fn late_profile_command_projection_keeps_program_and_arguments_together() {
 }
 
 #[test]
-/// 未触碰的字段均可按平台默认值填充，保持多行参数及环境变量的原始语义。
+/// Fields that have not been touched can be filled in with the default values of the platform. This ensures that multi-line parameters and environment variables maintain their original meanings.
 fn untouched_default_fields_are_all_projected() {
     let original = baseline("Local", "", "", "", "");
     let projection = project_untouched_local_defaults(
@@ -375,7 +375,7 @@ fn untouched_default_fields_are_all_projected() {
     assert_eq!(projection.env.as_deref(), Some("TERM=xterm"));
 }
 
-/// 显式恢复覆盖请求时已有字段，但不覆盖请求发出后用户继续编辑的值。
+/// When explicitly restoring overwritten fields, only those fields that exist at the time of the restore operation will be preserved. However, any values that the user has continued to edit after the restore operation will not be overwritten.
 /// @author kongweiguang
 #[test]
 fn explicit_default_request_overrides_prior_values_and_preserves_later_edits() {
@@ -411,7 +411,7 @@ fn explicit_default_request_overrides_prior_values_and_preserves_later_edits() {
 }
 
 #[test]
-/// 空编辑区表达零参数，显式空行保持兼容，引用项可明确表达单个空参数。
+/// An empty editing area represents zero parameters. Explicit blank lines are used to maintain compatibility. Reference items can explicitly indicate the presence of single empty parameters.
 fn argument_lines_preserve_explicit_empty_arguments() {
     assert_eq!(parse_profile_arguments("").unwrap(), Vec::<String>::new());
     assert_eq!(
@@ -423,7 +423,7 @@ fn argument_lines_preserve_explicit_empty_arguments() {
 }
 
 #[test]
-/// 环境变量以首个等号拆分，值可继续包含等号，空行忽略且重复键拒绝。
+/// Environment variables are separated by equal signs. Values can continue after the equal sign. Empty lines are ignored, and duplicate keys are rejected.
 fn environment_lines_split_once_and_reject_duplicate_keys() {
     let values = parse_profile_environment("TOKEN=a=b=c\n\nTERM=xterm").unwrap();
     assert_eq!(values.get("TOKEN").map(String::as_str), Some("a=b=c"));
@@ -432,7 +432,7 @@ fn environment_lines_split_once_and_reject_duplicate_keys() {
     assert!(parse_profile_environment("DUP=first\nDUP=second").is_err());
 }
 
-/// 值内换行和等号不得生成新变量；既有合法键的空白和引号也不能在改名保存时改变。
+/// In this context, line breaks within the value and equal signs must not be used to create new variables. Also, spaces or quotes surrounding existing keys cannot be changed during the renaming process.
 /// @author kongweiguang
 #[test]
 fn environment_text_roundtrip_keeps_multiline_values_and_exact_keys() {
@@ -454,7 +454,7 @@ fn environment_text_roundtrip_keeps_multiline_values_and_exact_keys() {
     assert!(parse_profile_environment("KEY=bad\0value").is_err());
 }
 
-/// 生产编辑器仅改名称时须保留单空参数和多行参数/环境，不依赖纯编解码测试相互抵消。
+/// When the production editor only changes the name, it is necessary to maintain both single and multiple parameters, as well as environment-related settings. The system does not rely on pure encoding/decoding tests to cancel out each other’s effects.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn renaming_local_editor_preserves_typed_arguments_and_environment(app: &mut TestAppContext) {
@@ -495,7 +495,7 @@ fn renaming_local_editor_preserves_typed_arguments_and_environment(app: &mut Tes
     }
 }
 
-/// 两种列表的格式错误由生产保存入口定位到各自字段，且不能进入仓储写入。
+/// There are errors in the format of both types of lists. The locations of these entries need to be corrected, and they cannot be stored in the warehouse for further processing.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_list_syntax_errors_focus_their_own_field(app: &mut TestAppContext) {
@@ -533,7 +533,7 @@ fn local_list_syntax_errors_focus_their_own_field(app: &mut TestAppContext) {
     });
 }
 
-/// Profile 校验只聚焦已知字段，复合参数限制按原始启动参数决定聚焦终端页的哪一项。
+/// The profile verification only focuses on known fields. The selection of which terminal page to focus on is determined by the original startup parameters for composite parameters.
 /// @author kongweiguang
 #[test]
 fn local_profile_validation_targets_properties_or_terminal_fields() {
@@ -568,7 +568,7 @@ fn local_profile_validation_targets_properties_or_terminal_fields() {
 }
 
 #[test]
-/// 创建与复制没有 revision，因此即使 pristine 也必须保存；干净编辑则不应制造无效写入。
+/// Creating and copying operations do not involve any revisions, so even if the results are “pristine”, they still need to be saved. Clean editing, on the other hand, should avoid creating invalid entries.
 fn create_and_duplicate_need_save_without_raw_edits_but_clean_edit_does_not() {
     let revision = ConfigRevision::from_sha256("revision".to_owned());
 
@@ -578,7 +578,7 @@ fn create_and_duplicate_need_save_without_raw_edits_but_clean_edit_does_not() {
     assert!(local_host_needs_save(Some(&revision), true));
 }
 
-/// 主机新校验文案要跳到真实字段，不能只在表单底部显示笼统失败。
+/// The new verification message for the host should be displayed at the relevant field location instead of just stating a general failure message at the bottom of the form.
 /// @author kongweiguang
 #[test]
 fn local_host_validation_focuses_the_failed_field() {
@@ -601,7 +601,7 @@ fn local_host_validation_focuses_the_failed_field() {
 }
 
 #[test]
-/// 保存、未知结果、待清理凭据、删除核对及读回期间统一封锁变更入口。
+/// Save, unknown results, credentials pending cleanup, deleted credentials still requiring verification. All change entries are temporarily blocked during the verification and recovery process.
 fn mutation_gate_blocks_each_in_flight_or_unresolved_operation() {
     let mut state = LocalHostState::default();
     assert!(!state.mutation_blocked());
@@ -627,7 +627,7 @@ fn mutation_gate_blocks_each_in_flight_or_unresolved_operation() {
 }
 
 #[test]
-/// 关闭正在加载的本地主机编辑器会撤销唯一有效意图，迟到的 get_profile 回执不能重开表单。
+/// Closing the local host editor that is currently loading will revoke any valid intentions associated with it. Any delayed get_profile responses will no longer be accepted, and the form cannot be reopened.
 fn cancelled_editor_load_rejects_its_late_readback() {
     let mut state = LocalHostState {
         editor_load_generation: 7,
@@ -662,7 +662,7 @@ fn cancelled_editor_load_rejects_its_late_readback() {
 }
 
 #[test]
-/// 核对读取必须从空快照开始；普通列表刷新不能抢走其代次或解除未知写入所有权。
+/// The verification read operation must start from an empty snapshot; normal list refreshes cannot take away the generation of the snapshot or remove the ownership of unknown writes.
 /// @author kongweiguang
 fn explicit_readback_invalidates_old_result_and_rejects_watcher_refresh() {
     let mut state = LocalHostState::default();
@@ -685,7 +685,7 @@ fn explicit_readback_invalidates_old_result_and_rejects_watcher_refresh() {
     assert_eq!(state.unknown_mutation, Some(owner));
 }
 
-/// 只延迟显式选中的一次读取，其他目录读取仍经生产用例独立完成。
+/// Only the explicitly selected read operation is delayed, while other directory reads continue to be processed independently through the production use cases.
 struct DelayedLocalHosts {
     host: Mutex<Option<ManagedLocalHost>>,
     read_gate: Mutex<Option<Arc<Semaphore>>>,
@@ -700,19 +700,19 @@ struct DelayedLocalHosts {
 
 #[async_trait]
 impl HostManagementRepository for DelayedLocalHosts {
-    /// 测试只允许内存仓储完成本地主机确认删除。
+    /// The test only allows the memory storage to complete the deletion process on the local host.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Ok(())
     }
-    /// 远程目录保持空，避免本地回归启动外部连接。
+    /// The remote directory remains empty to prevent local regression from initiating external connections.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(Arc::from([]))
     }
-    /// 本测试不读取远程主机。
+    /// This test does not attempt to retrieve any data from the remote host.
     async fn load_host(&self, _: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(None)
     }
-    /// 先冻结一次目录快照，再等测试释放，以重现正在读取时发起删除。
+    /// First, freeze the directory snapshot, then wait for the test to release it, in order to reproduce the deletion that occurs during reading.
     async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
         let snapshot: Vec<_> = self.host.lock().unwrap().clone().into_iter().collect();
         let gate = self.list_gate.lock().unwrap().take();
@@ -722,7 +722,7 @@ impl HostManagementRepository for DelayedLocalHosts {
         }
         Ok(Arc::from(snapshot))
     }
-    /// 在信号量释放前保留读取时的快照，便于验证取消后迟到回执不能覆盖新意图。
+    /// Retain the snapshot taken during reading before releasing the semaphore, to ensure that the delayed acknowledgment after cancellation does not overwrite the new intentions.
     async fn load_local_host(&self, id: &HostId) -> AppResult<Option<ManagedLocalHost>> {
         let snapshot = self
             .host
@@ -737,7 +737,7 @@ impl HostManagementRepository for DelayedLocalHosts {
         }
         Ok(snapshot)
     }
-    /// 只有登记同一目标和 revision 的恢复记录后才能删除，模拟真实 CAS 次序。
+    /// It can only be deleted after registering the same target and the recovery records related to the revisions. This ensures that the simulation follows the actual CAS order.
     async fn delete_local_host(
         &self,
         id: &HostId,
@@ -764,7 +764,7 @@ impl HostManagementRepository for DelayedLocalHosts {
             .push(revision.clone());
         Ok(host.take().unwrap())
     }
-    /// 删除前登记恢复身份，以检查测试替身遵循真实仓储的写入顺序。
+    /// Restore the original identity before deletion, to ensure that the test dummy follows the same writing order as in the real storage system.
     async fn begin_local_host_recovery(&self, token: &LocalHostSaveRecoveryToken) -> AppResult<()> {
         let mut recovery = self.recovery.lock().unwrap();
         if recovery.is_some() {
@@ -774,11 +774,11 @@ impl HostManagementRepository for DelayedLocalHosts {
         self.recoveries_started.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
-    /// 启动检查读取同一份恢复记录，避免把未清理的删除伪装成完成。
+    /// The startup check processes the same recovery record, thereby avoiding the situation where undeleted items are mistakenly marked as deleted.
     async fn pending_local_host_recovery(&self) -> AppResult<Option<LocalHostSaveRecoveryToken>> {
         Ok(self.recovery.lock().unwrap().clone())
     }
-    /// 只清理当前操作的恢复记录，重复清理不存在的记录保持幂等。
+    /// Only the recovery records of the current operation are cleared. Clearing duplicate records does not result in any idempotence.
     async fn finish_local_host_recovery(
         &self,
         token: &LocalHostSaveRecoveryToken,
@@ -796,7 +796,7 @@ impl HostManagementRepository for DelayedLocalHosts {
             None => Ok(()),
         }
     }
-    /// 本回归不保存远程主机。
+    /// This regression does not save the remote host.
     async fn save_host(
         &self,
         _: HostId,
@@ -805,18 +805,18 @@ impl HostManagementRepository for DelayedLocalHosts {
     ) -> AppResult<ManagedHost> {
         Err(AppError::unsupported("test"))
     }
-    /// 本回归不删除远程主机。
+    /// This regression does not delete the remote host.
     async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
         Err(AppError::unsupported("test"))
     }
-    /// 返回空分组快照以完成面板真实初始化。
+    /// Return an empty snapshot to complete the actual initialization of the panel.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot {
             groups: Vec::new(),
             revision: None,
         })
     }
-    /// 本回归不保存分组。
+    /// This regression does not save the groups.
     async fn save_group(
         &self,
         _: HostGroupDraft,
@@ -824,7 +824,7 @@ impl HostManagementRepository for DelayedLocalHosts {
     ) -> AppResult<HostGroupSnapshot> {
         Err(AppError::unsupported("test"))
     }
-    /// 本回归不修改分组事务。
+    /// This regression does not modify the group transaction.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -840,19 +840,19 @@ struct EmptyLocalProfiles;
 
 #[async_trait]
 impl ProfileRepository for EmptyLocalProfiles {
-    /// 列表刷新正常读取空模板目录，与主机快照分开。
+    /// The list refresh function reads the empty template directory normally, which is separate from the host snapshot.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
-    /// 没有测试模板版本。
+    /// There are no test template versions available.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(Vec::new())
     }
-    /// 没有测试模板详情。
+    /// There are no details available for the testing template.
     async fn get_profile(&self, _: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(None)
     }
-    /// 本测试不保存模板。
+    /// This test does not save any templates.
     async fn save_profile(
         &self,
         _: ProfileDraft,
@@ -860,11 +860,11 @@ impl ProfileRepository for EmptyLocalProfiles {
     ) -> AppResult<VersionedProfile> {
         Err(AppError::unsupported("test"))
     }
-    /// 本测试不删除模板。
+    /// This test does not delete the templates.
     async fn delete_profile(&self, _: &str, _: ConfigRevision) -> AppResult<bool> {
         Err(AppError::unsupported("test"))
     }
-    /// 本测试不变更默认模板。
+    /// This test does not modify the default template.
     async fn set_default_profile(
         &self,
         _: &str,
@@ -877,13 +877,13 @@ impl ProfileRepository for EmptyLocalProfiles {
 struct NoLocalShell;
 
 impl DefaultLocalShellProvider for NoLocalShell {
-    /// 本回归不解析系统 Shell，确保没有外部环境依赖。
+    /// This regression does not parse the system’s shell, ensuring that there are no external dependencies.
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         Err(AppError::unsupported("test"))
     }
 }
 
-/// 隔离仓储使用固定本地主机，不涉及用户配置、环境秘密或 OS 进程。
+/// Isolated storage utilizes fixed local hosts, without involving any user configurations, environmental secrets, or OS processes.
 fn delayed_local_host_repository() -> Arc<DelayedLocalHosts> {
     Arc::new(DelayedLocalHosts {
         host: Mutex::new(Some(ManagedLocalHost {
@@ -911,7 +911,7 @@ fn delayed_local_host_repository() -> Arc<DelayedLocalHosts> {
     })
 }
 
-/// 真实面板、共享执行器和受控仓储组成无原生窗口的异步竞态测试。
+/// The real panel, shared executors, and controlled warehouses are used to create an asynchronous race condition test that does not require any native windows.
 fn local_delete_fixture(
     app: &mut TestAppContext,
     repository: Arc<DelayedLocalHosts>,
@@ -946,7 +946,7 @@ fn local_delete_fixture(
     (runtime, panel, visual)
 }
 
-/// 推进 Tokio 仓储回执与 GPUI 实体更新，显式受控的读取仍保持在途。
+/// We have completed the updates related to Tokio warehouse receipts and GPUI entities. All explicitly controlled reads are now being processed properly.
 fn pump_local_delete(runtime: &Runtime, visual: &mut VisualTestContext) {
     for _ in 0..12 {
         visual.run_until_parked();
@@ -955,7 +955,7 @@ fn pump_local_delete(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
-/// 根据生产按钮的真实 AccessKit Click 能力核对加载门禁，而不是推断可点击状态。
+/// Check the gate based on the actual AccessKit Click capabilities of the production buttons, rather than inferring the clickable status.
 fn local_delete_confirm_clickable(visual: &mut VisualTestContext) -> bool {
     visual.update(|window, app| {
         window.draw(app).clear(app);
@@ -967,7 +967,7 @@ fn local_delete_confirm_clickable(visual: &mut VisualTestContext) -> bool {
     })
 }
 
-/// watcher 刷新不得使删除核对失效；取消不写入，再确认时必须使用最新 revision。
+/// The watcher must not cancel the deletion check; if canceled, no data will be written. When reconfirming, the latest revision must be used.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_delete_check_survives_watcher_reload_and_confirms_latest_revision(
@@ -993,7 +993,7 @@ fn local_delete_check_survives_watcher_reload_and_confirms_latest_revision(
     assert_eq!(repository.reads_started.load(Ordering::SeqCst), 1);
     assert!(visual.update(|_, app| panel.read(app).local_hosts.delete_checking));
 
-    // 配置 watcher 和手动刷新共用此生产入口，读取本身仍由真实 application service 执行。
+    // The Watcher configuration and manual refresh operations share this production entry point. In fact, the actual data reading is still performed by the real application service.
     visual.update(|_, app| panel.update(app, |panel, cx| panel.reload_local_hosts(cx)));
     pump_local_delete(&runtime, visual);
     visual.update(|_, app| {
@@ -1057,7 +1057,7 @@ fn local_delete_check_survives_watcher_reload_and_confirms_latest_revision(
     });
 }
 
-/// 删除核对不能使已在途的目录回执过期；两个读取各自结束后都必须解除忙碌状态。
+/// Deleting a verification does not extend the expiration date of directories that are already in transit. Both read operations must be completed before becoming available again.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_delete_check_preserves_inflight_list_completion(app: &mut TestAppContext) {
@@ -1104,7 +1104,7 @@ fn local_delete_check_preserves_inflight_list_completion(app: &mut TestAppContex
     assert!(repository.deleted_revisions.lock().unwrap().is_empty());
 }
 
-/// 清理阻塞不能让确认框遮住恢复入口；写入中和未知回执仍保留确认上下文。
+/// Clearing the blockage does not prevent the confirmation dialog from covering up the recovery entrance; the write operation and the unknown response message still retain their confirmation context.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn local_delete_confirmation_allows_cancel_when_cleanup_is_pending(app: &mut TestAppContext) {
@@ -1154,8 +1154,9 @@ fn local_delete_confirmation_allows_cancel_when_cleanup_is_pending(app: &mut Tes
     });
 }
 
-/// 删除确认必须以限定宽度的居中弹层出现。
-/// 确认卡一旦回到面板内容流，就会把空状态工作区撑成横跨窗口的大弹框。
+/// The confirmation button for deletion must appear as a centered popover with a specified width.
+/// Once the confirmation card returns to the panel content stream, it will transform the empty
+/// workspace into a large popover that spans across the entire window.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1201,7 +1202,7 @@ fn local_delete_confirmation_is_a_bounded_centered_overlay(app: &mut TestAppCont
     );
 }
 
-/// 点击遮罩等同取消：删除确认不因误触背景而丢失，也不在取消后继续滞留。
+/// Clicking on the mask is equivalent to canceling it: The deletion confirmation will not be lost due to accidental background interactions, and it will not remain active after cancellation.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1236,7 +1237,7 @@ fn local_delete_confirmation_dismisses_from_scrim_click(app: &mut TestAppContext
     assert!(repository.deleted_revisions.lock().unwrap().is_empty());
 }
 
-/// Escape 与遮罩点击共用同一取消入口；确认中的删除不会被按键穿透提交。
+/// Escape and mask clicks share the same cancel mechanism; deletions during confirmation will not be submitted through key presses.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1271,7 +1272,7 @@ fn escape_cancels_pending_delete_confirmation(app: &mut TestAppContext) {
     assert!(repository.deleted_revisions.lock().unwrap().is_empty());
 }
 
-/// 取消在途只读核对立即释放门禁；旧回执不能覆盖之后重新发起的确认。
+/// Cancel the ongoing read-only check and immediately release the gate; old receipts cannot overwrite those newly initiated confirmations.
 /// @author kongweiguang
 #[gpui_kit::test]
 fn cancelled_local_delete_check_rejects_late_receipt(app: &mut TestAppContext) {

@@ -1,4 +1,4 @@
-//! GPUI 设置中的桌面通知、平台快捷键和关于页面。
+//! GPUI settings include options for desktop notifications, platform shortcuts, and an about page.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use super::{
     validation::{binding_for_platform, binding_is_customized, missing_default_keybindings},
 };
 
-/// main v0.3.48 的动作说明作为默认文案，实际范围始终来自配置。
+/// The action description for main v0.3.48 is used as the default text. However, the actual values are always determined by the configuration settings.
 #[derive(Clone, Copy)]
 pub(super) struct MainShortcutPresentation {
     pub(super) action: &'static str,
@@ -46,7 +46,7 @@ pub(super) struct MainShortcutPresentation {
     pub(super) description_en: &'static str,
 }
 
-/// 保留 main 的动作顺序与文案；显示层投影不覆盖配置中的用户绑定。
+/// The order of actions and descriptions remains unchanged. The display layer projection does not overwrite the settings related to user bindings.
 impl MainShortcutPresentation {
     const fn new(
         action: &'static str,
@@ -180,7 +180,7 @@ pub(super) const MAIN_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 16] = [
     ),
 ];
 
-/// GPUI 专属动作提供本地化文案，同时保持 main 动作在各组内的既有排序。
+/// GPUI’s exclusive actions come with localized descriptions, while the order of these actions within each group remains unchanged.
 const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 39] = [
     MainShortcutPresentation::new(
         "terminal.search",
@@ -457,19 +457,19 @@ const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 39] = [
     ),
 ];
 
-/// 返回 main 默认列表中的动作位置；未知自定义动作由稳定排序放在其后。
+/// Return to the position of the action in the main default list. Unknown custom actions will be placed after stable-ranked actions.
 pub(super) fn main_shortcut_order(action: &str) -> Option<usize> {
     MAIN_SHORTCUT_PRESENTATIONS
         .iter()
         .position(|presentation| presentation.action == action)
 }
 
-/// 保留未知配置并展示所有当前可执行动作，避免运行中的快捷键无法在设置中修改。
+/// Keep the unknown configurations as is, and display all currently available actions. This ensures that any shortcut keys that are currently in use cannot be changed in the settings.
 pub(super) fn main_settings_shortcut_visible(_action: &str) -> bool {
     true
 }
 
-/// 返回 main 对应动作的静态文案投影，用户自定义 action 继续使用其配置字段。
+/// Return the static description of the corresponding action in the main section. For user-defined actions, use their configured fields as needed.
 pub(super) fn main_shortcut_presentation(
     action: &str,
 ) -> Option<&'static MainShortcutPresentation> {
@@ -479,7 +479,7 @@ pub(super) fn main_shortcut_presentation(
         .find(|presentation| presentation.action == action)
 }
 
-/// 展示配置中的真实作用域，避免界面分组与运行态编译出的作用域不一致。
+/// It shows the actual scope of variables in the configuration, ensuring that the scope displayed on the interface matches the scope generated during runtime.
 /// @author kongweiguang
 pub(super) fn shortcut_display_scope(
     _action: &str,
@@ -488,7 +488,7 @@ pub(super) fn shortcut_display_scope(
     configured_scope
 }
 
-/// 将通知开关的稳定身份、圆角位置与当前设置投影放在同一组，避免行构造器依赖多组位置参数。
+/// Keep the notification button’s stable position and rounded corners in the same group as the current projection settings. This prevents the row constructor from relying on multiple sets of position parameters.
 ///
 /// @author kongweiguang
 struct PolicyToggleConfig {
@@ -502,8 +502,11 @@ struct PolicyToggleConfig {
     last: bool,
 }
 
-/// 行与 Switch 共用受控回调；以单层扁平细线行呈现，首尾行沿用容器同心圆角防止悬停底色溢出。
-/// Switch 停止冒泡以免一次点击重复提交，禁用时不注册行点击，且遵循桌面端默认指针光标约定。
+/// The rows share controlled callback mechanisms with the Switch component. They are represented as
+/// single-layer, flat lines, with the first and last row having concentric rounded corners to
+/// prevent the background color from bleeding out when hovered over. The Switch component prevents
+/// repeated submissions by avoiding excessive polling per click. When disabled, row clicks are not
+/// allowed, and it adheres to the default pointer conventions used on the desktop interface.
 ///
 /// @author kongweiguang
 fn policy_toggle(
@@ -545,7 +548,7 @@ fn policy_toggle(
 }
 
 impl PreferencesPanel {
-    /// 搜索命中高级通知字段时展开对应折叠区，导航不会丢失其余草稿。
+    /// When advanced notification fields are found during the search, the corresponding collapsed sections will be expanded. The navigation will remain intact, and no other drafts will be lost.
     pub(super) fn reveal_desktop_advanced(&mut self, cx: &mut Context<Self>) {
         if !self.desktop_about.advanced_expanded {
             self.desktop_about.advanced_expanded = true;
@@ -553,9 +556,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// 秒输入仍统一换算为毫秒，折叠摘要按 main 规则四舍五入显示整秒；
-    /// 三个策略开关以扁平细线行放入单一分组，折叠区沿用统一圆角与表面令牌，
-    /// 并就近展示数值字段解析错误及页尾剩余校验问题，确保保存受阻原因始终可见。
+    /// All input values are still converted to milliseconds. The summary information is displayed
+    /// as whole seconds, following the main rules. The three policy switches are arranged in a
+    /// single group, with flat lines used to separate them. The folding area uses uniform rounded
+    /// corners and visual indicators to indicate errors in numerical fields, as well as any
+    /// remaining validation issues at the end of the page. This ensures that the reasons for saving
+    /// failures are always visible.
     ///
     /// @author kongweiguang
     pub(super) fn render_desktop_settings(
@@ -725,7 +731,7 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 关于页在限宽画布内呈现产品身份摘要与细线信息行，操作按钮只保留在对应行内避免重复 ID。
+    /// Regarding the display of product details and detailed information rows on the page within the limited-width canvas, the operation buttons are only placed within the corresponding rows to avoid duplication of IDs.
     ///
     /// @author kongweiguang
     pub(super) fn render_about_settings(
@@ -1037,8 +1043,9 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 三平台分段选择只改变当前投影，保存时仅修改所选平台字段；
-    /// 滚动根不画外框，各作用域以独立标题 + 单层扁平分组呈现。
+    /// The three-platform selection function only affects the currently selected platform. When
+    /// saving, only the fields related to that platform are modified. The root element does not
+    /// have a border, and each scope is displayed with a separate title and a single-level layout.
     ///
     /// @author kongweiguang
     pub(super) fn render_keybindings_settings(
@@ -1279,7 +1286,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 桌面通知数值字段的标签、范围、输入实体与就近校验错误参数组，避免长参数列表。
+/// For the desktop notification system, it’s important to use clear labels, define appropriate ranges for input values, and avoid long lists of parameters. This helps prevent errors during validation processes.
 ///
 /// @author kongweiguang
 struct NotificationNumberFieldConfig<'a> {
@@ -1293,7 +1300,7 @@ struct NotificationNumberFieldConfig<'a> {
     theme: ThemeTokens,
 }
 
-/// 提供秒单位提示与就近解析错误反馈，输入实体沿用设置表单统一的解析和错误保留语义。
+/// Provide prompts in seconds as units, along with feedback on nearby parsing errors. The parsing and error handling mechanisms used for input entities follow the unified standards set by the configuration form.
 ///
 /// @author kongweiguang
 fn notification_number_field(config: NotificationNumberFieldConfig<'_>) -> impl IntoElement {
@@ -1365,8 +1372,9 @@ fn notification_number_field(config: NotificationNumberFieldConfig<'_>) -> impl 
         })
 }
 
-/// 将图标与标题放在同一横排，避免状态徽标或多行说明改变对齐基准；
-/// 使用顶部 1px 细线与标准分组内边距，和全站设置行保持一致。
+/// Place the icon and title in the same row, to avoid misalignment caused by changes in the
+/// alignment of status icons or multi-line descriptions. Use a 1-pixel thin border at the top,
+/// along with the same spacing as other grouped elements throughout the website.
 ///
 /// @author kongweiguang
 fn about_row(
@@ -1437,12 +1445,12 @@ fn about_row(
         )
 }
 
-/// 徽标只负责状态语义，图标、标题和按钮的位置由共享行布局决定。
+/// The logo is only responsible for conveying status semantics. The positions of icons, titles, and buttons are determined by the shared row layout.
 fn about_status_badge(status: SharedString, tone: gpui_kit::Hsla, theme: ThemeTokens) -> Div {
     settings_badge(status, Some(tone), false, theme)
 }
 
-/// 平台按钮沿用选中令牌，点击只更新局部投影状态而不写配置。
+/// The platform buttons continue to use the selected tokens. Clicking these buttons will only update the local projection state, without modifying any configurations.
 /// @author kongweiguang
 fn platform_button(
     platform: KeyboardPlatform,
@@ -1462,7 +1470,7 @@ fn platform_button(
     if platform == selected {
         button = button.custom(
             ButtonCustomVariant::new(cx)
-                // Custom 按钮会把基础色再混入 20% 透明；先补偿，静止态才与其它分段控件一致。
+                // The “Custom” button will mix 20% transparency into the base color. This step is necessary to ensure that the static state of the control remains consistent with other segmented controls.
                 .color(super::render_settings::settings_choice_variant_fill(
                     theme.surface_selected(),
                 ))
@@ -1480,7 +1488,7 @@ fn platform_button(
     }))
 }
 
-/// 将录制实体投影为只读值，避免渲染期间重新读取正在更新的面板实体。
+/// Render the recorded entities as read-only values, preventing the need to re-read the panel entities during rendering.
 ///
 /// @author kongweiguang
 struct ShortcutCaptureProjection {
@@ -1491,7 +1499,7 @@ struct ShortcutCaptureProjection {
     error: Option<String>,
 }
 
-/// 三个平台共用同一条录制控件，不再为其他平台退回文本输入。
+/// The three platforms share the same recording interface. There is no need to return text input for other platforms anymore.
 ///
 /// @author kongweiguang
 struct ShortcutControlConfig<'a> {
@@ -1503,8 +1511,10 @@ struct ShortcutControlConfig<'a> {
     theme: ThemeTokens,
 }
 
-/// 录制值在确认前只存在于局部草稿；显示值始终来自所选平台的有效绑定。
-/// 长绑定可悬停查看全值，避免多段快捷键撑开设置列表。
+/// The recording value exists only as a temporary draft until it is confirmed. The displayed value
+/// comes from the valid bindings on the selected platform. For longer bindings, you can hover over
+/// them to view the full value, thereby avoiding the situation where multiple shortcut keys might
+/// cause the settings list to become too complex to read.
 ///
 /// @author kongweiguang
 fn shortcut_control(
@@ -1675,7 +1685,7 @@ fn shortcut_control(
         .into_any_element()
 }
 
-/// 展示层统一为 `Ctrl+Shift+F12`；存储仍保留 GPUI 规范串，避免显示格式反写配置。
+/// The display layer is uniformly set to `Ctrl+Shift+F12`; the storage mechanism remains consistent with the GPUI specification, ensuring that the display format is not altered due to incorrect configuration.
 ///
 /// @author kongweiguang
 pub(super) fn display_shortcut(binding: &str, platform: KeyboardPlatform) -> String {
@@ -1686,7 +1696,7 @@ pub(super) fn display_shortcut(binding: &str, platform: KeyboardPlatform) -> Str
         .join(" ")
 }
 
-/// 单个按键按目标平台显示修饰键名称，解析失败时保留原始输入。
+/// For each key press, the name of the modifier key is displayed on the target platform. If the parsing fails, the original input will be retained.
 fn display_shortcut_stroke(stroke: &str, platform: KeyboardPlatform) -> String {
     let normalized = crate::keybindings::normalize_legacy_binding(stroke);
     let os = match platform {
@@ -1732,7 +1742,7 @@ fn display_shortcut_stroke(stroke: &str, platform: KeyboardPlatform) -> String {
     parts.join("+")
 }
 
-/// 单字母和功能键统一大写，导航与编辑键使用可读名称。
+/// All single-letter keys and function keys should be written in capital letters. Navigation and editing keys should use names that are easy to understand.
 fn display_shortcut_key(key: &str) -> String {
     let key = key.to_ascii_lowercase();
     let named = match key.as_str() {
@@ -1769,7 +1779,7 @@ fn display_shortcut_key(key: &str) -> String {
     key
 }
 
-/// 一条快捷键保留 main 文案投影、作用域和行分隔，并继续驱动真实绑定。
+/// A single shortcut key is used to maintain the projection of the main text, scope settings, and line separations. This approach also continues to facilitate the binding process between various elements.
 ///
 /// @author kongweiguang
 struct ShortcutRowConfig<'a> {
@@ -1786,7 +1796,7 @@ struct ShortcutRowConfig<'a> {
     issues: Vec<String>,
 }
 
-/// 行配置只组合显示上下文；绑定值的唯一来源仍是设置草稿。
+/// The row configuration only displays the context in a combined manner. The only source of the bound values remains the draft settings.
 ///
 /// @author kongweiguang
 fn shortcut_row(
@@ -1912,14 +1922,14 @@ fn shortcut_row(
     row
 }
 
-/// 页面保留完整 HTTPS 地址，仅移除供 Git clone 使用的后缀。
+/// The page retains the full HTTPS address, with only the suffix used for Git cloning being removed.
 ///
 /// @author kongweiguang
 pub(super) fn display_repository_url(url: &str) -> String {
     url.strip_suffix(".git").unwrap_or(url).to_owned()
 }
 
-/// 标签和 action ID 保持稳定键，不依赖本地化字符串作为持久化身份。
+/// Tags and action IDs remain stable, without relying on localized strings to serve as persistent identifiers.
 fn scope_label(scope: KeybindingScope) -> SharedString {
     crate::locale::text(
         match scope {
@@ -1951,7 +1961,7 @@ fn scope_heading(scope: KeybindingScope) -> SharedString {
     )
 }
 
-/// 计数徽标沿用 main 的圆角与中性描边，空分组仍按主页面规则隐藏。
+/// The counting icon continues to use the rounded corners and neutral border of the main element. Empty groups are still hidden according to the rules of the main page.
 fn count_badge(count: usize, theme: ThemeTokens) -> impl IntoElement {
     settings_badge(
         crate::locale::text(format!("{count} 项"), format!("{count} items")),
@@ -1961,7 +1971,7 @@ fn count_badge(count: usize, theme: ThemeTokens) -> impl IntoElement {
     )
 }
 
-/// 快捷键作用域与动作标识沿用 main 的中性描边徽标以便快速扫描。
+/// The scope of application for keyboard shortcuts, along with the identification of actions, follows the neutral tracing icon used in the main interface, allowing for quick scanning.
 fn shortcut_metadata_badge(
     label: impl Into<SharedString>,
     monospace: bool,
@@ -1979,7 +1989,7 @@ fn scope_key(scope: KeybindingScope) -> &'static str {
     }
 }
 
-/// 三个桌面平台使用稳定的配置字段名作为控件身份。
+/// The three desktop platforms use stable configuration field names to identify controls.
 fn platform_key(platform: KeyboardPlatform) -> &'static str {
     match platform {
         KeyboardPlatform::Windows => "windows",
@@ -1988,7 +1998,7 @@ fn platform_key(platform: KeyboardPlatform) -> &'static str {
     }
 }
 
-/// 平台名称只在标签和辅助文案中显示，不参与持久化身份。
+/// The name of this platform is only displayed in tags and accompanying descriptions. It does not contribute to the persistence of identities.
 fn platform_label(platform: KeyboardPlatform) -> SharedString {
     match platform {
         KeyboardPlatform::Windows => crate::locale::text("Windows", "Windows"),

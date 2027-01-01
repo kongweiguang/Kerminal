@@ -1,4 +1,4 @@
-//! 共享界面语言策略测试。
+//! Testing of shared interface language policies.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::preferences::InterfaceLanguage;
 
 use super::{UiLanguage, resolve_language};
 
-/// 显式设置优先于系统 locale，避免用户保存后界面仍使用启动时语言。
+/// Explicit settings take precedence over the system’s locale settings. This ensures that the interface remains in the language used during startup, even after the user has saved their preferences.
 #[test]
 fn explicit_language_overrides_system_locale() {
     assert_eq!(
@@ -19,7 +19,7 @@ fn explicit_language_overrides_system_locale() {
     );
 }
 
-/// System 模式将平台提供的 BCP-47 locale 收敛到当前产品支持的两种语言。
+/// The System mode consolidates the BCP-47 locale provided by the platform into two languages that are supported by the current product.
 #[test]
 fn system_language_uses_platform_locale_prefix() {
     assert_eq!(

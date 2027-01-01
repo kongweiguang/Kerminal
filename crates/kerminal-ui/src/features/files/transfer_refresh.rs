@@ -1,4 +1,4 @@
-//! 按已确认提交回执推导目录回读范围，不改变传输任务状态。
+//! Derive the read-back range based on the confirmed receipt, without changing the status of the transfer task.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::files::{FileEndpoint, TransferKind, TransferStatus, Transfe
 
 use super::{FilesPane, panel_refresh_target, parent_endpoint};
 
-/// 单文件只影响父目录；目录传输还可能改变目标树内已打开的后代目录。
+/// A single file only affects the parent directory; directory transfers may also alter the open descendant directories within the target tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TransferRefreshScope {
     Directory(FileEndpoint),
@@ -18,7 +18,7 @@ pub(super) enum TransferRefreshScope {
 }
 
 impl FilesPane {
-    /// 无法取得队列快照时仍保守回读已展示目录，避免删除事实随读取失败丢失。
+    /// When it is not possible to obtain a snapshot of the queue, it is still recommended to read-back the displayed directories to prevent the loss of facts due to read failures.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_after_uncertain_transfer_change(&mut self, cx: &mut Context<Self>) {
@@ -39,8 +39,10 @@ impl FilesPane {
     }
 }
 
-/// 只消费新进入可回读终态且已有明确提交回执的任务；未知提交仍保留原状态。
-/// 同一任务的终态已处理后不重复刷新，实际目标缺失时不猜测冲突改名后的路径。
+/// Only tasks that have newly entered states that can be read-back and for which confirmation
+/// receipts have been submitted are consumed. Tasks with unknown submissions remain in their
+/// original state. Once the final state of the same task has been processed, it will not be
+/// refreshed again. If the actual target is missing, the path after renaming will not be guessed.
 ///
 /// @author kongweiguang
 pub(super) fn completed_transfer_refresh_directories(
@@ -75,7 +77,7 @@ pub(super) fn completed_transfer_refresh_directories(
     scopes
 }
 
-/// 失败或取消可含已确认的目录子项；只读刷新不改变失败和未知提交的语义。
+/// Failures or cancellations can include confirmed directory items; read-only refreshes do not change the semantics of failures and unknown submissions.
 ///
 /// @author kongweiguang
 fn has_refreshable_commit(summary: &TransferSummary) -> bool {
@@ -86,7 +88,7 @@ fn has_refreshable_commit(summary: &TransferSummary) -> bool {
         && summary.actual_destination.is_some()
 }
 
-/// 保留用户当前或在途请求的目标，只在该精确端点属于确认提交的影响范围时回读。
+/// Retain the target of the user's current or ongoing requests, and only read-back when the specific endpoint is within the scope of confirmed submissions.
 ///
 /// @author kongweiguang
 pub(super) fn panel_needs_transfer_refresh(
@@ -108,7 +110,7 @@ pub(super) fn panel_needs_transfer_refresh(
         )
 }
 
-/// 后代匹配先检查端点身份，再按各自平台的路径组件比较；不把相似前缀当成目录。
+/// In the process of matching descendants, the identity of each endpoint is first checked, and then the path components on each platform are compared. Similar prefixes are not considered as directories.
 ///
 /// @author kongweiguang
 fn endpoint_in_tree(root: &FileEndpoint, candidate: &FileEndpoint) -> bool {

@@ -1,7 +1,9 @@
-//! 端到端加密配置同步页面的状态容器、表单校验与异步用例协调。
+//! The state container of the end-to-end encryption configuration synchronization page, form validation, and asynchronous use case coordination.
 //!
-//! 所有输入实体随窗口生命周期一次性建立，切页或后台刷新不丢失输入焦点与草稿；
-//! 同步、探测、冲突裁决与口令修改共享单飞门禁，并支持真实 `CancellationToken` 取消。
+//! All input entities are established once during the window's lifecycle. There is no loss of input
+//! focus or draft when the page is switched or refreshed in the background. Synchronization,
+//! detection, conflict resolution, and password modification all share the same gate system, and
+//! support real `CancellationToken` cancellation.
 //!
 //! @author kongweiguang
 
@@ -23,7 +25,7 @@ use zeroize::Zeroizing;
 
 use super::{PreferencesPanel, set_input};
 
-/// 同步设置页独立拥有的表单与异步运行态，避免将零散字段散落到 `PreferencesPanel` 顶层。
+/// The synchronization settings page allows for the creation of forms that operate in an asynchronous manner, thereby preventing scattered fields from being integrated into the `PreferencesPanel` top-level structure.
 pub(in crate::features::preferences) struct SyncPanelState {
     pub(in crate::features::preferences) selected_kind: SyncBackendKind,
     pub(in crate::features::preferences) editing_config: bool,
@@ -31,13 +33,13 @@ pub(in crate::features::preferences) struct SyncPanelState {
     pub(in crate::features::preferences) show_passphrase_change: bool,
     pub(in crate::features::preferences) initialized_from_status: bool,
 
-    // WebDAV 输入
+    // WebDAV Input
     pub(in crate::features::preferences) webdav_url: Entity<InputState>,
     pub(in crate::features::preferences) webdav_username: Entity<InputState>,
     pub(in crate::features::preferences) webdav_password: Entity<InputState>,
     pub(in crate::features::preferences) webdav_path: Entity<InputState>,
 
-    // S3 输入
+    // S3 Input
     pub(in crate::features::preferences) s3_endpoint: Entity<InputState>,
     pub(in crate::features::preferences) s3_bucket: Entity<InputState>,
     pub(in crate::features::preferences) s3_region: Entity<InputState>,
@@ -46,10 +48,10 @@ pub(in crate::features::preferences) struct SyncPanelState {
     pub(in crate::features::preferences) s3_prefix: Entity<InputState>,
     pub(in crate::features::preferences) s3_force_path_style: bool,
 
-    // 同步文件夹输入
+    // Synchronize folder contents
     pub(in crate::features::preferences) folder_path: Entity<InputState>,
 
-    // 同步口令与恢复码
+    // Synchronization password and recovery code
     pub(in crate::features::preferences) passphrase: Entity<InputState>,
     pub(in crate::features::preferences) current_passphrase: Entity<InputState>,
     pub(in crate::features::preferences) new_passphrase: Entity<InputState>,
@@ -59,7 +61,7 @@ pub(in crate::features::preferences) struct SyncPanelState {
     pub(in crate::features::preferences) generated_new_recovery_code: Option<Zeroizing<String>>,
     pub(in crate::features::preferences) copied_new_recovery_code: bool,
 
-    // 异步探测、同步与口令轮换态
+    // Asynchronous detection, synchronous operation, and password rotation mode
     pub(in crate::features::preferences) probing: bool,
     pub(in crate::features::preferences) probe_result: Option<SyncProbeResult>,
     pub(in crate::features::preferences) probe_error: Option<String>,
@@ -73,7 +75,7 @@ pub(in crate::features::preferences) struct SyncPanelState {
 }
 
 impl SyncPanelState {
-    /// 在设置面板初始化期创建全部受控输入实体，确保键盘焦点与 IME 行为一致。
+    /// Create all controlled input entities during the initialization phase of the settings panel. Ensure that the keyboard focus behaves in a consistent manner with that of the IME.
     pub(super) fn new(window: &mut Window, cx: &mut Context<PreferencesPanel>) -> Self {
         let new_input = |placeholder: gpui_kit::SharedString,
                          masked: bool,
@@ -180,7 +182,7 @@ impl SyncPanelState {
         }
     }
 
-    /// 登记新的单飞请求代次并记录可取消令牌，统一探测、同步、裁决与改密六处入口。
+    /// Register the new solo flight request generation and record the cancelable tokens. Unify the six entry points for detection, synchronization, adjudication, and encryption changes.
     ///
     /// @author kongweiguang
     fn begin_ticket(&mut self) -> RequestTicket {
@@ -189,7 +191,7 @@ impl SyncPanelState {
         ticket
     }
 
-    /// 仅当回执代次仍为当前请求时清理活跃令牌，防止过期异步任务误清后续请求状态。
+    /// Only clear active tokens when the generation remains the current request, to prevent expired asynchronous tasks from mistakenly clearing the status of subsequent requests.
     ///
     /// @author kongweiguang
     fn take_if_current(&mut self, generation: u64) -> bool {
@@ -200,7 +202,7 @@ impl SyncPanelState {
         true
     }
 
-    /// 首次从持久化快照回填表单，不覆盖用户正在编辑中的输入。
+    /// When refreshing the snapshot for the first time, the inputs that the user is currently editing will not be overwritten.
     fn hydrate_from_status(
         &mut self,
         status: &SyncStatusSnapshot,
@@ -234,7 +236,7 @@ impl SyncPanelState {
         }
     }
 
-    /// 采集当前表单中的非敏感后端配置与一次性敏感凭据。
+    /// Collect non-sensitive backend configurations and one-time sensitive credentials from the current form.
     fn build_backend_and_credentials(
         &self,
         cx: &Context<PreferencesPanel>,
@@ -280,7 +282,7 @@ impl SyncPanelState {
 }
 
 impl PreferencesPanel {
-    /// 只读刷新本机同步状态快照，绝不触发网络同步。
+    /// Read-only refresh of the local synchronization status snapshot; no network synchronization is triggered.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn refresh_configuration_sync(
@@ -290,8 +292,10 @@ impl PreferencesPanel {
         self.refresh_configuration_sync_inner(true, cx);
     }
 
-    /// 内部状态刷新入口：`clear_error == false` 用于写操作回执后的状态回读，
-    /// 避免紧随其后的只读刷新抹掉刚展示给用户的失败原因，也防止二次读失败覆盖主错误。
+    /// Internal state refresh entry: `clear_error == false` is used for reading back the state
+    /// after write operations. This prevents subsequent read-only refreshes from overwriting the
+    /// failure reasons that have just been displayed to users, and also prevents secondary reads
+    /// from covering up the main error.
     ///
     /// @author kongweiguang
     fn refresh_configuration_sync_inner(&mut self, clear_error: bool, cx: &mut Context<Self>) {
@@ -340,7 +344,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 统一清除后端配置或目录变更后已过期的探测与提交反馈，避免不同入口遗漏残留状态。
+    /// We have unified the process of clearing outdated detection records and feedback messages that were generated after changes were made to backend configurations or directories. This helps ensure that no residual states remain unnoticed across different entry points.
     ///
     /// @author kongweiguang
     fn clear_sync_setup_feedback(&mut self) {
@@ -350,7 +354,7 @@ impl PreferencesPanel {
         self.connectivity.sync_run_result = None;
     }
 
-    /// 切换同步提供方（WebDAV / S3 / 同步文件夹）并清除上一个后端残留的探测与提交反馈。
+    /// Switch the synchronization provider (WebDAV / S3 / sync folder) and clear any remaining detection or submission feedback from the previous backend.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn select_sync_backend_kind(
@@ -366,8 +370,9 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 切换 S3 兼容后端的路径风格开关（MinIO / R2 开启；阿里云 OSS / AWS S3 关闭），
-    /// 同时清除基于旧访问风格产生的探测与提交反馈。
+    /// Switch the path style settings for S3-compatible backends. For MinIO/R2, enable the
+    /// corresponding settings; for Alibaba Cloud OSS/AWS S3, disable them. Also, clear any
+    /// detection and submission notifications related to the old access style.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn set_s3_force_path_style(
@@ -383,8 +388,10 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 在 GPUI 主线程调用系统原生目录选择器填充“同步文件夹”路径。
-    /// 不经后台 Tokio worker 调用阻塞 `rfd::FileDialog`，避免 macOS AppKit 因非主线程创建 `NSOpenPanel` 崩溃。
+    /// In the GPUI main thread, the system’s native directory selector is called to populate the
+    /// “Synchronous Folders” path. This avoids calling `rfd::FileDialog` from behind the scenes,
+    /// thereby preventing crashes in macOS AppKit due to operations performed by non-main
+    /// threads.`NSOpenPanel`
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn pick_sync_folder(&mut self, cx: &mut Context<Self>) {
@@ -454,7 +461,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 测试当前表单填写的连接是否可达，并探测远端是否已有加密同步空间。
+    /// Test whether the connected URLs in the current form are accessible, and determine whether there is an encrypted synchronization space available on the remote side.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn probe_sync_connection(
@@ -474,7 +481,7 @@ impl PreferencesPanel {
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
         self.sync_error = None;
-        // 清空旧同步报告，防止内联反馈槽按优先级 5 > 6 遮蔽本次最新的探测成功提示。
+        // Clear the old synchronization reports. This prevents the inline feedback mechanism from prioritizing the latest successful detection notifications above those with higher priority levels (5 vs. 6).
         self.connectivity.sync_run_result = None;
         let executor = self.executor.clone();
         cx.notify();
@@ -501,7 +508,7 @@ impl PreferencesPanel {
                     Ok(probe) => {
                         panel.sync_panel.probe_result = Some(probe);
                         panel.sync_panel.probe_error = None;
-                        // 尚未启用同步时，探测成功已重新确认远端可达状态，解除旧的启用超时保护态。
+                        // When synchronization has not been enabled yet, the successful detection has reconfirmed the remote connectivity status. The old timeout protection mechanism is thus lifted.
                         if panel
                             .sync_status
                             .as_ref()
@@ -511,7 +518,7 @@ impl PreferencesPanel {
                         }
                     }
                     Err(error) if error.public_code() == PublicErrorCode::Cancelled => {
-                        // 用户主动取消探测属于正常中止，不挂红色错误横幅。
+                        // If the user actively cancels the detection, it will be considered a normal termination, and no red error banner will be displayed.
                         panel.sync_panel.probe_error = None;
                     }
                     Err(error) => {
@@ -524,7 +531,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 共享恢复码生成与剪贴板写入流程：区分首次配置与修改口令两处表单，避免重复异步任务样板。
+    /// Process for generating shared recovery codes and saving them to the clipboard: Separate forms for initial password configuration and subsequent password modifications, to avoid duplicate asynchronous tasks.
     ///
     /// @author kongweiguang
     fn spawn_recovery_code(&mut self, for_passphrase_change: bool, cx: &mut Context<Self>) {
@@ -580,7 +587,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 生成一条高熵 24 位分组恢复码，自动填入并临时明文展示以便核对与复制。
+    /// A high-entropy 24-bit block recovery code has been generated. It will be automatically filled in, and displayed as a temporary version for verification and copying purposes.
     pub(in crate::features::preferences) fn generate_sync_recovery_code(
         &mut self,
         cx: &mut Context<Self>,
@@ -588,7 +595,7 @@ impl PreferencesPanel {
         self.spawn_recovery_code(false, cx);
     }
 
-    /// 复制刚生成的恢复码到系统剪贴板。
+    /// Copy the newly generated recovery code to the system clipboard.
     pub(in crate::features::preferences) fn copy_generated_recovery_code(
         &mut self,
         cx: &mut Context<Self>,
@@ -601,7 +608,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 在“修改同步口令”表单中生成高熵恢复码并同时填入新口令与确认框。
+    /// In the “Modify Sync Password” form, generate a high-entropy recovery code. Also, enter the new password and the confirmation code in the corresponding fields.
     pub(in crate::features::preferences) fn generate_new_passphrase_recovery_code(
         &mut self,
         cx: &mut Context<Self>,
@@ -609,7 +616,7 @@ impl PreferencesPanel {
         self.spawn_recovery_code(true, cx);
     }
 
-    /// 复制修改口令时生成的新恢复码到系统剪贴板。
+    /// The new recovery code generated during the process of copying and modifying passwords will be copied to the system clipboard.
     pub(in crate::features::preferences) fn copy_generated_new_recovery_code(
         &mut self,
         cx: &mut Context<Self>,
@@ -622,7 +629,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 提交连接表单与口令，启用同步并立即执行首次端到端对齐。
+    /// Submit the connection form and password. Enable synchronization, and carry out the initial end-to-end alignment immediately.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn submit_sync_setup(&mut self, cx: &mut Context<Self>) {
@@ -650,7 +657,7 @@ impl PreferencesPanel {
         let cancel = ticket.clone_token();
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
-        // 提交时保留 `probe_result` 以维持 `remote_initialized` 口令提示语义，仅清掉过期错误。
+        // When submitting, keep `probe_result` intact to maintain the semantic context of `remote_initialized` password prompts. Only the expired entries will be removed.
         self.sync_panel.probe_error = None;
         self.sync_error = None;
         let executor = self.executor.clone();
@@ -701,7 +708,7 @@ impl PreferencesPanel {
                     set_input(&panel.sync_panel.s3_secret_key, String::new(), window, cx);
                 }
                 cx.notify();
-                // 失败后保留刚写入的 `sync_error`；结果未知时不回读覆盖内存保护态。
+                // After failure, the just-written `sync_error` is retained. When the result is unknown, the memory protection state is not read-back.
                 if !panel.sync_outcome_unknown {
                     panel.refresh_configuration_sync_inner(false, cx);
                 }
@@ -710,7 +717,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 统一收敛同步写操作回执：同步 `OutcomeUnknown` 保护态、回填报告或错误，并在安全时触发只读回读。
+    /// Unified convergent synchronous write operation acknowledgment: Synchronizes `OutcomeUnknown` protection state, backs up reports or errors, and triggers read-back operations when it is safe.
     ///
     /// @author kongweiguang
     fn apply_sync_report_result(
@@ -736,7 +743,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 执行一次显式同步；若当前处于结果未知状态则先执行只读核对。
+    /// Perform an explicit synchronization operation. If the current state is unknown, perform a read-only verification first.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn run_workspace_sync(&mut self, cx: &mut Context<Self>) {
@@ -796,7 +803,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 显式取消正在进行中的网络同步操作。
+    /// Cancel the ongoing network synchronization operation.
     pub(in crate::features::preferences) fn cancel_workspace_sync(
         &mut self,
         cx: &mut Context<Self>,
@@ -807,7 +814,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 结果未知状态下的只读回读核对，确认状态一致后再解除写入门禁。
+    /// A read-back operation is performed in an unknown state to verify consistency. Once the status is confirmed to be consistent, the write operation to the gate can be canceled.
     fn verify_workspace_sync(&mut self, cx: &mut Context<Self>) {
         let Some(service) = self.configuration_sync.clone() else {
             return;
@@ -856,7 +863,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 对单条并发冲突应用用户选择的裁决（保留本机 / 采用远端 / 保留副本）。
+    /// Applies the selected ruling to individual concurrent conflicts (retain on local machine, handle remotely, or retain a copy).
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn resolve_sync_conflict(
@@ -905,7 +912,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 即时持久化自动同步开关、同步周期与同步内容范围变更。
+    /// Instant persistence, automatic synchronization functionality, adjustment of synchronization intervals and the scope of synchronized data.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn update_sync_preferences(
@@ -942,7 +949,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 提交同步口令修改请求并原子更新远端密钥信封。
+    /// Submit the request for modifying the synchronization password, and perform an atomic update on the remote key envelope.
     pub(in crate::features::preferences) fn submit_passphrase_change(
         &mut self,
         cx: &mut Context<Self>,
@@ -1039,7 +1046,7 @@ impl PreferencesPanel {
                         .update(cx, |state, cx| state.set_masked(true, window, cx));
                 }
                 cx.notify();
-                // 失败后保留刚写入的 `passphrase_error` / `sync_error`；结果未知时不回读覆盖内存保护态。
+                // After failure, the newly written `passphrase_error` / `sync_error` values are retained. If the result is unknown, the memory protection state is not read-back.
                 if !panel.sync_outcome_unknown {
                     panel.refresh_configuration_sync_inner(false, cx);
                 }
@@ -1048,7 +1055,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 停用本机同步并可选清理已保存的本机同步凭据。
+    /// Disable local synchronization. You can also choose to clean up any saved local synchronization credentials.
     pub(in crate::features::preferences) fn disable_workspace_sync(
         &mut self,
         clear_credentials: bool,
@@ -1081,7 +1088,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 关闭从旧版 Git 同步迁移而来的一次性过渡提示条。
+    /// Disable the one-time transition notification that appears when syncing data from older versions of Git.
     pub(in crate::features::preferences) fn dismiss_legacy_git_notice(
         &mut self,
         cx: &mut Context<Self>,
@@ -1104,7 +1111,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 首次建立面板时读取配置同步、外部协议与密钥状态；仅空白工作区按既有用例初始化 Vault key。
+    /// When creating a workspace for the first time, read the configuration settings, as well as the status of external protocols and keys. Only blank workpaces need to initialize the Vault key according to existing use cases.
     ///
     /// @author kongweiguang
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
@@ -1123,7 +1130,7 @@ impl PreferencesPanel {
         self.refresh_mcp_runtime(cx);
     }
 
-    /// 监听可能在首帧之后才恢复；刷新当前快照和网卡，无需重新打开已经显示的设置。
+    /// The monitoring may not resume until the first frame is displayed. Refreshing the current snapshot and network card is sufficient, without the need to reopen the already displayed settings.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_mcp_runtime(&mut self, cx: &mut Context<Self>) {
@@ -1131,7 +1138,7 @@ impl PreferencesPanel {
         self.refresh_mcp_addresses(cx);
     }
 
-    /// 每次重新打开设置时刷新运行态与工作区快照；在途或未知写入不会覆盖密钥草稿。
+    /// Every time the settings are reopened, both the running state and the workspace snapshot are refreshed. In-transit or unknown writes will not overwrite the key draft.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn refresh_integrations_on_modal_open(

@@ -1,4 +1,4 @@
-//! 原生节点布局、交互投影和集合分页路由。
+//! Native node layout, interaction projection and collection pagination routing.
 //!
 //! @author kongweiguang
 
@@ -52,13 +52,13 @@ use std::{
 };
 
 impl NativeRenderer {
-    /// 固定节点实体与静态视图同生共死；集合事件只传递业务意图。
+    /// Fixed-node entities share their lifetime with static views; collection events only convey business intent.
     pub(super) fn prepare_collections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.projection.view().root.clone();
         self.prepare_node_collections(&root, "root".into(), window, cx);
     }
 
-    /// RPC 使用原始节点 ID，内联集合可使用静态树路径作为本地实体键。
+    /// RPC uses raw node IDs; inline collections may use static tree paths as local entity keys.
     fn prepare_node_collections(
         &mut self,
         node: &NativeNode,
@@ -124,7 +124,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 内联集合从同一份草稿快照更新，分页集合不会因此丢失滚动或已展示行。
+    /// Inline collections update from the same draft snapshot, so paginated collections never lose scrolling or already displayed rows because of it.
     pub(super) fn sync_collections(&mut self, cx: &mut Context<Self>) {
         let data = self.projection.state().data().clone();
         for collection in self.collections.values() {
@@ -132,7 +132,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 合并可见范围并让 ViewState 去重，避免布局重绘重复发起分页 RPC。
+    /// Merges visible ranges and lets ViewState deduplicate, avoiding layout repaints issuing duplicate pagination RPCs.
     fn collection_event(&mut self, event: CollectionEvent, cx: &mut Context<Self>) {
         match event {
             CollectionEvent::Visible { node, range, query } => {
@@ -156,7 +156,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 查询键包含父节点和排序，实际 RPC 始终携带协议声明的原始节点 ID。
+    /// Query keys include parent node and ordering; the actual RPC always carries the raw node ID declared by the protocol.
     fn queue_collection(
         &mut self,
         node: String,
@@ -172,7 +172,7 @@ impl NativeRenderer {
         self.flush_collection(&key, cx);
     }
 
-    /// 首屏在视图打开期间入队；打开回执后统一发送，不能丢失第一帧请求。
+    /// First-screen requests are enqueued while the view is open; sent together once the open receipt arrives, so the first frame request is never lost.
     pub(super) fn flush_collections(&mut self, cx: &mut Context<Self>) {
         let keys = self.collection_queries.keys().cloned().collect::<Vec<_>>();
         for key in keys {
@@ -180,7 +180,7 @@ impl NativeRenderer {
         }
     }
 
-    /// RPC 固定发起时的实例和进程代次，迟到回复不能覆盖重新打开后的集合。
+    /// RPCs pin the instance and process generation at issuance; late replies must not overwrite collections reopened afterwards.
     fn flush_collection(&mut self, key: &str, cx: &mut Context<Self>) {
         if !matches!(self.status, OpenStatus::Ready) {
             return;
@@ -225,7 +225,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 收齐当前范围后才替换显示行；错误保留旧页并暴露重试入口。
+    /// Display rows are replaced only once the current range has fully arrived; errors keep the old page and expose a retry entry.
     fn finish_collection(
         &mut self,
         node: String,
@@ -280,8 +280,8 @@ impl NativeRenderer {
         }
     }
 
-    /// 判断节点当前是否应参与渲染；除了显式 `visible` 绑定外，未配置 `visible`
-    /// 且文本解析为空的 `Notice` 也跳过渲染，避免留下空占位横幅或额外间距。
+    /// Determines whether a node should currently participate in rendering; besides the explicit `visible` binding,
+    /// a `Notice` whose text resolves to empty is also skipped, avoiding empty placeholder banners or extra spacing.
     ///
     /// @author kongweiguang
     pub(super) fn is_node_visible(&self, node: &NativeNode) -> bool {
@@ -294,7 +294,7 @@ impl NativeRenderer {
         {
             return false;
         }
-        // 空文本徽章不渲染空胶囊占位，避免插件尚未初始化完成或无状态标签时出现空白灰框。
+        // Badges with empty text never render empty capsule placeholders, avoiding blank gray boxes when the plugin is not yet initialized or has no status label.
         if let NativeNodeKind::Badge { text, .. } = &node.kind
             && self.projection.text(text).trim().is_empty()
         {
@@ -303,10 +303,10 @@ impl NativeRenderer {
         true
     }
 
-    /// 节点位置沿用冻结树的索引，使条件隐藏不会改变其余控件的身份或草稿。
-    /// 布局只采用宿主主题与已知样式，插件文本不解释为 HTML；隐藏节点不参与可见项布局次序。
+    /// Node positions follow the frozen tree's indices, so conditional hiding never changes other controls' identity or drafts.
+    /// Layout only uses the host theme and known styles; plugin text is never interpreted as HTML. Hidden nodes do not participate in visible-item layout ordering.
     ///
-    /// 各大分支拆入独立辅助函数，既控制单函数职责规模，也避免调试模式下递归渲染节点时栈帧过深。
+    /// The major branches are split into independent helper functions, both to keep single-function scope small and to avoid overly deep stack frames when recursively rendering nodes in debug mode.
     ///
     /// @author kongweiguang
     pub(super) fn render_node(
@@ -494,7 +494,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 渲染分栏容器子节点，保持既有比例状态句柄。
+    /// Renders split container children, keeping the existing ratio state handle.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -527,7 +527,7 @@ impl NativeRenderer {
         group.into_any_element()
     }
 
-    /// 渲染栈、分组、行或工具栏布局容器，隔离单个布局臂的栈帧。
+    /// Renders stack, group, row or toolbar layout containers, isolating the stack frame of a single layout arm.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -554,12 +554,12 @@ impl NativeRenderer {
                 .iter()
                 .find(|child| self.is_node_visible(child))
                 .is_some_and(|child| self.node_has_field_label(child));
-        // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
-        // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
+        // A group's appearance is decided by the node's own declaration, not by "whether a title was declared":
+        // untitled groups must still render as cards, otherwise plugins could not group by spacing alone without occupying the title slot.
         let grouped =
             matches!(&node.kind, Section { .. }) && has_appearance(node, Appearance::Grouped);
-        // 纵向非卡片容器内部若包含 Scroll/Split/虚拟列表等视口填充子树，必须向下传递
-        // `flex_1().min_h_0().overflow_hidden()`，避免外层 `body` 直接裁切内容导致无法滚动。
+        // If a vertical non-card container contains viewport-filling subtrees like Scroll/Split/virtual lists, it must pass down
+        // `flex_1().min_h_0().overflow_hidden()`, preventing the outer `body` from clipping content directly and making scrolling impossible.
         let fills_viewport = !horizontal
             && !grouped
             && children
@@ -598,7 +598,7 @@ impl NativeRenderer {
             } else if stretch_first {
                 box_.child(div().flex_shrink_0().child(content))
             } else if header && index == 0 {
-                // 标题优先占用剩余空间；狭窄面板把动作换行，避免裁掉标题或按钮。
+                // The title takes remaining space first; narrow panels wrap actions onto a new line, avoiding clipping titles or buttons.
                 box_.child(div().flex_1().min_w(rems(7.)).max_w_full().child(content))
             } else {
                 box_.child(content)
@@ -613,8 +613,8 @@ impl NativeRenderer {
                     .title(div().text_sm().font_medium().child(title))
                     .child(box_)
                     .into_any_element(),
-                // 标题为空或缺失时不再输出 GroupBox 的空标题槽，
-                // 只保留圆角卡片本体，让内部控件自己承担全部留白。
+                // When the title is empty or missing, the GroupBox empty title slot is no longer emitted,
+                // keeping only the rounded card body so inner controls own all the whitespace themselves.
                 _ => {
                     let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
                     div()
@@ -633,7 +633,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 渲染可滚动视口容器：按视图实例与节点路径隔离滚动句柄，并统一挂载原生滚动条。
+    /// Renders a scrollable viewport container: isolates scroll handles per view instance and node path, and uniformly mounts native scrollbars.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -654,7 +654,7 @@ impl NativeRenderer {
             .overflow_y_scrollbar()
             .id(scroll_id)
             .child(if has_appearance(node, Appearance::Inset) {
-                // 滚动条贴面板边缘；内容限宽，避免右栏放大后表单和按钮相距过远。
+                // The scrollbar hugs the panel edge; content is width-limited, avoiding forms and buttons drifting too far apart when the right panel widens.
                 div()
                     .w_full()
                     .flex()
@@ -669,7 +669,7 @@ impl NativeRenderer {
             .into_any_element()
     }
 
-    /// 渲染页签栏与当前激活页签内容。
+    /// Renders the tab bar and the content of the currently active tab.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -737,7 +737,7 @@ impl NativeRenderer {
         content.into_any_element()
     }
 
-    /// 渲染语义状态徽章。
+    /// Renders a semantic status badge.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -774,7 +774,7 @@ impl NativeRenderer {
         .into_any_element()
     }
 
-    /// 渲染语义提示条。
+    /// Renders a semantic notice bar.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -824,7 +824,7 @@ impl NativeRenderer {
             .into_any_element()
     }
 
-    /// 渲染进度条节点。
+    /// Renders a progress bar node.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -853,7 +853,7 @@ impl NativeRenderer {
             .into_any_element()
     }
 
-    /// 渲染整数缩放二维码节点及空间不足回退提示。
+    /// Renders an integer-scaled QR code node plus the fallback hint for insufficient space.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -884,9 +884,9 @@ impl NativeRenderer {
                 ))
                 .into_any_element();
         }
-        // 底板边长按「含静区模块数 × 约 5px」求，再夹到侧栏可用宽度；这只是布局上限。
-        // 实际模块尺寸在绘制时按设备像素向下取整并居中，剩余留白属于额外静区，
-        // 不会削弱扫码对比，因此这里不为了填满而放大到非整数设备像素。
+        // The plate edge length is computed as "module count including quiet zone x ~5px", then clamped to the sidebar's available width; this is only a layout cap.
+        // The actual module size is floored to device pixels and centered at paint time; leftover whitespace counts as extra quiet zone
+        // and never weakens scan contrast, so we do not scale up to non-integer device pixels just to fill the space.
         let total = matrix.lines().count() + QR_QUIET_ZONE * 2;
         let plate = (total as f32 * 5.0).clamp(145.0, 280.0);
         let matrix = matrix.to_owned();
@@ -901,10 +901,10 @@ impl NativeRenderer {
             .role(gpui_kit::Role::Image)
             .aria_label(accessibility)
             .child(
-                // 外层 1px 细边框与内边距独立于二维码画布，避免在浅色卡片上白底边缘
-                // 融进背景，同时不挤占内部 `plate` 的任何绘制像素，确保 `qr_layout` 判定不变。
-                // 不在容器外层预铺白底：仅由 `paint_qr` 对实际 QR 模块区上白底，
-                // 空间不足显示错误文本时不会残留空洞白方块。
+                // The outer 1px hairline border and padding are independent of the QR canvas, preventing white edges from blending into the background
+                // on light cards, while never occupying any paint pixel of the inner `plate`, so `qr_layout` judgment stays unchanged.
+                // No white background is pre-painted on the outer container: `paint_qr` alone paints white for the actual QR module area,
+                // so when space is insufficient and error text is shown, no hollow white square remains.
                 div()
                     .max_w_full()
                     .p(px(1.0))
@@ -913,22 +913,22 @@ impl NativeRenderer {
                     .border_color(theme.border)
                     .overflow_hidden()
                     .child(
-                        // 底板只负责占位与正方形比例；白底由 canvas 仅在校验通过的
-                        // QR 区域内绘制，画不出二维码时不会留下一个看起来像空码的白色方块。
-                        // 用确定边长作为基准，而不是百分比宽度：百分比在自动宽度的父级里会解析
-                        // 成 auto，随后子元素 100% 高度也变 0，二维码会静默消失。确定宽度在弹性
-                        // 布局里仍可被收缩，max_w_full 再按父级宽度夹紧，正方形比例让高度跟随。
-                        // 不画边框：1px 边框会占掉内容盒，恰好够宽的二维码会被误判为画不下。
+                        // The plate only reserves space and the square aspect ratio; the white background is painted by canvas only within the validated
+                        // QR area, so when the QR cannot be drawn there is no white square that looks like an empty code.
+                        // Uses a definite edge length as the baseline instead of percentage width: percentages resolve to auto inside auto-width parents,
+                        // and then the child 100% height also becomes 0, silently hiding the QR code. A definite width can still shrink in flex
+                        // layouts, max_w_full further clamps to the parent width, and the square aspect ratio makes height follow.
+                        // No border is drawn: a 1px border would consume the content box, and a QR exactly wide enough would be misjudged as not fitting.
                         div()
                             .w(px(plate))
                             .max_w_full()
                             .aspect_square()
                             .overflow_hidden()
                             .child(
-                                // 布局完成后才知道真实可用宽度：画不下时给出可见失败状态，
-                                // 而不是让模块被舍入成 0 后静默画出空白码或截断图案。
-                                // 容器查询只提供尺寸，这里用零原点构造边界仅做可行性判断；
-                                // 真正的原点在绘制回调里由 GPUI 给出，并再次校验。
+                                // The real available width is only known after layout completes: when it does not fit, show a visible failure state
+                                // instead of letting modules round to 0 and silently painting a blank or truncated code.
+                                // Container queries only provide sizes, so bounds are constructed with a zero origin here solely for feasibility judgment;
+                                // the real origin is given by GPUI inside the paint callback and validated again.
                                 container_query(move |area, window, cx| {
                                     let theme = crate::theme::ThemeTokens::current(window, cx)
                                         .for_workbench();
@@ -958,8 +958,8 @@ impl NativeRenderer {
                                             ))
                                             .into_any_element();
                                     }
-                                    // 白底由 paint_qr 自己仅铺满含静区的实际二维码区域，
-                                    // 不铺满额外空白也不依赖样式背景，避免空洞白块。
+                                    // The white background is painted by paint_qr itself, covering only the actual QR area including the quiet zone,
+                                    // neither filling extra whitespace nor relying on the style background, avoiding hollow white blocks.
                                     canvas(
                                         |_, _, _| (),
                                         move |bounds, _, window, _| {
@@ -983,7 +983,7 @@ impl NativeRenderer {
         card.into_any_element()
     }
 
-    /// 渲染开关或复选框节点及远端变更提示。
+    /// Renders toggle switch or checkbox nodes plus remote-change hints.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -1034,7 +1034,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 渲染触发动作按钮及禁用/加载状态。
+    /// Renders action-triggering buttons plus disabled/loading states.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -1053,7 +1053,7 @@ impl NativeRenderer {
     ) -> AnyElement {
         let key = node.id.clone().unwrap_or_else(|| path.to_owned());
         let action_owned = action.to_owned();
-        // 可编辑草稿即时更新入口；Sidecar 仍负责实际目录和地址校验。
+        // Immediate-update entry for editable drafts; the Sidecar still handles actual directory and address validation.
         let missing_text = requires_text
             .and_then(|binding| binding.strip_prefix('$'))
             .is_some_and(|binding| {
@@ -1102,7 +1102,7 @@ impl NativeRenderer {
         .into_any_element()
     }
 
-    /// 渲染下拉菜单动作按钮。
+    /// Renders dropdown menu action buttons.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -1157,7 +1157,7 @@ impl NativeRenderer {
             .into_any_element()
     }
 
-    /// 渲染内嵌或声明式表单节点。
+    /// Renders inline or declarative form nodes.
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -1191,10 +1191,10 @@ impl NativeRenderer {
         }
     }
 
-    /// 将结构化键值对渲染为语义化对齐行，并在需要时提供原生剪贴板复制入口。
+    /// Renders structured key-value pairs as semantically aligned rows, providing native clipboard copy entries where needed.
     ///
-    /// 颜色、字号与间距统一取自 `ThemeTokens` 和 `UiMetrics`，值过长时单行截断并附带
-    /// tooltip，避免窄栏内长主机地址或标识符推挤标签列宽。
+    /// Colors, font sizes and spacing uniformly come from `ThemeTokens` and `UiMetrics`; overlong values truncate to one line with a
+    /// tooltip, avoiding long host addresses or identifiers in narrow columns pushing the label column width.
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
     fn render_key_value(
@@ -1285,12 +1285,12 @@ impl NativeRenderer {
             .into_any_element()
     }
 
-    /// 将小型内联集合渲染为“左侧分组标签 + 等宽地址 + 行尾复制图标”的紧凑平铺列表。
+    /// Renders small inline collections as a compact tiled list of "left group label + equal-width address + end-of-row copy icon".
     ///
-    /// 用于多网卡地址、端口端点等需要一眼扫视并单点复制的场景：不套虚拟列表的固定
-    /// 高度盒，按内容自然撑开；同组标签只在首行显示一次，保持与桌面参考规范一致的
-    /// 双列对齐。点击整行触发 `on_activate`（如切换二维码），点击行尾图标按钮则以
-    /// `item_key` 直接触发 `row_action`（如复制该行链接）。
+    /// For scenarios like multi-NIC addresses or port endpoints that need quick scanning and single-click copying: no fixed-height
+    /// virtual-list box, content expands naturally; same-group labels show only once on the first row, keeping the desktop reference spec's
+    /// two-column alignment. Clicking the row triggers `on_activate` (e.g. toggling the QR code); clicking the end-of-row icon button
+    /// directly triggers `row_action` with the `item_key` (e.g. copying that row's link).
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -1381,10 +1381,10 @@ impl NativeRenderer {
             let is_copied = copied.as_deref() == Some(item_key.as_str());
 
             let tooltip_text = hint_text.unwrap_or_else(|| title_text.clone());
-            // 地址主体点击区与行尾复制按钮保持严格兄弟关系，不将 KitButton 嵌套在
-            // Role::Button 容器内，避免非法嵌套交互元素与事件冒泡竞态；键盘激活复用
-            // GPUI 对 tab_index(0) + on_click 的内置 Enter/Space 支持，不再手写 on_key_down
-            // 造成单次按键双重触发。
+            // The address body click area and the end-of-row copy button stay strict siblings; the KitButton is never nested inside
+            // the Role::Button container, avoiding illegal nested interactive elements and event-bubbling races; keyboard activation reuses
+            // GPUI's built-in Enter/Space support for tab_index(0) + on_click, instead of hand-writing on_key_down
+            // which would double-fire on a single keypress.
             let mut select_area = div()
                 .id(format!("external-flat-row-{path}-{index}"))
                 .flex_1()
@@ -1520,7 +1520,7 @@ impl NativeRenderer {
         list.into_any_element()
     }
 
-    /// 当后台补丁更新了与本地草稿冲突的字段时，在字段旁提供「采纳远端」与「忽略」操作，消除死状态提示。
+    /// When a background patch updates a field conflicting with the local draft, offers "accept remote" and "ignore" actions beside the field, eliminating dead-end hints.
     ///
     /// @author kongweiguang
     fn render_new_value_notice(
@@ -1571,9 +1571,9 @@ impl NativeRenderer {
         )
     }
 
-    /// 视觉标签与输入的可访问名称共用文案；路径选择按钮不与长路径争抢宽度。
+    /// The visual label and the input's accessible name share copy; the path picker button never competes with long paths for width.
     ///
-    /// 秘密输入与设置/宿主表单统一启用遮罩切换与密码语义，空值禁用保存并在成功后提供简明反馈。
+    /// Secret inputs uniformly enable mask toggling and password semantics like settings/host forms; empty values disable saving and concise feedback is provided on success.
     ///
     /// @author kongweiguang
     fn render_field(
@@ -1660,8 +1660,8 @@ impl NativeRenderer {
                 FieldControl::Select {
                     state, searchable, ..
                 } => {
-                    // 名称和当前值分开声明，验收探针可以按本地化字段标签定位控件，
-                    // 不需要猜测像素坐标；普通输入节点升级为下拉时仍沿用原 placeholder。
+                    // Name and current value are declared separately, so acceptance probes can locate controls by localized field labels
+                    // without guessing pixel coordinates; ordinary input nodes upgraded to dropdowns keep their original placeholder.
                     let select = crate::ui_popup::searchable_select(state, *searchable)
                         .when_some(label.clone(), |select, label| {
                             select.accessibility_label(label)
@@ -1683,8 +1683,8 @@ impl NativeRenderer {
                     ..
                 }
             ) {
-                // 补丁可能移除用户已选中的值；保留草稿并提示重新选择。动作快照会
-                // 把该绑定投影为 null，显式声明依赖的按钮被禁用，其他动作不受影响。
+                // Patches may remove a value the user has already selected; keep the draft and prompt re-selection. Action snapshots
+                // project that binding as null, buttons explicitly declaring the dependency are disabled, other actions are unaffected.
                 field = field.child(div().text_sm().text_color(cx.theme().danger).child(
                     crate::locale::text(
                         "所选选项已不可用，请重新选择",
@@ -1716,7 +1716,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 原生文件选择器只在用户点击时打开；取消不改变原有草稿。
+    /// The native file picker only opens on user click; cancellation never changes the existing draft.
     /// @author kongweiguang
     fn choose_path(&mut self, bind: String, mode: Option<PickerMode>, cx: &mut Context<Self>) {
         match path_prompt_options(mode.unwrap_or(PickerMode::Open)) {
@@ -1732,7 +1732,7 @@ impl NativeRenderer {
                         let _ = this
                             .update_in(cx, |renderer, _, cx| renderer.report_picker_failure(cx));
                     }
-                    // 用户取消或窗口已释放：两者都不写回，草稿保持原样。
+                    // User cancellation or a released window: neither writes back, the draft stays as-is.
                     _ => {}
                 })
                 .detach();
@@ -1751,7 +1751,7 @@ impl NativeRenderer {
                         let _ = this
                             .update_in(cx, |renderer, _, cx| renderer.report_picker_failure(cx));
                     }
-                    // 取消不是失败：不覆盖草稿，也不弹额外提示。
+                    // Cancellation is not a failure: the draft is not overwritten and no extra popup is shown.
                     _ => {}
                 })
                 .detach();
@@ -1759,7 +1759,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 选择器自身失败必须可见；静默丢弃会让用户误以为路径已经选好。
+    /// Picker failures must be visible; silently dropping them would make users believe the path was already chosen.
     /// @author kongweiguang
     fn report_picker_failure(&mut self, cx: &mut Context<Self>) {
         self.error = Some(
@@ -1768,7 +1768,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 选择结果必须能编码为字符串；同步所有绑定控件并保留其他字段草稿。
+    /// The selection result must be encodable as a string; syncs all bound controls while preserving other field drafts.
     fn apply_selected_path(
         &mut self,
         bind: &str,
@@ -1792,7 +1792,7 @@ impl NativeRenderer {
     }
 }
 
-/// 将语义色调映射到主题前景色；保持单一定义源供 Text/Badge/Notice 共用。
+/// Maps semantic tones to theme foreground colors; kept as the single definition source shared by Text/Badge/Notice.
 ///
 /// @author kongweiguang
 fn tone_foreground(tone: Tone, theme: crate::theme::ThemeTokens) -> gpui_kit::Hsla {
@@ -1805,7 +1805,7 @@ fn tone_foreground(tone: Tone, theme: crate::theme::ThemeTokens) -> gpui_kit::Hs
     }
 }
 
-/// 将语义色调映射到前景色、低透明底色、边框与语义图标。
+/// Maps semantic tones to foreground color, low-opacity background, border and semantic icon.
 ///
 /// @author kongweiguang
 fn tone_surface(
@@ -1851,7 +1851,7 @@ fn tone_surface(
     }
 }
 
-/// 统一应用节点声明的排版外观（Title/Label/Caption/Value/Mono），不覆盖节点已声明的 `tone` 前景色。
+/// Uniformly applies the node-declared typography appearance (Title/Label/Caption/Value/Mono) without overriding the node's declared `tone` foreground color.
 ///
 /// @author kongweiguang
 fn apply_text_appearance<E: Styled + gpui_kit::prelude::FluentBuilder>(
@@ -1882,7 +1882,7 @@ fn apply_text_appearance<E: Styled + gpui_kit::prelude::FluentBuilder>(
         })
 }
 
-/// 只识别节点类型化字段声明的宿主演示外观，不再解析非结构化扩展字典。
+/// Only recognizes host demo appearance declared in typed node fields; unstructured extension dictionaries are no longer parsed.
 /// @author kongweiguang
 fn has_appearance(node: &NativeNode, target: Appearance) -> bool {
     use NativeNodeKind::*;
@@ -1900,11 +1900,11 @@ fn has_appearance(node: &NativeNode, target: Appearance) -> bool {
     *appearance == Some(target)
 }
 
-/// 打开/保存/仅目录三种模式到平台选择参数的唯一映射；保存走独立的新路径对话框。
+/// The sole mapping from open/save/directory-only modes to platform picker parameters; save goes through a separate new-path dialog.
 ///
-/// 目录模式关闭 `files`：Windows 只按 `directories` 决定文件夹选择，Linux 门户也按
-/// 同一字段选择目录，因此这一层就是目录语义的唯一边界；存在性、类型与权限由
-/// Sidecar 或共享执行器校验，不在窗口线程同步触碰磁盘。
+/// Directory mode disables `files`: Windows decides folder selection solely by `directories`, Linux portals also pick directories
+/// per the same field, so this layer is the sole boundary of directory semantics; existence, type and permission are validated
+/// by the Sidecar or shared executor, never touching disk synchronously on the window thread.
 /// @author kongweiguang
 pub(super) fn path_prompt_options(mode: PickerMode) -> Option<PathPromptOptions> {
     match mode {
@@ -1924,12 +1924,12 @@ pub(super) fn path_prompt_options(mode: PickerMode) -> Option<PathPromptOptions>
     }
 }
 
-/// 二维码布局在绘制前一次确定：先验证方阵，再按设备像素取整模块尺寸与原点，避免高 DPI
-/// 缩放出半像素灰缝；静区由宿主补足，插件矩阵本身不含静区。
+/// QR layout is decided once before painting: validate the square matrix first, then floor module size and origin to device pixels, avoiding high-DPI
+/// scaling producing half-pixel gray seams; the quiet zone is supplied by the host, the plugin matrix itself contains no quiet zone.
 ///
-/// 坐标语义刻意分成两套：`is_dark` 与 `total_modules` 使用含静区的绘制坐标，矩阵内容
-/// 只在减去静区后读取。此前绘制循环误用原始边长遍历含静区坐标，导致右侧和底部各
-/// 少画 4 个模块、二维码被截断无法识别，因此这里把两个边长分开命名，避免再次混用。
+/// Coordinate semantics are deliberately split into two sets: `is_dark` and `total_modules` use paint coordinates including the quiet zone, while matrix content
+/// is only read after subtracting the quiet zone. The paint loop previously iterated quiet-zone-inclusive coordinates with the raw edge length,
+/// dropping 4 modules on the right and bottom edges each and truncating the QR beyond recognition, so the two edge lengths are named separately here to prevent future mix-ups.
 /// @author kongweiguang
 pub(super) struct QrLayout<'a> {
     rows: Vec<&'a str>,
@@ -1938,8 +1938,8 @@ pub(super) struct QrLayout<'a> {
     origin_y: f32,
 }
 
-/// 一段连续深色模块的绘制矩形，坐标是画布绝对坐标（已含画布自身原点）；绘制与测试
-/// 共用同一几何来源，避免遍历范围与静区偏移再次脱节。
+/// A paint rectangle for a run of consecutive dark modules, in canvas absolute coordinates (already including the canvas origin); painting and tests
+/// share the same geometry source, avoiding divergence between iteration range and quiet-zone offset ever again.
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct QrRun {
@@ -1949,19 +1949,19 @@ pub(super) struct QrRun {
 }
 
 impl<'a> QrLayout<'a> {
-    /// 含四周静区的绘制模块总数；绘制必须覆盖到这一范围，否则二维码边缘会被裁掉。
+    /// Total paint modules including the quiet zone on all four sides; painting must cover this range, otherwise QR edges get clipped.
     /// @author kongweiguang
     pub(super) fn total_modules(&self) -> usize {
         self.rows.len() + QR_QUIET_ZONE * 2
     }
 
-    /// 单模块逻辑像素；已按设备像素向下取整，绘制时不会跨半像素。
+    /// Logical pixels per module; already floored to device pixels, so painting never straddles half-pixels.
     /// @author kongweiguang
     pub(super) fn module_px(&self) -> f32 {
         self.module_px
     }
 
-    /// 静区与越界坐标一律视为浅色，绘制循环不需要额外补边分支。
+    /// Quiet zone and out-of-range coordinates are uniformly treated as light, so the paint loop needs no extra edge branches.
     /// @author kongweiguang
     pub(super) fn is_dark(&self, column: usize, row: usize) -> bool {
         if column < QR_QUIET_ZONE || row < QR_QUIET_ZONE {
@@ -1973,13 +1973,13 @@ impl<'a> QrLayout<'a> {
             == Some(&b'1')
     }
 
-    /// 按行合并连续深色模块并回调输出，避免每帧为最多 185 行分配中间集合。
+    /// Merges consecutive dark modules per row and emits via callback, avoiding per-frame allocation of intermediate collections for up to 185 rows.
     ///
-    /// 合并只对成片深色有效：真实二维码常见整行/整列黑边，四边形数远小于模块数；但
-    /// 交替散点矩阵最坏仍是每行约一半模块成段，总量为 O(边长²)，版本 40 约 1.7 万个
-    /// 四边形/帧。这一上界是已知且未做性能验收的，不能用「行数量级」描述；若实测帧
-    /// 时间不达标，应在此处按 GPUI 真实 API 做批量几何（如单条填充路径）或缓存几何，
-    /// 而不是削减绘制范围。输出坐标是画布绝对坐标，调用方不再自行叠加原点。
+    /// Merging only pays off for solid dark areas: real QR codes often have full black rows/columns, so quad counts are far below module counts; but
+    /// an alternating scatter matrix still degrades to roughly half the modules per row forming runs, totaling O(edge^2), about 17k quads per frame
+    /// at version 40. This upper bound is known and not performance-validated, and must not be described as "row-order magnitude"; if measured frame
+    /// times fall short, batch geometry per real GPUI APIs here (e.g. a single fill path) or cache geometry,
+    /// rather than shrinking the paint range. Output coordinates are canvas-absolute; callers no longer add origins themselves.
     /// @author kongweiguang
     pub(super) fn for_each_run(&self, mut emit: impl FnMut(QrRun)) {
         let total = self.total_modules();
@@ -2004,25 +2004,25 @@ impl<'a> QrLayout<'a> {
     }
 }
 
-/// 测试专用几何读取入口放在 `tests/unit`：子模块可以访问父模块私有字段，
-/// `src` 只保留条件编译的子模块引用，避免为测试暴露生产 API。
+/// The test-only geometry reading entry lives in `tests/unit`: submodules can access parent module private fields,
+/// and `src` only keeps the conditionally compiled submodule reference, avoiding exposing production APIs for tests.
 #[cfg(test)]
 #[path = "../../../tests/unit/plugins_external_layout_test_support.rs"]
 mod test_support;
 
-/// 计算可绘制的二维码区域；非法矩阵、空间不足或无法严格对齐设备像素时返回空。
+/// Computes the drawable QR region; returns empty for invalid matrices, insufficient space or when strict device-pixel alignment is impossible.
 ///
-/// 绘制的最小单位是一个设备像素：模块宽必须是整数设备像素，原点也要落在整数设备像素
-/// 上，否则居中和非整数 DPR 产生的分数偏移会让模块边界落到不同舍入结果，出现宽度不均
-/// 和半像素灰边。这里先按较短边取理论最大整数模块，再按真实画布原点求整数原点；放不下
-/// 才缩小一级模块重试，因此画布原点已对齐时保持最大模块，只有「原点不在设备像素网格上
-/// 且余量不足一个设备像素」时才牺牲一级，不会为了对齐把码缩得过小。
+/// The minimal paint unit is one device pixel: module width must be integer device pixels and the origin must land on integer device pixels,
+/// otherwise centering and fractional offsets from non-integer DPR push module boundaries onto different rounding results, causing uneven widths
+/// and half-pixel gray edges. Here we first take the theoretical max integer module by the shorter side, then compute an integer origin from the real canvas origin; only if it does not fit
+/// do we retry with one module size smaller, so when the canvas origin is already aligned the maximum module is kept, and only "origin not on the device pixel grid
+/// plus margin under one device pixel" sacrifices one level, never shrinking the code excessively just for alignment.
 ///
-/// 容器查询阶段只拿得到尺寸、拿不到绝对原点，只能按零原点预判。模块已缩到 1 个设备像素
-/// 时没有继续缩小的余地：只要任一轴余量不足 1 个设备像素，画布一旦落在分数原点上绘制
-/// 将无处落格，会留下空白画布却仍显示标签。这种「预判通过但绘制必失败」的组合一律按
-/// 空间不足处理；其余情况绘制阶段最多缩一级即可保证成功，不会静默丢图，也不会画出错位、
-/// 半像素或截断的码冒充成功。
+/// At the container-query stage only sizes are available, not the absolute origin, so feasibility is pre-judged with a zero origin. When modules are already down to 1 device pixel
+/// there is no room to shrink further: if either axis has margin under 1 device pixel, once the canvas lands on a fractional origin the paint
+/// has nowhere to land, leaving a blank canvas that still shows the label. Any such "pre-judgment passes but paint must fail" combination is uniformly treated as
+/// insufficient space; in all other cases paint-time shrinking by at most one level guarantees success, never silently dropping the image or painting misaligned,
+/// half-pixel or truncated codes as fake success.
 /// @author kongweiguang
 pub(super) fn qr_layout<'a>(
     matrix: &'a str,
@@ -2053,8 +2053,8 @@ pub(super) fn qr_layout<'a>(
     if device_module < 1.0 {
         return None;
     }
-    // 模块已是最小值 1 时，预判阶段看不到真实分数原点：只要任一轴余量不足一个设备
-    // 像素，绘制阶段就可能无处落格。用 `<=` 而不是浮点相等比较，避免边界写法差异。
+    // When modules are already at the minimum of 1, the pre-judgment stage cannot see the real fractional origin: if either axis has margin under one device
+    // pixel, paint time may have nowhere to land. Uses `<=` instead of float equality comparison, avoiding edge-case writing differences.
     if device_module <= 1.0 && (width_dev - total_dev < 1.0 || height_dev - total_dev < 1.0) {
         return None;
     }
@@ -2071,8 +2071,8 @@ pub(super) fn qr_layout<'a>(
                 origin_y: y / scale,
             });
         }
-        // 缩小一级后每轴余量至少增加一个完整边长（≥ 29 个设备像素），必定存在整数原点；
-        // 保留循环只为不依赖该算术上界，正常最多回退一次。
+        // After shrinking one level, each axis gains at least one full edge length (>= 29 device pixels) of margin, so an integer origin must exist;
+        // the loop is kept only to avoid depending on that arithmetic upper bound; normally it falls back at most once.
         if device_module <= 1.0 {
             return None;
         }
@@ -2080,12 +2080,12 @@ pub(super) fn qr_layout<'a>(
     }
 }
 
-/// 在画布占据的设备像素区间内，取最接近居中的整数设备像素原点。
+/// Within the device-pixel interval the canvas occupies, picks the integer device-pixel origin closest to centering.
 ///
-/// 下界向上取整保证不越过画布左/上边缘，上界向下取整保证右/下边缘不越出画布；区间为空
-/// 说明当前模块宽在真实原点下放不下，返回 `None` 交给调用方缩小模块，而不是退回分数
-/// 原点画出灰边。两轴分别求解：非正方形画布上较短边决定模块宽，较长边只影响该轴的
-/// 居中余量。
+/// The lower bound is ceiled to guarantee never crossing the canvas left/top edge, the upper bound floored to guarantee the right/bottom edges stay inside; an empty interval
+/// means the current module width does not fit at the real origin, so `None` is returned for the caller to shrink the module, instead of falling back to fractional
+/// origins that paint gray edges. The two axes are solved separately: on non-square canvases the shorter side decides module width, the longer side only affects that axis's
+/// centering margin.
 /// @author kongweiguang
 fn aligned_origin(origin: f32, slack: f32) -> Option<f32> {
     let low = origin.ceil();
@@ -2096,9 +2096,9 @@ fn aligned_origin(origin: f32, slack: f32) -> Option<f32> {
     Some((origin + slack * 0.5).round().clamp(low, high))
 }
 
-/// 只绘制已验证的 0/1 方阵：浅底深模块保证扫码对比，模块来自插件编码而非宿主依赖。
-/// 函数内重新校验而非信任渲染分支，避免绕过 `qr_layout` 后把任意文本当作图形解释。
-/// 白底仅铺满含静区的实际二维码矩形，不在空间不足或多余边距处留下空洞白方块。
+/// Paints only validated 0/1 square matrices: light base with dark modules guarantees scan contrast; modules come from plugin encoding, not host dependencies.
+/// Revalidates inside the function instead of trusting the render branch, preventing arbitrary text from being interpreted as graphics when `qr_layout` is bypassed.
+/// The white background covers only the actual QR rectangle including quiet zone, never leaving hollow white squares where space is insufficient or extra margins exist.
 /// @author kongweiguang
 fn paint_qr(matrix: &str, area: Bounds<Pixels>, window: &mut Window) {
     let Some(layout) = qr_layout(matrix, area, window.scale_factor()) else {
@@ -2110,11 +2110,11 @@ fn paint_qr(matrix: &str, area: Bounds<Pixels>, window: &mut Window) {
         size(side, side),
     );
     window.paint_quad(fill(qr_bounds, white()));
-    // 连续深色模块合并为一次绘制，减少四边形数量；几何由 QrLayout 统一给出，绘制与
-    // 回归测试共享同一坐标来源，避免遍历范围与静区偏移再次脱节。
+    // Consecutive dark modules merge into a single paint operation, reducing quad count; geometry is uniformly provided by QrLayout, and painting and
+    // regression tests share the same coordinate source, avoiding divergence between iteration range and quiet-zone offset ever again.
     let module = px(layout.module_px());
     layout.for_each_run(|run| {
-        // 绘制段已是画布绝对坐标（含 area.origin），这里不能再叠加一次原点。
+        // Paint runs are already canvas-absolute coordinates (including area.origin); the origin must not be added again here.
         let origin = point(px(run.x), px(run.y));
         window.paint_quad(fill(
             Bounds::new(origin, size(px(run.width), module)),
@@ -2123,22 +2123,22 @@ fn paint_qr(matrix: &str, area: Bounds<Pixels>, window: &mut Window) {
     });
 }
 
-/// 分别记录已知内置名和冻结包内字节，避免把插件字符串交给任意资源加载器。
+/// Records known built-in names and frozen in-package bytes separately, never handing plugin strings to arbitrary resource loaders.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PluginIconSource<'a> {
     Builtin(gpui_kit::assets::IconName),
     Package(&'a [u8]),
 }
 
-/// 只接受内置目录的精确名称或已冻结的 SVG 键；外部 URL、缺失资源均失败。
+/// Accepts only exact names of built-in assets or frozen SVG keys; external URLs and missing assets all fail.
 pub(super) fn icon_source<'a>(
     resources: &'a BTreeMap<String, std::sync::Arc<[u8]>>,
     name: &str,
 ) -> Option<PluginIconSource<'a>> {
     match kerminal_plugin_protocol::classify_icon_reference(name).ok()? {
         kerminal_plugin_protocol::IconReference::PackagePath => {
-            // 路径语义仍限定为 SVG：现有清单和按钮/空态都只承诺这一种可渲染格式，
-            // 其他扩展名即使包内存在，也不能交给 GPUI 的 SVG 加载器。
+            // Path semantics stay restricted to SVG: existing manifests and buttons/empty states only promise this single renderable format,
+            // and other extensions, even when present in the package, must not be handed to GPUI's SVG loader.
             if !name.ends_with(".svg") {
                 return None;
             }
@@ -2152,7 +2152,7 @@ pub(super) fn icon_source<'a>(
     }
 }
 
-/// 展示层只消费内存中的确认结果，不从插件传入的名称读取文件或网络。
+/// The presentation layer only consumes in-memory confirmation results, never reading files or network from names passed by the plugin.
 fn resolve_icon(prepared: &PreparedPlugin, name: &str) -> Option<Icon> {
     match icon_source(&prepared.resources, name)? {
         PluginIconSource::Builtin(icon) => Some(Icon::new(icon)),
@@ -2161,7 +2161,7 @@ fn resolve_icon(prepared: &PreparedPlugin, name: &str) -> Option<Icon> {
 }
 
 impl NativeRenderer {
-    /// 判断节点在解析本地化文案后是否带有非空顶部字段标签，供 `Row(stretch-first)` 自动底边对齐。
+    /// Determines whether a node carries a non-empty top field label after localized copy resolution, for `Row(stretch-first)` automatic bottom-edge alignment.
     ///
     /// @author kongweiguang
     fn node_has_field_label(&self, node: &NativeNode) -> bool {
@@ -2177,9 +2177,9 @@ impl NativeRenderer {
         label.is_some_and(|text| !self.projection.text(text).trim().is_empty())
     }
 
-    /// 判断节点子树是否需要受限于父级视口高度（如嵌套在 Stack/Tabs 内的 Scroll、Split 或虚拟集合）。
+    /// Determines whether a node subtree needs to be constrained by the parent viewport height (e.g. Scroll, Split or virtual collections nested inside Stack/Tabs).
     ///
-    /// 外层已有 `Scroll` 包裹的普通 `Stack`/`Tabs` 返回 `false`，保持自然内容高度不被压扁。
+    /// Ordinary `Stack`/`Tabs` already wrapped by an outer `Scroll` return `false`, keeping natural content height from being squashed.
     ///
     /// @author kongweiguang
     fn node_fills_viewport(&self, node: &NativeNode) -> bool {

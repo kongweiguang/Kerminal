@@ -1,4 +1,4 @@
-//! 监听外部文件化配置修改并保护命令面板中的未保存草稿。
+//! Monitors changes to external configuration files and protects the draft settings in the command panel before they are saved.
 //!
 //! @author kongweiguang
 
@@ -13,10 +13,12 @@ use kerminal_domain::commands::{
 
 use super::{CommandsSection, CommandsView, PanelReload, SnippetDraftValues, command_message};
 
-/// 保存解析前的片段表单值，用来识别新建入口的真实空白基线。
+/// Save the segment form values from before parsing, which are used to identify the actual baseline for creating new entries.
 ///
-/// 空白标题和模板在保存时是非法输入，但它们仍是可编辑表单的正常初始状态；
-/// dirty 检查因此需要先判断原始表单是否仍等于初始化值，不能依赖保存校验结果。
+/// Blank titles and templates are considered invalid when saved. However, they still represent the
+/// normal initial state of an editable form. Therefore, the “dirty” check requires determining
+/// whether the original form still matches the initial value. It’s not possible to rely solely on
+/// the validation results after saving.
 ///
 /// @author kongweiguang
 struct SnippetDraftSnapshot {
@@ -33,7 +35,7 @@ struct SnippetDraftSnapshot {
     context_bindings: Vec<(SnippetContextBinding, String)>,
 }
 
-/// 外部文件变化先形成精确决策；重载不主动打开或关闭根级编辑器。
+/// Changes to external files are processed before any decisions are made. The editor at the root level is not actively opened or closed during the reloading process.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SnippetConfigurationRefreshAction {
     Ignore,
@@ -44,7 +46,7 @@ enum SnippetConfigurationRefreshAction {
     },
 }
 
-/// 空 binding 与编辑器自动呈现的单个 Global binding 语义相同，不应单独触发脏稿确认。
+/// An empty "binding" has the same semantics as a single "Global binding" defined by the editor. It should not be used to trigger any validation or confirmation processes separately.
 ///
 /// @author kongweiguang
 fn snippet_context_bindings_match_draft(
@@ -60,7 +62,7 @@ fn snippet_context_bindings_match_draft(
         || (saved.is_empty() && draft == implicit_global.as_slice())
 }
 
-/// Fill 和外部变更检测共用定义字段比较；运行变量值不属于可保存定义。
+/// Both Fill and external change detection use the same method for comparing definitions; however, the values of variables used in calculations cannot be saved as definitions.
 ///
 /// @author kongweiguang
 pub(super) fn snippet_definition_draft_matches_saved(
@@ -80,7 +82,7 @@ pub(super) fn snippet_definition_draft_matches_saved(
         && snippet_context_bindings_match_draft(&values.context_bindings, &saved.context_bindings)
 }
 
-/// 用户与内置目录允许同 ID；当前定义是否带文件 revision 决定唯一来源。
+/// Users can have the same ID as built-in directories. Whether a file’s revision is included in the definition determines its unique origin.
 ///
 /// @author kongweiguang
 fn selected_snippet_preference_key(
@@ -97,7 +99,7 @@ fn selected_snippet_preference_key(
     }
 }
 
-/// 只重载受影响的用户文件；脏稿作为冲突保留，内置同 ID 不得被用户文件事件替换。
+/// Only the affected user files are overwritten; the dirty copies remain as conflicting files. Files with the same ID cannot be replaced by user-generated files.
 ///
 /// @author kongweiguang
 fn snippet_configuration_refresh_action(
@@ -118,14 +120,14 @@ fn snippet_configuration_refresh_action(
     } else {
         SnippetConfigurationRefreshAction::ReloadExact {
             key,
-            // 保留编辑器原有可见状态；外部变化不能重新弹出用户已关闭的 modal。
+            // The editor remains in its original visible state. Any external changes will not cause the modal window, which has already been closed, to reappear.
             reopen_editor: false,
         }
     }
 }
 
 impl SnippetDraftSnapshot {
-    /// 统一识别空表单与新建默认基线，避免宿主在右栏与中央工作区切换时把空白新稿误判为脏稿。
+    /// Unify the identification of empty forms and newly created default baselines, to avoid misidentifying blank drafts as dirty drafts when the host switches between the right rail and the central workspace.
     ///
     /// @author kongweiguang
     fn matches_empty_baseline(&self, is_new: bool) -> bool {
@@ -155,7 +157,7 @@ impl SnippetDraftSnapshot {
 }
 
 impl CommandsView {
-    /// 使用 tracked executor 等待共享 watcher，页面或应用关闭时协作结束订阅。
+    /// Use the tracked executor to wait for the shared watcher. The subscription will be terminated when the page or application closes.
     pub(super) fn watch_configuration_changes(
         &mut self,
         subscription: ConfigurationChangeSubscription,
@@ -193,7 +195,7 @@ impl CommandsView {
         .detach();
     }
 
-    /// 只响应片段和工作流配置变化；脏稿保持原文并继续受旧 revision 的 CAS 保护。
+    /// It only responds to changes in fragment and workflow configurations. The raw version remains unchanged and continues to be protected by the old CAS mechanism.
     ///
     /// @author kongweiguang
     fn apply_configuration_change(
@@ -222,11 +224,11 @@ impl CommandsView {
         }
 
         if workflows_changed {
-            // 整页重读只跟随工作流变化；仅片段变化时不重读全局目录，也不显示整页同步提示。
+            // Full-page reloading is only performed when there are changes in the workflow. When there are only partial changes, the entire directory is not reloaded, and no full-page synchronization notifications are displayed.
             self.reload_panel(PanelReload::Catalogs, cx);
         }
         if snippets_changed {
-            // 片段文件变化才使目录过期；整页重读已不含片段页，仅调整工作流时不得重启目录。
+            // It’s the changes made to the fragment files that cause the directory to become outdated. When the entire page is reread, there are no more fragment pages involved. However, if the workflow is adjusted, the directory must not be restarted during that process.
             self.refresh_snippet_page(cx);
         }
         match self.section {
@@ -253,7 +255,7 @@ impl CommandsView {
                     }
                     SnippetConfigurationRefreshAction::ReloadExact { key, reopen_editor } => {
                         self.configuration_conflict = None;
-                        // 同来源精确重读；false 保留关闭态，也不改变已打开 modal 的可见状态。
+                        // The exact repetition of the same source is maintained. The “false” state remains closed, and it does not affect the visibility of any opened modal windows.
                         self.load_snippet_key(key, reopen_editor, false, window, cx);
                     }
                 }
@@ -291,7 +293,7 @@ impl CommandsView {
         }
     }
 
-    /// 比较完整片段草稿和打开时快照，检测标题、脚本及变量定义的本地修改。
+    /// Compare the draft of the complete segment with the snapshot when it is opened, and detect any local modifications to titles, scripts, and variable definitions.
     pub(super) fn snippet_draft_matches_saved(&self, cx: &mut Context<Self>) -> bool {
         let Some(saved) = self.selected_snippet.as_ref() else {
             return false;
@@ -307,7 +309,7 @@ impl CommandsView {
             && runtime_values_unchanged
     }
 
-    /// 运行时变量值也属于会被切换丢弃的草稿，即使定义本身尚未发生修改。
+    /// The values of variables during runtime also belong to the “draft” category, and will be discarded once the variable is no longer needed, even if the variable’s definition has not been modified at all.
     ///
     /// @author kongweiguang
     pub(super) fn snippet_draft_is_dirty(&self, cx: &mut Context<Self>) -> bool {
@@ -346,7 +348,7 @@ impl CommandsView {
         values_changed || runtime_value_changed
     }
 
-    /// 读取未规范化字段，因为空白新草稿在标题/命令校验阶段本来就无法生成保存 DTO。
+    /// Unnormalized fields are read into the system. Since empty drafts cannot be generated during the title/command validation phase, such data cannot be saved as DTOs.
     ///
     /// @author kongweiguang
     fn snippet_draft_snapshot(&self, cx: &mut Context<Self>) -> SnippetDraftSnapshot {

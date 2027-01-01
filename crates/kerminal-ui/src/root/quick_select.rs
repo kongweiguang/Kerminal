@@ -1,4 +1,4 @@
-//! 快速选择只绑定一次可见快照，不将提示键发送到终端进程。
+//! The quick selection only binds to one visible snapshot at a time, and does not send the prompt key to the terminal process.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::{
     terminal_viewport::{copy_frame_matches, verify_live_copy_frame},
 };
 
-/// 提示坐标只对生成时的 binding、revision 和视口有效。
+/// Note that the coordinates are only valid for those fields related to binding, revision, and viewport information during generation.
 pub(super) struct QuickSelectState {
     binding: UiSessionBinding,
     captured: RenderSnapshot,
@@ -26,7 +26,7 @@ pub(super) struct QuickSelectState {
 }
 
 impl RootView {
-    /// 使用当前会话（含断开/退出后的只读历史终端）的可见快照分配提示；没有命中时明确提示而不进入吞键状态。
+    /// Prompt for assigning a snapshot that is visible during the current session (including read-only terminals after disconnection/exit); if no such snapshot is available, a clear prompt will be displayed instead of entering a silent mode.
     ///
     /// @author kongweiguang
     pub(super) fn start_quick_select(&mut self, cx: &mut Context<Self>) {
@@ -65,7 +65,7 @@ impl RootView {
         self.refresh_transient_terminal(cx);
     }
 
-    /// 按键必须来自原焦点；快照变动后旧坐标作废，选择文本只复制一次并退出。
+    /// The key must originate from the original focus; after the snapshot changes, the old coordinates become invalid. The selected text is copied only once and then the process ends.
     ///
     /// @author kongweiguang
     pub(super) fn handle_quick_select_key(
@@ -124,7 +124,7 @@ impl RootView {
         true
     }
 
-    /// 最后一个提示键只发起一次引擎核对。退出或重新选择会撤销旧任务的剪贴板写入资格。
+    /// The last hint button only triggers the engine check once. If you exit or choose again, the previous task’s clipboard entries will be lost.
     ///
     /// @author kongweiguang
     fn commit_quick_select(&mut self, text: String, cx: &mut Context<Self>) {
@@ -169,7 +169,7 @@ impl RootView {
         }));
     }
 
-    /// 提示状态期间拒绝同一目标的任何平台文本或粘贴事件，防止 IME 和异步回调绕过按键门禁。
+    /// During the prompt state, any platform texts or paste events related to the same target are rejected, preventing the IME and asynchronous callbacks from bypassing the key gate.
     ///
     /// @author kongweiguang
     pub(super) fn quick_select_blocks_input(&self, binding: &UiSessionBinding) -> bool {
@@ -178,7 +178,7 @@ impl RootView {
             .is_some_and(|state| &state.binding == binding)
     }
 
-    /// 输入所有者失焦、退出或重连时丢弃短暂提示，避免旧视图恢复后接收后续按键。
+    /// Discard temporary prompts when the owner loses focus, exits, or reconnects, to avoid receiving subsequent commands after the old view is restored.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_quick_select_for_session(
@@ -196,7 +196,7 @@ impl RootView {
         }
     }
 
-    /// 只把同一有效快照的提示交给 Canvas，异步输出不能让旧位置覆盖新内容。
+    /// Only provide notifications for the same valid snapshot to Canvas. Asynchronous output should prevent the old content from overwriting the new content.
     ///
     /// @author kongweiguang
     pub(super) fn quick_select_frame(
@@ -215,7 +215,7 @@ impl RootView {
 }
 
 impl QuickSelectState {
-    /// 运行态核对结果与当前 UI 投影须同时有效，避免回执排队期间又换了焦点或视口。
+    /// The results of the runtime verification must be consistent with the current UI configuration. This ensures that there are no changes to the focus or viewport during the receipt processing period.
     fn can_commit(
         &self,
         focus: Option<&UiSessionBinding>,
@@ -232,14 +232,14 @@ impl QuickSelectState {
 #[path = "../../tests/unit/root_quick_select.rs"]
 mod tests;
 
-/// 两个快照条件共同阻止重绘或视口变化后继续使用旧的提示坐标。
+/// Both snapshot conditions prevent the reuse of the old prompt coordinates after repainting or viewport changes occur.
 ///
 /// @author kongweiguang
 fn quick_snapshot_matches(state: &QuickSelectState, snapshot: &RenderSnapshot) -> bool {
     state.binding.session_id == snapshot.session_id && copy_frame_matches(&state.captured, snapshot)
 }
 
-/// 提示标签仅接受 ASCII 字母；平台字符优先可兼容大小写但不会把组合文本写入 PTY。
+/// The prompt label only accepts ASCII characters. Platform-specific characters are preferred, and case-insensitivity is supported. However, combined texts will not be written in PTY format.
 ///
 /// @author kongweiguang
 fn quick_label_character(event: &KeyDownEvent) -> Option<char> {

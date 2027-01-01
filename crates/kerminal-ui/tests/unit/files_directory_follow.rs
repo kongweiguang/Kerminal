@@ -1,4 +1,4 @@
-//! 跟随必须以最新目录意图收敛，开关取消与手动导航各自保有请求所有权。
+//! Follows must converge with the latest directory intent. The switch cancel and manual navigation each retain the right to make requests.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
 
 use crate::features::files::{action_test_support as support, finish_panel_load_request};
 
-/// 固定已提交清单与可信 SSH 候选，使测试只控制输入顺序，不依赖实际网络时延。
+/// Fixed the submitted list and trusted SSH candidates, ensuring that testing only depends on the order of inputs, rather than actual network latency.
 ///
 /// @author kongweiguang
 fn fixture(app: &mut TestAppContext, endpoint: FileEndpoint) -> support::FilesPaneFixture {
@@ -31,7 +31,7 @@ fn fixture(app: &mut TestAppContext, endpoint: FileEndpoint) -> support::FilesPa
     })
 }
 
-/// 同主机换终端和重连都应保留已显示清单，并让关闭跟随真正撤销新会话的自动读取。
+/// Whether changing terminals or reconnecting to the same host, it is necessary to keep the displayed list. Also, disabling the automatic reading that follows the closure of new sessions is important.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -88,7 +88,7 @@ fn rebinding_same_host_keeps_listing_and_follow_cancellation(app: &mut TestAppCo
     }
 }
 
-/// 重连上报相同 CWD 时仍需接管旧手动读取，不能因目录字符串相同而漏掉会话代次变化。
+/// When reconnecting and reporting the same CWD, it is still necessary to take over the old manual reading. It is important not to miss any changes in the session generation just because the directory strings are the same.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -119,7 +119,7 @@ fn reconnecting_same_directory_supersedes_manual_request(app: &mut TestAppContex
     });
 }
 
-/// 文件工作区同文件系统保留手动导航与在途请求；切内部文档不借用隐藏跟随开关。
+/// The file workspace and the file system retain manual navigation and ongoing requests; internal documents do not use the hidden follow switch for borrowing.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -166,7 +166,7 @@ fn file_workspace_activation_preserves_browser_with_either_follow_setting(
     }
 }
 
-/// 快速返回已显示目录也必须替换在途读取；否则 B 的慢成功会覆盖终端最终的 A。
+/// The rapid return to the displayed directory also requires replacing the ongoing reads; otherwise, the slow success of B will overwrite the final result of A.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -221,7 +221,7 @@ fn returning_to_committed_directory_supersedes_in_flight_follow(app: &mut TestAp
     });
 }
 
-/// 关闭自动跟随必须撤销 provider 和回执资格，已显示清单仍可继续浏览。
+/// To disable automatic follow, it is necessary to revoke the provider and postback credentials. The displayed list can still be navigated normally.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -264,7 +264,7 @@ fn disabling_follow_cancels_only_its_pending_navigation(app: &mut TestAppContext
     });
 }
 
-/// 用户接管导航后取消资格立即移交；关闭跟随不能终止用户刚提交的目录读取。
+/// After the user takes control of navigation, their eligibility to cancel is immediately transferred; closing follow-up cannot terminate the directory reading that the user just submitted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -299,7 +299,7 @@ fn manual_navigation_survives_disabling_follow(app: &mut TestAppContext) {
     });
 }
 
-/// 关闭期间仅更新候选目录；重新开启立即以最新候选替换旧的手动在途导航。
+/// During the shutdown period, only the candidate directories are updated. When the process is restarted, all old manual navigation data will be replaced with the latest candidates.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -331,7 +331,7 @@ fn enabling_follow_uses_latest_target_even_when_old_listing_matches(app: &mut Te
     });
 }
 
-/// 目标失效立即清空旧列表并取消读取；同主机恢复后重新读取，不接受退出终端的旧数据。
+/// If the target becomes invalid, the old list will be cleared immediately, and reading will be canceled. After resuming communication with the host, reading will be resumed again. Old data from the terminated terminal will not be accepted.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -366,7 +366,7 @@ fn unavailable_target_cancels_follow_and_recovery_rebinds(app: &mut TestAppConte
     });
 }
 
-/// 失败状态在相同快照下不形成重试风暴；用户关开一次即可重试同目录。
+/// In the case of failure, no retry storm occurs within the same snapshot. Users only need to close and reopen the directory once to trigger retries.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -399,7 +399,7 @@ fn failed_follow_waits_for_explicit_retry_and_toggle_can_retry_same_directory(
     });
 }
 
-/// 即使关闭跟随，换主机仍必须绑定新文件系统，不能继续操作上一服务器的列表。
+/// Even if the follow-up feature is disabled, it is still necessary to bind a new file system to the new host. The list of previous servers cannot be continued to be displayed.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]

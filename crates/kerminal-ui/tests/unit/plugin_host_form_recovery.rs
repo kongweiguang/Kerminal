@@ -1,4 +1,4 @@
-//! 未知保存的读回采用必须能结束旧表单，即使外部已更换提供方。
+//! The read-back operation for unknown saved data must be able to complete even when the external provider has been changed.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use crate::features::connections::panel::connections_editor_dirty_tests::{fixtur
 struct FormView;
 
 impl Render for FormView {
-    /// 回归只需真实保留实体，不依赖插件的具体表单控件。
+    /// Regression only requires the actual retention of entities, without relying on specific form controls provided by plugins.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -20,22 +20,22 @@ impl Render for FormView {
 struct OriginalFactory;
 
 impl HostFormFactory for OriginalFactory {
-    /// 固定原提供方，验证采用新存储状态时不会借它解释其它类型。
+    /// The fixed origin provider will continue to use the original storage status. When new storage statuses are adopted, it will not be used to explain other types of situations.
     fn provider_id(&self) -> &str {
         "original.provider"
     }
 
-    /// 原表单类型与外部更新后的记录刻意不同。
+    /// The original form type differs significantly from the updated records in the external database.
     fn type_id(&self) -> &str {
         "original.type"
     }
 
-    /// 显示文案不参与主机身份判定。
+    /// It indicates that the text content is not used in determining the host identity.
     fn display_name(&self) -> SharedString {
         "Original".into()
     }
 
-    /// 错误类型不得交给原工厂；调用本身说明恢复边界已经失效。
+    /// This type of error should not be handed over to the original factory. The recovery mechanism described in the call has become ineffective.
     fn create(
         &self,
         _: &HostFormSeed,
@@ -49,26 +49,26 @@ impl HostFormFactory for OriginalFactory {
 struct OriginalInstance(AnyView);
 
 impl HostFormInstance for OriginalInstance {
-    /// 同一实例保持原视图，直到用户明确采用存储状态。
+    /// The same instance will remain in its original state until the user explicitly chooses a different storage configuration.
     fn view(&self) -> AnyView {
         self.0.clone()
     }
 
-    /// 采用读回不应再次保存旧候选。
+    /// Use read-back response to save the old candidate again.
     fn snapshot(&self, _: &App) -> AppResult<PluginHostDraft> {
         panic!("采用读回不能重建保存请求")
     }
 
-    /// 原候选仍是脏稿，不能靠将脏状态清零掩盖关闭死锁。
+    /// The original candidate is still a dirty draft, and it cannot be resolved by clearing the dirty state to eliminate the deadlock.
     fn is_dirty(&self, _: &App) -> bool {
         true
     }
 
-    /// 此路径直接释放旧实例，无需改变输入控件状态。
+    /// This path directly terminates the old instance, without the need to modify the state of the input controls.
     fn set_enabled(&mut self, _: bool, _: &mut Window, _: &mut App) {}
 }
 
-/// 显式采用更换类型、提供方或已不可用的读回，均解除未知结果门禁且不重新写配置。
+/// Explicitly using a different type, provider, or reading back that is no longer available will result in the gate being set to an unknown value, and the configuration will not be rewritten.
 #[gpui_kit::test]
 fn adopting_changed_plugin_readback_releases_unknown_save_guard(app: &mut TestAppContext) {
     let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());

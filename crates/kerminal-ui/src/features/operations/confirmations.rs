@@ -1,4 +1,4 @@
-//! 运维危险操作仅向根模态提供内容，遮罩、视口限制和快捷键隔离由根层唯一协调。
+//! Ops-related dangerous operations are only provided for the root mode. Masking, viewport restrictions, and shortcut keys are all managed uniquely at the root level.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use super::{ContainerPanelContext, OperationsEvent, OperationsView};
 use crate::theme::ThemeTokens;
 
 impl OperationsView {
-    /// Root 只在实际隧道表单存在时抬高其提示，其他运维确认继续保留原有遮罩层级。
+    /// The “Root” option only raises the warning message when the actual tunnel form exists. For all other cases, it is recommended to keep the original masking level intact.
     ///
     /// @author kongweiguang
     pub(crate) fn is_forward_form_open(&self) -> bool {
@@ -27,7 +27,7 @@ impl OperationsView {
             .is_some_and(|inputs| inputs.forward_form_open)
     }
 
-    /// 打开时一次性冻结目标与 pane cwd，并按 main 的目录/目标名和时间戳生成可编辑名称。
+    /// When opened, the target and pane cwd are frozen permanently. Then, based on the directory name, target name, and timestamp specified in the main interface, an editable name is generated.
     /// @author kongweiguang
     pub(crate) fn request_tmux_create_dialog(
         &mut self,
@@ -94,7 +94,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 旧快照只供浏览；就绪后冻结会话身份，避免刷新中的旧行打开可提交确认。
+    /// The old snapshot is only for browsing purposes. Once it is ready, the session identity will be frozen to prevent the opening of old rows during refresh, which could lead to submission errors.
     /// @author kongweiguang
     pub(super) fn request_tmux_rename_dialog(
         &mut self,
@@ -127,7 +127,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 结束确认仅从就绪快照冻结真实身份；取消不发命令，提交后等待实际回执。
+    /// The confirmation process only freezes the real identity from the ready snapshot; no command is issued during cancel. After submission, wait for the actual receipt.
     /// @author kongweiguang
     pub(super) fn request_tmux_kill_dialog(&mut self, session_id: String, cx: &mut Context<Self>) {
         if self.busy
@@ -154,7 +154,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 按钮与回车共用同一资格，写入后的回读未完成时不允许重复发出远端变更。
+    /// The button and the enter key share the same functionality. When reading-back after writing, repeated remote changes are not allowed.
     /// @author kongweiguang
     pub(super) fn tmux_dialog_submission_enabled(&self) -> bool {
         !self.busy
@@ -170,7 +170,7 @@ impl OperationsView {
             && self.tmux_dialog_session_is_current()
     }
 
-    /// 新建没有既存会话；改名和结束必须仍指向弹窗所展示的同一对象。
+    /// No existing session has been created for the new session. The renaming and termination must still refer to the same object as displayed in the pop-up window.
     /// @author kongweiguang
     fn tmux_dialog_session_is_current(&self) -> bool {
         self.tmux_dialog_session.as_ref().is_none_or(|expected| {
@@ -186,8 +186,10 @@ impl OperationsView {
         })
     }
 
-    /// 仅在接纳新快照后失效旧确认；缺少创建时间时不跨刷新延续未知身份。
-    /// 保留此前的失败/未知结果说明，在途写操作仍由真实回执收尾。
+    /// It becomes invalid only after accepting a new snapshot; when the creation time is missing,
+    /// it does not continue across refreshes, and the identity remains unknown. Keep the previous
+    /// failure/unknown results description; ongoing write operations are still processed by the
+    /// actual acknowledgment mechanism.
     /// @author kongweiguang
     pub(super) fn reconcile_tmux_dialog_session(&mut self, cx: &mut Context<Self>) {
         let Some(expected) = self.tmux_dialog_session.as_ref() else {
@@ -209,7 +211,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 回调在提交瞬间再校验目标；目标失效关闭旧意图，读取失败则保留草稿供刷新或取消。
+    /// The callback will verify the target again at the moment of submission. If the target becomes invalid, the old intent will be closed. If the read operation fails, the draft will be retained for refreshing or cancellation.
     /// @author kongweiguang
     pub(super) fn ensure_tmux_dialog_current(&mut self, cx: &mut Context<Self>) -> bool {
         if self.tmux_dialog_submission_enabled() {
@@ -246,7 +248,7 @@ impl OperationsView {
         false
     }
 
-    /// 三类 tmux 弹窗互斥地退出，连同冻结目标清空，避免残余意图重新占用根弹层。
+    /// The three types of tmux popovers exit mutually exclusive, along with the frozen targets being cleared, to prevent any remaining intentions from reoccupying the root popover.
     /// @author kongweiguang
     pub(crate) fn clear_tmux_dialog(&mut self) {
         self.tmux_create_form_open = false;
@@ -257,7 +259,7 @@ impl OperationsView {
         self.tmux_dialog_session = None;
     }
 
-    /// 复用 main 各弹框宽度；容器提示使用 max-w-xl，隧道端点保留并排阅读空间。
+    /// Reuse the same width for all the dialog boxes used in the main interface. For containers, it’s recommended to use the “max-w-xl” size. At the tunnel endpoints, sufficient space should be reserved for simultaneous reading of content.
     /// @author kongweiguang
     pub(crate) fn root_confirmation_max_width(&self) -> f32 {
         if self
@@ -274,7 +276,7 @@ impl OperationsView {
         }
     }
 
-    /// 根层读取真实待确认状态，不根据可见项目或当前主机重新构造目标。
+    /// The root layer reads the actual status of the target. The target is not reconstructed based on any visible items or the current host situation.
     /// @author kongweiguang
     pub(crate) fn root_confirmation_active(&self) -> bool {
         self.compose_pending_down.is_some()
@@ -287,7 +289,7 @@ impl OperationsView {
                 .is_some_and(|inputs| inputs.forward_form_open)
     }
 
-    /// 表单直接聚焦首字段；结束 tmux 与非删除类容器确认保留 Root trap 焦点，避免焦点落到未挂载的叶子句柄。
+    /// The form directly focuses on the first field; end tmux and confirm to retain the Root trap focus, to avoid focusing on unmounted leaf handles.
     /// @author kongweiguang
     pub(crate) fn focus_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_container_delete(window, cx) {
@@ -317,7 +319,7 @@ impl OperationsView {
         window.focus(focus, cx);
     }
 
-    /// 只为仍打开的转发表单提供同一取消路径，避免验收入口误清其它根层确认状态。
+    /// Only the same cancel path is provided for the still open translation form, to avoid accidentally clearing other root layer confirmation states during input verification.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_forward_form(&mut self, cx: &mut Context<Self>) {
@@ -331,8 +333,10 @@ impl OperationsView {
         self.cancel_root_confirmation(cx);
     }
 
-    /// Esc 和取消按钮都只撤销尚未发出的请求，不假装能撤销已经提交的远端变更。
-    /// 容器 ModalShell 的关闭规则与 X 一致，忙碌时只释放其草稿，不取消原对象的在途操作。
+    /// Both the Esc and cancel buttons only undo requests that have not yet been sent. They do not
+    /// attempt to undo remote changes that have already been submitted. The closing rules for
+    /// Container ModalShell are consistent with those of X: it only releases its drafts when it is
+    /// busy, without canceling any ongoing operations on the original object.
     /// @author kongweiguang
     pub(crate) fn cancel_root_confirmation(&mut self, cx: &mut Context<Self>) {
         if self.container_delete_confirmation.is_some() {
@@ -368,7 +372,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 确认使用持有的完整目标/基线；未知保存只核对原 ID，不重放可能已经提交的写入。
+    /// Confirm that the entire target/baseline used is indeed valid. For items with unknown save states, only the original IDs need to be verified; no further writes should be performed.
     /// @author kongweiguang
     pub(crate) fn confirm_root_confirmation(&mut self, cx: &mut Context<Self>) {
         if self.busy {
@@ -446,7 +450,7 @@ impl OperationsView {
         }
     }
 
-    /// 表单使用宿主内框的宽高预算，避免继承窄右栏布局或把操作栏挤出可视区域。
+    /// The form uses the width and height budget of the host's inner frame to avoid inheriting a narrow right rail layout or having the operation bar squeezed out of the visible area.
     /// @author kongweiguang
     pub(crate) fn render_root_confirmation(
         &self,
@@ -653,7 +657,7 @@ impl OperationsView {
     }
 }
 
-/// 将容器运行时枚举格式化为面向用户的产品名称，避免在确认弹窗暴露 Debug 枚举名。
+/// Format the Container Runtime Enumeration as a user-friendly product name. Avoid revealing the Debug enumeration names in the confirmation dialog box.
 ///
 /// @author kongweiguang
 fn runtime_display_label(runtime: ContainerRuntime) -> &'static str {
@@ -663,7 +667,7 @@ fn runtime_display_label(runtime: ContainerRuntime) -> &'static str {
     }
 }
 
-/// 将端口转发类型枚举格式化为可读中英文标签，避免在确认弹窗暴露 `{:?}` 枚举名。
+/// The port forwarding type should be formatted into readable Chinese and English labels, to avoid revealing the `{:?}` enumeration name in confirmation pop-ups.
 ///
 /// @author kongweiguang
 fn forward_kind_display_label(kind: ForwardKind) -> gpui_kit::SharedString {

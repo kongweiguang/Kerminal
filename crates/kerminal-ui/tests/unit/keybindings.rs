@@ -1,4 +1,4 @@
-//! 原生快捷键编译与派发契约测试。
+//! Compile and distribute contract tests using native shortcut keys.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use self::keybinding_compiler::{
 use gpui_kit::{KeyContext, Keystroke};
 use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
-/// 短绑定先于 chord 触发，因此任一声明顺序都要报告同作用域的前缀冲突。
+/// Short bindings are triggered before the “chord” mechanism. Therefore, any declaration must report prefix conflicts within the same scope.
 ///
 /// @author kongweiguang
 #[test]
@@ -57,7 +57,7 @@ fn reports_unreachable_chord_prefixes_in_either_order() {
     );
 }
 
-/// 插件绑定追加到已有解析表后必须保留原动作，独立测试入口也要覆盖这条共享路径。
+/// After the plugin is added to the existing parsing table, it is necessary to maintain the original actions. The independent testing entry should also cover this shared path.
 ///
 /// @author kongweiguang
 #[test]
@@ -84,7 +84,7 @@ fn extends_compiled_keymap_without_changing_action() {
     );
 }
 
-/// 构造包含新增可选平台字段的测试配置，避免测试依赖用户配置文件。
+/// Create test configurations that include the newly added optional platform fields. This ensures that tests do not rely on user configuration files.
 ///
 /// @author kongweiguang
 fn preference(
@@ -107,7 +107,7 @@ fn preference(
     }
 }
 
-/// 创建带有应用、工作区和终端层级的 GPUI context stack。
+/// Create a GPUI context stack with application, workspace, and terminal levels.
 fn terminal_context_stack() -> Vec<KeyContext> {
     let mut app = KeyContext::new_with_defaults(KeybindingPlatform::current().operating_system());
     app.add(KeybindingContext::App.as_gpui_identifier());
@@ -118,7 +118,7 @@ fn terminal_context_stack() -> Vec<KeyContext> {
     vec![app, workspace, terminal]
 }
 
-/// 旧配置动作和新增导航/搜索动作都必须进入 typed 动作白名单。
+/// Both the old configuration actions and the newly added navigation/search actions must be included in the typed action allowlist.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn maps_all_frozen_default_action_ids() {
     assert_eq!(KeybindingAction::from_id("future.action"), None);
 }
 
-/// 退出快捷键使用平台约定的修饰键，Windows 的裸 Ctrl+Q 继续留给终端 XON。
+/// The exit shortcut key uses a modifier key defined by the platform. In Windows, the direct sequence of Ctrl+Q is reserved for use in the terminal.
 ///
 /// @author kongweiguang
 #[test]
@@ -209,8 +209,10 @@ fn application_quit_binding_is_platform_specific_and_preserves_ctrl_q() {
     );
 }
 
-/// 终端搜索仅在 Terminal scope 命中；无该上下文时 Ctrl+F 保持终端自身输入语义。
-/// 两个平台借用同一份配置进行编译，保留平台差异而无需复制配置。
+/// The terminal search is only effective within the Terminal scope; when this context is not
+/// available, Ctrl+F will continue to use the semantic input of the terminal itself. Both platforms
+/// borrow the same configuration for compilation, allowing them to maintain platform differences
+/// without having to duplicate the configuration.
 ///
 /// @author kongweiguang
 #[test]
@@ -265,7 +267,7 @@ fn terminal_search_binding_is_scoped_and_platform_configurable() {
     );
 }
 
-/// 命令面板复用唯一内置动作目录，避免 action 清单与 Root 分发白名单逐渐分叉。
+/// The command panel reuses a unique built-in action directory, preventing the action list from diverging from the Root allowlist over time.
 #[test]
 fn builtin_action_directory_has_unique_roundtrippable_ids() {
     let ids = KeybindingAction::ALL
@@ -281,8 +283,10 @@ fn builtin_action_directory_has_unique_roundtrippable_ids() {
     assert!(ids.contains("workspace.commandPalette"));
 }
 
-/// macOS/Windows override、旧修饰键别名与通用绑定回退保持原配置语义。
-/// 编译器借用覆盖配置，验证不同平台时不需要额外克隆输入。
+/// For macOS/Windows systems, the configuration of override and old modifier aliases remains
+/// unchanged, ensuring consistency across platforms. The compiler's borrow coverage settings are
+/// maintained, eliminating the need for additional cloning of inputs when verifying on different
+/// platforms.
 ///
 /// @author kongweiguang
 #[test]
@@ -348,7 +352,7 @@ fn selects_platform_override_and_falls_back_to_common_binding() {
     );
 }
 
-/// 通用和平台绑定都为空时必须关闭动作，而不是偷偷恢复默认快捷键。
+/// If both the universal setting and the platform-specific setting are empty, the action must be disabled instead of allowing the default shortcuts to be restored secretly.
 #[test]
 fn empty_effective_binding_disables_action() {
     let disabled = preference("terminal.newTab", "", "", "", KeybindingScope::Workspace);
@@ -367,7 +371,7 @@ fn empty_effective_binding_disables_action() {
     );
 }
 
-/// Windows、Linux 与 macOS 粘贴键各由自己的平台字段覆盖，并需通过实际组合键解析。
+/// The paste keys for Windows, Linux, and macOS are represented by their respective platform-specific fields. It’s necessary to use the actual combination of keys to activate them properly.
 ///
 /// @author kongweiguang
 #[test]
@@ -442,7 +446,7 @@ fn terminal_paste_uses_platform_defaults() {
     );
 }
 
-/// 显式空 Linux 字段关闭 paste，旧条目缺失该字段时仍回退到 Windows 覆盖值。
+/// The explicit empty Linux field disables the paste function. When this field is missing in old entries, it still reverts to the Windows override value.
 ///
 /// @author kongweiguang
 #[test]
@@ -493,7 +497,7 @@ fn linux_binding_distinguishes_absent_fallback_from_explicit_empty() {
     }
 }
 
-/// GPUI context 深度让终端动作覆盖同键工作区和全局动作。
+/// The depth of GPUI context allows terminal actions to override the actions in the same key workspace and global actions.
 #[test]
 fn deeper_scope_wins_and_overlapping_scopes_are_reported() {
     let preferences = [
@@ -537,7 +541,7 @@ fn deeper_scope_wins_and_overlapping_scopes_are_reported() {
     assert_eq!(resolution.action, Some(KeybindingAction::TerminalClosePane));
 }
 
-/// 同作用范围的重复绑定给出冲突诊断，并按 GPUI 约定让后声明项优先。
+/// Duplicate bindings within the same scope will cause conflicts. In such cases, the binding declared later will take precedence, as per the GPUI conventions.
 #[test]
 fn duplicate_binding_reports_conflict_and_last_row_wins() {
     let preferences = [
@@ -577,7 +581,7 @@ fn duplicate_binding_reports_conflict_and_last_row_wins() {
     );
 }
 
-/// 未知 action 被保留为诊断，编译后的 keymap 不会把它分发成业务动作。
+/// The unknown actions are reserved for diagnostic purposes. The compiled keymap will not include these actions as part of the official functionality.
 #[test]
 fn unknown_action_is_diagnosed_and_never_executed() {
     let unknown = preference(
@@ -603,7 +607,7 @@ fn unknown_action_is_diagnosed_and_never_executed() {
     }));
 }
 
-/// 重复按下、文本焦点和 GPUI IME 状态都会在业务动作前被屏蔽。
+/// If the button is pressed repeatedly, or if the text focus changes, or if the GPUI IME status changes, these actions will be ignored before any business operations are performed.
 #[test]
 fn input_guards_do_not_steal_text_or_ime_events() {
     let settings_open = preference(
@@ -657,7 +661,7 @@ fn input_guards_do_not_steal_text_or_ime_events() {
     );
 }
 
-/// 无效 GPUI 语法只产生诊断，不会导致应用启动或其他绑定失效。
+/// Invalid GPUI syntax only causes diagnostic messages to be displayed, and does not lead to the failure of the application’s operation or any other related functions.
 #[test]
 fn malformed_binding_is_reported_without_panicking() {
     let malformed = preference(
@@ -685,7 +689,7 @@ fn malformed_binding_is_reported_without_panicking() {
     assert!(!resolution.pending);
 }
 
-/// macOS 原生菜单栏快捷键同步只提取单键绑定，清空或多键序列返回 `None`，避免劫持旧按键。
+/// For macOS, the shortcut keys in the native menu bar are only extracted if they have single-key bindings. Clearing or changing multi-key combinations will revert to the default settings `None`, thereby preventing the hijacking of existing key combinations.
 ///
 /// @author kongweiguang
 #[test]

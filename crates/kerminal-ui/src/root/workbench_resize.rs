@@ -1,4 +1,4 @@
-//! 工作台分隔槽只负责绘制反馈，命中、拖动、尺寸限制与持久化仍由 Kit 持有。
+//! The workbench divider slot only renders feedback; hit-testing, dragging, size constraints and persistence remain owned by the Kit.
 //!
 //! @author kongweiguang
 
@@ -12,9 +12,9 @@ use gpui_kit::{
     px, size,
 };
 
-/// 空闲返回透明元素而非 None，避免 Kit 回退到常驻直线；不另建鼠标状态或修改原拖动命中区。
-/// 焦点默认行为由 Kit 基于真实顶层 hitbox 处理，避免这里的绘制器猜测遮挡关系。
-/// 光晕按普通树顺序绘制，保留父层裁剪，让菜单和弹层自然覆盖分隔槽。
+/// Returns a transparent element rather than None when idle, so the Kit does not fall back to a permanent line; it neither creates extra mouse state nor modifies the original drag hit area.
+/// Default focus behavior is handled by the Kit based on the real top-level hitbox, so this painter never guesses occlusion relationships.
+/// The glow is painted in normal tree order and keeps parent clipping, letting menus and popovers naturally cover the divider slot.
 ///
 /// @author kongweiguang
 pub(super) fn appearance(accent: Hsla) -> ResizeHandleRenderer {
@@ -29,7 +29,7 @@ pub(super) fn appearance(accent: Hsla) -> ResizeHandleRenderer {
                 |_, _, _| (),
                 move |bounds, (), window, _| {
                     paint_glow(bounds, axis, accent, pressed, window);
-                    // Kit 只在 hover 状态变化时重绘；局部光晕还需随槽内鼠标移动更新位置。
+                    // The Kit only repaints on hover state changes; the local glow also needs its position updated as the mouse moves inside the slot.
                     window.on_mouse_event(|_: &MouseMoveEvent, phase, window, _| {
                         if phase.bubble() {
                             window.refresh();
@@ -43,7 +43,7 @@ pub(super) fn appearance(accent: Hsla) -> ResizeHandleRenderer {
     })
 }
 
-/// 将反馈限制在指针附近，短窗口和边缘位置均裁到槽内；跨出命中带的拖动仍沿原轴显示。
+/// Confines feedback near the pointer; short windows and edge positions are clipped inside the slot, and drags crossing out of the hit band still display along the original axis.
 fn glow_bounds(bounds: Bounds<Pixels>, axis: Axis, pointer: Point<Pixels>) -> Bounds<Pixels> {
     let half_length = px(72.);
     match axis {
@@ -68,7 +68,7 @@ fn glow_bounds(bounds: Bounds<Pixels>, axis: Axis, pointer: Point<Pixels>) -> Bo
     }
 }
 
-/// 用原生阴影和两段渐变形成局部柔光；只在交互帧绘制，不使用定时器或全高高亮。
+/// Forms a localized soft glow with native shadows and two gradient segments; only painted on interaction frames, without timers or full-height highlights.
 fn paint_glow(
     bounds: Bounds<Pixels>,
     axis: Axis,

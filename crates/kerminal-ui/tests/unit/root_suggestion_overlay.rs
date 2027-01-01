@@ -1,4 +1,4 @@
-//! 光标候选菜单在窗口边缘和窄分屏中的定位回归。
+//! The cursor candidate menu is positioned at the edge of the window and in the narrow split pane. Regression.
 //!
 //! @author kongweiguang
 
@@ -18,14 +18,14 @@ use super::{
 };
 use crate::terminal_metrics::{TerminalMetrics, font_weight};
 
-/// 只承载生产覆盖层，不复制其排版实现；窗口缩放必须进入真实 GPUI 布局流程。
+/// It only carries the production overlay layer, without replicating its layout implementation; window scaling must proceed through the actual GPUI layout process.
 struct InlineGhostHost {
     metrics: TerminalMetrics,
     cursor: kerminal_terminal::snapshot::TerminalCursor,
 }
 
 impl Render for InlineGhostHost {
-    /// 用与正文同源的 pane 原点挂载提示，捕获 UI 文本取整导致的亚像素偏移。
+    /// Use a pane with the same origin as the main text to mount the image. Capture any sub-pixel offsets caused by rounding of UI text.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("ghost-pane")
@@ -41,7 +41,7 @@ impl Render for InlineGhostHost {
     }
 }
 
-/// 小数行高与 pane 原点必须原样进入字形绘制；靠近右下边缘仅裁剪，不可上移或挤回文字。
+/// The small row height and the origin of the pane must be placed exactly where they are needed for character drawing. Only the area near the lower right edge is clipped; other areas cannot be moved up or squeezed back into the text.
 #[test]
 fn inline_ghost_preserves_fractional_origin_and_clips_without_repositioning() {
     let metrics = TerminalMetrics::from_settings(&TerminalSettings::default(), &[]);
@@ -58,7 +58,7 @@ fn inline_ghost_preserves_fractional_origin_and_clips_without_repositioning() {
     }
 }
 
-/// 观测节点允许 UI 像素取整，但真正绘制的行参数必须与正文同源；不能用节点对齐冒充字形对齐。
+/// The observation nodes allow for rounding of UI pixels. However, the actual lines drawn must originate from the same source as the text. It is not allowed to use node alignment to mask character alignment.
 #[gpui_kit::test]
 fn inline_ghost_matches_terminal_metrics_across_fractional_rows_and_scales(
     app: &mut TestAppContext,
@@ -145,7 +145,7 @@ fn inline_ghost_matches_terminal_metrics_across_fractional_rows_and_scales(
     }
 }
 
-/// 使用真实终端网格生成候选测试快照，避免手写 cell span 误判 Shell 预测。
+/// Use real terminal grids to generate candidate test snapshots, thereby avoiding misjudgments in shell predictions due to manual cell span calculations.
 fn engine_snapshot(output: &[u8]) -> RenderSnapshot {
     let size = TerminalSize::new(80, 24, 0, 0).expect("valid terminal dimensions");
     let mut engine = TerminalEngine::new(SessionId::new(), size, TerminalLimits::default())
@@ -154,7 +154,7 @@ fn engine_snapshot(output: &[u8]) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 下方空间足够时保持光标对齐，避免菜单在普通输入中跳向窗口角落。
+/// Keep the cursor aligned with the bottom space, so that the menu doesn’t jump to the corner of the window during normal input.
 #[test]
 fn menu_anchors_below_cursor_when_space_is_available() {
     let pane = Bounds::new(point(px(10.), px(20.)), size(px(500.), px(400.)));
@@ -167,7 +167,7 @@ fn menu_anchors_below_cursor_when_space_is_available() {
     assert_eq!(result, point(px(120.), px(120.)));
 }
 
-/// 靠近右下边缘时向上翻转并横向夹紧；菜单不会溢出当前 pane。
+/// When approaching the lower right corner, flip it upward and clamp it horizontally; the menu will not overflow from the current panel.
 #[test]
 fn menu_flips_and_clamps_to_pane() {
     let pane = Bounds::new(point(px(10.), px(20.)), size(px(300.), px(200.)));
@@ -180,7 +180,7 @@ fn menu_flips_and_clamps_to_pane() {
     assert_eq!(result, point(px(110.), px(90.)));
 }
 
-/// 只有光标后的可见字符被视为现有 Shell 预测，光标前的命令文本不应造成误判。
+/// Only the characters immediately after the cursor are considered as part of the current Shell prediction. The command text before the cursor should not lead to any misjudgments.
 #[test]
 fn native_prediction_is_detected_after_the_real_cursor() {
     let plain = engine_snapshot(b"git che");
@@ -189,7 +189,7 @@ fn native_prediction_is_detected_after_the_real_cursor() {
     assert!(has_native_prediction(&predicted));
 }
 
-/// 滚动历史、备用屏、隐藏光标或选区时，当前帧不再具备可安全绘制的锚点。
+/// When scrolling through history, using the alternate screen, hiding the cursor, or selecting certain regions, the current frame no longer contains any anchor points that can be safely used for drawing.
 #[test]
 fn anchor_rejects_selection_scrollback_alternate_screen_and_hidden_cursor() {
     let snapshot = engine_snapshot(b"git che");

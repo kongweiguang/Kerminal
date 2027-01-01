@@ -1,7 +1,7 @@
-//! 共享 GPUI 原语层：收敛异步请求代次、模态焦点边界、声明式设置表单、万级虚拟集合与危险操作确认。
+//! Shared GPUI primitives layer: consolidates async request generations, modal focus boundaries, declarative settings forms, large-scale virtual collections and dangerous-operation confirmation.
 //!
-//! 仅沉淀跨功能高频复用的最小机制与视觉壳，严格消费 `ThemeTokens`、`UiMetrics` 与 `gpui_kit`
-//! 原生组件；不包含业务状态、网络/磁盘 I/O 或硬编码色值。
+//! Contains only the minimal cross-feature mechanisms and visual shells with high reuse, strictly consuming `ThemeTokens`, `UiMetrics` and `gpui_kit`
+//! native components; no business state, network/disk I/O or hardcoded color values.
 //!
 //! @author kongweiguang
 

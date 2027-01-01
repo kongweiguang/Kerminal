@@ -1,21 +1,21 @@
-//! 原生插件视图状态独立验证，不依赖窗口线程或真实插件进程。
+//! The status of the native plugin view is verified independently, without relying on any window threads or actual plugin processes.
 //! @author kongweiguang
 
 use serde_json::{Value, json};
 
 use super::{BindingPath, ViewState, ViewStateError};
 
-/// 测试路径使用生产解析器，避免测试自行接受比协议更宽的语法。
+/// The test path uses the production parser to avoid situations where the test accepts syntax that is broader than what the protocol allows.
 fn path(value: &str) -> BindingPath {
     BindingPath::parse(value).expect("test binding must be valid")
 }
 
-/// 页数据携带坐标，便于发现乱序结果覆盖或占位行混入。
+/// The page data carries coordinates, which helps to identify rows that are covered by disordered results or mixed in with placeholder data.
 fn numbered_rows(start: usize, end: usize) -> Vec<Value> {
     (start..end).map(|index| json!({ "id": index })).collect()
 }
 
-/// 绑定语法必须与协议的对象键约束一致，不接受表达式或数组索引语法。
+/// The binding syntax must be consistent with the object key constraints defined in the protocol. Expressions or array indexing syntax are not allowed.
 #[test]
 fn validates_binding_paths() {
     assert_eq!(path("$form.port").segments(), &["form", "port"]);
@@ -32,7 +32,7 @@ fn validates_binding_paths() {
     );
 }
 
-/// 命中草稿只显示局部冲突；兄弟更新和远端删除仍按补丁语义生效。
+/// In the draft version, only local conflicts are displayed; updates and remote deletions still take effect according to the patch semantics.
 #[test]
 fn preserves_drafts_and_marks_only_touched_fields() {
     let mut state = ViewState::new(
@@ -58,7 +58,7 @@ fn preserves_drafts_and_marks_only_touched_fields() {
     assert!(state.is_dirty(&port));
 }
 
-/// 父级删除与非对象替换都不能吞掉嵌套草稿，接受远端由用户显式决定。
+/// Neither parent deletion nor non-object replacement can remove nested drafts. Whether to accept such changes is determined explicitly by the user remotely.
 #[test]
 fn retains_nested_drafts_across_ancestor_replacements() {
     let mut state = ViewState::new(json!({"form": {"name": "old", "port": 22}}), 1);
@@ -81,7 +81,7 @@ fn retains_nested_drafts_across_ancestor_replacements() {
     );
 }
 
-/// 接受被删除的字段后应回到远端结构，不能残留为保护草稿创建的空父对象。
+/// After accepting the deleted fields, it is necessary to return to the remote structure. There should be no remaining empty parent objects created for protection purposes.
 #[test]
 fn accepting_deleted_ancestor_removes_temporary_objects() {
     let mut state = ViewState::new(json!({"form": {"name": "old"}, "other": 1}), 1);
@@ -94,7 +94,7 @@ fn accepting_deleted_ancestor_removes_temporary_objects() {
     assert!(state.is_dirty(&path("other")));
 }
 
-/// 父子草稿恢复顺序保持子字段的最终值，确认和接受不会清除无关字段。
+/// The order of restoring parent-child relationships preserves the final values of child fields. Confirmation and acceptance actions do not delete irrelevant fields.
 #[test]
 fn handles_overlapping_drafts_and_explicit_confirmation() {
     let mut state = ViewState::new(json!({"form": {"name": "old", "port": 22}, "other": 1}), 1);
@@ -119,7 +119,7 @@ fn handles_overlapping_drafts_and_explicit_confirmation() {
     assert!(!state.is_dirty(&other));
 }
 
-/// 非法路径和超大补丁都在写入前失败，不能留下半个对象或部分更新。
+/// Both illegal paths and overly large patches failed during the writing process. As a result, no objects can be saved, or only partial updates are possible.
 #[test]
 fn rejects_invalid_writes_and_oversized_patches_atomically() {
     let original = json!({"form": {"port": 22}, "scalar": 7});
@@ -138,7 +138,7 @@ fn rejects_invalid_writes_and_oversized_patches_atomically() {
     assert_eq!(state.remote_value(&path("form.port")), Some(&json!(22)));
 }
 
-/// 每个按钮独立忙碌，进程重启和关闭后旧结果不能解除新动作。
+/// Each button operates independently. After the process is restarted or closed, the previous results cannot be cleared, and new actions will still take effect.
 #[test]
 fn action_tickets_respect_busy_generation_and_close() {
     let mut state = ViewState::new(json!({}), 1);
@@ -157,7 +157,7 @@ fn action_tickets_respect_busy_generation_and_close() {
     assert_eq!(state.finish_action(&current), Err(ViewStateError::Closed));
 }
 
-/// 相邻范围合并，同时缓存与在途范围都阻止重复的行请求。
+/// Adjacent ranges are merged together. At the same time, both cached and ongoing requests are prevented from requesting duplicate rows.
 #[test]
 fn merges_and_deduplicates_page_requests() {
     let mut state = ViewState::new(json!({}), 1);
@@ -193,7 +193,7 @@ fn merges_and_deduplicates_page_requests() {
     );
 }
 
-/// 不同页乱序返回时保留旧视图，较早请求不能把总数回滚到过期值。
+/// When different pages are returned in a disordered order, the old view is retained. Earlier requests cannot roll back the total count to an expired value.
 #[test]
 fn keeps_complete_rows_until_out_of_order_pages_are_ready() {
     let mut state = ViewState::new(json!({}), 1);
@@ -229,7 +229,7 @@ fn keeps_complete_rows_until_out_of_order_pages_are_ready() {
     assert_eq!(state.page_total("list"), Some(20));
 }
 
-/// 错误行数和请求失败释放在途标记，同时保留上次完整显示内容。
+/// The number of erroneous lines and the flags indicating request failures are retained. Additionally, the complete content from the previous display session is also preserved.
 #[test]
 fn invalid_and_failed_pages_can_be_retried_without_clearing_display() {
     let mut state = ViewState::new(json!({}), 1);
@@ -254,7 +254,7 @@ fn invalid_and_failed_pages_can_be_retried_without_clearing_display() {
     assert_eq!(state.take_page_requests("list").unwrap()[0].range(), 2..4);
 }
 
-/// 集合失效和进程重启均保留旧显示，但任何旧请求都不能重新写回。
+/// Both collection failures and process restarts will retain the previous state of the display. However, any previous requests cannot be rewritten again.
 #[test]
 fn invalidation_generation_and_close_reject_stale_pages() {
     let mut state = ViewState::new(json!({"field": "old"}), 1);
@@ -287,7 +287,7 @@ fn invalidation_generation_and_close_reject_stale_pages() {
     );
 }
 
-/// 丢失事件后使用完整快照恢复时，旧字段必须消失，同时保留并标记有冲突的草稿。
+/// When restoring using the full snapshot after a loss event, the old fields must be removed, while the draft files with conflicts should be retained and marked accordingly.
 #[test]
 fn full_snapshot_replaces_remote_but_preserves_conflicting_drafts() {
     let mut state = ViewState::new(
@@ -314,7 +314,7 @@ fn full_snapshot_replaces_remote_but_preserves_conflicting_drafts() {
     );
 }
 
-/// 远端确认值恰好等于当前草稿时，应自动解除冲突而不丢失其他字段的草稿。
+/// When the remote confirmation value matches exactly with the current draft value, the conflict should be automatically resolved, ensuring that no other fields’ drafts are lost.
 #[test]
 fn matching_remote_patch_confirms_only_matching_drafts() {
     let mut state = ViewState::new(json!({"name": "before", "port": 22}), 1);
@@ -329,8 +329,9 @@ fn matching_remote_patch_confirms_only_matching_drafts() {
     assert!(state.is_dirty(&port));
 }
 
-/// 全量补丁重复携带未变化的远端字段时，绝不能对本地草稿误报「有新值」；
-/// 只有远端值实际改变后才标记 `new_values`，与 `replace_remote` 语义保持一致。
+/// When all patches carry the same unchanged remote fields, it is absolutely unacceptable for local
+/// drafts to falsely report “new values”. Only when the remote values actually change will
+/// `new_values` be marked, ensuring consistency with the semantics of `replace_remote`.
 ///
 /// @author kongweiguang
 #[test]
@@ -344,7 +345,7 @@ fn apply_patch_ignores_equal_remote_values_for_dirty_drafts() {
     state.edit(&name, json!("draft")).unwrap();
     state.edit(&port, json!(2222)).unwrap();
 
-    // 全量补丁重传了相同的 form.name / form.port，只更新了无关兄弟字段 status。
+    // The full patch resulted in the same form.name/form.port being resent. Only the irrelevant field, status, was updated.
     state
         .apply_patch(&json!({"form": {"name": "old", "port": 22}, "status": "running"}))
         .unwrap();
@@ -356,7 +357,7 @@ fn apply_patch_ignores_equal_remote_values_for_dirty_drafts() {
     assert_eq!(state.value(&port), Some(&json!(2222)));
     assert_eq!(state.data()["status"], json!("running"));
 
-    // 只有真正改变远端值的字段才应触发「有新值」。
+    // Only when the value of the remote field actually changes should the event “New Value Available” be triggered.
     state
         .apply_patch(&json!({"form": {"name": "remote-updated", "port": 22}}))
         .unwrap();

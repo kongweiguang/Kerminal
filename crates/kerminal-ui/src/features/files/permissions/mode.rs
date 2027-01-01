@@ -1,8 +1,8 @@
-//! POSIX mode 的输入和显示规则；权限元数据缺失时不得构造默认值。
+//! Input and display rules in POSIX mode; when permission metadata is missing, default values cannot be used.
 //!
 //! @author kongweiguang
 
-/// 解析用户显式输入的三到四位八进制 mode，接受常见的零前缀和 `0o` 前缀。
+/// Parses the three to four-digit octal mode input by the user. Common prefixes such as “0” and `0o` are accepted.
 ///
 /// @author kongweiguang
 pub(super) fn parse_octal_mode(value: &str) -> Option<u32> {
@@ -22,14 +22,14 @@ pub(super) fn parse_octal_mode(value: &str) -> Option<u32> {
         .filter(|mode| *mode <= 0o7777)
 }
 
-/// 固定以四位八进制展示所有特殊位，避免只显示 rwx 时丢失 chmod 信息。
+/// All special bits are represented in four-digit octal format. This ensures that the chmod information is not lost when only rwx is displayed.
 ///
 /// @author kongweiguang
 pub(super) fn format_octal_mode(mode: u32) -> String {
     format!("{:04o}", mode & 0o7777)
 }
 
-/// 按 POSIX ls 规则显示 setuid、setgid 和 sticky 位的大小写语义。
+/// Displays the case sensitivity of setuid, setgid, and sticky bits according to POSIX ls conventions.
 ///
 /// @author kongweiguang
 pub(super) fn format_symbolic_mode(mode: u32) -> String {

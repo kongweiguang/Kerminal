@@ -1,4 +1,4 @@
-//! 后台静默自动更新检测调度：启动延迟首检、运行期 24 小时周期复检与离线候选保护。
+//! Background silent auto-update check scheduling: delayed first check after startup, 24-hour periodic rechecks while running, and offline candidate protection.
 //!
 //! @author kongweiguang
 
@@ -9,16 +9,16 @@ use kerminal_application::updates::UpdateAvailability;
 
 use super::UpdatesPanel;
 
-/// 应用启动后的静默首检延迟，避开首帧渲染、配置加载与终端会话恢复高峰。
+/// Delay of the silent first check after application startup, avoiding the peak of first-frame rendering, config loading, and terminal session restore.
 pub const AUTO_UPDATE_CHECK_STARTUP_DELAY: Duration = Duration::from_secs(10);
 
-/// 应用常驻运行期间的后台静默复检间隔（24 小时）。
+/// Background silent recheck interval (24 hours) while the application stays resident.
 pub const AUTO_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl UpdatesPanel {
-    /// 按持久化偏好启停后台静默更新调度；未配置更新源的构建不启动定时器，避免无效空转。
+    /// Starts or stops the background silent update schedule according to persisted preference; builds without a configured update source start no timer, avoiding useless spinning.
     ///
-    /// 当用户关闭开关时立即撤销定时器，并静默取消仍在途的后台自动检查（保留用户手动发起的检查或下载）。
+    /// When the user turns the switch off, revoke the timer immediately and silently cancel any in-flight background auto check (keeping user-initiated manual checks or downloads).
     ///
     /// @author kongweiguang
     pub fn set_auto_check_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -36,7 +36,7 @@ impl UpdatesPanel {
         cx.notify();
     }
 
-    /// 重建单飞定时任务代次，防止开关往返切换后出现并存的旧定时器触发重复请求。
+    /// Rebuilds the single-flight timer task generation, preventing coexisting stale timers from firing duplicate requests after rapid toggle round-trips.
     ///
     /// @author kongweiguang
     fn reschedule_auto_check(&mut self, cx: &mut Context<Self>) {
@@ -97,7 +97,7 @@ impl UpdatesPanel {
         }));
     }
 
-    /// 发起一次静默后台更新检查；下载、安装、终态恢复或已有可见下载错误时跳过，绝不覆盖用户操作上下文。
+    /// Performs one silent background update check; skipped while downloading, installing, restoring terminal state, or when a visible download error already exists, never overwriting the user's operation context.
     ///
     /// @author kongweiguang
     pub(super) fn trigger_automatic_check(&mut self, cx: &mut Context<Self>) {
@@ -107,7 +107,7 @@ impl UpdatesPanel {
         self.begin_automatic_check(cx);
     }
 
-    /// 协作取消仍在途的独立后台静默探测，不触碰用户手动发起的前台检查或下载任务。
+    /// Cooperatively cancels the in-flight independent background silent probe without touching user-initiated foreground checks or download tasks.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_in_flight_automatic_check(&mut self) {

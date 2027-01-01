@@ -1,7 +1,9 @@
-//! 扩展中心高风险确认弹层：安装、本地包安装、批量更新、drop-in 启用与数据删除。
+//! Popover high-risk confirmation: installation, local package installation, batch updates, drop-in enablement, and data deletion.
 //!
-//! 弹层统一复用 GPUI Kit `Dialog`、应用 `ThemeTokens`、`UiMetrics` 与 `ui_surface::dialog_actions`，
-//! 并确保未确认 drop-in 显式确认与高风险 `delete_data`（清理配置与 Vault 数据）的二次确认闭环。
+//! The popover uniformly uses the GPUI Kit `Dialog`, applications `ThemeTokens`, `UiMetrics`, and
+//! `ui_surface::dialog_actions`. It also ensures that unconfirmed drop-ins are explicitly
+//! confirmed, and high-risk cases like `delete_data` (cleanup of configurations and Vault data)
+//! require additional confirmation before proceeding.
 //!
 //! @author kongweiguang
 
@@ -24,7 +26,7 @@ use gpui_kit::{
     px, rems,
 };
 
-/// 窗口级确认在打开前冻结决策所需文案与权限，Kit 重建弹层时不重新读取页面状态。
+/// Window-level confirmation freezes the required text and permissions before opening. When Kit reconstructs the popover, it does not re-read the page state.
 #[derive(Clone)]
 struct ConfirmationDialogModel {
     title: SharedString,
@@ -39,7 +41,7 @@ struct ConfirmationDialogModel {
     danger: bool,
 }
 
-/// 批量确认中的单项摘要；完全访问逐项标出，避免用聚合权限掩盖真实范围。
+/// For each item in the batch confirmation process, a detailed summary should be provided. It’s important to clearly indicate each individual item, so that the true scope of permissions isn’t obscured by aggregated permissions.
 #[derive(Clone)]
 struct ConfirmationItem {
     title: SharedString,
@@ -48,7 +50,7 @@ struct ConfirmationItem {
 }
 
 impl ExtensionsPage {
-    /// 打开确认的唯一入口：先记录待执行意图，再交给窗口级 Kit Dialog。
+    /// The only way to open and confirm it is as follows: First, record the intended actions to be performed, then submit them to the window-level Kit Dialog.
     ///
     /// @author kongweiguang
     pub(super) fn open_confirmation(&mut self, confirmation: Confirmation, cx: &mut Context<Self>) {
@@ -80,14 +82,14 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 关闭确认只清理页面状态，业务操作由调用方另行决定；焦点恢复由 Kit Dialog 负责。
+    /// Closing this option only clears the page state; further business operations will be determined by the caller. The focus is then restored by Kit Dialog.
     fn clear_confirmation(&mut self, cx: &mut Context<Self>) {
         self.confirmation = None;
         self.dialog_open = false;
         cx.notify();
     }
 
-    /// 按钮确认先关闭窗口级弹层再执行同一操作，避免页面状态与弹层生命周期分叉。
+    /// Click the button to close the popover first, and then perform the same operation. This prevents the page state from diverging from the popover’s lifecycle.
     pub(super) fn finish_confirmation(
         &mut self,
         operation: Option<Operation>,
@@ -102,7 +104,7 @@ impl ExtensionsPage {
         }
     }
 
-    /// 页面重新激活或离开时关闭可能遗留的确认弹层。
+    /// Close the remaining popover when the page is re-activated or the user leaves the page.
     ///
     /// @author kongweiguang
     pub(super) fn close_open_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -119,7 +121,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 使用窗口级 Kit Dialog 呈现确认：危险操作禁止回车直接提交，必须显式点击按钮。
+    /// Confirmation is presented through a window-based dialog box: Dangerous operations cannot be executed by pressing Enter. Users must explicitly click the corresponding button to proceed.
     ///
     /// @author kongweiguang
     pub(super) fn present_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -330,7 +332,7 @@ impl ExtensionsPage {
         });
     }
 
-    /// 确认模型在打开前冻结对象、版本、来源和权限，Kit 重建弹层时不重新查询页面状态。
+    /// Confirm that the model freezes objects, versions, sources, and permissions before opening. When Kit reconstructs the popover, it does not re-question the page status.
     ///
     /// @author kongweiguang
     fn confirmation_dialog(&self, confirmation: &Confirmation) -> Option<ConfirmationDialogModel> {
@@ -533,7 +535,7 @@ impl ExtensionsPage {
     }
 }
 
-/// 权限区块：分区小标题 + 柔和卡片，完全访问摘要始终位于第一行。
+/// Permission blocks: The subheading of each partition is accompanied by a small icon. The summary indicating full access is always located on the first line.
 ///
 /// @author kongweiguang
 fn permissions_block(permissions: &[String], full_access: bool, theme: ThemeTokens) -> AnyElement {

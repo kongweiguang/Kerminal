@@ -1,4 +1,4 @@
-//! 命令行输入投影只消费同一 UI owner 的 FIFO ACK，不从终端回显推断正文。
+//! Command-line input projection only consumes FIFO ACKs from the same UI owner, never inferring bodies from terminal echo.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 
-/// 构造用于隔离 UI pane 与 session generation 的稳定绑定。
+/// Builds a stable binding isolating UI pane from session generation.
 fn ui_binding(session: &str, generation: u64) -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse(session).expect("测试 session id 有效"),
@@ -22,7 +22,7 @@ fn ui_binding(session: &str, generation: u64) -> UiSessionBinding {
     }
 }
 
-/// 构造服务明确报告的可用 shell prompt，测试不会借终端屏幕文本建立信任。
+/// Builds usable shell prompts explicitly reported by the service; tests never build trust from terminal screen text.
 fn available_context(
     binding: &UiSessionBinding,
     prompt_epoch: u64,
@@ -43,7 +43,7 @@ fn available_context(
     }
 }
 
-/// 建立与票据相同的绑定；expected context 由 FIFO 出队时的真实缓存提供。
+/// Establishes a binding identical to the ticket; expected context is supplied by the real cache when dequeued from the FIFO.
 fn input_request(
     binding: &UiSessionBinding,
     event: TerminalInputEvent,
@@ -57,7 +57,7 @@ fn input_request(
     }
 }
 
-/// 构造无修饰的单键事件，覆盖 readline 常用光标编辑路径。
+/// Constructs unmodified single-key events covering common readline cursor-editing paths.
 fn key_event(key: TerminalKey) -> TerminalInputEvent {
     TerminalInputEvent::Key(TerminalKeyEvent {
         key,
@@ -66,7 +66,7 @@ fn key_event(key: TerminalKey) -> TerminalInputEvent {
     })
 }
 
-/// Enter 的 Invalidates 标记不覆盖明确 Enter 识别，测试可验证它仍有独立提交票据。
+/// Enter's Invalidates flag does not override explicit Enter recognition; the test verifies it still has an independent submit ticket.
 fn enter_request(binding: &UiSessionBinding) -> UiTerminalInputRequest {
     input_request(
         binding,
@@ -75,7 +75,7 @@ fn enter_request(binding: &UiSessionBinding) -> UiTerminalInputRequest {
     )
 }
 
-/// 用真实 ACK 的 generation 推进一个输入；ACK 后再观察相同 context 验证调用顺序约束。
+/// Advances one input with a real ACK generation; after the ACK, observing the same context verifies the call-order constraint.
 fn acknowledge_edit(
     projection: &mut CommandLineProjection,
     binding: &UiSessionBinding,
@@ -90,7 +90,7 @@ fn acknowledge_edit(
     context
 }
 
-/// Shell 读回不能覆盖尚未回执的 FIFO 输入，否则历史捕获会与实际编辑顺序分叉。
+/// Shell readback must not overwrite unacknowledged FIFO input, otherwise history capture diverges from actual edit order.
 #[test]
 fn shell_snapshot_does_not_overwrite_pending_input() {
     let binding = ui_binding("session-snapshot-pending", 4);
@@ -139,7 +139,7 @@ fn shell_snapshot_does_not_overwrite_pending_input() {
     );
 }
 
-/// 字符与 Backspace 的精确投影只在同一 writer ACK context 上成立，拒绝旧版本和错光标。
+/// Precise projection of characters and Backspace only holds on the same writer ACK context, rejecting stale versions and wrong cursors.
 ///
 /// @author kongweiguang
 #[cfg(feature = "acceptance-metrics")]
@@ -200,7 +200,7 @@ fn acceptance_probe_projection_confirms_character_and_cleanup_cas() {
     assert!(!projection.confirms_exact_line(&stale_binding, "", 0, context.version()));
 }
 
-/// 正文只在前序 FIFO 输入 ACK 后可提交，且票据 Debug 不含命令内容。
+/// Bodies may only commit after prior FIFO input ACKs, and ticket Debug output must not contain command content.
 #[test]
 fn submission_waits_for_prior_acks_and_ticket_hides_text() {
     let binding = ui_binding("session-line-a", 4);
@@ -249,7 +249,7 @@ fn submission_waits_for_prior_acks_and_ticket_hides_text() {
     assert_eq!(submission.expected_context, context.version());
 }
 
-/// Unicode 文本追加不需要猜测 grapheme 光标，前序 ACK 后仍可提交完整正文。
+/// Unicode text append does not need grapheme-cursor guessing; full bodies still commit after prior ACKs.
 #[test]
 fn unicode_append_remains_trackable_without_cursor_edits() {
     let binding = ui_binding("session-line-b", 2);
@@ -273,7 +273,7 @@ fn unicode_append_remains_trackable_without_cursor_edits() {
     assert_eq!(submission.command, "echo 中🙂");
 }
 
-/// shell 对组合字符和 ZWJ grapheme 的光标/删除行为未被确认，逐 code point 推断会伪造正文。
+/// Shell cursor/delete behavior for combining characters and ZWJ graphemes is unconfirmed; per-codepoint inference would fabricate bodies.
 #[test]
 fn grapheme_navigation_and_deletion_invalidate_non_ascii_lines() {
     for line in ["echo e\u{301}", "echo 👩‍💻"] {
@@ -320,7 +320,7 @@ fn grapheme_navigation_and_deletion_invalidate_non_ascii_lines() {
     }
 }
 
-/// Paste 或失败写入会立即封锁当前行；只有新的 prompt epoch 才能重新建立空基线。
+/// Paste or failed writes immediately seal the current line; only a new prompt epoch can re-establish an empty baseline.
 #[test]
 fn paste_and_failed_write_invalidate_until_fresh_prompt() {
     let binding = ui_binding("session-line-c", 7);
@@ -377,7 +377,7 @@ fn paste_and_failed_write_invalidate_until_fresh_prompt() {
     );
 }
 
-/// 失败的普通编辑不保留旧行；迟到成功 ACK 不能把未确认字符拼回可信正文。
+/// Failed ordinary edits do not keep the old line; late successful ACKs must not stitch unconfirmed characters back into trusted bodies.
 #[test]
 fn failed_edit_keeps_buffer_unknown() {
     let binding = ui_binding("session-line-failed", 5);
@@ -418,7 +418,7 @@ fn failed_edit_keeps_buffer_unknown() {
     );
 }
 
-/// Enter 成功 ACK 后旧行立即作废，只有服务报告的新 prompt 能开始下一行。
+/// After a successful Enter ACK the old line is voided immediately; only a service-reported new prompt starts the next line.
 #[test]
 fn successful_submission_closes_old_line_generation() {
     let binding = ui_binding("session-line-submit", 6);
@@ -491,7 +491,7 @@ fn successful_submission_closes_old_line_generation() {
     );
 }
 
-/// OSC A 的 PromptNotReady 短暂状态不要求跳过整个 epoch，OSC B 到达后同一空行可安全初始化。
+/// OSC A's brief PromptNotReady state does not require skipping the whole epoch; once OSC B arrives the same empty line initializes safely.
 #[test]
 fn prompt_not_ready_can_seed_after_prompt_end_same_epoch() {
     let binding = ui_binding("session-line-prompt", 8);
@@ -527,7 +527,7 @@ fn prompt_not_ready_can_seed_after_prompt_end_same_epoch() {
     );
 }
 
-/// 首个字符可能在 OSC A/B 后到达，但 Root 尚未观察到新 epoch；仅首条 tracked ACK 的 epoch+1/delta=1 可建行。
+/// The first character may arrive after OSC A/B before Root observes the new epoch; only the first tracked ACK with epoch+1/delta=1 may build the line.
 #[test]
 fn first_tracked_input_ack_can_seed_after_initial_prompt_becomes_ready() {
     let binding = ui_binding("session-line-first-prompt-input", 3);
@@ -548,7 +548,7 @@ fn first_tracked_input_ack_can_seed_after_initial_prompt_becomes_ready() {
         .register_input(&first)
         .expect("未知行的 tracked 输入仍需无正文 ACK 票据");
 
-    // 该 ACK 将 prompt A/B 的新 epoch 与唯一已接受字符一起交给 projection。
+    //This ACK hands the projection the new epoch of prompt A/B together with the sole accepted character.
     let mut first_ack = available_context(&binding, 9, 1);
     first_ack.prompt_line_empty = false;
     projection.apply_ack(&first_ticket, &first, &first_ack);
@@ -583,7 +583,7 @@ fn first_tracked_input_ack_can_seed_after_initial_prompt_becomes_ready() {
     );
 }
 
-/// 同 epoch 的未知行不因一个 tracked ACK 变成可信行；该事件不能倒推出此前未观测的正文。
+/// An unknown line in the same epoch must not become trusted from a single tracked ACK; that event cannot retroactively infer previously unobserved bodies.
 #[test]
 fn same_epoch_unknown_line_stays_unknown_after_tracked_ack() {
     let binding = ui_binding("session-line-same-epoch-unknown", 2);
@@ -617,7 +617,7 @@ fn same_epoch_unknown_line_stays_unknown_after_tracked_ack() {
     );
 }
 
-/// Paste 与外部输入必须等新 prompt；未知行不能借单次 ACK 猜测恢复。
+/// Paste and external input must wait for a new prompt; unknown lines cannot guess-recover via a single ACK.
 #[test]
 fn untracked_or_external_input_cannot_recover_unknown_line_in_same_epoch() {
     for (session_id, invalidation) in [
@@ -683,7 +683,7 @@ fn untracked_or_external_input_cannot_recover_unknown_line_in_same_epoch() {
     }
 }
 
-/// 已知 prompt 上的 committed composition 也必须经过 FIFO ACK 才能参与命令候选。
+/// A committed composition on a known prompt must also pass through FIFO ACK before joining command candidates.
 ///
 /// @author kongweiguang
 #[test]
@@ -731,7 +731,7 @@ fn committed_composition_on_known_line_requires_ack() {
     assert_eq!(submission.command, "basecomposition");
 }
 
-/// 未知行上的 composition commit 不能借单个 ACK 猜出此前被隐藏的命令前缀。
+/// A composition commit on an unknown line must not guess a previously hidden command prefix from a single ACK.
 ///
 /// @author kongweiguang
 #[test]
@@ -763,7 +763,7 @@ fn committed_composition_does_not_recover_an_unknown_line() {
     );
 }
 
-/// 多项未 ACK 输入导致新 prompt 首次回执跨过多个 generation 时，不能把不连续增量猜成可信正文。
+/// When multiple unacked inputs cause the first receipt on a new prompt to span several generations, discontinuous deltas must not be guessed into trusted bodies.
 #[test]
 fn multiple_pending_inputs_with_noncontiguous_fresh_prompt_delta_stay_unknown() {
     let binding = ui_binding("session-line-noncontiguous-first-ack", 4);
@@ -795,7 +795,7 @@ fn multiple_pending_inputs_with_noncontiguous_fresh_prompt_delta_stay_unknown() 
     let mut skipped_ack = available_context(&binding, 3, 2);
     skipped_ack.prompt_line_empty = false;
     projection.apply_ack(&first_ticket, &first, &skipped_ack);
-    // 第一 ACK 已因 delta=2 使 line generation 失效，迟到的第二 ACK 不得补全这行。
+    //The first ACK already invalidated the line generation with delta=2; the late second ACK must not complete this line.
     projection.apply_ack(&second_ticket, &second, &skipped_ack);
     projection.observe_context(&binding, &skipped_ack);
 
@@ -811,7 +811,7 @@ fn multiple_pending_inputs_with_noncontiguous_fresh_prompt_delta_stay_unknown() 
     );
 }
 
-/// 当前输入 ACK 恰逢新 prompt 时保留同一 FIFO 后续票据，不丢掉已经排队的字符。
+/// When the current input ACK coincides with a new prompt, the same FIFO's subsequent tickets are preserved without dropping queued characters.
 #[test]
 fn first_ack_in_new_prompt_preserves_later_fifo_edits() {
     let binding = ui_binding("session-line-d", 1);
@@ -853,7 +853,7 @@ fn first_ack_in_new_prompt_preserves_later_fifo_edits() {
     );
 }
 
-/// 连接代次替换后，旧 pane 的迟到 ACK 不能污染新绑定的输入正文。
+/// After a connection-generation replacement, late ACKs from the old pane must not pollute the new binding's input body.
 #[test]
 fn reconnect_generation_rejects_old_ack() {
     let old_binding = ui_binding("session-line-e", 1);
@@ -887,7 +887,7 @@ fn reconnect_generation_rejects_old_ack() {
     );
 }
 
-/// 命令长度达到协议上限时整行转 Unknown，而不是继续分配无界投影缓冲。
+/// When command length reaches the protocol cap the whole line turns Unknown instead of allocating unbounded projection buffers.
 #[test]
 fn oversized_input_cannot_become_a_submission() {
     let binding = ui_binding("session-line-f", 3);

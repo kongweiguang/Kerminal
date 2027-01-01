@@ -1,4 +1,4 @@
-//! 终端的局部按键与平台文本边界，其余输入能力委托给 GPUI handler。
+//! The local buttons on the terminal are located at the boundary between the text displayed on the platform. All other input capabilities are handled by the GPUI handler.
 //!
 //! @author kongweiguang
 
@@ -11,8 +11,10 @@ use gpui_kit::{
 
 pub(crate) const TERMINAL_INPUT_CONTEXT: &str = "KerminalTerminalInput";
 
-/// 覆盖聚焦终端画布的 Tab 导航与根级复制动作，让终端始终先于 Kit Root 接收 Tab、Shift+Tab 与 Ctrl+C/Cmd+C。
-/// 搜索框、浮层按钮作为画布兄弟节点不挂此 context，继续使用 Kit 的正常焦点与复制语义。
+/// It focuses on the Tab navigation and root-level copy actions within the terminal canvas,
+/// ensuring that terminals always receive Tab, Shift+Tab, and Ctrl+C/Cmd+C actions before the Kit
+/// Root does. The search bar and floating buttons, as sibling nodes of the canvas, do not follow
+/// this context; they continue to use the normal focus and copy semantics provided by the Kit.
 ///
 /// @author kongweiguang
 pub(crate) fn init(cx: &mut App) {
@@ -26,10 +28,12 @@ pub(crate) fn init(cx: &mut App) {
     ]);
 }
 
-/// 判断当前按键是否应跳过 IME 优先路由，让终端把 Option 作为 Meta 处理。
+/// Determine whether the current key should be skipped, allowing the terminal to handle the Option key as a meta-key instead of being processed by the IME.
 ///
-/// 将平台判断做成纯函数，使分支可在非 macOS 构建机上独立验证；生产调用仍以 GPUI
-/// 窗口即时 modifier 为准，不依赖可能晚于原生 IME 查询的应用事件状态。
+/// The platform’s decision-making process is made purely based on functions, allowing for
+/// independent verification on non-MacOS build machines. In production environments, the decision
+/// still relies on GPUI window-based modifications, without relying on application event states
+/// that may be queried later than native IMEs.
 ///
 /// @author kongweiguang
 fn should_bypass_ime_for_option_as_meta(
@@ -40,17 +44,18 @@ fn should_bypass_ime_for_option_as_meta(
     is_macos && meta_enabled && option_pressed
 }
 
-/// 保留原输入处理器全部行为，只在 Option-as-Meta 条件成立时关闭 IME 优先路由。
+/// Retains all the behaviors of the original input processor. The IME’s priority routing is only disabled when the “Option-as-Meta” condition is met.
 ///
-/// `accepts_text_input` 与焦点状态继续由内层 handler 管理，避免按住 Option 时让 GPUI
-/// 误认为文本输入失焦，从而取消正在进行的输入法组合。
+/// `accepts_text_input` and the focus state are still managed by the inner handler. This prevents
+/// the GPUI from mistakenly assuming that the text input has become blurred when holding down the
+/// Option key, thereby canceling the ongoing input method combination.
 pub(crate) struct TerminalImePreferenceHandler<H> {
     inner: H,
     mac_option_is_meta: bool,
 }
 
 impl<H> TerminalImePreferenceHandler<H> {
-    /// 包装原 handler，并固定本 pane 当前生效的 Option-as-Meta 设置。
+    /// It serves as the handler for packaging purposes, and ensures that the currently effective “Option-as-Meta” settings remain intact within this panel.
     ///
     /// @author kongweiguang
     pub(crate) const fn new(inner: H, mac_option_is_meta: bool) -> Self {
@@ -60,9 +65,9 @@ impl<H> TerminalImePreferenceHandler<H> {
         }
     }
 
-    /// 仅在设置开启且当前键确为 Option 时给平台返回绕过 IME 的覆盖值；否则继续委托原 handler。
+    /// Only return the override value to the platform when the setting is enabled and the current key is indeed a “Option” key. Otherwise, continue to delegate the task to the original handler.
     ///
-    /// 将覆盖规则留在实际注册的 wrapper 上，让跨平台测试验证生产输入链使用的同一策略。
+    /// The covering rules are kept within the actually registered wrappers. This ensures that cross-platform tests can verify that the same policies are applied to the production input chains.
     ///
     /// @author kongweiguang
     fn ime_override_for_option(&self, is_macos: bool, option_pressed: bool) -> Option<bool> {
@@ -72,7 +77,7 @@ impl<H> TerminalImePreferenceHandler<H> {
 }
 
 impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
-    /// 委托 UTF-16 选区查询，保持原 handler 的 IME 缓冲区语义。
+    /// Requesting an UTF-16 character set query, maintaining the IME buffer semantics of the original handler.
     ///
     /// @author kongweiguang
     fn selected_text_range(
@@ -85,14 +90,14 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
             .selected_text_range(ignore_disabled_input, window, cx)
     }
 
-    /// 委托 marked range 查询，使系统组合态仍由原 handler 决定。
+    /// Perform a marked range query. The system’s behavior should still be determined by the original handler.
     ///
     /// @author kongweiguang
     fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
         self.inner.marked_text_range(window, cx)
     }
 
-    /// 委托组合缓冲区读取，避免包装层重建或截断 UTF-16 文本。
+    /// Delegate the reading task to the combined buffer, thereby avoiding the need for the wrapping layer to reconstruct or truncate UTF-16 text.
     ///
     /// @author kongweiguang
     fn text_for_range(
@@ -106,7 +111,7 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
             .text_for_range(range_utf16, adjusted_range, window, cx)
     }
 
-    /// 委托 IME commit，保持原有文本提交及重复按键去重逻辑。
+    /// Commit to the IME. Keep the original text submission and duplicate key detection logic intact.
     ///
     /// @author kongweiguang
     fn replace_text_in_range(
@@ -120,7 +125,7 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
             .replace_text_in_range(replacement_range, text, window, cx);
     }
 
-    /// 委托预编辑更新，让 composition buffer 和选区仍归原 handler 所有。
+    /// Please arrange for pre-editing and updates to be performed, so that both the composition buffer and the selected regions remain under the control of the original handler.
     ///
     /// @author kongweiguang
     fn replace_and_mark_text_in_range(
@@ -140,21 +145,21 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         );
     }
 
-    /// 委托取消预编辑，避免包装层留下过期的 marked text。
+    /// Cancel the pre-editing process to avoid leaving any expired marked texts in the packaging layer.
     ///
     /// @author kongweiguang
     fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
         self.inner.unmark_text(window, cx);
     }
 
-    /// 委托平台剪贴板输入，保留终端原有 bracketed-paste 行为。
+    /// Please use the clipboard function of the platform for input. This will preserve the original bracketed paste behavior used in terminals.
     ///
     /// @author kongweiguang
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut App) {
         self.inner.paste(item, window, cx);
     }
 
-    /// 委托候选窗位置查询，使 IME 候选仍定位在原终端光标附近。
+    /// This function allows for querying the position of candidate entries, ensuring that these entries remain located near the current terminal cursor.
     ///
     /// @author kongweiguang
     fn bounds_for_range(
@@ -166,7 +171,7 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         self.inner.bounds_for_range(range_utf16, window, cx)
     }
 
-    /// 委托屏幕点到文本索引查询，保持 GPUI 原生输入定位策略。
+    /// Allow tapping on the screen to query text indexes, maintaining the native input positioning strategy of GPUI.
     ///
     /// @author kongweiguang
     fn character_index_for_point(
@@ -178,7 +183,7 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         self.inner.character_index_for_point(point, window, cx)
     }
 
-    /// 委托系统文本选区变化，不把 IME 选区映射成终端网格选择。
+    /// The system is configured to detect changes in text selection areas. The IME’s selection areas are not mapped to the terminal’s grid-based selection mechanism.
     ///
     /// @author kongweiguang
     fn set_selected_text_range(
@@ -190,36 +195,38 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         self.inner.set_selected_text_range(range_utf16, window, cx);
     }
 
-    /// 委托元素边界查询，保持 GPUI 对焦点文本区域的原有定位。
+    /// Delegate the element boundary query task, ensuring that the GPUI maintains its original position relative to the focused text area.
     ///
     /// @author kongweiguang
     fn element_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
         self.inner.element_bounds(window, cx)
     }
 
-    /// 委托 UTF-16 文本长度查询，保持输入法可见缓冲区的原有范围。
+    /// Requesting the UTF-16 text length query, maintaining the original range of the input method’s visible buffer.
     ///
     /// @author kongweiguang
     fn text_length_utf16(&mut self, window: &mut Window, cx: &mut App) -> Option<usize> {
         self.inner.text_length_utf16(window, cx)
     }
 
-    /// 终端画布禁用 macOS 长按重音字符弹层，保证方向/Vim 移动与常规按键长按正常连续重复；
-    /// 普通输入框与编辑器仍沿用 GPUI 默认策略。
+    /// For the terminal canvas, disable the popover that appears when you hold down the accent
+    /// character on macOS. This ensures that the movement in direction/Vim is continuous and
+    /// repeatable when held down using regular keys. For standard input fields and editors,
+    /// continue to use the default policies set by GPUI.
     ///
     /// @author kongweiguang
     fn apple_press_and_hold_enabled(&mut self) -> bool {
         false
     }
 
-    /// 委托文本输入接受状态，避免 modifier 改变时切换平台 IME 焦点。
+    /// Handle the state of text input properly, to avoid switching between different IMEs when the modifier changes.
     ///
     /// @author kongweiguang
     fn accepts_text_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
         self.inner.accepts_text_input(window, cx)
     }
 
-    /// 委托输入法可编辑范围，保持平台文本辅助功能边界不变。
+    /// The input method can be set to an editable range, ensuring that the boundaries of platform text accessibility remain unchanged.
     ///
     /// @author kongweiguang
     fn text_input_editable_range(
@@ -230,10 +237,11 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         self.inner.text_input_editable_range(window, cx)
     }
 
-    /// Option-as-Meta 时优先让 key handler 编码按键；其他输入源继续沿用原 IME 策略。
+    /// In the “Option-as-Meta” mode, it is recommended to use the key handler for button encoding. Other input sources will continue to follow the original IME strategy.
     ///
-    /// 仅在 macOS Option-as-Meta 已启用且 GPUI 当前窗口报告 Alt 时覆盖为 false；读取窗口
-    /// 的同步 modifier，避免依赖 Root 收到修饰键事件的时序。
+    /// This feature is only applied when “Option-as-Meta” is enabled in macOS, and the current GPUI
+    /// window reports that Alt key is used. This prevents reliance on the timing of modifier key
+    /// events sent by the Root process.
     ///
     /// @author kongweiguang
     fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -246,7 +254,7 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         }
     }
 
-    /// 委托平台文本辅助配置，保持自动更正、建议和输入动作设置不变。
+    /// Leave the platform’s text-based configuration settings unchanged. Keep the automatic corrections, suggestions, and input behaviors as they are.
     ///
     /// @author kongweiguang
     fn text_input_configuration(

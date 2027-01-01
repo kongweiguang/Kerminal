@@ -1,4 +1,4 @@
-//! 共享表面通过真实控件验证换行、文字缩放与草稿身份，不复制业务状态机。
+//! The shared surface validates line breaks, text scaling, and draft identities using real-time controls. It does not copy any business-related state information.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ struct SurfaceHarness {
 }
 
 impl Render for SurfaceHarness {
-    /// 使用生产共享表面承载实际输入与按钮，确保几何断言覆盖最终布局而非样式副本。
+    /// Use the shared production surface to host actual inputs and buttons, ensuring that the geometric assertion covers the final layout rather than just a copy of the style.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
         div()
@@ -56,7 +56,7 @@ impl Render for SurfaceHarness {
     }
 }
 
-/// 窄窗放大后动作换行且完整可见，主题与密度切换不重建输入或清掉草稿。
+/// After zooming in on the narrow window, the actions become visible on a separate line. The switching between themes and densities does not require reloading the input data, nor does it delete any temporary files.
 #[gpui_kit::test]
 fn narrow_scaled_actions_wrap_without_losing_input(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -102,7 +102,7 @@ fn narrow_scaled_actions_wrap_without_losing_input(app: &mut TestAppContext) {
     });
 }
 
-/// 主题切换必须保留 Kit 的用户字号，自绘文字与命中区同时服从窗口的实际 rem。
+/// When switching between themes, it is necessary to maintain the user font size of the Kit. The text rendered dynamically and the area that triggers certain actions must all be adjusted according to the actual rem of the window.
 #[gpui_kit::test]
 fn switching_palette_preserves_interface_zoom(app: &mut TestAppContext) {
     app.update(crate::init);
@@ -124,7 +124,7 @@ fn switching_palette_preserves_interface_zoom(app: &mut TestAppContext) {
     });
 }
 
-/// 监控水位配色与共享空态/分段页签构造器遵循语义令牌，不回落硬编码阈值。
+/// The color scheme for monitoring water levels, as well as the construction tools for shared empty states and segmented pages, follow semantic rules. Hardcoded thresholds are not used.
 #[gpui_kit::test]
 fn monitor_usage_color_and_shared_surface_helpers_follow_semantic_tokens(app: &mut TestAppContext) {
     app.update(crate::init);

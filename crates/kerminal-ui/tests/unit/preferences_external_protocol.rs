@@ -1,4 +1,4 @@
-//! 外部协议动作只在有新鲜、受支持的状态时开放。
+//! External protocol actions are only available when there are fresh, supported states available.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::platform::ExternalProtocolStatus;
 
 use super::{ExternalProtocolAction, external_protocol_action};
 
-/// 注册动作要求服务、支持状态和当前状态都已确认。
+/// The registration process requires that the service’s status, support status, and current state be confirmed before proceeding.
 #[test]
 fn offers_register_only_for_confirmed_unregistered_state() {
     assert_eq!(
@@ -35,7 +35,7 @@ fn offers_register_only_for_confirmed_unregistered_state() {
     );
 }
 
-/// 未装配、不支持、操作中或待回读时不允许重复提交系统变更。
+/// Do not submit system changes again when the system is not assembled, does not support operations, is in operation, or is pending read-back.
 #[test]
 fn blocks_actions_until_status_is_read_back() {
     let ready = Some(ExternalProtocolStatus {

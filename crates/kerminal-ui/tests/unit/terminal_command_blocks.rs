@@ -1,4 +1,4 @@
-//! 命令块视图的纯策略回归测试。
+//! Pure strategy regression testing for the command block view.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::features::terminal_tools::command_blocks::{
     normalized_text_segments, should_accept_snapshot,
 };
 
-/// 新 session generation 允许 revision 重新开始，同代迟到快照必须被拒绝。
+/// The new session generation allows for the restart of revisions. Snapshots from earlier generations must be rejected.
 #[test]
 fn snapshot_revision_is_monotonic_per_generation() {
     assert!(should_accept_snapshot(Some(4), 12, 4, 12));
@@ -23,7 +23,7 @@ fn snapshot_revision_is_monotonic_per_generation() {
     assert!(should_accept_snapshot(Some(4), 12, 5, 1));
 }
 
-/// 只有命令和 transcript 都明确已知时才允许复制完整卡片正文。
+/// Only when both the command and the transcript are clearly defined, is it allowed to copy the entire card text.
 #[test]
 fn export_requires_known_command_and_loaded_transcript() {
     let mut block = projection(CommandBlockText::Known("printf safe".to_owned()), "output");
@@ -40,7 +40,7 @@ fn export_requires_known_command_and_loaded_transcript() {
     assert_eq!(block_export_text(&block), None);
 }
 
-/// 输出只在带应用 capture revision 时可导出，防止按钮确认期间引用被替换的内容。
+/// The output can only be exported when the “capture revision” option is enabled. This prevents any replaced content from being used during the button confirmation process.
 #[test]
 fn export_requires_stable_capture_revision() {
     let mut block = projection(CommandBlockText::Known("printf safe".to_owned()), "output");
@@ -68,7 +68,7 @@ fn export_requires_stable_capture_revision() {
     assert_eq!(block_export_text(&block), None);
 }
 
-/// 即使采集器只返回短前缀，复制、图片和 Agent 预览共享的 payload 也标出来源截断。
+/// Even if the collector only returns the short prefix, the payloads copied, images, and those previewed by the Agent will still be marked with information indicating where the payload ends.
 #[test]
 fn export_marks_backend_truncated_output() {
     let mut block = projection(CommandBlockText::Known("cat file".to_owned()), "partial");
@@ -83,7 +83,7 @@ fn export_marks_backend_truncated_output() {
     assert!(exported.contains("转录已截断") || exported.contains("transcript was truncated"));
 }
 
-/// 不完整状态和真实原因进入复制 payload，避免 PNG/Agent 预览把前缀伪装为完整输出。
+/// Handle incomplete states and identify the actual reasons for such behavior. This helps prevent PNG/Agent preview tools from disguising the output as a complete version of the payload.
 #[test]
 fn export_marks_incomplete_output_reason() {
     let mut block = projection(CommandBlockText::Known("cat file".to_owned()), "partial");
@@ -99,7 +99,7 @@ fn export_marks_incomplete_output_reason() {
     assert!(exported.contains("Connection disconnected"));
 }
 
-/// 未知 ACK 按来源区块和目标 Agent 持久保留，不因输出 revision 变化而解锁。
+/// The unknown ACKs are permanently stored in both the source block and the target agent. They cannot be unlocked due to changes in the output version.
 ///
 /// @author kongweiguang
 #[test]
@@ -126,7 +126,7 @@ fn unknown_agent_submission_is_scoped_to_agent_and_survives_output_revision_chan
     assert!(unknowns.agents_for(block.id).contains(&selected_agent));
 }
 
-/// 有界复制按 UTF-8 字符边界裁切，并在 payload 内保留明确的截断标记。
+/// Boundless replication involves cutting the data according to UTF-8 character boundaries, while also maintaining clear truncation markers within the payload.
 #[test]
 fn export_is_bounded_and_utf8_safe() {
     let block = projection(
@@ -140,7 +140,7 @@ fn export_is_bounded_and_utf8_safe() {
     assert!(exported.is_char_boundary(exported.len()));
 }
 
-/// 即使调用方传入小于截断标记的预算，也不得返回超过预算的剪贴板正文。
+/// Even if the caller provides a budget that is less than the threshold set for truncation, the system must still not return any clipboard text that exceeds the allocated budget.
 #[test]
 fn export_respects_small_byte_budget() {
     let block = projection(CommandBlockText::Known("x".to_owned()), "输出内容");
@@ -151,7 +151,7 @@ fn export_respects_small_byte_budget() {
     assert!(bounded.is_char_boundary(bounded.len()));
 }
 
-/// 重叠或切入 UTF-8 字符的 highlight 范围应合并并校正，而不产生非法切片。
+/// The overlapping or cut portions of the highlights that contain UTF-8 characters should be merged and corrected, so as to avoid any illegal segmentation issues.
 #[test]
 fn highlight_ranges_are_merged_at_character_boundaries() {
     let segments = normalized_text_segments(
@@ -175,7 +175,7 @@ fn highlight_ranges_are_merged_at_character_boundaries() {
     assert!(segments[1].highlighted);
 }
 
-/// 构造仅用于 UI 策略测试的 projection，不依赖真实 session 或存储。
+/// This mechanism is used solely for testing UI-related strategies, and it does not rely on any actual sessions or storage mechanisms.
 fn projection(command: CommandBlockText, output: &str) -> CommandBlockProjection {
     CommandBlockProjection {
         id: CommandBlockId {

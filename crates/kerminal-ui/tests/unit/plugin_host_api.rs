@@ -1,4 +1,4 @@
-//! 有界插件 UI 请求通道的背压、唤醒和生命周期回归。
+//! The backpressure, wake-up, and lifecycle of the channel for bounded plugin UI requests have been restored.
 //!
 //! @author kongweiguang
 
@@ -11,18 +11,18 @@ use std::{
 struct WakeCounter(AtomicUsize);
 
 impl Wake for WakeCounter {
-    /// 记录真实唤醒次数，验证后台发送不会依赖窗口轮询。
+    /// Record the actual number of wake-ups, ensuring that backend notifications are sent independently of window polling mechanisms.
     fn wake(self: Arc<Self>) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// 借用唤醒与消费唤醒使用相同计数，以覆盖执行器的两种调用方式。
+    /// The count used for both borrow wake-up and consumption wake-up is the same, to cover both ways of calling the executor.
     fn wake_by_ref(self: &Arc<Self>) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-/// 测试中只对已确定可完成的 future 使用同步单次轮询，避免引入额外运行时。
+/// During testing, synchronous single-round-robin polling is used only for those futures that have been determined to be feasible. This avoids introducing any additional overhead during execution.
 fn ready<F: Future>(future: F) -> F::Output {
     let mut future = Box::pin(future);
     let mut context = Context::from_waker(Waker::noop());
@@ -32,7 +32,7 @@ fn ready<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// 在途弹层也占用容量，避免从队列取走后绕过背压上限。
+/// The popover in transit also occupies storage space, so it’s important to avoid removing it from the queue and bypassing the backpressure limit.
 #[test]
 fn queue_bounds_queued_and_in_flight_requests() {
     let (sender, mut receiver) = plugin_ui_queue::<&str, u32>(1).unwrap();
@@ -49,7 +49,7 @@ fn queue_bounds_queued_and_in_flight_requests() {
     assert!(sender.try_send("after completion").is_ok());
 }
 
-/// 发送与接收的唤醒跨线程交接，窗口无需定时扫描队列。
+/// The wakeup process for sending and receiving messages is handled across threads, eliminating the need for windows to periodically scan the queue.
 #[test]
 fn sender_wakes_a_waiting_receiver_from_another_thread() {
     let (sender, mut receiver) = plugin_ui_queue::<u32, u32>(1).unwrap();
@@ -71,7 +71,7 @@ fn sender_wakes_a_waiting_receiver_from_another_thread() {
     assert_eq!(ready(reply), Ok(8));
 }
 
-/// 调用方取消能唤醒弹层；在窗口回收请求之前不能释放其配额。
+/// The caller’s cancel operation can wake up the popover; the quota cannot be released until the window reclaim request is made.
 #[test]
 fn abandoning_a_reply_wakes_the_request_and_keeps_its_slot() {
     let (sender, mut receiver) = plugin_ui_queue::<u32, u32>(1).unwrap();
@@ -98,7 +98,7 @@ fn abandoning_a_reply_wakes_the_request_and_keeps_its_slot() {
     assert!(sender.try_send(3).is_ok());
 }
 
-/// 窗口销毁会关闭排队和在途回复，同时使原回调失效。
+/// When a window is destroyed, all pending and ongoing responses will be closed, and the original callbacks will become ineffective.
 #[test]
 fn closing_receiver_cancels_queued_and_in_flight_requests() {
     let (sender, mut receiver) = plugin_ui_queue::<u32, u32>(2).unwrap();
@@ -116,7 +116,7 @@ fn closing_receiver_cancels_queued_and_in_flight_requests() {
     ));
 }
 
-/// 已返回的结果不会被随后发生的窗口关闭改写成失败。
+/// The returned results will not be treated as failures, as this occurs after the windows have already been closed.
 #[test]
 fn closing_receiver_preserves_a_completed_reply() {
     let (sender, mut receiver) = plugin_ui_queue::<(), u32>(1).unwrap();
@@ -127,7 +127,7 @@ fn closing_receiver_preserves_a_completed_reply() {
     assert_eq!(ready(reply), Ok(3));
 }
 
-/// 最后一个发送端关闭后仍消费已排队的请求，之后接收循环自然结束。
+/// After the last sender closes down, the system still continues to process the pending requests. Eventually, the receiving loop comes to an end.
 #[test]
 fn last_sender_drop_drains_the_existing_queue() {
     let (sender, mut receiver) = plugin_ui_queue::<u32, u32>(1).unwrap();
@@ -141,7 +141,7 @@ fn last_sender_drop_drains_the_existing_queue() {
     assert!(matches!(ready(receiver.next()), Ok(None)));
 }
 
-/// 并发生产者共用同一容量门禁，不能因竞争而超额接收请求。
+/// Concurrent producers share the same capacity gate, and cannot exceed the allowed number of requests due to competition.
 #[test]
 fn concurrent_producers_cannot_exceed_capacity() {
     let (sender, mut receiver) = plugin_ui_queue::<usize, usize>(3).unwrap();
@@ -174,7 +174,7 @@ fn concurrent_producers_cannot_exceed_capacity() {
     );
 }
 
-/// 无容量的队列不应进入运行态，避免所有请求都表现为偶发过载。
+/// Queues with no available capacity should not be placed in the running state, to prevent all requests from causing occasional overloads.
 #[test]
 fn zero_capacity_is_rejected() {
     assert!(matches!(
@@ -183,7 +183,7 @@ fn zero_capacity_is_rejected() {
     ));
 }
 
-/// 请求在窗口交互中被丢弃时立即唤醒等待者，不能留下永不结束的调用。
+/// When a request is discarded during window interaction, the waiters should be immediately awakened. No calls should be left unresolved indefinitely.
 #[test]
 fn dropping_an_unanswered_request_wakes_the_reply() {
     let (sender, mut receiver) = plugin_ui_queue::<(), ()>(1).unwrap();
@@ -202,7 +202,7 @@ fn dropping_an_unanswered_request_wakes_the_reply() {
     ));
 }
 
-/// 无新消息时最后一个发送端释放也必须唤醒窗口接收循环。
+/// When there are no new messages, the last sender to release resources must also wake up the window for receiving new messages.
 #[test]
 fn dropping_last_sender_wakes_an_idle_receiver() {
     let (sender, mut receiver) = plugin_ui_queue::<(), ()>(1).unwrap();
@@ -219,7 +219,7 @@ fn dropping_last_sender_wakes_an_idle_receiver() {
     ));
 }
 
-/// 队列中的取消请求被取走时仍保持取消，不能让迟到回复冒充成功。
+/// When the cancel requests in the queue are removed, they remain canceled. Late responses cannot be mistaken for successful ones.
 #[test]
 fn queued_request_remembers_a_dropped_caller() {
     let (sender, mut receiver) = plugin_ui_queue::<(), ()>(1).unwrap();
@@ -231,7 +231,7 @@ fn queued_request_remembers_a_dropped_caller() {
     assert!(sender.try_send(()).is_ok());
 }
 
-/// 实例关闭只撤销自己的调用；同窗口的其他实例继续使用原队列。
+/// When an instance is closed, it only cancels its own calls; other instances within the same window continue to use the same queue.
 #[test]
 fn closing_one_instance_does_not_cancel_another() {
     let routes = PluginUiRoutes::<(&str, u64), &str, u32>::new();
@@ -254,7 +254,7 @@ fn closing_one_instance_does_not_cancel_another() {
     ));
 }
 
-/// 不同窗口按登记身份接收请求；丢失身份不会回退到另一个窗口。
+/// Different windows receive requests based on registered identities; losing an identity will not result in a fallback to another window.
 #[test]
 fn routes_never_redirect_an_instance_to_another_window() {
     let routes = PluginUiRoutes::<(&str, u64), u32, u32>::new();
@@ -278,7 +278,7 @@ fn routes_never_redirect_an_instance_to_another_window() {
     ));
 }
 
-/// 重复登记不能覆盖原窗口，迟到的旧句柄释放也不能取消重开后的路由。
+/// Repeated registration cannot overwrite the original window, and releasing old handles that are too late cannot cancel the routing after reopening.
 #[test]
 fn instance_registration_is_unique_and_old_guard_cannot_remove_new_route() {
     let routes = PluginUiRoutes::<(&str, u64), u32, u32>::new();
@@ -299,7 +299,7 @@ fn instance_registration_is_unique_and_old_guard_cannot_remove_new_route() {
     assert_eq!(ready(reply), Ok(8));
 }
 
-/// 关闭与后台入队竞争时，已受理的请求被取消，后续请求不回退到别的实例。
+/// When closing the competition with background queuing, the accepted requests will be canceled, and subsequent requests will not be reverted to other instances.
 #[test]
 fn instance_close_racing_with_submit_cancels_every_accepted_request() {
     let routes = PluginUiRoutes::<u64, usize, usize>::new();
@@ -337,7 +337,7 @@ fn instance_close_racing_with_submit_cancels_every_accepted_request() {
     ));
 }
 
-/// 关闭实例只取消回复；窗口回收旧请求前，其资源仍计入共享队列容量。
+/// Closing an instance only cancels the reply; before reclaiming old requests, their resources are still counted towards the shared queue capacity.
 #[test]
 fn closed_instance_keeps_in_flight_capacity_until_window_releases_request() {
     let routes = PluginUiRoutes::<u64, (), ()>::new();
@@ -356,7 +356,7 @@ fn closed_instance_keeps_in_flight_capacity_until_window_releases_request() {
     assert!(routes.try_send(&2, ()).is_ok());
 }
 
-/// 取消先取得门禁时，即使窗口稍后尝试提交，也不能执行任何副作用。
+/// If the cancel operation is performed before obtaining the gate permission, no side effects will occur, even if the window attempts to submit the request later.
 #[test]
 fn cancelling_before_commit_prevents_the_side_effect() {
     let (sender, mut receiver) = plugin_ui_queue::<(), u32>(1).unwrap();
@@ -374,7 +374,7 @@ fn cancelling_before_commit_prevents_the_side_effect() {
     assert!(sender.try_send(()).is_ok());
 }
 
-/// 同步提交先完成时，迟到的取消必须取得已生效的结果。
+/// When synchronous submission is completed first, late cancellations must still achieve effective results.
 #[test]
 fn committing_before_cancellation_preserves_the_result() {
     let (sender, mut receiver) = plugin_ui_queue::<(), u32>(1).unwrap();
@@ -390,7 +390,7 @@ fn committing_before_cancellation_preserves_the_result() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-/// 并发取消和提交只能有一个胜者；已经生效的副作用必须伴随对应回复。
+/// In concurrent cancellation and submission, only one can win; any effective side effects must be accompanied by corresponding responses.
 #[test]
 fn cancellation_and_commit_have_one_consistent_winner() {
     for _ in 0..100 {
@@ -425,7 +425,7 @@ fn cancellation_and_commit_have_one_consistent_winner() {
     }
 }
 
-/// 路由撤销后即使旧请求的完成锁仍被占用，新实例也不能让旧副作用重新生效。
+/// Even if the lock associated with the old request is still occupied after the route is revoked, the new instance cannot make the old side effects active again.
 #[test]
 fn reopening_a_route_cannot_commit_an_old_in_flight_request() {
     let routes = PluginUiRoutes::<u64, (), u32>::new();
@@ -467,7 +467,7 @@ fn reopening_a_route_cannot_commit_an_old_in_flight_request() {
 }
 
 impl<M, R> PluginUiRequest<M, R> {
-    /// 只有调用方仍在等待且窗口未关闭时才允许开始尚未提交的 UI 副作用。
+    /// Only when the caller is still waiting and the window has not been closed, can the submission of any pending UI actions be initiated.
     pub(crate) fn is_cancelled(&self) -> bool {
         let Some(completion) = &self.completion else {
             return true;
@@ -485,7 +485,7 @@ impl<M, R> PluginUiRequest<M, R> {
             .map_or(true, |state| !state.caller_alive || state.finished)
     }
 
-    /// 弹层可异步等待调用方放弃或窗口关闭，并及时撤销尚未提交的交互。
+    /// The popover can wait asynchronously for the caller to abandon or close the window, and promptly cancel any unfinished interactions.
     pub(crate) async fn cancelled(&self) {
         poll_fn(|cx| {
             let Some(completion) = &self.completion else {
@@ -511,7 +511,7 @@ impl<M, R> PluginUiRequest<M, R> {
         .await
     }
 
-    /// 已完成的副作用应立即回复；已关闭调用方时返回 false，不冒充插件收到了结果。
+    /// Completed side effects should be resolved immediately. If the caller is already closed, false will be returned. No results are received from the plugin.
     pub(crate) fn respond(mut self, reply: R) -> bool {
         let Some(completion) = self.completion.take() else {
             return false;
@@ -523,7 +523,7 @@ impl<M, R> PluginUiRequest<M, R> {
 }
 
 impl<R> Completion<R> {
-    /// 实例门禁与回复锁共同仲裁关闭和结果，迟到回调不能覆盖先前完成的结果。
+    /// The instance gate and the response lock jointly arbitrate the closure and results. Late callbacks cannot override the previously completed results.
     fn respond(&self, reply: R) -> bool {
         let route = match self
             .registration

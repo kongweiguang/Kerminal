@@ -1,7 +1,7 @@
-//! 固定 tmux setter 回归的本地端口装配。
+//! Local port assembly for the pinned tmux setter regression.
 //!
-//! 所有端口都明确拒绝真实命令、SSH、会话或转发资源；测试只通过真实
-//! `OperationsService` 装配和 `OperationsView` 状态断言验证界面副作用。
+//! All ports explicitly reject real commands, SSH, sessions or forwarding resources; tests verify
+//! interface side effects only through real `OperationsService` assembly and `OperationsView` state assertions.
 //!
 //! @author kongweiguang
 
@@ -44,15 +44,15 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-// 本地主机快照由测试侧构造后交给内存目录；重新导出避免测试再写一条路径依赖。
+// Local host snapshots are built on the test side and handed to the in-memory directory; re-exporting avoids tests writing another path dependency.
 pub(super) use kerminal_application::connections::management::ManagedLocalHost;
 
-/// 装配真实用例服务，但把全部 I/O 端口替换为显式失败，避免测试接触 SSH/tmux。
+/// Assemble the real use-case service but replace all I/O ports with explicit failures, so tests never touch SSH/tmux.
 pub(super) fn operations_service() -> Arc<OperationsService> {
     operations_service_with_commands(Arc::new(RejectingExecutor))
 }
 
-/// 允许测试只替换 tmux 命令端口，其余 I/O 仍显式失败，保证异步回归经过真实用例服务。
+/// Allow tests to replace only the tmux command port while other I/O still fails explicitly, ensuring async regressions go through the real use-case service.
 ///
 /// @author kongweiguang
 pub(super) fn operations_service_with_commands(
@@ -69,11 +69,11 @@ pub(super) fn operations_service_with_commands(
     Arc::new(service)
 }
 
-/// 装配带内存本地主机目录的真实用例服务；本机 profile 目标必须经生产
-/// `HostManagementService::local_session_target` 解析，不能用空目录或假 profile ID 蒙混。
+/// Assemble the real use-case service with an in-memory local-host directory; local profile targets must be resolved
+/// through the production `HostManagementService::local_session_target`, not smuggled past with empty directories or fake profile IDs.
 ///
-/// 目录只登记调用方显式给出的本地主机，其它读写端口继续显式失败，避免测试启动真实
-/// shell、SSH 或磁盘配置。
+/// The directory registers only local hosts explicitly given by the caller; other read/write ports keep failing explicitly,
+/// preventing tests from starting real shells, SSH or disk configuration.
 ///
 /// @author kongweiguang
 pub(super) fn operations_service_with_local_hosts(
@@ -93,8 +93,8 @@ pub(super) fn operations_service_with_local_hosts(
     Arc::new(service)
 }
 
-/// 只保存测试显式登记的本地主机；远程主机目录、分组和所有写入一律失败，
-/// 防止本机 profile 回归顺手访问真实配置目录或借默认模板绕过解析。
+/// Store only local hosts explicitly registered by the test; remote host directories, groups and all writes fail outright,
+/// preventing local-profile regressions from casually touching the real config directory or bypassing resolution via default templates.
 ///
 /// @author kongweiguang
 struct MemoryLocalHosts {
@@ -103,27 +103,27 @@ struct MemoryLocalHosts {
 
 #[async_trait]
 impl HostManagementRepository for MemoryLocalHosts {
-    /// 本地 tmux 读取只查目录，不申请写门禁。
+    /// Local tmux reads only query the directory and never request the write gate.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         unavailable()
     }
 
-    /// 远程主机目录保持空，避免本机回归意外进入 SSH 路径。
+    /// The remote host directory stays empty so local regressions never stray into the SSH path.
     async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
         Ok(std::sync::Arc::from([]))
     }
 
-    /// 本机目标不读取远程主机。
+    /// Local targets never read remote hosts.
     async fn load_host(&self, _host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(None)
     }
 
-    /// 返回显式登记的本地主机快照，供生产 `local_session_target` 解析 shell 与目录。
+    /// Return explicitly registered local host snapshots for production `local_session_target` to resolve shell and directory.
     async fn list_local_hosts(&self) -> AppResult<std::sync::Arc<[ManagedLocalHost]>> {
         Ok(std::sync::Arc::from(self.local_hosts.clone()))
     }
 
-    /// 按稳定 ID 返回本地主机；缺失以 None 表达，不能回退到默认 profile。
+    /// Return local hosts by stable ID; absence is expressed as None and must never fall back to a default profile.
     async fn load_local_host(&self, host_id: &HostId) -> AppResult<Option<ManagedLocalHost>> {
         Ok(self
             .local_hosts
@@ -132,7 +132,7 @@ impl HostManagementRepository for MemoryLocalHosts {
             .cloned())
     }
 
-    /// 本机 tmux 回归不保存主机。
+    /// The local tmux regression never saves hosts.
     async fn save_host(
         &self,
         _host_id: HostId,
@@ -142,7 +142,7 @@ impl HostManagementRepository for MemoryLocalHosts {
         unavailable()
     }
 
-    /// 本机 tmux 回归不删除主机。
+    /// The local tmux regression never deletes hosts.
     async fn delete_host(
         &self,
         _host_id: &HostId,
@@ -151,12 +151,12 @@ impl HostManagementRepository for MemoryLocalHosts {
         unavailable()
     }
 
-    /// 目录中没有分组。
+    /// The directory contains no groups.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot::default())
     }
 
-    /// 本机 tmux 回归不保存分组。
+    /// The local tmux regression never saves groups.
     async fn save_group(
         &self,
         _draft: HostGroupDraft,
@@ -165,7 +165,7 @@ impl HostManagementRepository for MemoryLocalHosts {
         unavailable()
     }
 
-    /// 本机 tmux 回归不删除分组。
+    /// The local tmux regression never deletes groups.
     async fn delete_group_and_reassign(
         &self,
         _group_id: String,
@@ -177,7 +177,7 @@ impl HostManagementRepository for MemoryLocalHosts {
     }
 }
 
-/// 构造带稳定身份的本地主机快照；调用方用它的 `id` 作为 tmux 本机 profile 目标。
+/// Build a local host snapshot with a stable identity; callers use its `id` as the tmux local-profile target.
 ///
 /// @author kongweiguang
 pub(super) fn local_host_fixture(shell: &str, cwd: Option<&str>) -> ManagedLocalHost {
@@ -197,10 +197,10 @@ pub(super) fn local_host_fixture(shell: &str, cwd: Option<&str>) -> ManagedLocal
     }
 }
 
-/// 只回答明确 tmux argv 的内存命令脚本；任何其它命令、流式命令或资源预留继续失败。
+/// Answer only the in-memory command script for explicit tmux argv; any other command, streaming command or resource reservation keeps failing.
 ///
-/// 用真实 `OperationsService` 驱动 probe/list/kill，避免测试退化为只调用判定谓词；
-/// list 可以按主机或调用顺序返回成功/失败，并支持暂停首个列表回执来制造真实旧票据。
+/// Drive probe/list/kill through the real `OperationsService` so tests do not degrade into calling only predicate functions;
+/// list can return success/failure per host or per call order, and supports pausing the first list receipt to create a genuinely stale ticket.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -225,7 +225,7 @@ struct TmuxCommandState {
     detach_calls: usize,
 }
 
-/// 明确区分探测不可用、探测端口失败和真实成功列表，避免把能力缺失当成空结果。
+/// Explicitly distinguish probe-unavailable, probe-port-failure and real successful lists, avoiding treating missing capability as an empty result.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -235,7 +235,7 @@ pub(super) enum TmuxProbeReply {
     Error,
 }
 
-/// list 结果只区分真实成功（可为空会话）和端口失败；成功才会进入 UI 的权威快照分支。
+/// List results distinguish only real success (possibly empty sessions) from port failure; only success enters the UI's authoritative snapshot branch.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -244,7 +244,7 @@ pub(super) enum TmuxListReply {
     Error,
 }
 
-/// kill 回执显式模拟真实删除或端口失败，测试不再依赖静态布尔分支。
+/// Kill receipts explicitly simulate real deletion or port failure; tests no longer rely on static boolean branches.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,7 +254,7 @@ pub(super) enum TmuxKillReply {
 }
 
 impl Default for TmuxCommandState {
-    /// 默认能力可用、列表成功、kill 成功；测试按场景覆盖，不隐式接触真实进程。
+    /// By default the capability is available, listing succeeds and kill succeeds; tests override per scenario and never implicitly touch real processes.
     fn default() -> Self {
         Self {
             probe: TmuxProbeReply::Available,
@@ -275,7 +275,7 @@ impl Default for TmuxCommandState {
 }
 
 impl TmuxCommandScript {
-    /// 构造只接受 tmux 命令的内存脚本，默认列表成功返回空集合。
+    /// Build an in-memory script accepting only tmux commands; list succeeds by default returning an empty set.
     ///
     /// @author kongweiguang
     pub(super) fn new(probe: TmuxProbeReply) -> Self {
@@ -288,7 +288,7 @@ impl TmuxCommandScript {
         }
     }
 
-    /// 按调用顺序消费 probe 回执，用于同一目标先不可用、恢复后再成功读取的真实异步回归。
+    /// Consume probe receipts in call order, for real async regressions where the same target is first unavailable, then reads successfully after recovery.
     ///
     /// @author kongweiguang
     pub(super) fn with_probe_replies(
@@ -302,7 +302,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 设置按调用顺序消费的 list 回执；队列耗尽后的意外读取显式失败。
+    /// Set list receipts consumed in call order; unexpected reads after the queue drains fail explicitly.
     ///
     /// @author kongweiguang
     pub(super) fn with_list_replies(
@@ -316,7 +316,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 按 SSH host 固定 list 结果，使旧/新目标回执顺序不依赖任务调度先后。
+    /// Pin list results per SSH host so old/new target receipt ordering does not depend on task scheduling order.
     ///
     /// @author kongweiguang
     pub(super) fn with_host_list_reply(self, host_id: HostId, reply: TmuxListReply) -> Self {
@@ -328,7 +328,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 为同一 SSH host 安排多次 list 回执，覆盖 A→B→A 后失败或恢复再成功。
+    /// Schedule multiple list receipts for the same SSH host, covering failure after A→B→A or success after recovery.
     ///
     /// @author kongweiguang
     pub(super) fn with_host_list_sequence(
@@ -344,7 +344,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 设置 kill 结果；成功回执才会触发生产详情门禁。
+    /// Set the kill result; only a success receipt triggers the production details gate.
     ///
     /// @author kongweiguang
     pub(super) fn with_kill_reply(self, reply: TmuxKillReply) -> Self {
@@ -355,7 +355,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 设置 detach 结果；成功和失败都必须有归属，不能因换 pane 静默丢弃。
+    /// Set the detach result; success and failure must both have attribution and must not be silently dropped on pane switch.
     ///
     /// @author kongweiguang
     pub(super) fn with_detach_reply(self, reply: TmuxKillReply) -> Self {
@@ -366,7 +366,7 @@ impl TmuxCommandScript {
         self
     }
 
-    /// 暂停下一次 list 成功/失败回执，让测试在旧票据尚未完成时发起新请求。
+    /// Pause the next list success/failure receipt so tests can issue a new request while the old ticket is still incomplete.
     ///
     /// @author kongweiguang
     pub(super) fn hold_next_list(&self) {
@@ -377,7 +377,7 @@ impl TmuxCommandScript {
         *self.release.lock().expect("tmux command fixture poisoned") = Some(sender);
     }
 
-    /// 等待首个 list 已进入暂停状态，避免在旧请求尚未开始时就释放回执。
+    /// Wait until the first list has entered the paused state, avoiding releasing the receipt before the old request has even started.
     ///
     /// @author kongweiguang
     pub(super) fn list_waiting(&self) -> bool {
@@ -387,7 +387,7 @@ impl TmuxCommandScript {
             .list_waiting
     }
 
-    /// 释放被暂停的 list 回执；只有测试明确推进时才让旧票据完成。
+    /// Release the paused list receipt; only explicit test advancement completes the old ticket.
     ///
     /// @author kongweiguang
     pub(super) fn release_list(&self) {
@@ -401,7 +401,7 @@ impl TmuxCommandScript {
         }
     }
 
-    /// 已执行的真实 probe 次数。
+    /// Number of real probes executed.
     ///
     /// @author kongweiguang
     pub(super) fn probe_calls(&self) -> usize {
@@ -411,7 +411,7 @@ impl TmuxCommandScript {
             .probe_calls
     }
 
-    /// 已执行的真实 list 次数。
+    /// Number of real list operations executed.
     ///
     /// @author kongweiguang
     pub(super) fn list_calls(&self) -> usize {
@@ -421,7 +421,7 @@ impl TmuxCommandScript {
             .list_calls
     }
 
-    /// 已执行的真实 kill 次数。
+    /// Number of real kill operations executed.
     ///
     /// @author kongweiguang
     pub(super) fn kill_calls(&self) -> usize {
@@ -431,7 +431,7 @@ impl TmuxCommandScript {
             .kill_calls
     }
 
-    /// 已执行的真实 detach 次数。
+    /// Number of real detach operations executed.
     ///
     /// @author kongweiguang
     pub(super) fn detach_calls(&self) -> usize {
@@ -442,7 +442,7 @@ impl TmuxCommandScript {
     }
 }
 
-/// 只根据结构化 argv 回答 probe/list/kill；其它参数和目标一律失败，不执行真实命令。
+/// Answer probe/list/kill based only on structured argv; any other arguments or targets fail without executing real commands.
 ///
 /// @author kongweiguang
 #[async_trait]
@@ -468,8 +468,8 @@ impl OperationsCommandExecutor for TmuxCommandScript {
             })
             .cloned()
             .ok_or_else(|| AppError::unsupported("fixture only serves explicit tmux argv"))?;
-        // 所有分支统一返回 Result：失败也先带出门闩再返回，保证暂停的 list 在错误
-        // 路径同样先释放锁并等待释放，再统一交出回执，不在锁内存活期间 await。
+        // All branches uniformly return Result: failure paths also take the latch out before returning, so a paused list
+        // releases the lock first and waits for release even on error paths, then uniformly hands over the receipt — never awaiting while holding the lock.
         let (reply, gate) = {
             let mut state = self.state.lock().expect("tmux command fixture poisoned");
             match command.as_str() {
@@ -514,14 +514,14 @@ impl OperationsCommandExecutor for TmuxCommandScript {
                 _ => unreachable!("command filter only admits known tmux argv"),
             }
         };
-        // 门闩在锁释放后等待；被暂停的旧票据必须先收到释放信号，再返回真实回执。
+        // The latch waits after the lock is released; a paused old ticket must receive the release signal before returning the real receipt.
         if let Some(gate) = gate {
             let _ = gate.await;
         }
         reply
     }
 
-    /// 测试不创建流式命令 worker。
+    /// Tests never create streaming command workers.
     async fn execute_stream(
         &self,
         _target: CommandExecutionTarget,
@@ -532,7 +532,7 @@ impl OperationsCommandExecutor for TmuxCommandScript {
         unavailable()
     }
 
-    /// 不预留容器 staging 资源。
+    /// No container staging resources are reserved.
     fn reserve_container_stage_cleanup(
         &self,
         _request: ContainerStageCleanupRequest,
@@ -540,16 +540,16 @@ impl OperationsCommandExecutor for TmuxCommandScript {
         unavailable()
     }
 
-    /// 内存脚本没有后台 worker。
+    /// The in-memory script has no background workers.
     fn begin_shutdown(&self, _deadline: tokio::time::Instant) {}
 
-    /// 没有资源需要异步回收。
+    /// No resources need asynchronous reclamation.
     async fn shutdown_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 探测只把明确版本输出认作可用；不可用与端口错误保持不同恢复语义。
+/// The probe treats only explicit version output as available; unavailable and port errors keep distinct recovery semantics.
 ///
 /// @author kongweiguang
 fn probe_result(reply: TmuxProbeReply) -> AppResult<CommandExecutionResult> {
@@ -560,7 +560,7 @@ fn probe_result(reply: TmuxProbeReply) -> AppResult<CommandExecutionResult> {
     }
 }
 
-/// 真实列表成功可以是空集合；端口错误不能伪装成成功空列表。
+/// A real successful list may be an empty set; port errors must not masquerade as a successful empty list.
 ///
 /// @author kongweiguang
 fn list_result(reply: TmuxListReply) -> AppResult<CommandExecutionResult> {
@@ -570,7 +570,7 @@ fn list_result(reply: TmuxListReply) -> AppResult<CommandExecutionResult> {
     }
 }
 
-/// kill 成功只返回 exit 0，后续详情清理仍由生产 View 的冻结身份门禁决定。
+/// A successful kill only returns exit 0; subsequent details cleanup is still decided by the production View's frozen-identity gate.
 ///
 /// @author kongweiguang
 fn kill_result(reply: TmuxKillReply) -> AppResult<CommandExecutionResult> {
@@ -580,7 +580,7 @@ fn kill_result(reply: TmuxKillReply) -> AppResult<CommandExecutionResult> {
     }
 }
 
-/// detach 与 kill 共用成功/失败分类，但独立计数，便于断言迟到回执确实到达视图。
+/// Detach shares success/failure classification with kill but counts independently, so assertions can confirm late receipts actually reach the view.
 ///
 /// @author kongweiguang
 fn detach_result(reply: TmuxKillReply) -> AppResult<CommandExecutionResult> {
@@ -590,7 +590,7 @@ fn detach_result(reply: TmuxKillReply) -> AppResult<CommandExecutionResult> {
     }
 }
 
-/// 构造无截断、无 stdin 的完整命令回执，避免测试顺手引入未验证的完成标志。
+/// Build complete command receipts without truncation or stdin, avoiding tests casually introducing unverified completion flags.
 ///
 /// @author kongweiguang
 fn command_result(stdout: &[u8], exit_code: i32) -> CommandExecutionResult {
@@ -603,7 +603,7 @@ fn command_result(stdout: &[u8], exit_code: i32) -> CommandExecutionResult {
     }
 }
 
-/// 任何未预期的测试端口调用都失败，而不是退回真实网络或进程。
+/// Any unexpected test port call fails rather than falling back to real network or processes.
 fn unavailable<T>() -> AppResult<T> {
     Err(AppError::unsupported(
         "operations tmux binding fixture rejects live IO",
@@ -614,7 +614,7 @@ struct RejectingExecutor;
 
 #[async_trait]
 impl OperationsCommandExecutor for RejectingExecutor {
-    /// 显式失败，证明测试没有启动本机或远端 tmux 命令。
+    /// Fail explicitly, proving the test never started local or remote tmux commands.
     async fn execute(
         &self,
         _target: CommandExecutionTarget,
@@ -625,7 +625,7 @@ impl OperationsCommandExecutor for RejectingExecutor {
         unavailable()
     }
 
-    /// 流式命令同样拒绝，避免把意外读取伪装成普通命令。
+    /// Streaming commands are likewise rejected, avoiding disguising unexpected reads as plain commands.
     async fn execute_stream(
         &self,
         _target: CommandExecutionTarget,
@@ -636,7 +636,7 @@ impl OperationsCommandExecutor for RejectingExecutor {
         unavailable()
     }
 
-    /// 本测试不创建容器 staging 能力。
+    /// This test creates no container staging capability.
     fn reserve_container_stage_cleanup(
         &self,
         _request: ContainerStageCleanupRequest,
@@ -644,10 +644,10 @@ impl OperationsCommandExecutor for RejectingExecutor {
         unavailable()
     }
 
-    /// 没有后台 worker 需要停止。
+    /// No background workers need stopping.
     fn begin_shutdown(&self, _deadline: tokio::time::Instant) {}
 
-    /// 没有资源需要异步回收。
+    /// No resources need asynchronous reclamation.
     async fn shutdown_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
@@ -657,12 +657,12 @@ struct UnusedSessions;
 
 #[async_trait]
 impl SessionService for UnusedSessions {
-    /// setter 回归不创建真实终端。
+    /// The setter regression creates no real terminals.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         unavailable()
     }
 
-    /// 可取消创建同样不启动 PTY；任何意外请求都显式失败。
+    /// Cancellable creation likewise never starts a PTY; any unexpected request fails explicitly.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -671,22 +671,22 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不读取会话目录。
+    /// Session directory is never read.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         unavailable()
     }
 
-    /// 不读取运行时会话元数据。
+    /// Runtime session metadata is never read.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         unavailable()
     }
 
-    /// 不写入会话字节。
+    /// Session bytes are never written.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         unavailable()
     }
 
-    /// 不注入终端输入事件。
+    /// Terminal input events are never injected.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -695,7 +695,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不接受 UI 命令行提交。
+    /// UI command-line submissions are never accepted.
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
@@ -703,12 +703,12 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不调整终端网格。
+    /// The terminal grid is never resized.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         unavailable()
     }
 
-    /// 不读取渲染快照。
+    /// Render snapshots are never read.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -717,7 +717,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不更新终端调色板。
+    /// The terminal palette is never updated.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -726,7 +726,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不调整 scrollback。
+    /// Scrollback is never adjusted.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -735,7 +735,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不读取纯文本快照。
+    /// Plain-text snapshots are never read.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -744,12 +744,12 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不滚动终端视口。
+    /// The terminal viewport is never scrolled.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         unavailable()
     }
 
-    /// 不执行带 UI owner 约束的滚动。
+    /// Scrolling with UI owner constraints is never executed.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -758,7 +758,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不修改文本选择。
+    /// Text selection is never modified.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -767,12 +767,12 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不提取选择文本。
+    /// Selection text is never extracted.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         unavailable()
     }
 
-    /// 不搜索终端历史。
+    /// Terminal history is never searched.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -781,7 +781,7 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不重连会话。
+    /// Sessions are never reconnected.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -790,12 +790,12 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不关闭单个会话。
+    /// Individual sessions are never closed.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         unavailable()
     }
 
-    /// 不请求带 deadline 的会话回收。
+    /// Session reclamation with a deadline is never requested.
     async fn close_until(
         &self,
         _session_id: SessionId,
@@ -804,17 +804,17 @@ impl SessionService for UnusedSessions {
         unavailable()
     }
 
-    /// 不关闭会话集合。
+    /// Session collections are never closed.
     async fn close_all(&self) -> AppResult<()> {
         unavailable()
     }
 
-    /// 不订阅会话变化。
+    /// Session changes are never subscribed to.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         unavailable()
     }
 
-    /// 不发送受管 shell 命令。
+    /// Managed shell commands are never sent.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -828,7 +828,7 @@ struct NoRemote;
 
 #[async_trait]
 impl RemoteConnectionService for NoRemote {
-    /// 巡检/读取断言不建立 SSH 连接。
+    /// Inspection/read assertions never establish SSH connections.
     async fn connect(
         &self,
         _host_id: HostId,
@@ -843,22 +843,22 @@ struct NoProfiles;
 
 #[async_trait]
 impl ProfileRepository for NoProfiles {
-    /// 不读取本机 Profile 目录。
+    /// The local Profile directory is never read.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
 
-    /// 版本化列表同样为空，测试不依赖磁盘配置。
+    /// Versioned listing is likewise empty; tests never depend on disk configuration.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(Vec::new())
     }
 
-    /// 不解析用户 Profile。
+    /// User Profiles are never resolved.
     async fn get_profile(&self, _id: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(None)
     }
 
-    /// 不保存 Profile。
+    /// Profiles are never saved.
     async fn save_profile(
         &self,
         _draft: ProfileDraft,
@@ -867,7 +867,7 @@ impl ProfileRepository for NoProfiles {
         unavailable()
     }
 
-    /// 不删除 Profile。
+    /// Profiles are never deleted.
     async fn delete_profile(
         &self,
         _id: &str,
@@ -876,7 +876,7 @@ impl ProfileRepository for NoProfiles {
         unavailable()
     }
 
-    /// 不修改默认 Profile。
+    /// The default Profile is never modified.
     async fn set_default_profile(
         &self,
         _id: &str,
@@ -890,7 +890,7 @@ struct NoServerInfo;
 
 #[async_trait]
 impl ServerInfoCollector for NoServerInfo {
-    /// 不启动主机资源探针。
+    /// Host resource probes are never started.
     async fn collect(
         &self,
         _target: ServerInfoTarget,
@@ -905,7 +905,7 @@ struct NoForwards;
 
 #[async_trait]
 impl PortForwardRuntime for NoForwards {
-    /// 不创建真实 listener、SOCKS 或 SSH 隧道。
+    /// No real listeners, SOCKS proxies or SSH tunnels are created.
     async fn start(
         &self,
         _id: String,

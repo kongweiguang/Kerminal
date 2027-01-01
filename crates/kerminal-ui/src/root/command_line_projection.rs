@@ -1,6 +1,6 @@
-//! 仅从已确认的可见 UI 输入 ACK 维护有界命令行投影。
+//! Only those confirmed visible UI inputs are considered for inclusion in the bounded command line projection maintained by ACK.
 //!
-//! 该状态不读取终端回显、不进入持久化，也不替 shell 推断未知编辑行为。
+//! In this state, the system does not read terminal output, does not enter any persistent states, and also does not attempt to predict unknown editing actions that might occur in the shell.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_terminal::input::{
 const MAX_TRACKED_SESSIONS: usize = 256;
 const MAX_PENDING_INPUTS_PER_SESSION: usize = 128;
 
-/// 与一次 FIFO 输入绑定的无正文票据；line generation 变化后，迟到 ACK 自动失效。
+/// It refers to the bills without any text associated with a single FIFO input. After the line generation changes, any late ACKs will become invalid automatically.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CommandLineInputTicket {
     binding: UiSessionBinding,
@@ -30,21 +30,21 @@ pub(super) struct CommandLineInputTicket {
     kind: TicketKind,
 }
 
-/// Enter 票据与普通编辑票据分开，避免提交流程在 ACK 前清除待捕获正文。
+/// The "Enter" button separates the process of editing bills from that of ordinary documents. This prevents the captured text from being cleared before the ACK process occurs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TicketKind {
     Edit,
     Submission,
 }
 
-/// 已验证的命令正文和提交上下文；故意不实现 Debug，避免正文进入诊断日志。
+/// The command text and submission context have been verified. Debug functionality has been intentionally disabled to prevent the text from being logged in the diagnostic logs.
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct CommandLineSubmission {
     pub(super) command: String,
     pub(super) expected_context: TerminalCommandContextVersion,
 }
 
-/// 每个固定 UI session 只保存当前 prompt 的短暂输入投影及有限的 ACK 票据。
+/// Each fixed UI session only stores a brief record of the current input, along with a limited number of ACK messages.
 #[derive(Default)]
 pub(super) struct CommandLineProjection {
     sessions: HashMap<SessionId, SessionLineProjection>,
@@ -68,7 +68,7 @@ struct PendingTicket {
 
 struct LineBuffer {
     text: String,
-    /// UTF-8 字节偏移；所有编辑操作都在字符边界上移动。
+    /// UTF-8 byte offset; all editing operations occur at character boundaries.
     cursor: usize,
 }
 
@@ -84,7 +84,7 @@ enum EditEffect {
 }
 
 impl CommandLineProjection {
-    /// 使用会话内回读的真实编辑缓冲恢复历史捕获；仍有输入票据时绝不覆盖未回执的 FIFO 状态。
+    /// Use the real-time read-back from the session to restore historical captures; never overwrite the FIFO state of unacknowledged tickets when there are still incoming messages.
     pub(super) fn seed_shell_snapshot(
         &mut self,
         snapshot: &ShellEditingSnapshot,
@@ -127,7 +127,7 @@ impl CommandLineProjection {
         true
     }
 
-    /// 只有完整 UI 绑定和可信 shell context 同时匹配时，才允许空 prompt 建立已知基线。
+    /// Only when the complete UI is bound to a trusted shell context, can an empty prompt be used to establish a known baseline.
     pub(super) fn observe_context(
         &mut self,
         binding: &UiSessionBinding,
@@ -186,7 +186,7 @@ impl CommandLineProjection {
         }
     }
 
-    /// 仅当同一 binding/context 的 writer ACK 已使投影精确落在指定 ASCII 行时返回真；探针据此避免盲目回退用户输入。
+    /// It returns true only when the writer ACK for the same binding/context has precisely projected the cursor to the specified ASCII line. This prevents the probe from blindly falling back to the user input.
     ///
     /// @author kongweiguang
     #[cfg(feature = "acceptance-metrics")]
@@ -208,8 +208,11 @@ impl CommandLineProjection {
         })
     }
 
-    /// 已知行上的 committed UI Text 作为精确 FIFO edit；无法建模的输入立即失效，Enter 正文仍在出队后读取。
-    /// 未知行可暂存 tracked edit 票据，但只有严格连续的 ACK 才能初始化，不能把票据本身当正文可信度。
+    /// The committed UI text on the current line is treated as a precise FIFO edit. Inputs that
+    /// cannot be modeled will immediately become invalid. The main text can still be read after it
+    /// has been dequeued. Unknown lines can store tracked edits temporarily, but only strictly
+    /// contiguous ACKs can be used for initialization. The edit itself cannot be considered
+    /// reliable as the main text.
     ///
     /// @author kongweiguang
     pub(super) fn register_input(
@@ -264,7 +267,7 @@ impl CommandLineProjection {
         Some(ticket)
     }
 
-    /// 只有刚签发且仍在队列中的精确已知行编辑票据，才能把 committed Text 标为可跟踪。
+    /// Only those precisely identified row-edited tickets that have just been issued and are still in the queue can be marked as “traceable”.
     ///
     /// @author kongweiguang
     pub(super) fn promote_registered_committed_text(
@@ -296,7 +299,7 @@ impl CommandLineProjection {
         }
     }
 
-    /// FIFO ACK 才会应用输入；不支持或无法证明的事件立即失效，避免正文与真实 shell 行分叉。
+    /// The FIFO ACK is only applied when necessary. Events that are not supported or cannot be proven are immediately discarded, to prevent conflicts between the text description and actual shell commands.
     pub(super) fn apply_ack(
         &mut self,
         ticket: &CommandLineInputTicket,
@@ -331,7 +334,7 @@ impl CommandLineProjection {
         }
     }
 
-    /// 仅失效尚待处理的当前票据；重复迟到回执无副作用，失败提交不会伪装成 shell 已收到 Enter。
+    /// Only those current tickets that have become invalid and remain to be processed are considered here. Duplicate late notifications have no adverse effects; failed submissions will not be disguised as if they were successfully received by the system.
     pub(super) fn apply_failure(&mut self, ticket: &CommandLineInputTicket) {
         let Some(state) = self.sessions.get_mut(&ticket.binding.session_id) else {
             return;
@@ -344,7 +347,7 @@ impl CommandLineProjection {
                 && pending.line_generation == ticket.line_generation
                 && pending.kind == ticket.kind
         }) {
-            // 迟到的重复失败回执不应使后续 prompt 的有效状态再次失效。
+            // The delayed confirmation message indicating repeated failures should not cause the subsequent prompts to become invalid again.
             return;
         }
         if !state.consume_ticket(ticket) {
@@ -354,7 +357,7 @@ impl CommandLineProjection {
         state.invalidate(state.context, true);
     }
 
-    /// Enter 出队后，只有完整 binding、FIFO 头票据及精确 ACK context 都匹配时才返回正文。
+    /// After an element is removed from the queue, only when all requirements—such as a complete binding mechanism, FIFO header, and accurate ACK context—are met, will the actual data be returned.
     pub(super) fn prepare_submission(
         &self,
         ticket: &CommandLineInputTicket,
@@ -389,7 +392,7 @@ impl CommandLineProjection {
         })
     }
 
-    /// 提交成功表示 Enter 已获 writer ACK；旧行随即失效，后续输入票据不得落入新 prompt。
+    /// The submission is successful, indicating that the request has been acknowledged by the writer. The old rows will become invalid, and any subsequent entries will no longer be valid.
     pub(super) fn apply_submission_ack(
         &mut self,
         ticket: &CommandLineInputTicket,
@@ -413,7 +416,7 @@ impl CommandLineProjection {
         state.finish_submission(context);
     }
 
-    /// 未跟踪输入、广播、重连或外部编辑使当前行失去可信度，必须等新的 OSC prompt 再恢复。
+    /// If the input, broadcast, reconnection, or external editing is not tracked, the current line will lose its credibility. It is necessary to wait for a new OSC prompt before it can be restored.
     pub(super) fn invalidate_binding(&mut self, binding: &UiSessionBinding) {
         if let Some(state) = self.sessions.get_mut(&binding.session_id)
             && state.binding == *binding
@@ -424,7 +427,7 @@ impl CommandLineProjection {
 }
 
 impl SessionLineProjection {
-    /// 初始状态只从服务明确报告的空 prompt 建立，已有未知正文不会被重置为空字符串。
+    /// The initial state is established based on the empty prompt explicitly provided by the service. Any existing unknown text will not be reset to an empty string.
     fn from_context(binding: UiSessionBinding, context: &TerminalCommandContext) -> Self {
         let known_line = context_can_seed_empty(context).then(LineBuffer::empty);
         Self {
@@ -437,7 +440,7 @@ impl SessionLineProjection {
         }
     }
 
-    /// 新 OSC prompt epoch 是唯一能越过旧行失效屏障的事件。
+    /// The new OSC prompt epoch is the only event that can bypass the old invalidation barriers.
     fn reset_for_context(&mut self, context: &TerminalCommandContext) {
         self.line_generation = self.line_generation.wrapping_add(1).max(1);
         self.pending.clear();
@@ -446,7 +449,7 @@ impl SessionLineProjection {
         self.must_wait_for_prompt = context_requires_new_prompt(context);
     }
 
-    /// 丢弃同 generation 下所有待回执并记录失效基线，防止同 prompt 的空标记错误复活旧行。
+    /// Discard all messages from the same generation that require acknowledgment, and record the expiration of those messages as a baseline. This helps prevent errors caused by empty markers in the same prompt from causing issues in future operations.
     fn invalidate(&mut self, context: TerminalCommandContextVersion, wait: bool) {
         self.line_generation = self.line_generation.wrapping_add(1).max(1);
         self.pending.clear();
@@ -455,7 +458,7 @@ impl SessionLineProjection {
         self.context = context;
     }
 
-    /// 只接受队首且 generation 未变化的票据，其他次序一律视为投影失配。
+    /// It only accepts bills with the first position in the queue, and those whose “generation” value remains unchanged. All other cases are considered to be cases of projection mismatch.
     fn consume_ticket(&mut self, ticket: &CommandLineInputTicket) -> bool {
         if ticket.binding != self.binding || ticket.line_generation != self.line_generation {
             return false;
@@ -470,7 +473,7 @@ impl SessionLineProjection {
         true
     }
 
-    /// 将普通编辑与真实 context ACK 配对；同一 FIFO 中跨到新 prompt 的输入仍保留后续票据。
+    /// Pair the regular editing mode with actual context acknowledgments. Inputs that originate from the same FIFO and lead to new prompts will still be retained in the subsequent queue.
     fn apply_edit_ack(&mut self, effect: EditEffect, context: &TerminalCommandContext) -> bool {
         if context.session_generation != self.binding.session_generation {
             return false;
@@ -525,7 +528,7 @@ impl SessionLineProjection {
         true
     }
 
-    /// 已提交 Enter 后保留真实 context，但旧命令正文与后续预先排队输入都不再可信。
+    /// After entering the command, the actual context will be retained. However, the content of the old command and any subsequent inputs queued for processing become no longer valid.
     fn finish_submission(&mut self, context: &TerminalCommandContext) {
         self.pending.clear();
         self.line_generation = self.line_generation.wrapping_add(1).max(1);
@@ -546,7 +549,7 @@ impl SessionLineProjection {
 }
 
 impl LineBuffer {
-    /// 构造服务已确认的新 prompt 空行，游标以 UTF-8 字节偏移保存并始终落在字符边界。
+    /// The constructed service has confirmed the new prompt. The prompt is stored using UTF-8 byte offsets, and always lies at character boundaries.
     fn empty() -> Self {
         Self {
             text: String::new(),
@@ -554,7 +557,7 @@ impl LineBuffer {
         }
     }
 
-    /// 只跟踪可证明的编辑；非 ASCII 行的 grapheme 导航/删除语义随 shell 而异，故保守转 Unknown。
+    /// Only those edits that can be proven to be valid are tracked. The semantics regarding the navigation and deletion of non-ASCII characters vary depending on the shell used. Therefore, these cases are marked as “Unknown” for safety reasons.
     fn apply(&mut self, effect: EditEffect) -> bool {
         if !self.text.is_ascii()
             && matches!(
@@ -618,12 +621,12 @@ impl LineBuffer {
     }
 }
 
-/// 将一次 input ACK 仅应用于它创建时的精确 binding 和 line generation。
+/// The initial input ACK should be applied only to those bindings and line assignments for which it was created at the time of creation.
 fn ticket_matches_state(ticket: &CommandLineInputTicket, state: &SessionLineProjection) -> bool {
     ticket.binding == state.binding && ticket.line_generation == state.line_generation
 }
 
-/// 队列搬运不得把另一个 pane 的请求配给当前 ticket。
+/// Queue handling should not allocate requests from one pane to the current ticket.
 fn ticket_matches_request(
     ticket: &CommandLineInputTicket,
     request: &UiTerminalInputRequest,
@@ -631,7 +634,7 @@ fn ticket_matches_request(
     ticket.binding == request.binding
 }
 
-/// UI 输入 owner 与终端 service context 同代后，才允许使用该 context 推进正文。
+/// Only after the UI enters the "owner" state, which is of the same generation as the terminal's service context, is it possible to use that context to proceed with the text processing.
 fn context_matches_binding(binding: &UiSessionBinding, context: &TerminalCommandContext) -> bool {
     matches!(binding.owner, SessionOwner::Ui { .. })
         && context.session_id == binding.session_id
@@ -639,19 +642,19 @@ fn context_matches_binding(binding: &UiSessionBinding, context: &TerminalCommand
         && context.session_generation == binding.session_generation
 }
 
-/// shell prompt 可用且不在备用屏幕时，输入 ACK 才能作为可靠编辑证据。
+/// When the shell prompt is available and not displayed on the secondary screen, entering “ACK” will provide reliable evidence for editing purposes.
 fn context_is_usable(context: &TerminalCommandContext) -> bool {
     context.availability == TerminalCommandAvailability::Available
         && context.prompt_ready
         && !context.alternate_screen
 }
 
-/// 只有服务明确报告空行且 prompt 已就绪时，空字符串才是可信初始投影。
+/// The empty string can be considered a reliable initial projection only when the service clearly reports that there are no empty lines, and the prompts are ready.
 fn context_can_seed_empty(context: &TerminalCommandContext) -> bool {
     context_is_usable(context) && context.prompt_line_empty
 }
 
-/// 只有已观察到空 prompt 的短暂 PromptNotReady 可在同一 epoch 恢复，其它未知状态等新 epoch。
+/// Only those instances where the “PromptNotReady” state is observed during the same epoch can be restored. Other unknown states or situations that occur in different epochs cannot be recovered.
 fn context_requires_new_prompt(context: &TerminalCommandContext) -> bool {
     if context_can_seed_empty(context) {
         return false;
@@ -659,7 +662,7 @@ fn context_requires_new_prompt(context: &TerminalCommandContext) -> bool {
     if context.alternate_screen || context.prompt_epoch == 0 {
         return true;
     }
-    // PromptNotReady 也表示 OSC A 已开始新 prompt、尚未收到 B；不提前建空行，等待同 epoch 的可用 context。
+    // “PromptNotReady” also indicates that OSC A has initiated a new prompt, but yet to receive any responses from B. No new lines are inserted until a available context of the same epoch is found.
     if context.availability
         == TerminalCommandAvailability::Unavailable(
             TerminalCommandUnavailableReason::PromptNotReady,
@@ -676,7 +679,7 @@ fn context_requires_new_prompt(context: &TerminalCommandContext) -> bool {
     }
 }
 
-/// 只接受明确可建模的单行编辑键；历史、修饰键、粘贴和未知事件不会猜测其副作用。
+/// Only those single-editable keys that can be clearly modeled will be accepted. Historical keys, modifier keys, paste operations, and unknown events will not be processed, as their effects cannot be predicted.
 fn edit_effect(event: &TerminalInputEvent) -> Option<EditEffect> {
     match event {
         TerminalInputEvent::Text(text) if !text.chars().any(char::is_control) => {
@@ -707,7 +710,7 @@ fn edit_effect(event: &TerminalInputEvent) -> Option<EditEffect> {
     }
 }
 
-/// 将标准 readline 光标编辑按单次字符操作投影，其他按键保持未知以避免 shell 绑定差异。
+/// The standard ReadLine cursor is adjusted to operate on individual characters only. Other keys remain unknown to avoid any potential shell binding issues.
 fn key_effect(event: TerminalKeyEvent) -> Option<EditEffect> {
     if event.phase == KeyPhase::Release {
         return Some(EditEffect::Noop);

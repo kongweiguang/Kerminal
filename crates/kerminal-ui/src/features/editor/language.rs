@@ -1,8 +1,8 @@
-//! 文件名到 GPUI Kit 内置语法高亮语言的窄映射。
+//! A narrow mapping from file names to the syntax highlighting language supported by the GPUI Kit.
 //!
 //! @author kongweiguang
 
-/// 仅为 Kit 已随 `tree-sitter-languages` 提供的 grammar 选择语言，未知后缀留作纯文本。
+/// Only those languages provided with the Kit along with `tree-sitter-languages` can be used. All languages with unknown suffixes will be treated as plain text.
 pub(super) fn language_for_file_name(file_name: &str) -> Option<&'static str> {
     let name = file_name.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
     let language = match name.as_str() {

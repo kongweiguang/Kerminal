@@ -1,8 +1,11 @@
-//! 候选分屏标题栏固定与取消入口的 UI 回归。
+//! The UI for fixing and canceling the title bar of the split pane has been restored.
 //!
-//! 背景：分屏测量或会话创建迟迟不收敛时，旧实现用整块透明盾和隐藏标题按钮来“锁”交互，
-//! 结果取消按钮与关闭入口一起被吞掉，用户只能等待。这里用真实 Kit 控件验证：候选期按钮仍在原位，
-//! 且候选 pane 的关闭会沿普通 Close 意图返回 Root。
+//! Background: When split pane measurement or session creation does not improve, the old
+//! implementation uses a full transparent shield and hidden title buttons to "lock" the
+//! interaction. As a result, the cancel button and the close entry are combined into one, leaving
+//! users to wait indefinitely. Here, we use real Kit controls to verify that the cancel button
+//! remains in its original position, and the close of the candidate pane follows the same logic as
+//! a regular close operation, returning to the root state.
 //!
 //! @author kongweiguang
 
@@ -23,7 +26,7 @@ use super::{
     WorkspacePaneRecordingEvent, WorkspacePanes,
 };
 
-/// 测试用终端画布不创建会话，只占住叶子内容区。
+/// The test terminal canvas does not create a session; it only occupies the leaf content area.
 fn render_terminal(
     _: &PaneId,
     _: Option<SplitCandidateProbeContext>,
@@ -33,7 +36,7 @@ fn render_terminal(
     div().child("terminal").into_any_element()
 }
 
-/// 标题投影保持分屏可用，贴近真实 Ready pane 的工具栏形态。
+/// The title bar remains available in the split pane, resembling the toolbar of the actual Ready pane.
 fn pane_header(pane: &PaneId) -> PaneHeaderProjection {
     PaneHeaderProjection {
         title: pane.as_str().into(),
@@ -63,7 +66,7 @@ fn split_layout(source: &PaneId, candidate: &PaneId) -> TerminalLayoutNode {
     }
 }
 
-/// 从真实 Kit Button 的访问性快照取命中区域；缺失或不可见直接失败。
+/// Take snapshots of the accessibility areas from the actual Kit Button; any missing or invisible areas will result in a direct failure.
 fn button_bounds(visual: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -80,7 +83,7 @@ fn button_bounds(visual: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
     })
 }
 
-/// 候选期内标题栏按钮不得消失或移位到无法到达的位置；关闭候选 pane 必须发出 Close。
+/// The button in the title bar during the candidate selection period must not disappear or move to a position where it becomes inaccessible. When the candidate panel is closed, a “Close” action must be triggered.
 #[gpui_kit::test]
 fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppContext) {
     let source = PaneId::new();
@@ -133,7 +136,7 @@ fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppCon
     let source_for_view = source.clone();
     visual.update(move |_, app| {
         panes.update(app, |panes, cx| {
-            // 锁定参数保持与 Root 在测量期相同，确认锁不再影响标题栏可达性。
+            // The locked parameters remain the same as those during the measurement period. It has been confirmed that the lock no longer affects the accessibility of the title bar.
             panes.set_projection(
                 layout,
                 source_for_view,
@@ -179,8 +182,10 @@ fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppCon
     );
 }
 
-/// 分屏页头录制按钮在未录制、切换中与录制中三种状态都必须通过真实 Kit Button 渲染，
-/// 不得在 Button 上重复注册 GPUI hover 槽导致点击开始录制后 panic，且点击能发出启停意图。
+/// The split pane header recording button must be rendered differently in three states: unrecorded,
+/// switching, and recording. It is not allowed to duplicate the GPUI hover effect on the button,
+/// which could cause a panic when starting the recording. Additionally, the button should clearly
+/// indicate whether the recording is starting or stopping.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -243,7 +248,7 @@ fn recording_button_renders_and_toggles_across_states(app: &mut TestAppContext) 
         .expect("WorkspacePanes mounted into the test window");
     let button_id = format!("pane-recording-{}", pane.as_str());
 
-    // 1. 未录制态：渲染正常并可左键发起默认录制。
+    // 1. Unrecorded state: The render is normal, and the default recording can be initiated by left-clicking.
     let idle_bounds = button_bounds(visual, &button_id);
     visual.simulate_click(idle_bounds.center(), Default::default());
     visual.run_until_parked();
@@ -255,7 +260,7 @@ fn recording_button_renders_and_toggles_across_states(app: &mut TestAppContext) 
         }]
     );
 
-    // 2. 切换忙碌态（pending）：显示 Spinner 且渲染不崩溃。
+    // 2. Switch to the busy state (pending): The Spinner will be displayed, and the render will not crash.
     *recording_state.borrow_mut() = PaneRecordingProjection {
         available: true,
         active: false,
@@ -265,7 +270,7 @@ fn recording_button_renders_and_toggles_across_states(app: &mut TestAppContext) 
     visual.update(|_, app| panes.update(app, |_, cx| cx.notify()));
     let _ = button_bounds(visual, &button_id);
 
-    // 3. 录制中态（active）：走红点胶囊自定义样式，渲染不得触发 hover style already set panic。
+    // 3. In the render state: Using the custom red dot capsule style. The render should not trigger the hover style, as it has already been set.
     for format in [SessionLogFormat::PlainText, SessionLogFormat::AsciicastV2] {
         *recording_state.borrow_mut() = PaneRecordingProjection {
             available: true,

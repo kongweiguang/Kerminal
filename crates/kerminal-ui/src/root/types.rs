@@ -1,11 +1,11 @@
-//! RootView 共享的内部状态类型、命令载荷、创建归属与终端标题/模态判定纯函数。
+//! Shared internal state types, command payloads, creation ownership and pure terminal-title/modal decision helpers for RootView.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 模态编辑器拥有按键输入时，终端迟到的 plain/IME 事件不能再路由到 pane。
-/// 设置页已迁移为工作区标签，切换到设置标签时中心区不再是终端，自然隔离终端输入而无需作为全屏模态阻塞。
+/// When a modal editor owns keystrokes, late plain/IME terminal events must not be routed to a pane.
+/// Settings has migrated to a workspace tab, so switching to it naturally isolates terminal input because the center is no longer a terminal — no need for a full-screen modal block.
 ///
 /// @author kongweiguang
 pub(super) fn logical_input_modal_blocked(
@@ -17,7 +17,7 @@ pub(super) fn logical_input_modal_blocked(
     connections_modal_open || snippet_editor_modal_open || root_confirmation_open || quit_pending
 }
 
-/// 提取当前窗口已注册的外部插件工具展示元数据，供设置工具栏配置页渲染名称、说明与图标。
+/// Extracts display metadata for external plugin tools registered in the current window, so the settings toolbar config page can render names, descriptions and icons.
 ///
 /// @author kongweiguang
 pub(super) fn registered_plugin_tool_presentations(
@@ -35,8 +35,8 @@ pub(super) fn registered_plugin_tool_presentations(
         .collect()
 }
 
-/// Root 合并既有逻辑模态与常驻 Quick Open 的镜像状态，避免为输入门禁重入读取面板 Entity。
-/// Quick Open 打开期间任何下层终端输入路径都必须拒绝；显式选择事件会先清镜像再执行动作。
+/// Root merges existing logical modals with a mirrored state for the persistent Quick Open, avoiding re-entrant reads of panel entities for input gating.
+/// While Quick Open is open, every underlying terminal input path must be rejected; an explicit selection event clears the mirror before running the action.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_input_modal_blocked(
@@ -46,7 +46,7 @@ pub(super) fn terminal_input_modal_blocked(
     existing_modal_blocked || quick_open_modal_open
 }
 
-/// 危险操作的原始业务实体留在各 feature，Root 只协调一个遮罩与输入焦点边界。
+/// The underlying business entities for dangerous operations stay in their features; Root only coordinates one scrim and input-focus boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RootConfirmationOwner {
     Operations,
@@ -60,14 +60,14 @@ pub(super) struct PendingKeyCommit {
     pub(super) generation: u64,
 }
 
-/// 容器 exec 的刷新归属按创建时目标固定，不能在完成时借用面板当前选中的容器。
+/// Container exec refresh ownership is pinned to the target at creation time; completion must not borrow the container currently selected in the panel.
 pub(super) struct ContainerExecRefreshTarget {
     pub(super) operations: Entity<crate::features::operations::OperationsView>,
     pub(super) host_id: Option<HostId>,
     pub(super) runtime: ContainerRuntime,
 }
 
-/// 新标签终端创建的唯一归属；只有相同 tab、pane 和恢复代次的回执才能解除忙状态。
+/// Sole ownership of new-tab terminal creation; only a receipt with the same tab, pane and restore generation can clear the busy state.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,7 +78,7 @@ pub(super) struct PendingTerminalCreationOwner {
 }
 
 impl PendingTerminalCreationOwner {
-    /// 完整身份匹配阻止旧请求回执解除新请求的忙状态。
+    /// Full identity matching prevents a stale request's receipt from clearing the busy state of a newer request.
     ///
     /// @author kongweiguang
     pub(super) fn matches(&self, tab_id: &TabId, pane_id: &PaneId, generation: u64) -> bool {
@@ -86,9 +86,9 @@ impl PendingTerminalCreationOwner {
     }
 }
 
-/// 只回滚仍由同一创建 owner 持有的未发布单 pane reservation；删除令牌和代次使迟到回执失效。
-/// 已发布 tab、分屏操作、真实 session 或待清理 owner 都继续由原工作区生命周期处理。
-/// 显式借用各状态槽以复用生产清理逻辑做无窗口回归，不为一次性回滚引入新的状态所有者。
+/// Only rolls back an unpublished single-pane reservation still held by the same creation owner; deleting the ticket and generation invalidates late receipts.
+/// Published tabs, split operations, real sessions and owners pending cleanup continue to be handled by the original workspace lifecycle.
+/// Explicitly borrows each state slot to reuse production cleanup logic for windowless regression tests, introducing no new state owner for a one-off rollback.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -183,12 +183,12 @@ pub(super) enum CenterPanel {
     Commands,
     Connections,
     Agents,
-    /// 所有注册内容共用一个导航入口；具体身份留在实例宿主而不是扩充核心枚举。
+    /// All registered content shares one navigation entry; concrete identity stays in the instance host instead of expanding the core enum.
     Contributed,
 }
 
-/// 将会话目标投影为 v3 可恢复意图；Telnet/Serial 的运行目标不含 HostId，必须由连接请求补入，
-/// 否则不能写出可恢复引用，也不能把已创建的 session 伪装成可持久 pane。
+/// Projects a session target into a v3 recoverable intent; Telnet/Serial runtime targets carry no HostId and must have it supplied by the connection request,
+/// otherwise no recoverable reference can be written and an already-created session cannot be disguised as a persistable pane.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_pane_for_terminal_target(
@@ -324,7 +324,7 @@ pub(super) fn workspace_pane_for_terminal_target(
                         user: None,
                         workdir: None,
                     });
-            // ContainerSessionTarget.command 是一次性执行意图，恢复时重放会重复产生副作用。
+            // ContainerSessionTarget.command is a one-shot execution intent; replaying it on restore would duplicate side effects.
             transient = true;
         }
     }
@@ -358,7 +358,7 @@ pub(super) enum SessionCommand {
     },
 }
 
-/// 输入 Entity 和订阅与一份完整 owner/generation 绑定，防止迟到的 IME 结果改写新 session。
+/// Binds the input entity and its subscription to a single complete owner/generation, preventing late IME results from modifying a new session.
 pub(super) struct PaneInputRegistration {
     pub(super) binding: UiSessionBinding,
     pub(super) entity: Entity<PaneTerminalInputHandler>,
@@ -369,7 +369,7 @@ pub(super) struct PaneInputRegistration {
     pub(super) _observer_subscription: gpui_kit::Subscription,
 }
 
-/// 只在同一 pane 仍活动且原焦点未被用户改变时恢复异步安装的终端焦点。
+/// Restores asynchronously installed terminal focus only while the same pane is still active and the user has not changed focus.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingPaneFocusIntent {
     pub(super) generation: u64,
@@ -380,25 +380,25 @@ pub(super) struct PendingPaneFocusIntent {
     pub(super) expected_focus: Option<FocusHandle>,
 }
 
-/// 建议状态只缓存服务返回的可信上下文和其完整 binding，不复制终端输入正文。
+/// Suggestion state caches only trusted context returned by the service and its full binding, never copying terminal input text.
 pub(super) struct CachedTerminalCommandContext {
     pub(super) binding: UiSessionBinding,
     pub(super) context: TerminalCommandContext,
 }
 
-/// Agent 的候选目标只是活动工作区的提示快照；切换 Tab 不会改变已绑定 Agent。
+/// The Agent's candidate target is only a hint snapshot of the active workspace; switching tabs does not change the bound Agent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CachedAgentTargetCandidate(
     pub(super) Option<crate::features::agents::AgentTargetCandidate>,
 );
 
-/// 终端目标由显式连接意图或 Profile 用例解析，不在视图回调中读取配置文件。
+/// Terminal targets are resolved by explicit connection intent or Profile use cases, never by reading config files inside view callbacks.
 pub(super) enum TerminalTargetRequest {
     ProfileDefaultLocal,
     ProfileLocal {
         profile_id: String,
     },
-    /// 复制已运行的本地终端时保留实际 shell、参数和环境，不重新猜默认 profile。
+    /// When copying a running local terminal, preserves the actual shell, arguments and environment instead of guessing the default profile again.
     DirectLocal {
         target: kerminal_domain::sessions::LocalSessionTarget,
     },
@@ -406,7 +406,7 @@ pub(super) enum TerminalTargetRequest {
         host_id: HostId,
         target: SessionTarget,
     },
-    /// 指纹确认续接保留临时目标 lease，避免重试时凭地址重建连接。
+    /// A fingerprint-confirmed resume keeps the temporary target lease, so retries do not rebuild the connection from the address alone.
     RetryHost {
         host_id: HostId,
         target: SessionTarget,
@@ -414,7 +414,7 @@ pub(super) enum TerminalTargetRequest {
     },
 }
 
-/// 初始标签只投影已加载的本地主机或默认模板名称；复制本地会话仍只呈现名称，不从终端内容推断目标。
+/// The initial tab only projects loaded local hosts or a default template name; copying a local session likewise presents only the name and never infers a target from terminal content.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_tab_title(
@@ -440,7 +440,7 @@ pub(super) fn terminal_tab_title(
     }
 }
 
-/// 仅把当前协议对应的本地化占位名视为自动标题，避免覆盖用户自定义 pane 名。
+/// Only treats the localized placeholder name corresponding to the current protocol as an automatic title, so user-defined pane names are never overwritten.
 ///
 /// @author kongweiguang
 pub(super) fn is_generated_terminal_pane_title(
@@ -466,7 +466,7 @@ pub(super) fn is_generated_terminal_pane_title(
     }
 }
 
-/// 三类运维/恢复终端都复用同一 UI owner 和生命周期安装流程，避免伪装成普通 SSH。
+/// All three operations/recovery terminal kinds reuse the same UI owner and lifecycle installation flow, rather than posing as plain SSH.
 pub(super) enum WorkspaceTerminalOpenKind {
     Direct(SessionTarget),
     ContainerExec {

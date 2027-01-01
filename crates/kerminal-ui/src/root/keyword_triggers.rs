@@ -1,4 +1,4 @@
-//! 关键词动作从同代会话快照读取；标签提示与桌面通知共享有界去重。
+//! Key actions are retrieved from session snapshots of the same generation; tag prompts and desktop notifications are shared with a bounded deduplication mechanism.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_terminal::snapshot::RenderSnapshot;
 use super::RootView;
 use crate::features::terminal_tools::keywords::{KeywordTrigger, KeywordTriggerTracker};
 
-/// 同一会话重连后 binding 代次递增；迟到的旧代快照不能覆盖新基线或触发幽灵通知。
+/// When the same session is reconnectioned, the binding generation increases; outdated snapshots that are delayed cannot overwrite the new baseline or trigger ghost notifications.
 fn snapshot_binding_is_stale(
     current: Option<&UiSessionBinding>,
     incoming: &UiSessionBinding,
@@ -29,7 +29,7 @@ fn snapshot_binding_is_stale(
     })
 }
 
-/// 同一会话的屏幕状态；`grid_epoch` 为 None 表示运行时上下文不提供网格水位。
+/// The screen state of the same session; `grid_epoch` being None indicates that the runtime context does not provide grid water level information.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct KeywordScreenState {
     session_id: SessionId,
@@ -39,7 +39,7 @@ struct KeywordScreenState {
 }
 
 impl KeywordScreenState {
-    /// 会话、屏幕/网格代次与备用屏状态一致；普通输出 revision 不参与身份比较。
+    /// The session, screen/grid generation, and standby screen status are consistent. Regular output revisions do not participate in identity comparison.
     fn matches(&self, current: &Self) -> bool {
         self.session_id == current.session_id
             && self.screen_epoch == current.screen_epoch
@@ -51,7 +51,7 @@ impl KeywordScreenState {
     }
 }
 
-/// 已冻结的关键词屏幕身份；预期目标与当前权威状态共享同一值对象比较规则。
+/// The keyword screen identity has been frozen. The comparison rule for the expected target and the current authoritative state is based on sharing the same value object.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct KeywordScreenIdentity {
     owner: SessionOwner,
@@ -60,7 +60,7 @@ struct KeywordScreenIdentity {
 }
 
 impl KeywordScreenIdentity {
-    /// 从已校验绑定与快照冻结屏幕目标；异步通知闭包复制同一份身份。
+    /// The bound and snapshot are frozen simultaneously; an asynchronous notification is sent to the closure to replicate the same identity.
     fn from_binding_snapshot(binding: &UiSessionBinding, snapshot: &RenderSnapshot) -> Self {
         Self::from_parts(
             binding,
@@ -73,7 +73,7 @@ impl KeywordScreenIdentity {
         )
     }
 
-    /// 从已接受水位冻结屏幕目标；同步投递与异步通知共享同一份事件产生身份。
+    /// The screen targets have been frozen at the accepted level; both synchronous delivery and asynchronous notifications use the same event identifier to track events.
     fn from_binding_watermark(
         binding: &UiSessionBinding,
         watermark: &KeywordScreenWatermark,
@@ -89,12 +89,12 @@ impl KeywordScreenIdentity {
         )
     }
 
-    /// 从可见快照水位构造当前身份；会话归属与重连代次来自已校验绑定。
+    /// The current identity is constructed from the visible snapshot level; the ownership of the session and the reconnect generation are derived from the verified binding.
     fn from_watermark(watermark: &KeywordScreenWatermark, binding: &UiSessionBinding) -> Self {
         Self::from_binding_watermark(binding, watermark)
     }
 
-    /// 从终端运行时权威上下文构造当前身份；上下文没有网格代次，因此忽略该项比较。
+    /// The current identity is constructed from the authoritative context during terminal operation. Since the context does not have a grid generation, this item is ignored in the comparison.
     fn from_terminal_context(context: &TerminalCommandContext) -> Self {
         Self {
             owner: context.owner.clone(),
@@ -108,7 +108,7 @@ impl KeywordScreenIdentity {
         }
     }
 
-    /// 绑定提供 owner 与重连代次，快照/水位只提供屏幕状态。
+    /// The binding provides the owner and the generation for reconnection. The snapshot/watermark only provides the screen status.
     fn from_parts(binding: &UiSessionBinding, screen: KeywordScreenState) -> Self {
         Self {
             owner: binding.owner.clone(),
@@ -117,7 +117,7 @@ impl KeywordScreenIdentity {
         }
     }
 
-    /// 完整身份一致：owner、重连代次与普通屏身份同时匹配。
+    /// Complete identity consistency: The owner, the generation reconnecting, and the identity on the regular screen all match each other.
     fn matches(&self, current: &Self) -> bool {
         self.owner == current.owner
             && self.session_generation == current.session_generation
@@ -125,7 +125,7 @@ impl KeywordScreenIdentity {
     }
 }
 
-/// 桌面通知最终投递复核：必须仍处于事件产生时的同一会话与普通屏代次。
+/// Final review of desktop notifications delivery: It is necessary for the session and the generation to remain the same as when the event occurred.
 ///
 /// @author kongweiguang
 fn keyword_notification_screen_is_current(
@@ -135,7 +135,7 @@ fn keyword_notification_screen_is_current(
     target.matches(&KeywordScreenIdentity::from_terminal_context(current))
 }
 
-/// 从当前可见快照提取最小屏幕水位，避免持有 Root 借用同时更新关键词会话。
+/// Extract the minimum screen level from the currently visible snapshot to avoid updating keyword sessions while holding the Root borrow.
 #[derive(Clone)]
 struct KeywordScreenWatermark {
     session_id: SessionId,
@@ -150,7 +150,7 @@ struct KeywordScreenWatermark {
 }
 
 impl KeywordScreenWatermark {
-    /// 冻结最新已观察快照的屏幕身份，用于拒绝已经落后于当前屏幕的迟到关键词结果。
+    /// Freeze the screen identity of the latest observed snapshot, to prevent the display of late-keyword results that have fallen behind the current screen.
     fn from_snapshot(snapshot: &RenderSnapshot) -> Self {
         Self {
             session_id: snapshot.session_id.clone(),
@@ -161,9 +161,9 @@ impl KeywordScreenWatermark {
         }
     }
 
-    /// 判断当前已观察快照是否已越过候选快照的屏幕身份，覆盖备用屏切换与屏幕/网格代次变化。
+    /// Determine whether the currently observed snapshot has exceeded the screen identity of the candidate snapshot, thereby overwriting any changes in the standby screen switching or screen/grid generation.
     ///
-    /// 同一普通屏的普通输出只推进 revision，不再把候选快照判定为过期；后续刷新由 dirty 合并调度。
+    /// The same normal output on the same ordinary screen only advances the revision, and no candidate snapshot is considered expired anymore. Subsequent refreshes are scheduled through dirty merging.
     #[allow(
         dead_code,
         reason = "供水位回归直接验证同一普通屏的 revision 推进不作废候选快照"
@@ -172,7 +172,7 @@ impl KeywordScreenWatermark {
         self.supersedes_watermark(&Self::from_snapshot(incoming))
     }
 
-    /// 复用统一屏幕身份规则比较两份已冻结水位；任何一方缺少网格或身份不同均视为已越过。
+    /// The reuse of unified screen identities involves comparing two frozen status values. If either party lacks a grid or has different identities, it is considered a violation of the rules.
     #[allow(
         dead_code,
         reason = "供水位回归直接验证屏幕身份比较，生产路径复用同一底层函数"
@@ -197,7 +197,7 @@ impl KeywordScreenWatermark {
     }
 }
 
-/// 在 UI 线程接受异步关键词结果前冻结的权威上下文；全部为值类型，避免跨 Root 字段借用。
+/// The authoritative context is frozen before the asynchronous keyword results are received by the UI thread. All values are of value type, to avoid borrowing across Root fields.
 struct KeywordResultContext {
     settings_changed: bool,
     session_current: bool,
@@ -206,7 +206,7 @@ struct KeywordResultContext {
     latest_observed: Option<KeywordScreenWatermark>,
 }
 
-/// 迟到关键词快照的最终处理；Retry 触发一次新票据读取，Drop 等待下一次输出或绑定同步。
+/// The final processing of the snapshot that is delayed; Retry triggers a new ticket read, and Drop waits for the next output or synchronization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum KeywordSnapshotDisposition {
     Accept,
@@ -214,7 +214,7 @@ enum KeywordSnapshotDisposition {
     Retry,
 }
 
-/// 一个会话最多一个在途读取；新输出只置 dirty，避免高频输出积累任务。
+/// A session can have at most one ongoing read operation. Any new output is only marked as "dirty" to prevent the accumulation of tasks due to frequent outputs.
 #[derive(Default)]
 pub(super) struct KeywordTriggerRuntime {
     sessions: HashMap<SessionId, KeywordSession>,
@@ -230,7 +230,7 @@ pub(super) struct KeywordSession {
 }
 
 impl KeywordSession {
-    /// 申请唯一读取票据；已有在途读取时只标记新输出水位，不覆盖已有票据。
+    /// Requesting exclusive read access to tickets. When there are already ongoing reads, only the new output level will be marked, without overwriting the existing tickets.
     fn begin_request(&mut self, request: u64) -> bool {
         if self.request.is_some() {
             self.dirty = true;
@@ -241,12 +241,12 @@ impl KeywordSession {
         true
     }
 
-    /// 读取期间观察到任何终端输出都推进脏位，迟到结果必须重新取最新状态后才能投递事件。
+    /// Any terminal output observed during the reading process will cause the buffer to become corrupted. Therefore, delayed results must be re-fetched from the latest state before they can be processed as events.
     fn observe_new_output(&mut self) {
         self.dirty = true;
     }
 
-    /// 仅当前票据可清除在途状态，并报告请求发起后是否又有输出到达。
+    /// Only the current ticket can have its “in transit” status cleared. It also reports whether any further outputs occur after the request is initiated.
     fn complete_request(&mut self, request: u64) -> Option<bool> {
         if self.request != Some(request) {
             return None;
@@ -255,11 +255,14 @@ impl KeywordSession {
         Some(std::mem::take(&mut self.dirty))
     }
 
-    /// 在结果被接受或投递前校验会话、绑定代次、规则代次与最新权威屏幕身份。
+    /// Verify the session, bind the generation, rule generation with the latest authoritative screen identity before the results are accepted or delivered.
     ///
-    /// 普通输出只置 dirty 并推进 revision，同一普通屏的快照仍必须被消费，否则持续输出时
-    /// 每次快照都被拒，命中滚出视口后永久漏报。只有屏幕/网格代次、备用屏、规则或会话身份
-    /// 真正变化时才拒绝旧结果并按需重取或重建基线。
+    /// For regular outputs, only the “dirty” flag is set and the revision is advanced. Snapshots of
+    /// the same regular screen must still be consumed; otherwise, each snapshot will be rejected
+    /// during continuous output, resulting in permanent missed reports after a viewport is flushed.
+    /// Only when there are real changes to the screen/grid generation, alternate screens, rules, or
+    /// session identities, will old results be rejected and new ones retrieved or baselines rebuilt
+    /// as needed.
     fn snapshot_disposition(
         &self,
         context: &KeywordResultContext,
@@ -294,13 +297,13 @@ impl KeywordSession {
                 return KeywordSnapshotDisposition::Retry;
             }
         } else if context.observed_newer_output {
-            // 无可见水位时无法证明仍是同一屏幕；dirty 保守要求重取一次，避免后台旧屏结果误消费。
+            // When the water level is not visible, it cannot be determined whether it still refers to the same screen. The “dirty” mode requires a re-calculation to avoid misusing previous screen data in the background.
             return KeywordSnapshotDisposition::Retry;
         }
         KeywordSnapshotDisposition::Accept
     }
 
-    /// 统一消费一次异步快照：仅 Accept 时更新 binding、重建基线或产出事件。
+    /// Consume the asynchronous snapshot once uniformly: Only update the binding, rebuild the baseline, or generate events when Accept is called.
     fn evaluate_snapshot(
         &mut self,
         settings: &TerminalKeywordHighlightSettings,
@@ -326,7 +329,7 @@ impl KeywordSession {
 }
 
 impl RootView {
-    /// 首帧建立历史基线，随后输出即使发生在后台标签也能被识别为新命中。
+    /// The first frame establishes a historical baseline. Subsequent outputs will be recognized as new hits, even if they occur in the background.
     ///
     /// @author kongweiguang
     pub(super) fn seed_keyword_trigger_snapshot(
@@ -360,7 +363,7 @@ impl RootView {
         }
     }
 
-    /// 后台标签即使尚未创建输入实体也能读取同 owner 的快照；每次请求重新取得服务代次。
+    /// Even if the backend tag has not been created yet, it can still read snapshots belonging to the same owner. Each request retrieves the service generation again.
     ///
     /// @author kongweiguang
     pub(super) fn request_keyword_trigger_snapshot(
@@ -426,8 +429,11 @@ impl RootView {
                     let snapshot = sessions
                         .render_snapshot_ui(binding.clone(), RenderSnapshotRequest::default())
                         .await?;
-                    // 快照生成后再次读取同会话实时上下文；若期间换代、换 owner 或切屏，
-                    // 早于输出事件到达的旧普通屏快照也不能回到 UI 建立基线或投递通知。
+                    // After a snapshot is generated, the real-time context of the same session is
+                    // read again. However, if there are changes in the session, such as changes in
+                    // the owner or screen switching occurs, the old snapshot that was generated
+                    // before the output event arrives cannot be used to establish a baseline or
+                    // send notifications to the UI.
                     let latest = sessions.terminal_command_context(query_session).await?;
                     let target = KeywordScreenIdentity::from_binding_snapshot(&binding, &snapshot);
                     if !target.matches(&KeywordScreenIdentity::from_terminal_context(&latest)) {
@@ -461,7 +467,7 @@ impl RootView {
                 let Some(observed_newer_output) = state.complete_request(request) else {
                     return;
                 };
-                // 同屏消费后仍 dirty 时只合并调度下一次读取，保持单请求在途并在停止输出后收敛。
+                // When the screen remains “dirty” after consumption, only the next read operation will be scheduled. This ensures that each request continues to be processed until it completes successfully, and the output stops once that happens.
                 let mut dirty = observed_newer_output || settings_changed;
                 let mut accepted_binding = None;
                 let mut accepted_watermark = None;
@@ -507,7 +513,7 @@ impl RootView {
                             event = "KEYWORD_SNAPSHOT_STALE",
                             code = error.public_code().as_str()
                         );
-                        // 会话关闭或取消是终态，立即终止 dirty 重试；冲突屏幕仍由输出脏位按需重取。
+                        // The cancellation of the session is an irreversible state, and the dirty retries will be terminated immediately. The conflicting screen will still be reloaded with dirty bits as needed.
                         if matches!(
                             error.public_code(),
                             kerminal_application::PublicErrorCode::Cancelled
@@ -533,13 +539,17 @@ impl RootView {
         .detach();
     }
 
-    /// 微点只标记非活动标签；桌面通知复用共享窗口状态和终端冷却策略。
+    /// Microdots only mark inactive tags; desktop notifications utilize the status of shared windows and terminal cooling strategies.
     ///
-    /// 同步投递前复用统一屏幕身份规则核对最新可见快照，防止同屏普通输出误拦合法命中，
-    /// 同时拒绝刚被接受的普通屏事件在投递前遇到备用屏切换或屏幕代次变化。
-    /// 后台桌面通知闭包冻结同一会话/普通屏目标，异步复核 generation 与 screen_epoch，
-    /// 快速往返备用屏、RIS、重连及关闭后的旧通知一律拦截。
-    /// Agent 终端当前只共用高亮绘制，不经过此后台触发入口。
+    /// Before synchronous delivery, reuse the unified screen identity rules to verify the latest
+    /// visible snapshots. This prevents legitimate requests from being blocked due to incorrect
+    /// output on the same screen. At the same time, reject any ordinary screen events that have
+    /// just been accepted and encounter a switch to an alternative screen or changes in the screen
+    /// generation before delivery. The background desktop notification mechanism freezes the same
+    /// session/ordinary screen target. Asynchronous verification of generation and screen_epoch is
+    /// performed. Any attempts to switch to an alternative screen, access RIS, reconnect, or close
+    /// old notifications are all intercepted. The agent terminal only uses highlighting for display
+    /// purposes and does not trigger any background operations.
     ///
     /// @author kongweiguang
     fn deliver_keyword_triggers(
@@ -630,7 +640,7 @@ impl RootView {
         }
     }
 
-    /// 初次安装输入实体时保留同代后台基线；换代时丢弃旧快照和在途票据。
+    /// When installing for the first time, keep the same-generation backend baseline; when upgrading, discard the old snapshot and in-transit tickets.
     ///
     /// @author kongweiguang
     pub(super) fn take_keyword_state_for_binding(
@@ -648,7 +658,7 @@ impl RootView {
             })
     }
 
-    /// 将同代基线放回会话表；后续读取仍使用原请求票据防止迟到结果交叉。
+    /// Put the baseline of the same generation back into the session table; subsequent reads will still use the original request ticket to prevent cross-correction of late results.
     ///
     /// @author kongweiguang
     pub(super) fn restore_keyword_state(
@@ -661,7 +671,7 @@ impl RootView {
         }
     }
 
-    /// 重连或关闭时清除本会话的触发水位及在途结果，不能沿用旧代次。
+    /// When a reconnection or shutdown occurs, the trigger levels and in-transit results of this session will be cleared. The old generation cannot be used anymore.
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_keyword_triggers(&mut self, session_id: &SessionId) {

@@ -1,4 +1,4 @@
-//! 将选中的命令块文本渲染成有界 PNG，供系统剪贴板使用。
+//! Renders selected command block text into a bounded PNG for the system clipboard.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ const MAX_HEIGHT: u32 = 2500;
 const MAX_PIXELS: u64 = 4_000_000;
 const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 
-/// 图像生成失败的稳定原因；不给 UI 泄漏渲染器内部诊断或输入片段。
+/// Stable failure reasons for image generation; renderer-internal diagnostics and input fragments never leak into the UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ImageExportError {
     Empty,
@@ -26,7 +26,7 @@ pub(crate) enum ImageExportError {
     EncodedImageTooLarge,
 }
 
-/// 使用 GPUI 的 SVG 字体解析和成熟 PNG 编码器处理所选文本，不把 SVG 内容直接写入剪贴板。
+/// Uses GPUI's SVG font parsing and a mature PNG encoder to process the selected text, never writing SVG content directly to the clipboard.
 pub(crate) fn encode_command_block_png(
     text: &str,
     renderer: &SvgRenderer,
@@ -64,7 +64,7 @@ pub(crate) fn encode_command_block_png(
     Ok(png)
 }
 
-/// 校验 GPUI BGRA 栅格长度和面积后按像素块交换通道，避免错尺寸或非整像素被静默接受。
+/// Validates GPUI BGRA raster length and area, then swaps channels per pixel block, so wrong sizes or non-integral pixels are never silently accepted.
 ///
 /// @author kongweiguang
 fn encode_bgra_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, ImageExportError> {
@@ -99,7 +99,7 @@ fn encode_bgra_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Imag
     Ok(png)
 }
 
-/// 生成有固定像素上限的 SVG；文本只进入 XML text node，并逐字符转义。
+/// Generates SVG with a fixed pixel cap; text enters only XML text nodes and is escaped character by character.
 fn build_svg_document(text: &str) -> Result<(String, u32, u32), ImageExportError> {
     if text.len() > MAX_SOURCE_BYTES {
         return Err(ImageExportError::SourceTooLarge);
@@ -140,7 +140,7 @@ fn build_svg_document(text: &str) -> Result<(String, u32, u32), ImageExportError
     Ok((document, width, height))
 }
 
-/// 按可见终端字符宽度限行，避免超宽命令造成无限画布和超预算栅格。
+/// Lines are broken by visible terminal character width, avoiding infinite canvases and over-budget rasters from ultra-wide commands.
 fn truncate_line_columns(line: &str, max_columns: usize) -> String {
     use unicode_width::UnicodeWidthChar as _;
 
@@ -158,7 +158,7 @@ fn truncate_line_columns(line: &str, max_columns: usize) -> String {
     result
 }
 
-/// 用 Unicode cell 宽度确定宽度，并限制最大栅格面积后返回尺寸。
+/// Determines width by Unicode cell width, caps the maximum raster area, and returns dimensions.
 fn dimensions_for_lines(lines: &[String]) -> (u32, u32) {
     use unicode_width::UnicodeWidthStr as _;
 
@@ -178,7 +178,7 @@ fn dimensions_for_lines(lines: &[String]) -> (u32, u32) {
     (width, capped_height.min(MAX_HEIGHT))
 }
 
-/// 在 Unicode 字符边界裁剪超长内容，不可能把 UTF-8 码点切成非法片段。
+/// Overlong content is clipped at Unicode character boundaries, never cutting UTF-8 code points into illegal fragments.
 fn truncate_at_boundary(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
@@ -190,7 +190,7 @@ fn truncate_at_boundary(text: &str, max_bytes: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-/// XML text node 使用最小转义并替换 XML 1.0 禁止字符，避免输出注入节点或生成无效文档。
+/// XML text nodes use minimal escaping and replace XML-1.0-forbidden characters, avoiding injected nodes or invalid documents.
 /// @author kongweiguang
 fn escape_xml_text(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -210,7 +210,7 @@ fn escape_xml_text(text: &str) -> String {
     escaped
 }
 
-/// 按 XML 1.0 Char 产生式判断标量是否合法；Rust 字符已排除代理项，但仍可能包含 FFFE/FFFF。
+/// Scalars are validated against the XML 1.0 Char production; Rust chars already exclude surrogates but may still contain FFFE/FFFF.
 /// @author kongweiguang
 fn is_valid_xml_10_character(character: char) -> bool {
     let scalar = character as u32;

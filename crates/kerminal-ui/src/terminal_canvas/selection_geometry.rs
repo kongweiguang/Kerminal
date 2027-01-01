@@ -1,23 +1,27 @@
-//! 把逐行选区区间合并成连续、低圆角的填充轮廓。
+//! Combine the individual line selection regions into a continuous, rounded-filled contour.
 //!
-//! 选区按连通区域一次填充实色，而不是逐 cell 或逐行画矩形：逐行矩形会在列边界留下
-//! 细缝，并在反向或宽字符选择时放大相邻矩形之间的颜色断层。只有相邻行且像素区间正
-//! 重叠时才归为同一区域，非重叠行不桥接，避免把未选中的列也涂上颜色。轮廓转折使用
-//! 小半径二次曲线，半径夹紧到相邻边的一半，既不会越过窄 cell，也不会在视口裁切边
-//! 长出被裁掉一半的圆头。
+//! The selection area is filled with solid colors based on connected regions, rather than being
+//! drawn as individual rectangles. Rectangles drawn line by line will leave narrow gaps at the
+//! column boundaries. Additionally, when selecting wide characters, the color transition between
+//! adjacent rectangles becomes more noticeable. Only rows that overlap pixel-wise are considered
+//! part of the same region. Non-overlapping rows are not connected together, thereby avoiding
+//! coloring unselected columns. For contour transitions, small-radius quadratic curves are used;
+//! the radius is reduced to half that of adjacent edges. This ensures that the curves neither cross
+//! narrow cells nor extend beyond the boundaries of the viewport, resulting in circles that are not
+//! cut in half during rendering.
 //!
 //! @author kongweiguang
 
 use gpui_kit::{Bounds, Path, PathBuilder, Pixels, point, px};
 
-/// 选区转弯的基准半径；小圆角只用来柔化阶梯外轮廓，不改变 cell 的覆盖范围。
+/// The reference radius for turning in the electoral area; the small rounded corners are used only to smooth out the edges of the steps, without affecting the coverage area of the cells.
 const SELECTION_CORNER_RADIUS: f32 = 2.0;
-/// 相邻行需要超过半像素的正重叠才属于同一连通区域，避免亚像素接缝被误判为连通。
+/// Only when adjacent rows have a positive overlap of more than half a pixel can they be considered to belong to the same connected region. This prevents sub-pixel seams from being incorrectly identified as being part of the same connected region.
 const MIN_CONNECTED_OVERLAP: f32 = 0.5;
-/// 浮点坐标比较容差；几何输入来自整数 cell 网格，误差只应出现在乘法舍入上。
+/// The tolerance for floating-point coordinates is relatively low. Geometric inputs come from an integer-based cell grid, so errors should only occur during multiplication operations involving rounding.
 const EDGE_EPSILON: f32 = 0.01;
 
-/// 某一 viewport row 上的半开列区间；Canvas 已用 spans_for_row 完成宽字符扩展和范围归一。
+/// The semi-open intervals on a specific viewport row; the Canvas has been expanded in width using spans_for_row, and the range has been normalized.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct SelectionRowSpan {
     pub(super) viewport_row: u16,
@@ -25,7 +29,7 @@ pub(super) struct SelectionRowSpan {
     pub(super) end_column: u16,
 }
 
-/// 已裁剪到内容边界的单行选区矩形，坐标以 Canvas 像素表示，供轮廓与测试共用。
+/// The single selection rectangle that has been clipped to the content boundary is represented in Canvas pixels, and is shared by the outline and testing processes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SelectionBand {
     pub(super) x0: f32,
@@ -34,7 +38,7 @@ pub(super) struct SelectionBand {
     pub(super) y1: f32,
 }
 
-/// 轮廓转折点；落在 inset 内容边上的顶点保持直角，其余顶点允许小圆角。
+/// The vertices where the contour changes direction must remain at a right angle. The other vertices can have small rounded corners.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct OutlineVertex {
     pub(super) x: f32,
@@ -42,7 +46,7 @@ pub(super) struct OutlineVertex {
     pub(super) on_boundary: bool,
 }
 
-/// 为每个连通选区生成一条实色填充路径，调用方只负责按顺序绘制。
+/// Generate a solid-colored filling path for each connected electoral district. The caller only needs to draw these paths in sequence.
 ///
 /// @author kongweiguang
 pub(super) fn selection_paths(
@@ -74,7 +78,7 @@ pub(super) fn selection_paths(
         if vertices.len() < 3 {
             continue;
         }
-        // 单个区域构建失败时只跳过这一块选区；终端正文与其他运行态仍应继续绘制。
+        // If the construction of a single region fails, only that portion of the selected area will be skipped; the rest of the text and other elements should continue to be rendered normally.
         match build_outline_path(&vertices) {
             Ok(path) => paths.push(path),
             Err(error) => {
@@ -85,10 +89,13 @@ pub(super) fn selection_paths(
     paths
 }
 
-/// 把行区间按“相邻行且像素区间正重叠”合为连通区域，排序后重复行只保留最后一条。
+/// Group rows into contiguous regions based on the condition that adjacent rows have overlapping pixel areas. After sorting, only the last row in each region remains.
 ///
-/// 只与上一个区域比较，而不回看更早的连通块：两行之间没有重叠时，即使隔行区间再次
-/// 相交也不桥接，否则会造成选中文字不连续却出现一整块背景的错觉。
+/// Only comparisons with the previous region are performed, without looking back at earlier
+/// connected blocks. When there is no overlap between two rows, even if the interval between them
+/// intersects again, it will not result in a “bridge” formation. Otherwise, it would create an
+/// illusion where the selected text appears discontinuous, while the entire background area seems
+/// to be continuous.
 ///
 /// @author kongweiguang
 pub(super) fn selection_regions(
@@ -108,8 +115,10 @@ pub(super) fn selection_regions(
         .collect();
     rows.sort_unstable_by_key(|span| (span.viewport_row, span.start_column, span.end_column));
 
-    // 正常快照每行最多一个 Selection span；输入异常重复时按排序后的最后一条去重，
-    // 结果与行内顺序无关，也不会把两段不相交的区间合并成跨列背景。
+    // In a normal snapshot, there can be at most one Selection span per row. When input contains
+    // duplicate entries, the duplicates are removed based on the last entry in the sorted list. The
+    // result is independent of the order of the rows, and no overlapping intervals will be merged
+    // into a single interval across multiple columns.
     let mut unique: Vec<SelectionRowSpan> = Vec::with_capacity(rows.len());
     for span in rows {
         match unique.last_mut() {
@@ -138,7 +147,7 @@ pub(super) fn selection_regions(
     regions
 }
 
-/// 将一段列区间换算成可绘制像素宽度，并夹到内容右边界；负宽度直接丢弃。
+/// Convert a range of column intervals into a width in pixels that can be used for rendering. Place these widths right at the right boundary of the content. Negative widths will be discarded.
 ///
 /// @author kongweiguang
 fn column_interval(
@@ -153,7 +162,7 @@ fn column_interval(
     (end - start > EDGE_EPSILON).then_some((start, end))
 }
 
-/// 把连通区域投影为逐行像素矩形；顶部/底部被视口裁切的空白行直接丢弃。
+/// Project the connected regions as row-by-row pixel rectangles. Blank rows at the top or bottom that are cut off by the viewport size are simply discarded.
 ///
 /// @author kongweiguang
 pub(super) fn selection_bands(
@@ -176,9 +185,9 @@ pub(super) fn selection_bands(
         .collect()
 }
 
-/// 生成顺时针外轮廓：顶边向右、右侧阶梯向下、底边向左、左侧阶梯向上。
+/// Generating the clockwise outer contour: the top edge points to the right, the right-side steps descend, the bottom edge points to the left, and the left-side steps rise.
 ///
-/// 同一列连续的多行只在真正改变 x 的位置放转折点，避免在直边中间堆积无意义顶点。
+/// Multiple consecutive rows in the same column should only have turning points where there is actually a change in the position of x. This helps prevent the accumulation of meaningless vertices in the middle of straight edges.
 ///
 /// @author kongweiguang
 pub(super) fn outline_vertices(
@@ -225,7 +234,7 @@ pub(super) fn outline_vertices(
         vertices.push(OutlineVertex {
             x,
             y,
-            // 视口内容边界上的转折保持直角，防止裁切后只留下半个圆角。
+            // The transition at the border of the viewport content remains at a right angle, preventing the area from being cut off and leaving only a half-circular corner.
             on_boundary: x <= left + EDGE_EPSILON
                 || x >= right - EDGE_EPSILON
                 || y <= top + EDGE_EPSILON
@@ -235,7 +244,7 @@ pub(super) fn outline_vertices(
     vertices
 }
 
-/// 计算单个转折可用的圆角半径，夹紧到相邻两段长度的一半，保证相邻圆角互不重叠。
+/// Calculate the acceptable rounded radius for each transition point. The rounded regions should be half the length of the adjacent segments, ensuring that the rounded regions do not overlap with each other.
 ///
 /// @author kongweiguang
 pub(super) fn corner_rounding_radius(
@@ -252,10 +261,10 @@ pub(super) fn corner_rounding_radius(
     base.min(incoming * 0.5).min(outgoing * 0.5).max(0.0)
 }
 
-/// 二次曲线的起点、控制点和终点；单独命名以明确轮廓构建阶段的坐标含义。
+/// The starting point, control points, and ending point of the quadratic curve; these names are used separately to clarify the meaning of the coordinates during the contour construction process.
 type RoundedCorner = ((f32, f32), (f32, f32), (f32, f32));
 
-/// 用二次曲线把尖角替换成小圆角，返回线段起点、控制点和终点。
+/// Use quadratic curves to replace sharp angles with rounded ones. Return the starting point, control point, and ending point of the line segment.
 ///
 /// @author kongweiguang
 pub(super) fn rounded_corner(
@@ -291,7 +300,7 @@ pub(super) fn rounded_corner(
     Some((start, current_point, end))
 }
 
-/// 把带直角标记的轮廓编译成一条填充路径；几何退化时返回错误交由调用方跳过。
+/// Compile the contour with right-angle markings into a filled path. If there are any geometric degenerations, return an error and let the caller handle those cases accordingly.
 ///
 /// @author kongweiguang
 fn build_outline_path(vertices: &[OutlineVertex]) -> Result<Path, String> {
@@ -331,7 +340,7 @@ fn build_outline_path(vertices: &[OutlineVertex]) -> Result<Path, String> {
     builder.build().map_err(|error| error.to_string())
 }
 
-/// 平面两点距离；轮廓坐标均为像素值，不需要额外缩放。
+/// The distance between two points on a plane is calculated using pixel values; the coordinates of the contour are also represented in pixels, so no additional scaling is required.
 ///
 /// @author kongweiguang
 fn distance(left: (f32, f32), right: (f32, f32)) -> f32 {

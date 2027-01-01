@@ -1,4 +1,4 @@
-//! 文件宿主右栏交接的有效期与目标状态回归；fixture 不访问真实文件或网络。
+//! The validity period of the file host in the right rail has regressed; the fixture does not access real files or the network.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use crate::features::{
     workspace_tabs::WorkspaceTabEvent,
 };
 
-/// 用明确的文档和目录身份构造宿主，避免让测试把全局导航代次误当作用户操作。
+/// Construct the host using clear documentation and directory identities, to avoid causing the test to mistakenly assume that the global navigation generation is a user operation.
 ///
 /// @author kongweiguang
 fn install_host(
@@ -67,7 +67,7 @@ fn install_host(
     (owner, document_endpoint)
 }
 
-/// 快照由真实紧凑面板捕获，保证测试不伪造清单、导航历史或文件系统身份。
+/// The snapshot is captured from a real compact panel, ensuring that the test does not falsify inventory, navigation history, or file system identities.
 ///
 /// @author kongweiguang
 fn snapshot(app: &mut TestAppContext, directory: FileEndpoint) -> FileBrowserContextSnapshot {
@@ -87,7 +87,7 @@ fn snapshot(app: &mut TestAppContext, directory: FileEndpoint) -> FileBrowserCon
     })
 }
 
-/// 同一活动文档首次绑定时只消费一次纯浏览值，不应重新读取目录。
+/// When a same activity document is bound for the first time, only one instance of the “pure browsing value” is consumed. There is no need to read the directory again.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -122,7 +122,7 @@ fn first_handoff_preserves_browser_without_rescan(app: &mut TestAppContext) {
     );
 }
 
-/// 目标已有自己的浏览位置时，拒绝交接并消费旧快照，而不是覆盖或稍后重试。
+/// When the target already has its own browsing location, refuse to transfer it and consume the old snapshot instead of overwriting it or retrying later.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -158,7 +158,7 @@ fn occupied_target_keeps_its_own_directory(app: &mut TestAppContext) {
     );
 }
 
-/// 文档或宿主目录改变只丢弃对应 owner 的旧值，不影响另一主机等待交接的状态。
+/// If the document or host directory changes, only the old value of the corresponding owner will be discarded. This does not affect the state of other hosts waiting for the transfer to continue.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -202,7 +202,7 @@ fn changed_host_state_discards_only_its_own_handoff(app: &mut TestAppContext) {
     assert!(runtime.take_right_browser_context(&owner_a).is_none());
 }
 
-/// 真正切回来源标签后区分失败和忙态受理，避免缓存面板事件被拒绝时产生假阳性。
+/// After reverting to the original source tag, it’s necessary to distinguish between successful and failed requests. This helps prevent false positives when cached panel events are rejected.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -322,7 +322,7 @@ fn accepted_open_without_snapshot_clears_previous_handoff(app: &mut TestAppConte
     });
     visual.update(|_, app| {
         source.pane.update(app, |pane, cx| {
-            // 隔离 fixture 没有在线终端；按原目录重建已提交列表，不伪造连接能力。
+            // The isolated fixture does not have any online terminals. The submitted lists are recreated using the original directory structure, without attempting to create fake connections.
             support::seed_compact_listing(pane, directory.clone(), Vec::new());
             assert!(pane.capture_file_browser_context(cx).is_some());
             support::request_fixture_open(pane, second.clone(), cx);
@@ -379,7 +379,7 @@ fn accepted_open_without_snapshot_clears_previous_handoff(app: &mut TestAppConte
     });
 }
 
-/// 迟到或不一致的来源事件不能把主机 A 的纯浏览清单交给主机 B。
+/// Events that cause delays or inconsistencies cannot transfer the pure browsing list of Host A to Host B.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -432,8 +432,10 @@ fn mismatched_source_cannot_handoff_to_another_host(app: &mut TestAppContext) {
     });
 }
 
-/// 真实打开右栏 SFTP 并处于树形视图时，从展开子目录打开文件后，
-/// 切换至文件宿主标签的右栏仍保持树形视图，且跨标签新建 SFTP 面板继承该视图偏好。
+/// When the right rail of SFTP is actually opened and in a tree view, after opening a file from the
+/// expanded sub-directory, switching to the right rail of the file host tag still maintains the
+/// tree view. Additionally, when creating a new SFTP panel across tags, this view preference is
+/// inherited.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -508,7 +510,7 @@ fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut
             root.workspace_load_pending = false;
             root.center_panel = CenterPanel::Terminal;
             root.reconcile_tab_tool_contents(window, cx);
-            // 真实打开右栏 SFTP 工具面板并渲染同步，复现用户真实交互链路。
+            // Open the right rail SFTP tool panel and render to synchronize the process, thereby replicating the user's actual interaction sequence.
             root.toggle_tool_rail_panel(ToolRailToolId::Sftp, window, cx);
             root.ensure_sftp_panel(window, cx);
         });
@@ -520,7 +522,7 @@ fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut
             .expect("来源终端标签已创建真实右栏 SFTP 面板")
     });
 
-    // 切换到树形视图、展开子目录并点开子目录文件。
+    // Switch to the tree-view format, expand the sub-directories, and click on the files within those sub-directories.
     visual.update(|_, app| {
         source_sftp.update(app, |pane, cx| {
             pane.set_compact_layout(true, cx);
@@ -538,7 +540,7 @@ fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut
         });
     });
 
-    // 根因 A/B/C 验证：激活文件宿主标签后，右栏 SFTP 面板保持 Tree 且未退回 List。
+    // Root cause A/B/C verification: After activating the file host tag, the SFTP panel in the right rail remains in the Tree mode and does not revert to the List mode.
     let host_sftp = root.read_with(visual, |root, cx| {
         assert_eq!(root.preferred_files_view_mode, FilesViewMode::Tree);
         let owner = root
@@ -569,7 +571,7 @@ fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut
         active_sftp
     });
 
-    // 根因 A 补充验证：若宿主标签已有运行中的 sftp_panel（即便被切成 List），从树形源再次打开文件也应同步沿用 Tree。
+    // Root cause A additional verification: If the host tag already has the sftp_panel running (even if it is split into a list), opening the file again from the tree-based source should also use the same tree structure.
     visual.update(|window, app| {
         host_sftp.update(app, |pane, cx| {
             pane.set_file_view_mode(FilesViewMode::List, cx);
@@ -594,7 +596,7 @@ fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut
         );
     });
 
-    // 根因 C 验证：新创建的 SFTP 面板默认继承 preferred_files_view_mode（Tree）。
+    // Root cause C verification: The newly created SFTP panel inherits the default value of preferred_files_view_mode, which is set to “Tree”.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.sftp_panel = None;

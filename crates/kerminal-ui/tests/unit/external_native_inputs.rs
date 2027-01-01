@@ -1,11 +1,11 @@
-//! 验证 Vault 写入期间的秘密草稿与重复操作门禁，以及运行时下拉选项的输入规则。
+//! Verify the secret drafts and duplicate operations during Vault writing, as well as the input rules for dropdown options during runtime.
 //! @author kongweiguang
 
 use serde_json::json;
 
 use super::SecretWriteState;
 
-/// 成功回执只可清空尚未再编辑的输入，并允许之后再次保存。
+/// If the confirmation message is successful, only those entries that have not yet been edited need to be cleared. Subsequent saves will be allowed again.
 #[test]
 fn secret_write_preserves_edits_and_rejects_overlapping_writes() {
     let state = SecretWriteState::default();
@@ -20,7 +20,7 @@ fn secret_write_preserves_edits_and_rejects_overlapping_writes() {
     assert!(!state.is_pending());
 }
 
-/// 秘密保存成功后标记“已保存”反馈，再次编辑或发起新一轮写入时立即清除。
+/// After the secret is successfully saved, a “Saved” notification will be displayed. Any subsequent edits or attempts to write data to it will immediately result in the secret being cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -44,7 +44,7 @@ fn secret_write_tracks_saved_feedback_until_reedit() {
     assert!(state.finish());
 }
 
-/// 运行时下拉绑定只接受带 `$` 的合法只读绑定；缺少前缀、空路径或非法段都回退普通输入。
+/// During runtime, dropdown binding only accepts valid read-only bindings with `$` as the prefix. Any bindings that lack the prefix, have an empty path, or are invalid are treated as normal inputs.
 /// @author kongweiguang
 #[test]
 fn runtime_select_binding_requires_a_read_only_binding() {
@@ -65,7 +65,7 @@ fn runtime_select_binding_requires_a_read_only_binding() {
     assert!(super::runtime_select_binding(None).is_none());
 }
 
-/// 运行时候选只接受非空字符串标签和值；重复值保留首个，避免选择位置歧义。
+/// During execution, only those tags and values that are not empty strings should be accepted. Duplicate values should retain their first occurrence to avoid ambiguity in position assignments.
 #[test]
 fn runtime_choices_skip_invalid_and_duplicate_rows() {
     let value = json!([
@@ -88,7 +88,7 @@ fn runtime_choices_skip_invalid_and_duplicate_rows() {
     assert!(super::runtime_select_choices(Some(&json!({}))).is_empty());
 }
 
-/// 超过上限的补丁只投影前 500 项，避免一次性构造无界下拉列表。
+/// Patches that exceed the maximum size will only include the first 500 items, thereby avoiding the creation of an infinite dropdown list.
 #[test]
 fn runtime_choices_are_bounded() {
     let rows = (0..super::MAX_RUNTIME_SELECT_OPTIONS + 10)
@@ -98,7 +98,7 @@ fn runtime_choices_are_bounded() {
     assert_eq!(choices.len(), super::MAX_RUNTIME_SELECT_OPTIONS);
 }
 
-/// 运行时下拉选项支持按空白分词搜索名称、IP、分组与协议值；静态选项不匹配数字位置索引。
+/// During runtime, the dropdown menu allows searching for names, IP addresses, groups, and protocols based on whitespace-separated values. The static options do not affect the numerical indexing mechanism.
 ///
 /// @author kongweiguang
 #[test]

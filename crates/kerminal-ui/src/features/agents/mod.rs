@@ -1,4 +1,4 @@
-//! Agent 右栏的会话管理、目标绑定和恢复核对。
+//! The agent manages the sessions on the right rail, as well as targets, and performs recovery tasks.
 //!
 //! @author kongweiguang
 
@@ -39,7 +39,7 @@ pub(crate) use custom_launcher_manager::{
 const AGENT_SEND_HISTORY_LIMIT: usize = 8;
 const AGENT_SESSION_TITLE_LIMIT_UTF16: usize = 120;
 
-/// 将标题限制到浏览器 `maxlength` 使用的 UTF-16 单位，且不拆分代理对中的字符。
+/// Limit the title to the UTF-16 characters used by the browser `maxlength`, and avoid splitting the characters within the proxy pair.
 ///
 /// @author kongweiguang
 pub(super) fn truncate_agent_session_title(value: &str) -> String {
@@ -57,28 +57,28 @@ pub(super) fn truncate_agent_session_title(value: &str) -> String {
         .collect()
 }
 
-/// 保存入口与按钮共用同一校验，避免 Enter 绕过空白或长度限制。
+/// The validation rules for both the entry fields and buttons are the same. This ensures that pressing Enter won’t allow bypassing any length or spacing restrictions.
 ///
 /// @author kongweiguang
 pub(super) fn can_save_agent_session_title(value: &str) -> bool {
     !value.trim().is_empty() && value.encode_utf16().count() <= AGENT_SESSION_TITLE_LIMIT_UTF16
 }
 
-/// 单行输入的 Enter 是唯一键盘提交事件；焦点与普通文本变化不触发保存。
+/// The only key input that triggers a save operation is the Enter key. Changes to regular text do not trigger a save operation.
 ///
 /// @author kongweiguang
 pub(super) fn should_submit_agent_rename(event: &InputEvent) -> bool {
     matches!(event, InputEvent::PressEnter { .. })
 }
 
-/// 从终端或命令块捕获的待发送请求；只携带脱敏来源与 opaque ID，不携带命令正文。
+/// Requests that are captured from terminals or command blocks; only includes the source of the request and an opaque ID, without the actual command text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentPendingSend {
     pub request_id: String,
     pub source_label: String,
 }
 
-/// Root 完成现有安全预览流程后交给面板的瞬时正文；不能持久化或写入历史 metadata。
+/// After completing the existing security preview process, the Root data is sent to the panel for processing. This data cannot be stored permanently or used to generate historical metadata.
 #[derive(Clone, Eq, PartialEq)]
 pub struct AgentPendingSendPreview {
     pub agent_session_id: AgentSessionId,
@@ -91,7 +91,7 @@ pub struct AgentPendingSendPreview {
     pub truncated: bool,
 }
 
-/// 最近发送记录不保留正文，只提供可供右栏列表展示的审计 metadata。
+/// The recent sending records no longer retain the body text, but only provide audit metadata that can be displayed in the right rail list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentSendHistoryMetadata {
     pub agent_session_id: AgentSessionId,
@@ -102,7 +102,7 @@ pub struct AgentSendHistoryMetadata {
     pub source_label: String,
 }
 
-/// 发送历史只展示已知结果，不把请求受理误报为 Agent 已完成处理。
+/// The sent history only displays known results. False reports indicating that requests have been successfully processed by the agent are not displayed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentSendOutcome {
     Sent,
@@ -120,29 +120,29 @@ pub(crate) mod test_support;
 #[path = "../../../tests/unit/agent_selection.rs"]
 mod selection_tests;
 
-/// 外部导航只能选择列表已核验的现有非归档 Agent，不承担创建、恢复或重绑职责。
+/// For external navigation, only those agents that have been verified and are not currently archived can be selected. This function does not involve the creation, restoration, or re-binding of agents.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentSelectionError {
-    /// AgentService 列表仍在刷新，当前投影不能证明目标状态。
+    /// The list of AgentServices is still being updated. The current status cannot be used to determine the actual state of the target system.
     ListRefreshing,
-    /// 最近一次 AgentService 列表读取失败，旧投影不能用于外部选择。
+    /// The last attempt to retrieve the AgentService list failed. The old projections cannot be used for external selection anymore.
     ListUnavailable,
-    /// 最近一次成功列表中不存在该确切 AgentSessionId。
+    /// The specified AgentSessionId does not appear in the latest successful list.
     NotFound,
-    /// 该 Agent 会话已归档，不能通过导航入口重新激活。
+    /// This agent session has been archived and cannot be reactivated through the navigation interface.
     Archived,
 }
 
-/// Root 的显式目标候选只用于新建或用户点击“绑定”，Tab 变化不会自动写入 Agent 状态。
+/// The explicit target candidates for Root are only used when a new instance is created or when users manually select the “Bind” option. Changes in the Tab state will not be automatically reflected in the Agent’s status.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentTargetCandidate {
     pub binding: AgentTargetBinding,
     pub label: String,
 }
 
-/// 将右栏意图交给 Root；目标绑定通知只表示已提交，不复制面板已保存的目标快照。
+/// Transfer the intention in the right rail to Root; the target binding notification only indicates that it has been submitted, without copying the already saved target snapshot from the panel.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,38 +151,38 @@ pub enum AgentPanelEvent {
         agent_session_id: Option<AgentSessionId>,
         terminal_session_id: Option<SessionId>,
     },
-    /// 仅新建入口声明一次焦点意图；Root 捕获当时焦点并在异步完成时防止抢占用户的新选择。
+    /// The focus intention is only declared once when creating new entries. The Root component captures the current focus, and prevents any preemptions of the user’s new selections once the asynchronous process is completed.
     NewTerminalFocusStarted {
         request_generation: u64,
     },
-    /// 新建回执给出确切 Running PTY；必须与 Started 同代次配对，刷新和恢复不会发出此事件。
+    /// The newly created receipt provides a precise Running PTY; it must be paired with Started of the same generation. Refreshing and restoring do not trigger this event.
     NewTerminalFocusReady {
         request_generation: u64,
         agent_session_id: AgentSessionId,
         terminal_session_id: SessionId,
     },
-    /// 新建失败、取消、选择基线变化或没有可交互 PTY 时放弃这次焦点意图。
+    /// Failed to create a new instance, canceled, changes in the selected baseline, or there are no interactive PTYs available. In this case, the focus intention is abandoned.
     NewTerminalFocusCancelled {
         request_generation: u64,
     },
-    /// 用户遇到 Launcher 配置问题时请求打开全局偏好设置，不改变会话或启动选择。
+    /// When users encounter configuration issues with the Launcher, they request to access the global preferences settings. However, this does not affect the current session or the selected startup options.
     OpenAgentLauncherSettings,
-    /// 从启动器下拉进入自定义定义管理；Root 负责全窗口弹层和已确认设置快照。
+    /// Enter the custom definition management from the launcher dropdown; Root is responsible for managing popovers and confirming snapshot settings.
     OpenCustomAgentManager,
-    /// 请求 Root 通过现有 preview/send service 发送已经明确确认的预览。
+    /// Please ask the Root to use the existing preview/send service to send out the confirmed previews.
     PendingSendConfirmed {
         agent_session_id: AgentSessionId,
         request_id: String,
         preview_id: String,
     },
-    /// 用户取消待发送命令；Root 负责消耗原请求并记录取消 metadata。
+    /// The user cancels the command that was about to be sent. The Root is responsible for consuming the original request and recording the cancelation metadata.
     PendingSendCancelled {
         request_id: String,
     },
     TargetBindingChanged,
 }
 
-/// 仅当创建回执明确持有同一 Agent 的 Running PTY 时才允许自动获得一次焦点。
+/// The focus can be automatically obtained only when the receipt is created for use by the same Agent, and the Running PTY associated with that Agent is also included in the receipt.
 ///
 /// @author kongweiguang
 pub(super) fn new_terminal_focus_target(
@@ -204,7 +204,7 @@ pub(super) fn new_terminal_focus_target(
     Some((agent_session_id, terminal.session_id.clone()))
 }
 
-/// 改名入口捕获条目身份与预期标题作为同一 CAS 草稿基线，不从后来的选择补取字段。
+/// The renaming process captures the entry’s identity and title as part of the same CAS draft baseline. No additional fields from later selections are considered during this process.
 ///
 /// @author kongweiguang
 struct AgentRenameTarget {
@@ -212,7 +212,7 @@ struct AgentRenameTarget {
     expected_title: String,
 }
 
-/// 确认框绑定打开时的会话、筛选和候选目标；generation 阻止旧回执关闭后来打开的弹框。
+/// The confirmation box is bound to the session, filtering, and candidate targets when it opens. Generation prevents pop-ups from opening after old receipts are closed.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -226,7 +226,7 @@ pub(super) struct AgentArchiveConfirmationOwner {
 }
 
 impl AgentArchiveConfirmationOwner {
-    /// 只有所有捕获上下文和代次都相同时才认作同一个确认框 owner。
+    /// Only when all captured contexts and generations are the same is it considered to be the same confirmation box owner.
     ///
     /// @author kongweiguang
     pub(super) fn matches(&self, other: &Self) -> bool {
@@ -234,7 +234,7 @@ impl AgentArchiveConfirmationOwner {
     }
 }
 
-/// 生命周期请求捕获身份、选择基线和显式恢复时的旧 PTY 身份，异步完成时不补取后来状态。
+/// During the lifecycle request process, identities are captured, baseline settings are selected, and old PTY identities from previous recoveries are utilized. The asynchronous completion process does not attempt to retrieve the state after the operation is completed.
 ///
 /// @author kongweiguang
 struct AgentLifecycleOperation {
@@ -247,7 +247,7 @@ struct AgentLifecycleOperation {
     cancellable: bool,
 }
 
-/// 真实 runtime 故障只在显式恢复成功且返回新 Running PTY 后清除；刷新和核对不拥有此权限。
+/// Real-time errors are only cleared after an explicit recovery is successful, and a new Running PTY is returned. Refreshing and checking do not have this permission.
 ///
 /// @author kongweiguang
 enum AgentTerminalFeedbackReset {
@@ -257,7 +257,7 @@ enum AgentTerminalFeedbackReset {
     },
 }
 
-/// 终端问题与 Agent 创建/继续等业务回执分开保存，避免轮询误清用户操作结果。
+/// Terminal issues are stored separately from those related to agent creation/continuation processes. This ensures that polling does not accidentally cancel user operations.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -267,7 +267,7 @@ pub(super) struct AgentTerminalFeedback {
     source: AgentTerminalFeedbackSource,
 }
 
-/// 只有可被同一 Agent 的 Exited 投影解释的拒绝可自动收敛；运行错误和不确定结果持久保留。
+/// Only those rejections that can be explained by the Exited projection of the same agent can be automatically resolved. Errors and uncertain results remain unresolved.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,7 +277,7 @@ pub(super) enum AgentTerminalFeedbackSource {
 }
 
 impl AgentTerminalFeedbackSource {
-    /// 不按本地化错误文本推断生命周期；只有确定的冲突/失效请求可由 Exited 读回收敛。
+    /// Do not infer the lifecycle based on localized error texts; only those confirmed conflicting/failed requests can be read and reclaimed through the Exited mechanism.
     ///
     /// @author kongweiguang
     pub(super) const fn clears_after_confirmed_exit(self) -> bool {
@@ -288,7 +288,7 @@ impl AgentTerminalFeedbackSource {
     }
 }
 
-/// Agent 右栏只保存可见投影和草稿；运行进程及终端仍由共享 application services 管理。
+/// The right rail only saves the visible projections and drafts; the running processes and terminals are still managed by the shared application services.
 pub struct AgentsPanel {
     agents: Arc<dyn AgentService>,
     executor: ApplicationTaskExecutor,
@@ -326,7 +326,7 @@ pub struct AgentsPanel {
     terminal_feedback: Vec<AgentTerminalFeedback>,
     launcher_setup_prompt: bool,
     generation: u64,
-    /// 只标识普通新建与历史新建的焦点请求；列表刷新和显式恢复使用独立语义。
+    /// It only identifies the focus requests related to both new creations and historical creations. List updates and explicit restorations use separate semantics.
     creation_focus_generation: u64,
     active_creation_focus_generation: Option<u64>,
     pending_send: Option<AgentPendingSend>,
@@ -338,7 +338,7 @@ pub struct AgentsPanel {
 
 impl EventEmitter<AgentPanelEvent> for AgentsPanel {}
 
-/// 运行中或恢复结果未确认的 Agent 仍依赖窗口交互；已退出的只读历史可以安全释放。
+/// Agents that are still running or have not confirmed their recovery results still rely on interactive user interaction. The read-only historical data that has been removed can now be safely released.
 ///
 /// @author kongweiguang
 fn agent_view_prevents_window_close(view: &AgentSessionView) -> bool {
@@ -354,7 +354,7 @@ fn agent_view_prevents_window_close(view: &AgentSessionView) -> bool {
 }
 
 impl AgentsPanel {
-    /// 全局 Agent 会话由共享服务持有，关闭单个窗口时只需保护该面板的未确认操作和草稿。
+    /// The global Agent session is held by the shared service. When a single window is closed, only the unconfirmed operations and drafts of that panel need to be protected.
     ///
     /// @author kongweiguang
     pub(crate) fn window_close_blocked(&self) -> bool {
@@ -367,7 +367,7 @@ impl AgentsPanel {
             || self.pending_send_preview.is_some()
     }
 
-    /// 未关联标签的面板只保护它实际选中的活动 Agent，不阻止其他窗口独立关闭。
+    /// Panels without any tags are only protected for the currently selected agent; they do not prevent other windows from closing independently.
     ///
     /// @author kongweiguang
     pub(crate) fn window_close_unscoped_blocked(&self) -> bool {
@@ -383,7 +383,7 @@ impl AgentsPanel {
             })
     }
 
-    /// 标签级 Agent 的归属会随窗口中的标签消失；列表未核实或存在活动会话时不能关闭。
+    /// The ownership of the tag-level agent will disappear when the tab in the window is closed. It cannot be closed if the list is not verified or there are active sessions.
     ///
     /// @author kongweiguang
     pub(crate) fn window_close_tab_blocked(&self) -> bool {
@@ -396,14 +396,14 @@ impl AgentsPanel {
             })
     }
 
-    /// Agent 视图的运行任务、编辑草稿和未核实会话绑定旧窗口，不能作为普通只读缓存销毁。
+    /// The running tasks in the Agent view, as well as the edited drafts and unverified session bindings to old windows, cannot be destroyed as ordinary read-only caches.
     ///
     /// @author kongweiguang
     pub(crate) fn window_transfer_blocked(&self) -> bool {
         self.window_close_tab_blocked() || self.selected_agent.is_some()
     }
 
-    /// 接收根窗口已装配的 Agent 用例与任务执行器，构造时不自动创建 CLI 或写入目标绑定。
+    /// Receives use cases of agents already assembled in the root window, as well as task executors. No CLI is automatically created during construction, nor are any target bindings written.
     pub fn new(
         agents: Arc<dyn AgentService>,
         executor: ApplicationTaskExecutor,
@@ -483,7 +483,7 @@ impl AgentsPanel {
         panel
     }
 
-    /// 保存 Root 当前色盘供新建、历史派生和恢复使用，避免 PTY 启动早于异步主题同步。
+    /// Saves the Root's current palette for new, history-derived, and restored sessions so PTY startup never races ahead of async theme sync.
     ///
     /// @author kongweiguang
     pub fn set_terminal_palette(&mut self, palette: TerminalPalette, cx: &mut Context<Self>) {
@@ -493,7 +493,7 @@ impl AgentsPanel {
         }
     }
 
-    /// Root 将 command capture、短期 preview 与无正文发送历史投影到面板；只接受配对 request ID。
+    /// Root displays the command history, short-term preview, and no-text sent history on the panel. Only pairing request IDs are accepted as inputs.
     ///
     /// @author kongweiguang
     pub fn set_pending_send_state(
@@ -526,7 +526,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 过滤已被用户清空的历史发送条目，新到达的发送记录仍会正常显示。
+    /// The system will filter out all historical sending records that have been cleared by the user. Newly arrived sending records will still be displayed properly.
     ///
     /// @author kongweiguang
     pub(super) fn visible_send_history(&self) -> Vec<&AgentSendHistoryMetadata> {
@@ -536,7 +536,7 @@ impl AgentsPanel {
             .collect()
     }
 
-    /// 折叠或展开无待确认预览时的历史发送列表，避免历史条目常驻挤压主画布或入口。
+    /// Fold or unfold the historical send list without waiting for confirmation from the preview phase. This helps prevent historical entries from occupying too much space on the main interface or in the entry panel.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_send_history(&mut self, cx: &mut Context<Self>) {
@@ -544,7 +544,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 清空当前可见的历史发送记录，只隐藏已投影的条目 ID，不影响 Root 的审计边界。
+    /// Clears all currently visible historical transmission records. Only the IDs of those entries that have been projected are hidden. This does not affect the audit boundaries set by the Root node.
     ///
     /// @author kongweiguang
     pub(super) fn clear_send_history(&mut self, cx: &mut Context<Self>) {
@@ -558,7 +558,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 根窗口同步新建会话的归属范围；范围改变时刷新历史，不改写既有会话归属。
+    /// The root window synchronizes the creation of new sessions within its scope. When the scope changes, the history is refreshed, but existing sessions remain unchanged.
     pub fn set_scope(&mut self, scope: AgentSessionScope, cx: &mut Context<Self>) {
         if self.scope == scope {
             return;
@@ -570,8 +570,11 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 候选只是新建或显式绑定的首选终端，历史筛选由会话归属 scope 决定；切 pane/Tab 时候选变化
-    /// 只更新候选，不重读历史、不重置筛选或改名草稿，避免内容未变时的整块刷新和刷新图标转动。
+    /// Candidates are only the preferred terminals that have been newly created or explicitly
+    /// bound. Historical filters are determined by the scope to which the session belongs. When
+    /// switching panes/Tabs, changes are only applied to candidates. Historical data is not reread,
+    /// filters are not reset, and draft names are not changed. This prevents unnecessary refreshing
+    /// of entire sections and rotation of refresh icons when there are no changes to the content.
     ///
     /// @author kongweiguang
     pub fn set_target_candidate(
@@ -586,7 +589,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 更新只读目标摘要；Root 负责解析 tab 与终端数量，摘要变化不触发历史查询或绑定。
+    /// Updated the read-only target summary. The Root component is responsible for determining the number of tabs and terminals. Any changes to the summary do not trigger any historical queries or updates to bindings.
     ///
     /// @author kongweiguang
     pub fn set_target_summary(&mut self, summary: Option<String>, cx: &mut Context<Self>) {
@@ -600,7 +603,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 系统或用户主题变化仅刷新语义令牌，不重置当前 Agent 草稿和选择。
+    /// Changes to the system or user settings only refresh the semantic tokens, and do not reset the current agent drafts or selections.
     pub fn set_theme_mode(
         &mut self,
         mode: kerminal_application::preferences::ThemeMode,
@@ -610,7 +613,7 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 语言切换只更新当前改名草稿的占位文案，避免重建输入实体并丢失焦点。
+    /// The language switch only updates the placeholder text for the currently renamed draft, preventing the need to rebuild the input entities and losing focus.
     ///
     /// @author kongweiguang
     pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -624,12 +627,12 @@ impl AgentsPanel {
         cx.notify();
     }
 
-    /// 供根工作台在会话归档或运行态关闭后刷新服务投影，避免外层复制列表状态机。
+    /// The root workstation refreshes the service projection after a session is archived or the system shuts down, to avoid the outer replication list state machine.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
     }
 
-    /// 仅在 Root 收到 Preferences CAS 成功回执后重读 catalog，不触发第二次 launcher 选择写入。
+    /// The catalog will be reread only after the Root receives a successful response from the Preferences CAS. This does not trigger another round of selection process for the launcher.
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_launcher_catalog_after_custom_settings_saved(
@@ -641,7 +644,7 @@ impl AgentsPanel {
         self.reload_launcher_catalog(cx);
     }
 
-    /// 仅选择最近一次成功列表中的确切非归档会话；校验失败时保留当前选择和预览。
+    /// Only the exact non-archived sessions from the most recent successful list are selected; if the verification fails, the current selection and preview will be retained.
     ///
     /// @author kongweiguang
     pub fn select_existing_agent(
@@ -697,14 +700,14 @@ impl AgentsPanel {
         Ok(())
     }
 
-    /// 标签切回时从原面板恢复选择，不重新挑选历史项或改变 CLI 首选目标。
+    /// When the tag is reselected, the previous selection will be restored from the original panel. There is no need to re-select historical items or change the default target setting.
     ///
     /// @author kongweiguang
     pub fn selected_agent_session_id(&self) -> Option<AgentSessionId> {
         self.selected_agent.clone()
     }
 
-    /// 返回真实读取错误；已有会话检查持久化首选，无选中会话时才检查候选，不写入目标绑定。
+    /// Returning actual read errors; persistent check is already selected for existing sessions. Only when no sessions are selected will candidate checks be performed, without writing to the target binding.
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -769,7 +772,7 @@ impl AgentsPanel {
             .is_some_and(|candidate| matches_fixture_host(&candidate.binding)))
     }
 
-    /// 返回当前 Agent-owned terminal id；没有活进程时不伪造 canvas 目标。
+    /// Returns the current agent-owned terminal ID. If there are no active processes, then no canvas targets will be created.
     pub fn selected_terminal_session_id(&self) -> Option<SessionId> {
         self.selected_view()?
             .terminal
@@ -777,7 +780,7 @@ impl AgentsPanel {
             .map(|terminal| terminal.session_id.clone())
     }
 
-    /// 只从本次 service 投影中解析选择，不以索引或当前 Tab 猜测 Agent 会话。
+    /// Only the selected items from this service session are parsed; agents are not guessed based on indexes or the current tab.
     fn selected_view(&self) -> Option<&AgentSessionView> {
         let id = self.selected_agent.as_ref()?;
         self.sessions
@@ -785,7 +788,7 @@ impl AgentsPanel {
             .find(|view| &view.session.agent_session_id == id)
     }
 
-    /// 终端反馈只属于产生它的稳定 Agent 身份，切换历史项不会把旧错误串到新会话。
+    /// The feedback from the terminal only belongs to the stable agent that generated it. The history of sessions will not include old error messages in the new sessions.
     ///
     /// @author kongweiguang
     fn visible_terminal_feedback(&self) -> Option<&AgentTerminalFeedback> {
@@ -795,7 +798,7 @@ impl AgentsPanel {
             .find(|feedback| &feedback.agent_session_id == selected_agent)
     }
 
-    /// 每个稳定 Agent 身份最多保留一条终端反馈；较窄的退出拒绝不能覆盖真实或未知故障。
+    /// Each stable agent can retain at most one piece of terminal feedback. Narrowly defined rejection conditions cannot cover all possible errors, nor can they cover unknown or unexpected issues.
     ///
     /// @author kongweiguang
     fn record_terminal_feedback(&mut self, feedback: AgentTerminalFeedback) {
@@ -814,7 +817,7 @@ impl AgentsPanel {
     }
 }
 
-/// 较窄的生命周期拒绝不能抹掉同一 Agent 上更强的 runtime 或未知结果反馈。
+/// The narrow lifecycle options cannot eliminate the possibility of more complex runtime conditions or uncertain results for the same agent.
 ///
 /// @author kongweiguang
 fn terminal_feedback_should_replace(
@@ -827,7 +830,7 @@ fn terminal_feedback_should_replace(
     !current_is_runtime && !(incoming_is_narrow && current_is_persistent)
 }
 
-/// 导航入口只依据最近成功读取的 AgentService 列表作准入判断，禁止从旧缓存推断状态。
+/// The navigation entry only makes admission decisions based on the most recently successfully read list of AgentServices. It is prohibited to infer the status from the old cache.
 ///
 /// @author kongweiguang
 fn validate_existing_agent_selection(

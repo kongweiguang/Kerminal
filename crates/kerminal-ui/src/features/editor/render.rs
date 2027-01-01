@@ -1,4 +1,4 @@
-//! 文件编辑器视图绘制与用户操作入口。
+//! The file editor interface is designed for easy access and manipulation by users.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use super::search_model::EditorSearchOption;
 use super::workspace::{FileEditorWorkspace, endpoint_title};
 use crate::features::files::FileTargetNameState;
 
-/// 保存按钮在本帧展示所需的状态快照，避免异步保存回执字段分散在绘制参数中。
+/// The save button displays the required state snapshot in this frame, to avoid scattered drawing parameters that could lead to asynchronous saveback fields.
 ///
 /// @author kongweiguang
 struct SaveToolbarState {
@@ -42,7 +42,7 @@ struct SaveToolbarState {
     endpoint: Option<kerminal_domain::files::FileEndpoint>,
 }
 
-/// 只有路径本身不能区分标签时才追加目标名称，完整稳定 ID 留在详情与可访问标签。
+/// The target name is only added when the path alone cannot distinguish between different labels. The complete and stable ID remains in the details section as well as in the accessible labels.
 ///
 /// @author kongweiguang
 fn disambiguated_tab_titles_with_names(
@@ -105,7 +105,7 @@ fn disambiguated_tab_titles_with_names(
     titles
 }
 
-/// 按本机平台或远端 POSIX 规则提取路径片段，不把远端路径交给宿主系统解析。
+/// Extract path segments based on local platform rules or remote POSIX rules. Do not let the remote paths be resolved by the host system.
 ///
 /// @author kongweiguang
 fn endpoint_path_display(endpoint: &FileEndpoint) -> EndpointPathDisplay {
@@ -133,7 +133,7 @@ fn endpoint_path_display(endpoint: &FileEndpoint) -> EndpointPathDisplay {
     }
 }
 
-/// 路径尾部优先使用相对短路径，只有片段仍冲突时才返回完整原始路径。
+/// It is preferred to use relatively short paths at the end of the path. Only when other paths still conflict with each other, the original full path will be returned.
 ///
 /// @author kongweiguang
 struct EndpointPathDisplay {
@@ -143,7 +143,7 @@ struct EndpointPathDisplay {
 }
 
 impl EndpointPathDisplay {
-    /// 保留 Windows 盘符、根路径和远端 POSIX 根路径，避免手工推测目标根目录。
+    /// Keep the Windows drive letter, root path, and remote POSIX root path intact. This prevents the need for manual guessing of the target root directory.
     ///
     /// @author kongweiguang
     fn tail(&self, depth: usize) -> String {
@@ -155,15 +155,17 @@ impl EndpointPathDisplay {
     }
 }
 
-/// 给完整目标提示与无障碍名称附带稳定主机或容器身份，不输出认证配置。
+/// For complete target information, as well as names that are easy to understand, we provide stable host or container identities. Authentication configuration is not displayed here.
 ///
 /// @author kongweiguang
 fn endpoint_target_label(endpoint: &FileEndpoint, target_names: &FileTargetNameState) -> String {
     target_names.endpoint_detail(endpoint)
 }
 
-/// 编辑器头部优先展示连接名与文件名，完整身份和路径留给 tooltip 与无障碍信息；仅移除
-/// 本投影添加的 SSH 前缀，用户保存的显示名保持原样。
+/// In the editor, the connection name and file name are displayed first. The full identity and path
+/// information are reserved for use in tooltips and accessibility descriptions. Only the prefix
+/// indicating that this is an SSH connection is removed. Users will still see the connection as it
+/// was originally named after saving the configuration.
 ///
 /// @author kongweiguang
 fn editor_visible_context_label(endpoint: &FileEndpoint, compact_target_label: &str) -> String {
@@ -190,7 +192,7 @@ fn editor_visible_context_label(endpoint: &FileEndpoint, compact_target_label: &
     }
 }
 
-/// 仅在路径尾部完全相同的跨目标文件之间补充目标身份，避免短标签泄露连接细节。
+/// The target identities are only added between files that have exactly the same path endings. This prevents short tags from revealing connection details.
 ///
 /// @author kongweiguang
 fn endpoint_source_identity(endpoint: &FileEndpoint, target_names: &FileTargetNameState) -> String {
@@ -198,14 +200,14 @@ fn endpoint_source_identity(endpoint: &FileEndpoint, target_names: &FileTargetNa
 }
 
 impl Render for FileEditorWorkspace {
-    /// 外壳保持不透明正文与未保存保护；恢复提示使用单一状态来源，窄面板也必须完整保留操作入口。
+    /// The shell remains opaque, and the text content as well as protected sections are not saved. The restoration prompt uses a single state source, and the narrow panel must also retain its entire interface layout.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
         let desired_styles = super::search::SearchDecorationStyles::from_theme(theme);
         if self.search_decoration_styles != desired_styles {
-            // 不在 render() 内直接 update 子实体；主题变化通过弱引用延后同步搜索装饰。
+            // Do not update child entities directly within the render() method. Changes to themes are deferred through weak references, allowing for more efficient synchronization of decorations.
             let weak = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |workspace, cx| {
@@ -313,7 +315,7 @@ impl Render for FileEditorWorkspace {
                         .tooltip(close_label)
                         .on_click(cx.listener(
                             move |workspace, _: &ClickEvent, _, cx| {
-                                // 关闭是独立动作；取消未保存确认时不应顺带激活被关闭标签。
+                                // Closing is an independent action; the cancel button should not activate the closed tags without prior confirmation of saving.
                                 cx.stop_propagation();
                                 workspace.request_close(close_endpoint.clone(), cx);
                             },
@@ -344,8 +346,9 @@ impl Render for FileEditorWorkspace {
             .overflow_hidden()
             .bg(theme.materials.shell)
             .text_color(theme.foreground);
-        // 嵌入宿主时文件上下文行与标签带统一由宿主绘制；编辑器自身的渲染不得再输出
-        // 工具栏，否则同一帧会出现两份保存入口并在标签带上下争抢位置。
+        // When embedding the host, both the file context lines and the tags are rendered by the
+        // host. The editor's own rendering should not output the toolbar again, otherwise, there
+        // will be two save entries in the same frame, competing for space between the tags.
         if !self.embedded_navigation {
             content = content
                 .child(self.render_toolbar(self.save_toolbar_state(), theme, cx))
@@ -365,7 +368,7 @@ impl Render for FileEditorWorkspace {
                 );
         }
 
-        // 查询文本可跨文件保留，但没有已创建的编辑器时没有可操作目标，因此不显示无效输入与替换按钮。
+        // The queried text can be retained across different files. However, if no editor has been created yet, there are no valid targets to operate on, so the “Invalid Input” and “Replace” buttons will not be displayed.
         if self.search_visible() && self.active_tab().is_some_and(|tab| tab.editor.is_some()) {
             content = content.child(self.render_search_bar(theme, cx));
         }
@@ -443,7 +446,7 @@ impl Render for FileEditorWorkspace {
 #[path = "../../../tests/unit/editor_tab_labels.rs"]
 mod tab_label_tests;
 
-/// 在布局后的下一帧检测实际标签带宽度；仅选中项变化或视口收窄时发出一次子项显露请求。
+/// In the next frame after the layout is completed, the actual tag width is detected. A request for sub-item revelation is only sent when there are changes to the selected items or when the viewport becomes narrower.
 ///
 /// @author kongweiguang
 fn schedule_active_tab_reveal_probe(
@@ -500,7 +503,7 @@ fn schedule_active_tab_reveal_probe(
     });
 }
 
-/// 按 GPUI 的内容偏移核对活动标签完整位于视口内，避免已经可见时改变用户的滚动位置。
+/// Ensure that the active label is completely within the viewport, based on the content offset specified by GPUI. This prevents changes in the user’s scrolling position when the label is already visible.
 ///
 /// @author kongweiguang
 fn tab_is_fully_visible(scroll_handle: &ScrollHandle, index: usize) -> bool {
@@ -512,8 +515,10 @@ fn tab_is_fully_visible(scroll_handle: &ScrollHandle, index: usize) -> bool {
 }
 
 impl FileEditorWorkspace {
-    /// 保存按钮的可用性、文案和在途状态只能从活动文档会话推导一次；宿主绘制上下文行与
-    /// 独立编辑页共用该快照，避免两处入口对同一文档给出不同保存语义。
+    /// The availability of the save button, its description, and its status in transit can only be
+    /// determined once from the active document session. The host shares this snapshot between the
+    /// context row and the independent editing page, to avoid different saving semantics for the
+    /// same document at two different entry points.
     ///
     /// @author kongweiguang
     fn save_toolbar_state(&self) -> SaveToolbarState {
@@ -574,8 +579,9 @@ impl FileEditorWorkspace {
         }
     }
 
-    /// 宿主需要把文件上下文行画在文档标签带上方，但保存语义仍归编辑器所有；嵌入模式下
-    /// 由宿主调用这一入口复用唯一工具栏，编辑器自身不再重复绘制。
+    /// The host needs to draw the file context lines above the document tag, but the saved
+    /// semantics still belong to the editor. In embedding mode, the host calls this entry to reuse
+    /// a unique toolbar, so the editor no longer has to redraw it itself.
     ///
     /// @author kongweiguang
     pub(crate) fn render_context_toolbar(
@@ -588,8 +594,11 @@ impl FileEditorWorkspace {
             .into_any_element()
     }
 
-    /// 目录活动而文档标签仍存在时，用与编辑器工具栏同规格的一行显示宿主与目录；保存不
-    /// 作用于目录，因此只保留路径说明。占用相同高度可避免目录/文档切换时标签带跳动。
+    /// When the directory activity and document tags still exist, a line of text with the same
+    /// specifications as the editor toolbar is used to display the host and directory. This setting
+    /// does not affect the directory; therefore, only path descriptions are retained. Using the
+    /// same height ensures that the tags do not jump when switching between directories and
+    /// documents.
     ///
     /// @author kongweiguang
     pub(crate) fn render_directory_context(
@@ -631,7 +640,7 @@ impl FileEditorWorkspace {
             .into_any_element()
     }
 
-    /// 顶部使用 chrome 材料并允许路径收缩；验收定位真实保存按钮，不引入额外操作路径。
+    /// The top section uses Chrome-based materials, and the path can be reduced accordingly. The button for accepting the positioning is properly placed, without any additional steps required.
     ///
     /// @author kongweiguang
     fn render_toolbar(
@@ -671,7 +680,7 @@ impl FileEditorWorkspace {
                     .disabled(true)
             }
         } else if reading {
-            // 读取沿用工具栏操作槽，重载时不再插入提示行挤动已有正文。
+            // The reading process continues to use the same toolbar operations. During reloading, no additional prompt lines are inserted, thereby avoiding interference with the existing text.
             Button::new("file-editor-cancel-load")
                 .debug_selector(|| "file-editor-cancel-load".into())
                 .compact()
@@ -752,7 +761,7 @@ impl FileEditorWorkspace {
             })
     }
 
-    /// 查找条允许窄栏换行，通用导航图标与终端搜索一致；替换及搜索选项保留能区分语义的文字。
+    /// The search bar allows for narrow-column formatting, with universal navigation icons that match those used in terminal searches. Options for replacement and search remain available, but only those that are semantically distinct should be used.
     fn render_search_bar(
         &mut self,
         theme: ThemeTokens,
@@ -993,7 +1002,7 @@ impl FileEditorWorkspace {
             }))
     }
 
-    /// 错误、冲突和未知保存结果共用同一条可换行恢复横幅壳，确保窄面板中操作入口始终可达。
+    /// Errors, conflicts, and unknown preservation results all use the same multi-line recovery banner design, ensuring that the operation interfaces remain accessible even in narrow panels.
     ///
     /// @author kongweiguang
     fn render_notice_banner(
@@ -1023,7 +1032,7 @@ impl FileEditorWorkspace {
             )
     }
 
-    /// 错误说明与操作分行布局，让窄面板中的重试/关闭始终可达，避免长路径挤出恢复按钮。
+    /// The error message and operation buttons should be arranged in a way that allows for easy access to the retry/close button on narrow panels. This prevents long paths from blocking the recovery button.
     fn render_error_banner(
         &mut self,
         endpoint: FileEndpoint,
@@ -1057,7 +1066,7 @@ impl FileEditorWorkspace {
         Self::render_notice_banner(message, theme, actions)
     }
 
-    /// 冲突操作独立成可换行按钮组，保证窄面板中重载和二次确认覆盖均可达；定位沿用真实处理器。
+    /// The conflict-related operations are separated into separate buttons, ensuring that both reloading and secondary confirmation processes can be performed within the narrow panel. The positioning mechanism still uses the real-time processor for accurate positioning.
     ///
     /// @author kongweiguang
     fn render_conflict_banner(
@@ -1093,7 +1102,7 @@ impl FileEditorWorkspace {
         )
     }
 
-    /// 未知提交只提供显式读回入口并与说明分行，避免窄面板隐藏恢复操作或诱导重复写入。
+    /// Unknown submissions only provide explicit read-back entries and corresponding instructions. This helps prevent situations where narrow panels hide important recovery operations or lead to unnecessary duplicate writes.
     fn render_unknown_result_banner(
         &mut self,
         endpoint: FileEndpoint,
@@ -1118,8 +1127,10 @@ impl FileEditorWorkspace {
         )
     }
 
-    /// 待确认期间正文只读作为根焦点挂载前防线；不改变文件权限或取消后的编辑能力。
-    /// 代码底色与 Kit 行号槽同源，保持横向滚动遮盖和活动行对比稳定。
+    /// During the confirmation period, the text is read-only and serves as the root focus before
+    /// mounting. It does not change file permissions or the ability to edit after cancellation. The
+    /// background color of the code is the same as that of the Kit line number slots, ensuring
+    /// stable contrast between active lines and those that are hidden during horizontal scrolling.
     ///
     /// @author kongweiguang
     fn render_editor_body(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {

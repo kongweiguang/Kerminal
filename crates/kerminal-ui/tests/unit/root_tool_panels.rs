@@ -1,4 +1,4 @@
-//! Root ToolRail 与中心共享 Entity 的宿主去重规则测试。
+//! Testing the deduplication rules of the host sharing entities with Root ToolRail.
 //!
 //! @author kongweiguang
 
@@ -72,11 +72,11 @@ use crate::{
     },
 };
 
-// 共享命令服务 fixture 在 crate 根只声明一次，这里用 use 引入，避免重复载入。
+// The SharedCommandService fixture should be declared only once at the root level of the crate. Using the `use` directive here prevents duplicate loading of the component.
 use crate::features::agents::test_support::{FixtureAgentService, fixture_agent_view};
 use crate::root_commands_service;
 
-/// 生产切换分支仅在明确打开居中宿主时迁移焦点；普通 render、关闭和更高层 owner 都保留原输入控件。
+/// The production switch branch only migrates the focus when the centered host is explicitly enabled; normal renders, disabled states, and higher-level owners retain their original input controls.
 ///
 /// @author kongweiguang
 #[test]
@@ -105,7 +105,7 @@ fn center_tool_open_focus_requires_new_unblocked_center_owner() {
     ));
 }
 
-/// 真实打开状态在配置回执投影时直接搬入 Center，无需 toggle；同一配置不能把关闭的工具凭空打开。
+/// In the actual open state, the configuration files can be directly uploaded to the Center without any need for toggling between states. However, the same configuration cannot be used to reopen tools that are currently closed.
 ///
 /// @author kongweiguang
 #[test]
@@ -126,7 +126,7 @@ fn center_placement_reprojects_open_but_does_not_open_hidden_tool() {
     assert_eq!(closed.project(&settings).panels.center, None);
 }
 
-/// 四种 rail 宿主都属于工具面板；片段不能在底部或浮窗中切成中央命令工作区布局。
+/// The four types of rail hosts all belong to the tool panel; segments cannot be cut into central command workspace layouts at the bottom or in floating windows.
 ///
 /// @author kongweiguang
 #[test]
@@ -155,7 +155,7 @@ fn rail_tool_compact_projection_recognizes_every_panel_slot() {
     assert!(!contains_tool(ToolRailPanelSlots::default(), tool));
 }
 
-/// 迟到成功只能消费原导航与焦点来源；替换 owner、未挂载 center 和上层模态都拒绝，不因 CAS 成功放宽。
+/// If the mount is successful, only the original navigation and focus source can be consumed. Substitutions of the owner, unmounted centers, and upper-level modalities are all rejected. This does not relax the requirements due to a successful CAS.
 ///
 /// @author kongweiguang
 #[test]
@@ -176,7 +176,7 @@ fn center_placement_late_focus_revalidates_navigation_owner_and_mount() {
     }
 }
 
-/// 键盘与点击共用真实布局的 compact 活动工具；窄窗先打开/再关闭抽屉，展开布局仍保留原 toggle 关闭语义。
+/// The keyboard and clicks share the same compact active tool with the real layout; the narrow window opens first, then the drawer closes. The expanded layout still retains the original toggle-off semantics.
 ///
 /// @author kongweiguang
 #[test]
@@ -241,7 +241,7 @@ fn compact_tool_shortcut_uses_rendered_active_host_and_preserves_expanded_toggle
     }
 }
 
-/// 900px 断点以下首次打开工具时立即投影到紧凑抽屉，不等待第二次图标点击。
+/// When the tool is opened for the first time below the 900px breakpoint, it will immediately be projected into the compact drawer, without requiring a second click on the icon.
 ///
 /// @author kongweiguang
 #[test]
@@ -307,8 +307,10 @@ fn first_agent_open_in_compact_width_projects_its_requested_owner() {
     );
 }
 
-/// 窄窗或极矮窗口（垂直不足以容纳中央终端 + 上/下面板最小高度）降级为紧凑抽屉，
-/// 足够高时保持停靠；已关闭工具在任何停靠方向下都不能重挂宿主。
+/// Narrow windows or extremely short windows (where the vertical height is insufficient to
+/// accommodate the central terminal, and the minimum height of the upper/lower panels is also
+/// insufficient) will be downgraded to compact drawers. When they are high enough, they can remain
+/// docked. Tools that are closed cannot be re-docked in any docking direction.
 ///
 /// @author kongweiguang
 #[test]
@@ -365,7 +367,7 @@ fn first_tool_open_uses_current_placement_geometry_and_never_reopens_a_closed_ow
     }
 }
 
-/// 新展开原 Dock 时可能还有其它打开项排在最后；首次激活必须固定请求工具，不转投 last-open owner。
+/// When the original Dock is reopened, there may still be other items listed at the bottom. For the first time, it’s necessary to fixate on the requested tool, without switching to the last-open owner.
 ///
 /// @author kongweiguang
 #[test]
@@ -404,7 +406,7 @@ fn compact_first_open_keeps_requested_owner_when_another_tool_was_last_open() {
     );
 }
 
-/// Compact 首次打开新工具只保留目标面板；已打开工具切换只改活动顺序，再点当前项只收起抽屉。
+/// When the Compact mode is activated for the first time, only the target panel is displayed. If multiple tools are already open, only their order of display changes; clicking on the current item again will hide the drawer.
 ///
 /// @author kongweiguang
 #[test]
@@ -484,7 +486,7 @@ fn compact_new_tool_replaces_other_open_placements_without_changing_activation_s
     );
 }
 
-/// 使用真实窄布局投影允许 System 宿主关闭；关闭与位置无关，不借 toggle 改写原工具的持久意图。
+/// Using the real narrow layout projection allows the System host to turn it off. This disconnection from location does not require any toggle to alter the original tool’s persistence settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -560,7 +562,7 @@ fn compact_tool_escape_requires_current_rendered_owner_and_surface() {
     }
 }
 
-/// 主机身份不能关闭工具抽屉；重复 Escape、恢复宽布局和主机搜索/菜单的上层 owner 均不误关。
+/// The host identity cannot be disabled while the tool drawer is still open. Repeatedly pressing Escape, restoring the wide layout, and searching for hosts/menus will not cause the tool drawer to be closed incorrectly.
 ///
 /// @author kongweiguang
 #[test]
@@ -588,7 +590,7 @@ fn compact_host_escape_does_not_retarget_tools_or_closed_drawer() {
     }
 }
 
-/// X 与遮罩共用真实 compact 身份；旧工具、主机/工具交叉、自动展开和上层确认不能借点击关闭新宿主。
+/// X and the mask share the same real compact identity. The old tools, host/tools intersection, automatic expansion, and upper-level confirmation cannot be used to close a new host.
 ///
 /// @author kongweiguang
 #[test]
@@ -623,7 +625,7 @@ fn compact_pointer_close_requires_current_owner_and_unblocked_surface() {
     }
 }
 
-/// 显式关闭只移除精确工具的打开事实，保留其它宿主、保存位置和已拖动宽度；重复关闭不得变为打开。
+/// Explicitly disabling only removes the fact that the precise tool is enabled, while retaining other hosts, save locations, and the width that was dragged. Repeated disabling will not turn it back into an enabled state.
 ///
 /// @author kongweiguang
 #[test]
@@ -666,7 +668,7 @@ fn explicit_compact_close_preserves_placement_width_and_other_runtime_tools() {
     }
 }
 
-/// 只有显式 close 才移除运行时工具；连续窄/宽响应式投影不能改保存位置、打开 owner 或宽度。
+/// Only through an explicit `close` operation can the runtime tool be removed. Continuous narrow/wide responsive projections cannot be changed in terms of save location, opening of the owner object, or width settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -725,7 +727,7 @@ fn responsive_projection_keeps_open_center_owner_until_explicit_close() {
     );
 }
 
-/// Center 的 X/遮罩不依赖路径输入让出 Escape，但仍拒绝旧 owner、紧凑投影与菜单/模态 fence。
+/// The X coordinate of the center point, as well as the mask, do not depend on path inputs. This allows for the release of space at the “Escape” position. However, old owners, compact projections, and menu/modal fences are still rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -767,7 +769,7 @@ fn center_pointer_close_remains_available_without_bypassing_owner_or_modal_fence
     }
 }
 
-/// Escape 仅关闭当前居中且仍有物理焦点的原工具；菜单/模态、失焦、旧回调和重复键不转投其它面板。
+/// “Escape” only closes the current tool that is still in focus physically; menus/modal states, blur issues, old callbacks, and repeated key presses do not trigger any transitions to other panels.
 ///
 /// @author kongweiguang
 #[test]
@@ -830,7 +832,7 @@ fn center_tool_escape_revalidates_owner_focus_and_upper_surface() {
     );
 }
 
-/// Docked Escape 只接受实际停靠的当前 owner；compact、折叠右 Dock、菜单/模态和旧回调保持未处理。
+/// Docked Escape only accepts those cases where the component has actually been docked to the current owner. Cases such as compact mode, folded right dock, menu/modal states, and old-style callback mechanisms remain unprocessed.
 ///
 /// @author kongweiguang
 #[test]
@@ -925,7 +927,7 @@ fn docked_escape_revalidates_slot_owner_visibility_and_surface() {
     );
 }
 
-/// 使用真实响应式预算验证共享临时句柄不会同时挂到 center 与任一 compact 抽屉，而非靠注释假设互斥。
+/// Using a real, responsive budget ensures that the shared temporary handle will not be attached to both the center component and any of the compact drawers at the same time. This avoids relying on annotations to ensure mutual exclusion.
 ///
 /// @author kongweiguang
 #[test]
@@ -973,7 +975,7 @@ fn center_and_compact_drawers_have_mutually_exclusive_focus_hosts() {
     assert!(saw_expanded && saw_compact);
 }
 
-/// 中央编辑器切换不释放其来源 terminal pane；其余中心内容不凭旧焦点延续文件目标。
+/// When the central editor switches modes, the original terminal pane is not released. Other central components also do not continue to operate based on the previous focus.
 ///
 /// @author kongweiguang
 #[test]
@@ -991,7 +993,7 @@ fn editor_center_preserves_only_the_current_terminal_file_context() {
     ));
 }
 
-/// 隐藏或折叠的固定分区必须停止轮询，但其独立 Entity 仍可由 Root 保留。
+/// Fixed partitions that are hidden or folded should cease all polling operations. However, their individual entities can still be retained by the Root.
 ///
 /// @author kongweiguang
 #[test]
@@ -1042,8 +1044,10 @@ fn activity_tracks_the_actual_unique_panel_slot() {
     ));
 }
 
-/// 投影票据必须区分代次而不是只比较值：A→B→A 后旧 A effect 不能重新命中，
-/// 同一代只发起一次插件生命周期，显式 invalidate 后才允许同值再次尝试。
+/// When projecting tickets, it is necessary to distinguish between different generations rather
+/// than simply comparing values. After the sequence A→B→A, the old A effect cannot be
+/// re-encountered. The same generation can only initiate the plugin lifecycle once. Only after an
+/// explicit invalidate operation can the same value be tried again.
 ///
 /// @author kongweiguang
 #[test]
@@ -1067,8 +1071,9 @@ fn projection_ticket_rejects_stale_aba_and_deduplicates_lifecycle_attempts() {
     assert!(tools.projection_is_current(ticket_b));
     assert_ne!(ticket_a.generation(), ticket_b.generation());
 
-    // 投影值在 ABA 流程中多次重放且 ToolProjection 未实现 Copy：非末次使用一律克隆，
-    // 只有最后一次 stage_projection 可以直接消费所有权。
+    // The projected value should be replayed multiple times during the ABA process. Additionally,
+    // the ToolProjection mechanism does not support cloning these values. Only the last instance of
+    // stage_projection can directly consume the ownership of the value.
     let ticket_a_again = tools.stage_projection(projection_a.clone());
     assert!(!tools.projection_is_current(ticket_a));
     assert!(tools.projection_is_current(ticket_a_again));
@@ -1082,13 +1087,13 @@ fn projection_ticket_rejects_stale_aba_and_deduplicates_lifecycle_attempts() {
     );
 
     tools.invalidate_projection();
-    // ABA 重试要求重放与首次完全相同的投影值；此处是最后使用，直接消费所有权即可。
+    // ABA retry requires that the replayed projection value be exactly the same as the initial one. This is used in cases where ownership of the resource needs to be directly transferred.
     let ticket_retry = tools.stage_projection(projection_a);
     assert!(tools.projection_is_current(ticket_retry));
     assert!(tools.projection_lifecycle_needs_attempt(ticket_retry));
 }
 
-/// 窗口失焦或工具未挂载时，实际插件投影不得将工具标记为活动。
+/// When the window is blurred or the tool is not mounted, the actual plugin projection cannot mark the tool as active.
 ///
 /// @author kongweiguang
 #[test]
@@ -1110,7 +1115,7 @@ fn activity_requires_window_focus_and_a_visible_host() {
     assert!(!tools.projected_tool_active(ToolRailToolId::Ports));
 }
 
-/// 活动 UI-owned SSH 目标按当前目录优先生成远端 endpoint，目标不一致时拒绝绑定。
+/// For activities involving UI-owned SSH targets, remote endpoints are generated based on the current directory. If there is any discrepancy between the target information and the actual directory, binding will be rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -1175,7 +1180,7 @@ fn active_ssh_files_target_uses_matching_workspace_target_and_current_directory(
     );
 }
 
-/// 为本机文件目标准备不访问进程环境的 typed session target。
+/// Prepare for processing local files by not accessing the process’s environment during the typed session target phase.
 ///
 /// @author kongweiguang
 fn local_session_target(working_directory: Option<&str>) -> SessionTarget {
@@ -1187,7 +1192,7 @@ fn local_session_target(working_directory: Option<&str>) -> SessionTarget {
     })
 }
 
-/// 本机文件目标优先使用当前/持久 CWD，再回退到 Profile 与显式本机起始目录，不猜宿主当前目录。
+/// For local file targets, prioritize using the current/persistent CWD. If that fails, fall back to the Profile and explicit local starting directory. Do not attempt to guess the host’s current directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -1308,7 +1313,7 @@ fn local_files_endpoint_prefers_current_path_and_requires_matching_local_target(
     );
 }
 
-/// 文件目标只从与实际 tab、pane、session 完全一致的 UI binding 接受。
+/// File targets can only be accepted from those UI bindings that completely match the actual tabs, panes, and sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -1339,7 +1344,7 @@ fn file_target_requires_the_exact_ui_session_binding() {
     ));
 }
 
-/// 缺失或不匹配的持久化 SSH host 不允许从活动终端猜测文件目标。
+/// If the persistent SSH host is missing or does not match the specified value, it is not possible to determine the target file from the active terminal.
 ///
 /// @author kongweiguang
 #[test]
@@ -1363,10 +1368,10 @@ fn file_target_requires_persisted_ssh_host_identity() {
     );
 }
 
-/// 构造带内置与外部贡献的冻结目录，验证门禁只读取启用视图而不改写声明。
+/// Construct a frozen directory that combines internal and external contributions, ensuring that the gate only reads enabled views without modifying the declarations.
 ///
 /// @author kongweiguang
-/// 构造测试冻结目录：核心内置贡献以 `kerminal` 注册，被测停用项归属到默认停用的外部测试提供方。
+/// Construction test freeze directory: Core components are registered under `kerminal`. Items that are being tested and disabled are assigned to the default external testing provider.
 ///
 /// @author kongweiguang
 fn gating_registry(disabled: &[&str]) -> PluginRegistry {
@@ -1416,7 +1421,7 @@ fn gating_registry(disabled: &[&str]) -> PluginRegistry {
             None,
         ));
     }
-    // 同名外部 provider 分别覆盖启用与禁用来源，确认 Plugin 工具按 owner 状态过滤。
+    // External providers with the same name cover both enabled and disabled sources. Make sure the Plugin tool filters results based on the owner’s status.
     for (provider, enabled) in [("acme.panel", true), ("acme.off", false)] {
         let id = PluginId::new(provider).expect("valid provider");
         builder.register_provider(PluginDescriptor::new(id.clone(), provider, enabled));
@@ -1430,8 +1435,9 @@ fn gating_registry(disabled: &[&str]) -> PluginRegistry {
     builder.freeze().expect("valid registry")
 }
 
-/// 右栏集中门禁同时覆盖内置与外部工具：禁用只影响对应 owner，
-/// 其余内置工具和启用中的外部贡献继续可用。
+/// The right rail manages the gate, covering both built-in and external tools. Disabling the gate
+/// only affects the corresponding owner; other built-in tools and enabled external contributions
+/// remain available.
 ///
 /// @author kongweiguang
 #[test]
@@ -1450,7 +1456,7 @@ fn rail_gate_reads_frozen_builtin_and_external_enablement() {
     assert!(!tool_rail_tool_enabled(&registry, disabled_plugin));
 }
 
-/// 空目录是独立界面/测试的未装配模式；不因缺少插件服务而清空全部 Rail 入口。
+/// An empty directory represents a standalone interface/test environment in the unassembled state. It does not result in the deletion of all Rail entries due to lack of plugin services.
 ///
 /// @author kongweiguang
 #[test]
@@ -1462,7 +1468,7 @@ fn empty_registry_keeps_standalone_rail_entries_available() {
     assert!(disabled_tool_rail_tools(&registry).is_empty());
 }
 
-/// ports 与 containers 的自身工具按 owner 启停判定；关闭时只影响对应工具而保持其余工具可用。
+/// The tools related to ports and containers are controlled based on their owners. When a tool is disabled, only that specific tool will be affected, while all other tools remain available.
 ///
 /// @author kongweiguang
 #[test]
@@ -1477,8 +1483,10 @@ fn operations_owner_unit_still_required_when_ssh_enabled() {
     assert!(tool_rail_tool_enabled(&registry, ToolRailToolId::System));
 }
 
-/// 片段内容由 `commands` 内容声明承载；程序化 OpenSnippetPanel 入口和 Rail 图标
-/// 在 `commands`/`snippets` 不可用时共享拒绝语义，核心静态注册下保持放行。
+/// The content of this segment is carried by `commands`’s declaration. The programmatic access to
+/// OpenSnippetPanel and the Rail icon are unavailable at `commands`/`snippets`, resulting in a
+/// rejection semantic status. However, they remain allowed under the core static registration
+/// mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -1494,8 +1502,11 @@ fn commands_unit_gates_snippet_content_entry() {
     assert!(commands_content_enabled(&gating_registry(&[])));
 }
 
-/// 在真实工作区画布分发键盘事件，验证按下、长按、松开都遵守同一会话的粘贴归属。
-/// 多行粘贴默认进入确认弹框；每次取消后恢复原焦点，再检查下一种独立手势。
+/// In the real workspace, simulate keyboard events on the canvas to verify that pressing, holding
+/// down, and releasing the button all follow the same rules regarding which session the action
+/// belongs to. For multiple-paste operations, a confirmation dialog box will appear by default.
+/// After each cancel operation, the focus will be restored, and the next independent gesture will
+/// be checked.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1558,7 +1569,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             let mut engine =
                 TerminalEngine::new(session.clone(), size, TerminalLimits::default()).unwrap();
             let mut snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
-            // 全键与事件类型一起开启，才能发现粘贴键泄漏的 Insert 或普通字母 v 释放。
+            // Only when the “Full Key” option is enabled along with the event types, it becomes possible to detect instances where the “Insert” key is used for unintended purposes, or when the regular letter “v” is released instead of the intended key.
             snapshot.modes.kitty_keyboard_flags = 0b01011;
             snapshot.modes.bracketed_paste = true;
             assert!(
@@ -1587,7 +1598,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
         })
     });
 
-    // 每种手势复用同一断言，避免条件编译让 Linux 只剩单元素循环。
+    // Reuse the same assertion for each gesture to avoid conditional compilation, which would leave Linux with only a single-element loop.
     let mut assert_paste_gesture = |gesture: &'static str, main_key: &'static str| {
         events.borrow_mut().clear();
         let released_modifiers = Keystroke::parse(main_key).unwrap();
@@ -1654,7 +1665,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             if target == &binding && event.key == TerminalKey::Insert && event.phase == KeyPhase::Press
     ));
 
-    // 直接调用只读路由，检查 Ctrl 先松时长按 C 不会把复制反馈换成重连提示。
+    // Directly call the read-only route. Check that pressing Ctrl and holding down C does not replace the copy feedback with a reconnect prompt.
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             let copy = KeyDownEvent {
@@ -1672,7 +1683,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             assert!(root.handle_terminal_history_key_down(binding.clone(), &held, window, cx));
             assert_eq!(root.status, copy_status);
 
-            // 退役输入后工作台根焦点作为只读/重连锚点：长按 Tab 留在原焦点，单次 Tab 推进键盘导航。
+            // After retiring, the root focus of the workbench is set as a read-only/reconnect anchor point. Hold down the Tab key to stay in the original focus, or use the Tab key to navigate the keyboard.
             root.retire_pane_input_handler_for_history(
                 &binding.session_id,
                 Some(binding.clone()),
@@ -1694,7 +1705,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
                 "长按 Tab 跨断线时不得从工作台只读锚点逃逸"
             );
 
-            // 断开后普通字符按键静默吞掉，不再反复在右下角弹出浮窗遮挡终端正文。
+            // After the connection is severed, regular character keys will no longer trigger any notifications. The floating window that appears in the lower right corner will no longer interrupt the display of the terminal’s text.
             root.status = None;
             let plain_char = KeyDownEvent {
                 keystroke: Keystroke::parse("a").unwrap(),
@@ -1709,7 +1720,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             ));
             assert_eq!(root.status, None);
 
-            // 同一只读代次重复退役（如自动重连在 Failed/Starting 间切换）应幂等保留绑定与状态。
+            // Reconnects of the same read-only generation (such as automatic reconnection between Failed/Starting states) should retain the bindings and states idempotently.
             root.status = Some("终端会话当前不可写入".into());
             root.retire_pane_input_handler_for_history(
                 &binding.session_id,
@@ -1723,7 +1734,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             );
             assert_eq!(root.status, Some("终端会话当前不可写入".into()));
 
-            // 稳定断开下用户单次按 Tab 主动移开焦点时，应撤销旧回焦意图以免后台重连抢回焦点。
+            // When the focus is actively moved away by a user pressing Tab once, it should not revert to the previous focus state to prevent the system from reconnecting and taking back the focus.
             if let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner
             {
                 root.remember_reconnect_pane_focus_intent(
@@ -1753,12 +1764,17 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
     });
 }
 
-/// 经真实 Root 的 `handle_workspace_render_event` 激活分屏 pane，且不预置投影或改动
-/// effect 调度；事件返回后、deferred effect 排空前手动绘制恰好一帧，检查首个元素树中的
-/// Logs 目标、保留插件实体和渲染上下文。成功路径要求 B 已提交、A 不可挂载、实体不重建，
-/// 失败路径注入 A 的 `context_changed` 失败并要求旧 B 与新 A 均不可挂载、显示局部重试面。
-/// 隐藏失败后还会重复真实 render 入口，要求同一代 apply 不重发显隐回调，只保留显式重试。
-/// 它只证明无头 App update 内的首绘树，不证明真实窗口 present、合成或视觉闪烁。
+/// The split pane is activated by the real Root’s `handle_workspace_render_event`, without
+/// pre-mounting projections or altering effect scheduling. After the event returns, the deferred
+/// effects are arranged manually for exactly one frame, and the Logs targets in the first element
+/// tree are checked, along with retaining the plugin entities and rendering context. For successful
+/// paths, B must have been submitted, A must not be mountable, and entities must not be recreated.
+/// In case of failure, the `context_changed` of A is injected, and it is required that both old B
+/// and new A cannot be mounted, with a partial retry surface displayed. If the attempt fails, the
+/// real render entry will be repeated, requiring that the callback for display and hiding not be
+/// triggered again from the same generation, with only explicit retries being retained. This only
+/// proves the first draw tree within the headless App update, but does not prove the presence of
+/// real windows, synthesis, or visual flickering.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -1777,7 +1793,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
     let pane_b = PaneId::new();
     let session_a = SessionId::new();
     let session_b = SessionId::new();
-    // 会话标识之后还要用于给两个 pane 安装 runtime 会话，绑定构造只借用一份克隆。
+    // After the session identifier is assigned, it must also be used to install runtime sessions for the two panes. The construction binding only borrows one copy of the clone.
     let binding_a = split_binding(session_a.clone(), tab_id.clone(), pane_a.clone(), 1);
     let binding_b = split_binding(session_b.clone(), tab_id.clone(), pane_b.clone(), 2);
 
@@ -1936,8 +1952,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
     let context_b =
         ToolContext::new(Some(tab_id.clone()), None).with_active_terminal(Some(binding_b.clone()));
     let renders_before = state.renders.load(Ordering::SeqCst);
-    // 真实 Root 路径：不预置投影、不改变 effect 调度。事件返回后、deferred effect 排空前
-    // 手动绘制恰好一帧，直接检查首个元素树，而不是等 GPUI 收敛后再看结果。
+    // Actual Root Path: No pre-setting of projections, no changes to effect scheduling. After an
+    // event is returned, the deferred effects are processed immediately. Only one frame is drawn
+    // manually; the first element tree is checked directly, rather than waiting for GPUI to
+    // converge before analyzing the results.
     visual.update(|window, app| {
         state
             .rendered_contexts
@@ -1956,7 +1974,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         });
         let logs_after_event =
             root.read_with(app, |root, _| root.projected_logs_target_for_test.clone());
-        // 主动通知保留实体只制造一次真实 render，不参与投影或 effect 调度。
+        // These active notification-reserving entities generate the actual rendering only once. They do not participate in any projection or effect scheduling processes.
         fixture_view.update(app, |_, cx| cx.notify());
         window.draw(app).clear(app);
         let logs_after_draw =
@@ -2090,8 +2108,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "after the split switch the retained view must never render with pane A"
     );
 
-    // 窗口失活再激活：两个方向的首个绘制帧都必须直接使用当前 window_active 的已确认
-    // 工具投影，不能先画 unavailable 占位再 defer 恢复；同一保活实体和目标身份保持不变。
+    // Reactivation of a disabled window: In both directions, the first frame of drawing must
+    // directly use the confirmed tool projection of the current window_active state. It is not
+    // allowed to draw an unavailable placeholder first and then defer the restoration; the same
+    // activation entity and target identity remain unchanged.
     let entity_before_reactivation = fixture_view.entity_id();
     let target_before_reactivation = visual.update(|_, app| {
         root.read_with(app, |root, _| root.projected_logs_target_for_test.clone())
@@ -2134,7 +2154,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
     });
     settle_split_fixture(&runtime, visual);
     visual.update(|window, _| window.activate_window());
-    // 只绘制激活后的第一帧，不先跑 deferred effect；修复必须在事件阶段已提交 (true, true)。
+    // Only the first frame after the animation starts is drawn; deferred effects are not processed yet. This fix ensures that all actions must be completed during the event phase (true, true).
     visual.run_until_parked();
     visual.update(|window, app| {
         state
@@ -2195,16 +2215,19 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         );
     });
 
-    // 失败路径：切回 A 并让 A 的 context_changed 失败。此时若宿主放宽门禁，
-    // 用户会继续操作旧 B 目标的工具；回归要求旧目标立即不可挂载，并展示真实的局部恢复面。
+    // Failure path: Attempting to return to A and causing the context of A to change failed. In
+    // this case, if the host relaxes the gate restrictions, the user will continue to use tools
+    // targeting the old B target. Regression requires that the old target cannot be mounted
+    // immediately, and a real partial recovery scenario must be displayed.
     state
         .fail_terminals
         .lock()
         .expect("failure lock")
         .push(binding_a.clone());
     let renders_before_failure = state.renders.load(Ordering::SeqCst);
-    // 真实 Root 路径：失败注入后在 deferred effect 排空前绘制恰好一帧，检查失败门禁
-    // 是否已经阻止旧 B 视图进入首棵树；不预置投影或改变 effect 调度。
+    // Real Root Path: After the injection fails, the deferred effect is rendered just one frame in
+    // advance. Check whether the failed gate has prevented the old B view from entering the root
+    // tree. Do not preset any projections or change the effect scheduling.
     visual.update(|window, app| {
         state
             .rendered_contexts
@@ -2223,7 +2246,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         });
         let logs_after_event =
             root.read_with(app, |root, _| root.projected_logs_target_for_test.clone());
-        // 失败视图即使被通知也不能重新渲染旧目标；这里只制造一次潜在 render。
+        // Even if the failure view is notified, the old target cannot be re-rendered; only one potential render is created here.
         fixture_view.update(app, |_, cx| cx.notify());
         window.draw(app).clear(app);
         let logs_after_draw =
@@ -2348,7 +2371,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "the failure phase must exercise context_changed rather than only the mount gate"
     );
 
-    // 同代重复焦点：值相同的投影不能再调用失败的 context_changed，也不能追加生命周期代次。
+    // Same-generation duplicate focus: Projections with the same value cannot call the failed context_changed again, nor can they be added to the lifecycle generation.
     let failed_before_repeat = state
         .failed_contexts
         .lock()
@@ -2425,7 +2448,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "repeat focus must not mark a new lifecycle attempt for the same projection"
     );
 
-    // 显式重试：清除注入失败后 invalidate 并立刻提交事件投影，首个绘制帧必须恢复原实体。
+    // Explicit retry: After an injection failure, the entity is invalidated and the event is immediately submitted. The first frame in which the entity is rendered must restore its original state.
     state.fail_terminals.lock().expect("failure lock").clear();
     let context_attempts_before_retry = state
         .context_attempts
@@ -2487,8 +2510,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "explicit retry must invoke context_changed exactly once on the new generation"
     );
 
-    // 隐藏路径：render 先暂存隐藏投影但不执行回调；事件阶段即使 stage 相同值也必须应用，
-    // 一次 visibility_changed(false) 失败后不得把旧可见状态写成已隐藏，也不得同代重试。
+    // Hidden paths: The render process temporarily stores the hidden projection state, but no
+    // callbacks are executed. Event handling must be applied regardless of the value of stage. If
+    // “visibility_changed(false)” fails once, the object cannot be marked as hidden again.
+    // Additionally, retrying at the same time step is not allowed.
     state
         .fail_visibility_once
         .lock()
@@ -2558,10 +2583,12 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         );
     });
 
-    // 渲染路径每帧都会 defer 一次 apply；同一代重复 apply 只能刷新内置活动，
-    // 不得再次发起插件 ensure/visibility。这里保留隐藏失败留下的未确认状态，
-    // 重复真实 render 入口而不制造新投影：若生命周期门禁只覆盖事件路径，
-    // 这些 defer 会立刻重试 visibility_changed 并让计数增长。
+    // The render path defers the apply operation once per frame. Repeated applications of the same
+    // generation can only refresh the built-in activities; no new plugin ensure/visibility actions
+    // should be initiated. The unconfirmed state left after the hide attempt is retained. Repeated
+    // real render entries are used instead of creating new projections. If the lifecycle gate only
+    // covers event paths, these defers will immediately retry visibility_changed and increase the
+    // count.
     let visibility_before_render_repeat = state
         .visibility_attempts
         .lock()
@@ -2601,7 +2628,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "repeated same-generation render applies must not mark a new lifecycle attempt"
     );
 
-    // 同一 pane 的重复事件不得隐式重试隐藏失败；显式重试仍是独立新代次。
+    // Duplicate events within the same generation should not be implicitly retried for hidden failures; explicit retries should still be considered as independent new generations.
     let visibility_before_repeat = state
         .visibility_attempts
         .lock()
@@ -2622,8 +2649,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "the same generation must not retry a failed hide callback"
     );
 
-    // 在触发回调的同一 update 闭包内捕获窗口活动状态：断言必须反映回调触发那一刻
-    // 的真实 window_active，闭包外的引用既编译不过也可能与触发时刻不一致。
+    // Capture the window activity state within the same update closure that triggers the callback:
+    // The assertion must reflect the actual value of window_active at the moment when the callback
+    // is triggered. References outside the closure may not be valid or may differ from the value at
+    // the time of triggering.
     let hidden_retry_window_active = visual.update(|window, app| {
         let window_active = window.is_window_active();
         root.update(app, |root, cx| {
@@ -2648,8 +2677,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "the hidden retry must use the last confirmed target, not a new pane"
     );
 
-    // 重新打开是新的显式操作：即使可见性值回到旧值，也必须重新通知并恢复挂载。
-    // 重开回调在本次 update 内同步执行，捕获同一时刻的窗口活动状态供闭包外断言使用。
+    // Reopening is a new explicit operation: Even if the visibility value returns to the old value,
+    // it is necessary to notify again and resume the mount process. The reopening callback is
+    // executed synchronously within this update, capturing the window activity state at the same
+    // time for use in assertions outside the closure.
     let reopen_window_active = visual.update(|window, app| {
         let window_active = window.is_window_active();
         root.update(app, |root, cx| {
@@ -2684,7 +2715,7 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
         "reopening must explicitly re-confirm visibility instead of trusting the stale value"
     );
 
-    // 真实关闭仍走独立资源门禁：隐藏回调失败后不得让实例永久停留在不可关闭状态。
+    // The real shutdown still involves using independent resource gateways: if the callback fails, the instance cannot remain in a non-shutdown state permanently.
     state
         .fail_visibility_once
         .lock()
@@ -2724,8 +2755,10 @@ fn split_focus_switch_keeps_retained_plugin_tool_mounted(app: &mut TestAppContex
     });
 }
 
-/// 内置 AgentLauncher 在窗口失活/激活过渡中不得渲染恢复占位；首帧仍挂载同一 AgentsPanel 实体。
-/// 使用生产 render 的可见 fallback 计数取证，覆盖 run_until_parked 后最终快照看不到的首帧。
+/// The built-in AgentLauncher must not render or restore its placeholder during the transition
+/// between window inactivity and activation. The first frame still mounts the same AgentsPanel
+/// entity. Use the visible fallback count from the production render to cover up the first frame
+/// that is not visible in the final snapshot after running until_parked.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2819,8 +2852,11 @@ fn agent_launcher_builtin_survives_window_activation_round_trip(app: &mut TestAp
     });
 }
 
-/// 真实 Root 在分屏焦点切换后按 generation 拒绝迟到的旧 B 回执：B→A→B 后旧票据的
-/// 投影值与当前完全相同，仍不得再次应用或重试旧生命周期；只证明无头 App update，不代表原生窗口。
+/// After the split pane focus changes, the real Root can reject outdated B receipts by using the
+/// "generation" option. After the process of B→A→B, the projection value of the outdated receipt is
+/// exactly the same as the current one. Therefore, the outdated lifecycle cannot be applied or
+/// retried again. This only proves that there is no headless app update, but it does not mean that
+/// the native window is still valid.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -2960,8 +2996,10 @@ fn stale_projection_ticket_is_rejected_after_aba_round_trip(app: &mut TestAppCon
         );
     });
 
-    // 捕获 B 投影的旧票据，再离开 B 并回到 B。旧票据与新投影的值完全相等，
-    // 只有 generation 能拒绝它；若仍按值比较，旧 deferred effect 会重新执行。
+    // Capture the old tickets related to projection B, then leave B and return to B again. The
+    // values of the old tickets are exactly equal to those of the new projection. Only “generation”
+    // can reject them. If we continue with value comparisons, the old deferred effects will be
+    // executed again.
     let (stale_b_ticket, stale_b_projection) = visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.handle_workspace_render_event(
@@ -3070,10 +3108,13 @@ fn stale_projection_ticket_is_rejected_after_aba_round_trip(app: &mut TestAppCon
     });
 }
 
-/// 绘制恰好一帧。断言每次首绘的 Logs 目标与插件上下文都属于当前 Tab，且 A/B 各自保留的
-/// 插件实体、Logs 实体和命令实体在切回时身份不变；未装配 AgentService 的 fixture 不覆盖
-/// Agent 面板实体与 CLI 生命周期，避免用无关重建路径冒充该证据。
-/// 它只证明无头 App update 内的首绘树，不证明真实窗口 present、合成或视觉闪烁。
+/// It represents the first draw of a single frame. The assertion states that each time the Logs are
+/// drawn, the target and plugin context belong to the current tab. Additionally, the plugin entity,
+/// Logs entity, and command entity retained by A/B remain unchanged when switching back. Fixtures
+/// without AgentService are not used to overwrite the Agent panel entity or CLI lifecycle, thereby
+/// avoiding the use of irrelevant reconstruction paths to impersonate this evidence. It only proves
+/// the first draw of the tree within the headless App update, but does not prove the presence of
+/// real windows, synthesis, or visual flickering.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3313,7 +3354,7 @@ fn tab_activation_projects_tools_before_first_draw_and_retains_tab_entities(
                 mount_current && !mount_other,
                 "the first draw must mount only the current Tab tool instance"
             );
-            // result 的 Option 外层只用于跨闭包携带"是否完成"的哨兵，实体对本身始终存在。
+            // The Option layer of the “result” field is used solely to carry a flag indicating whether the operation is completed across closures. The entity itself always exists.
             result = Some(root.read_with(app, |root, _| {
                 (
                     root.logs_view.as_ref().map(|view| view.entity_id()),
@@ -3367,10 +3408,13 @@ fn tab_activation_projects_tools_before_first_draw_and_retains_tab_entities(
     settle_split_fixture(&runtime, visual);
 }
 
-/// Tab 内容已由先前 reconcile 切到新标签，但本次激活 request_focus=false、没有 pane 焦点事件时，
-/// 不能把“缓存标签恰好是当前标签”误判成投影已同步。事件结束后、deferred effect 排空前只绘制
-/// 一帧，断言首绘已拒绝旧 Tab 的 Logs/插件目标并挂载当前 Tab 的实例。
-/// 它只覆盖无头首绘树，不证明原生 present 或桌面合成。
+/// The content of the tab has been moved to the new label during the previous reconciliation
+/// process. However, when the request_focus is set to false and there is no focus event on any
+/// panel, it is not possible to misinterpret the situation as “the cached label is exactly the
+/// current label”. After the event ends, only one frame is drawn before the deferred effects are
+/// applied. The assertion indicates that the first drawing rejected the old Tab’s Logs/plugins, and
+/// mounted the current Tab’s instance instead. This only overrides the initial drawing process
+/// without a headless rendering tree, and does not affect the native present or desktop synthesis.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3512,7 +3556,7 @@ fn tab_activation_without_pane_focus_projects_before_first_draw_when_contents_ar
                 window,
                 cx,
             ));
-            // 先让内容缓存切到 B，制造“缓存 current 但没有经过 pane 焦点同步”的状态。
+            // First, switch the content caching to mode B. This creates a state where the content is cached, but the synchronization has not been completed with the pane’s focus.
             root.reconcile_tab_tool_contents(window, cx);
             assert!(root.tab_tool_contents_are_current());
             assert_eq!(
@@ -3589,8 +3633,10 @@ fn tab_activation_without_pane_focus_projects_before_first_draw_when_contents_ar
     settle_split_fixture(&runtime, visual);
 }
 
-/// 真实 Root 投影把 SFTP 活动状态绑定到停靠可见性和窗口激活，而不是实体是否存在。
-/// 折叠或失焦时停用缓存的 SFTP 面板，恢复可见后重新激活同一实体，不重建或触发目录 I/O。
+/// The real Root projection binds the SFTP activity status to the visibility of the docked items
+/// and window activation, rather than the physical existence of these items. The cached SFTP panel
+/// is disabled when the items are folded or blurred. When they become visible again, the same items
+/// are re-activated, without any need for rehydration or triggering directory I/O operations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -3660,9 +3706,11 @@ fn sftp_panel_activity_tracks_dock_and_window_visibility(app: &mut TestAppContex
     );
 }
 
-/// SFTP 右栏回归需要真实 FilesPane；在隔离 Root 装配上注入内存文件/传输端口和本地初始端点，
-/// 让 `sftp_panel` 在构造期真实创建，而不是依赖插件门禁或事后补挂。
-/// 文件服务使用独立 runtime，调用方需在测试期间持有，避免队列 worker 随 fixture 提前销毁。
+/// For SFTP's right rail regression, a real FilesPane is required. Memory files and transmission
+/// ports should be injected into the isolated Root assembly, allowing `sftp_panel` to be truly
+/// created during construction, rather than relying on plugin gateways or post-fixation methods.
+/// The file service uses a separate runtime; the caller must hold it during testing to prevent
+/// queue workers from being destroyed prematurely along with the fixture.
 ///
 /// @author kongweiguang
 fn sftp_activity_fixture(
@@ -3687,7 +3735,7 @@ fn sftp_activity_fixture(
     (runtime, file_runtime, root, visual)
 }
 
-/// 真实 Root 的 fixture 初始化包含偏好与工作区回执；交替推进 GPUI 与 Tokio 后再断言。
+/// The initialization of the real Root fixture includes preferences and workspace notifications; after alternating between GPUI and Tokio, it is then asserted.
 ///
 /// @author kongweiguang
 fn settle_split_fixture(
@@ -3700,7 +3748,7 @@ fn settle_split_fixture(
     }
 }
 
-/// 绑定身份必须同时匹配会话、Tab 与 pane，右键工具上下文才不会落到别的分屏。
+/// Binding an identity must match the session, Tab, and pane simultaneously. Only then will the right-click context of the tool be applied to the correct split pane.
 ///
 /// @author kongweiguang
 fn split_binding(
@@ -3716,8 +3764,9 @@ fn split_binding(
     }
 }
 
-/// 输入 handler 安装会核对 binding 与命令上下文的三组身份一致；
-/// 这里只提供 let-else 校验所需的稳定内存值，不启动真实 shell。
+/// During the installation process, the handler will verify that the binding information matches
+/// the command context. Here, only the necessary stable memory values are provided for the
+/// “let-else” validation purposes; no actual shell is launched during this process.
 ///
 /// @author kongweiguang
 fn split_command_context(binding: &UiSessionBinding) -> TerminalCommandContext {
@@ -3738,7 +3787,7 @@ fn split_command_context(binding: &UiSessionBinding) -> TerminalCommandContext {
     }
 }
 
-/// 工作区快照使用用户可见本地 pane，恢复目标与 runtime 安装目标保持同一形态。
+/// The workspace snapshot uses a locally visible pane, ensuring that the recovery target remains in the same state as the runtime installation target.
 ///
 /// @author kongweiguang
 fn split_workspace_pane(id: PaneId) -> WorkspaceSessionPane {
@@ -3766,7 +3815,7 @@ fn split_workspace_pane(id: PaneId) -> WorkspaceSessionPane {
     }
 }
 
-/// 本地目标只需满足 runtime 的持久目标核对，测试不会向端口发起真实命令。
+/// The local target only needs to meet the requirements of the persistent target verification conducted during runtime. Tests will not actually send any commands to the port.
 ///
 /// @author kongweiguang
 fn split_session_target() -> SessionTarget {
@@ -3778,7 +3827,7 @@ fn split_session_target() -> SessionTarget {
     })
 }
 
-/// 实例、视图和测试观察点共享同一提交状态；render 只在真实挂载时采样宿主已接受的上下文。
+/// Instances, views, and test observation points share the same commit status; render only samples the context that the host has accepted during actual mounting.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -3787,31 +3836,33 @@ struct SplitFixtureState {
     committed_context: Mutex<Option<ToolContext>>,
     rendered_contexts: Mutex<Vec<Option<ToolContext>>>,
     committed_history: Mutex<Vec<ToolContext>>,
-    /// 每个 Tab 作用域实例只创建一次；切回旧 Tab 时用于识别实体是否被重建。
+    /// Each Tab scope instance is created only once. When switching back to the previous Tab, this mechanism is used to determine whether the entity has been recreated.
     created_views: Mutex<Vec<Entity<SplitFixtureView>>>,
-    /// 指定终端上的上下文回调必须失败，用来验证失败路径仍保持严格挂载门禁。
+    /// It is necessary for the context callback on the specified terminal to fail, to ensure that the failed path still adheres to strict mount gate regulations.
     fail_terminals: Mutex<Vec<UiSessionBinding>>,
     failed_contexts: Mutex<Vec<ToolContext>>,
-    /// 每次真实 context_changed 调用都记录，用来证明同代重复事件没有隐式重试。
+    /// Every call where the actual context changes is recorded, thereby proving that no implicit retries occur for duplicate events of the same generation.
     context_attempts: Mutex<Vec<ToolContext>>,
-    /// 每次真实 visibility_changed 调用记录目标、可见性和窗口活动状态。
+    /// Each time the `visibility_changed` event is triggered, it records the target, visibility, and window activity status.
     visibility_attempts: Mutex<Vec<(UiSessionBinding, bool, bool)>>,
-    /// 只让指定终端的下一次显隐回调失败，随后同一显式重试必须能成功恢复。
+    /// Only the next callback attempt for the specified terminal will succeed. Subsequent attempts must also be successful.
     fail_visibility_once: Mutex<Vec<UiSessionBinding>>,
 }
 
-/// 真实保留实体带有可观测正文；渲染计数用于区分“仍在元素树中”与上一帧快照残留。
+/// The snapshot retains the actual entities with observable text; the render count is used to distinguish between elements that are still in the element tree and those remnants from the previous snapshot.
 ///
 /// @author kongweiguang
 struct SplitFixtureView {
     state: Arc<SplitFixtureState>,
-    /// 每个 Tab 实例只观察自己收到的上下文，避免切回旧 Tab 时被另一实例的最后提交污染。
+    /// Each Tab instance only monitors the context related to itself, thereby avoiding contamination from the last submission made by other instances when switching back to the previous Tab.
     committed_context: Option<ToolContext>,
 }
 
 impl Render for SplitFixtureView {
-    /// 只有宿主实际包含该实体时才执行 render；未挂载期间不采样也不增加计数。
-    /// 这里读取的是该实例已成功提交的上下文，而不是当前 controller 或查询时刻的状态。
+    /// The render is only executed when the host actually contains that entity. During the period
+    /// when it is not mounted, neither sampling nor counting is performed. What is read here is the
+    /// context that has been successfully submitted by the instance, rather than the state of the
+    /// current controller or query moment.
     ///
     /// @author kongweiguang
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -3829,26 +3880,28 @@ impl Render for SplitFixtureView {
     }
 }
 
-/// Tab 作用域使 A/B 共享同一实例键；上下文变化必须通过 context_changed 更新目标。
+/// The Tab scope allows A and B to share the same instance key. Any changes in the context must be reflected by updating the target using the context_changed method.
 ///
 /// @author kongweiguang
 struct SplitFixtureInstance {
     view: Entity<SplitFixtureView>,
     state: Arc<SplitFixtureState>,
-    /// 记录插件已成功接受的终端；显隐失败时不能把它改成另一个目标。
+    /// The terminal that successfully received the record data has been identified. If there was a failure during the process, it cannot be reallocated to another target.
     binding: UiSessionBinding,
 }
 
 impl ToolInstance for SplitFixtureInstance {
-    /// 每帧借用同一实体句柄，验证宿主没有重建视图。
+    /// Each frame borrows the same entity handle to ensure that the host does not reconstruct the view.
     ///
     /// @author kongweiguang
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// 只有宿主接受的成功回调才更新视图可见的提交上下文；失败时保留旧状态，
-    /// 让宿主继续保持拒绝挂载，而不是让测试状态单方面宣称目标已切换。
+    /// Only the submission context that is successfully callbacked by the host will be updated to
+    /// be visible in the view. If it fails, the old state will be retained, allowing the host to
+    /// continue rejecting the mount, rather than having the test state unilaterally claim that the
+    /// target has been switched.
     ///
     /// @author kongweiguang
     fn context_changed(&mut self, context: &ToolContext, cx: &mut App) -> AppResult<()> {
@@ -3857,7 +3910,7 @@ impl ToolInstance for SplitFixtureInstance {
             .lock()
             .expect("context attempt lock")
             .push(context.clone());
-        // 指定终端返回失败，模拟插件拒绝切换；宿主不能因此回退到旧目标可用状态。
+        // The specified terminal returned an error, simulating a plugin refusal to switch; the host cannot fall back to the old target’s available state as a result.
         if self
             .state
             .fail_terminals
@@ -3893,8 +3946,9 @@ impl ToolInstance for SplitFixtureInstance {
         Ok(())
     }
 
-    /// 只消费一次失败注入；重复事件若没有重新发起回调，失败历史不会增长，
-    /// 而显式重试必须再次调用同一目标并在成功后恢复挂载。
+    /// Only one failed injection is consumed at a time. If the same event is repeated without
+    /// re-initigating the callback, the failure history will not increase. However, explicit
+    /// retries require calling the same target again and resuming the mount only after success.
     ///
     /// @author kongweiguang
     fn visibility_changed(
@@ -3926,7 +3980,7 @@ impl ToolInstance for SplitFixtureInstance {
         Ok(())
     }
 
-    /// 关闭回执立即完成，测试只覆盖挂载过渡不涉及资源回收时序。
+    /// Closing the receipt will complete the process immediately. The test only covers the mounting process, without involving resource reclaiming timing.
     ///
     /// @author kongweiguang
     fn begin_close(&mut self, _: Instant, _: &mut App) -> AppResult<ToolCloseFuture> {
@@ -3934,38 +3988,42 @@ impl ToolInstance for SplitFixtureInstance {
     }
 }
 
-/// 分屏用例与工厂共用的贡献身份；集中成常量避免目录声明与 `ToolFactory::tool_id`
-/// 两处字符串各自演化，注册门禁才能在同一次 `register` 中通过。
+/// The split pane use case shares the same contribution identity as the factory; centralizing it
+/// into a constant prevents the directory declaration and `ToolFactory::tool_id` from evolving
+/// separately. Only by registering through the gate can it be processed in the same `register`.
 ///
 /// @author kongweiguang
 const SPLIT_TOOL_ID: &str = "fixture.split-tool";
 
-/// Tab 用例的贡献身份，必须与 `Tab fixture` 目录声明和工厂返回值完全一致。
+/// The identity of the contributor for the use case must be completely consistent with the declaration in the `Tab fixture` directory and the factory return value.
 ///
 /// @author kongweiguang
 const TAB_TOOL_ID: &str = "fixture.tab-tool";
 
-/// 工厂保留创建出的实体句柄，测试可在切换帧强制其重绘并比较渲染计数。
+/// The factory retains the created entity handles. Testing can be performed by switching frames to force re-drawing and comparing the render counts.
 ///
 /// @author kongweiguang
 struct SplitFixtureFactory {
     state: Arc<SplitFixtureState>,
     created: Arc<Mutex<Option<Entity<SplitFixtureView>>>>,
-    /// 冻结目录与工厂必须使用同一贡献身份：`PluginTools::register` 只接受目录里已声明的
-    /// 工具，固定写死一个 id 会让 Tab 用例声明的 `fixture.tab-tool` 在注册阶段直接失败，
-    /// 测试就再也走不到投影断言。身份由用例显式传入，分屏与 Tab 用例各用自己的声明。
+    /// The freeze directory and the factory must use the same contribution identity:
+    /// `PluginTools::register`. Only tools explicitly declared in the directory are accepted.
+    /// Assigning a fixed ID will cause the `fixture.tab-tool` declared in the Tab use case to fail
+    /// during the registration process, preventing further testing from proceeding. The identity is
+    /// explicitly provided by the use case, and both split pane and Tab use cases use their own
+    /// declarations.
     tool_id: &'static str,
 }
 
 impl ToolFactory for SplitFixtureFactory {
-    /// 冻结目录与工厂使用同一稳定身份。
+    /// The frozen directory uses the same stable identity as the factory.
     ///
     /// @author kongweiguang
     fn tool_id(&self) -> &str {
         self.tool_id
     }
 
-    /// 使用真实 Kit 图标，使测试进入与普通插件工具相同的 Rail 宿主。
+    /// Use the real Kit icon to bring the test into the same Rail host as regular plugin tools.
     ///
     /// @author kongweiguang
     fn presentation(&self) -> ToolPresentation {
@@ -3976,15 +4034,17 @@ impl ToolFactory for SplitFixtureFactory {
         )
     }
 
-    /// 活动终端变化只在 Tab 作用域内更新同一实例，才能覆盖分屏切换路径。
+    /// Changes in active terminals only update the same instance within the Tab scope, allowing them to override the split pane switching path.
     ///
     /// @author kongweiguang
     fn scope(&self) -> ToolScope {
         ToolScope::Tab
     }
 
-    /// 创建时窗口已装配，实体将在后续整个分屏切换中保持同一身份。
-    /// 创建上下文即宿主首次接受的上下文，测试据此区分 A 与后续切换。
+    /// When created, the window is already assembled, and the entity will maintain its same
+    /// identity throughout all subsequent split pane transitions. The creation context refers to
+    /// the context that the host accepts for the first time. This can be used to distinguish
+    /// between A and subsequent transitions.
     ///
     /// @author kongweiguang
     fn create(
@@ -4019,7 +4079,7 @@ impl ToolFactory for SplitFixtureFactory {
     }
 }
 
-/// 回归验证：终端搜索经 Ctrl+F、右栏 ToggleSearch 及断线退回只读历史后均能稳定打开、接受输入并触发 Enter 搜索。
+/// Regression verification: The terminal can be opened stably using Ctrl+F, the right rail's ToggleSearch function, or by returning to the read-only history after disconnecting. It can also accept input and trigger a search with the Enter key.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4100,7 +4160,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
         window.draw(app).clear(app);
     });
 
-    // 1. 平台默认搜索快捷键（macOS 为 Cmd+F，Windows/Linux 为 Ctrl+F）打开搜索，首帧即可接收字符与 Enter。
+    // 1. The platform uses a default shortcut key for searching: on macOS, it’s Cmd+F; on Windows/Linux, it’s Ctrl+F. To initiate the search, simply press these keys, and the first frame will be displayed, allowing you to input characters or press Enter to complete the search.
     let search_shortcut = if cfg!(target_os = "macos") {
         "cmd-f"
     } else {
@@ -4176,7 +4236,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
         search_events.borrow()
     );
 
-    // 2. 右栏 ToggleSearch 统一经 Root 关闭并重新打开，不绕过 Root 状态协调。
+    // 2. The ToggleSearch function in the right rail is closed and reopened through the Root, without bypassing the Root's state coordination.
     visual.update(|window, app| {
         let tools = root.read(app).workspace_tools[&session].clone();
         root.update(app, |root, cx| {
@@ -4219,7 +4279,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
         "ToggleSearch must reopen search overlay via Root"
     );
 
-    // 关闭后再退回只读历史，立刻调用 KeybindingAction::TerminalSearch（中间不额外渲染工作台）。
+    // After closing, return to the read-only history, and immediately call KeybindingAction::TerminalSearch (without rendering the workbench in the process).
     visual.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("escape").unwrap(),
         is_held: false,
@@ -4261,7 +4321,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
     );
 }
 
-/// 回归验证：分屏中真实鼠标点击非聚焦 pane 搜索栏的 × 按钮不会抢走当前活跃 pane 的键盘焦点。
+/// Regression verification: In the split pane, clicking the × button on the search bar of a non-focus pane does not take away the keyboard focus from the currently active pane.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -4362,7 +4422,7 @@ fn closing_unfocused_split_pane_search_does_not_steal_active_pane_focus(app: &mu
         focus_a
     });
 
-    // 真实模拟鼠标点击 pane_b 搜索栏的 × 按钮，验证 MouseDown + MouseUp 全过程焦点始终留在 pane_a 且搜索栏已关闭。
+    // Simulate the actual click on the × button in the search bar of pane_b. Verify that during both MouseDown and MouseUp events, the focus remains on pane_a, and the search bar is closed.
     let close_bounds = visual
         .debug_bounds("terminal-search-close")
         .expect("pane_b search close button bounds");
@@ -4398,7 +4458,7 @@ fn closing_unfocused_split_pane_search_does_not_steal_active_pane_focus(app: &mu
     });
 }
 
-/// 上边停靠面板支持可见性判定与 Escape 精确关闭。
+/// The upper docking panel supports both visibility determination and precise closure via the “Escape” function.
 ///
 /// @author kongweiguang
 #[test]

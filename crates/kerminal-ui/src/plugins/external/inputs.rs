@@ -1,4 +1,4 @@
-//! 原生输入控件与绑定草稿；秘密只在控件和短生命周期 Vault 请求中出现。
+//! The native input controls and associated drafts are encrypted; the secrets are only stored in the controls and those with short-lived Vault requests.
 //!
 //! @author kongweiguang
 
@@ -31,36 +31,40 @@ use super::{
     view::{NativeViewProjection, display_value},
 };
 
-/// 运行时选项来自实例数据而非静态视图，因此必须在渲染前限制条数和单值大小，
-/// 避免插件用超大补丁撑爆下拉列表或把草稿写出协议允许的范围。
+/// The runtime options come from instance data, not static views. Therefore, it is necessary to
+/// limit the number of items and the size of individual values before rendering, to prevent plugins
+/// from overwhelming the drop-down list with overly large patches or exceeding the allowed range
+/// specified in the protocol.
 const MAX_RUNTIME_SELECT_OPTIONS: usize = 500;
 const MAX_RUNTIME_OPTION_LABEL_CHARS: usize = 512;
 const MAX_RUNTIME_OPTION_VALUE_BYTES: usize = 512;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct NativeChoice {
-    // 静态选项用位置字符串保证重复值也能分别选中；运行时选项直接保存原始值，
-    // 确认事件因此无需再按可能已经更新的选项表回查，避免使用过期的捕获索引。
+    // For static options, location strings are used to ensure that duplicate values can still be
+    // selected individually. For runtime options, the original values are directly saved. This
+    // eliminates the need to re-check the option list, which might have been updated since the last
+    // time the event was processed. This helps prevent the use of outdated capture indices.
     index: String,
     label: SharedString,
-    // 静态选项的 index 是位置序号，不参与搜索匹配；运行时选项的 index 是协议值（如 IP/主机 ID），参与搜索。
+    // The index of static options represents the position number, and does not participate in search matching. The index of runtime options represents protocol values (such as IP addresses/host IDs), and these values are used for search operations.
     match_value: bool,
 }
 
 impl SearchableListItem for NativeChoice {
     type Value = String;
 
-    /// 静态选项保留位置字符串，运行时选项就是协议值；确认事件无需按可变列表回查。
+    /// For static options, the position string is retained; for runtime options, it’s simply the protocol value. Confirmation events don’t require any further checking against the variable list.
     fn value(&self) -> &String {
         &self.index
     }
 
-    /// 标题只负责展示，协议 JSON 值由宿主保留。
+    /// The title is only for display purposes, and the JSON values of the protocol are retained by the host.
     fn title(&self) -> SharedString {
         self.label.clone()
     }
 
-    /// 支持多关键词不区分大小写搜索；运行时选项同时匹配展示文案与底层值（如主机名、IP、分组）。
+    /// Supports searching for multiple keywords without distinguishing between uppercase and lowercase characters. The runtime options can be used to match both the displayed description and the underlying values (such as host name, IP address, or group identifier).
     ///
     /// @author kongweiguang
     fn matches(&self, query: &str) -> bool {
@@ -72,23 +76,26 @@ impl SearchableListItem for NativeChoice {
     }
 }
 
-/// 控件同步需要同时借用 `fields` 和投影，因此按键查找做成自由函数，
-/// 让调用方显式只借用 `projection` 字段，避免再次借用整个渲染器。
+/// For control synchronization, it is necessary to borrow both `fields` and the rendering function.
+/// Therefore, the button search is implemented as a free function, allowing the caller to
+/// explicitly borrow only the `projection` field, thereby avoiding the need to borrow the entire
+/// renderer again.
 fn bound_value<'a>(projection: &'a NativeViewProjection, bind: &str) -> Option<&'a Value> {
     BindingPath::parse(bind)
         .ok()
         .and_then(|path| projection.state().value(&path))
 }
 
-/// 文本控件与选择控件共享同一展示格式，缺失值保持空串而非 `null` 文本。
+/// The Text Control and Selection Control share the same display format. Missing values are represented as empty strings, rather than `null` text.
 fn bound_text(projection: &NativeViewProjection, bind: &str) -> String {
     bound_value(projection, bind)
         .map(display_value)
         .unwrap_or_default()
 }
 
-/// 只在路径真实存在时替换为 null；父级不是对象或键缺失都保持原快照，
-/// 避免为了隐藏一个失效值而凭空制造字段。
+/// Only replace with null when the path actually exists. If the parent level is not an object or
+/// the key is missing, the original snapshot remains intact. This prevents the creation of
+/// unnecessary fields just to hide invalid values.
 fn null_out_path(root: &mut Value, segments: &[String]) {
     let Some((last, parents)) = segments.split_last() else {
         return;
@@ -136,21 +143,24 @@ pub(super) enum FieldControl {
     },
 }
 
-/// 静态选项在视图装载时冻结；运行时选项引用实例数据，补丁到达后必须重新投影，
-/// 但两者共用同一个 Select 实体以保留焦点和交互状态。
+/// Static options are frozen during view loading; runtime options refer to instance data. When
+/// patches are applied, the views need to be re-projected. However, both types of options share the
+/// same Select entity, allowing them to maintain their focus and interactivity states.
 pub(super) enum SelectSource {
     Static(Vec<SelectOption>),
     Runtime {
         binding: String,
         choices: Vec<NativeChoice>,
-        // 当前非空值无法在下拉候选中找到（包括候选缺失或暂时为空）时，
-        // 动作快照必须隐藏该值，避免提交用户已经看不见的旧值。
+        // When a non-empty value cannot be found in the dropdown candidates (including candidates
+        // that are missing or currently empty), the action snapshot must hide this value to prevent
+        // users from submitting old values that they can no longer see.
         stale: bool,
     },
 }
 
-/// 只接受显式的只读绑定；格式不符时回退普通文本输入，
-/// 避免因字段写错而丢失可编辑能力。
+/// Only explicit read-only bindings are accepted. If the format does not match, regular text input
+/// will be used as a fallback option, preventing the loss of editable capabilities due to incorrect
+/// field entries.
 /// @author kongweiguang
 fn runtime_select_binding(select_options: Option<&str>) -> Option<String> {
     let binding = select_options?.strip_prefix('$')?;
@@ -158,8 +168,9 @@ fn runtime_select_binding(select_options: Option<&str>) -> Option<String> {
     Some(binding.to_owned())
 }
 
-/// 运行时选项只接受 `{label, value}` 字符串对象；空值、重复值和超限项会被跳过，
-/// 不生成占位选项，也不把非字符串 JSON 隐式转成表单值。
+/// The runtime options only accept the `{label, value}` string object. Null values, duplicate
+/// values, and items exceeding the limit will be skipped. No placeholder options will be generated,
+/// and non-string JSON values will not be implicitly converted into form values.
 fn runtime_select_choices(value: Option<&Value>) -> Vec<NativeChoice> {
     let Some(rows) = value.and_then(Value::as_array) else {
         return Vec::new();
@@ -188,7 +199,7 @@ fn runtime_select_choices(value: Option<&Value>) -> Vec<NativeChoice> {
         .collect()
 }
 
-/// 窗口线程只保留写入、编辑与保存回执标志，不为比较回执再次保存秘密明文。
+/// The window thread only retains the flags related to writing, editing, and saving receipts. It does not save secret plaintext data for comparison purposes.
 #[derive(Default)]
 pub(super) struct SecretWriteState {
     pending: Cell<bool>,
@@ -197,7 +208,7 @@ pub(super) struct SecretWriteState {
 }
 
 impl SecretWriteState {
-    /// 同一输入只允许一个 Vault 写入，防止乱序回执覆盖较新的引用。
+    /// Only one vault can have write operations per input, to prevent outdated receipts from overwriting newer entries.
     fn begin(&self) -> bool {
         if self.pending.replace(true) {
             return false;
@@ -207,7 +218,7 @@ impl SecretWriteState {
         true
     }
 
-    /// 写入期间或保存之后发生的任何编辑都必须保留，并清除上次“已保存”提示。
+    /// Any edits made during the writing process or after saving must be retained, and the “Saved” notification should be cleared.
     fn edited(&self) {
         if self.pending.get() {
             self.changed.set(true);
@@ -215,25 +226,25 @@ impl SecretWriteState {
         self.saved.set(false);
     }
 
-    /// 回执结束门禁，并告知调用方是否仍可安全清空输入。
+    /// After the receipt is completed, the gate will be activated, and it will be informed to the caller whether it is still safe to clear the input.
     fn finish(&self) -> bool {
         self.pending.set(false);
         !self.changed.get()
     }
 
-    /// 在未发生后续编辑的情况下记录秘密已写入 Vault，向用户展示简明保存反馈。
+    /// If no further edits are performed, the secret will be recorded and stored in the vault, along with a simple feedback message for the user.
     ///
     /// @author kongweiguang
     fn mark_saved(&self) {
         self.saved.set(true);
     }
 
-    /// 关闭和动作需要等待 Vault 回执，避免使用未确认的引用。
+    /// Closing and performing actions requires waiting for the Vault to send a confirmation message. This helps prevent the use of unconfirmed references.
     pub(super) fn is_pending(&self) -> bool {
         self.pending.get()
     }
 
-    /// 刚完成保存且尚未再次编辑时返回 `true`。
+    /// Returning `true` after saving the data, without any further edits being made.
     ///
     /// @author kongweiguang
     pub(super) fn is_saved(&self) -> bool {
@@ -241,7 +252,7 @@ impl SecretWriteState {
     }
 }
 
-/// 各输入变体共享窗口实体构造，但仅携带各自声明的约束。
+/// All input variants share the same window entity structure, but each only carries those constraints that are explicitly stated for it.
 struct InputSpec<'a> {
     key: String,
     bind: &'a str,
@@ -252,13 +263,13 @@ struct InputSpec<'a> {
 }
 
 impl NativeRenderer {
-    /// 输入实体只在装载视图时创建，后续补丁不会重建焦点或撤销栈。
+    /// Entities are only created during the loading of views. Subsequent patches will not re-create the focus or undo the changes made earlier.
     pub(super) fn prepare_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.projection.view().root.clone();
         self.prepare_node_controls(&root, "root".into(), window, cx);
     }
 
-    /// 静态树使用结构路径稳定索引，重复绑定也保持各自的原生输入实体；动作扩展只传给选择控件。
+    /// The static tree uses structured path-based indexing; duplicate bindings are still maintained as their original entities. Action extensions are only passed to the control that selected them.
     fn prepare_node_controls(
         &mut self,
         node: &NativeNode,
@@ -459,8 +470,11 @@ impl NativeRenderer {
         }
     }
 
-    /// 静态和运行时选项共用可搜索 Select 实体；运行时源默认启用搜索，长静态列表自动启用搜索，
-    /// 确认事件直接携带真实值，避免补丁替换列表后仍按旧索引写回表单；只有成功更改才触发动作。
+    /// Both static and runtime options share the searchable “Select” entities. Search functionality
+    /// is enabled by default for runtime sources; long static lists also automatically enable
+    /// search. Confirmed events carry actual values, preventing the form from being rewritten based
+    /// on outdated index data after patch updates. Only actions are triggered if changes are
+    /// successful.
     ///
     /// @author kongweiguang
     fn add_select(
@@ -488,8 +502,10 @@ impl NativeRenderer {
         }
         let path = bind.to_owned();
         let node_key = key.clone();
-        // 静态选项在视图装载后不再变化，捕获其值到索引的映射是安全的；
-        // 运行时选项不捕获列表，确认值本身就是需要写回绑定的字符串。
+        // Static options remain unchanged after the view is loaded. It’s safe to capture the
+        // mapping between values and indices. On the other hand, runtime options do not store
+        // values in a list; instead, the actual value needs to be written back into the bound
+        // string.
         let static_values = match &source {
             SelectSource::Static(options) => Some(
                 options
@@ -512,8 +528,10 @@ impl NativeRenderer {
                         .and_then(|index| values.get(index))
                         .cloned(),
                     None => {
-                        // 确认时按当前列表核对，而不是相信装载时的索引；确认值有效
-                        // 同时解除补丁造成的不可用标记，让 Start 等动作恢复可用。
+                        // During confirmation, verify the values against the current list, rather
+                        // than relying on the indices used during loading. Once the confirmed
+                        // values are valid, any unavailability caused by patches will be resolved,
+                        // allowing actions like “Start” to function again.
                         let Some(FieldControl::Select {
                             source: SelectSource::Runtime { choices, stale, .. },
                             ..
@@ -554,7 +572,7 @@ impl NativeRenderer {
         );
     }
 
-    /// 静态选项的位置与文案只在视图或语言变化时重建，值和选中身份保持稳定。
+    /// The location of static options and related text is only reloaded when the view or language changes. The values and selected options remain unchanged.
     fn static_choices(&self, options: &[SelectOption]) -> Vec<NativeChoice> {
         options
             .iter()
@@ -567,8 +585,10 @@ impl NativeRenderer {
             .collect()
     }
 
-    /// 初始选中只接受当前控件能表达的值；运行时候选尚未返回时保持空选择，
-    /// 由后续补丁到达后的同步补齐，不能伪造当前值选项。
+    /// Initially, only the values that can be represented by the current control are accepted.
+    /// During operation, if no value has been returned yet, an empty selection is maintained. This
+    /// empty state will be filled in later through subsequent patches. It is not possible to
+    /// manipulate the current value options artificially.
     fn select_selection(&self, source: &SelectSource, bind: &str) -> Option<String> {
         let current = bound_value(&self.projection, bind);
         match source {
@@ -583,15 +603,17 @@ impl NativeRenderer {
         }
     }
 
-    /// 选项绑定只读取实例数据；缺失或类型错误时返回空列表，等待下一次补丁重试。
+    /// The option binding only reads instance data. If there are any missing or incorrect data entries, an empty list will be returned, and the system will wait for the next patch to try again.
     fn runtime_select_choices(&self, binding: &str) -> Vec<NativeChoice> {
         bound_value(&self.projection, binding)
             .map(|value| runtime_select_choices(Some(value)))
             .unwrap_or_default()
     }
 
-    /// 动作快照不得携带下拉里已经不可见的旧值；只把失效绑定投影为 null，
-    /// 其他字段和动作保持原样，避免一个失效下拉阻断停止、菜单等无关操作。
+    /// Snapshot should not carry old values that are no longer visible in the dropdown list. Only
+    /// the invalid bound values are set to null. Other fields and actions remain unchanged, to
+    /// avoid blocking unrelated operations such as stop or menu functions due to invalid dropdown
+    /// selections.
     pub(super) fn action_data(&self) -> Value {
         let mut data = self.projection.state().data().clone();
         for field in self.fields.values() {
@@ -608,8 +630,9 @@ impl NativeRenderer {
         data
     }
 
-    /// `requires_text` 等显式依赖只把失效下拉当成缺值，
-    /// 这样 Start 会被禁用，而其他没有声明依赖的动作继续可用。
+    /// Actions that explicitly depend on `requires_text` only consider invalid drop-down choices as
+    /// missing values. As a result, the “Start” action will be disabled, while other actions that
+    /// do not have any dependencies will remain available.
     pub(super) fn is_stale_runtime_binding(&self, bind: &str) -> bool {
         self.fields.values().any(|field| {
             matches!(
@@ -623,7 +646,7 @@ impl NativeRenderer {
         })
     }
 
-    /// 普通值直接更新草稿，数字仅在完整且满足边界时进入动作快照。
+    /// Normal values are directly updated to the draft state. Numbers only enter the action snapshot when they are complete and meet the required boundaries.
     fn add_input(&mut self, spec: InputSpec<'_>, window: &mut Window, cx: &mut Context<Self>) {
         let InputSpec {
             key,
@@ -651,7 +674,7 @@ impl NativeRenderer {
         });
         let path = bind.to_owned();
         let node_key = key.clone();
-        // 同一绑定可出现在多个节点；共享写入门禁避免这些入口互相覆盖。
+        // The same binding can exist in multiple nodes; sharing the write access to the gate helps prevent these entries from overlapping each other.
         let secret_write = secret.then(|| {
             self.fields
                 .values()
@@ -666,7 +689,7 @@ impl NativeRenderer {
                 .unwrap_or_else(|| Rc::new(SecretWriteState::default()))
         });
         let secret_events = secret_write.clone();
-        // 输入法确认键可能先结束组合再产生 Enter；在输入控件分发前记录这一拍。
+        // The input method’s confirmation key may first terminate the combination before generating the Enter key. This action should be recorded before the input control is distributed.
         let suppress_enter = Rc::new(Cell::new(false));
         let composition_input = state.clone();
         if on_submit.is_some() {
@@ -765,17 +788,17 @@ impl NativeRenderer {
         );
     }
 
-    /// 缺失值以空输入展示，不把 JSON null 当成文字写回。
+    /// Missing values are represented as empty strings. JSON’s null value is not treated as text and is not returned as such.
     pub(super) fn field_value(&self, bind: &str) -> Option<&Value> {
         bound_value(&self.projection, bind)
     }
 
-    /// 只格式化普通绑定；秘密输入禁止从数据快照回填。
+    /// Only regular bindings are formatted; secret inputs are prohibited from being restored from data snapshots.
     fn field_text(&self, bind: &str) -> String {
         bound_text(&self.projection, bind)
     }
 
-    /// 有效编辑进入既有工作区保存通知；秘密和无效输入不进入草稿快照，也不发额外 RPC。
+    /// Effective edits are saved to the existing workspace with notifications. Secret and invalid inputs do not become draft snapshots, nor are any additional RPC calls made.
     pub(super) fn edit_field(&mut self, bind: &str, value: Value, cx: &mut Context<Self>) {
         match BindingPath::parse(bind)
             .and_then(|path| self.projection.state_mut().edit(&path, value))
@@ -796,7 +819,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 显式采纳服务端最新值并同步对应控件与集合，同时清除本地校验错误。
+    /// Explicitly adopt the latest values from the server, synchronize them with corresponding controls and collections, and clear any local validation errors.
     ///
     /// @author kongweiguang
     pub(super) fn accept_remote_field(
@@ -816,7 +839,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 忽略新值冲突提示，保留当前本地草稿等待后续提交或手动覆盖。
+    /// Ignore any warnings regarding conflicts with new values. Keep the current local draft version until it can be submitted later, or manually overwritten.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_new_value_field(&mut self, bind: &str, cx: &mut Context<Self>) {
@@ -826,7 +849,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 只同步非秘密且当前没有无效输入的字段，避免后台补丁覆盖用户输入。
+    /// Only those fields that are not confidential and have no invalid values currently will be synchronized. This ensures that any backend patches do not overwrite the values entered by users.
     pub(super) fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in self.fields.values_mut() {
             match field {
@@ -877,9 +900,12 @@ impl NativeRenderer {
                         let next = bound_value(&self.projection, binding.as_str())
                             .map(|value| runtime_select_choices(Some(value)))
                             .unwrap_or_default();
-                        // 下拉只能表达候选中的字符串；当前值不是字符串，或非空字符串
-                        // 不在候选里（包括候选尚未返回或暂时为空）时，动作快照都不能
-                        // 继续带出这个看不见的值。null 和空串视为未选择。
+                        // The dropdown list can only display the strings that are candidates. If
+                        // the current value is not a string, or if the non-empty string is not
+                        // among the candidates (including cases where the candidates have not been
+                        // returned yet or are temporarily empty), then the action snapshot cannot
+                        // continue to show this invisible value. null and empty strings are
+                        // considered unselected.
                         let unrepresentable =
                             raw.is_some_and(|value| !value.is_null() && !value.is_string());
                         let current_value = current.as_deref().filter(|value| !value.is_empty());
@@ -888,8 +914,10 @@ impl NativeRenderer {
                         });
                         *stale = unrepresentable || (current_value.is_some() && !matched);
                         if next != *choices {
-                            // 先替换选项再按当前草稿值重选：值仍存在时保留选择，
-                            // 已被移除时只清空下拉显示，不丢弃用户尚未提交的草稿。
+                            // First, replace the current option, then select again using the current
+                            // draft value. If the value still exists, the selection will be retained;
+                            // if it has been removed, only the dropdown list will be cleared, and any
+                            // drafts that the user has not yet submitted will not be discarded.
                             *choices = next.clone();
                             state.update(cx, |state, cx| {
                                 state.set_items(SearchableVec::new(next), window, cx);
@@ -920,7 +948,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 语言变化只替换提示和选项文案，保留输入实体、选中值与草稿。
+    /// The language changes only involve replacing the prompts and option texts. The input values, selected items, and drafts remain unchanged.
     pub(super) fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in self.fields.values() {
             match field {
@@ -945,8 +973,10 @@ impl NativeRenderer {
                     source: SelectSource::Static(options),
                     ..
                 } => {
-                    // 静态选项文案来自本地化键，需要重建；运行时选项已经是插件给出的
-                    // 展示文本，语言切换后由图中的字段标签和无障碍名称更新。
+                    // Static option texts come from localized key values and need to be recreated.
+                    // Runtime options, on the other hand, are already provided by the plugin as
+                    // displayed text. After changing the language, these options will be updated
+                    // based on the field labels and accessibility names shown in the diagram.
                     let choices = self.static_choices(options);
                     let selected = state.read(cx).selected_value().cloned();
                     state.update(cx, |state, cx| {
@@ -962,8 +992,11 @@ impl NativeRenderer {
         self.sync_controls(window, cx);
     }
 
-    /// 明文只交给 Vault，成功后仅在同代次且输入未被再次改写时清空控件并提交新引用；
-    /// 在途修改或失败保留用户输入供重新保存，绝不以旧引用覆盖新输入。
+    /// The plaintext is only sent to the Vault. After successful completion, the control will be
+    /// cleared and a new reference will be submitted, provided that it comes from the same
+    /// generation and has not been rewritten. If there are any modifications or failures during the
+    /// process, the user input will be retained for re-save purposes. The old reference will never
+    /// be used to overwrite the newly entered information.
     ///
     /// @author kongweiguang
     pub(super) fn save_secret(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1012,7 +1045,7 @@ impl NativeRenderer {
                             write.mark_saved();
                             renderer.edit_field(&bind, Value::String(reference), cx);
                         } else {
-                            // 写入期间用户继续修改了输入框：放弃旧引用覆写，保留最新明文待用户再次保存。
+                            // During the writing process, the user continued to modify the input field. It is recommended to abandon the old references and keep the latest version of the text, so that it can be saved again by the user.
                             cx.notify();
                         }
                     }

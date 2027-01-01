@@ -1,4 +1,4 @@
-//! 多个业务入口共用的主机选择弹层与分组列表。
+//! The popover and grouping list are used to select hosts that are shared by multiple business entries.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use kerminal_domain::{
     workspace::SplitDirection,
 };
 
-/// 每行只携带调用方提供的 typed target，通用视图不读取凭据或发起连接。
+/// Each row only contains the typed target provided by the caller. The general view does not read credentials or establish connections.
 #[derive(Clone)]
 pub(crate) struct HostPickerOption<T> {
     pub(crate) key: SharedString,
@@ -37,14 +37,14 @@ pub(crate) struct HostPickerOption<T> {
     pub(crate) group_id: Option<String>,
 }
 
-/// 调用方按导航顺序传入分组，列表保持连接目录的排序。
+/// The caller should pass the groups in the order specified by the navigation system. The lists will be arranged in the same order as they are stored in the directory structure.
 #[derive(Clone)]
 pub(crate) struct HostPickerGroup {
     pub(crate) id: String,
     pub(crate) title: SharedString,
 }
 
-/// 状态由业务 owner 决定，重试仍由对应 owner 执行。
+/// The status is determined by the business owner. Retries are still handled by the respective owners.
 #[derive(Clone)]
 pub(crate) enum HostPickerListMessage {
     Loading(SharedString),
@@ -52,29 +52,29 @@ pub(crate) enum HostPickerListMessage {
     Empty(SharedString),
 }
 
-/// 多选列表交给业务 owner 的一行身份：分组行展开为该组当前可见的全部主机 key。
+/// The multi-choice list is presented in a row of identities assigned to the business owner. Each group is represented by a row of host keys that are currently visible within that group.
 ///
-/// 列表不保存业务勾选集，点击只解释成可应用的主机集合，避免把 SFTP 或标签创建的选择混在一起。
+/// The list does not save the selected services. Clicking on a certain option will only indicate the available hosts that can apply that service. This helps prevent confusion between hosts that support SFTP or those with certain tags.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HostPickerRowSelection {
     pub(crate) row_key: String,
     pub(crate) host_keys: Vec<String>,
-    /// 范围连选找不到旧锚点时，owner 应把当前行设为新锚点。
+    /// If no old anchor points can be found within the specified range, the owner should set the current row as the new anchor point.
     pub(crate) adopt_anchor: bool,
 }
 
-/// 行勾选与连选回调携带解析后的主机集合；类型别名避免多处重复书写闭包签名。
+/// Select and include the parsed list of hosts in the callback notifications. Using type aliases helps avoid repeated writing of closure signatures in different places.
 pub(crate) type HostPickerRowAction = dyn Fn(HostPickerRowSelection, &mut Window, &mut App);
 
-/// “打开所选”回调不携带目标，具体目标由 owner 重新核对。
+/// The “Open Selected” callback does not carry any target information. The specific target will be determined by the owner later.
 pub(crate) type HostPickerOpenSelectedAction = dyn Fn(&mut Window, &mut App);
 
-/// 勾选槽位自己的切换回调，必须与行主体动作隔离，避免勾选时同时打开。
+/// Select the callback function for switching between slots. This function must be separated from the main actions of the row, to prevent simultaneous activation during the switching process.
 pub(crate) type HostPickerToggleAction = dyn Fn(&mut Window, &mut App);
 
-/// 多选模式由 owner 提供当前勾选、锚点和三个动作；列表只负责命中与范围计算。
+/// In the multi-selection mode, the “owner” determines which items are selected, as well as the anchor points and other actions to be taken. The list simply responsible for determining which items match the criteria and performing the necessary calculations.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -86,7 +86,7 @@ pub(crate) struct HostPickerMultiSelect {
     pub(crate) on_open_selected: Rc<HostPickerOpenSelectedAction>,
 }
 
-/// 仅投影 Root 捕获的分屏请求，使相邻方向按钮不会共用错误的弹层状态。
+/// Only the split pane requests captured by Root are projected, ensuring that adjacent direction buttons do not share the same popover state.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -99,7 +99,7 @@ pub(crate) struct HostPickerPopoverRequest {
     pub(crate) generation: u64,
 }
 
-/// 主机选择弹层沿用业务 owner 的 typed list，并由 Kit Popover 管焦点和关闭。
+/// The selection of hosts for popovers follows the typed list of business owners, and is managed by Kit Popover, which also handles focusing and closing of popovers.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -109,7 +109,7 @@ pub(crate) struct HostPickerPopoverProjection {
     pub(crate) focus_handle: FocusHandle,
 }
 
-/// 键盘高亮按稳定 option key 保存，搜索变化时安全退回首个可见项。
+/// When the keyboard is highlighted, press the “Option” key to save the changes. If there are any changes during the search process, the system will safely revert back to the first visible item.
 ///
 /// @author kongweiguang
 pub(crate) struct HostPickerListKeyboardState {
@@ -124,7 +124,7 @@ enum HostPickerKeyAction {
     Ignore,
 }
 
-/// 把按键、当前高亮与 IME 组合状态规约成列表意图，组合输入期间保留方向键和回车给输入法。
+/// Combining the state of keys, current highlights, and the IME into a list format. During input, direction keys and Enter key functions will remain available for use by the input method.
 ///
 /// @author kongweiguang
 fn host_picker_key_action(
@@ -149,7 +149,7 @@ fn host_picker_key_action(
 }
 
 impl Default for HostPickerListKeyboardState {
-    /// 新列表从未选择状态开始，滚动句柄只服务当前弹层的可见范围。
+    /// The new list never starts in a selected state, and the scroll handle only serves the visible range of the current popover.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -162,7 +162,7 @@ impl Default for HostPickerListKeyboardState {
 
 type HostPickerSelect<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// 可搜索列表保留目标筛选与业务动作边界，统一复用视觉和键盘交互。
+/// The searchable list retains the boundary between target filtering and business-related actions, allowing for unified use of both visual and keyboard interactions.
 #[derive(IntoElement)]
 pub(crate) struct HostPickerList<T: Clone + 'static> {
     id: SharedString,
@@ -180,7 +180,7 @@ pub(crate) struct HostPickerList<T: Clone + 'static> {
 }
 
 impl<T: Clone + 'static> HostPickerList<T> {
-    /// 接收调用方提供的强类型投影，列表统一本地过滤但不接管业务动作。
+    /// It receives strongly typed projections provided by the calling party. The list is filtered locally, but no business operations are handled directly.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -204,7 +204,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         }
     }
 
-    /// 复用 owner 持有的输入实体，避免每帧重建焦点与输入法状态。
+    /// Reuse the input entities held by the “owner” to avoid the need for re-establishing the focus and input method state at each frame.
     ///
     /// @author kongweiguang
     pub(crate) fn search_input(mut self, input: gpui_kit::Entity<InputState>) -> Self {
@@ -212,7 +212,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 外部搜索框与结果列表共享键盘状态，但列表不重复挂载同一个输入实体。
+    /// The external search box and the result list share the keyboard state, but the list does not repeatedly mount the same input entity.
     ///
     /// @author kongweiguang
     pub(crate) fn external_search_input(
@@ -226,7 +226,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 列表内部对名称、协议、地址、分组名等全部摘要字段执行统一匹配。
+    /// Within the list, all summary fields such as name, protocol, address, and group name are matched together.
     ///
     /// @author kongweiguang
     pub(crate) fn query(mut self, query: impl Into<String>) -> Self {
@@ -234,7 +234,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 沿用调用方主机目录的分组顺序。
+    /// Adheres to the grouping order used by the calling host’s directory structure.
     ///
     /// @author kongweiguang
     pub(crate) fn groups(mut self, groups: Vec<HostPickerGroup>) -> Self {
@@ -242,7 +242,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 展示等待、失败或空结果状态，恢复动作仍由业务 owner 提供。
+    /// It displays states such as waiting, failure, or no results. The recovery actions are still determined by the business owner.
     ///
     /// @author kongweiguang
     pub(crate) fn message(mut self, message: HostPickerListMessage) -> Self {
@@ -250,7 +250,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 放入 SFTP 新建或重试等由业务 owner 持有的底部操作。
+    /// Click the bottom button to create a new SFTP account or attempt again. This action is controlled by the business owner.
     ///
     /// @author kongweiguang
     pub(crate) fn footer(mut self, footer: impl IntoElement) -> Self {
@@ -258,7 +258,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 使用 owner 当前从 Kit theme context 解析的令牌，RenderOnce 无需伪造窗口主题。
+    /// Using the token parsed by the owner from the Kit theme context, RenderOnce does not need to forge any window themes.
     ///
     /// @author kongweiguang
     pub(crate) fn theme(mut self, theme: ThemeTokens) -> Self {
@@ -266,7 +266,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 打开多选勾选、分组选择与“打开所选”入口；未设置时保持各入口原有的单击打开行为。
+    /// Click on the “Select Multiple Items”, “Group Selection” or “Open Selected Items” options. If these options are not set, the default behavior of clicking to open each item will still apply.
     ///
     /// @author kongweiguang
     pub(crate) fn multi_select(mut self, multi_select: HostPickerMultiSelect) -> Self {
@@ -274,7 +274,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
         self
     }
 
-    /// 保留选项顺序，并将已删除分组安全归入未分组区域。
+    /// Keep the order of options intact, and assign the deleted group data to the ungrouped area.
     ///
     /// @author kongweiguang
     fn grouped_options(&self) -> Vec<(String, SharedString, Vec<HostPickerOption<T>>)> {
@@ -282,8 +282,12 @@ impl<T: Clone + 'static> HostPickerList<T> {
     }
 }
 
-/// 结果列表与外置搜索框共用过滤和分组顺序，避免键盘选中与可见结果错位。
-/// 预解析查询词并单次 O(N) 按组归桶，避免大目录按键筛选退化为 O(G * N) 重复扫描与分配。
+/// The result list shares the same filtering and grouping mechanisms as the external search box,
+/// ensuring that the results selected through the keyboard match their order in the list. Query
+/// terms are processed in advance, and results are grouped and stored in buckets in a single
+/// operation, which avoids the need for complex filtering algorithms in large directories. This
+/// reduces the computational cost to O(N) per group, rather than the potentially expensive O(G * N)
+/// scenario due to repeated scanning and memory allocation.
 ///
 /// @author kongweiguang
 pub(crate) fn grouped_host_picker_options<T: Clone>(
@@ -331,9 +335,9 @@ pub(crate) fn grouped_host_picker_options<T: Clone>(
     result
 }
 
-/// 切换一组主机：整组已选时取消，否则补齐；主机行传入单个 key 即标准勾选切换。
+/// Switch a group of hosts: Cancel the selection for the entire group; otherwise, fill in the gaps. When a single key is entered in the host row, the selection will be switched accordingly.
 ///
-/// 分组行与主机行共用同一规则，勾选结果始终落在主机 key 上，打开时无需再判断“目录还是主机”。
+/// The rules for grouping rows and host rows are the same. The selected results will always be associated with the host key. There is no need to determine whether the result refers to a directory or a host when enabling this feature.
 ///
 /// @author kongweiguang
 pub(crate) fn toggled_host_keys(
@@ -354,9 +358,9 @@ pub(crate) fn toggled_host_keys(
     next
 }
 
-/// 按可见行顺序计算 Shift 连选；锚点已隐藏时退化为当前行，并让 owner 采用当前行为新锚点。
+/// Calculates the Shift consecutive selection based on the order of visible rows. When the anchor point is hidden, the process reverts to the current row, and the “owner” is set to use the current row as the new anchor point.
 ///
-/// 行序列由渲染同帧的过滤结果生成，因此搜索变化后不会把不可见主机偷偷加入选择。
+/// The row sequence is generated from the filtered results of rendering the same frame. Therefore, after searching for changes, invisible hosts will not be secretly added to the selection.
 ///
 /// @author kongweiguang
 pub(crate) fn host_picker_range_keys(
@@ -386,9 +390,9 @@ pub(crate) fn host_picker_range_keys(
     (keys, anchor_index.is_none())
 }
 
-/// 勾选槽位与行主体共享同一状态：分组部分选中显示减号，避免半选被误读为整组已选。
+/// Select the slots whose states are the same as those of the main row elements. Marking a minus sign next to some items prevents accidental selection of the entire group.
 ///
-/// 槽位自己截断点击冒泡，行主体的“打开”动作不会在勾选时被意外触发。
+/// The action of clicking on the slots will be triggered only when necessary. The “open” action of the rows will not be accidentally triggered when certain options are selected.
 ///
 /// @author kongweiguang
 fn host_picker_check_slot(
@@ -436,21 +440,21 @@ fn host_picker_check_slot(
         .into_any_element()
 }
 
-/// 外置输入框只拦截列表导航键；选择结果仍由业务 owner 执行。
+/// The external input field only intercepts the list navigation buttons; the selection of results is still determined by the business owner.
 pub(crate) enum HostPickerExternalKey<T> {
     Ignore,
     Handled,
     Select(T),
 }
 
-/// 搜索快照由调用方冻结，键盘选择与当前绘制的结果使用同一数据。
+/// The snapshot is frozen by the caller, and the data used in the keyboard selection matches that of the current rendering.
 pub(crate) struct HostPickerSearchProjection<'a, T> {
     pub(crate) options: &'a [HostPickerOption<T>],
     pub(crate) groups: &'a [HostPickerGroup],
     pub(crate) query: &'a str,
 }
 
-/// 与列表使用同一键盘状态、过滤规则和滚动行号，并保留中文输入法组合按键。
+/// Use the same keyboard layout, filtering rules, and scrolling behavior as the list. Also, keep the combination keys used for the Chinese input method intact.
 ///
 /// @author kongweiguang
 pub(crate) fn handle_external_host_picker_key<T: Clone>(
@@ -504,7 +508,7 @@ pub(crate) fn handle_external_host_picker_key<T: Clone>(
     }
 }
 
-/// 按预解析查询词匹配名称、目标摘要、稳定身份和分组标题，避免单次筛选反复分词与转小写。
+/// Match names, target summaries, stable identities, and group titles based on pre-defined query terms. This prevents unnecessary processing steps during filtering, such as tokenization and lowercase conversion.
 ///
 /// @author kongweiguang
 fn option_matches_terms<T>(
@@ -527,10 +531,14 @@ fn option_matches_terms<T>(
 }
 
 impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
-    /// 按活动应用主题渲染紧凑列表；缺省投影也保留用户色板，不从系统外观重建默认配色。
-    /// 捕获阶段先处理方向键与回车，避免输入控件的按键处理抢走列表导航。
-    /// 行的可访问选中状态与高亮样式共用同一状态，供辅助技术和绘制回归读取。
-    /// 已有候选刷新时将忙态留在搜索槽位，避免插入状态行改变键盘滚动索引与可见位置。
+    /// Render a compact list according to the active application theme; the default projection also
+    /// retains the user's color palette, without re-creating the default colors from the system
+    /// appearance. During the capture phase, focus is placed on handling direction keys and Enter
+    /// keys to prevent the button handling of input controls from interfering with list navigation.
+    /// The accessible selection state of rows shares the same style, facilitating access for
+    /// accessibility technologies and rendering regression reading. When there are already
+    /// candidate refreshes, the busy state is retained in the search slot, preventing changes in
+    /// the keyboard scroll index and visible position due to inserted state rows.
     ///
     /// @author kongweiguang
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -552,7 +560,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
             .iter()
             .filter(|option| selected_keys.contains(option.key.as_ref()))
             .count();
-        // 与下方绘制同帧生成可见行序列；搜索过滤后的范围连选不会包含已隐藏主机。
+        // Generates a visible sequence of rows at the same frame as the one drawn below. The filtered search results will not include hosts that have been hidden.
         let mut selection_rows: Vec<(String, Vec<String>)> = Vec::new();
         for (group_key, _, options) in &grouped {
             selection_rows.push((
@@ -605,7 +613,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
         let mut list_child_index = usize::from(has_message);
         let mut key_scroll_indices = Vec::with_capacity(visible_options.len());
         for (_, _, options) in &grouped {
-            list_child_index += 1; // 每个真实分组标题也是滚动容器的直接子项。
+            list_child_index += 1; // Each actual group title is also a direct child of the scrolling container.
             for _ in options {
                 key_scroll_indices.push(list_child_index);
                 list_child_index += 1;
@@ -670,7 +678,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
 
                 if !is_composing {
                     window.prevent_default();
-                    // 已勾选多个目标时，Ctrl+Enter 执行与搜索栏右侧按钮相同的批量打开。
+                    // When multiple targets are selected, pressing Ctrl+Enter will perform the same batch operation as the button on the right side of the search bar.
                     if window.modifiers().secondary(cx)
                         && confirm_selected_count > 0
                         && let Some(open_selected) = confirm_open_selected.as_ref()
@@ -683,13 +691,14 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
                         confirm_select(target, window, cx);
                     }
                 }
-                // 在 Input 的 Enter handler 之前截断动作，避免 PressEnter 与 Popover Confirm 继续传播；
-                // IME 组合时不选中目标，并保持弹层打开。
+                // Truncate the action before the Enter handler in Input, to prevent PressEnter and
+                // Popover Confirm from continuing to propagate. When the IME is combined, do not
+                // select the target, and keep the popover open.
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
-                // Ctrl+Space 勾选键盘高亮的主机；普通空格仍属于搜索输入，不能被列表抢走。
+                // Ctrl+Space will highlight the hosts that are entered via the keyboard. Regular spaces should still be used for searching, and they cannot be replaced by other entries in the list.
                 if event.keystroke.modifiers.secondary(cx)
                     && key == "space"
                     && let Some(toggle) = key_multi_toggle.as_ref()
@@ -751,7 +760,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
             && let Some(search_input) = self.search_input
         {
             let reduce_motion = cx.reduce_motion();
-            // 按钮槽位始终存在，勾选数量变化只改变标签与可用状态，搜索行不横向跳动。
+            // The button slots remain intact throughout. Changes in the number of selected items only affect the status of the labels, with the search rows remaining stationary.
             let open_selected_button = multi_open_selected.as_ref().map(|open_selected| {
                 let open_selected = Rc::clone(open_selected);
                 let count = selected_count;
@@ -936,7 +945,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
                 .text_color(theme.subtle)
                 .child(div().flex_1().min_w(px(0.)).truncate().child(title.clone()));
             if let Some(multi) = multi_select.as_ref() {
-                // 分组行是可勾选的“目录”：点击选中整组，Shift 连选与主机行共用同一范围规则。
+                // Grouped rows can be selected as “Directories”. Click to select an entire group. Using Shift key while selecting allows the same rules to apply to multiple rows.
                 let toggle = Rc::clone(&multi.on_toggle);
                 let range = Rc::clone(&multi.on_range);
                 let toggle_key = group_key.clone();
@@ -1113,7 +1122,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
                                 }
                                 return;
                             }
-                            // 已有勾选后单击行等同于勾选切换，避免用户以为在“多开”却只打开了当前行。
+                            // Clicking a row after it has been selected is equivalent to making the selection active. This prevents users from thinking that multiple instances are open when in fact only the current row is being displayed.
                             if event.modifiers().secondary(cx) || any_selected {
                                 toggle(
                                     HostPickerRowSelection {
@@ -1185,7 +1194,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
     }
 }
 
-/// 一个 picker 弹层的只读装配参数；将触发器几何、焦点和内容绑定到同一弹层请求。
+/// A read-only assembly parameter for the popover; binds the trigger geometry, focus, and content to the same popover request.
 ///
 /// @author kongweiguang
 pub(crate) struct HostPickerPopoverConfig<T, F, C> {
@@ -1199,8 +1208,10 @@ pub(crate) struct HostPickerPopoverConfig<T, F, C> {
     pub(crate) content: C,
 }
 
-/// 通过独立 trigger/content 锚定统一弹层，避免上下文菜单给图标按钮注入子节点改变尺寸。
-/// 调用方提供固定触发器样式，使弹层开关前后的锚点几何保持一致。
+/// By using independent triggers/content to anchor the popover, it is possible to avoid the
+/// situation where context menus add child nodes to the icon buttons, thereby changing their size.
+/// The caller provides a fixed trigger style, ensuring that the geometry of the anchors before and
+/// after the popover switch remains consistent.
 ///
 /// @author kongweiguang
 pub(crate) fn host_picker_popover<T, F, C, E>(config: HostPickerPopoverConfig<T, F, C>) -> Popover

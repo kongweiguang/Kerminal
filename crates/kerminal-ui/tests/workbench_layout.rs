@@ -1,4 +1,4 @@
-//! 工作台响应式预算的外部契约测试。
+//! Testing the external contract for a responsive budget on the workbench.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ mod workbench_layout;
 use kerminal_application::preferences::ToolRailToolId;
 use workbench_layout::{WorkbenchLayoutInput, resolve_workbench_layout};
 
-/// 正常窗口保留用户侧栏与右栏尺寸，并让中心终端使用产品最小可读宽度。
+/// The normal window retains the dimensions of both the user sidebar and the right rail, while ensuring that the central terminal uses the minimum readable width of the product.
 ///
 /// @author kongweiguang
 #[test]
@@ -43,7 +43,7 @@ fn expanded_layout_keeps_user_panel_widths_and_center_minimum() {
     assert_eq!(input.attached_dock_preferred_width, 420.0);
 }
 
-/// 左工具、主机侧栏、右 Dock 与底部工具同时打开时，抽屉投影使用最后活动工具而保留偏好输入。
+/// When the left-hand toolbar, the host sidebar, the right Dock, and the bottom tools are all open at the same time, the drawer will use the last active tool for projection purposes, thereby maintaining user preferences.
 ///
 /// @author kongweiguang
 #[test]
@@ -85,7 +85,7 @@ fn narrow_layout_projects_last_open_tool_without_mutating_preferences() {
     assert_eq!(input.open_tool_order, open_tools.as_slice());
 }
 
-/// 极窄窗口只压缩中心目标宽度，验证主机轨与固定区预算仍留出可见终端面积。
+/// The extremely narrow window only compresses the width of the central area. It’s ensured that there is still enough space for the host track and the fixed area, allowing visible areas to remain intact.
 ///
 /// @author kongweiguang
 #[test]
@@ -120,7 +120,7 @@ fn very_narrow_window_keeps_center_terminal_visible() {
     assert_eq!(plan.compact_drawer_left_inset, 8.0);
 }
 
-/// 右 Dock 的用户折叠偏好不应丢失其打开工具身份，紧凑抽屉仍可提供该面板的显式入口。
+/// Users who prefer to have their tools folded towards the right side of the dock should not lose their ability to access these tools when they need them. The compact drawer still provides an explicit way to access this panel.
 ///
 /// @author kongweiguang
 #[test]
@@ -157,7 +157,7 @@ fn compact_projection_keeps_collapsed_attached_tool_in_open_order() {
     assert_eq!(input.open_tool_order, open_tools.as_slice());
 }
 
-/// 短窗底部面板按 main 的 Shell 正文 55% 上限与终端预留空间取较小值。
+/// The bottom panel of the short window takes the smaller value between the 55% limit specified in the main Shell settings and the space reserved at the edge of the window.
 ///
 /// @author kongweiguang
 #[test]
@@ -191,7 +191,7 @@ fn short_window_caps_bottom_panel_before_terminal_area() {
     assert_eq!(plan.compact_active_tool, None);
 }
 
-/// 纵向预算不足时临时收起焦点工具，但 500px 高度本身不改变水平停靠布局或偏好。
+/// When there is a shortage in the vertical budget, the focus tool is temporarily hidden. However, the height of 500px itself does not affect the horizontal docking layout or preferences.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn short_window_projects_focused_tools_without_changing_user_collapse_state() {
     assert_eq!(input.reserved_vertical_height, 205.0);
 }
 
-/// 用户已折叠工具栏时仍按展开高度决定首击走临时抽屉，底部上限由 Shell 高度独立计算。
+/// Even when the user folds the toolbar, the temporary drawer still maintains its maximum height. The upper limit at the bottom of the drawer is calculated independently based on the height of the shell.
 ///
 /// @author kongweiguang
 #[test]
@@ -258,7 +258,7 @@ fn collapsed_tools_use_temporary_drawer_on_first_click_when_terminal_space_is_ti
     assert_eq!(input.focused_tools_expanded_height, 180.0);
 }
 
-/// 中心仍可容纳展开工具栏时，折叠态首次点击沿用用户开关，底部高度仍按 main 短窗上限计算。
+/// The center area is still sufficient to accommodate the toolbar when it is expanded. For the first click during the folded state, the user’s preference will still be applied; the height at the bottom remains determined by the upper limit of the main window.
 ///
 /// @author kongweiguang
 #[test]
@@ -290,7 +290,7 @@ fn collapsed_tools_keep_persistent_expand_path_when_terminal_space_is_available(
     assert_eq!(input.focused_tools_height, 0.0);
 }
 
-/// 用户手动收起左栏后，紧凑宽度预算不保留旧缩略轨，工具抽屉从正文内边距起绘。
+/// After the user manually hides the left sidebar, the compact width budget no longer retains the old thumbnail track. The tool drawer is now positioned at the border of the main content area.
 ///
 /// @author kongweiguang
 #[test]
@@ -323,7 +323,7 @@ fn manually_collapsed_sidebar_releases_width_from_compact_budget() {
     assert_eq!(plan.compact_drawer_left_inset, 8.0);
 }
 
-/// main 的紧凑布局断点按逻辑像素 900px 判定，并只影响窗口视图投影。
+/// The compact layout of the main element is determined based on a logical pixel threshold of 900px, and this setting only affects the window view projection.
 ///
 /// @author kongweiguang
 #[test]
@@ -353,7 +353,7 @@ fn compact_breakpoint_is_900_logical_pixels() {
     assert!(!resolve_workbench_layout(&input).compact_width);
 }
 
-/// 首次工具面板宽度保留 340–444px 的可读范围，窗口异常测量按零宽回退。
+/// The width of the first tool panel should be maintained within a readable range of 340–444px. Any abnormal measurements of the window should be reset to zero width as a fallback solution.
 ///
 /// @author kongweiguang
 #[test]
@@ -365,7 +365,7 @@ fn initial_tool_panel_width_clamps_default_size_and_ratio() {
     assert_eq!(workbench_layout::initial_tool_panel_width(f32::NAN), 340.0);
 }
 
-/// 右 pane 限宽按 main 总宽投影一次；左 pane 预算反向补回右侧 rail 后再扣终端最小宽。
+/// The right pane’s width is determined by projecting the main panel’s total width once. The left pane’s budget is adjusted accordingly, with any excess amount being carried over to the right-side rail. Finally, the minimum width required at the end of the panel is deducted from this amount.
 ///
 /// @author kongweiguang
 #[test]
@@ -395,7 +395,7 @@ fn attached_dock_budget_maps_main_total_through_rail_and_gutter_once() {
     assert_eq!(plan.left_tool_panel_max_width, 404.0);
 }
 
-/// main 总宽只减 Rail 得到 GPUI 内容宽，外框单独加入 gutter，确保最小值和往返映射一致。
+/// The total width of the main element is reduced by the width required for the Rail component to accommodate the GPUI content. A separate gutter is added around the outer border, ensuring that the minimum width remains consistent regardless of whether the element is used in one direction or both directions.
 ///
 /// @author kongweiguang
 #[test]
@@ -435,7 +435,7 @@ fn attached_dock_minimum_and_main_width_round_trip_keep_units_explicit() {
     }
 }
 
-/// 浮窗几何保留可见内边距，并把大窗尺寸限制在产品上限内。
+/// The floating window geometry retains the visible padding, and the size of the window is limited to within the upper boundary of the element.
 ///
 /// @author kongweiguang
 #[test]
@@ -463,7 +463,7 @@ fn floating_panel_geometry_applies_insets_and_size_caps() {
     );
 }
 
-/// 首次浮窗位置居中，恢复位置则夹紧到窗口可见范围以免标题栏移出工作区。
+/// The floating window is centered at the first position. When the position is restored, it will be clamped within the visible range of the window to prevent the title bar from leaving the workspace.
 ///
 /// @author kongweiguang
 #[test]
@@ -494,7 +494,7 @@ fn floating_panel_positions_center_and_clamp_inside_viewport() {
     );
 }
 
-/// 右侧工具轨清空隐藏后宽度归零，并将原 44px 预算完整归还紧凑中心与停靠面板上限。
+/// After the right-side toolbars are cleared and hidden, their width returns to zero. Additionally, the original budget of 44px is fully restored, allowing for a more compact layout of elements on the center panel and other relevant areas.
 ///
 /// @author kongweiguang
 #[test]
@@ -554,7 +554,7 @@ fn hidden_right_rail_reclaims_44px_width_for_center_and_dock() {
     );
 }
 
-/// 上边与下边面板同时打开时，高窗平分剩余垂直预算并保底终端 220px；矮窗自动降级为紧凑抽屉。
+/// When both the upper and lower panels are opened simultaneously, the tall window will divide the remaining vertical space evenly, with a minimum size of 220px. The short window will automatically transform into a compact drawer.
 ///
 /// @author kongweiguang
 #[test]
@@ -612,7 +612,7 @@ fn dual_top_and_bottom_panels_share_vertical_budget_and_fall_back_to_compact_dra
     assert_eq!(short.compact_active_tool, Some(ToolRailToolId::Ports));
 }
 
-/// 四条物理工具栏共享 IDEA 溢出切分规则，并按实时尺寸分别计算顶栏、左底栏与右轨槽位预算。
+/// The four physical toolbar buttons share the same IDEA fragmentation rules. The budgets for the top bar, left-bottom bar, and right slot are calculated separately based on actual dimensions.
 ///
 /// @author kongweiguang
 #[test]
@@ -630,7 +630,7 @@ fn toolbar_overflow_partition_and_four_bar_slot_budgets() {
         (&[][..], &[1, 2][..])
     );
 
-    // 顶栏左右分区：空间充足时全显，拥挤时双侧保底 1 槽按需比例分配，单空侧不占槽位。
+    // Top bar left/right sections: When there is sufficient space, both sections are displayed fully; in cases of overcrowding, one slot is allocated to each side proportionally. The empty sides do not occupy any slots at all.
     assert_eq!(
         workbench_layout::top_bar_toolbar_slot_budgets(1200.0, 166.0, 30.0, 0, 0),
         (0, 0)
@@ -648,7 +648,7 @@ fn toolbar_overflow_partition_and_four_bar_slot_budgets() {
         (0, 4)
     );
 
-    // 主机侧栏底栏：随侧栏宽动态收缩，双侧对称共享同一行总槽位，单侧为空时另一侧独享。
+    // Bottom bar of the sidebar: This section dynamically adjusts in size according to the width of the sidebar. Both sides share the same number of slots, with one side being available while the other side is exclusively used for certain purposes.
     assert_eq!(
         workbench_layout::left_bottom_toolbar_slot_budget(220.0, 14.0, 28.0, 4.0),
         6
@@ -674,7 +674,7 @@ fn toolbar_overflow_partition_and_four_bar_slot_budgets() {
     assert_eq!(lb_left + lb_right, 6);
     assert!(lb_left >= 1 && lb_right >= 1);
 
-    // 右工具轨：单区独占全高；双区超限时底区不超过 40% 且至少保底 1 槽。
+    // Right tool rail: Spares the entire height in a single area. When used in two areas, the bottom area should not exceed 40% of the total height, and at least one slot must be reserved.
     assert_eq!(
         workbench_layout::right_rail_toolbar_slot_budgets(600.0, 8.0, 32.0, 4.0, 8, 0),
         (8, 0)
@@ -684,8 +684,12 @@ fn toolbar_overflow_partition_and_four_bar_slot_budgets() {
     assert!(main_slots >= 1 && bottom_slots >= 1);
     assert!(bottom_slots <= main_slots);
 
-    // 临界高度回归：双区总高恰好等于 N 个按钮（未含 1px 分隔线与底区顶部间距）时必须少分 1 槽触发溢出，绝不截断最底图标。
-    // 4 个 32px 按钮 + 3 个 4px 间距 + 2*8px padding = 128 + 12 + 16 = 156px；双区再加 1px+4px 分隔线开销需 161px。
+    // Critical height regression: When the total height of the two regions exactly equals N buttons
+    // (without a 1px separator line and without any spacing from the top of the bottom region), one
+    // less slot must be used to trigger overflow. This ensures that the bottom icons are not
+    // truncated at all. 4 buttons of 32px each, plus 3 buttons with a 4px spacing between them,
+    // plus 2*8px padding = 128 + 12 + 16 = 156px. The additional cost of adding a 1px and 4px
+    // separator line in the two regions amounts to 161px.
     let (critical_main, critical_bottom) =
         workbench_layout::right_rail_toolbar_slot_budgets(156.0, 8.0, 32.0, 4.0, 3, 1);
     assert_eq!(critical_main + critical_bottom, 3);
@@ -695,7 +699,7 @@ fn toolbar_overflow_partition_and_four_bar_slot_budgets() {
     );
 }
 
-/// 单个上边或下边面板在极矮窗口（扣除标题栏与保留横幅后不足 180+220）也必须自动降级为紧凑抽屉。
+/// Even individual top or bottom panels in extremely small windows (less than 180+220 pixels, after removing the title bar and retaining the banner) will automatically be transformed into compact drawers.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 服务器资源明细页与进程排行页的折叠披露和结构化呈现。
+//! Collapsible disclosure and structured presentation for the server resource detail page and process ranking page.
 //!
 //! @author kongweiguang
 
@@ -39,7 +39,7 @@ use super::{server_segment_button, server_segment_height};
 
 const PROCESS_METRIC_COLUMN_WIDTH_PX: f32 = 64.0;
 
-/// 统一构建资源卡内折叠/展开触发按钮，共用紧凑高度与次要文字层级。
+/// Uniformly build the collapse/expand trigger buttons inside resource cards, sharing compact height and secondary text hierarchy.
 ///
 /// @author kongweiguang
 fn server_expand_toggle_button(
@@ -64,8 +64,8 @@ fn server_expand_toggle_button(
 }
 
 impl OperationsView {
-    /// 资源页按“CPU → 内存 → 磁盘 → 网络 → GPU/NPU”分级排序；有 GPU/NPU 设备时前置展示，
-    /// 无设备时沉底为单行摘要，CPU 核心与长网络列表支持原地折叠披露。
+    /// The resource page is ordered as "CPU → memory → disk → network → GPU/NPU"; GPU/NPU devices are presented upfront when present,
+    /// and sink to a single-line summary at the bottom when absent; CPU cores and long network lists support in-place collapsible disclosure.
     ///
     /// @author kongweiguang
     pub(super) fn render_server_resources(
@@ -104,7 +104,7 @@ impl OperationsView {
             .children(collapsed_accelerator_summary)
     }
 
-    /// 渲染 CPU 资源卡：总体水位、实时曲线、型号/核心/负载，以及默认折叠的各核心明细网格。
+    /// Render the CPU resource card: overall utilization, realtime curve, model/cores/load, plus the collapsed-by-default per-core detail grid.
     ///
     /// @author kongweiguang
     fn render_cpu_resource_card(
@@ -270,7 +270,7 @@ impl OperationsView {
         )
     }
 
-    /// 渲染内存资源卡：总体水位、实时曲线与可用/缓存/Swap 明细。
+    /// Render the memory resource card: overall utilization, realtime curve, and available/cached/swap details.
     ///
     /// @author kongweiguang
     fn render_memory_resource_card(
@@ -358,7 +358,7 @@ impl OperationsView {
         )
     }
 
-    /// 渲染磁盘/文件系统资源卡：接入“主要 / 全部”筛选过滤虚拟挂载，并展示水位进度条与等宽容量。
+    /// Render the disk/filesystem resource card: adopt the "Primary / All" filter to filter virtual mounts, showing utilization bars and fixed-width capacity values.
     ///
     /// @author kongweiguang
     fn render_disk_resource_card(
@@ -507,7 +507,7 @@ impl OperationsView {
         )
     }
 
-    /// 渲染网络接口资源卡：沿用主要/全部/虚拟筛选，超过 6 项时由 `server_net_expanded` 控制折叠展开。
+    /// Render the network interface resource card: keep the primary/all/virtual filter; beyond 6 items, collapse/expand is controlled by `server_net_expanded`.
     ///
     /// @author kongweiguang
     fn render_network_resource_card(
@@ -642,7 +642,7 @@ impl OperationsView {
         )
     }
 
-    /// 仅在探测到 GPU 设备时前置渲染详细 GPU 资源卡；存在历史采样时同时绘出真实趋势曲线。
+    /// Render the detailed GPU resource card upfront only when GPU devices are detected; draw the real trend curve as well when historical samples exist.
     ///
     /// @author kongweiguang
     fn render_active_gpu_card(
@@ -758,7 +758,7 @@ impl OperationsView {
         )
     }
 
-    /// 进程页先按当前选定列对全量进程排序再截断；默认 8 条，超过时允许展开至 25 条。
+    /// The process page sorts all processes by the currently selected column before truncating; 8 entries by default, expandable to 25 when more exist.
     ///
     /// @author kongweiguang
     pub(super) fn render_server_processes(
@@ -992,7 +992,7 @@ impl OperationsView {
     }
 }
 
-/// 仅在探测到 NPU 设备时前置渲染加速卡明细，使用语义字号与等宽数值对齐。
+/// Render accelerator card details upfront only when NPU devices are detected, using semantic font sizes and fixed-width numeric alignment.
 ///
 /// @author kongweiguang
 fn render_active_npu_card(
@@ -1104,7 +1104,7 @@ fn render_active_npu_card(
     )
 }
 
-/// 无 GPU/NPU 设备时沉底渲染为单行静默摘要，不以高空卡占用资源页首屏空间。
+/// Without GPU/NPU devices, render a single-line quiet summary at the bottom instead of a tall card occupying the resource page's first screen.
 ///
 /// @author kongweiguang
 fn render_collapsed_accelerator_summary(
@@ -1185,7 +1185,7 @@ fn render_collapsed_accelerator_summary(
         )
 }
 
-/// 资源卡共享单层轻边框、语义图标色与等宽右对齐尾值，不重复套框或叠阴影。
+/// Resource cards share a single light border layer, semantic icon colors, and fixed-width right-aligned trailing values, without nested frames or stacked shadows.
 ///
 /// @author kongweiguang
 pub(super) fn server_resource_card(
@@ -1254,7 +1254,7 @@ pub(super) fn server_resource_card(
         .child(body)
 }
 
-/// 信息行让标签保持自然宽度、值列弹性右对齐截断并附 Tooltip，末行不绘制多余底边线。
+/// Info rows keep labels at natural width, the value column flexes right-aligned with truncation and a tooltip, and the last row draws no extra bottom hairline.
 ///
 /// @author kongweiguang
 pub(super) fn server_resource_line(
@@ -1302,7 +1302,7 @@ pub(super) fn server_resource_line(
         )
 }
 
-/// 空状态保留采样结果或失败原因，不把“尚未返回”误画成零值。
+/// Empty state preserves the sample result or failure reason, never painting "not yet returned" as a zero value.
 ///
 /// @author kongweiguang
 fn server_resource_empty_state(message: String, theme: ThemeTokens) -> impl IntoElement {

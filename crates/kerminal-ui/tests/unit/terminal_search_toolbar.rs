@@ -1,4 +1,4 @@
-//! 终端搜索导航刷新与结果索引环绕行为测试。
+//! Testing aspects such as terminal search functionality, navigation refresh rates, and the behavior of results indexing when displayed around the edges of the screen.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use super::{
     next_search_match_index, should_submit_before_navigation, submitted_search_refresh_request,
 };
 
-/// Next/Prev 在旧结果边界环绕，并把已经失效的本地索引夹到可用范围。
+/// Next/Prev buttons are arranged around the boundary of old results. This helps to place any no longer valid local indexes within the available range.
 ///
 /// @author kongweiguang
 #[test]
@@ -17,7 +17,7 @@ fn search_navigation_wraps_and_clamps_its_target_index() {
     assert_eq!(next_search_match_index(Some(0), 0, false), None);
 }
 
-/// 已提交查询若为零命中，后续 Enter 会启动新扫描而不是永久停留在空结果。
+/// If the submitted query results in zero hits, pressing Enter will trigger a new scan instead of leaving the application stuck with no results.
 ///
 /// @author kongweiguang
 #[test]
@@ -27,7 +27,7 @@ fn unchanged_zero_match_query_can_be_resubmitted() {
     assert!(should_submit_before_navigation(Some(7), 8, 1));
 }
 
-/// 视图 revision 刷新复用最后提交的查询选项和当前位置；草稿或未提交输入不会启动重搜。
+/// The view uses the query options and current state saved last time during the refresh process. Inputs that are still in draft or not yet submitted will not trigger a new search.
 ///
 /// @author kongweiguang
 #[test]
@@ -54,7 +54,7 @@ fn view_revision_refresh_preserves_submitted_query_options_and_selected_match() 
     );
 }
 
-/// GPUI 搜索视图的集成夹具只替代 Root 的异步服务边界；子实体订阅和结果绘制仍走生产代码。
+/// The integrated fixture in the GPUI search view only replaces the asynchronous service boundaries of Root; subscription to sub-entities and result rendering continue to be handled by the main code.
 ///
 /// @author kongweiguang
 #[cfg(test)]
@@ -94,14 +94,14 @@ mod accepted_revision_gpui {
             Self::with_binding(session_id.clone(), Some(session_id), window, cx)
         }
 
-        /// 构造可模拟 Agent 初始无目标的真实工具视图，同时保留后续绑定所需的会话身份。
+        /// Construct a real tool view that can simulate the initial state of an agent without any targets, while retaining the session identity required for subsequent bindings.
         ///
         /// @author kongweiguang
         fn new_unbound(window: &mut Window, cx: &mut Context<Self>) -> Self {
             Self::with_binding(SessionId::new(), None, window, cx)
         }
 
-        /// 让夹具保留同一事件订阅，只替换工具视图的初始 binding 状态以复现目标恢复流程。
+        /// Let the fixture maintain the same event subscriptions. Only the initial binding state of the tool view needs to be replaced, in order to replicate the desired recovery process.
         ///
         /// @author kongweiguang
         fn with_binding(
@@ -145,7 +145,7 @@ mod accepted_revision_gpui {
         fixture_with_binding(cx, true)
     }
 
-    /// 以无 session 的生产视图起步，覆盖 Agent 创建后目标稍晚绑定的生命周期。
+    /// Starting from the production view without any sessions, this approach covers the entire lifecycle of objects—from when the agent is created until the target object is successfully bound to it.
     ///
     /// @author kongweiguang
     fn unbound_fixture(
@@ -154,7 +154,7 @@ mod accepted_revision_gpui {
         fixture_with_binding(cx, false)
     }
 
-    /// 同一绘制与订阅路径仅切换初始 binding，避免用简化 mock 掩盖 request-id 接线问题。
+    /// The same rendering and subscription path only require a change in the initial binding. This avoids using simplified mockups to conceal issues related to request-id formatting.
     ///
     /// @author kongweiguang
     fn fixture_with_binding(
@@ -183,7 +183,7 @@ mod accepted_revision_gpui {
         (harness, visual)
     }
 
-    /// 只推进 GPUI 虚拟时钟，验证搜索防抖和异步事件的真实边界而不等待墙钟。
+    /// Only advance the GPUI virtual clock, and verify the true boundaries of debounce and asynchronous events without waiting for the wall clock.
     ///
     /// @author kongweiguang
     fn advance(cx: &mut VisualTestContext, duration: Duration) {
@@ -241,7 +241,7 @@ mod accepted_revision_gpui {
         cx.run_until_parked();
     }
 
-    /// 通过真实 InputState 编辑但不触发 Enter，确保测试经过预览防抖而非直接提交捷径。
+    /// By editing with the real InputState without triggering the Enter key, it ensures that the test goes through the preview debounce process instead of directly submitting the shortcut.
     ///
     /// @author kongweiguang
     fn edit_query(
@@ -259,7 +259,7 @@ mod accepted_revision_gpui {
         cx.run_until_parked();
     }
 
-    /// 保持绝对命中坐标稳定，以隔离尺寸和修订变化对搜索预览的影响。
+    /// Maintain the absolute stability of the hit coordinates, to minimize the impact of size and revision changes on the search preview.
     ///
     /// @author kongweiguang
     fn snapshot(session_id: &SessionId, revision: u64, size: TerminalSize) -> RenderSnapshot {
@@ -318,7 +318,7 @@ mod accepted_revision_gpui {
         }
     }
 
-    /// Agent 初始无 session 时挂起后再绑定，预览事件必须仍通过 view 的精确 request-id 门禁。
+    /// When the agent has no session initially, it needs to be suspended before binding. The preview event must still be processed through the precise request-id of the view.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -405,7 +405,7 @@ mod accepted_revision_gpui {
         );
     }
 
-    /// 已绑定 pane 挂起会同步推进视图门禁；旧回执在恢复后的新请求期间不得清除忙碌态。
+    /// The bound pane will be suspended, and the view gate will be synchronized accordingly. Old receipts cannot become busy during the period when new requests are processed after the recovery.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -473,7 +473,7 @@ mod accepted_revision_gpui {
         });
     }
 
-    /// 同一 app update 内挂起旧 session 并切换目标；异步旧 Clear 和旧结果都不能错位或污染新搜索。
+    /// The old session is suspended within the same app update, and the target is switched accordingly. Both the old results and the old data cannot interfere with the new search results.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -497,7 +497,7 @@ mod accepted_revision_gpui {
         let (old_request_id, old_request) = latest_search_submission(&harness, cx);
         assert_eq!(old_request.query, "old-target");
 
-        // 两个运行态变更处于同一个 Entity update，中间刻意不排空排队的旧 session Clear。
+        // Both state changes occurred during the same entity update process. It was deliberately not done to clear those old sessions that were waiting in the queue.
         cx.update(|window, app| {
             tools.update(app, |tools, cx| {
                 assert!(tools.set_search_suspended(true, cx));
@@ -717,7 +717,7 @@ mod accepted_revision_gpui {
         );
         assert!(cx.update(|_, app| { tools.read(app).render_overlays(&old_snapshot).is_empty() }));
     }
-    /// 引擎与 UI 共用会话身份；真实 VT 行证据用于跨输出 revision 保留命中并拒绝被覆写的行。
+    /// The engine and UI share the same session identity; real VT row evidence is used to retain the rows that are hit across different output revisions, while rejecting those rows that have been overwritten.
     ///
     /// @author kongweiguang
     fn engine_with_searchable_output(session_id: &SessionId) -> TerminalEngine {
@@ -728,7 +728,7 @@ mod accepted_revision_gpui {
         engine
     }
 
-    /// 从真实子控件事件链取最近提交的查询，忽略输入编辑或关闭时伴随的 Clear/Close 事件。
+    /// Extract the most recently submitted query from the real-time sub-control events. Ignore the Clear/Close events that occur during input editing or closing processes.
     ///
     /// @author kongweiguang
     fn latest_search_submission(
@@ -755,7 +755,7 @@ mod accepted_revision_gpui {
         })
     }
 
-    /// 按 overlay 类型和精确 cell 范围检查 Canvas 实际消费的数据，不依赖主题颜色取值。
+    /// Check the actual data consumed by the Canvas, based on the type of overlay and the precise cell boundaries. This method does not depend on the theme’s color values.
     ///
     /// @author kongweiguang
     fn active_search_range(overlays: &[TerminalCellOverlay]) -> Option<Range<TerminalPoint>> {
@@ -765,7 +765,7 @@ mod accepted_revision_gpui {
             .map(|overlay| overlay.range.clone())
     }
 
-    /// 串联真实引擎输出、搜索投影、GPUI 事件、结果回投和 Canvas overlay；新查询、关闭及覆写行均验证缓存失效。
+    /// It includes the output from real-time engines, search results, GPUI events, feedback to users, and Canvas overlays. All operations such as creating new queries, closing existing ones, and overwriting data will trigger the invalidation of cache entries.
     ///
     /// @author kongweiguang
     #[gpui::test]
@@ -822,7 +822,7 @@ mod accepted_revision_gpui {
             Some(needle_result.matches[0].range.clone())
         );
 
-        // 在其他行写入会推进 render revision，但搜索行证据不变；命中应重新投影并保留。
+        // Writing in other rows will update the render version, but the evidence for the searched row remains unchanged. If the row is matched, it should be reprojected and retained.
         engine.process_output(b"\x1b[5;1Htail");
         let stable_row_snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
         assert_ne!(original_snapshot.revision, stable_row_snapshot.revision);
@@ -840,7 +840,7 @@ mod accepted_revision_gpui {
             Some(stable_projection[0].1.range.clone())
         );
 
-        // 新查询结果尚未返回时，先使旧结果及缓存失效；即使 Canvas 重绘同一快照也不能复用旧高亮。
+        // When the new query results have not been returned yet, it is necessary to invalidate the old results and cache. Even if the Canvas redraws the same snapshot, the old highlights cannot be reused.
         cx.update(|_, app| {
             let toolbar = toolbar.read(app);
             assert!(
@@ -888,7 +888,7 @@ mod accepted_revision_gpui {
             Some(fresh_result.matches[0].range.clone())
         );
 
-        // 关闭操作经过真实工具栏事件订阅；已有投影缓存也必须先清除，再绘制同一快照。
+        // The closing operation is triggered by real toolbar events. Any existing projection caches must be cleared before drawing the same snapshot again.
         cx.update(|window, app| {
             toolbar.update(app, |toolbar, cx| toolbar.close(false, window, cx));
         });
@@ -900,7 +900,7 @@ mod accepted_revision_gpui {
                 .is_empty()
         }));
 
-        // 重开搜索并重新查询原文本，再用 VT 覆写对应行；旧结果仍在视图时，变化的行证据也必须阻止旧高亮。
+        // Reopen the search, re-question the original text, and use VT to overwrite the corresponding rows. If old results still appear in the view, the changed rows must also be prevented from being highlighted again.
         cx.update(|window, app| {
             tools.update(app, |tools, cx| {
                 assert!(tools.open_search_for(&session_id, window, cx));

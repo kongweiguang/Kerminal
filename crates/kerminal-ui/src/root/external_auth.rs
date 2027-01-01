@@ -1,4 +1,4 @@
-//! 临时外部 SSH 的认证回执与同 pane 密码重试；不持久化目标或凭据。
+//! Temporary external SSH authentication responses and password attempts are processed within the same pane. Targets or credentials are not persisted.
 //!
 //! @author kongweiguang
 
@@ -14,13 +14,13 @@ use super::{
     workspace_runtime::RuntimePanePhase,
 };
 
-/// 仅初次连接或用户明确提交密码的尝试持有目标；回执消费它，普通重连不获得提示资格。
+/// Only the first connection or attempts by users to submit passwords will be considered valid. Reconnects without such attempts will not be recognized as valid connections.
 pub(super) struct ExternalSshAttempt {
     pub(super) target: ExternalRoutedTarget,
     pub(super) generation: u64,
 }
 
-/// 密码提示只需冻结目标身份和 pane 代次；秘密与 lease 由既有 ConnectionsPanel 管理。
+/// The password prompt only requires freezing the target identity and generation. Secrets and leases are managed by the existing ConnectionsPanel.
 pub(super) struct ExternalPasswordRetryTicket {
     host_id: HostId,
     pane_id: PaneId,
@@ -28,7 +28,7 @@ pub(super) struct ExternalPasswordRetryTicket {
 }
 
 impl RootView {
-    /// 显式取消只使同一临时主机的重试票据失效；密码提交后的连接准备不是取消信号。
+    /// Explicit cancellation only invalidates the retry tickets of the same temporary host; connection preparation after password submission is not considered a cancellation signal.
     ///
     /// @author kongweiguang
     pub(super) fn cancel_external_password_retry(&mut self, host_id: &HostId) {
@@ -41,7 +41,7 @@ impl RootView {
         }
     }
 
-    /// 只有同代获准的认证尝试失败且资源已收回时才提供密码输入；其它失败保留原分类和重试路径。
+    /// Password input is only provided when attempts at authentication fail and resources are recovered from the system. Other failures remain in their original categories, and will be retried later.
     ///
     /// @author kongweiguang
     pub(super) fn offer_external_password_retry(
@@ -101,7 +101,7 @@ impl RootView {
         }
     }
 
-    /// 多个外部连接失败时串行使用已有模态；旧 pane 关闭或换代即释放排队目标。
+    /// If multiple external connections fail, the existing mode will be used in a serial manner. The old panel will be closed, and any pending tasks will be released accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn resume_queued_external_password_offer(&mut self, cx: &mut Context<Self>) {
@@ -138,7 +138,7 @@ impl RootView {
         }
     }
 
-    /// 提交密码后只重试原失败 pane；原 pane 已关闭、重连或换代时消费回执并显示取消，绝不新建其它目标。
+    /// After submitting the password, only the originally failed pane will be retried. If the original pane is closed, reconnection occurs, or a replacement is made, the receipt will be displayed as canceled. No other targets will be created.
     ///
     /// @author kongweiguang
     pub(super) fn resume_external_password_retry(
@@ -180,7 +180,7 @@ impl RootView {
             }
         };
         let (generation, cancellation) = self.begin_workspace_restore(&ticket.pane_id);
-        // 当前 ticket 只能来自已验证的直连 SSH agent 回退；恢复内部提示资格不表示允许自动连接。
+        // The current ticket can only come from the fallback version that has been verified and directly connected to the SSH agent. Recovering the internal prompt status does not mean that automatic connection is allowed.
         let mut retry_target = target.clone();
         retry_target.password_retry_available = true;
         self.external_ssh_attempts.insert(
@@ -214,7 +214,7 @@ impl RootView {
     }
 }
 
-/// 根据稳定错误码决定是否请求交互；网络失败、清理未完成与显式私钥均不能隐式改变认证方式。
+/// The decision to request interaction is based on the stability of the error code. Network failures, incomplete cleanup processes, and the presence of explicit private keys cannot be used to implicitly change the authentication method.
 ///
 /// @author kongweiguang
 fn should_offer_password_retry(

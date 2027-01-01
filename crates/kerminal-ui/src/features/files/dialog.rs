@@ -1,4 +1,4 @@
-//! 紧凑文件栏的名称、权限和删除弹框；操作数据仍由 FilesPane 与 FileService 持有。
+//! The name, permissions, and deletion dialog for the compact file panel are managed by FilesPane and FileService. The actual data manipulation is still handled by these components.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use crate::{locale, theme::ThemeTokens};
 
 use super::{FileTargetNameState, FilesPane, NameAction, TransferConflictKind};
 
-/// 展示值使用可读名称，完整身份留给提示；两者都来自同一个已冻结端点。
+/// The displayed values are presented with readable names, while the full identity information is kept as a hint. Both of these values come from the same frozen endpoint.
 struct TransferConflictPreview {
     source: (String, String),
     destination: (String, String),
@@ -28,7 +28,7 @@ struct TransferConflictPreview {
 }
 
 impl FilesPane {
-    /// 文件弹框沿用 main SFTP `max-w-xl` 的 576 逻辑像素上限，由 Root 外框负责表面样式。
+    /// The file dialog box follows the same 576 logical pixels limit as used in the main SFTP `max-w-xl` interface. The surface styling is handled by the root frame.
     ///
     /// @author kongweiguang
     pub(crate) fn global_dialog_max_width(&self) -> f32 {
@@ -39,8 +39,11 @@ impl FilesPane {
         }
     }
 
-    /// 新建目录、重命名、权限编辑、删除确认与传输冲突在右栏与传输台统一走 Root 模态弹框，
-    /// 避免宽工作台残留独立底栏导致双套交互或空态泄漏多余分隔线。
+    /// When creating new directories, renaming, editing permissions, confirming deletions, and
+    /// handling transmission conflicts, the process should be conducted through the Root modal
+    /// dialog in the right rail, rather than on the transmission interface. This ensures that there
+    /// are no independent bottom bars left over from the wide workspace, thereby avoiding double
+    /// interactions or leaking excess separator lines during operations.
     ///
     /// @author kongweiguang
     pub(crate) fn pending_global_dialog(&self) -> bool {
@@ -50,7 +53,7 @@ impl FilesPane {
             || self.name_action.is_some()
     }
 
-    /// main 默认先聚焦标题栏关闭按钮；显式持有同一句柄，避免依赖 Button 内部嵌套元素键。
+    /// The main handle is initially focused on the title bar close button. Explicitly holding the same handle prevents reliance on nested elements within the Button component.
     ///
     /// @author kongweiguang
     pub(crate) fn global_dialog_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
@@ -59,7 +62,7 @@ impl FilesPane {
             .clone()
     }
 
-    /// 在同一根遮罩中渲染文件弹框；冲突预览仅取预检确认的请求，不改变冻结计划。
+    /// The render dialog box is displayed within the same mask. The conflicting preview only includes requests that have been confirmed by pre-checking, without affecting the frozen plans.
     ///
     /// @author kongweiguang
     pub(crate) fn render_global_dialog(
@@ -107,7 +110,7 @@ impl FilesPane {
             })
     }
 
-    /// 关闭弹框只撤销尚未提交的表单或删除确认；已提交的文件请求继续由应用层完成。
+    /// Closing the pop-up window will only cancel those forms that have not been submitted yet, or delete those with confirmation processes still in progress. Files that have already been submitted will continue to be processed at the application level.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_global_dialog(&mut self, cx: &mut Context<Self>) {
@@ -135,7 +138,7 @@ impl FilesPane {
         }
     }
 
-    /// 确认入口复用原文件操作校验；权限表单在选择目标变化后拒绝提交旧草稿。
+    /// Confirmed the verification for the operation of reusing input files. The permission form will refuse to submit the old draft after the target is changed.
     ///
     /// @author kongweiguang
     pub(crate) fn confirm_global_dialog(&mut self, cx: &mut Context<Self>) {
@@ -168,8 +171,10 @@ impl FilesPane {
         }
     }
 
-    /// 权限操作从文件行右键菜单进入，并冻结行 endpoint 以匹配主分支的单项 chmod 对话框。
-    /// 不替换尚未收尾的名称或权限表单，使旧回执不会清除新操作的忙碌状态。
+    /// Permission operations are initiated from the right-click menu of the file, and the row
+    /// endpoint is frozen to match the single chmod dialog box of the main branch. Names or
+    /// permission forms that have not been cleaned up are not replaced, ensuring that the old
+    /// receipts do not lose their busy status due to the new operations.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_permissions(
@@ -211,8 +216,10 @@ impl FilesPane {
     }
 }
 
-/// 冲突策略立即应用于冻结批次；预览限定高度，防止多项冲突挤出小窗口的决策入口。
-/// listener 已借用 FilesPane，回调直接使用该借用，不能再次通过 Entity::update 重入。
+/// The conflict strategy is immediately applied to the frozen batch; a limited preview height is
+/// set to prevent multiple conflicts from squeezing into the small decision-making window. The
+/// listener has already borrowed the FilesPane, and the callback uses this borrowed resource
+/// directly. It cannot reenter through Entity::update again.
 ///
 /// @author kongweiguang
 fn render_transfer_conflict_dialog(
@@ -361,7 +368,7 @@ fn render_transfer_conflict_dialog(
         .into_any_element()
 }
 
-/// 文件名和短目标名优先用于识别，完整路径与身份留在提示中，避免长父目录挤走实际对象。
+/// The file name and short target name are used for identification purposes. The full path and identity remain in the prompt, ensuring that long parent directories do not obscure the actual objects.
 ///
 /// @author kongweiguang
 fn conflict_endpoint_preview(
@@ -378,7 +385,7 @@ fn conflict_endpoint_preview(
     )
 }
 
-/// 来源和目标各占一行以保留两端对象；预览随密度缩放并滚动，完整身份在受视口约束的提示中换行。
+/// The source and target fields are separated by a newline, ensuring that both entities are properly identified. The preview section scales automatically with the density of the data, and can be scrolled horizontally. The full information is displayed in prompts that are constrained by the viewport size.
 ///
 /// @author kongweiguang
 fn render_transfer_conflict_previews(
@@ -467,7 +474,7 @@ fn render_transfer_conflict_previews(
         })
 }
 
-/// 名称与权限输入弹框的统一描述符，消除两份几乎完全相同的表单外框、输入、错误区与底栏。
+/// A unified descriptor for the name and permissions input fields. This eliminates the need for two almost identical form elements, including input areas, error messages, and footers.
 struct InputDialogSpec<'a> {
     id: &'static str,
     title: gpui_kit::SharedString,
@@ -480,7 +487,7 @@ struct InputDialogSpec<'a> {
     error: Option<String>,
 }
 
-/// 统一渲染单项文本输入弹框（新建目录、重命名、修改权限），确保焦点、忙态与错误展示一致。
+/// Unified render single-text input dialog boxes (for creating new directories, renaming, and modifying permissions). Ensure that the focus, busy status, and error display are consistent.
 ///
 /// @author kongweiguang
 fn render_input_dialog(
@@ -536,8 +543,10 @@ fn render_input_dialog(
         .into_any_element()
 }
 
-/// 新建与重命名共用受限名称输入，但标题和已冻结目标明确区分两种动作。
-/// 按钮沿用 listener 提供的唯一实体借用，保持鼠标提交与输入框 Enter 使用同一操作入口。
+/// Create and rename shared restricted names, with clear distinctions between the two actions:
+/// titles and frozen targets. The button continues to use the unique entity borrowing provided by
+/// the listener, ensuring that the mouse click and the Enter key in the input box use the same
+/// operation interface.
 ///
 /// @author kongweiguang
 fn render_name_dialog(
@@ -583,8 +592,9 @@ fn render_name_dialog(
     )
 }
 
-/// POSIX mode 弹框展示路径和真实权限，不把 Windows ACL 或缺失 metadata 伪装成八进制值。
-/// listener 内直接操作当前 pane，避免按钮在处理点击时重入其实体。
+/// POSIX mode displays the path and actual permissions in a dialog box, without disguising Windows
+/// ACLs or missing metadata as octal values. The listener directly operates on the current pane,
+/// preventing buttons from reentering their original state when clicked.
 ///
 /// @author kongweiguang
 fn render_permission_dialog(
@@ -630,9 +640,12 @@ fn render_permission_dialog(
     )
 }
 
-/// 删除弹框冻结目标类型，以短标题说明动作，完整对象路径和递归范围留在正文。
-/// 文件名长度不受界面控制，因此不放入标题，避免窄窗口中标点孤行或挤压主要操作。
-/// 点击回调复用 listener 的当前借用，不再对同一 FilesPane 调用嵌套 update。
+/// Delete the pop-up window and freeze the target type. Describe the action with a short title. The
+/// full object path and recursive range remain in the main text. The length of the file name is not
+/// controlled by the interface, so it is not included in the title to avoid lines of text being
+/// squeezed together in narrow windows or interfering with the main operations. Click to reuse the
+/// current borrow from the callback listener. No further nested updates will be performed on the
+/// same FilesPane.
 ///
 /// @author kongweiguang
 fn render_delete_dialog(
@@ -767,7 +780,7 @@ fn render_delete_dialog(
         .into_any_element()
 }
 
-/// 同一表面和间距用于所有全局动作，让 Root 遮罩只负责窗口级交互边界。
+/// The same surface and spacing are used for all global actions. This ensures that the Root mask is responsible only for handling window-level interactions.
 ///
 /// @author kongweiguang
 fn dialog_surface(theme: ThemeTokens) -> gpui_kit::Div {
@@ -778,7 +791,7 @@ fn dialog_surface(theme: ThemeTokens) -> gpui_kit::Div {
         .text_color(theme.foreground)
 }
 
-/// 标题、路径和关闭动作复用主题字号及弹层留白；Root 持有表面与遮罩。
+/// The title, path, and close action reuse the same theme font size and popover spacing; The Root element contains both the surface and the mask.
 ///
 /// @author kongweiguang
 fn dialog_header(
@@ -823,7 +836,7 @@ fn dialog_header(
         .child(close)
 }
 
-/// 关闭按钮复用已有取消路径与共享控件槽；表单提交期间禁用，避免出现无效关闭动作。
+/// The cancel button reuses the existing cancel path and shared control slots. It is disabled during form submission to avoid ineffective cancel actions.
 ///
 /// @author kongweiguang
 fn dialog_close_button(
@@ -847,7 +860,7 @@ fn dialog_close_button(
         }))
 }
 
-/// 动作文案交给 Kit Button 排版，使字号、图标间距和用户界面缩放保持同一尺度。
+/// The action-related text has been assigned to Kit Button for formatting. This ensures that the font size, icon spacing, and user interface aspects remain consistent across different scales.
 ///
 /// @author kongweiguang
 fn dialog_button_label(button: Button, label: impl Into<gpui_kit::SharedString>) -> Button {
@@ -855,7 +868,7 @@ fn dialog_button_label(button: Button, label: impl Into<gpui_kit::SharedString>)
     button.accessibility_label(label.clone()).label(label)
 }
 
-/// 正文与标题、操作栏共享弹层留白；字段分组各自处理标签间距。
+/// The text and headings share the popover space; each field group handles its own label spacing.
 ///
 /// @author kongweiguang
 fn dialog_body(theme: ThemeTokens) -> gpui_kit::Div {
@@ -869,7 +882,7 @@ fn dialog_body(theme: ThemeTokens) -> gpui_kit::Div {
         .py(theme.metrics.section_gap)
 }
 
-/// 保留输入实体与焦点，并使用系统字体和主题字号，避免对话框字段与工作区各用一套文本尺度。
+/// Keep the input entities and focus, and use the system font and theme font size. This ensures that the dialog fields and the workspace use the same text scale.
 ///
 /// @author kongweiguang
 fn dialog_text_input(
@@ -888,7 +901,7 @@ fn dialog_text_input(
     gpui_kit::Styled::text_color(input, theme.foreground)
 }
 
-/// 标签使用主题辅助文本尺度，使长文案和界面放大与字段保持一致。
+/// Tags use theme-based contextual text scaling, ensuring that long texts and interface elements remain consistent when enlarged.
 ///
 /// @author kongweiguang
 fn dialog_field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoElement {
@@ -900,7 +913,7 @@ fn dialog_field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoE
         .child(label)
 }
 
-/// 只读字段用次级表面表达当前状态；等宽文字从主题令牌取用，执行目标仍由冻结的 endpoint 持有。
+/// Read-only fields are represented using secondary surfaces to indicate the current state. Equal-width text is retrieved from topic tokens, while the execution of tasks remains handled by the frozen endpoint.
 ///
 /// @author kongweiguang
 fn dialog_readonly_field(
@@ -940,7 +953,7 @@ fn dialog_readonly_field(
         )
 }
 
-/// 错误采用 main 状态提示的语义表面并保留在表单中，用户可直接修正后重试。
+/// If the system incorrectly uses the semantic description related to the “main” state, and this information is still retained in the form, users can simply correct it and try again.
 ///
 /// @author kongweiguang
 fn dialog_error(error: String, theme: ThemeTokens) -> impl IntoElement {
@@ -957,7 +970,7 @@ fn dialog_error(error: String, theme: ThemeTokens) -> impl IntoElement {
         .child(error)
 }
 
-/// 删除说明按目标端点标明受影响的文件系统，与远程和本机主流程分别对应。
+/// For deletion instructions, please refer to the affected file systems indicated by the target endpoint. These instructions correspond to the remote and local processes respectively.
 ///
 /// @author kongweiguang
 fn delete_dialog_description(entries: &[FileEntry]) -> String {
@@ -987,7 +1000,7 @@ fn delete_dialog_description(entries: &[FileEntry]) -> String {
     }
 }
 
-/// 按钮顺序固定为取消后确认，窄窗口和放大字体时允许换行并保留两个操作。
+/// The button sequence is fixed as cancel followed by confirm. When the window is narrow or the font size is enlarged, line breaking is allowed, and both operations can be performed simultaneously.
 ///
 /// @author kongweiguang
 fn dialog_footer(cancel: Button, confirm: Button, theme: ThemeTokens) -> impl IntoElement {
@@ -1001,7 +1014,7 @@ fn dialog_footer(cancel: Button, confirm: Button, theme: ThemeTokens) -> impl In
         .child(confirm)
 }
 
-/// 名称、权限与删除弹框共用同一取消按钮，提交忙态下统一禁用。
+/// The cancel button is shared among the pop-ups for naming, permissions, and deletion. It is disabled during the submission process.
 ///
 /// @author kongweiguang
 fn dialog_cancel_button(busy: bool, cx: &mut Context<FilesPane>) -> Button {
@@ -1015,7 +1028,7 @@ fn dialog_cancel_button(busy: bool, cx: &mut Context<FilesPane>) -> Button {
     }))
 }
 
-/// 名称、权限与删除弹框共用确认按钮构造，按危险/主提交区分语义色。
+/// The confirmation button is shared among the pop-ups for displaying names, permissions, and deletion options. The semantics are differentiated based on whether the operation is dangerous or not.
 ///
 /// @author kongweiguang
 fn dialog_confirm_button(
@@ -1039,7 +1052,7 @@ fn dialog_confirm_button(
     }))
 }
 
-/// 文件对话框和 main 一样显示纯路径；执行目标仍由冻结的 endpoint 持有。
+/// The file dialog box displays just the path, just like the main interface. The execution of the target is still controlled by the frozen endpoint.
 ///
 /// @author kongweiguang
 fn endpoint_path_label(endpoint: &FileEndpoint) -> String {

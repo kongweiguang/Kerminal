@@ -1,4 +1,4 @@
-//! 文件浏览器和传输任务的 GPUI 绘制。
+//! File browser and GPUI for transfer tasks.
 //!
 //! @author kongweiguang
 
@@ -32,16 +32,20 @@ const FILES_WORKBENCH_MIN_COLUMN_WIDTH: f32 = 200.;
 const FILES_WORKBENCH_STACK_THRESHOLD: f32 = FILES_WORKBENCH_MIN_COLUMN_WIDTH * 2. + 20.;
 
 impl Render for FilesPane {
-    /// 工作区按自身测量宽度选择布局；紧凑右栏缺少可信目标时隐藏传输操作，避免暴露其他工作区记录。
+    /// The workspace selects a layout based on its own measured width; the compact right rail hides transmission operations when credible targets are missing, to prevent exposing records from other workspaces.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 名称与权限输入框统一在 prepare_* 事件处理器内按需创建与同步，render 不再写入子实体。
-        // 首次挂载仍需启动目录读取与传输队列监听，通过一次性方法保持幂等。
+        // The name and permission input fields are created and synchronized within the prepare_*
+        // event handlers as needed. The render function no longer writes to the sub-entity. For the
+        // first mount, directory reading and transfer queue monitoring are still required to ensure
+        // idempotence through a one-time approach.
         self.initialize(cx);
         self.watch_transfer_queue(cx);
-        // 只有真实可见的紧凑右栏需要数据入场；隐藏、中央工作区和减少动效都立即落位，
-        // 且只有动画进行中才请求下一帧，避免缓存面板或后台窗口空转。
+        // Only the right rail that is actually visible requires data input. Hidden, central
+        // workpaces and reduced animations are placed in place immediately, and only when an
+        // animation is in progress is a request for the next frame made, to avoid unnecessary
+        // rendering of cached panels or background windows.
         let now = Instant::now();
         let data_entrance_applies = self.compact_layout && !self.file_workspace_layout;
         if !self.active || !data_entrance_applies || cx.reduce_motion() {
@@ -202,13 +206,13 @@ impl Render for FilesPane {
                 theme.materials.shell
             })
             .text_color(theme.foreground);
-        // 右栏在浏览状态下省去重复标题；传输台保留轻量化总栏承载双端摘要与全刷入口。
+        // In the right rail, duplicate titles are omitted during browsing; the transmission interface retains a lightweight main column to accommodate both end summaries and full scan entries.
         let show_header = self.host_picker.enabled;
         if show_header {
             pane = pane.child(render_header(self, theme, cx));
         }
         pane = pane.child(browser_area);
-        // 传输区只展示当前任务和必要恢复操作，不暴露冷档入口；本机紧凑右栏无任务/恢复项/错误时隐藏空壳。
+        // The right rail only displays the current tasks and necessary recovery operations, without revealing any access points to cold storage. When there are no tasks, recovery items, or errors in the compact right rail, it hides the empty shells.
         if should_render_transfers(self) {
             pane = pane.child(transfers::render_transfers(self, theme, cx));
         }
@@ -222,8 +226,10 @@ impl Render for FilesPane {
     }
 }
 
-/// 紧凑右栏面向本机目标且无任务、恢复项、清理中状态或列表错误时隐藏空传输壳，避免占去浏览空间。
-/// 远端目标与双栏传输台保持传输区可见，以便随时观察即将入队的任务与状态。
+/// The right rail hides empty transfer shells when there are no tasks, recovery items, or list
+/// errors associated with the local target. This prevents them from taking up space during
+/// browsing. For remote targets and dual-rail transfer consoles, the transfer area remains visible
+/// so that you can always keep an eye on the tasks and statuses that are about to be processed.
 ///
 /// @author kongweiguang
 fn should_render_transfers(pane: &FilesPane) -> bool {
@@ -250,8 +256,12 @@ fn should_render_transfers(pane: &FilesPane) -> bool {
     true
 }
 
-/// 传输台总栏复用共享 `panel_header` 几何与 `text_sm` 面板头字号，展示当前双端方向摘要与一键全刷入口。
-/// 刷新忙态只绑定面板读取或显式恢复列表错误重读，避免切换传输范围或后台进度广播引起按钮闪烁。
+/// The transfer console’s main panel allows for the reuse and sharing of `panel_header` geometry
+/// data along with `text_sm` panel headers. This feature displays summaries for both ends of the
+/// transmission process, as well as a one-click full refresh option. Only when the refresh is in
+/// progress will it trigger rereading from the panel’s data source or from explicitly restored
+/// lists. This prevents button flickering due to changes in the transfer range or background
+/// progress updates.
 ///
 /// @author kongweiguang
 fn render_header(
@@ -321,7 +331,7 @@ fn render_header(
     header
 }
 
-/// 紧凑右栏没有可信的本机或 SSH pane 时显示引导，不回退成浏览宿主本机目录。
+/// When there is no trusted local machine or SSH pane in the right rail, it displays the boot menu instead of falling back to browsing the host's local directory.
 ///
 /// @author kongweiguang
 fn render_compact_no_terminal_target(theme: ThemeTokens) -> AnyElement {
@@ -348,7 +358,7 @@ fn render_compact_no_terminal_target(theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// 区分错误与警告/进行中提示，让失败与校验阻断使用明确的错误语义色和告警图标。
+/// Differentiate between errors and warnings/active notifications. Use clear error semantics and alert icons to distinguish between successful failures and validation failures.
 ///
 /// @author kongweiguang
 fn operation_status_visual(
@@ -374,8 +384,10 @@ fn operation_status_visual(
     }
 }
 
-/// 必要反馈可展开或主动关闭；普通成功由对象状态呈现，不产生额外底栏。
-/// 目录错误从当前侧派生并提供原位重试，列表、树与保留旧清单的刷新失败共用同一入口。
+/// Required feedback can be enabled or disabled at will. Normal successes are indicated through the
+/// object’s status, with no additional footer information required. Errors are handled by retrying
+/// immediately upon detection. Failures during list, tree view, or list refresh operations share
+/// the same entry point.
 ///
 /// @author kongweiguang
 fn render_status(
@@ -389,7 +401,7 @@ fn render_status(
     } else {
         pane.active_side
     };
-    // 底栏重试只跟随尚未内联展示的目录错误；内联错误卡自带重试时不会再出现第二个入口。
+    // The retry mechanism only applies to directories that have not yet been displayed in the interface. If an internal error occurs, a second entry will not be created.
     let directory_retry = if pane.directory_error_is_inline() {
         None
     } else {
@@ -488,8 +500,10 @@ fn render_status(
     )
 }
 
-/// 将批量失败和取消详情放入有界滚动区域，避免窄栏状态栏只留下省略后的错误摘要。
-/// 详情与摘要使用同一派生来源，目录错误不重复写入业务反馈状态。
+/// Place details of batch failures and cancellations in a bounded scrolling area, to avoid leaving
+/// only truncated error summaries in the narrow sidebar status bar. The details and summaries use
+/// the same source, and directory errors are not written repeatedly into the business feedback
+/// status.
 ///
 /// @author kongweiguang
 fn render_status_details(pane: &FilesPane, theme: ThemeTokens) -> Option<AnyElement> {
@@ -517,7 +531,7 @@ fn render_status_details(pane: &FilesPane, theme: ThemeTokens) -> Option<AnyElem
     )
 }
 
-/// 文件工作区的图标按钮统一提供 tooltip、无障碍名称和紧凑点击尺寸。
+/// The icon buttons for the file workspace are uniformly equipped with tooltips, accessible names, and compact clickable sizes.
 ///
 /// @author kongweiguang
 pub(super) fn icon_button(
@@ -529,7 +543,7 @@ pub(super) fn icon_button(
     icon_button_without_tooltip(id, icon, label.clone(), disabled).tooltip(label)
 }
 
-/// 复用通用按钮语义并交由调用方按共享密度缩放尺寸，避免散落硬编码宽高。
+/// Reuse the common button semantics, and allow the caller to adjust the size based on the sharing density. This prevents unnecessary hardcoding of width and height values.
 ///
 /// @author kongweiguang
 pub(super) fn icon_button_without_tooltip(
@@ -541,7 +555,7 @@ pub(super) fn icon_button_without_tooltip(
     crate::ui_button::icon_button(id, icon, label).disabled(disabled)
 }
 
-/// 完整 Kit 图标与兼容图标共用相同构造路径，沿用共享轻量 ghost 图标按钮语义。
+/// The icon for the complete kit shares the same path of construction as the compatible icons. It follows the same semantic rules as the shared lightweight “ghost” icon buttons.
 ///
 /// @author kongweiguang
 fn asset_icon_button(
@@ -555,7 +569,7 @@ fn asset_icon_button(
         .tooltip(label)
 }
 
-/// 顶栏简要说明左右已选端点名称，未选择侧明确提示，避免用裸 HostId 或空白占满总栏。
+/// The top bar provides a brief description of the names of the selected endpoints on both sides. Unselected endpoints are clearly indicated, to prevent the total list from becoming too long due to the use of empty entries or meaningless data.
 ///
 /// @author kongweiguang
 fn endpoint_pair_label(pane: &FilesPane) -> String {
@@ -566,7 +580,7 @@ fn endpoint_pair_label(pane: &FilesPane) -> String {
     )
 }
 
-/// 优先显示已保存主机可读名，未选目标侧明确返回「未选择」而非内部本机占位。
+/// It will prioritize displaying the saved host-readable names. If no target is selected, it will clearly return "No selection" instead of leaving a placeholder for the internal local machine.
 ///
 /// @author kongweiguang
 fn side_endpoint_label(pane: &FilesPane, side: usize) -> String {
@@ -587,7 +601,7 @@ fn side_endpoint_label(pane: &FilesPane, side: usize) -> String {
     }
 }
 
-/// 统一队列状态的双语短标签，协议状态不直接泄露给界面。
+/// Unique short labels for representing the state of queues. The protocol status is not directly displayed on the interface.
 ///
 /// @author kongweiguang
 fn transfer_status(status: TransferStatus) -> gpui_kit::SharedString {
@@ -606,7 +620,7 @@ fn transfer_status(status: TransferStatus) -> gpui_kit::SharedString {
     }
 }
 
-/// 以 KiB 进位格式化已确认字节数，未知总量不显示伪进度百分比。
+/// The number of confirmed bytes is displayed in KiB units. For unknown total quantities, pseudo-progress percentages are not displayed.
 ///
 /// @author kongweiguang
 fn format_size(size: Option<u64>) -> String {

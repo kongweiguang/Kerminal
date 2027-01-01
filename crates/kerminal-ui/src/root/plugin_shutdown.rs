@@ -1,4 +1,4 @@
-//! 退出前等待插件内容和工具资源的关闭回执。
+//! Wait for the confirmation messages from plugins and tools before exiting.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ struct PluginCloseBatch {
     first_error: Option<SharedString>,
 }
 
-/// 一次遍历启动全部可关闭实例；单个同步失败不能丢弃其他已启动的关闭任务。
+/// All available shutdown instances are initiated during this process. If one synchronization attempt fails, other pending shutdown tasks will not be abandoned.
 ///
 /// @author kongweiguang
 fn begin_plugin_closes(
@@ -84,7 +84,7 @@ fn begin_plugin_closes(
     (jobs, first_error)
 }
 
-/// 每个异步回执立即交还原 owner，执行器拒绝任务也要解除该代次的 Closing。
+/// Each asynchronous acknowledgment should be immediately returned to the original owner. If the executor rejects a task, the Closing of that generation should also be terminated.
 ///
 /// @author kongweiguang
 fn complete_plugin_close(
@@ -99,7 +99,7 @@ fn complete_plugin_close(
     }
 }
 
-/// 所有实例均收到成功回执后才释放；未完成或失败的实例继续保留原 owner。
+/// Only after all instances have received successful acknowledgments will they be released from memory. Instances that fail to complete their tasks will continue to remain under the original owner’s control.
 ///
 /// @author kongweiguang
 fn finalize_plugin_closes(contents: &mut ContentHost, tools: &mut PluginTools) -> AppResult<()> {
@@ -124,7 +124,7 @@ fn finalize_plugin_closes(contents: &mut ContentHost, tools: &mut PluginTools) -
 }
 
 impl RootView {
-    /// 提交收尾后拒绝新资源；保留原意图让窗口在插件回执前也能显示正确的操作。
+    /// After the cleanup is completed, new resources are rejected. The original intention is to ensure that the window can display the correct operations even before the plugin acknowledgment message appears.
     ///
     /// @author kongweiguang
     pub(super) fn begin_content_shutdown(
@@ -139,7 +139,7 @@ impl RootView {
         self.host_shutdown_requested = true;
         self.pending_quit_intent = None;
         self.quit_ready_intent = Some(intent.clone());
-        // 独立 RDP 窗口会在下方 content close 过程中被销毁；先清除主窗口侧映射，避免 StopFailed 残留失效窗口句柄。
+        // The independent RDP window will be terminated during the “content close” process below. It is necessary to remove the mappings on the main window first to prevent any remaining invalid window handles from causing issues.
         self.rdp_detached.clear();
         self.rdp_detaching.clear();
         let (jobs, first_error) =
@@ -200,7 +200,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 失败保留完整收尾身份；只有全部回执成功才进入桌面资源收尾。
+    /// The failed tasks are still considered as completed; only when all acknowledgments are successful will the desktop resources be cleaned up.
     ///
     /// @author kongweiguang
     fn finish_plugin_closes(
@@ -223,7 +223,7 @@ impl RootView {
         self.finish_quit_after_content_shutdown(intent, deadline, cx);
     }
 
-    /// 部分关闭不可撤销，独立保留首个错误和原意图供用户显式重试。
+    /// Partial closures are irreversible. The first error and original intentions can be retained separately, allowing the user to retry explicitly.
     ///
     /// @author kongweiguang
     pub(super) fn fail_content_shutdown(

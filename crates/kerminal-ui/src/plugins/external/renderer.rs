@@ -1,11 +1,13 @@
-//! 外部原生视图实体使用的集合配置和窗口线程交互契约。
+//! The collection configuration used by external native view entities and the interaction contract with window threads.
 //!
-//! 集合实体使用 `NativeCollection::new(config, window, cx)` 构造并实现
-//! `EventEmitter<CollectionEvent>`。调用方在新页面完成后以
-//! `apply_page(query: &CollectionQuery, rows: &[PageRow], total: usize, cx)` 更新缓存投影；
-//! 子树查询按 parent_key 保留，不能只接受根查询。内联数据变化时以
-//! `apply_data(data: Value, cx)` 更新；展开事件同时给出目标状态。
-//! `config.data` 是未经字符串化的原始 JSON；RPC 初始范围在下一帧请求 `0..40`。
+//! The collection entity uses `NativeCollection::new(config, window, cx)` to construct and
+//! implement `EventEmitter<CollectionEvent>`. The caller updates the cache projection using
+//! `apply_page(query: &CollectionQuery, rows: &[PageRow], total: usize, cx)` after completing the
+//! new page generation. Subtree queries are maintained based on the parent_key, and only root
+//! queries are allowed. When inline data changes occur, it is updated using
+//! `apply_data(data: Value, cx)`. Expand events by providing the target state as well.
+//! `config.data` represents the unstringed original JSON format. The initial RPC range is set in
+//! the next frame request `0..40`.
 //!
 //! @author kongweiguang
 
@@ -17,7 +19,7 @@ use kerminal_plugin_protocol::{
 };
 use serde_json::Value;
 
-/// 集合实体独占滚动和选择；节点结构与数据都来自宿主已经冻结的快照。
+/// The collection entities have exclusive rights to scrolling and selection; both the node structure and data come from the host’s frozen snapshot.
 #[derive(Clone, Debug)]
 pub struct NativeCollectionConfig {
     pub node_key: String,
@@ -26,7 +28,7 @@ pub struct NativeCollectionConfig {
     pub translations: BTreeMap<String, String>,
 }
 
-/// 每个树父节点和表格排序都具有独立查询身份，避免不同请求共用分页缓存。
+/// Each tree node and table sorting entity has its own independent query identity, ensuring that different requests do not share the same pagination cache.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollectionQuery {
     pub parent_key: Option<String>,
@@ -34,9 +36,9 @@ pub struct CollectionQuery {
 }
 
 impl Ord for CollectionQuery {
-    /// 用父键、列键和方向共同确定缓存位置；协议类型不需要暴露排序实现。
+    /// The location of the cache is determined by combining the parent key, column key, and direction. The protocol type does not need to be exposed for sorting purposes.
     fn cmp(&self, other: &Self) -> Ordering {
-        /// 列与方向共同决定排序身份，缺省排序与显式排序也必须区分。
+        /// The order of sorting is determined by both the columns and the direction. It’s also necessary to distinguish between default sorting and explicit sorting methods.
         fn key(sort: &Option<ViewFetchSort>) -> Option<(&str, bool)> {
             sort.as_ref().map(|sort| {
                 (
@@ -52,15 +54,15 @@ impl Ord for CollectionQuery {
 }
 
 impl PartialOrd for CollectionQuery {
-    /// 与全序共用比较规则，避免树和排序查询在有序缓存中互相覆盖。
+    /// By using common comparison rules with full sequences, we can avoid overlapping between tree-based queries and sorting operations within the ordered cache.
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-/// 分页缓存使用无歧义的内部身份；RPC 的 node 参数仍必须使用原始节点 ID。
+/// Page caching uses a unambiguous internal identifier; the node parameter in RPC requests must still be filled with the original node ID.
 pub fn collection_cache_key(node: &str, query: &CollectionQuery) -> String {
-    /// 可选字符串包含长度与存在位，防止分隔符、空值和 Unicode 造成碰撞。
+    /// The optional string includes a length indicator and a presence flag, to prevent collisions caused by delimiters, empty values, or Unicode characters.
     fn append_part(key: &mut String, part: Option<&str>) {
         if let Some(part) = part {
             key.push('1');
@@ -86,7 +88,7 @@ pub fn collection_cache_key(node: &str, query: &CollectionQuery) -> String {
     key
 }
 
-/// 视图实体消费意图并安排 RPC；绘制和布局回调本身不得直接发起请求。
+/// Consume the view entity and arrange the RPC; the drawing and layout callbacks themselves cannot directly initiate requests.
 #[derive(Clone, Debug)]
 pub enum CollectionEvent {
     Visible {
@@ -156,7 +158,7 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_UPDATES: usize = 128;
 
-/// 工厂只提供冻结资源、应用端口及唯一身份；不将窗口或 Root 泄漏给插件。
+/// The factory only provides frozen resources, application ports, and unique identities. It does not disclose any windows or root information to plugins.
 pub struct NativeRendererConfig {
     pub prepared: Arc<PreparedPlugin>,
     pub view: Arc<NativeView>,
@@ -179,7 +181,7 @@ pub(super) enum OpenStatus {
     Failed(String),
 }
 
-/// 一份实体负责一份草稿、控件和实例代次，所有 I/O 都经共享应用执行器。
+/// One entity is responsible for one generation of drafts, controls, and instances. All I/O operations are executed through the shared application executor.
 pub struct NativeRenderer {
     pub(super) projection: NativeViewProjection,
     pub(super) prepared: Arc<PreparedPlugin>,
@@ -227,7 +229,7 @@ pub struct NativeRenderer {
 }
 
 impl NativeRenderer {
-    /// 验收只读取真实实体和非秘密输入；凭据明文永不进入诊断快照。
+    /// The acceptance process only reads real entities and non-secret inputs; credentials in their raw form will never be entered into the diagnostic snapshot.
     #[cfg(feature = "right-rail-acceptance")]
     pub fn external_plugin_acceptance_snapshot(&self, cx: &App) -> Value {
         let status = match &self.status {
@@ -285,7 +287,7 @@ impl NativeRenderer {
         })
     }
 
-    /// 订阅先于打开请求；插件自有恢复状态保持不透明，不再拆封版本零宿主信封。
+    /// Subscriptions occur before the opening of requests; the recovery status of plugins is kept opaque, and no version zero host envelopes are unpacked anymore.
     /// @author kongweiguang
     pub fn mount(
         config: NativeRendererConfig,
@@ -360,7 +362,7 @@ impl NativeRenderer {
         Ok(entity)
     }
 
-    /// 快照只读取应用已经确认的缓存；打开失败或崩溃恢复期间保留已有插件恢复材料。
+    /// The snapshot only reads the cache that has been confirmed by the application. It retains the existing plugin recovery materials during failed operations or crash recovery periods.
     pub fn cached_state(&self) -> AppResult<Option<PluginViewSavedState>> {
         match self.runtime.cached_state(&self.identity) {
             Ok(Some(state)) => Ok(Some(state)),
@@ -381,13 +383,13 @@ impl NativeRenderer {
         }
     }
 
-    /// 直接返回插件自身已确认的状态快照，不再包装版本零宿主草稿信封。
+    /// Directly return the snapshot of the plugin’s confirmed state, without packaging the version zero host draft envelope anymore.
     /// @author kongweiguang
     pub(crate) fn content_saved_state(&self) -> AppResult<Option<PluginViewSavedState>> {
         self.cached_state()
     }
 
-    /// 本地有效编辑只通知既有工作区去抖保存路径，不为每次按键请求插件快照。
+    /// Local valid edits only notify the existing workspace to adjust the save path, without requiring a plugin snapshot for each key press.
     pub(super) fn notify_content_state_changed(&self, cx: &mut Context<Self>) {
         if let Some(identity) = self.content_identity.clone() {
             let owner = self.owner;
@@ -399,21 +401,23 @@ impl NativeRenderer {
         }
     }
 
-    /// 任何在途秘密写入都必须有回执，避免关闭或提交时遗失写入结果。
+    /// Any secret writes that are performed during transit must be accompanied by a receipt. This ensures that the write operations aren’t lost if the system crashes or if the operation is aborted during execution.
     pub(crate) fn secret_write_pending(&self) -> bool {
         self.fields.values().any(|field| {
             matches!(field, FieldControl::Input { secret_write: Some(write), .. } if write.is_pending())
         })
     }
 
-    /// 自定义设置视图的秘密和非法输入不进入数据模型，也必须参与关闭草稿门禁。
+    /// The secrets of the custom settings view and illegal inputs do not enter the data model. They must also be involved in disabling the draft gate.
     pub(crate) fn has_uncommitted_inputs(&self, cx: &App) -> bool {
         self.projection.state().has_drafts() || !self.field_errors.is_empty()
             || self.fields.values().any(|field| matches!(field, FieldControl::Input { state, secret: true, .. } if !state.read(cx).value().is_empty()))
     }
 
-    /// 等待打开回执后再关闭，避免关闭先于实例登记导致迟到的打开请求泄漏资源。
-    /// 关闭 future 沿用调用方的绝对截止时间；失败时宿主仍持有实体以便重试。
+    /// Wait for the receipt to be opened before closing it, to avoid leaking resources due to late
+    /// opening requests caused by closing before the instance is registered. When closing using
+    /// `future`, the absolute deadline set by the caller will still apply; if there is a failure,
+    /// the host will still hold the entity in case retrying is necessary.
     pub fn close(&self, deadline: Instant) -> super::runtime::RuntimeFuture<()> {
         if self.open_in_flight || self.reopen_in_flight {
             return Box::pin(async {
@@ -437,7 +441,7 @@ impl NativeRenderer {
         Box::pin(async move { runtime.request(request).await.map(|_| ()) })
     }
 
-    /// 显隐在宿主完成导航后通知；打开期间保存最新值，回执到达后统一发送。
+    /// The display and hiding will be notified after the host completes the navigation. During the opening process, the latest value will be saved, and all notifications will be sent together when the receipt arrives.
     pub fn visibility_changed(&mut self, visible: bool, focused: bool, cx: &mut Context<Self>) {
         if self.visible == visible && self.focused == focused {
             return;
@@ -449,12 +453,12 @@ impl NativeRenderer {
         }
     }
 
-    /// 重试只适用于明确失败的打开过程；动作失败不会借此自动重放。
+    /// Retries are only applicable to cases where the opening process fails explicitly. Actions that fail will not be automatically retried in this way.
     pub(super) fn open(&mut self, cx: &mut Context<Self>) {
         self.open_inner(false, cx);
     }
 
-    /// 首次自动打开不绕过监督器失败拦截；用户显式点击「重试」时才传 `retry = true` 清除失败态。
+    /// For the first time, automatic activation now avoids bypassing the supervisor’s interceptions. Only when the user explicitly clicks “Retry” will `retry = true` be transmitted to clear any failed attempts.
     ///
     /// @author kongweiguang
     fn open_inner(&mut self, retry: bool, cx: &mut Context<Self>) {
@@ -510,7 +514,7 @@ impl NativeRenderer {
         .detach();
     }
 
-    /// 断线或事件流退出后重新建立运行时订阅，避免 `retry()` 仅恢复快照却永久丢失后续事件。
+    /// Re-establish the runtime subscription after a disconnection or event flow exit, to avoid `retry()` only restoring the snapshot but permanently losing subsequent events.
     ///
     /// @author kongweiguang
     fn ensure_watch(&mut self, cx: &mut Context<Self>) -> bool {
@@ -530,8 +534,10 @@ impl NativeRenderer {
         }
     }
 
-    /// 已登记的实例只能从应用层快照恢复；重新发送 open 会与现有实例冲突。
-    /// 若此前事件流中断，必须先重建 `watch()` 订阅再恢复快照，防止假恢复丢失后续事件。
+    /// Registered instances can only be restored from application-level snapshots. Re-sending the
+    /// “open” request will conflict with existing instances. If the event flow was interrupted
+    /// previously, it is necessary to rebuild the `watch()` subscription before restoring the
+    /// snapshot, to prevent false restorations from causing loss of subsequent events.
     ///
     /// @author kongweiguang
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -578,7 +584,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 单实例重试只恢复 view.open；等待实际回执期间禁止重复请求或关闭。
+    /// Single-instance retries only restore the state of `view.open`. Repeated requests are prohibited during the waiting period for the actual receipt.
     fn retry_reopen(&mut self, cx: &mut Context<Self>) {
         if self.reopen_in_flight {
             return;
@@ -629,7 +635,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 无论来自自动恢复事件还是显式重试回执，都先核对缓存再恢复交互。
+    /// Whether the issue arises from automatic recovery events or explicit retry requests, the system will first check the cache before proceeding with any further actions.
     fn finish_reopened(
         &mut self,
         process_generation: u64,
@@ -664,7 +670,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 首次数据先于打开期间缓存的推送应用；两者都保留用户已经开始编辑的字段。
+    /// The initial data is cached during the opening process, prior to the actual application being launched. Both versions retain the fields that the user has already started editing.
     fn finish_open(
         &mut self,
         attempt: u64,
@@ -677,8 +683,11 @@ impl NativeRenderer {
         }
         self.open_in_flight = false;
         if !matches!(self.status, OpenStatus::Opening) {
-            // 进程状态可能先于打开回执变化；成功登记仍需保留实例身份，不能再次发送 open。
-            // 若此前仅因广义 ProcessState::Failed 进入失败态，用本次具体启动失败原因替换笼统文案。
+            // The process state may change before the acknowledgment is sent. Even if the
+            // registration is successful, the instance identity still needs to be retained, and the
+            // “open” request cannot be sent again. If the process previously reached the failed
+            // state only due to “ProcessState::Failed”, replace the vague description with a
+            // specific reason for the failure.
             match result {
                 Ok(_) => {
                     self.opened = true;
@@ -702,7 +711,7 @@ impl NativeRenderer {
         };
         self.process_generation = Some(reply.process_generation);
         self.opened = true;
-        // 适配器读取快照时同步推进订阅修订游标，较旧缓冲补丁不再重放。
+        // When the adapter reads the snapshot, it synchronously advances the subscription revision cursor. Therefore, older buffer patches are no longer replayed.
         self.pending_updates.clear();
         if !self.resync() {
             self.status = OpenStatus::Failed(
@@ -725,7 +734,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 完整快照替换远端基线，同时保留草稿；不可恢复时保持可见错误。
+    /// The full snapshot replaces the remote baseline, while keeping the draft version intact. Errors that cannot be recovered remain visible.
     fn resync(&mut self) -> bool {
         match self.runtime.cached_data(&self.identity) {
             Ok(Some(data))
@@ -742,7 +751,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 重建控件前保留无法写入数据模型的秘密和无效输入，避免开发重载丢失用户输入。
+    /// Before rebuilding the control, it’s necessary to retain any secrets or invalid inputs that cannot be written into the data model. This helps prevent issues caused by overloaded development processes, which could lead to loss of user input.
     fn finish_development_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(prepared) = self.pending_reload.clone() else {
             return;
@@ -805,10 +814,11 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 收到的事件始终校验完整实例身份；溢出和通道关闭不会被解释成正常状态。
+    /// The received events always verify the identity of the complete instance; overflows and channel closures are not interpreted as normal conditions.
     ///
-    /// 每次启动新订阅前会取消上一条订阅令牌并推进 `watch_generation`，退出时标记
-    /// `watch_active = false`，确保 `retry()` 能识别断线并重新订阅。
+    /// Before starting a new subscription, the previous subscription token will be canceled and
+    /// `watch_generation` will be advanced. When exiting, `watch_active = false` will be marked to
+    /// ensure that `retry()` can detect disconnection and re-subscribe.
     ///
     /// @author kongweiguang
     fn watch(&mut self, mut subscription: Box<dyn RuntimeSubscription>, cx: &mut Context<Self>) {
@@ -860,7 +870,7 @@ impl NativeRenderer {
         .detach();
     }
 
-    /// 旧进程的推送和其他实例的更新直接忽略，进程重启时不丢弃用户草稿。
+    /// The pushing of old processes and updates from other instances are completely ignored. User drafts are not lost when the processes are restarted.
     fn event(&mut self, event: RuntimeEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             RuntimeEvent::ViewUpdate {
@@ -943,7 +953,7 @@ impl NativeRenderer {
                             );
                         }
                     }
-                    // 进程就绪不代表对应视图已重新打开，必须等待实例级恢复回执。
+                    // The readiness of a process does not mean that the corresponding view has been reopened. It is necessary to wait for the instance-level receipts to be processed again.
                     PluginRuntimeState::Ready { .. }
                         if matches!(self.status, OpenStatus::Recovering) => {}
                     PluginRuntimeState::Failed => {
@@ -1041,7 +1051,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 非阻塞发送显隐通知；仅在当前代次仍匹配且非取消错误时反馈异常，不虚构成功回执。
+    /// Non-blocking sending of visible/ invisible notifications; only reports exceptions when the current generation still matches and the cancel operation is not canceled, without creating false success receipts.
     ///
     /// @author kongweiguang
     fn send_visibility(&mut self, cx: &mut Context<Self>) {
@@ -1083,7 +1093,7 @@ impl NativeRenderer {
         .detach();
     }
 
-    /// 动作快照绑定当前实例和进程代次；合法重试开始后，旧错误不再覆盖本次结果。
+    /// The action snapshot is bound to the current instance and process generation. After a legitimate retry starts, the old errors will no longer override the current results.
     pub(super) fn action(
         &mut self,
         node: String,
@@ -1144,7 +1154,7 @@ impl NativeRenderer {
         .detach();
     }
 
-    /// 只应用匹配原代次的动作结果；失败保留草稿并明确提示，不自动重试副作用。
+    /// Only the results of actions that match the original generation are applied. If there is a failure, the draft remains intact with an explicit warning, and no automatic retries are performed for side effects.
     fn finish_action(
         &mut self,
         ticket: ActionTicket,
@@ -1160,7 +1170,7 @@ impl NativeRenderer {
         }
         match result {
             Ok(reply) if Some(reply.process_generation) == generation => {
-                // 应用层已按进程消息顺序提交并广播补丁，不能再次重放较旧回执。
+                // The application layer has already submitted and broadcasted the patches in the order specified by the process messages. Therefore, it is not possible to replay older acknowledgment messages again.
                 self.sync_controls(window, cx);
                 self.sync_collections(cx);
                 if self.content_identity.is_some() {
@@ -1176,7 +1186,7 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 业务回执和内联提示一致时只显示一次。使用应用缓存消除界面订阅与回执的调度差异。
+    /// When the business confirmation and internal notifications are consistent, only one notification is displayed. Application caching is used to eliminate any discrepancies between interface subscriptions and actual confirmations.
     fn action_error_is_inline(
         &mut self,
         error: &AppError,
@@ -1195,10 +1205,11 @@ impl NativeRenderer {
         matches_inline_action_error(inline, error)
     }
 
-    /// 快照由异步应用服务缓存；同步工作区保存只读取确认过的结果。
+    /// Snapshots are cached by asynchronous application services; synchronized workpaces only store results that have been confirmed to be valid.
     ///
-    /// 纯声明式插件或无持久化状态的后端视图返回 `NotFound`/`InvalidInput`/`MethodNotFound` 属于正常无状态行为，
-    /// 取消或已换代次的迟到错误亦不污染当前错误横幅。
+    /// Returning `NotFound`/`InvalidInput`/`MethodNotFound` for a declarative plugin or a backend
+    /// view without persistent state is a normal, stateless behavior. Canceling or encountering
+    /// generation delays does not affect the current error banner.
     ///
     /// @author kongweiguang
     fn request_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -1248,7 +1259,7 @@ impl NativeRenderer {
     }
 }
 
-/// 只接受根滚动区显式声明的类型化 `action_error` 绑定，避免改变已有面板的错误展示。
+/// Only those typed `action_error` bindings explicitly declared in the root scrolling area are accepted. This prevents any errors in the display of existing panels due to incorrect bindings being applied.
 /// @author kongweiguang
 fn inline_action_error_path(root: &NativeNode) -> Option<BindingPath> {
     let kerminal_plugin_protocol::native::NativeNodeKind::Scroll { action_error, .. } = &root.kind
@@ -1259,7 +1270,7 @@ fn inline_action_error_path(root: &NativeNode) -> Option<BindingPath> {
     BindingPath::parse(binding.strip_prefix('$')?).ok()
 }
 
-/// 只认当前业务回执中的文案，旧内联字段不能盖住权限、超时等宿主错误。
+/// Only the text in the current business receipt is considered valid. Old inline fields cannot override host errors such as permissions issues or timeouts.
 fn matches_inline_action_error(inline: Option<&Value>, error: &AppError) -> bool {
     plugin_business_error(error).is_some_and(|business| {
         !business.message().is_empty() && inline.and_then(Value::as_str) == Some(business.message())
@@ -1267,7 +1278,7 @@ fn matches_inline_action_error(inline: Option<&Value>, error: &AppError) -> bool
 }
 
 impl Drop for NativeRenderer {
-    /// 实体结束时协作取消订阅和请求；显式关闭回执仍由宿主生命周期负责。
+    /// When the entity ends, the collaboration subscription and requests are canceled. The explicit closure of the receipt is still handled by the host lifecycle.
     fn drop(&mut self) {
         self.watch_cancellation.cancel();
         self.cancellation.cancel();
@@ -1276,7 +1287,7 @@ impl Drop for NativeRenderer {
 }
 
 impl NativeRenderer {
-    /// 统一渲染语义化错误横幅，复用主题色板、边框与间距，按需附带重试或关闭动作。
+    /// Unify the semantic error banners for rendering, reuse the theme color palette, borders, and spacing. Provide retry or close actions as needed.
     ///
     /// @author kongweiguang
     fn render_error_banner(
@@ -1327,7 +1338,7 @@ impl NativeRenderer {
 }
 
 impl Render for NativeRenderer {
-    /// 局部错误、加载指示和重试固定在视图内；原有控件继续保留草稿和布局。
+    /// Local errors, loading indications, and retries are fixed within the view; the original controls continue to retain their drafts and layouts.
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1423,9 +1434,11 @@ impl Render for NativeRenderer {
 
 #[cfg(feature = "right-rail-acceptance")]
 impl NativeRenderer {
-    /// 验收只读取真实集合实体的绘制范围，不用应用缓存冒充用户看到的业务行。
-    /// 同时固定外部插件来源：插件身份、视图、清单运行时种类和渲染错误都来自真实实体，
-    /// 采样方无需信任驱动传入的字符串即可拒绝宿主 fixture 或替身路径。
+    /// The acceptance process only reads the rendering range of real entities, without using cached
+    /// data to simulate the business rows seen by users. At the same time, the sources of external
+    /// plugins are fixed: plugin identity, view, list types, and rendering errors all come from
+    /// real entities. The sampler does not need to trust the strings passed by the driver to reject
+    /// the host’s fixture or proxy path.
     pub fn external_plugin_list_performance_snapshot(&self, node: &str, cx: &App) -> Value {
         let runtime = serde_json::to_value(&self.prepared.package.manifest.runtime)
             .ok()
@@ -1434,7 +1447,7 @@ impl NativeRenderer {
         json!({"instance":self.identity.instance,"generation":self.process_generation,"visible":self.visible,"status":format!("{:?}",self.status),"error":self.error,"plugin":self.identity.plugin.as_str(),"view":self.identity.view,"runtime":runtime,"external":true,"collection":self.collections.get(node).map(|collection|collection.read(cx).external_plugin_acceptance_snapshot())})
     }
 
-    /// 索引调整由集合自己的虚拟滚动句柄实现，失败保持目标缺失而不构造替代集合。
+    /// Index adjustment is implemented using the virtual scrolling handle of the collection itself. If it fails, the target remains missing, and no alternative collection is created.
     pub fn external_plugin_list_performance_scroll(
         &mut self,
         node: &str,

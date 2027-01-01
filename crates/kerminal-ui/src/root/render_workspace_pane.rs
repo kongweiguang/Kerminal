@@ -1,16 +1,22 @@
-//! 工作区单个终端窗格的画布、叠加层、搜索框与拖拽宿主渲染模块。
+//! The workspace includes individual terminal panes, layers, search boxes, and drag-and-drop functions for the host’s render module.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 为 ready pane 组合工具；split candidate 只绘制无输入探针，普通待恢复 pane 继续走原恢复测量。
-    /// 本机与 SSH 文件落放都绑定同代会话；串口调试只挂载精确匹配的设备实例。
-    /// 搜索控件作为 Canvas 的绝对定位子层挂载，避免显隐或错误反馈改动 PTY 行列测量。
-    /// 原位重启期间保留画面但不重新安装旧代次输入，直到新连接完成身份核对。
-    /// Tab 覆盖仅在画布真实聚焦时启用，使终端补全与搜索框的焦点导航各归其主。
-    /// 行内后缀只占光标到 pane 右缘的剩余宽度，窄分屏时裁切而不覆盖相邻工具。
+    /// The “ready pane” combination tool; the “split candidate” only draws without input probes,
+    /// while the normal pending restoration pane continues with the original restoration
+    /// measurement. This machine and SSH file mounting are both bound to the same generation
+    /// session; serial port debugging only mounts device instances that match exactly. The search
+    /// control is mounted as an absolute positioning sub-layer of the Canvas, avoiding any issues
+    /// or incorrect feedback during PTY row and column measurements. During in-place restarts, the
+    /// screen remains intact, but the old generation inputs are not reinstalled until the new
+    /// connection completes identity verification. Tab overlay is only enabled when the canvas is
+    /// truly focused, ensuring that terminal completion and the search box's focus navigation each
+    /// remain in their proper places. The inline suffix only occupies the remaining width from the
+    /// cursor to the right edge of the pane; it is cut off when splitting the pane into narrow
+    /// panes, without covering adjacent tools.
     ///
     /// @author kongweiguang
     pub(super) fn render_workspace_pane(
@@ -37,8 +43,9 @@ impl RootView {
         }
 
         let pane_id = projection.pane_id;
-        // 工具配置、输入绑定、链接发现与独立窗格快照同步均在非渲染事件路径完成；
-        // 这里仅做纯读取，挂载已保活的 `Entity<TerminalPaneView>`。
+        // Tool configuration, input binding, link discovery, and independent pane snapshot
+        // synchronization are all completed during non-render events. Here, only pure reading is
+        // performed, and the mounted `Entity<TerminalPaneView>` is kept active.
         let tools = self.workspace_tools.get(&session_id).cloned();
         let search_overlay = tools
             .as_ref()
@@ -47,7 +54,7 @@ impl RootView {
             tab_id: tab_id.clone(),
             pane_id: pane_id.clone(),
         };
-        // 重新连接持有旧 binding 的整个期间保持只读，避免重绘把 Starting 阶段的旧代次重新装回。
+        // Keep the entire period during which the old binding is held in a read-only state, to avoid redrawing the old generation during the starting phase.
         let input_handler = if projection
             .session_action
             .as_ref()
@@ -93,11 +100,14 @@ impl RootView {
             .cloned()
             .map(IntoElement::into_any_element)
             .unwrap_or_else(|| div().size_full().into_any_element());
-        // 画布叶子独立承载焦点与 TERMINAL_INPUT_CONTEXT，搜索/建议/ZMODEM 等浮层作为兄弟节点挂载在
-        // 外层 host 上：画布获焦首帧即受 Tab/Ctrl+C 保护，无需等二次重绘，同时不遮蔽浮层控件的 Tab 导航。
+        // The canvas leaf independently carries the focus and other floating layers such as
+        // TERMINAL_INPUT_CONTEXT, search/suggestion, ZMODEM, etc. These layers are mounted on the
+        // outer host. The first frame captured by the canvas is protected from tab/ctrl+c
+        // interruptions, eliminating the need for a second redraw. At the same time, the tab
+        // navigation of the floating layer controls is not obscured.
         let mut canvas_region = div()
             .id(format!("workspace-terminal-canvas-{}", pane_id.as_str()))
-            // 普通 Div 的 ElementId 不进入 Kit 观察树；验收从实际布局定位输入区域。
+            // The ElementId of ordinary Divs does not enter the Kit observation tree; acceptance is based on the actual layout and input area.
             .debug_selector(|| format!("workspace-terminal-canvas-{}", pane_id.as_str()))
             .size_full()
             .min_w(px(0.))
@@ -106,8 +116,10 @@ impl RootView {
         if input_handler.is_none() {
             let click_tab_id = tab_id.clone();
             let click_pane_id = pane_id.clone();
-            // 尚无 handler 时先在按下阶段申请绑定；已有 handler 由 Canvas 校验 owner 后聚焦。
-            // 右键菜单不激活 pane，避免开菜单时改变分屏与选择位置。
+            // When there is no handler, apply for binding during the press stage. If there is
+            // already a handler, the Canvas will verify the owner and then focus on it. The
+            // right-click menu does not activate the pane, to avoid changing the split pane and
+            // selection position when opening the menu.
             canvas_region = canvas_region.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |root, _, window, cx| {

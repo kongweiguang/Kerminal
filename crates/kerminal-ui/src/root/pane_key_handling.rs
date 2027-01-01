@@ -1,11 +1,11 @@
-//! 工作台快捷键拦截、焦点上下文计算、终端按键释放与 IME 提交去重模块。
+//! Workbench shortcut interception, focus context calculation, terminal key release, and duplicate detection module for IME submissions.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl RootView {
-    /// 模态及主机弹层阻断底层快捷键，但放行已聚焦搜索框的原生字符；工具自定义 Dialog 自己处理关闭与焦点恢复。
+    /// The modal and host popover block the underlying shortcut keys, but allow the original characters in the focused search box to be displayed. The tool’s custom dialog handles the process of closing and restoring the focus.
     ///
     /// @author kongweiguang
     pub(super) fn handle_workbench_key_down(
@@ -42,7 +42,7 @@ impl RootView {
             return;
         }
         if self.quick_open_modal_open {
-            // 焦点意外落回工作区时也只截断下层按键；已聚焦 Quick Open 文本输入已在上方交还平台。
+            // When the focus accidentally returns to the workspace, only the lower-level buttons are truncated. The Quick Open text input that was focused has been returned to the top of the platform.
             cx.stop_propagation();
             return;
         }
@@ -84,7 +84,7 @@ impl RootView {
             if event.keystroke.key.eq_ignore_ascii_case("escape") {
                 self.request_close_connection_editor(window, cx);
             }
-            // 子输入框先处理编辑按键；Root 到达时统一阻止快捷键、Tab 切换和终端输入穿透。
+            // The child input box processes the edit buttons first. When the Root level is reached, all shortcut keys, tab navigation, and terminal input operations are blocked.
             cx.stop_propagation();
             return;
         }
@@ -103,7 +103,7 @@ impl RootView {
                 return;
             }
         }
-        // 删除确认不是模态弹层，焦点可能仍在侧栏；Escape 必须先归还给最上层确认，再交给下层。
+        // The confirmation button is not a modal popover, so the focus may still be on the sidebar. The Escape button must be returned to the top-level confirmation button before being passed to the lower level.
         if event.keystroke.key.eq_ignore_ascii_case("escape")
             && let Some(panel) = self.connections_panel.clone()
             && panel.read(cx).has_pending_deletion_confirmation()
@@ -130,7 +130,7 @@ impl RootView {
         self.observe_keybinding_focus(window, cx);
         let contexts = window.context_stack();
         let is_modal = self.workspace_modal_active(window, cx);
-        // 只读历史借用工作台焦点；上层模态仍应优先，已处理的按键也不能再进入祖先派发。
+        // The focus should remain on the read-only historical borrowing interface; upper-level modes should still be prioritized, and processed keys cannot be re-entered into the ancestor distribution process.
         if !is_modal
             && self.focus_handle.is_focused(window)
             && let Some(binding) = self.logical_focused_terminal_view_binding(cx)
@@ -158,7 +158,7 @@ impl RootView {
         );
     }
 
-    /// 统一工作台模态阻断判定，让键盘分流与历史焦点 Tab 覆盖遵循同一边界。
+    /// The modal blocking mechanism has been standardized, ensuring that keyboard input is integrated with the historical focus of the Tab key, while adhering to the same rules and boundaries.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_modal_active(&self, window: &Window, cx: &Context<Self>) -> bool {
@@ -179,8 +179,11 @@ impl RootView {
         )
     }
 
-    /// 仅当工作台根焦点作为断开/重连终端的只读锚点时接管 Tab，避免长按 Tab 跨断线逃逸并破坏回焦；
-    /// 非长按单次 Tab 仍由只读路由显式推进焦点，保持键盘可达性。
+    /// The Tab key will only be handled when the root focus of the workspace serves as a read-only
+    /// anchor point for reconnection/disconnection purposes. This prevents the Tab key from causing
+    /// the focus to break across disconnected lines and damaging the focus recovery process. For
+    /// single-tab presses that are not held down, the focus will still be explicitly moved by the
+    /// read-only route, ensuring keyboard accessibility.
     ///
     /// @author kongweiguang
     pub(super) fn workspace_key_context(
@@ -201,8 +204,10 @@ impl RootView {
         context
     }
 
-    /// 同一焦点身份承接 chord；焦点句柄变化时立即丢弃旧前缀，避免跨控件拼接按键。
-    /// 观测真实焦点变化时同时撤销未提交 IME，但不触碰已排入原 SessionId FIFO 的输入。
+    /// The handle of the same focus remains unchanged; when the focus handle changes, the old
+    /// prefix is immediately discarded to avoid combining buttons across controls. When the actual
+    /// focus changes, the unsubmitted IME is also canceled, but the inputs queued in the original
+    /// SessionId FIFO are not affected.
     ///
     /// @author kongweiguang
     pub(super) fn observe_keybinding_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -221,14 +226,14 @@ impl RootView {
         self.cancel_unfocused_pane_compositions(window, cx);
     }
 
-    /// Tab/中心面板显式切换会使 chord 身份失效，即使异步焦点迁移尚未完成。
+    /// Explicit switching between Tab/central panel will cause the chord identity to become invalid, even if the asynchronous focus migration has not yet completed.
     pub(super) fn clear_keybinding_chord(&mut self) {
         self.keybinding_focus.reset();
         self.keybinding_runtime.clear_pending();
         self.keybinding_runtime.clear_terminal_shortcut_keys();
     }
 
-    /// 输入法接管时撤销组合前缀和旧快捷键按住态，避免提交后误吞普通终端按键。
+    /// When the input method takes over, it will cancel the combined prefixes and old shortcut keys that are still held down. This helps prevent accidental use of regular terminal buttons after submission.
     pub(super) fn suspend_suggestions_for_ime(
         &mut self,
         binding: &UiSessionBinding,
@@ -245,8 +250,10 @@ impl RootView {
         }
     }
 
-    /// 将确实会被当前终端协议编码的 key-up 投递给原输入 Entity；空释放事件不能触发 FIFO 的回底语义。
-    /// 用已接受快照的模式判定，保留 Kitty `REPORT_EVENT_TYPES` 的真实释放通知。
+    /// The key-up encoded by the current terminal protocol will indeed be delivered to the original
+    /// input entity. An empty release event cannot trigger the FIFO back-to-bottom semantics. The
+    /// mode of accepting snapshots is used to determine whether to retain the real release
+    /// notification of Kitty `REPORT_EVENT_TYPES`.
     ///
     /// @author kongweiguang
     pub(super) fn handle_pane_key_up(
@@ -284,7 +291,7 @@ impl RootView {
         {
             return;
         }
-        // 已被快捷键消费的 keydown 没有进入终端，Kitty 也不应收到孤立的 keyup。
+        // The keydown events that have been consumed by shortcut keys do not reach the terminal. Similarly, Kitty should not receive any isolated keyup events either.
         if self
             .keybinding_runtime
             .release_terminal_shortcut_key(&event.keystroke)
@@ -316,7 +323,7 @@ impl RootView {
         cx.stop_propagation();
     }
 
-    /// 在 macOS 上依旧设置决定 Option/Alt 是终端 Meta 还是普通文本修饰键。
+    /// On macOS, it’s still important to determine whether Option/Alt is used as a terminal meta-key or just as a regular text modifier key.
     pub(super) fn terminal_input_modifiers(
         &self,
         modifiers: gpui_kit::Modifiers,
@@ -337,7 +344,7 @@ impl RootView {
         modifiers
     }
 
-    /// Agent PTY 在右栏内取得独立焦点；不改变中央 workspace 当前 tab 或 pane。
+    /// The Agent PTY obtains independent focus in the right rail; does not change the current tab or pane in the central workspace.
     ///
     /// @author kongweiguang
     pub(super) fn focus_agent_terminal(
@@ -370,9 +377,12 @@ impl RootView {
         self.request_agent_snapshot(cx);
     }
 
-    /// 仅对焦点实际迁移的 session 排入 DECFocusReporting 事件，避免工具切换重复报告旧 Tab。
-    /// 路由依据真实 owner 而非活动 Tab；关闭中或已退役的旧 ID 只清本地记录，不再补发 blur。
-    /// 焦点通知使用固定 binding 的 UI FIFO，不得被 raw 输入路径误记成外部命令行编辑。
+    /// Only those sessions whose focus has actually been changed will be registered as
+    /// DECFocusReporting events. This prevents tools from reporting the same information multiple
+    /// times, thereby avoiding redundancy. Routing is based on the actual owner of the session, not
+    /// the active tab. Old IDs that are currently being disabled or no longer in use will only have
+    /// their local records cleared, with no further notifications sent. Focus notifications use a
+    /// fixed-binding UI FIFO; it should not be confused with raw input from external command lines.
     ///
     /// @author kongweiguang
     pub(super) fn set_reported_focus_session(
@@ -402,7 +412,7 @@ impl RootView {
         }
     }
 
-    /// 复用输入队列与 owner/generation 校验；通知不签正文票据，也不假装一次用户编辑。
+    /// Reuse the input queue and perform verification on the owner/generation information. Notify that the document does not contain any text, and also avoid pretending to be edited by the user.
     ///
     /// @author kongweiguang
     pub(super) fn enqueue_bound_focus_report(
@@ -432,7 +442,7 @@ impl RootView {
         )
     }
 
-    /// 暂存同一次 Kitty keydown 的关联文本，仅短暂等待 GPUI 后续可能发出的重复 commit。
+    /// Saves the text associated with this Kitty keydown for temporary storage. This is done just in case the GPUI needs to issue another commit later on.
     ///
     /// @author kongweiguang
     pub(super) fn remember_key_commit(
@@ -461,7 +471,7 @@ impl RootView {
         .detach();
     }
 
-    /// 仅吞掉同 session 且字节完全相同的键盘文本回调，组合输入与其他 commit 仍正常送入终端。
+    /// Only those keyboard text callbacks that match the same session and have exactly the same content will be accepted. Combined inputs and other commits can still be sent to the terminal properly.
     ///
     /// @author kongweiguang
     pub(super) fn consume_duplicate_key_commit(

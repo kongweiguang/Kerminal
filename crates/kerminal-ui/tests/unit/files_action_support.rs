@@ -1,4 +1,4 @@
-//! FilesPane 生命周期回归测试共用的无 IO 服务与窗口 fixture。
+//! The FilesPane lifecycle regression test utilizes a shared IO-free service and window fixture.
 //!
 //! @author kongweiguang
 
@@ -27,14 +27,14 @@ use tokio_util::sync::CancellationToken;
 use crate::features::files::{FilePaneSide, FileTargetNameLookup, FilesPane};
 
 impl FilesPane {
-    /// 测试辅助：触发生产视图模式切换（含发出 ViewModeChanged 事件），供 Root 集成回归使用。
+    /// Test assistance: Triggers the switch to production view mode (including sending the ViewModeChanged event), for use in root integration regression tests.
     ///
     /// @author kongweiguang
     pub(crate) fn toggle_tree_view_for_test(&mut self, cx: &mut Context<Self>) {
         self.toggle_tree_view(cx);
     }
 
-    /// 测试辅助：为紧凑右栏树视图种入根与展开子目录，不绕过生产目录状态机。
+    /// Test assistance: Enables root and expanded subdirectories in the compact right rail tree view, without bypassing the production directory state machine.
     ///
     /// @author kongweiguang
     pub(crate) fn seed_expanded_tree_subdirectory_for_test(
@@ -66,7 +66,7 @@ impl FilesPane {
         self.panels[1].tree.expand(&subdir);
     }
 
-    /// 测试辅助：按生产入口在当前面板打开文件项，用于验证树视图打开文件后的事件链路。
+    /// Test assistance: Click on the file item in the current panel via the production entry to verify the event chain after opening the file in the tree view.
     ///
     /// @author kongweiguang
     pub(crate) fn open_entry_for_test(
@@ -78,7 +78,7 @@ impl FilesPane {
         self.open_entry(side, entry, cx);
     }
 
-    /// 测试辅助：读取紧凑右栏当前可见树节点端点，用于验证交接后的树展开与选区状态。
+    /// Test assistance: Reads the currently visible tree node endpoints on the right rail, used to verify the tree's state after the transfer and the status of the selected area.
     ///
     /// @author kongweiguang
     pub(crate) fn tree_visible_endpoints_for_test(&self) -> Vec<FileEndpoint> {
@@ -88,7 +88,7 @@ impl FilesPane {
     }
 }
 
-/// 仅记录文件写操作，确认取消路径没有越过 UI 边界提交任何变更。
+/// Only file write operations are recorded. It is confirmed that the canceled path does not exceed the UI boundaries, and no changes are made.
 #[derive(Default)]
 pub(crate) struct MutationCalls {
     pub(crate) list_directory: AtomicUsize,
@@ -99,14 +99,14 @@ pub(crate) struct MutationCalls {
     pub(crate) directory_listing: Mutex<Option<DirectoryListing>>,
 }
 
-/// 状态型 FilesPane 测试共用独立 runtime 和拒绝 IO 的 application ports。
+/// For state-based FilesPane components, it’s necessary to use a separate runtime environment, and apply restrictions on allowing applications to access IO resources.
 pub(crate) struct FilesPaneFixture {
     pub(crate) runtime: Runtime,
     pub(crate) pane: Entity<FilesPane>,
     pub(crate) mutations: Arc<MutationCalls>,
 }
 
-/// 创建未启动后台 IO 的 FilesPane entity，显式来源种子让测试不依赖被删除的隐式上下文。
+/// Create a FilesPane entity without any background IO operations. Using an explicit source seed ensures that the test does not rely on the implicit context that would be lost if the entity were deleted.
 ///
 /// @author kongweiguang
 pub(crate) fn entity_fixture(
@@ -142,7 +142,7 @@ pub(crate) fn entity_fixture(
     }
 }
 
-/// 创建带真实 GPUI 窗口的 FilesPane，显式来源与列表焦点一起保留以验证生产事件路由。
+/// Create a FilesPane with a real GPUI window. The source and list focus are retained for verification purposes, to ensure proper routing of production events.
 ///
 /// @author kongweiguang
 pub(crate) fn window_fixture(
@@ -191,7 +191,7 @@ pub(crate) fn window_fixture(
     (runtime, pane, mutations, visual)
 }
 
-/// 旧 fixture 的端点种子显式标明来源，避免测试继续依赖生产已删除的无 binding 推断。
+/// The endpoints of the old fixtures are explicitly marked with their sources, ensuring that tests no longer rely on data that has been deleted from the production environment.
 ///
 /// @author kongweiguang
 pub(crate) fn seed_compact_context(pane: &mut FilesPane) {
@@ -206,7 +206,7 @@ pub(crate) fn seed_compact_context(pane: &mut FilesPane) {
     }
 }
 
-/// 绘制两帧以完成文件列表焦点与测试辅助节点注册。
+/// Draw two frames to complete the registration of the file list focus and test auxiliary nodes.
 pub(crate) fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
     for _ in 0..2 {
@@ -214,7 +214,7 @@ pub(crate) fn draw(visual: &mut VisualTestContext) {
     }
 }
 
-/// 构造完整远端 endpoint，确保 fixture 不依赖宿主本地路径语法。
+/// Construct a complete remote endpoint to ensure that the fixture does not rely on the host's local path syntax.
 pub(crate) fn remote_endpoint(
     host: &kerminal_domain::identity::HostId,
     path: &str,
@@ -222,7 +222,7 @@ pub(crate) fn remote_endpoint(
     FileEndpoint::remote(host.clone(), path).expect("valid test endpoint")
 }
 
-/// 按 parent endpoint 构造稳定的测试行，保留树和列表一致的真实路径身份。
+/// Create stable test cases based on the parent endpoint, ensuring that the actual path remains consistent between trees and lists.
 pub(crate) fn remote_entry(parent: &FileEndpoint, name: &str, kind: FileEntryKind) -> FileEntry {
     let FileEndpoint::Remote { host_id, path } = parent else {
         panic!("test directory must be remote");
@@ -242,7 +242,7 @@ pub(crate) fn remote_entry(parent: &FileEndpoint, name: &str, kind: FileEntryKin
     }
 }
 
-/// 安装与指定代次匹配的目录快照，使失效测试能分离比较对象与结果。
+/// Install the directory snapshot that matches the specified generation, so that ineffective tests can separate the comparison objects from the results.
 pub(crate) fn seed_listing(
     pane: &mut FilesPane,
     side: usize,
@@ -255,7 +255,7 @@ pub(crate) fn seed_listing(
     pane.panels[side].set_listing(Some(DirectoryListing { directory, entries }));
 }
 
-/// 为 Root 的真实抽屉绘制提供已加载目标，避免异步文件服务和真实磁盘干扰焦点回归。
+/// Provide loaded targets for the actual drawer of the Root, to avoid interference from asynchronous file services and the actual disk during the focus regression process.
 ///
 /// @author kongweiguang
 pub(crate) fn seed_compact_listing(
@@ -271,7 +271,7 @@ pub(crate) fn seed_compact_listing(
     seed_listing(pane, 1, 1, entries);
 }
 
-/// 绘制边界测试使用严格隔离 runtime 和不执行传输/文件 IO 的 ports。
+/// Boundary testing involves using strictly isolated runtimes, and ports that do not handle any transmission/file I/O operations.
 pub(crate) fn services() -> (
     Runtime,
     FileService,
@@ -301,7 +301,7 @@ pub(crate) fn services() -> (
     (runtime, files, transfers, executor, mutations)
 }
 
-/// 通过生产请求入口驱动 Root 回归，避免测试直接伪造面板的目标与代次状态。
+/// Drive the regression of the Root through the production request interface, to avoid directly falsifying the target and generation status of the panel during testing.
 ///
 /// @author kongweiguang
 pub(crate) fn request_saved_host(
@@ -313,7 +313,7 @@ pub(crate) fn request_saved_host(
     pane.request_sftp_host(side, host_id, cx);
 }
 
-/// 按已通过预检的生产入口切换目标，使持久化回归同时验证真实面板状态和事件。
+/// Switch the target to the production entry that has already passed the pre-check, allowing for the regression of persistence while verifying the actual panel status and events.
 ///
 /// @author kongweiguang
 pub(crate) fn bind_host_target(
@@ -325,7 +325,7 @@ pub(crate) fn bind_host_target(
     pane.bind_selected_endpoint(side, endpoint, cx);
 }
 
-/// 使用当前活动身份关闭主机标签，不伪造右侧未选择的文件面板状态。
+/// Use the currently active identity to disable the host tag. Do not falsify the state of the file panel on the right side.
 ///
 /// @author kongweiguang
 pub(crate) fn close_active_host_tab(
@@ -338,14 +338,14 @@ pub(crate) fn close_active_host_tab(
     }
 }
 
-/// 读取真实面板端点，以确认迟到回执不会改写随后替换的标签。
+/// Read the actual panel values to ensure that the delayed acknowledgments do not overwrite the tags that are replaced later.
 ///
 /// @author kongweiguang
 pub(crate) fn panel_endpoint(pane: &FilesPane, side: FilePaneSide) -> FileEndpoint {
     pane.panels[side.index()].endpoint.clone()
 }
 
-/// 模拟已卸载文件面板的迟到导航事件，仍经生产租约与 Root 订阅门禁。
+/// Simulates the delayed navigation event of the unmounted file panel, still connected to the production lease and Root subscription gate.
 ///
 /// @author kongweiguang
 pub(crate) fn request_fixture_open(
@@ -356,7 +356,7 @@ pub(crate) fn request_fixture_open(
     pane.request_open_file(endpoint, cx);
 }
 
-/// Root 关闭回归只控制受理屏障，避免依赖真实文件系统或传输后端时序。
+/// Root regression only controls the acceptance barrier, avoiding reliance on the real file system or transmission backend timing.
 ///
 /// @author kongweiguang
 pub(crate) fn begin_enqueue_barrier(pane: &mut FilesPane, cx: &mut Context<FilesPane>) {
@@ -366,24 +366,24 @@ pub(crate) fn begin_enqueue_barrier(pane: &mut FilesPane, cx: &mut Context<Files
         super::TransferSubmissionPhase::Enqueuing;
 }
 
-/// 模拟真实入队回执释放屏障，关闭测试可再次执行原来的用户操作。
+/// The barrier preventing the release of the real-time queue notification has been simulated. If you disable this test, you can resume performing the original user operations again.
 ///
 /// @author kongweiguang
 pub(crate) fn finish_enqueue_barrier(pane: &mut FilesPane) {
     pane.end_transfer_submission();
 }
 
-/// 不支持任何真实传输，防止 UI 生命周期测试误触队列执行。
+/// Any actual transmission is not supported. This prevents the UI lifecycle testing from accidentally causing the queue to be executed.
 struct DisabledTransferBackend;
 
 #[async_trait]
 impl TransferBackend for DisabledTransferBackend {
-    /// 测试不入队传输任务，后端声明没有可执行请求。
+    /// The test task failed to join the queue; the backend indicates that no requests can be executed.
     fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
         false
     }
 
-    /// 任何意外调用都失败关闭，测试应先在可观察 UI 状态中发现它。
+    /// Any unexpected calls will result in failure. Therefore, it is necessary to detect this issue through the observable UI status during testing.
     async fn execute(
         &self,
         _: TransferExecutionContext,
@@ -393,19 +393,19 @@ impl TransferBackend for DisabledTransferBackend {
     }
 }
 
-/// 文件 provider 仅允许构造 pane；预览、目录和写操作都不访问实际文件系统。
+/// The file provider only allows the creation of panes; operations such as previewing, navigating directories, and writing data do not involve any access to the actual file system.
 struct StateOnlyFileProvider {
     mutations: Arc<MutationCalls>,
 }
 
 #[async_trait]
 impl FileAccessProvider for StateOnlyFileProvider {
-    /// 接受所有目标以保持 FilesPane 初始化可验证，所有 IO 方法都显式拒绝执行。
+    /// Accept all targets to ensure that the FilesPane remains initialized in a verifiable state. All IO operations are explicitly denied.
     fn supports(&self, _: &FileEndpoint) -> bool {
         true
     }
 
-    /// 默认拒绝读取；计数和显式内存 listing 允许验证真实目录回读次数，不执行实际 IO。
+    /// Default read-back is denied; counting and explicit memory listing allow verification of the actual number of read-back operations, without performing any actual I/O.
     ///
     /// @author kongweiguang
     async fn list_directory(
@@ -428,7 +428,7 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 测试不读取预览数据，防止服务边界外的 IO 影响结果。
+    /// The test does not read any preview data, ensuring that IO operations occurring outside the service boundaries do not affect the results of the test.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -438,7 +438,7 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 测试不打开可编辑文本文件。
+    /// The test does not involve opening editable text files.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -448,7 +448,7 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 测试不提交文本写入。
+    /// The test does not involve submitting any text for writing.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -457,7 +457,7 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 记录目录创建提交，取消回归会断言计数仍为零。
+    /// After the directory creation and submission are completed, canceling the regression will result in an assertion that the count is still zero.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         self.mutations
             .create_directory
@@ -465,7 +465,7 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 记录重命名提交，取消回归会断言计数仍为零。
+    /// If the regression is canceled, the assertion count will still be zero.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -476,13 +476,13 @@ impl FileAccessProvider for StateOnlyFileProvider {
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 记录权限提交，取消回归会断言计数仍为零。
+    /// When the record permission is submitted, canceling the regression will result in an assertion count still being zero.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         self.mutations.chmod.fetch_add(1, Ordering::AcqRel);
         Err(AppError::unsupported("state-only test provider"))
     }
 
-    /// 记录删除提交，取消回归会断言计数仍为零。
+    /// After the record deletion is submitted, if the regression is canceled, the assertion count will still be zero.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -494,17 +494,17 @@ impl FileAccessProvider for StateOnlyFileProvider {
     }
 }
 
-/// FilesPane 生命周期测试不使用书签，repository 仍需满足 FileService 装配约束。
+/// The FilesPane lifecycle testing does not use bookmarks. However, the repository still needs to meet the requirements of FileService integration.
 struct EmptyBookmarks;
 
 #[async_trait]
 impl FileBookmarkRepository for EmptyBookmarks {
-    /// 返回空集合，不读取用户数据目录。
+    /// Returns an empty collection; no user data is read.
     async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
 
-    /// 测试不写入书签。
+    /// The test results are not saved as bookmarks.
     async fn set(
         &self,
         _: CancellationToken,

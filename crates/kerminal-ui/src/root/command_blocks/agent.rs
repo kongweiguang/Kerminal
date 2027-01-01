@@ -1,4 +1,4 @@
-//! Agent 命令块预览、精确目标复核与原子提交流程。
+//! Agent provides features such as preview of command blocks, precise target verification, and atomic output processing.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use super::{RequestOperation, set_notice};
 const MAX_AGENT_PREVIEW_BYTES: usize = 32 * 1024;
 const PENDING_SEND_POLL_INTERVAL: Duration = Duration::from_millis(32);
 
-/// 发起时捕获的同一命令块来源；revision、会话代次和 owner 必须贯穿预览与确认，不能临时重取。
+/// The same command block source captured during initiation; revision, session generation, and owner must be consistent throughout the preview and confirmation process, and cannot be re-obtained temporarily.
 ///
 /// @author kongweiguang
 pub(super) struct CapturedAgentCommandSource {
@@ -38,7 +38,7 @@ pub(super) struct CapturedAgentCommandSource {
     pub(super) owner: TerminalToolsOwner,
 }
 
-/// 同一次已核验的 Agent 输入目标；确认与 writer 准入继续复核这些 ID 和 session generation。
+/// The same verified Agent input targets; confirm with the writer admission to continue reviewing these IDs and session generations.
 ///
 /// @author kongweiguang
 pub(super) struct CapturedAgentCommandTarget {
@@ -47,7 +47,7 @@ pub(super) struct CapturedAgentCommandTarget {
     pub(super) session_generation: u64,
 }
 
-/// 冻结命令块来源并打开 Agent 面板；正文只会在确切目标与输入绑定就绪后读取。
+/// Freeze the source of the command block, and open the Agent panel. The text will be read only after the exact target has been identified and connected to the input.
 ///
 /// @author kongweiguang
 pub(super) fn request_agent_preview(
@@ -170,7 +170,7 @@ pub(super) fn request_agent_preview(
     start_pending_send_driver(root, request_id, ticket, cx);
 }
 
-/// 右栏入口可能处于任意停靠槽；这里只检查投影后是否已打开，再复用用户的标准开关路径。
+/// The right rail entry may be located in any docking slot; this check only ensures that it has been opened after projection, and then reuses the user's standard switch path.
 ///
 /// @author kongweiguang
 fn ensure_agent_panel_visible(
@@ -188,7 +188,7 @@ fn ensure_agent_panel_visible(
     }
 }
 
-/// 当前面板选择只捕获稳定 Agent/PTY 身份；watch generation 让输入 binding 到达前的等待不被重用。
+/// The current panel only captures stable Agent/PTY identities. The “watch generation” option ensures that the waiting time before binding is applied is not reused.
 ///
 /// @author kongweiguang
 fn pending_target_selection(root: &RootView) -> Option<PendingAgentTargetSelection> {
@@ -199,7 +199,7 @@ fn pending_target_selection(root: &RootView) -> Option<PendingAgentTargetSelecti
     })
 }
 
-/// 同步当前 Tab 的待发送预览和无正文历史 metadata，Agent 面板实体仍由 Tab 宿主持有。
+/// Synchronize the pending preview and metadata of the current tab with those of the agent panel. The entities in the agent panel are still owned by the host of the tab.
 ///
 /// @author kongweiguang
 fn sync_pending_send_panel(root: &RootView, cx: &mut Context<RootView>) {
@@ -215,7 +215,7 @@ fn sync_pending_send_panel(root: &RootView, cx: &mut Context<RootView>) {
     });
 }
 
-/// 用户选择 Agent 后固定请求目标；未运行的会话仍可被替换选择，但不会被自动启动或恢复。
+/// After a user selects an Agent, the request target is fixed. Unrunning sessions can still be replaced and selected, but they will not be automatically started or resumed.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn select_pending_send_target(
@@ -251,7 +251,7 @@ pub(in crate::root) fn select_pending_send_target(
     cx.notify();
 }
 
-/// 切回来源 Tab 时重放面板投影并允许后台等候的同一请求继续核对原目标。
+/// When returning to the source tab, the playback panel will be projected again, and the same request that was pending in the background can continue to be processed.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn active_agent_panel_changed(root: &mut RootView, cx: &mut Context<RootView>) {
@@ -442,7 +442,7 @@ fn start_pending_send_driver(
     root.command_block_runtime.install_task(&ticket, task);
 }
 
-/// 将当前状态归约为等待、失败或一次精确的 preview 请求，期间不会缓存原始命令正文。
+/// The current state will be categorized as “waiting”, “failed”, or a precise preview request. During this period, the original command text will not be cached.
 ///
 /// @author kongweiguang
 fn prepare_pending_send(
@@ -601,7 +601,7 @@ fn prepare_pending_send(
     }))
 }
 
-/// Agent service 回执仍须匹配原请求、来源 revision 和 terminal owner，迟到结果不能落到新目标。
+/// The agent service receipt still needs to match the original request, source revision, and terminal owner. Late results cannot be transferred to the new target.
 ///
 /// @author kongweiguang
 fn complete_pending_send_preview(
@@ -788,7 +788,7 @@ fn complete_pending_send_preview(
     cx.notify();
 }
 
-/// 校验 Agent service 投影为同一活动 CLI，恢复状态由调用方单独处理。
+/// It is verified that the Agent service uses the same CLI for operations. The recovery process is handled independently by the caller.
 ///
 /// @author kongweiguang
 fn agent_view_matches_target(
@@ -807,7 +807,7 @@ fn agent_view_matches_target(
         })
 }
 
-/// 在任何异步结果前移前撤销 ticket 并投影终态；unknown 由根级风险记录单独保留。
+/// Revoke the ticket before any asynchronous results are processed, and determine the final state. The “unknown” status will be kept separately in the root-level risk records.
 ///
 /// @author kongweiguang
 fn finish_pending_send_request(
@@ -832,7 +832,7 @@ fn finish_pending_send_request(
     cx.notify();
 }
 
-/// 失败只报告给冻结的来源命令块，并按 Agent 会话 metadata 保存已知失败。
+/// Failure is only reported to the source command block that was frozen, and known failures are saved according to the Agent session metadata.
 ///
 /// @author kongweiguang
 fn fail_pending_send(
@@ -872,7 +872,7 @@ fn fail_pending_send(
     );
 }
 
-/// 用户取消只撤销尚未提交的预览；已进入 writer 的操作不再允许由面板改写其结果。
+/// Users who cancel will only have their unsent previews revoked; any actions already taken in the writer mode will no longer be overwritten by the panel.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn cancel_pending_send(
@@ -897,7 +897,7 @@ pub(in crate::root) fn cancel_pending_send(
     );
 }
 
-/// 面板仅提交 request、preview 和 Agent 身份；Root 再验证 TTL、捕获目标和 writer binding。
+/// The panel only submits requests, preview results, and information related to the Agent’s identity. The Root then verifies the TTL, capture targets, and writer bindings.
 ///
 /// @author kongweiguang
 pub(in crate::root) fn confirm_pending_send(
@@ -1037,7 +1037,7 @@ pub(in crate::root) fn confirm_pending_send(
     }
 }
 
-/// 确认时冻结的所有输入一起传递，避免调用方混合不同预览的目标、未知结果确认和历史上下文。
+/// All inputs that are frozen during confirmation are transmitted together, preventing the caller from mixing different preview results, unknown outcomes, and historical context.
 struct AgentSubmissionRequest {
     source_context: CapturedAgentCommandSource,
     target_context: CapturedAgentCommandTarget,
@@ -1047,7 +1047,7 @@ struct AgentSubmissionRequest {
     history_context: AgentSendHistoryContext,
 }
 
-/// 在确认回调中同时复核冻结请求的 source revision、活动 Agent、输入 owner 和 session generation。
+/// During the confirmation of the callback, it is necessary to review the source revision of the freeze request, the active agent, the input owner, and the session generation.
 ///
 /// @author kongweiguang
 fn begin_agent_submission(
@@ -1379,7 +1379,7 @@ fn begin_agent_submission(
     true
 }
 
-/// 查询回执与确认框都必须仍指向发起时的 session、block 和 transcript revision。
+/// Both the query receipt and confirmation message should still refer to the same session, block, and transcript version as initially specified.
 fn source_revision_is_current(
     source: &Entity<TerminalToolsView>,
     event: &CommandBlockEvent,
@@ -1403,7 +1403,7 @@ fn source_revision_is_current(
         })
 }
 
-/// 在 Entity update 闭包内检查同一 binding 与 transcript revision，避免持有陈旧卡片。
+/// Check the same binding and transcript revision within the Entity update closure, to avoid maintaining outdated data.
 fn source_binding_matches(
     tools: &TerminalToolsView,
     event: &CommandBlockEvent,
@@ -1424,7 +1424,7 @@ fn source_binding_matches(
         })
 }
 
-/// 持久未知提示只要求同一来源会话代次和 block 仍存在，不依赖不断变化的输出 revision。
+/// The persistent unknown prompt only requires that the same source session generation and block exist, without relying on constantly changing output revisions.
 fn source_block_is_current(
     source: &Entity<TerminalToolsView>,
     event: &CommandBlockEvent,

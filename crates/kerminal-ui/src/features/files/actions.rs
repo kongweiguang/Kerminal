@@ -1,4 +1,4 @@
-//! 文件新建目录、重命名与批量删除用例及名称输入框管理。
+//! File creation, renaming, and batch deletion of use cases, as well as management of name input boxes.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     directory_path_error_message, endpoint_name, localized_error, panel_refresh_target,
     parent_endpoint, valid_item_name, view_mode,
 };
-/// 冻结一次新建或重命名提交所需的身份快照，防止迟到回执修改新目标或新目录。
+/// Freeze the identity snapshot required for creating or renaming submissions once, to prevent late acknowledgments from modifying new targets or directories.
 pub(super) struct NameActionContext {
     expected_action: NameAction,
     side: usize,
@@ -29,7 +29,7 @@ pub(super) struct NameActionContext {
     refresh_parent: Option<FileEndpoint>,
 }
 
-/// 删除批处理逐项确认结果；失败项留在列表中供用户重新检查和选择。
+/// The results of the batch deletion process are confirmed one by one. Any items that fail to be deleted will remain in the list, allowing users to review and select them again as needed.
 #[derive(Default)]
 struct BatchDeleteOutcome {
     total: usize,
@@ -38,7 +38,7 @@ struct BatchDeleteOutcome {
     cancelled_remaining: usize,
 }
 
-/// 执行已经二次确认的删除批次，逐项取消并保留失败目标的错误原因。
+/// Execute the already twice confirmed deletion batch. Cancel each item and retain the error reasons of the failed targets.
 ///
 /// @author kongweiguang
 async fn delete_file_entries(
@@ -76,7 +76,7 @@ async fn delete_file_entries(
 }
 
 impl FilesPane {
-    /// 首次取得真实 Window 后创建输入框；纯 Enter 提交当前名称动作，组合输入和修饰 Enter 留给 Input。
+    /// After successfully obtaining the actual Window, an input field is created. The current name is submitted using a simple Enter key input. Combining both methods of inputting data with the additional Enter key input is left to the user to decide.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_name_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,7 +106,7 @@ impl FilesPane {
         self._name_subscription = Some(subscription);
     }
 
-    /// 用户或完成通知刷新时保留正在导航的请求 endpoint；没有在途导航才回退到已提交目录。
+    /// When the user or notification refresh occurs, the currently navigated request endpoint is retained. If there are no ongoing navigations, the fallback to the submitted directory is performed.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_panel(&mut self, side: usize, cx: &mut Context<Self>) {
@@ -126,9 +126,13 @@ impl FilesPane {
         self.load_panel_at(side, directory, cx);
     }
 
-    /// 开始创建目录并冻结目的目录；紧凑栏通过 Root 弹框提交，宽工作台保留原内联编辑。
-    /// 页头已展示当前父目录，输入框默认预填短名称（仍支持相对子路径或绝对路径），减少重复长路径噪音。
-    /// 名称和权限操作共用表单槽；原请求回执收尾前不能替换草稿或清除它的 busy 所有权。
+    /// Start cleaning up the directory and freezing the target directory. The compact column is
+    /// submitted through the Root pop-up window, while the wide workspace retains the original
+    /// inline editing feature. The page header displays the current parent directory, and the input
+    /// field automatically fills in the short name (relative or absolute paths are still
+    /// supported), reducing the need for redundant long path names. The name and permission
+    /// operations share the same form slot. The original request receipt cannot be replaced or its
+    /// busy ownership cleared before cleanup is completed.
     ///
     /// @author kongweiguang
     pub(crate) fn prepare_create_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -161,8 +165,10 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 开始重命名时冻结所选 endpoint 并预填短名称，路径的父目录仍由 endpoint 类型保留。
-    /// 已提交的文件表单保持独占，防止旧回执释放后来操作的 busy。
+    /// When renaming begins, the selected endpoint is frozen, and a short name is assigned
+    /// automatically. The parent directory of the path remains reserved for the endpoint type. Any
+    /// submitted file forms remain exclusive, preventing interference from subsequent operations
+    /// after the old records are released.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -192,8 +198,12 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 验证名称为单一目录项后调用 FileService；成功由目录回读呈现，仅失败保留反馈，避免额外状态条。
-    /// busy 独占该请求到真实完成；先释放操作所有权，再核验表单和目录代次，旧操作不打断新导航。
+    /// After verifying that the name is a single directory entry, call FileService. If successful,
+    /// the result will be presented through read-back of the directory. In case of failure, only
+    /// feedback will be retained to avoid additional status bars. The request remains exclusive
+    /// until it is truly completed. First, release the ownership of the operation, then verify the
+    /// form and directory generation. The old operation will not interrupt the new navigation
+    /// process.
     ///
     /// @author kongweiguang
     pub(super) fn commit_name_action(&mut self, cx: &mut Context<Self>) {
@@ -307,7 +317,7 @@ impl FilesPane {
         }
     }
 
-    /// 统一新建目录与重命名的异步提交、代次校验与树/列表局部刷新路径。
+    /// Unified creation of directories and asynchronous submission of name changes, generation verification, and local refresh paths for trees/list structures.
     ///
     /// @author kongweiguang
     pub(super) fn spawn_name_action<F, Fut>(
@@ -370,9 +380,12 @@ impl FilesPane {
         .detach();
     }
 
-    /// 删除批次在真实回执前独占提交；确认后冻结项目与租约，目录是否可删仍由 FileService 判断。
-    /// 首次触发直接打开模态确认框，不再同时向底部状态栏写入重复提示挤动布局；
-    /// 树形模式下仅删除子目录项时优先局部刷新所属父节点，保留整树展开态。
+    /// The deletion of batches occurs before the actual confirmation message is sent. After
+    /// confirmation, the items and leases are frozen. Whether the directory can be deleted is still
+    /// determined by FileService. When triggered for the first time, a modal confirmation box will
+    /// open directly, and no duplicate prompts will be added to the bottom status bar, thus
+    /// avoiding overcrowding the layout. In tree mode, only when deleting child directories, the
+    /// parent nodes are refreshed locally, while the entire tree remains expanded.
     ///
     /// @author kongweiguang
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -513,7 +526,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 确认仍由原选择校验和原删除用例执行；选择变化后不会删除旧快照或其它目标。
+    /// Confirm that the original verification and deletion use cases are still executed; changes in selection will not result in the deletion of old snapshots or other targets.
     ///
     /// @author kongweiguang
     pub(crate) fn confirm_delete_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -522,7 +535,7 @@ impl FilesPane {
         }
     }
 
-    /// 关闭模态只撤销确认，不发送文件操作；原列表与选择可继续使用。
+    /// Closing the modal window only cancels the confirmation process, without actually sending any files. The original list and selected items can still be used as normal.
     ///
     /// @author kongweiguang
     pub(crate) fn cancel_delete_confirmation(&mut self, cx: &mut Context<Self>) {

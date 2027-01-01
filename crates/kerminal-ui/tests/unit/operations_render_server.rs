@@ -1,4 +1,4 @@
-//! 运维服务器趋势投影、零跳动反馈、磁盘筛选与全量进程排序回归测试。
+//! Regression testing for server operation trends projection, zero-dropping feedback, disk filtering, and full process sorting.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use kerminal_domain::operations::{
 };
 use std::collections::HashMap;
 
-/// 仅用于本测试文件核对名称缺省时回退到稳定 HostId 的投影口径。
+/// It is only used in this test file to revert to the stable HostId when the default name is not available.
 ///
 /// @author kongweiguang
 fn preferred_host_display_name<'a>(
@@ -43,7 +43,7 @@ fn preferred_host_display_name<'a>(
         .unwrap_or_else(|| host_id.as_str())
 }
 
-/// 固定窄栏复用页头并摊平正文，完整工作台仍保留独立区块卡片。
+/// The fixed narrow column layout retains the header and text content in a flat format. The complete workbench still maintains its independent blocks and cards.
 ///
 /// @author kongweiguang
 #[test]
@@ -53,7 +53,7 @@ fn fixed_compact_operation_page_flattens_its_nested_surface() {
     assert!(!is_fixed_compact_operations_panel(false, true));
 }
 
-/// 服务器页头始终保留当前区块刷新；无目标或显式前台采集中禁用，后台静默轮询不禁用刷新按钮。
+/// The server’s header always retains the latest block information. If there are no targets or explicit front-end collection processes in place, the refresh button can be disabled. However, background polling will still occur silently, allowing the refresh button to be used when needed.
 ///
 /// @author kongweiguang
 #[test]
@@ -65,7 +65,7 @@ fn server_refresh_control_is_available_and_disabled_only_for_unsafe_states() {
     assert!(server_refresh_disabled(SectionPhase::Loading, true, false));
 }
 
-/// 页标题随精确目标类型变化，避免本机、SSH 与容器被混为同一泛化页面。
+/// The page title changes depending on the specific target type. This ensures that terms like “local”, “SSH”, and “container” are not grouped together under the same general category of pages.
 ///
 /// @author kongweiguang
 #[test]
@@ -89,7 +89,7 @@ fn server_page_title_tracks_local_ssh_and_container_targets() {
     assert!(["容器服务器", "Container server"].contains(&container_title.as_str()));
 }
 
-/// 页头主标题直接显示保存连接名或端点，不再以“远程服务器”等泛化标题占用首行。
+/// The main title at the top of each page directly displays the name of the saved connection or endpoint. No longer do these entries occupy the first line with more general titles like “Remote Server”.
 ///
 /// @author kongweiguang
 #[test]
@@ -115,7 +115,7 @@ fn header_primary_title_prefers_saved_connection_name_over_generic_type() {
     );
 }
 
-/// 标题保留保存名称原样，只有目录缺失或空白时才回退协议与稳定 ID。
+/// The title remains unchanged, and only the directory is missing or empty. In such cases, the fallback protocol and stable ID are used.
 ///
 /// @author kongweiguang
 #[test]
@@ -166,7 +166,7 @@ fn operations_target_uses_saved_display_name_and_keeps_host_id_as_fallback() {
     );
 }
 
-/// uptime 以紧凑时长呈现且未知继续为空值，不推导具有不同语义的开机时间。
+/// Uptime is presented in concise terms, and since its duration is unknown, it remains empty. Therefore, it’s not possible to determine the meaning of “startup time”.
 ///
 /// @author kongweiguang
 #[test]
@@ -176,7 +176,7 @@ fn uptime_label_keeps_unknown_and_compact_duration_semantics() {
     assert!(["1 天 1 小时", "1d 1h"].contains(&server_uptime_label(Some(90_061)).as_str()));
 }
 
-/// 手动刷新、周期采样、后台静默刷新、失败/取消与连续失败熔断暂停状态各自清晰区分，后台轮询不闪“正在采集”。
+/// Manual refresh, periodic sampling, background silent refresh, failure/cancelation and continuous failure circuit breaker pause states are clearly distinguished from each other. Background polling does not display the message “collecting data”.
 ///
 /// @author kongweiguang
 #[test]
@@ -259,7 +259,7 @@ fn server_sampling_status_respects_manual_periodic_and_background_modes() {
     assert!(paused_tip.contains("暂停") || paused_tip.contains("paused"));
 }
 
-/// 离开资源/进程页才恢复各自默认值；同页操作不丢弃用户选择。
+/// Only after leaving the resource/progress page can the default values be restored. Operations performed on the same page do not discard the selections made by the user.
 ///
 /// @author kongweiguang
 #[test]
@@ -292,7 +292,7 @@ fn leaving_server_pages_resets_only_the_departing_panel_control() {
     assert_eq!(process_sort, ServerProcessSort::Memory);
 }
 
-/// 以显式语言验证主分支计数投影与英文文案，避免读取并发共享的全局 locale。
+/// Use explicit language to verify the count projections of the main branch, and include English descriptions in the documentation. This helps prevent issues related to globally shared locales during concurrent operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -319,7 +319,7 @@ fn process_summary_matches_the_main_count_projection() {
     );
 }
 
-/// 时间行显示本地绝对时刻，并将缺失或不可表示的毫秒值安全回退。
+/// The time display shows the local absolute time, and any missing or unrepresentable millisecond values are safely fallbacked.
 ///
 /// @author kongweiguang
 #[test]
@@ -332,7 +332,7 @@ fn server_timestamp_label_is_absolute_and_rejects_out_of_range_values() {
     assert_eq!(&label[5..6], ":");
 }
 
-/// 远程副标题优先展示端点元数据；容器附加其运行时和精确 ID。
+/// Remote subtitles are displayed first, followed by endpoint metadata. Containers are also assigned their runtime information and unique IDs.
 ///
 /// @author kongweiguang
 #[test]
@@ -371,7 +371,7 @@ fn target_subtitle_prefers_endpoint_metadata_and_keeps_safe_fallbacks() {
     );
 }
 
-/// 设备数只有采样成功才渲染；失败或未采样不能被误读成零张卡。
+/// The number of devices is only rendered when the sampling is successful; failures or unsampled cases cannot be misinterpreted as zero cards.
 ///
 /// @author kongweiguang
 #[test]
@@ -390,7 +390,7 @@ fn device_count_remains_unknown_until_probe_completes() {
     assert!(["未采样", "Not sampled"].contains(&unknown.as_str()));
 }
 
-/// 角色过滤在全接口排名后执行；Primary 保留所有物理网卡，无物理网卡时回退首个非回环接口。
+/// Role filtering is executed after the overall interface ranking. The Primary retains all physical network cards; if there are no physical network cards, the first non-loopback interface will be used as a fallback option.
 ///
 /// @author kongweiguang
 #[test]
@@ -445,7 +445,7 @@ fn network_filters_keep_physical_and_virtual_roles_distinct() {
     );
 }
 
-/// 磁盘筛选默认过滤 tmpfs/devtmpfs/overlay/squashfs/loop，并在全部为虚拟挂载时回退原列表。
+/// The disk filtering defaults to filtering tmpfs/devtmpfs/overlay/squashfs/loop, and reverts to the original list when all are mounted as virtual disks.
 ///
 /// @author kongweiguang
 #[test]
@@ -490,7 +490,7 @@ fn disk_filter_hides_virtual_filesystems_in_primary_mode_and_shows_all_in_all_mo
     );
 }
 
-/// 进程表两种排序都将缺失值放在末尾，CPU 相同则用内存和 PID 给出稳定次序。
+/// Both sorting methods in the process table place missing values at the end. If two processes have the same CPU usage, then stability is determined based on memory usage and PID.
 ///
 /// @author kongweiguang
 #[test]
@@ -523,8 +523,10 @@ fn process_sorting_is_descending_stable_and_keeps_unknowns_last() {
     assert_eq!(server_bytes_label(Some(1024 * 1024 * 1024)), "1.0 GB");
 }
 
-/// 按内存排序必须先对全量进程排序再截断，高内存低 CPU 进程不能被提前截断丢弃；
-/// 默认展示 8 条，展开后展示最多 25 条。
+/// Sorting by memory usage requires sorting all processes first, before any cuts are performed.
+/// Processes with high memory consumption but low CPU utilization cannot be discarded prematurely.
+/// By default, 8 processes are displayed; up to 25 processes can be displayed when the list is
+/// expanded.
 ///
 /// @author kongweiguang
 #[test]
@@ -532,7 +534,7 @@ fn process_memory_sort_ranks_full_snapshot_before_truncating_and_respects_expand
     let mut processes = (1..=30)
         .map(|pid| process(pid, Some((100 - pid) as f64), Some(pid as u64 * 1024)))
         .collect::<Vec<_>>();
-    // 末位进程 CPU 最低，但内存占用最高，必须排在按内存排序的第 1 位。
+    // It has the lowest CPU usage among all processes, but also consumes the most memory. Therefore, it must be ranked first in terms of memory usage.
     processes.push(process(99, Some(0.1), Some(8 * 1024 * 1024 * 1024)));
 
     let collapsed = server_processes_for_display(&processes, ServerProcessSort::Memory, false);
@@ -545,7 +547,7 @@ fn process_memory_sort_ranks_full_snapshot_before_truncating_and_respects_expand
     assert_eq!(expanded[0].pid, 99);
 }
 
-/// 系统信息只将 POSIX/Windows 根路径当作根分区，并拒绝缺失或矛盾的容量百分比。
+/// The system information only considers the POSIX/Windows root path as the root partition, and ignores any invalid or contradictory capacity percentages.
 ///
 /// @author kongweiguang
 #[test]
@@ -560,7 +562,7 @@ fn root_partition_uses_only_a_real_root_mount_and_valid_capacity() {
     assert_eq!(server_disk_percent(&disk("/", 110, 100, 0)), None);
 }
 
-/// 概览 2×2 趋势图采用 36px 高度以呈现面积渐变、50% 参考线与悬停准星。
+/// The 2×2 trend chart uses a height of 36px to display gradient effects, a 50% reference line, and hover-related animations.
 ///
 /// @author kongweiguang
 #[test]
@@ -568,7 +570,7 @@ fn overview_metric_plot_height_supports_area_and_hover() {
     assert_eq!(SERVER_METRIC_PLOT_HEIGHT_PX, 36.0);
 }
 
-/// 图表可绘判定、悬停最近点命中、空/断点跳过与峰值标尺边界保持准确。
+/// The chart can be used to determine critical points, hover over the nearest points for accurate identification, and skip empty/broken points while maintaining accuracy around peak values.
 ///
 /// @author kongweiguang
 #[test]
@@ -591,7 +593,7 @@ fn timeline_plot_handles_empty_gaps_hover_hit_testing_and_peak_labels() {
         sample_at(3_000, Some(80.0)),
     ];
     assert!(has_plottable_series(&samples, 0.0, 100.0));
-    // 鼠标停在 0.25 处应命中索引 0；停在 0.75 处应跳过索引 1 缺口命中索引 2。
+    // If the mouse pointer is placed at 0.25, it will hit index 0; if it is placed at 0.75, it will skip index 1 and hit index 2 instead.
     assert_eq!(
         nearest_valid_sample_index(&samples, 0.25, 0.0, 100.0),
         Some(0)
@@ -619,7 +621,7 @@ fn timeline_plot_handles_empty_gaps_hover_hit_testing_and_peak_labels() {
     assert_eq!(server_load_pair_label(&[1.25, 0.8, 0.4]), "1.25 / 0.80");
 }
 
-/// 网络行的空基线采用采样中占位，容量级别显示一致的 KB 到 TB 标签。
+/// The empty baseline of the network row uses placeholders during sampling, and the capacity level is displayed in KB to TB labels that are consistent across all levels.
 ///
 /// @author kongweiguang
 #[test]
@@ -635,7 +637,7 @@ fn server_rate_labels_match_main_sampling_and_units() {
     assert_eq!(server_rate_label(Some(f64::NAN)), "—");
 }
 
-/// GPU 当前值只接受带时间的有效快照读数。
+/// The current value of the GPU only accepts valid snapshot readings with a specified time stamp.
 ///
 /// @author kongweiguang
 #[test]
@@ -680,8 +682,11 @@ fn overview_metric_grid_and_gpu_projection_keep_real_data_constraints() {
     );
 }
 
-/// 已有快照后无论处于就绪、刷新、后台轮询、取消还是失败，绝不在页头与正文间插队挂载反馈条，
-/// 彻底保证正文 0px 跳动，同时保留旧快照与错误供页头状态槽原位展示。
+/// After a snapshot is created, regardless of whether it is in the ready state, refreshing,
+/// background polling, canceled, or failed, no feedback bar will be inserted between the header and
+/// the main content. This ensures that the main content remains at a height of 0px, while the old
+/// snapshot and any errors are still displayed in their original positions in the header status
+/// bar.
 ///
 /// @author kongweiguang
 #[test]
@@ -716,7 +721,7 @@ fn server_refresh_never_inserts_body_feedback_once_snapshot_exists() {
     assert_eq!(state.error(), Some("sample failed"));
 }
 
-/// 只有真实且非负的有限速率可形成观测量程；底层安全绘图量程不能冒充观测值。
+/// Only true and non-negative finite rates can generate measurable quantities; the underlying security mapping system must not attempt to substitute for actual observations.
 ///
 /// @author kongweiguang
 #[test]
@@ -732,7 +737,7 @@ fn missing_or_invalid_rates_have_unknown_range() {
     assert_eq!(dynamic_rate_max(&samples), None);
 }
 
-/// 越界或非有限的百分比保持未知，避免趋势标签把坏样本伪装成有效读数。
+/// The boundaries or the limits of these percentages remain unknown. This helps to prevent trend labels from mislabeling bad samples as valid readings.
 ///
 /// @author kongweiguang
 #[test]
@@ -749,7 +754,7 @@ fn invalid_percentages_remain_unknown() {
     assert_eq!(percentage_label(Some(42.0)), "42.0%");
 }
 
-/// 全零流量仍是有效观测，并使用最小安全量程供 PlotElement 绘制。
+/// All-zero traffic is still a valid observation and uses a minimum safe range for `PlotElement` rendering.
 ///
 /// @author kongweiguang
 #[test]
@@ -757,7 +762,7 @@ fn valid_zero_rate_uses_minimum_plot_range() {
     assert_eq!(dynamic_rate_max(&[sample(Some(0.0))]), Some(1.0));
 }
 
-/// 只创建本测试所需的速率字段，保持名称分类验证不受流量值影响。
+/// Only the rate fields required for this test need to be created. Keep in mind that the naming conventions remain unaffected by the traffic values.
 ///
 /// @author kongweiguang
 fn network_rate(name: &str) -> NetworkRateSnapshot {
@@ -769,7 +774,7 @@ fn network_rate(name: &str) -> NetworkRateSnapshot {
     }
 }
 
-/// 创建可选字段完整的进程样本，以固定 CPU/内存排序与 PID 回退次序。
+/// Create a complete process sample for optional fields, ensuring a fixed order of CPU/memory allocation and PID fallback.
 ///
 /// @author kongweiguang
 fn process(pid: u32, cpu_percent: Option<f64>, memory_bytes: Option<u64>) -> ProcessSnapshot {
@@ -782,14 +787,14 @@ fn process(pid: u32, cpu_percent: Option<f64>, memory_bytes: Option<u64>) -> Pro
     }
 }
 
-/// 根挂载容量 fixture 显式提供 used/available，供矛盾边界回归使用。
+/// The root mount capacity fixture explicitly provides used/available values, which are used for the regression of conflicting boundaries.
 ///
 /// @author kongweiguang
 fn disk(mount: &str, used_bytes: u64, total_bytes: u64, available_bytes: u64) -> DiskSnapshot {
     disk_with_fs("fixture", mount, used_bytes, total_bytes, available_bytes)
 }
 
-/// 构造带指定文件系统类型的磁盘快照，供虚拟/真实卷筛选测试使用。
+/// Create a disk snapshot with the specified file system type for testing purposes in virtual/real volume filtering.
 ///
 /// @author kongweiguang
 fn disk_with_fs(
@@ -808,14 +813,14 @@ fn disk_with_fs(
     }
 }
 
-/// 构造单个时间序列点，保持测试输入只覆盖速率观测值。
+/// Create individual time series points, ensuring that the test inputs only cover those rate-related observations.
 ///
 /// @author kongweiguang
 fn sample(value: Option<f64>) -> ServerInfoMetricSample {
     sample_at(1, value)
 }
 
-/// 构造带指定时间戳的单个时间序列点，供趋势曲线与悬停命中测试使用。
+/// This function creates a single time series point with a specified timestamp, which is used for trend analysis and hover hit testing.
 ///
 /// @author kongweiguang
 fn sample_at(sampled_at_unix_ms: u64, value: Option<f64>) -> ServerInfoMetricSample {

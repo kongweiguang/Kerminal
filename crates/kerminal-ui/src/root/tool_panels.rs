@@ -1,4 +1,4 @@
-//! ToolRail 面板的唯一宿主装配与工作区冲突投影。
+//! The unique host assembly of the ToolRail panel conflicts with the projection in the workspace.
 //!
 //! @author kongweiguang
 
@@ -44,14 +44,14 @@ use super::{
     workspace_runtime::RuntimePanePhase,
 };
 
-/// 明确打开与快捷保存共享一次居中焦点来源；保存仍串行复用 Preferences 的 Ready/CAS 门禁。
+/// Clearly open and quickly save the shared focus source; save the Ready/CAS gate that still serially reuses Preferences.
 pub(super) struct ToolRailPlacementFocusIntent {
     tool: ToolRailToolId,
     navigation_generation: u64,
     expected_focus: FocusHandle,
 }
 
-/// 迁移仅暂存原实体的焦点交接，任意新的导航或物理焦点变化都会使其失效。
+/// The migration only temporarily stores the focus transition of the original entity. Any subsequent changes to the navigation or physical focus will render this transition ineffective.
 struct SnippetHostFocusIntent {
     target: SnippetHostMoveRequested,
     commands: Entity<crate::features::commands::CommandsView>,
@@ -61,20 +61,26 @@ struct SnippetHostFocusIntent {
     focus_generation: u64,
 }
 
-/// 右栏入口、快捷键、程序化导航和命令面板统一读取冻结插件目录的启用视图。
-/// ToolRail 身份到目录工具 ID 的映射只放在这里，避免各处各写一份判定后互相漂移；
-/// 禁用只过滤入口，持久顺序与停靠仍由设置层保留，重新启用后按原偏好复原。
-/// 空目录代表独立界面/测试未装配插件服务（生产组合根始终注入完整快照），
-/// 此时沿用原有入口，避免把所有 Rail 工具误判为禁用。
-/// SSH 为核心固有能力，tmux、系统信息、容器与端口转发不再额外受伪内置单元门控。
+/// The right rail, shortcut keys, programmatic navigation, and command panel all share the same
+/// view of the enabled status in the frozen plugin directory. The mapping between ToolRail
+/// identities and directory tool IDs is only stored here, to avoid inconsistencies caused by
+/// different entries being used in different places. Disabling functions only filters the entry
+/// points, while the persistent order and docking are still retained by the settings layer. When
+/// re-enabling a function, the original preferences are restored. Empty directories indicate that
+/// no plugin services are installed for independent interfaces/tests (production combinations
+/// always include complete snapshots). In such cases, the original entry points are used to prevent
+/// misjudging certain Rail tools as disabled. SSH is considered a core capability, and tmux, system
+/// information, containers, and port forwarding are no longer subject to additional restrictions
+/// from pseudo-built-in units.
 ///
 /// @author kongweiguang
 pub(super) fn tool_rail_tool_enabled(plugins: &PluginRegistry, tool: ToolRailToolId) -> bool {
     plugins.tools().is_empty() || plugins.tool_enabled(tool.as_str())
 }
 
-/// 命令面板需要一份禁用工具身份集合；复用与右栏完全相同的判定，
-/// 使入口可见性与真实启用视图保持一致。
+/// The command panel requires a set of disabled tool identities. The judgment used is exactly the
+/// same as that in the right rail, ensuring that the visibility of the entrance matches the actual
+/// enabled view.
 ///
 /// @author kongweiguang
 pub(super) fn disabled_tool_rail_tools(plugins: &PluginRegistry) -> BTreeSet<ToolRailToolId> {
@@ -86,9 +92,11 @@ pub(super) fn disabled_tool_rail_tools(plugins: &PluginRegistry) -> BTreeSet<Too
         .collect()
 }
 
-/// 片段与工作流内容依赖 `commands` 内容声明；程序化入口不经过 Rail 图标，
-/// 必须在改动中心页或宿主状态前用同一启用视图拒绝。空目录仍视为未装配插件服务，
-/// Commands 在核心注册表以 `kerminal` 静态注册时始终可用。
+/// The segment and workflow content depend on the `commands` content declaration. The programmatic
+/// entry does not pass through the Rail icon, and must be rejected using the same enabled view
+/// before modifying the central page or host status. Empty directories are still considered as not
+/// having any plugin services installed. Commands are always available when registered statically
+/// in the core registry with `kerminal`.
 ///
 /// @author kongweiguang
 pub(super) fn commands_content_enabled(plugins: &PluginRegistry) -> bool {
@@ -96,21 +104,21 @@ pub(super) fn commands_content_enabled(plugins: &PluginRegistry) -> bool {
 }
 
 impl RootView {
-    /// Root 侧调用点复用模块级判定；纯函数边界也让冻结视图可在不启动窗口时直接覆盖。
+    /// The calling point on the root side relies on module-level decisions. The boundary of pure functions also allows the frozen view to be applied directly, without the need to open a window first.
     ///
     /// @author kongweiguang
     pub(super) fn tool_rail_tool_enabled(&self, tool: ToolRailToolId) -> bool {
         tool_rail_tool_enabled(&self.services.plugins, tool)
     }
 
-    /// 命令片段宿主与 Rail 图标共享同一条 commands 门禁，避免只有一处补校验。
+    /// The host and the Rail icon share the same set of commands for the gate, preventing unnecessary verification at one point.
     ///
     /// @author kongweiguang
     pub(super) fn commands_content_enabled(&self) -> bool {
         commands_content_enabled(&self.services.plugins)
     }
 
-    /// 内置 RDP 是明确的图形目标；它不得触发“没有中心 pane”的 SSH 回退。
+    /// The built-in RDP is a clear graphical goal; it should not trigger a SSH fallback scenario where there is no central pane.
     ///
     /// @author kongweiguang
     fn active_tab_is_rdp(&self) -> bool {
@@ -127,7 +135,7 @@ impl RootView {
             })
     }
 
-    /// 活动 terminal pane 优先；RDP 有独立目标，不能回退到侧栏选择的 SSH 主机。
+    /// The active terminal pane takes precedence; RDP has a separate target, and cannot fall back to the SSH host selected in the sidebar.
     ///
     /// @author kongweiguang
     fn active_operations_pane_target(&self) -> ActiveOperationsPaneTarget {
@@ -167,7 +175,7 @@ impl RootView {
         }
     }
 
-    /// 固定工具与完整运维页分别投影目标，右栏选择目标不改写中心页 target。
+    /// The fixed tools and the complete operation and maintenance pages are projected onto different targets. In the right rail, select the target without modifying the central page’s settings.
     ///
     /// @author kongweiguang
     fn tool_rail_operation_target(&self) -> ToolRailOperationTarget {
@@ -177,8 +185,10 @@ impl RootView {
         )
     }
 
-    /// 菜单 handler 先于 PopupMenu.dismiss 执行；同 effect-cycle 末再捕获恢复后的焦点，不能保存菜单句柄。
-    /// 受理成功才推进既有导航代次；后续导航、菜单或模态都不能被迟到保存重新聚焦。
+    /// The menu handler is executed before PopupMenu.dismiss. It also captures the focus back after
+    /// the effect-cycle ends, but cannot save the menu handle. Only after a successful acceptance
+    /// can the existing navigation generation be advanced. Subsequent navigation, menus, or modal
+    /// states cannot be saved and re-focused in time.
     ///
     /// @author kongweiguang
     fn remember_tool_rail_placement_focus(
@@ -223,8 +233,12 @@ impl RootView {
         });
     }
 
-    /// 明确打开已更新 RAM 投影，SettingsSaved 才确认停靠修改；两者都只消费原来源，不在 render 抢焦点。
-    /// 平台先运行 next-frame 回调再 draw，因此固定两帧让新宿主先完成绘制；不是轮询，未挂载就拒绝。
+    /// It is necessary to explicitly enable the updated RAM projection. The modifications to the
+    /// docking mechanism are only confirmed after the SettingsSaved process is completed. Both
+    /// operations only consume resources from the original source and do not compete for focus
+    /// during rendering. The platform first executes the next-frame callback before drawing, thus
+    /// ensuring that the new host completes the rendering within two frames. This is not a polling
+    /// mechanism; if nothing is mounted, the request will be rejected.
     ///
     /// @author kongweiguang
     pub(super) fn complete_tool_rail_placement_focus(
@@ -298,7 +312,7 @@ impl RootView {
         });
     }
 
-    /// 浏览实体只隔离目录、选择和请求代次；文件服务、传输队列与执行器仍是组合根的同一实例。
+    /// The browsing entities only isolate directories, select generations, and handle requests related to generations. File services, transfer queues, and executors remain as the same instances under the combined root.
     ///
     /// @author kongweiguang
     pub(super) fn new_files_panel(
@@ -325,7 +339,7 @@ impl RootView {
         }))
     }
 
-    /// Root 子模块共用确认快照中的 Rail 投影；未载入时沿用默认，不建立另一份布局 owner。
+    /// The Root sub-module shares the Rail projection from the snapshot; if not loaded, the default setting will be used, and no separate layout owner will be created.
     ///
     /// @author kongweiguang
     pub(super) fn current_tool_rail_settings(&self) -> ToolRailSettings {
@@ -343,7 +357,7 @@ impl RootView {
         settings
     }
 
-    /// 作用域只使用已提交的活动标签和选中主机，不从异步视图猜测目标。
+    /// The scope only uses those activity tags that have been submitted and the selected hosts. It does not attempt to infer targets from the asynchronous view.
     ///
     /// @author kongweiguang
     pub(super) fn plugin_tool_context(&self, cx: &Context<Self>) -> ToolContext {
@@ -361,7 +375,7 @@ impl RootView {
         ToolContext::new(tab, selected_host).with_active_terminal(binding)
     }
 
-    /// 显式打开创建插件实例并重放一次挂载投影；失败保持旧布局，不随重绘自动重试。
+    /// Explicitly start the plugin instance and re-mount the mounted projection; if it fails, maintain the old layout without automatically retrying after redrawing.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_plugin_tool(
@@ -387,9 +401,11 @@ impl RootView {
         }
     }
 
-    /// 切换宿主沿用显式宽度；预演槽位变化以便在 Agent Dock 隐藏前同步撤销搜索定位提交门。
-    /// 用户操作也会取消迟到 Agent 首帧焦点；只有当前面板实际隐藏时才恢复工作区输入焦点。
-    /// 显式居中打开必须等真实宿主挂载，不能聚焦 compact 隐形节点。
+    /// Switch the host to use the explicit width; simulate changes in slots so that the search and
+    /// positioning submission can be canceled before the Agent Dock hides. The user’s actions will
+    /// also cancel the focus of late agents. The workspace input focus will only be restored when
+    /// the current panel is actually hidden. Explicit centering requires the actual host to be
+    /// mounted; it is not possible to focus compact and hide nodes.
     ///
     /// @author kongweiguang
     pub(super) fn toggle_tool_rail_panel(
@@ -398,14 +414,15 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 点击、命令面板动作和程序化导航都汇入此入口；禁用工具在改动任何投影状态前退出，
-        // 既不创建插件实例，也不改写持久布局。
+        // Clicking, command panel actions, and procedural navigation are all integrated into this
+        // entry point. Tools that are disabled will exit before any projection state is changed.
+        // This does not involve creating plugin instances or modifying the persistent layout.
         if !self.tool_rail_tool_enabled(tool) {
             return;
         }
         self.sync_tool_rail_active_tab();
         self.pending_tool_rail_placement_focus = None;
-        // 明确切换到任意工具代表用户离开当前 Agent 首帧；迟到 Ready 不能再抢回输入焦点。
+        // It is important to note that switching to any tool means the user has left the current agent’s frame. Those who are late and still not ready cannot regain control of the focus again.
         self.pending_agent_focus_intent = None;
         let settings = self.current_tool_rail_settings();
         let before = self.tool_rail_state.project(&settings);
@@ -425,7 +442,7 @@ impl RootView {
             return;
         }
 
-        // 贴靠右侧的面板在 Dock 折叠时，点击表示重新展开而非误关当前面板。
+        // When the panel located on the right side is folded back, clicking on it will reopen the panel instead of accidentally closing it.
         if before.panels.attached == Some(tool) && self.right_dock_collapsed {
             self.right_dock_collapsed = false;
             if tool == ToolRailToolId::Sftp {
@@ -488,8 +505,11 @@ impl RootView {
         cx.notify();
     }
 
-    /// 右栏开合改变中心终端可用宽度时，重建待测量分屏候选的布局代次与 `ResizableState`，
-    /// 避免探针沿用旧宽度或旧代次的重试预算而在并发切换后永久卡在“正在校验分屏布局”。
+    /// When the width of the central terminal changes due to the opening and closing of the right
+    /// rail, the layout generation of the split pane candidates for measurement needs to be
+    /// recreated. This prevents the probe from continuing to use the old width or old generation,
+    /// resulting in a permanent stuck state of "verifying the split pane layout" after concurrent
+    /// switching.
     ///
     /// @author kongweiguang
     fn reset_pending_split_probe_layout(&mut self, cx: &mut Context<Self>) {
@@ -501,7 +521,7 @@ impl RootView {
         }
     }
 
-    /// 系统提示、上层模态和菜单先拥有 Escape；仅显式工具打开可接管正文焦点，不在重绘时迁移编辑焦点。
+    /// The system prompts, upper-level modal windows, and menus initially have the focus set to “Escape”. Only when an explicit tool is activated can the focus be moved to the main content area. The editing focus does not change during repainting operations.
     ///
     /// @author kongweiguang
     pub(super) fn tool_panel_overlay_focus_is_blocked(
@@ -512,8 +532,10 @@ impl RootView {
         self.tool_panel_focus_is_blocked_except_snippet_editor(window, cx, false)
     }
 
-    /// 仅已核对的 Fill 完成回执可接管原片段弹层；其它模态和系统提示仍拥有焦点。
-    /// 同时要求焦点仍在原弹层的 focus tree，不能用该豁免穿过后来打开的菜单。
+    /// Only the popovers that have been confirmed as completed can be used to replace the original
+    /// segments; other modal and system notifications remain active. It is also required that the
+    /// focus remains on the same popover in the focus tree. This exemption does not apply to menus
+    /// that are opened later.
     ///
     /// @author kongweiguang
     pub(super) fn tool_panel_focus_is_blocked_except_snippet_editor(
@@ -530,7 +552,7 @@ impl RootView {
                         .snippet_editor_modal_focus_handle
                         .contains(&focused, window)
             });
-        // 隐藏原生验收只替代 OS 活动状态，仍保留生产路径全部模态与目标失效门禁。
+        // The hidden native acceptance only replaces the OS activity status; all production paths remain in modal state, and the target failure gate remains active.
         let window_active = window.is_window_active();
         #[cfg(feature = "right-rail-acceptance")]
         let window_active = window_active || self.right_rail_acceptance_active_override;
@@ -551,8 +573,10 @@ impl RootView {
                 && !snippet_editor_owns_focus)
     }
 
-    /// X、遮罩与冒泡 Escape 共用精确居中 owner；只隐藏现有 Entity，不取消其任务或丢弃编辑草稿。
-    /// 宽窄切换、上层确认/菜单和迟到回调都不能转投其它工具；原关闭路径继续恢复正文焦点。
+    /// X, Masking and Bubbling use the same precise centering mechanism for owners. It only hides
+    /// existing entities without canceling their tasks or discarding edited drafts. Switching
+    /// between widths, upper-level confirmation/menus, and late callbacks cannot be transferred to
+    /// other tools. The focus of the text will continue to be restored as it was before.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_center_tool_panel(
@@ -573,8 +597,10 @@ impl RootView {
         }
     }
 
-    /// 用户关闭与自动响应式卸载分开：Agent 抽屉关闭先同步取消定位，再只移除精确工具并复用焦点返回口。
-    /// 不经过 toggle 的折叠 Dock 展开分支，不写位置/宽度，也不销毁其它工具任务或草稿。
+    /// The user cancels the synchronization of the agent drawer when it is closed, instead of
+    /// unmounting the precise tool separately. The Dock’s collapse branch is not toggled, and
+    /// neither its position nor width is changed. Additionally, other tool tasks or drafts are not
+    /// destroyed.
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_compact_drawer(
@@ -615,7 +641,7 @@ impl RootView {
         self.close_compact_drawer(window, cx);
     }
 
-    /// 居中宿主只处理子控件未消费的 Escape；旧宿主回调不能关闭后来替换的工具，关闭仍走既有焦点返回口。
+    /// The central host only processes the Escape that the child controls have not consumed yet. The old host callback cannot close the tool that was replaced later, and the focus will still return through the existing interface.
     ///
     /// @author kongweiguang
     pub(super) fn handle_center_tool_panel_key_down(
@@ -642,7 +668,7 @@ impl RootView {
         }
     }
 
-    /// 左、右、底部宿主只接收其子树冒泡的未消费 Escape；先复核槽位 owner 和折叠状态，避免迟到事件关闭替换面板。
+    /// The left, right, and bottom hosts only receive unconsummed Escape values that bubble up from their subtrees. First, check the owner and fold status of the slots to avoid closing the replacement panel due to late events.
     ///
     /// @author kongweiguang
     pub(super) fn handle_docked_tool_panel_key_down(
@@ -669,8 +695,11 @@ impl RootView {
         }
     }
 
-    /// 只关闭当前真实 compact 宿主；None 固定代表主机，Some 固定代表绘制时捕获的工具，不猜活动目标。
-    /// 冒泡保证子控件先消费 Escape；显式工具关闭移除运行时打开项，自动收缩仍保留原状态与保存布局。
+    /// Only the current real compact host is closed. “None” represents a fixed host, while “Some”
+    /// represents tools captured during rendering, without guessing active targets. The bubble
+    /// ensures that child controls are consumed first. Explicitly closed tools remove items opened
+    /// at runtime, while automatically collapsing still retains the original state and saved
+    /// layout.
     ///
     /// @author kongweiguang
     pub(super) fn handle_compact_drawer_key_down(
@@ -694,8 +723,10 @@ impl RootView {
         }
     }
 
-    /// 隐藏工具后回到当前正文输入目标；复用 pane 的绑定/代次门禁，不重新激活 Tab 或更换 Agent 目标。
-    /// 模态和系统提示仍拥有焦点；没有可输入正文时才使用常驻工作区焦点接收导航快捷键。
+    /// After hiding the tool, return to the current text input area and target the desired object.
+    /// Reuse the binding of the pane/gate, without reactivating the Tab or changing the agent
+    /// target. Modal and system prompts remain focused; only when there is no available text to
+    /// enter do the persistent workspace focus receive navigation shortcuts.
     ///
     /// @author kongweiguang
     fn focus_workspace_after_hiding_tool_panel(
@@ -745,8 +776,10 @@ impl RootView {
         self.cancel_unfocused_pane_compositions(window, cx);
     }
 
-    /// 仅投影当前 Ready、精确 UI owner 的 pane 与完整 binding；有效 OSC7 目录优先于启动默认值。
-    /// 目录只来自通过 session/revision 门禁的缓存，resize 清画面不使文件面板跳回旧目录。
+    /// Only the panes of the currently active Ready state and the precise UI owner are displayed;
+    /// valid OSC7 directories take precedence over the default startup settings. The directories
+    /// are only from the cache managed through the session/revision gate mechanism. Resizing does
+    /// not cause the file panes to revert to the old directory.
     ///
     /// @author kongweiguang
     fn active_terminal_files_target(
@@ -812,7 +845,7 @@ impl RootView {
         Some((endpoint, lease, binding.clone()))
     }
 
-    /// 只有实际显示的活动文件可以提供浏览目录；后台文件与其它中央工具不能恢复已失效的目标。
+    /// Only those active files that are actually displayed can be used to browse the directory. Background files and other central tools cannot restore those targets that have become invalid.
     ///
     /// @author kongweiguang
     pub(super) fn active_file_browser_target(
@@ -830,8 +863,10 @@ impl RootView {
         self.workspace_files.file_browser_target(tab_id)
     }
 
-    /// 终端和文件工作区显式分流，文件内容激活不能变成目录跟随；两者都冻结各自真实来源。
-    /// 文件入口只传递原文件系统及 lease，不从无 binding 推断隐式终端能力。
+    /// The terminal and file workspace are explicitly divided. The content of files cannot be
+    /// activated to become directory followers; both are frozen to their original sources. File
+    /// entries only transmit the original file system and lease, without inferring implicit
+    /// terminal capabilities from the absence of binding.
     ///
     /// @author kongweiguang
     pub(super) fn try_bind_files_from_active_terminal(&mut self, cx: &mut Context<Self>) {
@@ -885,7 +920,7 @@ impl RootView {
                         if let Some(snapshot) = right_browser_context
                             && !files.restore_file_browser_context(snapshot, cx)
                         {
-                            // 已绑定、已加载、忙碌或快照无效时保留目标，不重试旧来源状态。
+                            // The target is already bound, loaded, or busy. When the snapshot is invalid, the target remains unchanged, and the old source state is not retried.
                             tracing::debug!("目标右栏已有状态或快照无效，丢弃本次浏览交接");
                         }
                         files.set_file_workspace_target(workspace_id, endpoint, lease, cx);
@@ -906,7 +941,7 @@ impl RootView {
         }
     }
 
-    /// 配置 CAS 成功后按新设置投影并恢复目标工具的显式宽度，不把重排后的受限布局当用户意图。
+    /// After successfully configuring the CAS, project the new settings and restore the explicit width of the target tool. Do not alter the rearranged restricted layout according to the user's intentions.
     ///
     /// @author kongweiguang
     pub(super) fn remap_tool_rail_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -927,7 +962,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 将当前工具的明确拖动尺寸作为右栏共享偏好持久化，默认值回到统一尺寸时清除旧覆盖。
+    /// Persist the explicit drag dimensions of the current tool as shared preferences on the right rail. The default value will be reset to the unified size when clearing old overrides.
     ///
     /// @author kongweiguang
     pub(super) fn record_user_attached_width(
@@ -977,14 +1012,14 @@ impl RootView {
         cx.notify();
     }
 
-    /// 所有右栏工具共享一个默认宽度，Agent 运行态变化也不触发尺寸切换。
+    /// All tools in the right rail share a default width, and changes in the agent's running state do not trigger any size adjustments.
     ///
     /// @author kongweiguang
     pub(super) fn current_attached_default_width(&self, _tool: ToolRailToolId) -> gpui_kit::Pixels {
         attached_dock_default_width(self.tool_rail_state.viewport_width())
     }
 
-    /// 为下一帧登记当前工具目标并增加 generation，使快速切换时过期 resize 回调失效。
+    /// Register the current tool target for the next frame, and increase the number of generations. This ensures that the expiration callbacks for resizing function properly when switching between frames occurs quickly.
     ///
     /// @author kongweiguang
     pub(super) fn prepare_attached_dock_width_restore(&mut self, tool: Option<ToolRailToolId>) {
@@ -1001,7 +1036,7 @@ impl RootView {
         }
     }
 
-    /// 在事件边界恢复活动标签的工具顺序和折叠状态，避免下一帧之前误用旧标签的槽位。
+    /// Determine the order and folding status of the tools used for event boundary recovery. This helps prevent the misuse of old tag slots before the next frame begins.
     ///
     /// @author kongweiguang
     pub(super) fn sync_tool_rail_active_tab(&mut self) {
@@ -1029,8 +1064,11 @@ impl RootView {
         }
     }
 
-    /// 事件边界与渲染共享同一份 Rail 布局和上下文，避免右侧面板在首个绘制帧继续用上一 pane 的目标。
-    /// 这里只计算宿主可见项，不创建实例、不执行插件回调；渲染阶段仍复用同一结果并保留原有 defer 兜底。
+    /// The event boundary shares the same Rail layout and context with the render process, ensuring
+    /// that the right-side panel does not continue using the targets of the previous pane in the
+    /// first draw frame. Only the items visible to the host are calculated here; no instances are
+    /// created, and no plugin callbacks are executed. The same result is reused during the render
+    /// phase, and the original fallback mechanism is retained.
     ///
     /// @author kongweiguang
     fn project_tool_rail(&mut self, cx: &Context<Self>) -> (ToolRailLayout, ToolContext) {
@@ -1046,8 +1084,9 @@ impl RootView {
             &mut layout.panels.bottom,
             &mut layout.panels.center,
         ] {
-            // 槽位投影来自持久偏好，禁用时只清空本帧的宿主槽位；偏好本身保持原值，
-            // 重新启用后同一 order/placement 会再次生效。
+            // The slot projection comes from persistent preferences. When disabled, only the host
+            // slots of this frame are cleared; the preferences themselves remain unchanged. Once
+            // re-enabled, the same order/placement will take effect again.
             if slot.is_some_and(|tool| {
                 !self.plugin_tools.is_applicable(tool, &plugin_context)
                     || !self.tool_rail_tool_enabled(tool)
@@ -1067,8 +1106,11 @@ impl RootView {
         (layout, plugin_context)
     }
 
-    /// 只按已提交布局和上下文推算可见工具，供事件边界与渲染共用，避免两处形成不同的挂载集合。
-    /// `window_active` 在隐藏窗口也按真实状态投影，显示时仍由窗口激活事件重新提交。
+    /// Only the tools that can be seen based on the submitted layout and context are used, so that
+    /// the event boundaries and rendering can share them together. This prevents the creation of
+    /// two separate mount collections in different places. `window_active` is also projected
+    /// according to its actual state when the window is hidden. When displayed, the activation
+    /// event of the window is resubmitted.
     ///
     /// @author kongweiguang
     fn projection_for_layout(
@@ -1104,10 +1146,15 @@ impl RootView {
         }
     }
 
-    /// 真实焦点或标签激活后，在事件安全阶段换挂当前 Tab 的既有实体并提交完整工具投影，
-    /// 使新 Logs/Operations/SFTP 目标与插件 context/visibility 早于窗口首个绘制帧生效。
-    /// 插件实例创建和上下文回调只在此事件阶段执行，渲染仍只读取已提交投影；投影换代会让旧 defer 失效。
-    /// 先换挂 Agent/工具实体再计算投影，保留 Tab 级草稿和绑定，不在过渡期把新目标写进旧实体。
+    /// When the actual focus or tag is activated, the current entity in the tab is replaced during
+    /// the event's security phase, and the complete tool projection is submitted. This ensures that
+    /// new Logs/Operations/SFTP targets and plugin context/visibility take effect before the first
+    /// frame of the window is rendered. The creation of plugin instances and context callbacks only
+    /// occur during this event phase. The render process still only reads the submitted
+    /// projections; replacing the old entities will invalidate the previous defers. The agent/tool
+    /// entities are replaced before calculating the new projections. The tab-level drafts and
+    /// bindings are retained, and no new targets are written into the old entities during the
+    /// transition period.
     ///
     /// @author kongweiguang
     pub(super) fn sync_tool_projection_before_first_draw(
@@ -1126,8 +1173,10 @@ impl RootView {
         self.apply_tool_projection(ticket, projection, window, cx);
     }
 
-    /// 工具栏读取当前标签投影；宿主迁移必须已由导航或布局事件完成。
-    /// 扩展创建与生命周期只随投影变化或显式打开执行，同一投影的重绘仅接收内置视图更新。
+    /// The toolbar reads the current tag projection; the host migration must have been completed by
+    /// a navigation or layout event. Extension creation and lifecycle operations are only performed
+    /// when the projection changes or is explicitly activated. The redrawing of the same projection
+    /// only receives updates from the built-in view.
     ///
     /// @author kongweiguang
     pub(super) fn workbench_tool_panels(
@@ -1139,11 +1188,11 @@ impl RootView {
         let theme = ThemeTokens::current(window, cx);
         let projection = self.projection_for_layout(&layout, &plugin_context, window, cx);
         let window_active = projection.window_active;
-        // 首帧回归取证只在测试或原生验收构建捕获可见集合；普通生产不 clone、不逐工具 contains。
+        // First-frame regression evidence captures the visible set only in test or native acceptance builds; production builds do not clone or check `contains` per tool.
         let test_visible_tools =
             cfg!(any(test, feature = "right-rail-acceptance")).then(|| projection.visible.clone());
         let ticket = self.plugin_tools.stage_projection(projection.clone());
-        // 值相同也必须提交：render 可能刚暂存同一投影而生命周期还没执行，或内置活动需要更新。
+        // If the values are the same, they still need to be submitted. The render might have just been saved for the same projection, but the corresponding action hasn’t been performed yet. Or, it could be that some built-in activities need to be updated as well.
         cx.defer_in(window, move |root, window, cx| {
             root.apply_tool_projection(ticket, projection, window, cx);
         });
@@ -1159,7 +1208,7 @@ impl RootView {
                     .as_ref()
                     .is_some_and(|visible| visible.contains(&tool))
             {
-                // 可见工具在 render 时落到恢复占位，说明首帧没有拿到当前 window_active 投影。
+                // It can be seen that the tool falls back to its placeholder state during rendering, indicating that the first frame does not capture the current window_active projection.
                 self.plugin_tools.note_unavailable_fallback_render();
             }
             let renderer = mounted.map_or_else(
@@ -1178,8 +1227,10 @@ impl RootView {
         WorkbenchToolPanels { layout, renderers }
     }
 
-    /// 暂时不可用的扩展工具在原位置显式重试，普通重绘不申请资源，也不改变停靠布局。
-    /// 关闭中或等待关闭重试的 owner 由原关闭链处理，不在这里重新创建。
+    /// The temporarily unavailable extension tools will explicitly retry at their original
+    /// locations. Normal redraws do not require resource allocation, and do not change the docking
+    /// layout. Owners that are currently being closed or waiting to be closed will continue to
+    /// retry, and will not be recreated here.
     fn render_plugin_tool_recovery(
         &self,
         tool: ToolRailToolId,
@@ -1217,7 +1268,7 @@ impl RootView {
                         && !root.tool_panel_overlay_focus_is_blocked(window, cx)
                     {
                         if root.prepare_plugin_tool(tool, window, cx) {
-                            // 重试成功后立即在点击事件内提交新代投影，避免先画一帧恢复占位。
+                            // After the retry is successful, immediately submit a new generation of projections within the click event, to avoid drawing a frame first and then restoring the placeholder state.
                             root.sync_tool_projection_before_first_draw(window, cx);
                         }
                         cx.notify();
@@ -1227,10 +1278,13 @@ impl RootView {
             .into_any_element()
     }
 
-    /// 只应用仍然有效的挂载票据；同一代只发起一次插件生命周期，旧代次即使投影值相同也拒绝。
-    /// 内置面板活动和目标刷新每帧仍执行，避免把“值未变”误当成宿主状态无需更新。
+    /// Only the still valid mount tickets are applied; the plugin lifecycle is initiated only once
+    /// per generation. Older generations will be rejected even if their projection values are the
+    /// same. The built-in panel activities and target refreshes continue to be executed every
+    /// frame, avoiding the mistake of assuming that “values remain unchanged” means no updates are
+    /// needed for the host state.
     ///
-    /// 补取终端快照时沿用画布自己的挂载门禁，插件活动状态只管插件生命周期。
+    /// When retrieving the terminal snapshot, the plugin uses the same mount method as the gate. The plugin’s activity status only affects the plugin’s lifecycle.
     ///
     /// @author kongweiguang
     fn apply_tool_projection(
@@ -1246,7 +1300,7 @@ impl RootView {
         let needs_attempt = self.plugin_tools.projection_lifecycle_needs_attempt(ticket);
         let mut did_attempt = false;
         if needs_attempt {
-            // 先标记再回调：插件回调若同步触发重入，同一代不会重复 ensure 或显隐通知。
+            // Mark first, then call back: If the plugin callback triggers reentrancy synchronously, the same instance will not be marked or notified again.
             self.plugin_tools
                 .mark_projection_lifecycle_attempted(ticket);
             did_attempt = true;
@@ -1285,15 +1339,17 @@ impl RootView {
                 }
             }
         }
-        // SFTP 面板的当前终端目录会随同一会话的 OSC 7 快照推进而变化，但 ToolProjection
-        // 只追踪 Tab/Host/Session 身份；必须在每次投影同步时复核，避免被 needs_attempt 门禁跳过。
+        // The current terminal directory in the SFTP panel changes with the OSC 7 snapshot of the
+        // same session. However, ToolProjection only tracks the Tab/Host/Session identity. It is
+        // necessary to recheck this information during each projection synchronization to avoid
+        // being skipped by the needs_attempt gate.
         if projection.visible.contains(&ToolRailToolId::Sftp) {
             self.try_bind_files_from_active_terminal(cx);
         }
         self.refresh_operations_panel_targets(cx);
         self.sync_shared_panel_activity(&projection.visible, projection.window_active, window, cx);
         if did_attempt {
-            // 回调可能同步改变投影；旧代不得再请求可见性或 Agent 快照。
+            // The callback may cause the projection to change synchronously; the old version cannot request visibility or snapshot of the agent anymore.
             if !self.plugin_tools.projection_is_current(ticket) {
                 return;
             }
@@ -1304,7 +1360,7 @@ impl RootView {
                 cx,
             ) {
                 Ok(()) => {
-                    // 恢复成功后撤掉旧失败提示，避免用户继续按过期状态排查。
+                    // After the recovery is successful, the old failure notifications should be removed to prevent users from continuing to try to resolve issues related to expired statuses.
                     if self
                         .status
                         .as_ref()
@@ -1314,8 +1370,10 @@ impl RootView {
                     }
                 }
                 Err(error) => {
-                    // 隐藏失败不会制造可见的宿主面板，必须用状态提示保留可恢复入口；
-                    // 同代去重仍保留下一次显式重开或新投影的重新确认机会。
+                    // If the hiding fails, it will not create a visible host panel. Instead, a
+                    // status prompt must be used to retain a recoverable entry point. For instances
+                    // of the same type, the opportunity for reconfirmation after an explicit
+                    // restart or new projection is still available.
                     let unconfirmed = self
                         .plugin_tools
                         .unconfirmed_tools()
@@ -1349,8 +1407,10 @@ impl RootView {
         }
     }
 
-    /// 工厂只借当前标签的已保留实体；切换尚未提交时不把旧标签句柄绑定到新标签。
-    /// Agent 服务可独立缺席，只有 Agent 视图需要核对自身标签，其他工具仍按工作区标签投影。
+    /// The factory only borrows the retained entities of the current tag; when switching to a state
+    /// that has not been submitted yet, the old tag handle is not bound to the new tag. The Agent
+    /// service can exist independently; only the Agent view needs to verify its own tags. Other
+    /// tools still use the workspace tags for projection.
     ///
     /// @author kongweiguang
     fn refresh_builtin_tool_instances(
@@ -1456,8 +1516,10 @@ impl RootView {
         changed
     }
 
-    /// SFTP 首次出现时先固定为紧凑面板，避免首帧沿用共享工作台的来源和布局；
-    /// 同时继承窗口记忆的视图模式偏好，防止切换标签后总是退回默认列表视图。
+    /// When SFTP first appears, it defaults to a compact panel layout. This prevents the initial
+    /// frame from using the same layout as the shared workspace. At the same time, it inherits the
+    /// window memory’s preference for view mode, ensuring that switching between tabs does not
+    /// always revert to the default list view.
     ///
     /// @author kongweiguang
     pub(super) fn ensure_sftp_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1481,7 +1543,7 @@ impl RootView {
         self._sftp_panel_subscriptions = subscriptions;
     }
 
-    /// 导航前重新投影真实宿主，折叠和窄窗抽屉不会因旧槽位被误认为已经显示。
+    /// Re-projection of the real host before navigation. Folding and narrow window drawers will not be mistaken for being displayed due to the old slots.
     ///
     /// @author kongweiguang
     pub(super) fn snippets_mounted_in_tool_rail(
@@ -1500,7 +1562,7 @@ impl RootView {
         )
     }
 
-    /// 中央宿主持有片段时关闭当前标签的工具槽，防止响应式布局重新挂载同一实体。
+    /// When the central host has a segment, it closes the tool slot for the current tag, preventing the responsive layout from re-mounting the same entity.
     ///
     /// @author kongweiguang
     pub(super) fn release_snippets_tool_rail(
@@ -1534,7 +1596,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// 设置或窗口变化在绘制前核对宿主；模态拥有焦点时只更新底层路由。
+    /// Check the host before drawing any changes to the window. Only update the underlying routing when the modal has focus.
     ///
     /// @author kongweiguang
     pub(super) fn reconcile_snippets_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1562,7 +1624,7 @@ impl RootView {
         }
     }
 
-    /// 显式迁移片段时恢复当前标签所属的真实内容，避免同一实体同时占据中央和侧栏。
+    /// When explicitly migrating segments, the actual content associated with the current tags is restored. This prevents the same entity from being displayed in both the central section and the sidebars.
     ///
     /// @author kongweiguang
     pub(super) fn return_workspace_before_snippets_rail(
@@ -1580,7 +1642,7 @@ impl RootView {
         self.center_panel != CenterPanel::Commands
     }
 
-    /// 恢复底层标签时不请求焦点；空工作区也不能抢走设置或连接模态的输入。
+    /// When restoring underlying tags, no focus is requested; an empty workspace cannot also take away inputs from the setting or connection modal.
     ///
     /// @author kongweiguang
     fn restore_workspace_for_snippets_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1613,8 +1675,10 @@ impl RootView {
         }
     }
 
-    /// 按实际源宿主迁移当前标签的实体，避免迟到点击或上层模态改变其他页面。
-    /// 工具栏使用现有投影和抽屉入口，中央使用既有路由，随后共用普通导航的焦点交接。
+    /// Migrate entities with the current tag according to the actual source host, to avoid late
+    /// clicks or changes in other pages due to upper-level modifications. The toolbar uses existing
+    /// projections and drawer entries, while the central part utilizes existing routes. Finally,
+    /// the focus is shared among all common navigations.
     ///
     /// @author kongweiguang
     pub(super) fn move_snippets_host(
@@ -1689,7 +1753,7 @@ impl RootView {
                 navigation_generation: self.surface_navigation_generation,
                 focus_generation: self.pane_focus_intent_generation,
             };
-            // 首帧仍可能是旧宿主；下一帧之后才检查实际绘制树和延后装配的工具实体。
+            // The first frame may still be from the old host; the actual rendered tree and the delayed assembled tool entities will be checked only after the next frame.
             cx.on_next_frame(window, move |root, window, cx| {
                 root.complete_snippets_host_focus(intent, 4, false, window, cx);
             });
@@ -1697,7 +1761,7 @@ impl RootView {
         Ok(())
     }
 
-    /// 等待目标实际进入焦点树；限定帧数并逐帧复核来源，防止迟到的装配覆盖新操作。
+    /// Wait for the target to actually enter the focus tree. Limit the number of frames used, and review the source data frame by frame, to avoid any late-stage modifications that could override the new operations.
     ///
     /// @author kongweiguang
     fn complete_snippets_host_focus(
@@ -1738,12 +1802,14 @@ impl RootView {
         }
     }
 
-    /// 普通片段导航优先复用实际宿主，避免同一命令实体同时进入中央和工具栏。
+    /// The regular segment navigation prioritizes reusing the actual host, to avoid the same command entities appearing in both the central panel and the toolbar at the same time.
     ///
     /// @author kongweiguang
     pub(super) fn open_snippets_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 终端建议、命令面板和快捷键都汇入这里；commands 禁用时在改动宿主或中心页前拒绝，
-        // 保持原工作区原样，避免禁用插件仍被程序化导航拉到前台。
+        // Tips for terminals, the command panel, and shortcut keys are all integrated here. When
+        // commands are disabled, changes to the host or central page are rejected. The original
+        // workspace remains unchanged, ensuring that plugins continue to be displayed in the
+        // programmatic navigation even when disabled.
         if !self.commands_content_enabled() {
             return;
         }
@@ -1791,7 +1857,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// workspace 或 Agent selection 已稳定变化时更新 Context 投影，避免每帧 set_projection 通知。
+    /// The Context projection is updated whenever the workspace or Agent selection changes stabilistically, thereby avoiding the need to notify via set_projection at each frame.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_context_panel_projection(&mut self, cx: &mut Context<Self>) {
@@ -1807,7 +1873,7 @@ impl RootView {
         }
     }
 
-    /// 显式主题切换时刷新固定区运维面板，避免每帧 render 都触发子面板 notify。
+    /// When switching themes explicitly, the maintenance panel is refreshed to avoid triggering notifications for sub-panels with each rendering.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_tool_rail_panel_theme(&mut self, cx: &mut Context<Self>) {
@@ -1823,7 +1889,7 @@ impl RootView {
         }
     }
 
-    /// 按需建立当前标签的工具视图；容器和 Ports 从真实 pane 初始化，确认事件只更新当前实体。
+    /// Create a tool view for the current tags as needed. The container and ports are initialized from the main panel. Please note that any changes only affect the currently selected entities.
     ///
     /// @author kongweiguang
     fn ensure_operations_panel(
@@ -1936,8 +2002,11 @@ impl RootView {
         Some(view)
     }
 
-    /// 容器使用精确 session 上下文，Ports 只借它提示容器目标且阻止宿主回退；侧栏选择不能改写目标。
-    /// 同源名称、副标题和 tmux 当前会话只作展示/快捷操作上下文，不覆盖旧标签工具的绑定与草稿。
+    /// Containers use the precise session context. Ports only use it to indicate the container
+    /// target and prevent the host from falling back to the previous state. The selection in the
+    /// sidebar cannot override the target. The same-origin name, subtitle, and tmux current session
+    /// are only used for display/quick operation contexts; they do not overwrite the bindings and
+    /// drafts of the old tag tools.
     ///
     /// @author kongweiguang
     pub(super) fn refresh_operations_panel_targets(&mut self, cx: &mut Context<Self>) {
@@ -2003,7 +2072,7 @@ impl RootView {
         }
     }
 
-    /// 同步右栏专属面板的活动状态；它们在四种停靠宿主中都保持面板布局，中心运维工作区仍独立使用完整布局。
+    /// Synchronize the active status of the exclusive panels in the right rail; they maintain their panel layouts across all four hosts, while the central operation workspace still uses its complete layout independently.
     ///
     /// @author kongweiguang
     fn sync_shared_panel_activity(
@@ -2074,7 +2143,7 @@ impl RootView {
             })
         });
         let theme_mode = self.theme_mode;
-        // 测试构建记录投影目标；cfg! 常量分支让生产代码保持普通语句且不读取该字段。
+        // The test build records are projected as targets; the cfg! constant branch ensures that production code uses normal statements and does not access this field.
         if cfg!(test) {
             self.projected_logs_target_for_test = current_target.clone();
         }
@@ -2095,14 +2164,14 @@ impl RootView {
         }
     }
 
-    /// 折叠的 Attached 宿主不算活动；其他槽位的唯一面板实体可继续工作。
+    /// The folded Attached host is not considered active; however, the unique panel entities in other slots can continue to function.
     ///
     /// @author kongweiguang
     fn tool_rail_panel_visible(&self, panels: ToolRailPanelSlots, tool: ToolRailToolId) -> bool {
         tool_rail_panel_is_visible(panels, self.right_dock_collapsed, tool)
     }
 
-    /// Agent 输入焦点只在 AgentLauncher 实际挂载且未被右侧 dock 折叠时可用；真实投影会更新布局缓存，因此保留可变借用。
+    /// The input focus of the Agent is only available when AgentLauncher is actually mounted and not folded by the right dock. The real projection will update the layout cache, so variable borrowing is retained.
     ///
     /// @author kongweiguang
     pub(super) fn agent_tool_panel_is_visible(&mut self) -> bool {
@@ -2115,14 +2184,14 @@ impl RootView {
     }
 }
 
-/// 编辑器只是把中心内容切换为文件视图，不代表当前终端 pane 已释放；其他中心页不延续该上下文。
+/// The editor simply switches the central content to the file view mode. However, this does not mean that the current terminal pane is freed from its state. Other central pages do not retain this context.
 ///
 /// @author kongweiguang
 fn center_preserves_terminal_file_context(center: CenterPanel) -> bool {
     matches!(center, CenterPanel::Terminal | CenterPanel::Editor)
 }
 
-/// 仅接受运行态与持久化都指向同一 SSH host 的 pane，并按最近工作目录优先构造 SFTP endpoint。
+/// Only those SFTP endpoints that are both in running state and have their operations directed to the same SSH host are accepted. The SFTP endpoint is determined based on the closest working directory available.
 ///
 /// @author kongweiguang
 fn ssh_files_endpoint(
@@ -2153,7 +2222,7 @@ fn ssh_files_endpoint(
         .find_map(|path| FileEndpoint::remote(host_id.clone(), path).ok())
 }
 
-/// 只接受当前 pane 的本机 target；起始目录只作为没有工作区 CWD 与 Profile CWD 时的一次性 fallback。
+/// Only accepts the local target of the current pane; the starting directory serves only as a one-time fallback option when there is no workspace CWD or Profile CWD.
 ///
 /// @author kongweiguang
 fn local_files_endpoint(
@@ -2195,7 +2264,7 @@ fn local_files_endpoint(
         .map(|path| FileEndpoint::Local { path })
 }
 
-/// 拒绝把后台或另一 tab/pane 的 session binding 当成活动 UI terminal。
+/// Do not consider the session binding from the background or another tab/pane as the active UI terminal.
 ///
 /// @author kongweiguang
 fn ui_binding_matches_pane(
@@ -2212,7 +2281,7 @@ fn ui_binding_matches_pane(
             })
 }
 
-/// 将独立 Tools slot 与 main Commands/Files route 中会重复挂载的实体身份对比。
+/// Compare the independent Tools slot with the entity identities that will be mounted repeatedly in the main Commands/Files route.
 ///
 /// @author kongweiguang
 fn panels_has_tool(panels: ToolRailPanelSlots, tool: ToolRailToolId) -> bool {
@@ -2223,14 +2292,14 @@ fn panels_has_tool(panels: ToolRailPanelSlots, tool: ToolRailToolId) -> bool {
         || panels.center == Some(tool)
 }
 
-/// 用当前 projection 检查是否已打开，避免单独保存第二份可见状态。
+/// Use the current projection to check whether it is already open. This helps prevent the need to save a separate version of the visible state.
 ///
 /// @author kongweiguang
 fn contains_tool(panels: ToolRailPanelSlots, tool: ToolRailToolId) -> bool {
     panels_has_tool(panels, tool)
 }
 
-/// 仅将真实挂载且未折叠的槽标记为可见，供轮询与读取任务遵守宿主生命周期。
+/// Only the actually mounted and unfolded slots are marked as visible, so that polling and reading tasks can follow the host’s lifecycle.
 ///
 /// @author kongweiguang
 fn tool_rail_panel_is_visible(
@@ -2247,7 +2316,7 @@ fn tool_rail_panel_is_visible(
         || panels.center == Some(tool)
 }
 
-/// 复用 compact 的临时焦点句柄仅限正常居中宿主；compact_width 必然蕴含 compact_panels，两个抽屉也不会并存。
+/// The temporary focus handle reused by compact is only available for normal centered hosts. Compact_width necessarily implies compact_panels, and two drawers cannot coexist at the same time.
 ///
 /// @author kongweiguang
 pub(super) fn expanded_center_tool_panel(
@@ -2257,7 +2326,7 @@ pub(super) fn expanded_center_tool_panel(
     if compact_panels { None } else { panels.center }
 }
 
-/// 仅首次显式打开或替换 center 工具才迁移焦点；关闭、普通重绘和其它停靠位置不改变正在编辑的控件。
+/// The focus is only moved when the Center tool is explicitly opened or replaced for the first time. Closing, normal repainting, and other adjustments to the docking position do not affect the control that is currently being edited.
 ///
 /// @author kongweiguang
 fn center_tool_panel_focus_on_open(
@@ -2269,7 +2338,7 @@ fn center_tool_panel_focus_on_open(
     !focus_blocked && after.center == Some(tool) && before.center != after.center
 }
 
-/// 成功回执只允许一次原来源交接；后来的导航/物理焦点、更高模态、替换 owner 或未挂载宿主一律拒绝。
+/// The successful acknowledgment allows only one original source transfer. Subsequent navigation/physical focus, higher modality, replacement of owner, or unmounted hosts are all rejected.
 ///
 /// @author kongweiguang
 fn center_tool_placement_focus_is_current(
@@ -2287,8 +2356,10 @@ fn center_tool_placement_focus_is_current(
         && !focus_blocked
 }
 
-/// 主机与工具共用焦点句柄，故必须同时核对真实 compact 投影和互斥打开身份，旧工具回调不转投新 owner。
-/// None 是固定主机身份而不是“任意工具”；菜单、模态与失焦沿用 Root 的现有 fence。
+/// The host and tools share the same handle, so it is necessary to verify both the actual compact
+/// projection and the mutually exclusive opening identities. The callback of the old tool does not
+/// transfer ownership to the new owner. "None" refers to a fixed host identity, not "any tool".
+/// Menus, modal states, and blurs continue to use Root's existing fence.
 ///
 /// @author kongweiguang
 fn compact_drawer_escape_is_current(
@@ -2309,7 +2380,7 @@ fn compact_drawer_escape_is_current(
         )
 }
 
-/// 点击 X/遮罩不要求旧焦点仍在正文，但必须是当帧真实 compact 宿主；上层菜单与确认继续拥有输入。
+/// Click X/ Mask does not require the old focus to remain in the text, but it must be a real compact version of the host at that frame. The upper menu and confirmation continue to have input.
 ///
 /// @author kongweiguang
 fn compact_drawer_close_is_current(
@@ -2327,7 +2398,7 @@ fn compact_drawer_close_is_current(
     }
 }
 
-/// 显式居中关闭只接受仍挂载的原工具；旧宽窗回调不可关闭已转入 compact 的共享业务实体。
+/// Explicitly centering the operation only accepts those tools that are still mounted. The old wide window callback cannot be disabled for shared business entities that have been converted to compact mode.
 ///
 /// @author kongweiguang
 fn center_tool_panel_close_is_current(
@@ -2339,7 +2410,7 @@ fn center_tool_panel_close_is_current(
     expanded_center_tool_panel(panels, compact_panels) == Some(rendered_tool) && !focus_blocked
 }
 
-/// 只允许实际居中且仍拥有物理焦点的原宿主关闭；重复 Escape、旧工具回调或更高层输入 owner 均不转投目标。
+/// Only the original host that is actually centered and still has a physical focus can be closed. Repeated Escape, old tool callbacks, or higher-level inputs from the owner will not be transferred to the target.
 ///
 /// @author kongweiguang
 fn center_tool_panel_escape_target(
@@ -2356,7 +2427,7 @@ fn center_tool_panel_escape_target(
         .then_some(rendered_tool)
 }
 
-/// Docked Escape 必须来自可见的原方向宿主；容器折叠、compact 转换、菜单/模态及替换工具都不接受旧回调。
+/// The Docked Escape must originate from the visible original host; container folding, compact conversion, menu/modal interactions, and tool replacements do not support old callbacks.
 ///
 /// @author kongweiguang
 fn docked_tool_panel_escape_target(
@@ -2391,7 +2462,7 @@ fn docked_tool_panel_escape_target(
         .then_some(rendered_tool)
 }
 
-/// 不可用 renderer 明示缺少的服务；不会把未装配显示成成功空列表。
+/// The unavailable renderers cannot indicate which services are missing. Therefore, lists that contain no items will not be displayed as “successful”.
 ///
 /// @author kongweiguang
 fn unavailable_panel(
@@ -2413,7 +2484,7 @@ fn unavailable_panel(
         .into_any_element()
 }
 
-/// 工具缺少真实实例时保留原有诊断标识；视图选择始终由注册工厂负责。
+/// When tools lack real-world examples, they retain their original diagnostic indicators. The selection of views is always handled by the registered factories.
 ///
 /// @author kongweiguang
 fn tool_unavailable_renderer(tool: ToolRailToolId, theme: ThemeTokens) -> AnyElement {
@@ -2455,7 +2526,7 @@ fn tool_unavailable_renderer(tool: ToolRailToolId, theme: ThemeTokens) -> AnyEle
     unavailable_panel(id, zh, en, theme)
 }
 
-/// 固定运维 renderer 的控件 ID 与 ToolId 一一对应，方便原生 UI 验收定位。
+/// The control IDs of the fixed Ops renderers are mapped to their corresponding ToolIds, which facilitates easier verification and debugging during the native UI acceptance process.
 ///
 /// @author kongweiguang
 fn operations_unavailable_id(tool: ToolRailToolId) -> &'static str {

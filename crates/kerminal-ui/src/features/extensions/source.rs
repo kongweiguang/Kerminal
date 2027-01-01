@@ -1,7 +1,8 @@
-//! 扩展商店来源地址编辑弹层与来源切换状态机。
+//! Edit the popover for the extended store source address and the switch state machine for the source.
 //!
-//! 来源修改需经设置草稿 CAS 与权威回读确认，页面层负责输入隔离、防重入与切换后
-//! 旧目录缓存/选择状态的整体失效。
+//! To modify the source, it is necessary to confirm through the configured draft CAS and
+//! authoritative read-back. The page layer is responsible for input isolation, reentrancy guard,
+//! and ensuring that the old directory cache/selected state becomes invalid after switching.
 //!
 //! @author kongweiguang
 
@@ -22,7 +23,7 @@ use gpui_kit::{
 use kerminal_application::extensions::DEFAULT_PLUGIN_CATALOG_URL;
 
 impl ExtensionsPage {
-    /// 页头“商店来源…”入口：先按当前生效来源回填输入，再延迟打开窗口级弹层。
+    /// Header "Source of the Store..." entry: First, fill in the information based on the currently effective source, then open the popover window after a delay.
     ///
     /// @author kongweiguang
     pub(super) fn open_source_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -71,7 +72,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 使用窗口级 Kit Dialog 编辑目录地址；焦点、Escape 与 Enter 提交及状态重置均由页面闭环维护。
+    /// Use the window-level Kit Dialog to edit the directory address; focus, Escape, and Enter for submission, as well as state reset, are all managed by the end-to-end system.
     ///
     /// @author kongweiguang
     fn present_source_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,7 +240,7 @@ impl ExtensionsPage {
                     if let Some(page) = ok_owner.upgrade() {
                         page.update(app, |page, cx| page.request_source_save(cx));
                     }
-                    // Enter 触发保存；保持弹层开启，等待设置回执成功后再关闭或展示错误。
+                    // Click "Enter" to save the popover. Keep the popover open and wait for the confirmation message to be successfully sent before closing it or displaying an error message.
                     false
                 })
                 .on_cancel(move |_, _, app| {
@@ -264,7 +265,7 @@ impl ExtensionsPage {
         window.focus(&focus, cx);
     }
 
-    /// 提交来源保存：页面只做忙碌门禁和去空白，URL 校验与落盘交给设置面板。
+    /// Submit source for saving: The page only handles busy gate operations and clearing blank spaces. URL verification and persistence to disk are handled by the settings panel.
     ///
     /// @author kongweiguang
     pub(super) fn request_source_save(&mut self, cx: &mut Context<Self>) {
@@ -294,8 +295,9 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 关闭来源弹层：先作废未执行的打开回调，再延迟关闭窗口级 Dialog；
-    /// 若弹层此前处于可见且非保存中态，同时清零已展示过的旧报错，避免重开残留。
+    /// Close the popover: First, cancel any unexecuted opening callbacks, then delay the closure of
+    /// the window-level Dialog. If the popover was visible and not in a saving state at that time,
+    /// clear any previously displayed error messages to prevent reopening with residual issues.
     ///
     /// @author kongweiguang
     pub(super) fn close_source_dialog(&mut self, cx: &mut Context<Self>) {
@@ -315,7 +317,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 按钮或 Escape 已由 Kit 关闭弹层，这里清理页面状态、旧报错并作废延迟打开。
+    /// The popover has been closed by the Kit for the button or Escape. Now, the page state is cleared, any old errors are eliminated, and the delayed opening is canceled.
     ///
     /// @author kongweiguang
     fn clear_source_dialog(&mut self, cx: &mut Context<Self>) {
@@ -326,7 +328,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 设置保存成功且快照确实包含本次 URL 后才切换运行态来源。
+    /// The setting has been successfully saved, and the snapshot indeed contains the current URL before switching to the running state source.
     ///
     /// @author kongweiguang
     pub(crate) fn apply_catalog_source(&mut self, url: &str, cx: &mut Context<Self>) {
@@ -356,8 +358,10 @@ impl ExtensionsPage {
         }
     }
 
-    /// 设置保存失败时保留弹层与输入，只显示原因；当前生效来源保持不变。
-    /// 若失败回执到达时弹层已收起，标记为未读以防下次打开时被误清空。
+    /// If the save operation fails, the popover should be retained along with the input data. Only
+    /// the reason for the failure should be displayed; the current effective source remains
+    /// unchanged. If the failure acknowledgment arrives while the popover has been hidden, it
+    /// should be marked as unread to prevent it from being accidentally cleared when opened again.
     ///
     /// @author kongweiguang
     pub(crate) fn fail_catalog_source_save(&mut self, message: String, cx: &mut Context<Self>) {
@@ -368,7 +372,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 来源切换后旧目录及其派生状态全部属于旧来源，必须整体失效。
+    /// After the source is switched, both the old directory and its derived objects will belong to the old source. Therefore, they must be completely disabled.
     ///
     /// @author kongweiguang
     fn invalidate_for_source_change(&mut self, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-//! MCP 设置页的生产按钮回归，覆盖停止超时后的恢复和共享状态变化。
+//! The production button on the MCP settings page has resumed its functionality, covering the changes in recovery and sharing status after the timeout period ends.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ struct RuntimeFixture {
     state: Mutex<RuntimeState>,
     repository: Mutex<Option<super::MemorySettingsRepository>>,
     fail_next_apply: AtomicBool,
-    /// 仅让下一次手动启动在已持久化 auto_start 之后失败，复现端口冲突后仍保留偏好。
+    /// Only causes the next manual start to fail after the auto_start has been executed. This allows for the recurrence of port conflicts, while still maintaining previous preferences.
     fail_next_manual_start: AtomicBool,
     unknown_before_apply: AtomicBool,
     unknown_after_apply: AtomicBool,
@@ -42,7 +42,7 @@ struct RuntimeState {
 }
 
 impl RuntimeFixture {
-    /// 用可控回执复现清理超时，不靠真实网络等待或伪造面板内部状态。
+    /// Recreate the cleanup process under a timeout condition, without relying on real-time network waiting or manipulating internal panel states.
     fn new(snapshot: McpRuntimeSnapshot, timeout_first_stop: bool) -> Arc<Self> {
         Arc::new(Self {
             repository: Mutex::new(None),
@@ -59,14 +59,15 @@ impl RuntimeFixture {
         })
     }
 
-    /// 从端口计数证明点击选择了正确操作，而不是只检查按钮文案。
+    /// The port count confirms that the correct action was selected, rather than simply checking the button text.
     fn counts(&self) -> (usize, usize) {
         let state = self.state.lock().unwrap();
         (state.starts, state.stops)
     }
 
-    /// 手动启停的持久化通过真实测试仓储完成，使 UI 测试验证的是磁盘确认值，
-    /// 而不是 fixture 内存里的开关。
+    /// The persistence of manual start/stop operations is ensured through real-world testing in the
+    /// repository. This means that UI tests will verify the actual disk values, rather than just
+    /// the state stored in the fixture’s memory.
     async fn persist_auto_start(&self, auto_start: bool) -> AppResult<()> {
         let Some(repository) = self.repository.lock().unwrap().clone() else {
             return Ok(());
@@ -86,12 +87,12 @@ impl RuntimeFixture {
 
 #[async_trait]
 impl McpRuntimeControl for RuntimeFixture {
-    /// 共享快照模拟其它调用方更新运行态，测试不得直接更改面板缓存。
+    /// The shared snapshot simulates updates from other callers during operation. It is not allowed to directly modify the panel cache during testing.
     fn snapshot(&self) -> McpRuntimeSnapshot {
         self.state.lock().unwrap().snapshot.clone()
     }
 
-    /// 每次启动读取仓储已确认端口，证明草稿先保存、监听后启动的顺序。
+    /// Every time the system starts up, it first reads the confirmed port numbers in the storage. This ensures that the draft data is saved first, and then the process is initiated after the necessary checks are completed.
     async fn start(&self, _: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
         let repository = self.repository.lock().unwrap().clone();
         let (port, bind_mode) = if let Some(repository) = repository {
@@ -115,8 +116,10 @@ impl McpRuntimeControl for RuntimeFixture {
         Ok(state.snapshot.clone())
     }
 
-    /// 手动启动先落盘 auto_start=true 再复用资源启动；启动失败时偏好保留，
-    /// 正是 UI 需要提供“关闭自动启动”的真实前提。
+    /// Manually starting requires first persisting to disk with auto_start=true, and then reusing
+    /// resources to continue the process. If the startup fails, it is preferred to retain the
+    /// existing state. This is exactly why the UI needs to provide a real option to “turn off
+    /// automatic startup”.
     async fn start_manually(
         &self,
         cancellation: CancellationToken,
@@ -125,7 +128,7 @@ impl McpRuntimeControl for RuntimeFixture {
         self.start(cancellation).await
     }
 
-    /// 用真实测试仓储的 CAS 模拟启动前保存，失败时不得触发 start。
+    /// Save the results of real-world testing before starting the CAS simulation. If there are any failures, do not trigger the start process.
     async fn apply_settings(
         &self,
         settings: McpSettings,
@@ -147,7 +150,7 @@ impl McpRuntimeControl for RuntimeFixture {
             .clone()
             .ok_or_else(|| AppError::unsupported("MCP fixture repository missing"))?;
         let mut loaded = repository.load_settings().await?.settings;
-        // 与生产 adapter 一致：监听草稿只改监听参数，启用意图由手动启停单独维护。
+        // Consistent with the production adapter: The listening configuration is only modified in terms of parameters. The activation and deactivation of services are managed separately.
         let auto_start = loaded.mcp.auto_start;
         loaded.mcp = settings;
         loaded.mcp.auto_start = auto_start;
@@ -158,7 +161,7 @@ impl McpRuntimeControl for RuntimeFixture {
         Ok(saved)
     }
 
-    /// 首次停止保留 owner 的地址但移除可复制配置；重试必须再次到达 stop 端口。
+    /// For the first time, the address of the “owner” is no longer retained, but the replicable configurations are still preserved. Retries require reaching the stop port again.
     async fn stop_until(&self, _: Instant) -> AppResult<McpRuntimeSnapshot> {
         let mut state = self.state.lock().unwrap();
         state.stops += 1;
@@ -172,17 +175,18 @@ impl McpRuntimeControl for RuntimeFixture {
         Ok(state.snapshot.clone())
     }
 
-    /// 手动停止先落盘 auto_start=false 再收尾原 owner；失败态没有 endpoint
-    /// 也必须允许关闭偏好，因此不再复用 endpoint 门禁。
+    /// Manually stop persisting to disk, set auto_start to false, then perform cleanup. In case of
+    /// failure, there is no endpoint available, but it is still necessary to allow for disabling
+    /// preferences. Therefore, the endpoint will no longer be reused in the gate process.
     async fn stop_manually_until(&self, deadline: Instant) -> AppResult<McpRuntimeSnapshot> {
         self.persist_auto_start(false).await?;
         self.stop_until(deadline).await
     }
 
-    /// fixture 不拥有系统资源；仅复用 trait 的生命周期边界。
+    /// Fixtures do not own any system resources; they simply reuse the lifecycle boundaries of traits.
     fn begin_shutdown(&self) {}
 
-    /// 运行中的 listener 只公布已加入白名单的实际网卡地址。
+    /// The running listeners only announce the actual network card addresses that are included in the allowlist.
     async fn lan_addresses(&self) -> AppResult<Vec<std::net::Ipv4Addr>> {
         if self.snapshot().state != McpRuntimeState::Running {
             return Err(AppError::conflict("fixture MCP is stopped"));
@@ -190,20 +194,20 @@ impl McpRuntimeControl for RuntimeFixture {
         Ok(vec![std::net::Ipv4Addr::new(192, 168, 1, 20)])
     }
 
-    /// 仅复制路径读取令牌；预览使用掩码，测试用合成令牌验证复制内容。
+    /// Only the path information is copied; masks are used for preview purposes, while composite tokens are utilized to verify the copied content during testing.
     async fn lan_client_config(&self, address: std::net::Ipv4Addr) -> AppResult<McpClientConfig> {
         Ok(McpClientConfig::new(format!(
             "{{\"mcpServers\":{{\"kerminal\":{{\"type\":\"http\",\"url\":\"http://{address}:37657/mcp\",\"headers\":{{\"Authorization\":\"Bearer synthetic-token\"}}}}}}}}"
         )))
     }
 
-    /// 不将测试结束计入用户操作次数，便于检测错误的启动路由。
+    /// Testing completion is not counted as part of the user’s actions, which facilitates the detection of errors during route execution.
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 合法配置只由 Running 返回，地址为测试数据，不启动真正的网络服务。
+/// Legal configurations are only returned by the “Running” status. The addresses provided are test data, and no actual network services are initiated.
 fn running() -> McpRuntimeSnapshot {
     McpRuntimeSnapshot {
         state: McpRuntimeState::Running,
@@ -218,7 +222,7 @@ fn running() -> McpRuntimeSnapshot {
     }
 }
 
-/// 底层 GPUI 尚不暴露 aria-disabled；通过真实点击的剪贴板结果证明复制动作是否可用。
+/// The underlying GPUI does not expose the aria-disabled attribute. Whether the copy operation is available can be determined by checking the actual clipboard contents after clicking.
 fn assert_copy_state(visual: &mut VisualTestContext, enabled: bool) {
     const SENTINEL: &str = "MCP test clipboard unchanged";
     visual.update(|_, app| {
@@ -238,7 +242,7 @@ fn assert_copy_state(visual: &mut VisualTestContext, enabled: bool) {
     }
 }
 
-/// HTTP 回归测试先切换到「HTTP 服务」标签页，与默认「本地 stdio」入口保持独立。
+/// For HTTP regression testing, first switch to the "HTTP Service" tab, keeping it separate from the default "Local STDIO" entry.
 ///
 /// @author kongweiguang
 fn open_http_mcp_settings(visual: &mut VisualTestContext) {
@@ -246,7 +250,7 @@ fn open_http_mcp_settings(visual: &mut VisualTestContext) {
     click(visual, "mcp-access-mode-http");
 }
 
-/// 默认打开「本地 stdio」视图，无需启动 HTTP 服务即可切换 Claude / Codex / Pi 模板并复制配置。
+/// The "Local STDIO" view is enabled by default. You don’t need to start the HTTP service to switch between Claude/Codex/Pi templates and copy their configurations.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -270,7 +274,7 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
         Some(r"C:\Program Files\Kerminal\kerminal-mcp.exe")
     );
 
-    // 默认选中 Claude，复制结果应为包含 env.KERMINAL_CONFIG_ROOT 的合法 JSON。
+    // By default, Claude is selected as the option. The copied result should be a valid JSON file containing env.KERMINAL_CONFIG_ROOT as part of its content.
     click(visual, "mcp-stdio-copy-config");
     let claude_text = visual
         .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
@@ -290,7 +294,7 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
         Some(crate::locale::text("已复制", "Copied").as_ref())
     );
 
-    // 切换到 Codex，应生成合法 TOML 并正确转义 Windows 反斜杠。
+    // When switching to Codex, a valid TOML file should be generated, and Windows backslashes should be handled correctly.
     click(visual, "mcp-stdio-client-codex");
     click(visual, "mcp-stdio-copy-config");
     let codex_text = visual
@@ -301,7 +305,7 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
     assert!(codex_text.contains("[mcp_servers.kerminal.env]"));
     assert!(codex_text.contains(r#"KERMINAL_CONFIG_ROOT = "C:\\Temp\\kerminal-isolated""#));
 
-    // 切换到 Pi，应生成符合 ~/.pi/agent/mcp.json 的 mcpServers JSON。
+    // When switching to the Pi environment, a JSON file named mcpServers should be generated, and this file should conform to the format specified in the ~/.pi/agent/mcp.json configuration file.
     click(visual, "mcp-stdio-client-pi");
     click(visual, "mcp-stdio-copy-config");
     let pi_text = visual
@@ -314,14 +318,14 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
         r"C:\Program Files\Kerminal\kerminal-mcp.exe"
     );
 
-    // 复制路径按钮单独写入可执行文件绝对路径。
+    // The “Copy Path” button allows you to enter the absolute path of the executable file. This information should be written directly into the executable file.
     click(visual, "mcp-stdio-copy-command");
     let path_text = visual
         .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
         .expect("stdio command path copied");
     assert_eq!(path_text, r"C:\Program Files\Kerminal\kerminal-mcp.exe");
 
-    // 当同目录缺少 kerminal-mcp 时，页面展示克制的缺失提示，不隐藏预期路径。
+    // When the kerminal-mcp file is missing from the same directory, a message indicating the absence of this file will be displayed on the page. The expected path is not hidden in this case.
     visual.update(|_, app| {
         panel.update(app, |panel, cx| {
             if let Some(launch) = panel.mcp_settings.stdio_launch.as_mut() {
@@ -334,7 +338,7 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
     let _ = observed_element(visual, "mcp-stdio-executable-missing");
 }
 
-/// 真正点击两次停止再启动，确认超时不会把用户困在显示可点却无效果的按钮上。
+/// It actually stops after being clicked twice and then starts again. This ensures that the user is not left waiting for a button that seems clickable but has no effect.
 #[gpui_kit::test]
 fn retries_timed_out_stop_and_can_start_again(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(running(), true);
@@ -380,7 +384,7 @@ fn retries_timed_out_stop_and_can_start_again(app: &mut TestAppContext) {
     assert_copy_state(visual, true);
 }
 
-/// 局域网启动后展示 0.0.0.0 监听地址，并把运行中 listener 的网卡地址填入复制列表。
+/// After the local network is initialized, it will display the listening address 0.0.0.0. Also, the network card address of the running listener should be added to the clipboard.
 #[gpui_kit::test]
 fn lan_start_shows_listen_address_and_live_interfaces(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
@@ -447,7 +451,7 @@ fn lan_start_shows_listen_address_and_live_interfaces(app: &mut TestAppContext) 
     );
 }
 
-/// 其它调用方正在启动时禁用动作，避免重复提交和“启动”按钮无反馈。
+/// Other callers are disabling the action while they are starting up, to prevent duplicate submissions and ensure that the “Start” button provides proper feedback.
 #[gpui_kit::test]
 fn shared_start_in_progress_disables_toggle(app: &mut TestAppContext) {
     let mut snapshot = McpRuntimeSnapshot::stopped();
@@ -465,7 +469,7 @@ fn shared_start_in_progress_disables_toggle(app: &mut TestAppContext) {
     assert_eq!(control.counts(), (0, 0));
 }
 
-/// 重试按需启动的同步只恢复地址可用性，避免悄悄开启下次自动启动。
+/// Retrying the asynchronous process only restores the availability of the addresses, preventing any potential automatic re-starting without notice.
 #[gpui_kit::test]
 fn retries_endpoint_sync_before_enabling_copy(app: &mut TestAppContext) {
     let mut snapshot = running();
@@ -490,7 +494,7 @@ fn retries_endpoint_sync_before_enabling_copy(app: &mut TestAppContext) {
     assert_copy_state(visual, true);
 }
 
-/// 重复选择与改回原值不应阻止启动；非法端口只保留草稿，不到达运行态端口。
+/// Repeated selections and returning to the original values should not prevent the system from starting up. Illegal ports are only kept as drafts; they never reach the active state.
 #[gpui_kit::test]
 fn listener_draft_tracks_real_changes_and_validates_before_start(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
@@ -539,7 +543,7 @@ fn listener_draft_tracks_real_changes_and_validates_before_start(app: &mut TestA
     assert_eq!(control.counts(), (1, 1));
 }
 
-/// 运行中修改不重启；停止后启动才保存新端口，保存失败保留输入且可直接重试。
+/// Modifications during operation do not require a restart. Only after the process stops can new ports be assigned. If saving fails, the current settings will remain intact, and retrying is possible.
 #[gpui_kit::test]
 fn toggle_saves_latest_draft_only_before_start_and_retries_failed_save(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(running(), false);
@@ -576,19 +580,19 @@ fn toggle_saves_latest_draft_only_before_start_and_retries_failed_save(app: &mut
     assert!(!visual.update(|_, app| panel.read(app).mcp_settings.edited));
 }
 
-/// 未落盘的未知回执即便 revision 未变化，也能只读核对后保留输入，下一次点击才重试。
+/// Even if the unknown receipt that has not been persisted to disk remains unchanged, it will still be kept as input after a read-check. Only on the next click will it be retried.
 #[gpui_kit::test]
 fn reconciles_unknown_unsaved_mcp_draft_without_replaying_start(app: &mut TestAppContext) {
     verify_unknown_readback(app, false);
 }
 
-/// 已落盘的未知回执确认新值后不自行启动，避免核对动作变成第二次网络副作用。
+/// The unknown acknowledgments that have already persisted to disk will not automatically trigger new actions, thereby avoiding the need for double network processing.
 #[gpui_kit::test]
 fn reconciles_unknown_saved_mcp_draft_without_replaying_start(app: &mut TestAppContext) {
     verify_unknown_readback(app, true);
 }
 
-/// 两种未知结果共用生产按钮和仓储回读，区别仅是故障发生在 CAS 前还是 CAS 后。
+/// Both unknown results share the production button and read-back function. The only difference lies in whether the failure occurs before or after the CAS.
 fn verify_unknown_readback(app: &mut TestAppContext, saved: bool) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
     let (runtime, panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
@@ -628,8 +632,9 @@ fn verify_unknown_readback(app: &mut TestAppContext, saved: bool) {
     assert_eq!(repository.snapshot().0.mcp.port, 37661);
 }
 
-/// 真实按钮必须接到持久化手动入口：启动先写 auto_start=true，停止先写 false，
-/// 且设置草稿只通过权威回读采用新偏好。
+/// The real button must be connected to a persistent manual entry: When starting, set
+/// auto_start=true; when stopping, set false. Additionally, set the draft mode to use only
+/// authoritative read-back for new preferences.
 #[gpui_kit::test]
 fn manual_toggle_persists_auto_start_through_real_buttons(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
@@ -667,8 +672,10 @@ fn manual_toggle_persists_auto_start_through_real_buttons(app: &mut TestAppConte
     }));
 }
 
-/// 监听草稿正在编辑时，watcher 只带回 auto_start 变化也不能误报端口/范围冲突；
-/// 偏好仍需进入确认视图，供失败后的关闭入口使用。
+/// When the draft is being edited, the watcher only reports changes related to auto_start. This
+/// prevents false alarms regarding port/range conflicts. It’s still necessary to enter the
+/// preferences in the confirmation view, so that you can properly close the application in case of
+/// failures.
 #[gpui_kit::test]
 fn auto_start_only_readback_keeps_listener_draft_without_conflict(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
@@ -703,8 +710,10 @@ fn auto_start_only_readback_keeps_listener_draft_without_conflict(app: &mut Test
     assert!(visual.update(|_, app| panel.read(app).mcp_settings.confirmed_auto_start));
 }
 
-/// 启动失败后 auto_start 仍为 true 时保留重试入口，并允许在无 endpoint 的
-/// Failed 状态关闭自动启动，避免端口冲突把用户困在反复失败的按钮上。
+/// When the startup fails, if auto_start is still set to true, a retry mechanism is retained. This
+/// allows the system to stop automatically starting up when there are no endpoints available,
+/// thereby avoiding port conflicts and preventing users from being trapped in an endless cycle of
+/// failed attempts.
 #[gpui_kit::test]
 fn failed_manual_start_can_turn_off_auto_start_without_endpoint(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);

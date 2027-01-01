@@ -1,8 +1,8 @@
-//! 文件编辑器关闭流程共享的纯门禁决策。
+//! The file editor closes the process of sharing pure gate decisions.
 //!
 //! @author kongweiguang
 
-/// 标识退出流程当前必须等待的唯一原因或下一步用户动作。
+/// Indicates the only reason for exiting the process, or the next action that the user should take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditorQuitGate {
     Ready,
@@ -12,7 +12,7 @@ pub enum EditorQuitGate {
     ConfirmUnsaved,
 }
 
-/// 保存结束后的动作保证仍在编辑的正文不会被“保存并关闭”一并丢弃。
+/// After the saving process is completed, it ensures that the text that is still being edited will not be discarded along with the saved file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditorSaveSuccessAction {
     KeepOpen,
@@ -23,7 +23,7 @@ pub enum EditorSaveSuccessAction {
     ContinueQuit,
 }
 
-/// 保存失败时说明应用应继续运行还是清理尚未完成的退出意图。
+/// If saving fails, it indicates whether the application should continue running or terminate with unfinished tasks still to be completed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditorSaveFailureAction {
     PreserveWorkspace,
@@ -31,7 +31,7 @@ pub enum EditorSaveFailureAction {
     ConfirmOverwrite,
 }
 
-/// 先等待读取和保存，再完成未知提交读回，最后确认仍未保存的正文。
+/// First, wait for the data to be read and saved. Then, complete any necessary commits. Finally, confirm that all unsaved content has been properly saved.
 pub fn evaluate_editor_quit_gate(
     loading: bool,
     saving: bool,
@@ -51,7 +51,7 @@ pub fn evaluate_editor_quit_gate(
     }
 }
 
-/// 保存提交的是开始保存时的快照；若缓冲在等待期间变化，关闭必须回到用户确认。
+/// The saved and submitted file is the snapshot at the time of saving. If anything changes during the waiting period, the user must be notified before closing the window.
 pub fn editor_save_success_action(
     close_after_success: bool,
     quit_after_success: bool,
@@ -78,7 +78,7 @@ pub fn editor_save_success_action(
     }
 }
 
-/// 普通失败取消未完成的退出请求；可显式解决的冲突保留关闭意图并进入覆盖确认。
+/// Normal failures will cancel unfinished exit requests; conflicts that can be explicitly resolved will retain the intention to close and proceed with the override confirmation.
 pub fn editor_save_failure_action(
     conflict: bool,
     close_after_success: bool,

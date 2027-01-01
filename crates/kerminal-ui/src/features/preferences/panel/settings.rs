@@ -1,4 +1,4 @@
-//! 设置草稿编辑、校验、保存 CAS 与主题事件。
+//! Configure functions such as draft editing, validation, saving, and handling topic events.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_application::{
 use kerminal_domain::preferences::ConfigurationMode;
 
 impl PreferencesPanel {
-    /// Browse 成功时一起启用背景并写入路径；取消不改值，配置提交仍由 application 负责。
+    /// When the browse operation is successful, the background setting will be enabled and the path will be written. If the cancel operation is performed, the value will not be changed, and the configuration submission will still be handled by the application.
     pub(in crate::features::preferences) fn choose_background_image(
         &mut self,
         cx: &mut Context<Self>,
@@ -90,7 +90,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 输入有效时先预览再防抖保存；数值中间态单独保留错误，不会提交旧值。
+    /// When the input is valid, a preview is performed before debouncing the save operation. Errors in intermediate states are retained separately and will not be submitted as old values.
     pub(in crate::features::preferences) fn update_settings_text(
         &mut self,
         field: SettingsTextField,
@@ -248,7 +248,7 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 统一修改 typed settings；保存中沿用冻结提交快照，冲突/未知结果仍由草稿拒绝。
+    /// Unified modification of typed settings; during saving, the snapshot is frozen and submitted. Any conflicts or unknown results will still be rejected as a draft.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn edit_settings(
@@ -272,16 +272,18 @@ impl PreferencesPanel {
         }
     }
 
-    /// 查询普通设置当前是否已加载且允许修改；供关闭确认弹框的“不再提示”复用同一只读与冲突门禁。
+    /// Query whether the general settings have been loaded and are allowed to be modified. This information can be reused for the “No more notifications” option, which is used to close confirmation pop-ups. This feature also utilizes the same read-only and conflicting gateways.
     ///
     /// @author kongweiguang
     pub(crate) fn can_edit_settings(&self) -> bool {
         self.settings.is_some() && !self.settings_controls_locked()
     }
 
-    /// 供关闭终端确认弹框的“不再提示”经单一偏好写者更新 `confirm_close_tab`，
-    /// 与设置页开关共享即时预览、CAS 保存及多窗口同步路径；单次离散确认立即发起保存，
-    /// 避免关闭副窗口末标签或短时间内退出应用时被 400ms 防抖延迟阻断。
+    /// The "No More Prompts" option for closing the terminal confirmation dialog is updated by a
+    /// single preference setter `confirm_close_tab`. It shares the same settings as the settings
+    /// page, including instant preview, CAS save, and multi-window synchronization. Single discrete
+    /// confirmations trigger immediate saves, preventing delays of up to 400ms due to closing
+    /// secondary windows or exiting the application in a short period of time.
     ///
     /// @author kongweiguang
     pub(crate) fn set_confirm_close_tab(&mut self, enabled: bool, cx: &mut Context<Self>) -> bool {
@@ -314,19 +316,21 @@ impl PreferencesPanel {
         true
     }
 
-    /// 查询工具栏配置当前是否处于锁定态（只读恢复、加载中、MCP 占用或保存冲突/未知结果）。
+    /// Query whether the toolbar configuration is currently in locked state (read-only mode, loading process, occupied by MCP, or encountering save conflicts/unknown results).
     ///
-    /// 供工作台实景拖拽与设置页共享同一只读门禁，避免只读或冲突态下启动无效拖拽。
+    /// The page for dragging and setting the workbench shares the same read-only gate with the gate used for other purposes. This ensures that dragging does not occur when the gates are in read-only or conflicting states.
     ///
     /// @author kongweiguang
     pub(crate) fn toolbar_controls_locked(&self) -> bool {
         self.settings_controls_locked()
     }
 
-    /// 工作台直接拖拽图标与设置页“工具栏”分类共用此入口，确保单写者预览与防抖 CAS 一致。
+    /// The icon for dragging onto the workbench shares the same entry with the "Toolbar" category on the settings page. This ensures that the preview functionality for single writers is consistent with the debounce CAS.
     ///
-    /// 仅当 `mutate` 返回 `true`（配置确有变化）时才推进草稿、发出 `SettingsPreview` 并调度自动保存；
-    /// 只读恢复、冲突或未知写入状态下直接拒绝。
+    /// Only when `mutate` returns `true` (indicating that there have been changes in the
+    /// configuration), will the system proceed with the draft operation, send out
+    /// `SettingsPreview`, and initiate automatic saving. In cases where the data is read-only, or
+    /// there are conflicts or unknown writes, the request will be rejected directly.
     ///
     /// @author kongweiguang
     pub(crate) fn edit_toolbar_settings(
@@ -356,7 +360,7 @@ impl PreferencesPanel {
         true
     }
 
-    /// 设置输入在保存中可以前进，但其它状态继续服从草稿的 revision 与读回门禁。
+    /// The input can be advanced when saving, but in other states, it still follows the draft revision and read-back gate rules.
     fn replace_settings_draft_value(&mut self, value: SettingsSnapshot) -> bool {
         let Some(draft) = self.settings.as_mut() else {
             return false;
@@ -368,7 +372,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 预览事件先更新全局运行态；短暂延后磁盘写入，合并连续输入为一次 CAS。
+    /// The preview event first updates the global running state. Disk writing is delayed slightly, and consecutive inputs are combined into a single CAS operation.
     fn publish_settings_preview(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = self.settings.as_ref().map(|draft| draft.value().clone()) else {
             return;
@@ -379,7 +383,7 @@ impl PreferencesPanel {
         self.schedule_settings_autosave(generation, cx);
     }
 
-    /// 旧计时器只等待 400ms 後做一次代次校验，不持有输入或存储状态。
+    /// The old timer only waits for 400ms before performing a generation check. It does not hold any input or storage states.
     fn schedule_settings_autosave(&self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -394,10 +398,11 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 录制与恢复默认共用一次候选提交：先按目标平台编译，再整体替换草稿。
+    /// The process of recording and restoring defaults involves using the same candidate submission. First, compile the code for the target platform, then replace the draft version with the final version.
     ///
-    /// 只有 Linux 接受 `Inherit`；Windows 和 macOS 始终要求显式值，
-    /// 避免把空字符串误当成禁用写回。
+    /// Only Linux accepts `Inherit` as a value. Windows and macOS always require an explicit value
+    /// to be provided, to avoid confusing an empty string with a value that actually indicates
+    /// disallowing write operations.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn commit_shortcut_binding(
@@ -468,7 +473,7 @@ impl PreferencesPanel {
         Ok(())
     }
 
-    /// 只恢复所选平台的默认值；Linux 的缺省绑定清除覆盖并重新跟随 Windows 回退。
+    /// Only the default values of the selected platform will be restored. In Linux, the default binding is cleared and reverted to follow Windows' fallback settings.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn reset_shortcut(
@@ -504,10 +509,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// 显式补齐默认目录里缺失的动作；已有自定义和未知行原样保留，正常读取仍不自动补行。
+    /// Explicitly fills in the missing actions within the default directory. Any custom or unknown lines remain unchanged; normal reading still does not automatically generate additional lines.
     ///
-    /// 写入复用设置草稿的 CAS 与自动保存，不另建配置通道；已有空绑定或显式禁用的行
-    /// 按 action 判定为“已存在”，不会被恢复默认值覆盖。
+    /// When writing the draft configuration to the channel, the CAS and automatic save functions
+    /// are used without creating a separate configuration channel. For rows that already have empty
+    /// bindings or are explicitly disabled, they are considered “existing” according to the action,
+    /// and will not be overwritten with the default values.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn restore_missing_shortcuts(
@@ -530,12 +537,15 @@ impl PreferencesPanel {
         self.edit_settings(|settings| settings.keybindings.extend(missing), cx);
     }
 
-    /// 来源保存复用设置草稿的 CAS 与权威回读，不另建配置写入通道。
+    /// The CAS and authoritative read-back that store the read-back settings are not reconfigured and written into the channel.
     ///
-    /// URL 先用默认快照单独校验；URL 已在基线时只做权威回读，不因其它字段的临时
-    /// 输入错误或脏值重写整份设置。URL 未落盘时才替换草稿 URL 并走整份 CAS 保存，
-    /// 因此其它字段的校验仍会约束这次写入；写入未启动时撤回未提交的 URL 字段，
-    /// 避免之后被无关保存带走。
+    /// The URL is first verified using the default snapshot. During baseline validation, only
+    /// authoritative read-back is performed for the URL, and the entire setting is not overwritten
+    /// due to temporary errors or dirty values in other fields. When the URL has not been persisted
+    /// to disk, the draft URL is replaced, and the entire CAS process is carried out. Therefore,
+    /// the validation of other fields still applies to this write operation. If the write operation
+    /// does not start, the uncommitted URL field will be retracted to prevent it from being
+    /// overwritten by unrelated saves later.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn request_catalog_source_save(
@@ -565,8 +575,9 @@ impl PreferencesPanel {
             );
             return;
         }
-        // 默认快照只承载 URL：校验与规范化规则仍由 application 统一提供，
-        // 不在这里复制一份 URL 语法，也不让其它字段的编辑中错误参与判断。
+        // The default snapshot only carries the URL: Verification and standardization rules are
+        // still provided by the application. There is no need to copy the URL syntax here, and
+        // errors in other fields should not be considered during judgment.
         let probe = SettingsSnapshot {
             plugin_catalog_url: url,
             ..SettingsSnapshot::default()
@@ -579,8 +590,10 @@ impl PreferencesPanel {
                 return;
             }
         };
-        // URL 已在基线（上次成功保存或加载确认）时，来源意图与其它草稿字段解耦：
-        // 不重写无关设置，直接真实回读确认；同时撤回草稿里可能残留的未提交 URL。
+        // The URL has been decoupled from the source intent and other draft fields during the
+        // baseline process (when it was successfully saved or loaded previously). This means that
+        // irrelevant settings are not rewritten, and the actual read-back is performed directly. At
+        // the same time, any unsubmitted URLs that may remain in the draft are also removed.
         let url_confirmed = self.settings.as_ref().is_some_and(|draft| {
             draft.baseline_value().plugin_catalog_url == normalized
                 && matches!(
@@ -619,13 +632,17 @@ impl PreferencesPanel {
         }
         self.extensions.begin_catalog_source_save(normalized);
         self.settings_success_status = None;
-        // 必须推进编辑代次：若已有设置在途，单飞协调器只会为“更新的代次”排队；
-        // 复用旧代次会让本次 URL 永远等不到后续保存，最终被误判成来源被覆盖。
+        // It is necessary to advance the generation level. If this setting already exists, the
+        // single-flight coordinator will only queue for “updated generations”. Reusing the old
+        // generation will cause the current URL to never be saved, and it may be mistakenly judged
+        // as having been overwritten by another source.
         self.settings_autosave.edited();
         if !self.save_settings(cx) {
-            // 保存没有启动时提交值只存在于草稿里；撤回未提交的 URL 字段，防止失败
-            // 地址被之后无关的 autosave 静默写入。若 URL 已由基线或在途快照确认，
-            // 保留来源意图，由权威回读或该在途回执继续确认。
+            // The saved values only exist in the draft when not committed during startup. Retiring
+            // uncommitted URL fields prevents failed addresses from being silently overwritten by
+            // subsequent unrelated autosaves. If the URL has been confirmed as part of a baseline
+            // or in-transit snapshot, its original intent should be preserved, and it should be
+            // further confirmed through authoritative read-back or in-transit acknowledgment.
             if !self.withdraw_unsubmitted_catalog_source_field() {
                 let message = self
                     .status
@@ -647,14 +664,19 @@ impl PreferencesPanel {
         }
     }
 
-    /// 撤回未提交的来源 URL 字段；返回 true 表示待确认 URL 已由基线或在途快照确认。
+    /// Revoke the unsubmitted source URL field; returning true indicates that the pending URL has been confirmed by the baseline or in-transit snapshot.
     ///
-    /// 判断对象是来源待确认地址而不是可编辑副本：其它字段或 URL 输入框的后续编辑
-    /// 不能改变“本次来源是否已落盘”。Saving 时以不可变提交快照判断，快照已含该
-    /// URL 说明在途保存可能落盘；否则把可编辑副本恢复到快照 URL，保留其它编辑与
-    /// 在途快照。Ready/Failed 以基线判断；Conflict/OutcomeUnknown 不触碰，交给
-    /// 权威恢复流程。这样已知未提交的失败地址不会被之后无关的 autosave 静默写入，
-    /// 也不会误伤可能已落盘的来源意图。
+    /// The object being judged is the source address that needs confirmation, not the editable
+    /// copy. Any subsequent edits to other fields or URL input boxes cannot change whether the
+    /// current source has been persisted to disk. During saving, the snapshot is judged based on
+    /// its immutability. If the snapshot already contains the URL, it indicates that the file may
+    /// have been persisted during transmission; otherwise, the editable copy is restored to the
+    /// snapshot URL, while other edits and the ongoing snapshot are retained. For Ready/Failed
+    /// status judgments, the baseline is used as the reference; for Conflict/OutcomeUnknown cases,
+    /// no action is taken, as these cases are handled by the authoritative recovery process. This
+    /// way, any failed addresses that are not yet committed will not be silently overwritten by
+    /// unrelated autosaves, and it will also prevent potential damage to sources that may already
+    /// have been persisted to disk.
     ///
     /// @author kongweiguang
     fn withdraw_unsubmitted_catalog_source_field(&mut self) -> bool {
@@ -685,7 +707,7 @@ impl PreferencesPanel {
                 if draft.value().plugin_catalog_url != baseline_url {
                     let mut value = draft.value().clone();
                     value.plugin_catalog_url = baseline_url;
-                    // 走既有 replace_value 迁移：Failed→Ready 由状态机负责，不另造草稿语义。
+                    // The migration process using `replace_value` is handled by the state machine. The status changes from “Failed” to “Ready”. No additional draft semantics are generated during this process.
                     let _ = draft.replace_value(value);
                 }
                 confirmed
@@ -694,7 +716,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 校验当前值后以单飞 CAS 保存；保存中到期的较新编辑排队使用回执 revision。
+    /// Verify the current value and save it with a single-flight CAS. For newer edits that become invalid during the saving process, they will be queued for processing using the receipt revision.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn save_settings(
@@ -799,8 +821,10 @@ impl PreferencesPanel {
         true
     }
 
-    /// 已知失败先撤回关键词投影再锁定冲突；未知结果保留提交快照等待回读。
-    /// 仅应用确认的快照能更新基线，布局收据不能回滚 Root 的较新布局。
+    /// For known failures, first retract the keyword projection and then lock the conflicting
+    /// areas; for unknown results, keep submitting snapshots and wait for the read-back. Only
+    /// snapshots that have been confirmed can update the baseline. The layout receipts cannot be
+    /// rolled back to the newer layout of the Root.
     ///
     /// @author kongweiguang
     fn finish_settings_save(
@@ -880,10 +904,14 @@ impl PreferencesPanel {
                 self.fail_workbench_layout_save(error.public_code(), message.clone(), cx);
                 self.status = Some(message.clone());
                 self.settings_success_status = None;
-                // 已知失败时来源提交值没有落盘：撤回未提交的 URL 字段，避免之后
-                // 无关 autosave 静默写入失败地址。URL 已由成功回执进入基线时保留
-                // 来源意图，由后续权威回读确认；未知/冲突不回退，交由既有读回
-                // 恢复流程确认磁盘状态；保存成功但回读失败也不进入这里。
+                // When a failure is known, the source submission value has not been persisted to
+                // disk. In this case, the unsubmitted URL fields are revoked to prevent subsequent
+                // unauthorized silent writes from affecting the failed addresses. The URL is
+                // retained based on successful acknowledgments, and its origin intent is confirmed
+                // by subsequent authoritative read-back operations. Unknown/conflicting cases are
+                // not handled via fallback procedures; instead, the disk status is determined
+                // through existing read-back recovery processes. Even if the save operation is
+                // successful but the read-back fails, it will not be recorded here.
                 if error.public_code() != PublicErrorCode::Conflict
                     && error.public_code() != PublicErrorCode::OutcomeUnknown
                     && self.extensions.catalog_source_pending().is_some()
@@ -898,9 +926,12 @@ impl PreferencesPanel {
         };
         let has_dirty_settings = self.settings.as_ref().is_some_and(ConfigDraft::is_dirty);
         let source_pending = self.extensions.catalog_source_pending().is_some();
-        // 来源提交失败时不能借自动排队保存重试：那会在用户看不到失败的情况下
-        // 再次写入并把来源切走，等同于盲目重写。失败原因交给来源弹层，由用户
-        // 显式重试；父草稿的其它脏值仍保留，下一次编辑或保存会继续提交。
+        // When the source submission fails, automatic queuing for retry is not available. This
+        // means that the data will be written again without being visible to the user, and the
+        // source will be removed. This is equivalent to a blind rewrite. The reason for the failure
+        // is handled by the popover, and the user can explicitly retry the process. Other dirty
+        // values from the parent draft remain intact, and they will continue to be submitted during
+        // subsequent edits or saves.
         let source_save_failed = source_pending && !saved_successfully;
         let queued_generation = self.settings_autosave.finish_save(
             ticket,
@@ -917,22 +948,30 @@ impl PreferencesPanel {
         }
         let follow_up_expected = queued_generation.is_some() && has_dirty_settings;
         if follow_up_expected && !self.save_settings(cx) {
-            // 排队保存若因校验或草稿门禁无法启动，来源请求不能永远停在“保存中”；
-            // 此时没有后续权威回执。与冲突合并续写共用同一收口，避免两处判断漂移。
+            // If the gate fails to start due to verification or draft purposes, the “Saving” status
+            // should not remain indefinitely. In such cases, there is no subsequent authoritative
+            // confirmation. By merging conflicts and continuing to use the same endpoint, drift in
+            // judgment can be avoided.
             self.finish_unstarted_catalog_source_save(cx);
         }
-        // 来源必须经过真实 load_settings 回读才能切换：保存回执只证明提交值，
-        // 不证明磁盘内容。单飞保存的中间回执由 follow_up_expected 继续等待；
-        // 最终回执到达后无论其 URL 是否与提交一致，都以回读结果为准。
+        // The source must be read-back from the actual load settings before switching. The saved
+        // receipt only proves the submitted values, not the contents of the disk. The intermediate
+        // receipts saved during single flights are continued to be waited for by
+        // follow_up_expected. Once the final receipt arrives, regardless of whether its URL matches
+        // the submitted value or not, the read-back result will prevail.
         if self.extensions.catalog_source_pending().is_some() && !follow_up_expected {
             if saved_successfully && !reconcile_watcher_change {
                 self.spawn_catalog_source_readback(cx);
             } else if verify_after_write && !reconcile_watcher_change {
-                // 冲突/未知：保留来源意图，由权威恢复读回确认或显式失败；
-                // 在这里清 pending 会取消恢复代次，导致写入已确认却无法切源。
+                // Conflict/Unknown: Retain the source intent. It will be restored by an authority
+                // for read-back confirmation or explicitly failed. Canceling the pending state here
+                // will cancel the restoration of the generation, resulting in written data being
+                // confirmed but unable to be restored from the source.
             } else if !reconcile_watcher_change && self.catalog_source_url_is_baseline_confirmed() {
-                // 来源 URL 已由成功回执写入基线，本次失败只涉及其它字段；
-                // 仍必须真实回读确认后才切换，不能把整份设置保存失败当成来源失败。
+                // The source URL has been successfully written to the baseline through a read-back
+                // operation. This failure only affects other fields. It is still necessary to
+                // confirm the data by performing a read-back operation. Do not assume that the
+                // entire setting has failed due to this issue.
                 self.spawn_catalog_source_readback(cx);
             } else {
                 let message = if reconcile_watcher_change {
@@ -950,11 +989,13 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 保存未启动时收口来源意图：未确认则撤回并显式失败，基线/在途快照已确认则真实回读。
+    /// Save the intent of the source when not started: If not confirmed, it will be retracted and explicitly failed. If the baseline/snapshot is confirmed, then a real read-back will be performed.
     ///
-    /// 冲突合并续写与 follow-up 排队共用同一判断；只处理来源，不改其它草稿字段，
-    /// 未知/冲突交给既有恢复流程，避免在这里盲目重写。调用方必须已经确认保存
-    /// 没有启动（`save_settings` 返回 false），否则会把在途保存误判成未启动。
+    /// Conflict resolution and follow-up processing are handled using the same criteria. Only the
+    /// source data is processed; other draft fields remain unchanged. Unknown/conflicting cases are
+    /// handled by existing recovery processes to avoid unnecessary rework. The caller must have
+    /// confirmed that saving has not been initiated (returning false from `save_settings`);
+    /// otherwise, pending saves will be mistakenly treated as uninitiated.
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn finish_unstarted_catalog_source_save(
@@ -976,8 +1017,9 @@ impl PreferencesPanel {
         }
     }
 
-    /// 判断待确认来源是否已进入草稿基线：成功回执或加载确认只证明 URL 已落盘，
-    /// 切换运行源仍以真实回读为准。
+    /// Determine whether the source to be confirmed has entered the draft baseline: A successful
+    /// acknowledgment or confirmation only proves that the URL has been persisted to disk. When
+    /// switching the running source, the actual read-back should still be used as the reference.
     ///
     /// @author kongweiguang
     fn catalog_source_url_is_baseline_confirmed(&self) -> bool {
@@ -989,10 +1031,12 @@ impl PreferencesPanel {
             .is_some_and(|draft| draft.baseline_value().plugin_catalog_url == pending)
     }
 
-    /// 保存成功后异步读取权威设置，核对来源地址后才允许切换运行态。
+    /// After the save operation is successful, the authoritative settings will be read asynchronously. Only after verifying the source address can the operating state be switched.
     ///
-    /// 回读与保存使用同一共享执行器，不另建运行时；代次与待确认地址在回读
-    /// 完成时复核，迟到的旧结果不会覆盖新提交。
+    /// The read-back and saving processes use the same shared executor, without the need for a
+    /// separate runtime environment. The generation and pending addresses are reviewed when the
+    /// read-back is completed. Any outdated results that were submitted later will not be
+    /// overwritten by the newly submitted results.
     ///
     /// @author kongweiguang
     fn spawn_catalog_source_readback(&mut self, cx: &mut Context<Self>) {
@@ -1014,7 +1058,7 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 来源保存失败时优先复用设置保存的已本地化原因；没有原因时给出可重试提示。
+    /// If the source data saving fails, the locally stored reasons for the failure will be used as a priority. If there are no reasons available, a hint for retrying will be provided.
     ///
     /// @author kongweiguang
     fn source_save_failure_message(&self) -> String {
@@ -1031,7 +1075,7 @@ impl PreferencesPanel {
     }
 }
 
-/// 各数字字段统一处理编辑中的空值和格式错误，避免保留此前已解析的旧数值。
+/// All numerical fields are processed uniformly, with any empty values or formatting errors being corrected accordingly. This prevents the retention of previously parsed old values.
 fn parse_update<T: std::str::FromStr>(
     text: &str,
     key: &'static str,
@@ -1049,7 +1093,7 @@ fn parse_update<T: std::str::FromStr>(
     }
 }
 
-/// 平台字段必须按原格式更新，避免普通修改覆盖其他平台或丢失显式空值。
+/// The platform fields must be updated in their original format. Avoid making any changes that could overwrite data from other platforms or cause explicit null values to be lost.
 ///
 /// @author kongweiguang
 fn set_shortcut_binding(
@@ -1070,12 +1114,12 @@ fn set_shortcut_binding(
                 ShortcutBindingUpdate::Inherit => None,
             };
         }
-        // Windows 与 macOS 没有可清除的覆盖字段，忽略无意义上写请求。
+        // Neither Windows nor macOS has a “clearance field” where requests can be marked as invalid. Therefore, requests that are not valid will be ignored.
         (_, ShortcutBindingUpdate::Inherit) => {}
     }
 }
 
-/// 提交流程必须能读回同一平台的写入意图，避免草稿状态拒绝替换后仍显示成功。
+/// The transfer process must be able to read back the writing intentions of the same platform, thereby avoiding situations where successful transfers are still displayed after attempts fail due to provisional status rejection.
 ///
 /// @author kongweiguang
 fn shortcut_binding_matches(
@@ -1100,7 +1144,7 @@ fn shortcut_binding_matches(
     }
 }
 
-/// 目标平台的有效绑定必须能编译且不与其他动作冲突；录制与恢复默认共用。
+/// The effective binding to the target platform must be able to be compiled without causing conflicts with other actions. Recording and restoration functions are shared with the default settings.
 ///
 /// @author kongweiguang
 fn shortcut_binding_error(
@@ -1126,7 +1170,7 @@ fn shortcut_binding_error(
         .map(|diagnostic| diagnostic.message.clone())
 }
 
-/// action 与平台字段共同组成错误身份，避免不同平台的就地提示互相覆盖。
+/// The “action” field, along with the “platform” field, together form the error identifier. This ensures that notifications from different platforms do not overlap each other.
 ///
 /// @author kongweiguang
 fn shortcut_error_key(action: &str, field: ShortcutBindingField) -> String {
@@ -1138,7 +1182,7 @@ fn shortcut_error_key(action: &str, field: ShortcutBindingField) -> String {
     format!("{action}:{field}")
 }
 
-/// 秒数或 MiB 字段先按显示单位转换并四舍五入到存储单位，避免输入时做整数截断。
+/// The duration or MiB values are first converted according to the indicated units, and then rounded to the nearest storage unit. This prevents any truncation of integers during inputting.
 fn parse_scaled_update(
     text: &str,
     key: &'static str,
@@ -1164,7 +1208,7 @@ fn parse_scaled_update(
     }
 }
 
-/// 拒绝 NaN、无穷值、负数和转换溢出，保证缩放结果可精确存入配置的 u32 字段。
+/// Rejects NaN values, infinite numbers, negative numbers, and conversion overflow situations. Ensures that the scaling result can be accurately stored in the configured u32 field.
 fn parse_scaled_u32(text: &str, scale: f64) -> Result<u32, ()> {
     let value = text.trim().parse::<f64>().map_err(|_| ())?;
     let scaled = value * scale;

@@ -4,7 +4,7 @@ use kerminal_domain::identity::AgentSessionId;
 
 use super::{AgentPendingSendPreview, pending_send_preview_expired, pending_source_short_label};
 
-/// 过期或格式损坏的 preview 在 UI 层关闭确认入口，Root service 仍需复核 TTL。
+/// For expired or corrupted previews, the confirmation process is handled at the UI level. However, the Root Service still needs to review these previews to ensure they are valid.
 ///
 /// @author kongweiguang
 #[test]
@@ -29,7 +29,7 @@ fn invalid_or_expired_preview_fails_closed() {
     )));
 }
 
-/// 窄右栏的来源 metadata 设定固定最大字符数，正文不会进入列表标签。
+/// The right rail's source metadata sets a fixed maximum number of characters, so the text will not be displayed in the list tag.
 ///
 /// @author kongweiguang
 #[test]

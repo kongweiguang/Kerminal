@@ -1,10 +1,10 @@
-//! 外部主机自动表单拒绝无法可靠编辑的 schema。
+//! The external host’s automatic form rejects schemas that cannot be reliably edited.
 //! @author kongweiguang
 
 use super::{collect_fields, validate_host_form_schema};
 use serde_json::json;
 
-/// 组合、引用和动态对象必须显式拒绝，避免把未展示字段静默覆盖。
+/// Combination, reference, and dynamic objects must be explicitly rejected to prevent unlisted fields from being silently overwritten.
 #[test]
 fn unsupported_host_schema_is_rejected() {
     for schema in [
@@ -22,7 +22,7 @@ fn unsupported_host_schema_is_rejected() {
     }
 }
 
-/// 普通静态字符串与秘密字段依然支持，不要求未显式声明的属性策略。
+/// Both ordinary static strings and secret fields are still supported. There is no requirement for explicitly declaring any properties or policies.
 #[test]
 fn static_host_schema_is_supported() {
     let schema = json!({"type":"object","properties":{"url":{"type":"string"},"token":{"type":"string","x-secret":true}}});
@@ -360,8 +360,10 @@ fn host_form_fixture_with_vault(
         .unwrap()
 }
 
-/// 外部主机表单必须将布尔/枚举升级为开关和下拉控件，正确解析 `%key%` 本地化文案，
-/// 支持 `HostFormInstance::focus` 聚焦名称输入，并在秘密加载失败时展示可见错误。
+/// The external host form must convert boolean/enumerated fields into checkboxes and drop-down
+/// menus. The localization text for `%key%` should be correctly parsed. It also supports the input
+/// of focus names for `HostFormInstance::focus`, and displays visible error messages in case of
+/// secret loading failures.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -484,9 +486,12 @@ fn host_form_upgrades_switch_select_focus_and_surfaces_secret_errors(
     });
 }
 
-/// 异步秘密加载失败或加载中必须阻断保存与测试；当字段被标记为已编辑且输入仍为空串时，
-/// 异步回执绝不能将旧秘密写入 `loaded_secrets` 产生静默 `Remove`；显式重试则清除空串字段
-/// 的 `touched_secrets` 并完整回填已保存凭据。
+/// Failed to load secrets asynchronously, or the loading process is interrupted. In such cases,
+/// saving and testing must be abandoned. When a field is marked as edited, but the input remains
+/// empty, the asynchronous notification should prevent the old secrets from being written to
+/// `loaded_secrets`, thereby avoiding silent `Remove` errors. If a retry attempt is made
+/// explicitly, the `touched_secrets` values associated with empty fields will be cleared, and all
+/// saved credentials will be restored properly.
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -550,7 +555,7 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         visual.run_until_parked();
     }
 
-    // 1. 秘密加载失败时，begin_prepare 和 begin_test 必须明确阻断，不能静默删库。
+    // 1. When the secret loading fails, both begin_prepare and begin_test must be explicitly blocked, and the database cannot be silently deleted.
     visual.update(|_, cx| {
         let view = form
             .view()
@@ -566,7 +571,7 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
             Some(PublicErrorCode::Conflict)
         );
 
-        // 模拟加载中同样必须阻断提交与测试。
+        // During the simulation loading process, it is also necessary to block any attempts at submission or testing.
         view.update(cx, |view, _| view.secret_loading = true);
         assert_eq!(
             form.begin_prepare(cx).err().map(|e| e.public_code()),
@@ -582,8 +587,10 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         });
     });
 
-    // 2. 放开 Vault 读取；直接触发 load_secrets 时，因 /token 已标记 touched 且仍为空串，
-    //    必须跳过回填且绝不写入 loaded_secrets，避免产生虚假 Remove 基线。
+    // 2. Allow vault access to reading operations. When triggering load_secrets directly, since
+    // /token has been marked as “touched” but still contains an empty string, it is necessary to
+    // skip the backup process and never write anything into loaded_secrets. This prevents the
+    // creation of false “Remove” baseline states.
     vault.fail_reads.store(false, Ordering::SeqCst);
     visual.update(|window, cx| {
         let view = form
@@ -624,7 +631,7 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         );
     });
 
-    // 3. 显式点击重试（retry_load_secrets）会清除空串字段的 touched_secrets 并正确回填凭据。
+    // 3. Explicit click to retry (retry_load_secrets) will clear the touched_secrets fields that contain empty strings, and correctly restore the credentials.
     visual.update(|window, cx| {
         let view = form
             .view()
